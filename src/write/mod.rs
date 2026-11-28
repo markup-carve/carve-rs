@@ -1793,23 +1793,42 @@ fn read_abbreviations(w: &mut Writer<'_>, doc: V<'_>) {
 
 const UNKNOWN_ALT: &str =
     "Carve source cannot spell an unknown alt text; the image is written with an empty one";
+const UNKNOWN_SRC: &str = "Carve source cannot spell an image without a destination; the image is written with an empty one";
+
+/// C2-W-011: the images of `doc` with neither `src` nor `key`, written with an empty destination.
+fn unknown_srcs(doc: V<'_>) -> Vec<usize> {
+    let mut all = vec![doc];
+    node::descendants(doc, &mut all);
+    all.into_iter()
+        .filter(|&n| ty(n) == "image" && !has(n, "src") && !has(n, "key"))
+        .map(id)
+        .collect()
+}
 
 /// C2-W-158: the record in document order of its paths. Entries at one place keep the order they were found in.
 fn located(doc: V<'_>, w: &Writer<'_>) -> Vec<Entry> {
     let mut wanted: AddrSet<usize> = w.sp.losses.iter().filter_map(|l| l.node).collect();
+    let srcs = unknown_srcs(doc);
     wanted.extend(w.unknown_alts.iter().copied());
+    wanted.extend(srcs.iter().copied());
     let found = node::places(doc, &wanted);
     // C2-W-011: an image whose alt text is unknown, reported once at the image.
     let unknown = w.unknown_alts.iter().filter(|n| found.contains_key(n));
+    let image_loss = |code, message: &str, n: usize| state::Loss {
+        code,
+        message: message.into(),
+        node: Some(n),
+        step: None,
+    };
     let alt_losses: Vec<state::Loss> = unknown
-        .map(|&n| state::Loss {
-            code: "image-alt-unknown",
-            message: UNKNOWN_ALT.into(),
-            node: Some(n),
-            step: None,
-        })
+        .map(|&n| image_loss("image-alt-unknown", UNKNOWN_ALT, n))
         .collect();
-    let losses = w.sp.losses.iter().chain(&alt_losses);
+    let src_losses: Vec<state::Loss> = srcs
+        .iter()
+        .filter(|n| found.contains_key(n))
+        .map(|&n| image_loss("image-src-unknown", UNKNOWN_SRC, n))
+        .collect();
+    let losses = w.sp.losses.iter().chain(&alt_losses).chain(&src_losses);
     let mut nodes: AddrMap<usize, V<'_>> = AddrMap::default();
     if !wanted.is_empty() {
         let mut all = vec![doc];

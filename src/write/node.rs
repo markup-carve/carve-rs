@@ -633,18 +633,30 @@ fn equal_objects(
 }
 
 /// C2-W-011: an image with no `alt`, decorative or unknown, is written `![](URL)` and reads back with the empty
-/// alt; the two are the same image but for those fields.
+/// alt, and one with neither `src` nor `key` is written `![alt]()` and reads back with the empty `src`; the two are
+/// the same image but for those fields.
 fn unset_alt_equal(a: V<'_>, b: V<'_>) -> bool {
     let unset =
         |x: V<'_>, y: V<'_>| !has(x, "alt") && s(y, "alt") == Some("") && !has(y, "decorative");
-    if ty(a) != "image" || ty(b) != "image" || !(unset(a, b) || unset(b, a)) {
+    let no_src = |x: V<'_>, y: V<'_>| !has(x, "src") && !has(x, "key") && s(y, "src") == Some("");
+    if ty(a) != "image" || ty(b) != "image" {
+        return false;
+    }
+    let alt = unset(a, b) || unset(b, a);
+    let src = no_src(a, b) || no_src(b, a);
+    if !(alt || src) {
         return false;
     }
     let bare = |x: V<'_>| {
         let mut v = x.to_value();
         if let Value::Object(m) = &mut v {
-            m.remove("alt");
-            m.remove("decorative");
+            if alt {
+                m.remove("alt");
+                m.remove("decorative");
+            }
+            if src {
+                m.remove("src");
+            }
         }
         v
     };
