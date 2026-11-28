@@ -2199,6 +2199,9 @@ fn repair_group<'t>(
     reads: GroupReads<'_>,
 ) -> usize {
     w.group_certificate = GroupCertificate::None;
+    w.bracket_kind_reported = false;
+    w.reported_openers.clear();
+    w.kept_trials.clear();
     let end = group_end(w, children(doc), from);
     // A loss reported while finding the boundary names a block behind the group (C2-B-137).
     let reported = w.sp.losses.len();
@@ -2226,6 +2229,9 @@ fn repair_group<'t>(
     }
     w.kind_failed = false;
     saved.restore(w, reported, group);
+    w.bracket_kind_reported = false;
+    w.reported_openers.clear();
+    w.kept_trials.clear();
     let before = SavedGroup::new(w, group);
     // C2-W-005: where that loses a node, the closer repairs give their kind too, the smallest departure that keeps it.
     // Where the kind rounds read no switch these rounds turn on, they repeat them and lose a node again.
@@ -2242,6 +2248,9 @@ fn repair_group<'t>(
     // C2-W-088: a group whose kind rounds leave a node unread is written by
     // rounds of the reported escapes only.
     before.restore(w, reported, group);
+    w.bracket_kind_reported = false;
+    w.reported_openers.clear();
+    w.kept_trials.clear();
     let unrepaired = SavedGroup::new(w, group);
     w.kind_escapes = false;
     w.group_certificate = GroupCertificate::None;
@@ -2297,6 +2306,9 @@ fn trial_rounds<'t>(
     let mut last = unrepaired;
     for kinds in [true, false] {
         last.restore(w, reported, group);
+        w.bracket_kind_reported = false;
+        w.reported_openers.clear();
+        w.kept_trials.clear();
         last = SavedGroup::new(w, group);
         // These rounds repeat the closer rounds, or without the kinds the reported ones, where no decision of those
         // read the switches that differ: they lose a node again and are restored.
@@ -2744,7 +2756,6 @@ fn repair_round<'t, 's>(
             check::seed_text_note_closers(w, group);
         }
     }
-    check::seed_lone_brackets(w, group);
     seed_shared_bracket_kinds(w, group);
     reset_lines(w);
     blocks::write_blocks(w, group, "", 0, false);
@@ -2780,6 +2791,7 @@ fn repair_round<'t, 's>(
     if w.sp.losses.len() == reported && !round.equal {
         report_unread(w, group, round.last);
     }
+    retire_idle_trials(w, group, first && !w.blank_first);
     prune_group_escapes(w, group, first && !w.blank_first, &round);
     Some(end)
 }
@@ -3358,6 +3370,26 @@ fn link_repair_requested(group: Arr<'_>, c: &Check<'_>) -> bool {
 /// A bare link-label group is already the C2-W-088 result if it reads back.
 /// Only a changed parse asks for the bounded unmatched-bracket fallback; the rounds after a first round that
 /// did not read back write the lone brackets of link text with their backslash (C2-W-125 case five).
+fn carry_reported_openers<'t>(w: &Writer<'t>, bare: &Check<'t>, repaired: &mut Check<'t>) {
+    for &(node, at) in &bare.escapes {
+        let key = (id(node), at);
+        let trial = bare
+            .trials
+            .iter()
+            .any(|&(trial, offset)| (id(trial), offset) == key);
+        if bare.own_escapes.contains(&key)
+            || bare.closers.contains(&key)
+            || trial && (bare.losses.is_empty() || text(node).as_bytes().get(at) != Some(&b'['))
+        {
+            continue;
+        }
+        escape_at(w, repaired, node, at);
+        if bare.line_escapes.contains(&key) {
+            repaired.line_escapes.insert(key);
+        }
+    }
+}
+
 fn compare_with_link_fallback<'t>(
     w: &mut Writer<'t>,
     doc: N<'t>,
@@ -3370,8 +3402,22 @@ fn compare_with_link_fallback<'t>(
     if initial && w.saw_link && !w.link_bracket_fallback {
         w.attempts_journal = Some(Vec::new());
     }
-    let c = compare_group(w, doc, group, first, round);
+    let mut c = compare_group(w, doc, group, first, round);
     let journal = w.attempts_journal.take();
+    // A bracketed node may need a case-five closer before its own content can read back. Test the
+    // bare group first: a closer that makes the group read back cannot cancel an opener kind that
+    // the bare parse already reported (C2-W-088, C2-W-091).
+    if initial && !round.equal {
+        let before = w.sp.escapes.clone();
+        check::seed_lone_brackets(w, group);
+        if w.sp.escapes != before {
+            reset_lines(w);
+            blocks::write_blocks(w, group, "", 0, false);
+            let mut seeded = compare_group(w, doc, group, first, round);
+            carry_reported_openers(w, &c, &mut seeded);
+            c = seeded;
+        }
+    }
     if !initial || round.equal || !w.saw_link || w.link_bracket_fallback {
         return c;
     }
@@ -3388,6 +3434,7 @@ fn compare_with_link_fallback<'t>(
     reset_lines(w);
     blocks::write_blocks(w, group, "", 0, false);
     let mut again = compare_group(w, doc, group, first, round);
+    carry_reported_openers(w, &c, &mut again);
     // C2-W-088: the bare parse of the round reports its constructs behind a stop too (carve#6802).
     check::report_again(w, &mut again, &c.unheld);
     again
@@ -3783,6 +3830,14 @@ fn drop_idle_trials<'t>(
             }
         };
         if !node::trees_equal(without.1, read.1) {
+            if w.kept_trials.len() < MAX_RETESTED_TRIALS
+                && !w
+                    .kept_trials
+                    .iter()
+                    .any(|&(seen, offset)| (id(seen), offset) == key)
+            {
+                w.kept_trials.push((n, at));
+            }
             w.add_escape(n, at);
             with = Some(read);
             continue;
@@ -3898,7 +3953,7 @@ fn escape_group_partners<'t>(
 
 /// C2-W-088: each kind a round reports in a block escapes every opener of
 /// that kind in the block, so the rounds are bounded by the kinds.
-fn escape_kinds<'t>(w: &Writer<'t>, c: &mut Check<'t>, group: Arr<'t>) {
+fn escape_kinds<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, group: Arr<'t>) {
     let trials: HashSet<(usize, usize)> = c.trials.iter().map(|(n, at)| (id(n), *at)).collect();
     // CC-1568: a backslash of a C2-W-125 closer repair gives no kind.
     let reported: Vec<(N<'t>, usize)> = c
@@ -3924,6 +3979,7 @@ fn escape_kinds<'t>(w: &Writer<'t>, c: &mut Check<'t>, group: Arr<'t>) {
     // it does not report an independent `#` or `%` kind (C2-W-088).
     let comment_openers = reported_comment_openers(&blocks, &reported);
     let mut done = HashSet::new();
+    let mut bracket_reported = false;
     for (node, at) in reported {
         let Some(block) = blocks.block_of(node) else {
             continue;
@@ -3939,10 +3995,13 @@ fn escape_kinds<'t>(w: &Writer<'t>, c: &mut Check<'t>, group: Arr<'t>) {
         if !done.insert((block, key.clone())) {
             continue;
         }
+        bracket_reported |= key == "[";
         for (n, offset) in blocks.openers(block, &key) {
+            w.reported_openers.insert((id(n), offset));
             escape_at(w, c, n, offset);
         }
     }
+    w.bracket_kind_reported |= bracket_reported;
 }
 
 fn reported_comment_openers<'t>(
@@ -4549,9 +4608,13 @@ impl NoteEscapes {
     }
 
     fn keeps(&mut self, w: &Writer<'_>, source: &str, at: usize) -> bool {
-        if !source.get(at + 1..).is_some_and(|r| r.starts_with("[^]"))
-            || !self.behind_opener(source, at)
-        {
+        if !source.get(at + 1..).is_some_and(|r| r.starts_with("[^]")) {
+            return false;
+        }
+        if w.bracket_kind_reported {
+            return true;
+        }
+        if !self.behind_opener(source, at) {
             return false;
         }
         self.bare
@@ -4625,6 +4688,29 @@ fn bare_bracket_starts(w: &Writer<'_>, source: &str) -> HashSet<usize> {
         .filter(|&start| bb.get(start) == Some(&b'['))
         .filter_map(|start| origin.get(start).copied())
         .collect()
+}
+
+/// A trial needed before the other repairs of its round may become idle after those repairs settle. The kind pass
+/// still owns any trial that is also a reported opener; only a case-only trial is retested (C2-W-088, C2-W-091).
+fn retire_idle_trials<'t>(w: &mut Writer<'t>, group: Arr<'t>, first: bool) {
+    let mut tested = false;
+    for (node, at) in std::mem::take(&mut w.kept_trials) {
+        let key = (id(node), at);
+        if w.reported_openers.contains(&key) || !w.escapes_of(node).contains(&at) || exhausted(w) {
+            continue;
+        }
+        remove_escape(w, key.0, at);
+        tested = true;
+        let chunk = written_chunk(w, group, first);
+        let equal = reads_as(group, chunk.parse(w));
+        if !equal {
+            w.add_escape(node, at);
+        }
+    }
+    if tested {
+        reset_lines(w);
+        blocks::write_blocks(w, group, "", 0, false);
+    }
 }
 
 /// C2-W-088, C2-W-089: test candidate escapes within the group that wrote them.

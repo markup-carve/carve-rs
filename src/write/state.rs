@@ -152,6 +152,12 @@ pub struct Writer<'t> {
     pub read_comments: crate::hash::AddrSet<usize>,
     /// C2-W-088: whether a round escapes every opener of a reported kind, or the reported openers only.
     pub kind_escapes: bool,
+    /// A bracket kind reported in this group's kind pass; its potential openers survive pruning.
+    pub bracket_kind_reported: bool,
+    /// Potential openers placed by a reported kind in the current group.
+    pub reported_openers: HashSet<(usize, usize)>,
+    /// Trials kept before later repairs that may become idle once the group settles.
+    pub kept_trials: Vec<(N<'t>, usize)>,
     /// No text of a JSON tree holds a C2-W-146 mark byte, so no group asks for a pair escape.
     pub no_mark_text: bool,
     /// C2-W-088, C2-W-005: true while a group whose closer repairs gave no kind lost a node is written again with them.
@@ -292,6 +298,9 @@ impl<'t> Writer<'t> {
             indented: crate::hash::AddrMap::default(),
             read_comments: crate::hash::AddrSet::default(),
             kind_escapes: true,
+            bracket_kind_reported: false,
+            reported_openers: HashSet::new(),
+            kept_trials: Vec::new(),
             no_mark_text: false,
             closer_kinds: false,
             whole_trials: false,
