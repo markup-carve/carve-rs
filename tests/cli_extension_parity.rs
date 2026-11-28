@@ -96,3 +96,48 @@ fn either_spoiler_name_claims_both_forms_and_inline_has_no_slot() {
         assert!(inline.get("slots").is_none(), "{inline}");
     }
 }
+
+#[test]
+fn heading_slug_ignores_inline_extension_fallback() {
+    let (status, ast, stderr) = run(
+        &[
+            "ast",
+            "--no-positions",
+            "--extensions",
+            r#"["carve.spoiler"]"#,
+            "-",
+        ],
+        "# :spoiler[secret]\n",
+    );
+    assert_eq!(status, 0, "{stderr}");
+    let tree: Value = serde_json::from_str(&ast).unwrap();
+    assert_eq!(
+        tree["children"],
+        json!([{
+            "type": "heading", "level": 1, "generatedId": "s", "children": [{
+                "type": "inline_extension", "name": "carve.spoiler", "version": "1",
+                "source": {"form": "inline", "name": "spoiler", "body": "secret"},
+                "children": [], "fallback": [{"type": "text", "value": "secret"}]
+            }]
+        }])
+    );
+}
+
+#[test]
+fn claimed_heading_re_resolves_references() {
+    let (_, ast, stderr) = run(
+        &[
+            "ast",
+            "--no-positions",
+            "--extensions",
+            r#"["carve.spoiler"]"#,
+            "-",
+        ],
+        "# :spoiler[secret]\n\n[secret][] and </#s>\n",
+    );
+    assert!(stderr.is_empty(), "{stderr}");
+    let tree: Value = serde_json::from_str(&ast).unwrap();
+    assert_eq!(tree["children"][0]["generatedId"], "s");
+    assert!(tree["children"][1]["children"][0].get("href").is_none());
+    assert_eq!(tree["children"][1]["children"][2]["href"], "#s");
+}
