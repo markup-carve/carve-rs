@@ -210,6 +210,20 @@ pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside:
         || lone_nested_mark(node, if bit == 2 { '*' } else { '/' })
         || nested_combined_run(node, if bit == 2 { '*' } else { '/' })
         || braced_by_content(node, if bit == 2 { '*' } else { '/' })
+        || (kinds_below(w, node) != 0
+            && nested_pairing_mark(node, if bit == 2 { '*' } else { '/' }))
+}
+
+/// A nested child can expose a pairing mark to its parent's bare closer.
+fn nested_pairing_mark(node: V<'_>, mark: char) -> bool {
+    children(node).iter().any(|child| {
+        let child_mark = match ty(child) {
+            "emphasis" => '/',
+            "strong" => '*',
+            _ => return false,
+        };
+        nested_closing_mark(children(child), mark, child_mark)
+    })
 }
 
 /// A text mark beside a nested pair can join that pair's own delimiter run.
@@ -251,33 +265,41 @@ pub fn braced_by_content(node: V<'_>, mark: char) -> bool {
             .first()
             .is_some_and(|n| ty(n) == "text" && text(n).as_bytes().starts_with(&[b'{', mark as u8]))
         || holds_pairing_mark(children(node), mark)
-        || children(node).iter().any(|n| {
-            matches!(ty(n), "emphasis" | "strong") && nested_closing_mark(children(n), mark)
-        })
 }
 
-/// A closing mark inside a nested pair can still meet the enclosing pair's opener.
-fn nested_closing_mark(nodes: Arr<'_>, mark: char) -> bool {
+/// A nested pair's content can reach the outer closer when that nested pair itself needs braces.
+fn nested_closing_mark(nodes: Arr<'_>, mark: char, child_mark: char) -> bool {
     nodes.iter().any(|n| match ty(n) {
         "text" => {
             let mut before = None;
             let mut chars = text(n).chars().peekable();
             let mut closes = false;
+            let mut earlier_child_mark = false;
+            let mut later_child_marks = text(n).chars().filter(|&ch| ch == child_mark).count();
             while let Some(ch) = chars.next() {
+                if ch == child_mark {
+                    later_child_marks -= 1;
+                }
                 if ch == mark
                     && before.is_some_and(|c| !crate::chars::is_flank_space(c))
                     && before != Some(mark)
+                    && (before != Some('{') || earlier_child_mark)
                     && chars.peek() != Some(&mark)
-                    && chars.peek().is_none_or(|&c| !crate::chars::is_word(c))
+                    && chars.peek().is_none_or(|&c| {
+                        !crate::chars::is_word(c)
+                            && (!crate::chars::is_flank_space(c)
+                                || (earlier_child_mark && later_child_marks == 0))
+                    })
                 {
                     closes = true;
                     break;
                 }
+                earlier_child_mark |= ch == child_mark;
                 before = Some(ch);
             }
             closes
         }
-        "emphasis" | "strong" => nested_closing_mark(children(n), mark),
+        "emphasis" | "strong" => nested_closing_mark(children(n), mark, child_mark),
         _ => false,
     })
 }

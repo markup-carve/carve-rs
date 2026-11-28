@@ -2745,9 +2745,7 @@ fn repair_round<'t, 's>(
         }
     }
     check::seed_lone_brackets(w, group);
-    if history.rounds == 0 {
-        seed_shared_bracket_kinds(w, group);
-    }
+    seed_shared_bracket_kinds(w, group);
     reset_lines(w);
     blocks::write_blocks(w, group, "", 0, false);
     if w.lines.is_empty() {
@@ -2786,8 +2784,8 @@ fn repair_round<'t, 's>(
     Some(end)
 }
 
-/// When spans on both bracket kinds coexist with a link, seed the shared
-/// paragraph spelling before the ordinary readback round.
+/// A bracket opener escaped inside a span reports its kind for the whole leaf
+/// block, including text after sibling spans (C2-W-088).
 fn seed_shared_bracket_kinds<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
     if w.sp.escapes.is_empty() {
         return;
@@ -2803,30 +2801,49 @@ fn seed_shared_bracket_kinds<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
 }
 
 fn seed_inline_parent_brackets<'t>(w: &mut Writer<'t>, block: V<'t>) {
-    let mut pending: Vec<N<'t>> = children(block).iter().collect();
+    let mut pending: Vec<N<'t>> = children(block).iter().rev().collect();
     let mut texts = Vec::new();
     let mut span_kinds = 0;
     let mut has_link = false;
+    let mut seen_span = false;
     while let Some(n) = pending.pop() {
         if ty(n) == "text" {
-            texts.push(n);
+            texts.push((n, seen_span));
         } else {
             has_link |= ty(n) == "link";
             if ty(n) == "span" {
                 span_kinds |= escaped_span_bracket_kinds(w, n);
+                seen_span = true;
             }
-            pending.extend(children(n));
+            pending.extend(children(n).iter().rev());
         }
     }
-    if span_kinds != 3 || !has_link {
+    if span_kinds & 1 == 0 {
         return;
     }
-    for n in texts {
-        for (at, b) in text(n).bytes().enumerate() {
-            if matches!(b, b'[' | b']') && !w.escapes_of(n).contains(&at) {
-                w.add_escape(n, at);
-            }
+    for (n, after_span) in texts {
+        seed_shared_text_brackets(w, n, span_kinds, has_link, after_span);
+    }
+}
+
+fn seed_shared_text_brackets(
+    w: &mut Writer<'_>,
+    n: V<'_>,
+    span_kinds: u8,
+    has_link: bool,
+    after_span: bool,
+) {
+    if !after_span && span_kinds != 3 {
+        return;
+    }
+    let bytes = text(n).as_bytes();
+    let mut before = None;
+    for (at, &b) in bytes.iter().enumerate() {
+        let kind = b == b'[' || (span_kinds == 3 && has_link && b == b']');
+        if kind && (!after_span || before != Some(b)) && !w.escapes_of(n).contains(&at) {
+            w.add_escape(n, at);
         }
+        before = Some(b);
     }
 }
 
