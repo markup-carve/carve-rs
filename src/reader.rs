@@ -737,10 +737,23 @@ fn check_supplied_bounds(
         let mut bytes = 0usize;
         for payload in node["payload"].as_array().into_iter().flatten() {
             let value = &payload["value"];
-            bytes = bytes.saturating_add(match value.as_str() {
-                Some(text) => text.len(),
-                None => serde_json::to_string(value).map_or(usize::MAX, |text| text.len()),
-            });
+            let remaining = (8 * 1024 * 1024usize).saturating_sub(bytes);
+            let next = if let Some(text) = value.as_str() {
+                text.len()
+            } else {
+                let mut counter = PayloadByteCounter {
+                    remaining,
+                    written: 0,
+                };
+                if serde_json::to_writer(&mut counter, value).is_err() {
+                    return Err(reader(
+                        &format!("{path}/payload"),
+                        "decoded extension payload exceeds 8 MiB",
+                    ));
+                }
+                counter.written
+            };
+            bytes = bytes.saturating_add(next);
             if bytes > 8 * 1024 * 1024 {
                 return Err(reader(
                     &format!("{path}/payload"),
@@ -753,6 +766,27 @@ fn check_supplied_bounds(
         return Err(reader(path, "more than 4096 resource references"));
     }
     Ok(())
+}
+
+/// Counts JSON bytes without retaining the encoded payload in memory.
+struct PayloadByteCounter {
+    remaining: usize,
+    written: usize,
+}
+
+impl std::io::Write for PayloadByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() > self.remaining {
+            return Err(std::io::Error::other("payload byte bound exceeded"));
+        }
+        self.remaining -= buf.len();
+        self.written += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Whether the list `key` of a node of type `ty` holds inline nodes, by its schema row.
