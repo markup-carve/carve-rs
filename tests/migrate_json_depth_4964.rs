@@ -28,6 +28,16 @@ fn nested_spans(levels: usize) -> String {
     format!(r#"{{"type":"document","children":[{{"type":"paragraph","children":[{tree}]}}]}}"#)
 }
 
+fn nested_sections(levels: usize) -> String {
+    let tree = nested(
+        levels,
+        r#"{"type":"section","children":["#,
+        "]}",
+        r#"{"type":"paragraph","children":[{"type":"text","value":"x"}]}"#,
+    );
+    format!(r#"{{"type":"document","children":[{tree}]}}"#)
+}
+
 fn migrate(text: String) -> Result<api::Migrated, api::Error> {
     api::migrate_tree_with(&Value::String(text), &MigrateOptions::default())
 }
@@ -44,6 +54,15 @@ fn trees_at_the_nesting_limits_migrate() {
         let migrated = migrate(text).unwrap_or_else(|e| panic!("{e}"));
         assert!(api::encode_tree(&migrated.tree).contains(r#""value":"x""#));
     }
+}
+
+#[test]
+fn sections_do_not_consume_the_block_depth_budget() {
+    let result = migrate(nested_sections(617));
+    assert!(
+        result.is_ok(),
+        "sections within the reader bound must migrate: {result:?}"
+    );
 }
 
 #[test]

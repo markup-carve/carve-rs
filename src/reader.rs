@@ -587,7 +587,7 @@ fn check_depth(root: &Value) -> Result<(), TreeError> {
     Ok(())
 }
 
-fn is_inline_container(kind: &str) -> bool {
+pub(crate) fn is_inline_container(kind: &str) -> bool {
     matches!(
         kind,
         "citation_group"
@@ -610,7 +610,7 @@ fn is_inline_container(kind: &str) -> bool {
     )
 }
 
-fn is_block(kind: &str) -> bool {
+pub(crate) fn is_block(kind: &str) -> bool {
     matches!(
         kind,
         "admonition"

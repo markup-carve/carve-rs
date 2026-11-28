@@ -1033,30 +1033,34 @@ fn input_value(json: &Value) -> Result<std::borrow::Cow<'_, Value>, Error> {
     }
 }
 
-/// C2-A-171: the nodes on one path of a file that a parser can produce, as the validator of carve-js bounds them
-/// (`2 * 200` blocks, 200 inline levels and 16 more). The migration copies each level, so a deeper input is
-/// refused before it starts.
-const MAX_NODE_DEPTH: usize = 2 * 200 + 200 + 16;
-
 fn check_node_depth(document: &Fields) -> Result<(), Error> {
-    let mut pending: Vec<(&Value, usize)> = document.values().map(|child| (child, 1)).collect();
-    while let Some((value, depth)) = pending.pop() {
+    // Use the same block and inline depth definition as the tree reader. Other typed nodes,
+    // including sections, do not consume either nesting budget (C2-A-171).
+    let mut pending: Vec<(&Value, usize, usize)> =
+        document.values().map(|child| (child, 0, 0)).collect();
+    while let Some((value, blocks, inlines)) = pending.pop() {
         match value {
-            Value::Array(items) => pending.extend(items.iter().map(|item| (item, depth))),
+            Value::Array(items) => pending.extend(items.iter().map(|item| (item, blocks, inlines))),
             Value::Object(map) => {
-                let typed = map.get("type").is_some_and(Value::is_string);
-                let depth = depth + usize::from(typed);
-                if depth > MAX_NODE_DEPTH + 1 {
+                let kind = ty(map);
+                let blocks = blocks + usize::from(crate::reader::is_block(kind));
+                let inlines = inlines + usize::from(crate::reader::is_inline_container(kind));
+                if blocks > 200 || inlines > 200 {
                     return Err(refuse("tree nesting exceeds 200 levels"));
                 }
-                let include = typed && ty(map) == "include";
+                let include = kind == "include";
                 pending.extend(map.iter().map(|(key, child)| {
                     (
                         child,
                         if include && key == "children" {
                             0
                         } else {
-                            depth
+                            blocks
+                        },
+                        if include && key == "children" {
+                            0
+                        } else {
+                            inlines
                         },
                     )
                 }));
