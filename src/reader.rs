@@ -387,7 +387,7 @@ fn read_tree_json_inner(input: &str) -> Result<ReadTree, TreeError> {
     read_tree_value_inner(value, Some(input.len()))
 }
 
-fn check_json_depth(input: &str) -> Result<(), TreeError> {
+pub(crate) fn check_json_depth(input: &str) -> Result<(), TreeError> {
     match crate::tree_number::scan(input, 32768, |_| true) {
         crate::tree_number::Scan::Clean => Ok(()),
         crate::tree_number::Scan::Deep => Err(TreeError::Json(
@@ -587,7 +587,7 @@ fn check_depth(root: &Value) -> Result<(), TreeError> {
     Ok(())
 }
 
-fn is_inline_container(kind: &str) -> bool {
+pub(crate) fn is_inline_container(kind: &str) -> bool {
     matches!(
         kind,
         "citation_group"
@@ -610,13 +610,17 @@ fn is_inline_container(kind: &str) -> bool {
     )
 }
 
-fn is_block(kind: &str) -> bool {
+pub(crate) fn is_block(kind: &str) -> bool {
     matches!(
         kind,
-        "block_quote"
+        "admonition"
+            | "block_extension"
+            | "block_quote"
             | "definition_description"
             | "definition_list"
+            | "directive"
             | "div"
+            | "figure_group"
             | "footnote"
             | "list"
             | "list_item"

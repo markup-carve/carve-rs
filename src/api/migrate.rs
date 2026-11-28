@@ -1006,14 +1006,74 @@ fn migrate_document(
 /// [`Error::Tree`] for a value that is no document, an unknown AST version,
 /// or a result the reader refuses.
 pub fn migrate_tree_with(json: &Value, opts: &MigrateOptions) -> Result<Migrated, Error> {
-    let parsed;
-    let input = match json {
+    // Reading JSON text up to the reader bound of 32768 levels recurses past the default stack.
+    if cfg!(target_family = "wasm") {
+        return migrate_tree_inner(json, opts);
+    }
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024 * 1024)
+            .spawn_scoped(scope, || migrate_tree_inner(json, opts))
+            .map_err(|e| refuse(e.to_string()))?
+            .join()
+            .map_err(|_| refuse("tree migration failed"))?
+    })
+}
+
+/// The input value, read from JSON text when it is a string. A tree at the nesting limits is deeper than
+/// `serde_json`'s default bound of 128 (C2-A-171).
+fn input_value(json: &Value) -> Result<std::borrow::Cow<'_, Value>, Error> {
+    match json {
         Value::String(text) => {
-            parsed = serde_json::from_str::<Value>(text).map_err(|e| refuse(e.to_string()))?;
-            &parsed
+            crate::reader::check_json_depth(text).map_err(Error::Tree)?;
+            let value = super::deep_json(text).map_err(|e| refuse(e.to_string()))?;
+            Ok(std::borrow::Cow::Owned(value))
         }
-        other => other,
-    };
+        other => Ok(std::borrow::Cow::Borrowed(other)),
+    }
+}
+
+fn check_node_depth(document: &Fields) -> Result<(), Error> {
+    // Use the same block and inline depth definition as the tree reader. Other typed nodes,
+    // including sections, do not consume either nesting budget (C2-A-171).
+    let mut pending: Vec<(&Value, usize, usize)> =
+        document.values().map(|child| (child, 0, 0)).collect();
+    while let Some((value, blocks, inlines)) = pending.pop() {
+        match value {
+            Value::Array(items) => pending.extend(items.iter().map(|item| (item, blocks, inlines))),
+            Value::Object(map) => {
+                let kind = ty(map);
+                let blocks = blocks + usize::from(crate::reader::is_block(kind));
+                let inlines = inlines + usize::from(crate::reader::is_inline_container(kind));
+                if blocks > 200 || inlines > 200 {
+                    return Err(refuse("tree nesting exceeds 200 levels"));
+                }
+                let include = kind == "include";
+                pending.extend(map.iter().map(|(key, child)| {
+                    (
+                        child,
+                        if include && key == "children" {
+                            0
+                        } else {
+                            blocks
+                        },
+                        if include && key == "children" {
+                            0
+                        } else {
+                            inlines
+                        },
+                    )
+                }));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, Error> {
+    let input = input_value(json)?;
+    let input = input.as_ref();
     let envelope = input.as_object().filter(|m| !m.contains_key("type"));
     let value = envelope.map_or(Some(input), |e| e.get("document"));
     let Some(old) = value
@@ -1022,6 +1082,7 @@ pub fn migrate_tree_with(json: &Value, opts: &MigrateOptions) -> Result<Migrated
     else {
         return Err(refuse("migration input is not a document"));
     };
+    check_node_depth(old)?;
     let version = string(old.get("astVersion"))
         .or_else(|| envelope.and_then(|e| string(e.get("astVersion"))));
     if let Some(v) = version.filter(|v| !["0.2", "1.0", "1.1", "1.2", "2.0"].contains(v)) {

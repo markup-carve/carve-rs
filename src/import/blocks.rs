@@ -107,6 +107,36 @@ impl Cx {
                     || is_raw_span(&self.dom, id)))
     }
 
+    /// Exception C2-M-013: a run of only images, whitespace and comments,
+    /// holding at least one image. An `unwrap` element stands for its
+    /// children and a `drop` element counts as nothing (C2-M-056), so a
+    /// `<picture>` is its `<img>`.
+    fn is_image_run(&self, nodes: &[Id]) -> bool {
+        self.run_images(nodes).is_some_and(|n| n > 0)
+    }
+
+    fn run_images(&self, nodes: &[Id]) -> Option<usize> {
+        let mut images = 0;
+        for &n in nodes {
+            if self.dom.is_blank(n) || self.dom.is_comment(n) {
+                continue;
+            }
+            if !self.dom.is_element(n) {
+                return None;
+            }
+            if self.dom.is(n, "img") {
+                images += 1;
+                continue;
+            }
+            match attrs::treatment(&self.dom, n) {
+                Treatment::Unwrap => images += self.run_images(self.dom.children(n))?,
+                Treatment::Drop => {}
+                _ => return None,
+            }
+        }
+        Some(images)
+    }
+
     fn read(&mut self, id: Id, reader: Reader) -> Vec<Value> {
         match reader {
             Reader::Block => self.block(id),
@@ -126,11 +156,7 @@ impl Cx {
         // C2-M-013: a run of images and comments is one image paragraph per
         // image; C2-M-065: raw nodes alone are blocks.
         let all_raw = solid.iter().all(|&n| self.is_raw(n));
-        let images = solid.iter().any(|&n| self.dom.is(n, "img"))
-            && solid
-                .iter()
-                .all(|&n| self.dom.is(n, "img") || self.dom.is_comment(n));
-        if all_raw || images {
+        if all_raw || self.is_image_run(&solid) {
             for n in solid {
                 out.extend(self.read(n, reader));
             }
@@ -978,11 +1004,7 @@ impl Cx {
         if next.is_some_and(|&e| self.dom.is(e, "img")) {
             return true;
         }
-        let kids = self.dom.children(p);
-        kids.iter().any(|&k| self.dom.is(k, "img"))
-            && kids
-                .iter()
-                .all(|&k| self.dom.is(k, "img") || self.dom.is_blank(k) || self.dom.is_comment(k))
+        self.is_image_run(self.dom.children(p))
     }
 
     /// C2-M-012, C2-M-013: an item holds a run that was read as a paragraph

@@ -59,11 +59,9 @@ jobs:
           "$RUNNER_TEMP/complexity-venv/bin/pip" install --disable-pip-version-check lizard==1.24.3
           "$RUNNER_TEMP/complexity-venv/bin/python" tools/check_complexity.py
       - name: Conformance corpus of the specification and tree fixtures
-        run: cargo test --test conformance
+        run: cargo test --test conformance -- --test-threads=4
       - name: Specification examples and clause tests
-        run: cargo test -- --skip c2_fixed_oracle_corpus_and_clause_differences
-      - name: Fixed oracle corpus and recorded clause differences
-        run: cargo test --test corpus
+        run: cargo test -- --test-threads=4
 
   # The public API as downstreams consume it: the packaged crate from a path
   # dependency, the wasm32-wasip1 command that carve-go and hugo-carve run,

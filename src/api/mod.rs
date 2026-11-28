@@ -515,6 +515,12 @@ impl Carve {
         &self.writers
     }
 
+    /// Whether this host has registered the named qualified extension.
+    #[must_use]
+    pub fn has_extension(&self, name: &str) -> bool {
+        self.extensions.declaration(name).is_some()
+    }
+
     /// Adds a writer; see [`Writers::register`].
     ///
     /// # Errors
@@ -752,7 +758,6 @@ impl Carve {
             return Ok(parsed);
         }
         let mut value = parsed.tree.value()?;
-        let mut failed = self.claim_standard_tabs(&mut value, &opener);
         let claimed = if self.matchers.is_empty() {
             Vec::new()
         } else {
@@ -762,6 +767,7 @@ impl Carve {
         };
         // C2-X-005: outer nodes first, so a claimed body keeps its inline and
         // fence candidates core in the fallback and claims them in the slots.
+        let mut failed = self.claim_standard_tabs(&mut value, &opener);
         failed.extend(self.claim_standard(&mut value));
         let top = parsed.tree.top.take();
         // The standard claims are engine code and each host claim was read
