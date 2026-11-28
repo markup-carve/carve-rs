@@ -1009,6 +1009,7 @@ impl Cx {
 
     pub(crate) fn html_image(&mut self, id: Id) -> Vec<Value> {
         let src = self.dom.attr(id, "src").map(str::to_string);
+        let absent = src.is_none();
         let safe = src.and_then(|s| self.safe_url(id, &s));
         let long = self.dom.attr(id, "longdesc").map(str::to_string);
         let long_safe = long.and_then(|l| self.safe_url(id, &l));
@@ -1046,6 +1047,10 @@ impl Cx {
         }
         self.attrs(id, &["src", "alt", "title", "longdesc"], false)
             .apply(&mut m);
+        // C2-M-050: an absent `src` keeps the image; only a denied one falls back to its alt text (C2-M-051).
+        if absent {
+            return vec![Value::Object(m)];
+        }
         with_destination(Value::Object(m))
     }
 }
