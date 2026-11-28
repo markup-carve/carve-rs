@@ -1,0 +1,98 @@
+use serde_json::{Value, json};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn run(args: &[&str], input: &str) -> (i32, String, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    (
+        output.status.code().unwrap(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+#[test]
+fn supplied_tree_refuses_an_unregistered_required_extension_for_both_commands() {
+    let (_, ast, _) = run(
+        &[
+            "ast",
+            "--no-positions",
+            "--extensions",
+            r#"["carve.wiki"]"#,
+            "-",
+        ],
+        "See :wiki[Main]\n",
+    );
+    let mut tree: Value = serde_json::from_str(&ast).unwrap();
+    tree["extensions"][0]["required"] = json!(true);
+    let supplied = tree.to_string();
+    for command in ["fmt", "render"] {
+        let (status, stdout, stderr) = run(&[command, "--from-ast", "-"], &supplied);
+        assert_eq!((status, stdout.as_str()), (2, ""));
+        assert!(
+            stderr.contains("carve[ast-json-invalid]: /extensions/0:"),
+            "{stderr}"
+        );
+
+        let (status, _, stderr) = run(
+            &[
+                command,
+                "--from-ast",
+                "--extensions",
+                r#"["carve.wiki"]"#,
+                "-",
+            ],
+            &supplied,
+        );
+        assert_eq!(status, 0, "{command}: {stderr}");
+    }
+}
+
+#[test]
+fn either_spoiler_name_claims_both_forms_and_inline_has_no_slot() {
+    let source = "A :spoiler[secret] word.\n\n::: spoiler \"Hint\"\nHidden body.\n:::\n";
+    for name in ["carve.spoiler", "carve.spoilerBlock"] {
+        let list = format!("[\"{name}\"]");
+        let (status, html, stderr) = run(&["render", "--extensions", &list, "-"], source);
+        assert_eq!(status, 0, "{name}: {stderr}");
+        assert!(
+            html.contains("<span class=\"spoiler\">secret</span>"),
+            "{html}"
+        );
+        assert!(html.contains("<details class=\"spoiler\">"), "{html}");
+
+        let (status, ast, stderr) = run(
+            &["ast", "--no-positions", "--extensions", &list, "-"],
+            source,
+        );
+        assert_eq!(status, 0, "{name}: {stderr}");
+        let tree: Value = serde_json::from_str(&ast).unwrap();
+        let declarations = tree["extensions"].as_array().unwrap();
+        assert!(
+            declarations
+                .iter()
+                .any(|d| d["name"] == "carve.spoiler" && d["slots"] == json!([]))
+        );
+        assert!(
+            declarations
+                .iter()
+                .any(|d| d["name"] == "carve.spoilerBlock")
+        );
+        let inline = &tree["children"][0]["children"][1];
+        assert_eq!(inline["name"], "carve.spoiler");
+        assert!(inline.get("slots").is_none(), "{inline}");
+    }
+}
