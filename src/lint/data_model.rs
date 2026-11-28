@@ -864,11 +864,13 @@ impl<'a> TreeFacts<'a> {
         document: Option<crate::view::V<'v>>,
         generated: Option<&HashMap<usize, String>>,
         raw_html: bool,
+        source_len: usize,
     ) -> Self {
         let mut seen = HashMap::new();
         let mut ids = Vec::new();
         let mut keyed = std::collections::HashSet::new();
         let mut footnote_refs = HashMap::<u64, usize>::new();
+        let mut anchor_names = Vec::new();
         let mut taken = crate::resolve::slug::Taken::default();
         reserve_generated_prefixes(values, &mut taken);
         let collisions = !taken.is_empty();
@@ -908,6 +910,41 @@ impl<'a> TreeFacts<'a> {
             {
                 add_raw_html_ids(raw, range.kind, range.start, &mut ids, &mut seen);
             }
+            if matches!(
+                range.kind,
+                "link" | "autolink" | "footnote_ref" | "inline_footnote"
+            ) && (range.kind != "link" || value.get("href").is_some())
+                && let Some(pairs) = value.at("attrs").at("keyValues").as_array()
+            {
+                for pair in pairs {
+                    let pair = pair.as_array();
+                    let key = pair
+                        .and_then(crate::view::Arr::first)
+                        .and_then(crate::view::V::as_str);
+                    if key.is_some_and(|key| key.eq_ignore_ascii_case("name"))
+                        && let Some(name) = pair
+                            .and_then(|pair| pair.get(1))
+                            .and_then(crate::view::V::as_str)
+                    {
+                        anchor_names.push(name);
+                    }
+                }
+            }
+        }
+        // C2-H-022: the `name` of a rendered `a` is a target too, read after the tree ids as carve-js reads the HTML.
+        for name in anchor_names {
+            push_id(
+                &mut ids,
+                &mut seen,
+                IdRec {
+                    id: Cow::Owned(name.to_owned()),
+                    owner: "html",
+                    start: source_len,
+                    heading_text: None,
+                    rendered: true,
+                    xref: false,
+                },
+            );
         }
         let document = document.map(|document| {
             Box::new(move || document.to_value()) as Box<dyn Fn() -> serde_json::Value + 'a>
