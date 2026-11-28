@@ -1,4 +1,4 @@
-//! `migrate-ast` reads a 0.1 tree at the nesting limits, past serde_json's default bound of 128, and refuses
+//! `migrate-ast` reads a 0.1 tree at the nesting limits, past `serde_json`'s default bound of 128, and refuses
 //! a deeper one with a diagnostic (C2-A-171).
 
 use carve::api::{self, MigrateOptions};
@@ -33,7 +33,7 @@ fn migrate(text: String) -> Result<api::Migrated, api::Error> {
 }
 
 fn refusal(text: String) -> String {
-    let error = migrate(text).err().expect("refused");
+    let error = migrate(text).expect_err("refused");
     assert_eq!(error.category(), "ast-json-invalid");
     error.to_string()
 }
