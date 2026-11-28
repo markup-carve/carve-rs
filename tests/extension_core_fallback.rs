@@ -116,3 +116,31 @@ fn an_unqualified_inline_extension_in_the_fallback_is_its_core_span() {
         "inline_extension"
     );
 }
+
+#[test]
+fn details_around_tabs_keeps_a_core_fallback_with_and_without_renderers() {
+    let source = "::::: details \"X\"\n:::: tabs\n::: tab \"A\"\nBody.\n:::\n::::\n:::::\n";
+    let fallback = json!([
+        {"type": "paragraph", "children": [
+            {"type": "strong", "children": [{"type": "text", "value": "X"}]}
+        ]},
+        {"type": "div", "attrs": {"classes": ["tabs"]}, "children": [
+            {"type": "div", "attrs": {"classes": ["tab"]},
+             "title": [{"type": "text", "value": "A"}],
+             "children": [{"type": "paragraph", "children": [
+                 {"type": "text", "value": "Body."}
+             ]}]}
+        ]}
+    ]);
+    let html_without = "<p><strong>X</strong></p>\n<div class=\"tabs\">\n  <div class=\"tab\">\n    <p class=\"admonition-title\">A</p>\n    <p>Body.</p>\n  </div>\n</div>";
+    let html_with = "<details>\n  <summary>X</summary>\n  <div class=\"tabs\" role=\"group\" aria-label=\"Tabs\"><input type=\"radio\" name=\"tabs-1\" id=\"tabs-1-0\" checked><label for=\"tabs-1-0\">A</label><div class=\"tab-panel\" role=\"group\" aria-label=\"A\"><p>Body.</p></div></div>\n</details>";
+    for (renderer, html) in [(false, html_without), (true, html_with)] {
+        let carve = host(&["carve.details", "carve.tabs"], renderer);
+        let block = first_block(&carve, source);
+        assert_eq!(block["type"], "block_extension");
+        assert_eq!(block["name"], "carve.details");
+        assert_eq!(block["slots"]["body"][0]["name"], "carve.tabs");
+        assert_eq!(block["fallback"], fallback, "renderer: {renderer}");
+        assert_eq!(carve.render(source, &Options::default()).unwrap(), html);
+    }
+}
