@@ -39,3 +39,19 @@ fn nested_quote_pass_keeps_its_authored_spelling() -> Result<(), Box<dyn std::er
     }
     Ok(())
 }
+
+#[test]
+fn cc_2323_long_kind_pass_keeps_authored_spelling() -> Result<(), Box<dyn std::error::Error>> {
+    for lines in [682, 1820] {
+        let source = "[a *[a][]*[x]: /u\n".repeat(lines);
+        let result = Carve::new().format_with_diagnostics(&source, &WriteOptions::default())?;
+        assert_eq!(result.output, source);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .all(|d| d.code != "writer-refused")
+        );
+    }
+    Ok(())
+}
