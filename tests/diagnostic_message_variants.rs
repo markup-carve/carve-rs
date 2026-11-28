@@ -78,3 +78,41 @@ fn c2_w_107_percent_decoded_exact_fragment_is_not_broken() {
         "{findings:?}"
     );
 }
+
+fn fragment_findings(source: &str) -> Vec<String> {
+    lint(source, &LintOptions::default())
+        .into_iter()
+        .filter(|finding| finding.code == "broken-fragment-link")
+        .map(|finding| finding.message)
+        .collect()
+}
+
+#[test]
+fn c2_h_022_name_of_a_rendered_a_is_a_fragment_target() {
+    for source in [
+        "[a](#n1) [b](/x){name=n1}\n",
+        "[a](#n1) <https://e.x>{name=n1}\n",
+        "[a](#n1) [b][r]{Name=n1}\n\n[r]: /r\n",
+        "[a](#n1) x[^1]{name=n1}\n\n[^1]: note\n",
+        "[a](#n1) x^[note]{name=n1}\n",
+    ] {
+        assert_eq!(fragment_findings(source), Vec::<String>::new(), "{source}");
+    }
+}
+
+#[test]
+fn c2_h_022_name_outside_an_a_is_no_fragment_target() {
+    for source in [
+        "[a](#n1) [b]{name=n1}\n",
+        "[a](#n1) [b][nope]{name=n1}\n",
+        "[a](#n1) ![i](/i.png){name=n1}\n",
+    ] {
+        assert_eq!(fragment_findings(source).len(), 1, "{source}");
+    }
+    assert_eq!(
+        fragment_findings("[a](#N1) [b](/x){name=n1}\n"),
+        [
+            "Link to \"#N1\" matches no id; the id \"n1\" differs only in case, and fragment links are case-sensitive, so the link goes nowhere."
+        ]
+    );
+}
