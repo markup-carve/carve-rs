@@ -86,7 +86,11 @@ fn color_swatch_values() {
         swatch(":color[#ff8800]", default())
     );
     assert!(swatch(":color[rgb(1 2 3 / 50%)]", default()).contains("swatch-chip"));
-    assert!(!swatch(":color[notacolor]", default()).contains("swatch"));
+    assert_eq!(swatch(":color[notacolor]", default()), "<p>notacolor</p>");
+    assert_eq!(
+        swatch("A :color[nope] and :color[banana]{.k} dot.\n", default()),
+        "<p>A nope and <span class=\"k\">banana</span> dot.</p>"
+    );
 }
 
 #[test]

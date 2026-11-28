@@ -318,7 +318,8 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
         children.as_array().map_or(&[][..], Vec::as_slice),
         &mut text,
     );
-    let value = safe_color(&text)?;
+    // C2-X-074: every `:color[value]` is claimed; a value that is no color writes the fallback.
+    let value = safe_color(&text).unwrap_or_else(|| text.trim_matches(js_space).to_string());
     Some(json!({
         "type": "inline_extension",
         "name": "carve.colorSwatch",
@@ -429,6 +430,14 @@ impl Renderer for Swatch {
             .pointer("/props/value")
             .and_then(Value::as_str)
             .unwrap_or("");
+        if safe_color(value).is_none() {
+            // C2-X-035: the fallback of a node with attributes stands in a span that carries them.
+            let fallback = cx.render_inlines(node.get("fallback").unwrap_or(&Value::Null))?;
+            return Ok(match node.get("attrs") {
+                None | Some(Value::Null) => fallback,
+                Some(_) => format!("<span{}>{fallback}</span>", cx.attributes(node)),
+            });
+        }
         let contrast = has_key(&key_values(node.get("attrs")), "contrast");
         if let Some(color) = contrast.then(|| contrast_text(value)).flatten() {
             let mut cls = vec![Value::from("swatch-label")];
@@ -450,7 +459,7 @@ impl Renderer for Swatch {
 }
 
 /// `:color[value]` with its swatch renderer, in both channels. A value that
-/// is not a hex color, a color function or a named color stays core.
+/// is not a hex color, a color function or a named color writes the fallback.
 #[must_use]
 pub fn color_swatch(options: ColorSwatchOptions) -> Bundle {
     let swatch = || Box::new(Swatch(options)) as Box<dyn Renderer>;
