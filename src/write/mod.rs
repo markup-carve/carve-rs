@@ -2822,18 +2822,28 @@ fn seed_inline_parent_brackets<'t>(w: &mut Writer<'t>, block: V<'t>) {
         return;
     }
     for (n, after_span) in texts {
-        if !after_span && span_kinds != 3 {
-            continue;
+        seed_shared_text_brackets(w, n, span_kinds, has_link, after_span);
+    }
+}
+
+fn seed_shared_text_brackets(
+    w: &mut Writer<'_>,
+    n: V<'_>,
+    span_kinds: u8,
+    has_link: bool,
+    after_span: bool,
+) {
+    if !after_span && span_kinds != 3 {
+        return;
+    }
+    let bytes = text(n).as_bytes();
+    let mut before = None;
+    for (at, &b) in bytes.iter().enumerate() {
+        let kind = b == b'[' || (span_kinds == 3 && has_link && b == b']');
+        if kind && (!after_span || before != Some(b)) && !w.escapes_of(n).contains(&at) {
+            w.add_escape(n, at);
         }
-        let bytes = text(n).as_bytes();
-        let mut before = None;
-        for (at, &b) in bytes.iter().enumerate() {
-            let kind = b == b'[' || (span_kinds == 3 && has_link && b == b']');
-            if kind && (!after_span || before != Some(b)) && !w.escapes_of(n).contains(&at) {
-                w.add_escape(n, at);
-            }
-            before = Some(b);
-        }
+        before = Some(b);
     }
 }
 
