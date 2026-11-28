@@ -831,6 +831,20 @@ struct StandardExtensions {
     names: Vec<String>,
     host: Carve,
 }
+
+#[derive(serde::Deserialize)]
+struct RequiredExtensions {
+    #[serde(default)]
+    extensions: Vec<RequiredName>,
+    document: Option<Box<Self>>,
+}
+
+#[derive(serde::Deserialize)]
+struct RequiredName {
+    name: String,
+    required: bool,
+}
+
 impl StandardExtensions {
     fn accepts(&self, name: &str) -> bool {
         self.host.has_extension(name) || self.names.iter().any(|registered| registered == name)
@@ -838,16 +852,18 @@ impl StandardExtensions {
 
     fn decode_tree(&self, input: &str) -> Result<api::Tree, i32> {
         let tree = api::decode_tree(input).map_err(api_fail)?;
-        let value: Value = serde_json::from_str(&api::encode_tree(&tree))
-            .map_err(|e| fail("ast-json-invalid", e))?;
-        if let Some(declarations) = value["extensions"].as_array() {
-            for (index, declaration) in declarations.iter().enumerate() {
-                if declaration["required"] == true
-                    && !self.accepts(declaration["name"].as_str().unwrap_or(""))
-                {
+        let header: RequiredExtensions =
+            serde_json::from_str(input).map_err(|e| fail("ast-json-invalid", e))?;
+        let mut headers = vec![(&header, "")];
+        if let Some(document) = header.document.as_deref() {
+            headers.push((document, "/document"));
+        }
+        for (header, prefix) in headers {
+            for (index, declaration) in header.extensions.iter().enumerate() {
+                if declaration.required && !self.accepts(&declaration.name) {
                     return Err(fail(
                         "ast-json-invalid",
-                        format!("/extensions/{index}: an unknown required extension"),
+                        format!("{prefix}/extensions/{index}: an unknown required extension"),
                     ));
                 }
             }
