@@ -25,6 +25,75 @@ fn c2_a_044_reader_replaces_nul_in_ingested_strings() {
     assert_eq!(written["children"][0]["children"][0]["value"], "a\u{fffd}b");
 }
 
+fn block_extension_tree() -> Value {
+    let nodes = load("nodes.json");
+    nodes["trees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "block-extension")
+        .unwrap()["tree"]
+        .clone()
+}
+
+#[test]
+fn c2_a_132_resource_reference_bound() {
+    let mut references = block_extension_tree();
+    references["children"][0]["resourceIds"] = serde_json::json!(vec!["r1"; 4096]);
+    assert!(read_tree_value(references.clone()).is_ok());
+    references["children"][0]["resourceIds"] = serde_json::json!(vec!["r1"; 4097]);
+    assert!(matches!(
+        read_tree_value(references),
+        Err(TreeError::Reader { path, reason })
+            if path == "/children/0" && reason == "more than 4096 resource references"
+    ));
+}
+
+#[test]
+fn c2_a_132_payload_byte_bound() {
+    let mut payload = block_extension_tree();
+    payload["children"][0]["payload"][0]["value"] = Value::String("x".repeat(8 * 1024 * 1024));
+    assert!(read_tree_value(payload.clone()).is_ok());
+    payload["children"][0]["payload"][0]["value"] = Value::String("x".repeat(8 * 1024 * 1024 + 1));
+    assert!(matches!(
+        read_tree_value(payload),
+        Err(TreeError::Reader { path, .. }) if path == "/children/0/payload"
+    ));
+
+    let mut structured = block_extension_tree();
+    structured["children"][0]["payload"][0]["value"] =
+        serde_json::json!({"text": "x".repeat(8 * 1024 * 1024)});
+    assert!(matches!(
+        read_tree_value(structured),
+        Err(TreeError::Reader { path, .. }) if path == "/children/0/payload"
+    ));
+}
+
+#[test]
+fn c2_a_132_metadata_depth_bound() {
+    let mut metadata = serde_json::json!({"kind":"string","value":"x"});
+    for _ in 0..63 {
+        metadata = serde_json::json!({"kind":"list","value":[metadata]});
+    }
+    let accepted = serde_json::json!({
+        "type":"document", "astVersion":"2.0", "children":[],
+        "metadata":{"fields":{"deep":metadata}}
+    });
+    assert!(read_tree_value(accepted.clone()).is_ok());
+    let metadata =
+        serde_json::json!({"kind":"list","value":[accepted["metadata"]["fields"]["deep"].clone()]});
+    let tree = serde_json::json!({
+        "type":"document", "astVersion":"2.0", "children":[],
+        "metadata":{"fields":{"deep":metadata}}
+    });
+    assert!(matches!(
+        read_tree_value(tree),
+        Err(TreeError::Reader { path, reason })
+            if path.starts_with("/metadata/fields/deep/")
+                && reason == "more than 64 nested metadata values"
+    ));
+}
+
 /// `(file/tree id, cause)` of the positive trees.
 const POSITIVE_HELD: Holds = &[];
 

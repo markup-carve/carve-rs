@@ -664,6 +664,7 @@ fn check_reader(root: &Value) -> Result<(), TreeError> {
     let resources = resource_ids(root)?;
     let header_ids = header_ids(root);
     check_snippet_modes(root)?;
+    let mut resource_references = 0usize;
     let mut pending = vec![(root, String::new())];
     while let Some((value, path)) = pending.pop() {
         match value {
@@ -677,6 +678,9 @@ fn check_reader(root: &Value) -> Result<(), TreeError> {
             }
             Value::Object(map) => {
                 check_object(value, &path, &declarations, &resources, &header_ids)?;
+                if value.get("type").is_some() {
+                    check_supplied_bounds(value, &path, &mut resource_references)?;
+                }
                 pending.extend(
                     map.iter()
                         .filter(|(key, _)| !matches!(key.as_str(), "data" | "props"))
@@ -687,6 +691,102 @@ fn check_reader(root: &Value) -> Result<(), TreeError> {
         }
     }
     Ok(())
+}
+
+/// C2-A-132: bounds apply across the supplied tree, including nodes in metadata.
+fn check_supplied_bounds(
+    node: &Value,
+    path: &str,
+    resource_references: &mut usize,
+) -> Result<(), TreeError> {
+    if let Some(fields) = node.pointer("/metadata/fields").and_then(Value::as_object) {
+        let mut pending: Vec<(&Value, usize, String)> = fields
+            .iter()
+            .map(|(name, value)| (value, 1, format!("{path}/metadata/fields/{name}")))
+            .collect();
+        while let Some((value, depth, at)) = pending.pop() {
+            if depth > 64 {
+                return Err(reader(&at, "more than 64 nested metadata values"));
+            }
+            match value["kind"].as_str() {
+                Some("list") => {
+                    for (i, child) in value["value"].as_array().into_iter().flatten().enumerate() {
+                        pending.push((child, depth + 1, format!("{at}/value/{i}")));
+                    }
+                }
+                Some("map") => {
+                    for (name, child) in value["value"]
+                        .as_object()
+                        .into_iter()
+                        .flat_map(|m| m.iter())
+                    {
+                        pending.push((child, depth + 1, format!("{at}/value/{name}")));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let ty = node["type"].as_str().unwrap_or("");
+    if ty == "image" && node["resourceId"].is_string() {
+        *resource_references += 1;
+    }
+    if matches!(ty, "inline_extension" | "block_extension") {
+        *resource_references += node["resourceIds"].as_array().map_or(0, Vec::len);
+        let mut bytes = 0usize;
+        for payload in node["payload"].as_array().into_iter().flatten() {
+            let value = &payload["value"];
+            let remaining = (8 * 1024 * 1024usize).saturating_sub(bytes);
+            let next = if let Some(text) = value.as_str() {
+                text.len()
+            } else {
+                let mut counter = PayloadByteCounter {
+                    remaining,
+                    written: 0,
+                };
+                if serde_json::to_writer(&mut counter, value).is_err() {
+                    return Err(reader(
+                        &format!("{path}/payload"),
+                        "decoded extension payload exceeds 8 MiB",
+                    ));
+                }
+                counter.written
+            };
+            bytes = bytes.saturating_add(next);
+            if bytes > 8 * 1024 * 1024 {
+                return Err(reader(
+                    &format!("{path}/payload"),
+                    "decoded extension payload exceeds 8 MiB",
+                ));
+            }
+        }
+    }
+    if *resource_references > 4096 {
+        return Err(reader(path, "more than 4096 resource references"));
+    }
+    Ok(())
+}
+
+/// Counts JSON bytes without retaining the encoded payload in memory.
+struct PayloadByteCounter {
+    remaining: usize,
+    written: usize,
+}
+
+impl std::io::Write for PayloadByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() > self.remaining {
+            return Err(std::io::Error::other("payload byte bound exceeded"));
+        }
+        self.remaining -= buf.len();
+        self.written += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Whether the list `key` of a node of type `ty` holds inline nodes, by its schema row.
