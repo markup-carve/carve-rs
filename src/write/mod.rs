@@ -2801,30 +2801,35 @@ fn seed_shared_bracket_kinds<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
 }
 
 fn seed_inline_parent_brackets<'t>(w: &mut Writer<'t>, block: V<'t>) {
-    let mut pending: Vec<N<'t>> = children(block).iter().collect();
+    let mut pending: Vec<N<'t>> = children(block).iter().rev().collect();
     let mut texts = Vec::new();
     let mut span_kinds = 0;
     let mut has_link = false;
+    let mut seen_span = false;
     while let Some(n) = pending.pop() {
         if ty(n) == "text" {
-            texts.push(n);
+            texts.push((n, seen_span));
         } else {
             has_link |= ty(n) == "link";
             if ty(n) == "span" {
                 span_kinds |= escaped_span_bracket_kinds(w, n);
+                seen_span = true;
             }
-            pending.extend(children(n));
+            pending.extend(children(n).iter().rev());
         }
     }
     if span_kinds & 1 == 0 {
         return;
     }
-    for n in texts {
+    for (n, after_span) in texts {
+        if !after_span && span_kinds != 3 {
+            continue;
+        }
         let bytes = text(n).as_bytes();
         let mut before = None;
         for (at, &b) in bytes.iter().enumerate() {
             let kind = b == b'[' || (span_kinds == 3 && has_link && b == b']');
-            if kind && before != Some(b) && !w.escapes_of(n).contains(&at) {
+            if kind && (!after_span || before != Some(b)) && !w.escapes_of(n).contains(&at) {
                 w.add_escape(n, at);
             }
             before = Some(b);

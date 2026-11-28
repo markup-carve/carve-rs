@@ -56,6 +56,17 @@ fn span_bracket_kind_reaches_text_after_sibling_spans() {
         "[\\[]{.c}\\[[]\n",
     );
     supplied(
+        &json!([{"type": "text", "value": "["}, span("["), {"type": "text", "value": "[x]"}]),
+        "[[\\[]{.c}\\[x]\n",
+    );
+    supplied(
+        &json!([
+            {"type": "text", "value": "["}, span("["), span("]"), span("["),
+            {"type": "text", "value": "[x]"}
+        ]),
+        "\\[[\\[]{.c}[\\]]{.c}[\\[]{.c}\\[x]\n",
+    );
+    supplied(
         &json!([
             {"type": "text", "value": "*/"}, span("["), span("]"),
             {"type": "span", "attrs": {"classes": ["d"]}, "children": [span("[")]},
