@@ -849,18 +849,16 @@ fn reads_as_collapsed(w: &mut Writer<'_>, node: V<'_>, candidate: &str, key: &st
         let parsed = children(chunk.parse_keys(w, Some(&keys)))
             .single()
             .and_then(|p| children(p).single())
-            .filter(|link| ty(*link) == "link" && s(*link, "key") == Some(key))
-            .map(V::to_value);
-        let reads = parsed
-            .as_ref()
-            .is_some_and(|link| super::node::lists_equal(children(V::Json(link)), children(node)));
+            .filter(|link| ty(*link) == "link" && s(*link, "key") == Some(key));
+        let reads =
+            parsed.is_some_and(|link| super::node::lists_equal(children(link), children(node)));
         let retained = candidate.len().saturating_add(key.len());
         if w.collapsed_candidate_chars.saturating_add(retained) <= MAX_COLLAPSED_CANDIDATE_CHARS {
             w.collapsed_candidate_chars += retained;
             w.collapsed_candidates
                 .entry(key.to_string())
                 .or_default()
-                .insert(candidate.to_string(), parsed);
+                .insert(candidate.to_string(), parsed.map(V::to_value));
         }
         reads
     };
