@@ -38,12 +38,17 @@ pub const STAGES: [&str; 2] = ["referenceResolution", "tableAlignment"];
 pub const STAGES_EXPANDED: [&str; 3] =
     ["includeExpansion", "referenceResolution", "tableAlignment"];
 
+/// The destination and the tooltip of a link reference definition.
+pub(crate) type Definition<'a> = (&'a str, Option<&'a str>);
+
 /// One result field.
 enum Res<'a> {
     Number(i64),
     GeneratedId(&'a str),
     Href(&'a str),
-    Src(&'a str),
+    /// C2-A-115: a link resolved through a definition, with the definition's tooltip.
+    LinkRef(&'a str, Option<&'a str>),
+    Src(&'a str, Option<&'a str>),
     Expansion(&'a str),
     Spans(Option<i64>, Option<i64>),
     Aligns(
@@ -84,9 +89,15 @@ fn clear_inline_result(node: &mut Node<'_>) {
         }
         Node::FootnoteRef(x) => x.number = None,
         Node::Heading(x) => x.generated_id = None,
-        Node::Image(x) if x.ref_form.is_some() => x.src = None,
+        Node::Image(x) if x.ref_form.is_some() => {
+            x.src = None;
+            x.tooltip = None;
+        }
         Node::InlineFootnote(x) => x.number = None,
-        Node::Link(x) if x.ref_form.is_some() => x.href = None,
+        Node::Link(x) if x.ref_form.is_some() => {
+            x.href = None;
+            x.tooltip = None;
+        }
         Node::Math(x) => x.number = None,
         _ => {}
     }
@@ -501,7 +512,7 @@ fn panel_targets<'a>(group: &crate::ast::FigureGroup<'a>, targets: &mut HashMap<
 struct Index<'a, 'f> {
     /// C2-N-054, C2-N-055: the definitions by file, for an expanded tree.
     files: Option<&'f files::Files<'a>>,
-    links: HashMap<&'a str, &'a str>,
+    links: HashMap<&'a str, Definition<'a>>,
     abbrs: HashMap<&'a str, &'a str>,
     /// The id of each heading with one, and the first heading for each folded plain text.
     heading_ids: Vec<&'a str>,
@@ -522,7 +533,7 @@ impl<'a> Index<'a, '_> {
         for c in doc.children.iter() {
             match c {
                 Node::LinkReferenceDefinition(d) => {
-                    links.entry(d.key).or_insert(d.href);
+                    links.entry(d.key).or_insert((d.href, d.tooltip));
                 }
                 Node::AbbreviationDef(d) => {
                     abbrs.entry(d.key).or_insert(d.expansion);
@@ -547,8 +558,8 @@ impl<'a> Index<'a, '_> {
         match n {
             Node::Link(l) if l.namespace == Some("link") => {
                 let Some(key) = l.key else { return };
-                if let Some(href) = self.link(n, key) {
-                    res.insert(a, Res::Href(href));
+                if let Some((href, tooltip)) = self.link(n, key) {
+                    res.insert(a, Res::LinkRef(href, tooltip));
                 } else if !matches!(l.ref_form, Some(crate::ast::LinkRefForm::Shortcut)) {
                     if let Some(id) = self.heading_target(key, arena) {
                         res.insert(a, Res::Href(arena.str(&format!("#{id}"))));
@@ -556,8 +567,8 @@ impl<'a> Index<'a, '_> {
                 }
             }
             Node::Image(i) if i.namespace == Some("link") => {
-                if let Some(src) = i.key.and_then(|k| self.link(n, k)) {
-                    res.insert(a, Res::Src(src));
+                if let Some((src, tooltip)) = i.key.and_then(|k| self.link(n, k)) {
+                    res.insert(a, Res::Src(src, tooltip));
                 }
             }
             Node::Xref(x) => {
@@ -574,7 +585,7 @@ impl<'a> Index<'a, '_> {
         }
     }
 
-    fn link(&self, n: &Node<'_>, key: &str) -> Option<&'a str> {
+    fn link(&self, n: &Node<'_>, key: &str) -> Option<Definition<'a>> {
         match self.files {
             Some(f) => f.link(n, key),
             None => self.links.get(key).copied(),
@@ -668,7 +679,14 @@ fn set<'a>(n: &mut Node<'a>, r: &Res<'a>) {
         (Node::Heading(x), Res::GeneratedId(v)) => x.generated_id = Some(*v),
         (Node::Link(x), Res::Href(v)) => x.href = Some(*v),
         (Node::Xref(x), Res::Href(v)) => x.href = Some(*v),
-        (Node::Image(x), Res::Src(v)) => x.src = Some(*v),
+        (Node::Link(x), Res::LinkRef(v, t)) => {
+            x.href = Some(*v);
+            x.tooltip = *t;
+        }
+        (Node::Image(x), Res::Src(v, t)) => {
+            x.src = Some(*v);
+            x.tooltip = *t;
+        }
         (Node::Abbreviation(x), Res::Expansion(v)) => x.expansion = Some(*v),
         (Node::TableCell(x), Res::Spans(c, r)) => {
             x.colspan = *c;

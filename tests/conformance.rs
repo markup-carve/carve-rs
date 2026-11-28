@@ -30,13 +30,32 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-1284", "html"),
     ("CC-1286", "html"),
     ("CC-2228", "html"),
+    // carve#6973: the pinned expectation lacks the tooltip the ruling adds; the next spec pin bump drops these.
+    ("CC-102", "children"),
+    ("CC-1787", "children"),
+    ("CC-1791", "children"),
+    ("CC-1793", "children"),
+    ("CC-1794", "children"),
+    ("CC-1796", "children"),
+    ("CC-1890", "children"),
+    ("CC-1892", "children"),
+    ("CC-1895", "children"),
+    ("CC-1897", "children"),
+    ("CC-1899", "children"),
 ];
 
 /// `(entry id, checked field)` of `c2_t_005_parse_and_render_clause_diagnostics` held.
 const DIAGNOSTICS_HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of `c2_conformance_examples` held.
-const EXAMPLES_HELD: &[(&str, &str)] = &[];
+const EXAMPLES_HELD: &[(&str, &str)] = &[
+    // carve#6973: the pinned expectation lacks the tooltip the ruling adds; the next spec pin bump drops these.
+    ("html-51", "tree"),
+    ("syntax-blocks-276", "tree"),
+    ("syntax-blocks-290", "tree"),
+    ("syntax-blocks-296", "tree"),
+    ("syntax-inline-67", "tree"),
+];
 
 /// `(entry id, checked field)` of `c2_t_005_tree_clause_cases` held.
 const TREE_CASES_HELD: &[(&str, &str)] = &[];
@@ -45,7 +64,16 @@ const TREE_CASES_HELD: &[(&str, &str)] = &[];
 const REFUSALS_HELD: &[(&str, &str)] = &[];
 
 /// `(tree id, checked field)` of `c2_a_tree_gate_fixtures` held.
-const TREES_HELD: &[(&str, &str)] = &[];
+const TREES_HELD: &[(&str, &str)] = &[
+    // carve#6973: the pinned expectation lacks the tooltip the ruling adds; the next spec pin bump drops these.
+    ("html-51", "tree"),
+    ("syntax-blocks-276", "tree"),
+    ("syntax-blocks-290", "tree"),
+    ("syntax-blocks-296", "tree"),
+    ("syntax-inline-67", "tree"),
+    ("writer-43", "tree"),
+    ("writer-47", "tree"),
+];
 
 /// A case with extensions or a host runs through the JSON boundary in
 /// `api_standard.rs`, not through the core calls of this gate.

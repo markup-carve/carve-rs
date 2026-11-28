@@ -25,7 +25,7 @@ pub fn inner(n: &Node<'_>) -> usize {
 struct File<'a> {
     id: Option<&'a str>,
     parent: Option<usize>,
-    links: HashMap<&'a str, &'a str>,
+    links: HashMap<&'a str, super::Definition<'a>>,
     abbrs: HashMap<&'a str, &'a str>,
     notes: HashMap<&'a str, usize>,
     /// The include node that read this file (C2-N-087).
@@ -87,7 +87,7 @@ impl<'a> Files<'a> {
         for c in top {
             match c {
                 Node::LinkReferenceDefinition(d) => {
-                    file.links.entry(d.key).or_insert(d.href);
+                    file.links.entry(d.key).or_insert((d.href, d.tooltip));
                 }
                 Node::AbbreviationDef(d) => {
                     file.abbrs.entry(d.key).or_insert(d.expansion);
@@ -260,7 +260,7 @@ impl<'a> Files<'a> {
 
     /// C2-N-054: the destination of a link key, own file first, then outward.
     #[must_use]
-    pub fn link(&self, n: &Node<'_>, key: &str) -> Option<&'a str> {
+    pub fn link(&self, n: &Node<'_>, key: &str) -> Option<super::Definition<'a>> {
         self.chain(n, |f| f.links.get(key).copied())
     }
 
