@@ -211,20 +211,18 @@ pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside:
         || nested_combined_run(node, if bit == 2 { '*' } else { '/' })
         || braced_by_content(node, if bit == 2 { '*' } else { '/' })
         || (kinds_below(w, node) != 0
-            && nested_braced_closer(w, node, flags | inside, if bit == 2 { '*' } else { '/' }))
+            && nested_pairing_mark(node, if bit == 2 { '*' } else { '/' }))
 }
 
-/// A braced child can expose a mark in its content to its parent's bare closer.
-fn nested_braced_closer(w: &mut Writer<'_>, node: V<'_>, flags: u32, mark: char) -> bool {
+/// A nested child can expose a pairing mark to its parent's bare closer.
+fn nested_pairing_mark(node: V<'_>, mark: char) -> bool {
     children(node).iter().any(|child| {
-        let (bit, inside) = match ty(child) {
-            "emphasis" => (1, IN_EMPHASIS),
-            "strong" => (2, IN_STRONG),
+        let child_mark = match ty(child) {
+            "emphasis" => '/',
+            "strong" => '*',
             _ => return false,
         };
-        let child_mark = if bit == 2 { '*' } else { '/' };
         nested_closing_mark(children(child), mark, child_mark)
-            && braced_pair(w, child, flags, bit, inside)
     })
 }
 
@@ -285,6 +283,7 @@ fn nested_closing_mark(nodes: Arr<'_>, mark: char, child_mark: char) -> bool {
                 if ch == mark
                     && before.is_some_and(|c| !crate::chars::is_flank_space(c))
                     && before != Some(mark)
+                    && (before != Some('{') || earlier_child_mark)
                     && chars.peek() != Some(&mark)
                     && chars.peek().is_none_or(|&c| {
                         !crate::chars::is_word(c)
