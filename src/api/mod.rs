@@ -515,6 +515,12 @@ impl Carve {
         &self.writers
     }
 
+    /// Whether this host has registered the named qualified extension.
+    #[must_use]
+    pub fn has_extension(&self, name: &str) -> bool {
+        self.extensions.declaration(name).is_some()
+    }
+
     /// Adds a writer; see [`Writers::register`].
     ///
     /// # Errors

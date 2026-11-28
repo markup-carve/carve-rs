@@ -831,7 +831,46 @@ struct StandardExtensions {
     names: Vec<String>,
     host: Carve,
 }
+
+#[derive(serde::Deserialize)]
+struct RequiredExtensions {
+    #[serde(default)]
+    extensions: Vec<RequiredName>,
+    document: Option<Box<Self>>,
+}
+
+#[derive(serde::Deserialize)]
+struct RequiredName {
+    name: String,
+    required: bool,
+}
+
 impl StandardExtensions {
+    fn accepts(&self, name: &str) -> bool {
+        self.host.has_extension(name) || self.names.iter().any(|registered| registered == name)
+    }
+
+    fn decode_tree(&self, input: &str) -> Result<api::Tree, i32> {
+        let tree = api::decode_tree(input).map_err(api_fail)?;
+        let header: RequiredExtensions =
+            serde_json::from_str(input).map_err(|e| fail("ast-json-invalid", e))?;
+        let mut headers = vec![(&header, "")];
+        if let Some(document) = header.document.as_deref() {
+            headers.push((document, "/document"));
+        }
+        for (header, prefix) in headers {
+            for (index, declaration) in header.extensions.iter().enumerate() {
+                if declaration.required && !self.accepts(&declaration.name) {
+                    return Err(fail(
+                        "ast-json-invalid",
+                        format!("{prefix}/extensions/{index}: an unknown required extension"),
+                    ));
+                }
+            }
+        }
+        Ok(tree)
+    }
+
     fn from_args(args: &Args) -> Result<Self, i32> {
         let mut standard = Self::from_catalog(args)?;
         // A listed `carve.smartQuotes` already took the locale.
@@ -910,6 +949,7 @@ impl StandardExtensions {
         }
         let render = args.command == "render";
         let mut host = Carve::new();
+        let mut spoiler_enabled = false;
         for name in &names {
             // `carve.tab` has neither a matcher nor a transform: the matcher
             // of its parent claims it. Transform rows register (C2-X-072).
@@ -924,6 +964,16 @@ impl StandardExtensions {
             };
             let mode = setting("mode");
             let enabled = match (name.as_str(), mode) {
+                ("carve.spoiler" | "carve.spoilerBlock", _) if spoiler_enabled => Ok(()),
+                ("carve.spoiler" | "carve.spoilerBlock", _) => {
+                    spoiler_enabled = true;
+                    let bundle = api::extensions::spoiler();
+                    host.register(if render {
+                        bundle
+                    } else {
+                        bundle.without_renderers()
+                    })
+                }
                 ("carve.tabs", Some(mode)) if render => host.enable_standard_tabs_renderer(mode),
                 ("carve.cite", Some(mode)) if render => host.enable_standard_cite_renderer(mode),
                 ("carve.smartQuotes", _) => host.register(api::extensions::smart_quotes(
@@ -978,7 +1028,7 @@ fn one(
             args,
             path,
             bytes,
-            host,
+            standard,
             &opts,
             loss_reports,
             include_reports,
@@ -1362,16 +1412,17 @@ fn fmt_file(
     path: &str,
     bytes: &[u8],
 ) -> Result<i32, i32> {
-    let (before, after) = formatted(args, path, bytes, &standard.host, &standard.writer())?;
+    let (before, after) = formatted(args, path, bytes, standard, &standard.writer())?;
     fmt_output(args, path, &before, &after)
 }
 fn formatted(
     args: &Args,
     path: &str,
     bytes: &[u8],
-    host: &Carve,
+    standard: &StandardExtensions,
     extensions: &[String],
 ) -> Result<(String, String), i32> {
+    let host = &standard.host;
     let settings = WriteOptions {
         align_tables: bool_value(args, "align-tables", false),
         normalize: bool_value(args, "normalize", false),
@@ -1387,7 +1438,7 @@ fn formatted(
         )
     };
     let after = if bool_value(args, "from-ast", false) {
-        let tree = api::decode_tree(&before).map_err(api_fail)?;
+        let tree = standard.decode_tree(&before)?;
         host.write(&tree, &settings).map_err(api_fail)?
     } else {
         host.format(bytes, &settings).map_err(api_fail)?
@@ -1516,12 +1567,13 @@ fn render_file(
     args: &Args,
     path: &str,
     bytes: &[u8],
-    host: &Carve,
+    standard: &StandardExtensions,
     opts: &Options,
     loss_reports: &mut Vec<Value>,
     include_reports: &mut Vec<Value>,
 ) -> Result<i32, i32> {
-    let (rendered, tree) = render_input(args, path, bytes, host, opts)?;
+    let host = &standard.host;
+    let (rendered, tree) = render_input(args, path, bytes, standard, opts)?;
     let parsed_tree = tree_if_needed(args, bytes, host, opts, tree.as_ref())?;
     let resolved_tree = tree.as_ref().or(parsed_tree.as_ref());
     let strict_entry = bool_value(args, "strict", false) && !rendered.diagnostics.is_empty();
@@ -1579,11 +1631,12 @@ fn render_input(
     args: &Args,
     path: &str,
     bytes: &[u8],
-    host: &Carve,
+    standard: &StandardExtensions,
     opts: &Options,
 ) -> Result<(api::Rendered, Option<api::Tree>), i32> {
+    let host = &standard.host;
     if bool_value(args, "from-ast", false) {
-        let tree = api::decode_tree(strict_text(path, bytes)?).map_err(api_fail)?;
+        let tree = standard.decode_tree(strict_text(path, bytes)?)?;
         Ok((
             host.render_tree_with_diagnostics(&tree, opts)
                 .map_err(api_fail)?,

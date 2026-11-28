@@ -64,7 +64,6 @@ fn claim_spoiler(claim: &Claim<'_>) -> Option<Value> {
         "name": "carve.spoiler",
         "version": "1",
         "children": [],
-        "slots": {"content": children},
         "fallback": children,
     }))
 }
@@ -178,10 +177,7 @@ impl Renderer for SpoilerInline {
         } else {
             &["spoiler"]
         };
-        let content = node
-            .pointer("/slots/content")
-            .cloned()
-            .unwrap_or_else(|| json!([]));
+        let content = node.get("fallback").cloned().unwrap_or_else(|| json!([]));
         Ok(format!(
             "<span{}>{}</span>",
             attrs_with(node, base, cx),
@@ -222,7 +218,7 @@ pub fn spoiler() -> Bundle {
     Bundle {
         extensions: vec![
             Extension {
-                declaration: declaration("carve.spoiler", &["content"]),
+                declaration: declaration("carve.spoiler", &[]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(SpoilerInline(false))),
                     (Channel::BuildTime, Box::new(SpoilerInline(true))),
