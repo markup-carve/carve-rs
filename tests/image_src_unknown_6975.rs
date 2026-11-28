@@ -1,6 +1,6 @@
 //! carve#6975: an `<img>` without `src` keeps the image (C2-M-050), which the writer writes with an
 //! empty destination and reports with `image-src-unknown` (C2-W-011). The cases are CC-2518 to
-//! CC-2522 of the carve spec, checked here until the spec pin moves to them.
+//! CC-2522 of the pinned carve spec.
 mod common;
 
 use carve::api::{self, ImportOptions, WriteOptions};

@@ -16,6 +16,10 @@ which the published crate does not carry.
 - `render --to carve` is gone; `carve fmt` writes the source and `carve flatten` writes it with includes expanded (carve#6946).
 - The crate is now the Carve 0.2 engine: the `carve2` crate moves to the root as `carve-lang` (imported as `carve`), its library is `carve::api`, and the `carve2` binary, including the WASI `carve2 call`, is now `carve` (`carve call`). The 0.1 engine, its API, CLI, docs and the `experimental-event-parser` features are removed; `README.md` maps every 0.1 call to its 0.2 counterpart. The `fs` feature (default on) still removes every code path that opens a file. Rust 1.88 is the new minimum. The Markdown, plain-text and ANSI writers return as `markdown`, `plain` and `ansi` writer targets in a later change.
 
+### Improvements
+
+- A resolved reference link or image carries its definition's `tooltip` in the tree, next to `href` or `src` (C2-A-115, markup-carve/carve#6973). HTML output is unchanged.
+
 ### Fixes
 
 - `broken-fragment-link` accepts the `name` of a rendered `a` element as a fragment target, as the rule row says; `[a](#n1) [b](/x){name=n1}` no longer warns (#4977).
