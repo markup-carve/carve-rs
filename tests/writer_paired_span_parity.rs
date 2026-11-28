@@ -1,7 +1,7 @@
 use carve::api::{self, Carve, WriteOptions};
 use serde_json::json;
 
-fn supplied(children: serde_json::Value, expected: &str) {
+fn supplied(children: &serde_json::Value, expected: &str) {
     let value = json!({
         "type": "document",
         "astVersion": "2.0",
@@ -18,19 +18,19 @@ fn supplied(children: serde_json::Value, expected: &str) {
 #[test]
 fn nested_pair_uses_bare_outer_form_when_it_reads_back() {
     supplied(
-        json!([{"type": "strong", "children": [{"type": "emphasis", "children": [
+        &json!([{"type": "strong", "children": [{"type": "emphasis", "children": [
             {"type": "text", "value": "a {*"}
         ]}]}]),
         "*/a {*/*\n",
     );
     supplied(
-        json!([{"type": "strong", "children": [{"type": "emphasis", "children": [
+        &json!([{"type": "strong", "children": [{"type": "emphasis", "children": [
             {"type": "text", "value": "a/a {* z"}
         ]}]}]),
         "{*{/a/a {* z/}*}\n",
     );
     supplied(
-        json!([{"type": "strong", "children": [{"type": "emphasis", "children": [
+        &json!([{"type": "strong", "children": [{"type": "emphasis", "children": [
             {"type": "text", "value": "a {* /b"}
         ]}]}]),
         "*{/a {* /b/}*\n",
@@ -44,19 +44,19 @@ fn span_bracket_kind_reaches_text_after_sibling_spans() {
         "children": [{"type": "text", "value": value}]})
     };
     supplied(
-        json!([span("["), span("]"), span("["), {"type": "text", "value": "[x]"}]),
+        &json!([span("["), span("]"), span("["), {"type": "text", "value": "[x]"}]),
         "[\\[]{.c}[\\]]{.c}[\\[]{.c}\\[x]\n",
     );
     supplied(
-        json!([span("["), {"type": "text", "value": "a[b]"}]),
+        &json!([span("["), {"type": "text", "value": "a[b]"}]),
         "[\\[]{.c}a\\[b]\n",
     );
     supplied(
-        json!([span("["), {"type": "text", "value": "[[]"}]),
+        &json!([span("["), {"type": "text", "value": "[[]"}]),
         "[\\[]{.c}\\[[]\n",
     );
     supplied(
-        json!([
+        &json!([
             {"type": "text", "value": "*/"}, span("["), span("]"),
             {"type": "span", "attrs": {"classes": ["d"]}, "children": [span("[")]},
             {"type": "text", "value": "[x]"}

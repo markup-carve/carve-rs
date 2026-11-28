@@ -2821,11 +2821,13 @@ fn seed_inline_parent_brackets<'t>(w: &mut Writer<'t>, block: V<'t>) {
     }
     for n in texts {
         let bytes = text(n).as_bytes();
+        let mut before = None;
         for (at, &b) in bytes.iter().enumerate() {
             let kind = b == b'[' || (span_kinds == 3 && has_link && b == b']');
-            if kind && (at == 0 || bytes[at - 1] != b) && !w.escapes_of(n).contains(&at) {
+            if kind && before != Some(b) && !w.escapes_of(n).contains(&at) {
                 w.add_escape(n, at);
             }
+            before = Some(b);
         }
     }
 }

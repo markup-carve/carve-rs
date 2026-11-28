@@ -210,7 +210,8 @@ pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside:
         || lone_nested_mark(node, if bit == 2 { '*' } else { '/' })
         || nested_combined_run(node, if bit == 2 { '*' } else { '/' })
         || braced_by_content(node, if bit == 2 { '*' } else { '/' })
-        || nested_braced_closer(w, node, flags | inside, if bit == 2 { '*' } else { '/' })
+        || (kinds_below(w, node) != 0
+            && nested_braced_closer(w, node, flags | inside, if bit == 2 { '*' } else { '/' }))
 }
 
 /// A braced child can expose a mark in its content to its parent's bare closer.
