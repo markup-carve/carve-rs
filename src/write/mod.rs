@@ -3830,14 +3830,7 @@ fn drop_idle_trials<'t>(
             }
         };
         if !node::trees_equal(without.1, read.1) {
-            if w.kept_trials.len() < MAX_RETESTED_TRIALS
-                && !w
-                    .kept_trials
-                    .iter()
-                    .any(|&(seen, offset)| (id(seen), offset) == key)
-            {
-                w.kept_trials.push((n, at));
-            }
+            remember_kept_trial(w, n, at);
             w.add_escape(n, at);
             with = Some(read);
             continue;
@@ -3863,6 +3856,17 @@ fn drop_idle_trials<'t>(
     w.starts = starts.0;
     w.start_index = starts.1;
     dropped
+}
+
+fn remember_kept_trial<'t>(w: &mut Writer<'t>, node: N<'t>, at: usize) {
+    if w.kept_trials.len() >= MAX_RETESTED_TRIALS
+        || w.kept_trials
+            .iter()
+            .any(|&(seen, offset)| (id(seen), offset) == (id(node), at))
+    {
+        return;
+    }
+    w.kept_trials.push((node, at));
 }
 
 fn remove_escape(w: &mut Writer<'_>, node: usize, at: usize) -> bool {
