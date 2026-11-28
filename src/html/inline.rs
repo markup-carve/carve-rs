@@ -182,9 +182,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
             },
             // Gap HTML-018: a label is the visible text, written without the at-sign.
             Node::Mention(m) => {
-                let text = m
-                    .label
-                    .map_or_else(|| format!("@{}", m.target), str::to_string);
                 let b = Badge {
                     class: "mention",
                     name: m.target,
@@ -192,7 +189,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     lang: m.lang,
                     dir: m.dir,
                 };
-                self.badge(&b, &text, out);
+                self.badge(
+                    &b,
+                    if m.label.is_some() { "" } else { "@" },
+                    m.label.unwrap_or(m.target),
+                    out,
+                );
             }
             Node::Tag(t) => {
                 let b = Badge {
@@ -202,7 +204,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     lang: t.lang,
                     dir: t.dir,
                 };
-                self.badge(&b, &format!("#{}", t.name), out);
+                self.badge(&b, "#", t.name, out);
             }
             Node::Symbol(s) => {
                 let mut inner = String::new();
@@ -799,7 +801,21 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     /// C2-H-100, C2-H-126: an inert span, or a link when `social` gives a
     /// URL template for the kind.
-    fn badge(&mut self, b: &Badge<'_>, text: &str, out: &mut String) {
+    fn badge(&mut self, b: &Badge<'_>, prefix: &str, body: &str, out: &mut String) {
+        if b.attrs.is_none()
+            && b.lang.is_none()
+            && b.dir.is_none()
+            && self.opts.social.is_none()
+            && self.opts.social_resolvers.is_none()
+        {
+            out.push_str("<span class=\"");
+            out.push_str(b.class);
+            out.push_str("\"><strong>");
+            out.push_str(prefix);
+            esc::text(body, out);
+            out.push_str("</strong></span>");
+            return;
+        }
         let mut el = El::new(b.attrs, b.lang).with_dir(b.dir);
         el.base.push(b.class.to_string());
         el.class_first = true;
@@ -825,7 +841,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if tag == "span" {
             out.push_str("<strong>");
         }
-        esc::text(text, out);
+        out.push_str(prefix);
+        esc::text(body, out);
         if tag == "span" {
             out.push_str("</strong>");
         }
