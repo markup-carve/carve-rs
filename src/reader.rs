@@ -664,6 +664,7 @@ fn check_reader(root: &Value) -> Result<(), TreeError> {
     let resources = resource_ids(root)?;
     let header_ids = header_ids(root);
     check_snippet_modes(root)?;
+    let mut resource_references = 0usize;
     let mut pending = vec![(root, String::new())];
     while let Some((value, path)) = pending.pop() {
         match value {
@@ -677,6 +678,9 @@ fn check_reader(root: &Value) -> Result<(), TreeError> {
             }
             Value::Object(map) => {
                 check_object(value, &path, &declarations, &resources, &header_ids)?;
+                if value.get("type").is_some() {
+                    check_supplied_bounds(value, &path, &mut resource_references)?;
+                }
                 pending.extend(
                     map.iter()
                         .filter(|(key, _)| !matches!(key.as_str(), "data" | "props"))
@@ -685,6 +689,68 @@ fn check_reader(root: &Value) -> Result<(), TreeError> {
             }
             _ => {}
         }
+    }
+    Ok(())
+}
+
+/// C2-A-132: bounds apply across the supplied tree, including nodes in metadata.
+fn check_supplied_bounds(
+    node: &Value,
+    path: &str,
+    resource_references: &mut usize,
+) -> Result<(), TreeError> {
+    if let Some(fields) = node.pointer("/metadata/fields").and_then(Value::as_object) {
+        let mut pending: Vec<(&Value, usize, String)> = fields
+            .iter()
+            .map(|(name, value)| (value, 1, format!("{path}/metadata/fields/{name}")))
+            .collect();
+        while let Some((value, depth, at)) = pending.pop() {
+            if depth > 64 {
+                return Err(reader(&at, "more than 64 nested metadata values"));
+            }
+            match value["kind"].as_str() {
+                Some("list") => {
+                    for (i, child) in value["value"].as_array().into_iter().flatten().enumerate() {
+                        pending.push((child, depth + 1, format!("{at}/value/{i}")));
+                    }
+                }
+                Some("map") => {
+                    for (name, child) in value["value"]
+                        .as_object()
+                        .into_iter()
+                        .flat_map(|m| m.iter())
+                    {
+                        pending.push((child, depth + 1, format!("{at}/value/{name}")));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let ty = node["type"].as_str().unwrap_or("");
+    if ty == "image" && node["resourceId"].is_string() {
+        *resource_references += 1;
+    }
+    if matches!(ty, "inline_extension" | "block_extension") {
+        *resource_references += node["resourceIds"].as_array().map_or(0, Vec::len);
+        let mut bytes = 0usize;
+        for payload in node["payload"].as_array().into_iter().flatten() {
+            let value = &payload["value"];
+            bytes = bytes.saturating_add(match value.as_str() {
+                Some(text) => text.len(),
+                None => serde_json::to_string(value).map_or(usize::MAX, |text| text.len()),
+            });
+            if bytes > 8 * 1024 * 1024 {
+                return Err(reader(
+                    &format!("{path}/payload"),
+                    "decoded extension payload exceeds 8 MiB",
+                ));
+            }
+        }
+    }
+    if *resource_references > 4096 {
+        return Err(reader(path, "more than 4096 resource references"));
     }
     Ok(())
 }
