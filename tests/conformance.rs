@@ -30,22 +30,6 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-1284", "html"),
     ("CC-1286", "html"),
     ("CC-2228", "html"),
-    // markup-carve/carve#6973: a resolved reference copies `tooltip` from its definition.
-    ("CC-102", "children"),
-    ("CC-1787", "children"),
-    ("CC-1791", "children"),
-    ("CC-1793", "children"),
-    ("CC-1794", "children"),
-    ("CC-1796", "children"),
-    ("CC-1890", "children"),
-    ("CC-1892", "children"),
-    ("CC-1895", "children"),
-    ("CC-1897", "children"),
-    ("CC-1899", "children"),
-    ("CC-2510", "children"),
-    ("CC-2511", "children"),
-    ("CC-2512", "children"),
-    ("CC-2513", "children"),
 ];
 
 /// `(entry id, checked field)` of `c2_t_005_parse_and_render_clause_diagnostics` held.
