@@ -1499,9 +1499,11 @@ fn import_file(
 
 fn migrate_file(path: &str, bytes: &[u8]) -> Result<i32, i32> {
     let source = strict_text(path, bytes)?;
-    let value: Value = serde_json::from_str(source).map_err(|e| fail("ast-json-invalid", e))?;
-    let migrated =
-        api::migrate_tree_with(&value, &api::MigrateOptions::default()).map_err(api_fail)?;
+    let migrated = api::migrate_tree_with(
+        &Value::String(source.to_owned()),
+        &api::MigrateOptions::default(),
+    )
+    .map_err(api_fail)?;
     lines(path, bytes, &migrated.diagnostics, true, None)?;
     let encoded = migrated
         .envelope
