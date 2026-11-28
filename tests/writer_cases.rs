@@ -13,7 +13,10 @@ use holds::{Gate, Holds};
 use serde_json::Value;
 
 /// `(entry id, reason)` of the `write` and `format` clause cases.
-const HELD: Holds = &[];
+const HELD: Holds = &[(
+    "CC-2519",
+    "markup-carve/carve#6975: image-src-unknown for an image with neither src nor key",
+)];
 
 /// `(example id, reason)` of the `write` examples.
 const EXAMPLES_HELD: Holds = &[];

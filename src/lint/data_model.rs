@@ -378,6 +378,8 @@ pub(super) struct Colon {
     from: usize,
     end: usize,
     closed: bool,
+    /// A later bare run closed this container first, so it is the run's own closer (carve#6974).
+    own_closed: bool,
     owner: Option<u32>,
     width: usize,
     line: usize,
@@ -398,6 +400,7 @@ pub(super) struct LineRec<'a> {
     quote_marks: usize,
     attached: bool,
     closes: bool,
+    own_closer: bool,
     colons: (u32, u32),
 }
 
@@ -1252,6 +1255,7 @@ impl<'a> Records<'a> {
             F::AttachedHere => Val::Bool(line.attached),
             F::ClosesContainer => Val::Bool(line.closes),
             F::OpenColon => Val::Colons(index as u32),
+            F::OwnCloser => Val::Bool(line.own_closer),
             _ => self.line_fields_150(index, name),
         }
     }
@@ -2252,6 +2256,7 @@ impl<'a> Records<'a> {
                 closed: !closer_owned_by_child
                     && closer.len() >= width
                     && closer.bytes().all(|byte| byte == b':'),
+                own_closed: false,
                 owner: self.boundary_at(from, boundaries),
                 width,
                 line,
@@ -2332,11 +2337,19 @@ impl<'a> Records<'a> {
                 );
             }
             let colons = (first_colon, self.line_colons.len() as u32);
-            let closes = body.len() >= 3
-                && body.bytes().all(|byte| byte == b':')
+            let bare = body.len() >= 3 && body.bytes().all(|byte| byte == b':');
+            let closes = bare
                 && self.line_colons[colons.0 as usize..colons.1 as usize]
                     .first()
                     .is_some_and(|at| body.len() >= self.colons[*at as usize].width);
+            if bare {
+                let closed = self.line_colons[colons.0 as usize..colons.1 as usize]
+                    .iter()
+                    .find(|at| body.len() >= self.colons[**at as usize].width);
+                if let Some(at) = closed {
+                    self.colons[*at as usize].own_closed = true;
+                }
+            }
             lines.push(LineRec {
                 start: line.start,
                 end: line.start + raw.len(),
@@ -2349,8 +2362,20 @@ impl<'a> Records<'a> {
                 quote_marks: quote_marks(line_text),
                 attached: attached[index],
                 closes,
+                own_closer: false,
                 colons,
             });
+        }
+        if has_colons {
+            for line in &mut lines {
+                if let Ok(at) = self
+                    .colons
+                    .binary_search_by_key(&line.body_start, |colon| colon.from)
+                {
+                    let colon = &self.colons[at];
+                    line.own_closer = colon.kind == "div" && colon.own_closed;
+                }
+            }
         }
         self.lines = lines;
     }

@@ -16,6 +16,11 @@ const HELD: &[(&str, &str)] = &[
     // C2-H-204: `allowLosses` of the importer needs a list on `ImportOptions`,
     // a `Copy` type whose shape this round keeps.
     ("CC-1260", "imported"),
+    // markup-carve/carve#6975: an `<img>` with no `src` imports as an image with no `src`.
+    ("CC-2518", "children"),
+    ("CC-2518", "diagnostic:image-src-unknown"),
+    ("CC-2520", "children"),
+    ("CC-2520", "diagnostic:image-src-unknown"),
 ];
 
 /// `(entry id, checked field)` of the import examples held.
@@ -40,6 +45,7 @@ const WITH_CARVE_CLAUSE: &[&str] = &[
     "CC-2244", "CC-2245", "CC-2250", "CC-2252", "CC-2253", "CC-2254", "CC-2255", "CC-2256",
     "CC-2257", "CC-2394", "CC-2433", "CC-2434", "CC-2435", "CC-2436", "CC-2439", "CC-2441",
     "CC-2443", "CC-2446", "CC-2449", "CC-2450", "CC-2451", "CC-2452", "CC-2453", "CC-2494",
+    "CC-2518", "CC-2520",
 ];
 
 fn load(name: &str) -> Value {
