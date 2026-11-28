@@ -502,6 +502,40 @@ pub struct Carve {
     brought: Vec<(String, String)>,
 }
 
+/// Claims change heading plain text and can invalidate resolved references.
+fn re_resolve_claimed(tree: &mut Tree, opts: &Options) -> Result<(), Error> {
+    let arena = crate::Arena::new();
+    let mut doc = tree.document.take().in_arena(&arena);
+    let _ = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
+    let top = tree.top.take();
+    *tree = Tree::from_owned(doc.owned(), top)?;
+    Ok(())
+}
+
+fn claim_opener(
+    sources: &std::collections::HashMap<String, String>,
+    input: Input<'_>,
+    file: Option<&str>,
+    at: usize,
+) -> Option<String> {
+    match file {
+        Some(id) => sources
+            .get(id)
+            .and_then(|source| standard::opener_name(source, at)),
+        None => match input {
+            Input::Text(s) => standard::opener_name(s, at),
+            Input::Bytes(b) => {
+                let line = b
+                    .get(at..)?
+                    .split(|&c| c == b'\n')
+                    .map(String::from_utf8_lossy)
+                    .find(|l| !standard::is_attribute_line(l))?;
+                standard::opener_name(&line, 0)
+            }
+        },
+    }
+}
+
 impl Carve {
     /// A host with the built-in writers.
     #[must_use]
@@ -729,31 +763,14 @@ impl Carve {
         if !self.may_claim(&parsed.tree) {
             return Ok(parsed);
         }
-        let opener = |file: Option<&str>, at: usize| match file {
-            Some(id) => parsed
-                .tree
-                .sources
-                .get(id)
-                .and_then(|source| standard::opener_name(source, at)),
-            None => match input {
-                Input::Text(s) => standard::opener_name(s, at),
-                Input::Bytes(b) => {
-                    let line = b
-                        .get(at..)?
-                        .split(|&c| c == b'\n')
-                        .map(String::from_utf8_lossy)
-                        .find(|l| !standard::is_attribute_line(l))?;
-                    standard::opener_name(&line, 0)
-                }
-            },
-        };
+        let opener =
+            |file: Option<&str>, at: usize| claim_opener(&parsed.tree.sources, input, file, at);
         if self.standard.is_empty() && parsed.tree.sources.is_empty() {
             let claimed = parsed.tree.document.with_mut(|document| {
                 self.matchers
                     .apply_owned(document, &opener, &|name| self.extensions.declaration(name))
             })?;
-            let top = parsed.tree.top.take();
-            parsed.tree = Tree::from_owned(parsed.tree.document.take(), top)?;
+            re_resolve_claimed(&mut parsed.tree, opts)?;
             parsed.diagnostics.extend(claimed);
             return Ok(parsed);
         }
@@ -773,6 +790,7 @@ impl Carve {
         // The standard claims are engine code and each host claim was read
         // back on its own (C2-X-031), so the rest of the tree needs no checks.
         parsed.tree = Tree::trusted(value, top)?;
+        re_resolve_claimed(&mut parsed.tree, opts)?;
         parsed.diagnostics.extend(claimed);
         for name in failed {
             parsed.diagnostics.push(Entry {

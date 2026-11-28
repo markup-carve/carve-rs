@@ -57,6 +57,9 @@ fn node_text(n: &Node, symbols: Symbols<'_>, out: &mut String, depth: usize, ima
             }
         }
         Node::InlineExtension(e) if e.name == "index" => {}
+        Node::InlineExtension(e) => {
+            children_text(e.children, symbols, out, depth, image_spelling);
+        }
         Node::FootnoteRef(_)
         | Node::InlineFootnote(_)
         | Node::Xref(_)
