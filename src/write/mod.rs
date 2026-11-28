@@ -2756,6 +2756,7 @@ fn repair_round<'t, 's>(
             check::seed_text_note_closers(w, group);
         }
     }
+    seed_brackets_before_read(w, group, history.rounds);
     seed_shared_bracket_kinds(w, group);
     reset_lines(w);
     blocks::write_blocks(w, group, "", 0, false);
@@ -3390,6 +3391,59 @@ fn carry_reported_openers<'t>(w: &Writer<'t>, bare: &Check<'t>, repaired: &mut C
     }
 }
 
+/// An outside text opener, or a bracket beside a text closer inside a span, may report a kind
+/// before seeding the span's own closer. Other groups seed early so nested spans read linearly.
+fn needs_bare_bracket_read(group: Arr<'_>) -> bool {
+    let mut pending: Vec<(N<'_>, bool)> = group.iter().map(|node| (node, false)).collect();
+    while let Some((node, bracketed)) = pending.pop() {
+        match ty(node) {
+            "text" if text(node).contains('[') && (!bracketed || text(node).contains(']')) => {
+                return true;
+            }
+            "span" | "inline_footnote" | "inline_extension" => {
+                node::for_each_slot(node, false, &mut |kids, _, _| {
+                    pending.extend(kids.iter().map(|kid| (kid, true)));
+                });
+            }
+            _ => node::for_each_slot(node, false, &mut |kids, _, _| {
+                pending.extend(kids.iter().map(|kid| (kid, bracketed)));
+            }),
+        }
+    }
+    false
+}
+
+fn seed_brackets_before_read<'t>(w: &mut Writer<'t>, group: Arr<'t>, rounds: usize) {
+    if rounds != 0 || !needs_bare_bracket_read(group) {
+        check::seed_lone_brackets(w, group);
+    }
+}
+
+/// Recheck after the span's own closer is seeded, retaining the bare round's reported kind.
+fn compare_seeded_brackets<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    group: Arr<'t>,
+    first: bool,
+    initial: bool,
+    round: &mut Round<'_>,
+    bare: &Check<'t>,
+) -> Option<Check<'t>> {
+    if !initial || round.equal || !needs_bare_bracket_read(group) {
+        return None;
+    }
+    let before = w.sp.escapes.clone();
+    check::seed_lone_brackets(w, group);
+    if w.sp.escapes == before {
+        return None;
+    }
+    reset_lines(w);
+    blocks::write_blocks(w, group, "", 0, false);
+    let mut seeded = compare_group(w, doc, group, first, round);
+    carry_reported_openers(w, bare, &mut seeded);
+    Some(seeded)
+}
+
 fn compare_with_link_fallback<'t>(
     w: &mut Writer<'t>,
     doc: N<'t>,
@@ -3407,16 +3461,8 @@ fn compare_with_link_fallback<'t>(
     // A bracketed node may need a case-five closer before its own content can read back. Test the
     // bare group first: a closer that makes the group read back cannot cancel an opener kind that
     // the bare parse already reported (C2-W-088, C2-W-091).
-    if initial && !round.equal {
-        let before = w.sp.escapes.clone();
-        check::seed_lone_brackets(w, group);
-        if w.sp.escapes != before {
-            reset_lines(w);
-            blocks::write_blocks(w, group, "", 0, false);
-            let mut seeded = compare_group(w, doc, group, first, round);
-            carry_reported_openers(w, &c, &mut seeded);
-            c = seeded;
-        }
+    if let Some(seeded) = compare_seeded_brackets(w, doc, group, first, initial, round, &c) {
+        c = seeded;
     }
     if !initial || round.equal || !w.saw_link || w.link_bracket_fallback {
         return c;
