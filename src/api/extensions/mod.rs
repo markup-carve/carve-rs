@@ -986,6 +986,7 @@ fn finish(
     if let Some(pos) = map.get("pos") {
         out.insert("pos".into(), pos.clone());
     }
+    core_fallbacks(&mut out);
     let out = Value::Object(out);
     if !m.claimer.engine() && !reads_back(&out, decl, m.form) {
         return None;
@@ -993,6 +994,94 @@ fn finish(
     match out {
         Value::Object(out) => Some(out),
         _ => None,
+    }
+}
+
+/// C2-X-022: a fallback holds no extension node, so a claimed body copied
+/// into one gives each of its unqualified inline extensions as the span the
+/// renderer writes for it (C2-A-124). The qualified nodes a claim makes in
+/// its slots, as the tabs of a group, are lowered too.
+pub(crate) fn core_fallbacks(node: &mut Map<String, Value>) {
+    if let Some(fallback) = node
+        .get_mut("fallback")
+        .filter(|fallback| holds_core_extension(fallback))
+    {
+        lower_core_extensions(fallback);
+    }
+    let Some(Value::Object(slots)) = node.get_mut("slots") else {
+        return;
+    };
+    for child in slots.values_mut().filter_map(Value::as_array_mut).flatten() {
+        if let Value::Object(child) = child {
+            let qualified = child
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| name.contains('.'));
+            if qualified && is_extension(child) {
+                core_fallbacks(child);
+            }
+        }
+    }
+}
+
+fn core_extension(map: &Map<String, Value>) -> bool {
+    map.get("type").and_then(Value::as_str) == Some("inline_extension")
+        && map
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| !name.contains('.'))
+}
+
+fn holds_core_extension(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(holds_core_extension),
+        Value::Object(map) => {
+            core_extension(map) || {
+                let extension = is_extension(map);
+                map.iter()
+                    .any(|(key, child)| descends(key, extension) && holds_core_extension(child))
+            }
+        }
+        _ => false,
+    }
+}
+
+fn lower_core_extensions(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(lower_core_extensions),
+        Value::Object(map) if core_extension(map) => {
+            let mut children = map.remove("children").unwrap_or_else(|| json!([]));
+            lower_core_extensions(&mut children);
+            let name = map.get("name").and_then(Value::as_str).unwrap_or_default();
+            let attrs = map.get("attrs");
+            let mut span_attrs = Map::new();
+            if let Some(id) = attrs.and_then(|a| a.get("id")) {
+                span_attrs.insert("id".into(), id.clone());
+            }
+            let mut cls = vec![Value::from(format!("ext-{name}"))];
+            cls.extend(classes(attrs));
+            span_attrs.insert("classes".into(), Value::Array(cls));
+            if let Some(key_values) = attrs.and_then(|a| a.get("keyValues")) {
+                span_attrs.insert("keyValues".into(), key_values.clone());
+            }
+            let mut span = Map::new();
+            span.insert("type".into(), "span".into());
+            span.insert("attrs".into(), Value::Object(span_attrs));
+            span.insert("children".into(), children);
+            if let Some(pos) = map.remove("pos") {
+                span.insert("pos".into(), pos);
+            }
+            *map = span;
+        }
+        Value::Object(map) => {
+            let extension = is_extension(map);
+            for (key, child) in map.iter_mut() {
+                if descends(key, extension) {
+                    lower_core_extensions(child);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
