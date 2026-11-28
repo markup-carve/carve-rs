@@ -1255,7 +1255,6 @@ impl<'a> Records<'a> {
             F::AttachedHere => Val::Bool(line.attached),
             F::ClosesContainer => Val::Bool(line.closes),
             F::OpenColon => Val::Colons(index as u32),
-            F::OwnCloser => Val::Bool(line.own_closer),
             _ => self.line_fields_150(index, name),
         }
     }
@@ -1266,6 +1265,7 @@ impl<'a> Records<'a> {
             F::AncestorIds => Val::LineAncestorIds(self.lines[index].leaf),
             F::TableAbove => self.table_lines().above[index].map_or(Val::Null, Val::Line),
             F::TableBelow => self.table_lines().below[index].map_or(Val::Null, Val::Line),
+            F::OwnCloser => Val::Bool(self.lines[index].own_closer),
             _ => Val::Null,
         }
     }
@@ -2342,14 +2342,7 @@ impl<'a> Records<'a> {
                 && self.line_colons[colons.0 as usize..colons.1 as usize]
                     .first()
                     .is_some_and(|at| body.len() >= self.colons[*at as usize].width);
-            if bare {
-                let closed = self.line_colons[colons.0 as usize..colons.1 as usize]
-                    .iter()
-                    .find(|at| body.len() >= self.colons[**at as usize].width);
-                if let Some(at) = closed {
-                    self.colons[*at as usize].own_closed = true;
-                }
-            }
+            self.mark_own_closed(bare, body.len(), colons);
             lines.push(LineRec {
                 start: line.start,
                 end: line.start + raw.len(),
@@ -2367,17 +2360,35 @@ impl<'a> Records<'a> {
             });
         }
         if has_colons {
-            for line in &mut lines {
-                if let Ok(at) = self
-                    .colons
-                    .binary_search_by_key(&line.body_start, |colon| colon.from)
-                {
-                    let colon = &self.colons[at];
-                    line.own_closer = colon.kind == "div" && colon.own_closed;
-                }
-            }
+            self.mark_own_closers(&mut lines);
         }
         self.lines = lines;
+    }
+
+    /// The container a bare run closes first: the innermost open one it is long enough for (C2-B-125).
+    fn mark_own_closed(&mut self, bare: bool, length: usize, colons: (u32, u32)) {
+        if !bare {
+            return;
+        }
+        let closed = self.line_colons[colons.0 as usize..colons.1 as usize]
+            .iter()
+            .find(|at| length >= self.colons[**at as usize].width);
+        if let Some(at) = closed {
+            self.colons[*at as usize].own_closed = true;
+        }
+    }
+
+    /// carve#6974: the anonymous div a bare run opens has its own closer when a later run closed it first.
+    fn mark_own_closers(&self, lines: &mut [LineRec<'a>]) {
+        for line in lines {
+            if let Ok(at) = self
+                .colons
+                .binary_search_by_key(&line.body_start, |colon| colon.from)
+            {
+                let colon = &self.colons[at];
+                line.own_closer = colon.kind == "div" && colon.own_closed;
+            }
+        }
     }
 
     fn open_colons(
