@@ -67,6 +67,5 @@
 - `conformance::CC-1034` — Standard tabs extension under provisional C2-X; extensions are outside the frozen core stage.
 - `conformance::CC-1048` — Standard tabs extension under provisional C2-X; extensions are outside the frozen core stage.
 - `conformance::CC-1089` — Standard tabs extension under provisional C2-X; extensions are outside the frozen core stage.
-- `corpus::c2_fixed_oracle_corpus_and_clause_differences` — Candidate 3 JavaScript differential oracle conflicts with the candidate 12 specification; the pinned specification corpus is the core gate.
 - `inline_examples::inline_examples_match_oracle_paragraphs` — Candidate 3 example tree oracle conflicts with the candidate 12 specification; the pinned tree fixtures are the core gate.
 - `oracle_extra::c2_h_extra_inputs_match_the_oracle` — Candidate 3 JavaScript HTML oracle conflicts with the candidate 12 specification; the pinned conformance corpus is the core gate.
