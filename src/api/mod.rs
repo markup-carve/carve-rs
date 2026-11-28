@@ -752,7 +752,10 @@ impl Carve {
             return Ok(parsed);
         }
         let mut value = parsed.tree.value()?;
-        let failed = self.claim_standard(&mut value, &opener);
+        let mut failed = Vec::new();
+        if self.standard.tabs && !standard::claim_tabs(&mut value, &opener) {
+            failed.push("carve.tabs");
+        }
         let claimed = if self.matchers.is_empty() {
             Vec::new()
         } else {
@@ -760,6 +763,9 @@ impl Carve {
                 self.extensions.declaration(name)
             })
         };
+        // C2-X-005: outer nodes first, so a claimed body keeps its inline and
+        // fence candidates core in the fallback and claims them in the slots.
+        failed.extend(self.claim_standard(&mut value));
         let top = parsed.tree.top.take();
         // The standard claims are engine code and each host claim was read
         // back on its own (C2-X-031), so the rest of the tree needs no checks.
@@ -884,17 +890,10 @@ impl Carve {
             || (inline && json.contains(r#""type":"inline_extension""#))
     }
 
-    /// The claims of the enabled standard extensions; returns those whose
+    /// The standard inline and fence claims; returns the extensions whose
     /// claim source could not be written (C2-X-051).
-    fn claim_standard(
-        &self,
-        value: &mut Value,
-        opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
-    ) -> Vec<&'static str> {
+    fn claim_standard(&self, value: &mut Value) -> Vec<&'static str> {
         let mut failed = Vec::new();
-        if self.standard.tabs && !standard::claim_tabs(value, opener) {
-            failed.push("carve.tabs");
-        }
         let matchers: Vec<_> = self
             .standard
             .inline_matchers()
