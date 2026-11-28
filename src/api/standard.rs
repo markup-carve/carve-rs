@@ -335,6 +335,7 @@ impl Claim<'_> {
         out.insert("fallback".into(), Value::Array(fallback));
         out.insert("source".into(), source);
         finish(&mut out, node);
+        super::extensions::core_fallbacks(&mut out);
         Some(Value::Object(out))
     }
 
