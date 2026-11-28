@@ -1,5 +1,6 @@
 //! carve#6804: the three alt states of an image (C2-A-115) through the CLI
-//! import (C2-T-034) and a render, import and render again (C2-H-080, C2-M-050).
+//! import (C2-T-034) and a render, import and render again (C2-H-080, C2-M-050);
+//! carve#6975: the CLI import of an image without `src` (C2-T-034).
 mod common;
 
 use carve::api::{self, ImportOptions};
@@ -10,7 +11,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 const CLI_CASES: &[&str] = &[
-    "CC-570", "CC-2214", "CC-2215", "CC-2290", "CC-2291", "CC-2292",
+    "CC-570", "CC-2214", "CC-2215", "CC-2290", "CC-2291", "CC-2292", "CC-2521", "CC-2522",
 ];
 
 fn run(case: &Value) -> Vec<String> {
