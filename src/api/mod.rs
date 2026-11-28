@@ -752,10 +752,7 @@ impl Carve {
             return Ok(parsed);
         }
         let mut value = parsed.tree.value()?;
-        let mut failed = Vec::new();
-        if self.standard.tabs && !standard::claim_tabs(&mut value, &opener) {
-            failed.push("carve.tabs");
-        }
+        let mut failed = self.claim_standard_tabs(&mut value, &opener);
         let claimed = if self.matchers.is_empty() {
             Vec::new()
         } else {
@@ -888,6 +885,20 @@ impl Carve {
         (div && json.contains(r#""type":"div""#))
             || fence
             || (inline && json.contains(r#""type":"inline_extension""#))
+    }
+
+    /// The standard tabs claim; returns `carve.tabs` when its claim source
+    /// could not be written (C2-X-051).
+    fn claim_standard_tabs(
+        &self,
+        value: &mut Value,
+        opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
+    ) -> Vec<&'static str> {
+        if self.standard.tabs && !standard::claim_tabs(value, opener) {
+            vec!["carve.tabs"]
+        } else {
+            Vec::new()
+        }
     }
 
     /// The standard inline and fence claims; returns the extensions whose
