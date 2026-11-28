@@ -236,6 +236,10 @@ pub struct Writer<'t> {
     /// Whether a candidate content of a collapsed reference reads back as that reference, by node and candidate:
     /// every write of a group asks again, and the answer depends on neither.
     pub collapsed_reads: AddrMap<usize, Vec<(String, bool)>>,
+    /// Parsed collapsed-reference candidates shared by nodes; each node still tests its own children.
+    pub collapsed_candidates: HashMap<String, HashMap<String, Option<Value>>>,
+    /// Sum of the candidate and key characters retained by `collapsed_candidates`.
+    pub collapsed_candidate_chars: usize,
     /// C2-W-091: the results of earlier groups that an equal later group takes.
     pub group_memo: super::memo::GroupMemo<'t>,
 }
@@ -332,6 +336,8 @@ impl<'t> Writer<'t> {
             authored: None,
             authored_leaves: HashMap::new(),
             collapsed_reads: AddrMap::default(),
+            collapsed_candidates: HashMap::new(),
+            collapsed_candidate_chars: 0,
             group_memo: super::memo::GroupMemo::default(),
         }
     }

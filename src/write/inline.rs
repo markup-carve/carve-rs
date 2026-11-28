@@ -814,6 +814,9 @@ fn collapsed_content(w: &mut Writer<'_>, node: V<'_>, content: String, flags: u3
     content
 }
 
+/// Bounds the parsed candidate cache; a larger or later candidate is still parsed normally.
+const MAX_COLLAPSED_CANDIDATE_CHARS: usize = 1 << 18;
+
 /// Taken again from the answer to the same question, the read is counted as the parse was.
 fn reads_as_collapsed(w: &mut Writer<'_>, node: V<'_>, candidate: &str, key: &str) -> bool {
     let known = w
@@ -827,17 +830,40 @@ fn reads_as_collapsed(w: &mut Writer<'_>, node: V<'_>, candidate: &str, key: &st
             .saturating_add(candidate.len() + "[][]\n".len());
         return reads;
     }
-    let text = format!("[{candidate}][]\n");
-    let keys = std::iter::once(key.to_string()).collect();
-    let chunk = super::check::Chunk::new(text);
-    let reads = children(chunk.parse_keys(w, Some(&keys)))
-        .single()
-        .and_then(|p| children(p).single())
-        .is_some_and(|link| {
-            ty(link) == "link"
-                && s(link, "key") == Some(key)
-                && super::node::lists_equal(children(link), children(node))
-        });
+    let cached = w
+        .collapsed_candidates
+        .get(key)
+        .and_then(|by_source| by_source.get(candidate));
+    let reads = if let Some(parsed) = cached {
+        w.parses += 1;
+        w.work_chars = w
+            .work_chars
+            .saturating_add(candidate.len() + "[][]\n".len());
+        parsed
+            .as_ref()
+            .is_some_and(|link| super::node::lists_equal(children(V::Json(link)), children(node)))
+    } else {
+        let text = format!("[{candidate}][]\n");
+        let keys = std::iter::once(key.to_string()).collect();
+        let chunk = super::check::Chunk::new(text);
+        let parsed = children(chunk.parse_keys(w, Some(&keys)))
+            .single()
+            .and_then(|p| children(p).single())
+            .filter(|link| ty(*link) == "link" && s(*link, "key") == Some(key))
+            .map(V::to_value);
+        let reads = parsed
+            .as_ref()
+            .is_some_and(|link| super::node::lists_equal(children(V::Json(link)), children(node)));
+        let retained = candidate.len().saturating_add(key.len());
+        if w.collapsed_candidate_chars.saturating_add(retained) <= MAX_COLLAPSED_CANDIDATE_CHARS {
+            w.collapsed_candidate_chars += retained;
+            w.collapsed_candidates
+                .entry(key.to_string())
+                .or_default()
+                .insert(candidate.to_string(), parsed);
+        }
+        reads
+    };
     w.collapsed_reads
         .entry(id(node))
         .or_default()
