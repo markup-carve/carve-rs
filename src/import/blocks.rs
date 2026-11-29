@@ -7,7 +7,7 @@ use super::dom::Id;
 use super::inline::{
     coalesce, footnote_key, node, paragraph, parent, soft_text, ty, with, with_role,
 };
-use super::notes::is_footnote_section;
+use super::notes::{has_footnote_marker, is_footnote_section};
 use super::{Code, Cx};
 use serde_json::{Map, Value, json};
 
@@ -598,6 +598,7 @@ impl Cx {
         if is_footnote_section(&self.dom, id) {
             return self.footnote_section(id);
         }
+        let marked = has_footnote_marker(&self.dom, id);
         let kids = self.kids(id);
         let first = self.dom.elements(id).first().copied();
         let level = first.and_then(|f| self.heading_level(f));
@@ -612,6 +613,9 @@ impl Cx {
             _ => None,
         };
         let Some((first, level, index)) = opens else {
+            if marked {
+                return self.ordinary_marked_section(id, reader);
+            }
             for name in ["data-carve-explicit-id", "data-carve-generated-id"] {
                 if self.dom.has(id, name) {
                     self.ignored_carrier(id, name, "the section opens with no heading");
@@ -633,6 +637,22 @@ impl Cx {
         let mut out = vec![self.heading(first, level, chosen)];
         out.extend(self.flow_of(&rest, id, reader));
         out
+    }
+
+    /// A marked section without a list has ordinary blocks, not footnotes.
+    fn ordinary_marked_section(&mut self, id: Id, reader: Reader) -> Vec<Value> {
+        let omit = if self.dom.attr(id, "role") == Some("doc-endnotes") {
+            &["role"][..]
+        } else {
+            &[][..]
+        };
+        let mapped = self.attrs(id, omit, false).without_classes(&["footnotes"]);
+        if mapped.attrs.is_empty() && mapped.lang.is_none() && mapped.dir.is_none() {
+            let children = self.kids(id);
+            return self.flow_of(&children, id, reader);
+        }
+        let children = self.block_children(id);
+        vec![with("div", children, &mapped)]
     }
 
     /// C2-M-026: the id of the section is the heading's, unless the heading
@@ -662,11 +682,6 @@ impl Cx {
             .into_iter()
             .find(|&c| self.dom.is(c, "ol"))
         else {
-            self.report(
-                id,
-                Code::StructureRepaired,
-                "Footnote section has no ordered list",
-            );
             return Vec::new();
         };
         for item in self.dom.elements(ordered) {
