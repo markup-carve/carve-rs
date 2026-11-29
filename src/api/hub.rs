@@ -1219,9 +1219,8 @@ fn flow_contexts(
 fn first_flow_char(node: &Value) -> Option<char> {
     match node.get("type")?.as_str()? {
         "text" => node.get("value")?.as_str()?.chars().next(),
-        "code" => Some(' '),
         "abbreviation" => node.get("key")?.as_str()?.chars().next(),
-        "soft_break" | "hard_break" => Some(' '),
+        "code" | "soft_break" | "hard_break" => Some(' '),
         _ => node
             .get("children")?
             .as_array()?
@@ -1233,9 +1232,8 @@ fn first_flow_char(node: &Value) -> Option<char> {
 fn last_flow_char(node: &Value) -> Option<char> {
     match node.get("type")?.as_str()? {
         "text" => node.get("value")?.as_str()?.chars().next_back(),
-        "code" => Some(' '),
         "abbreviation" => node.get("key")?.as_str()?.chars().next_back(),
-        "soft_break" | "hard_break" => Some(' '),
+        "code" | "soft_break" | "hard_break" => Some(' '),
         _ => node
             .get("children")?
             .as_array()?
