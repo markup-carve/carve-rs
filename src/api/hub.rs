@@ -48,6 +48,7 @@ pub(crate) struct Sink {
     gfm: bool,
     references: super::gfm::Evidence,
     abbreviations: Vec<abbreviations::Evidence>,
+    is_djot: bool,
 }
 
 const PLACEHOLDER: &str = "carve-hub-raw-";
@@ -89,7 +90,10 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
         ImportFormat::Markdown | ImportFormat::Gfm => {
             markdown_html(input, format == ImportFormat::Gfm, sink)
         }
-        ImportFormat::Djot => Ok(djot_html(input, sink)),
+        ImportFormat::Djot => {
+            sink.is_djot = input.contains("[^");
+            Ok(djot_html(input, sink))
+        }
     }
 }
 
@@ -1487,6 +1491,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         }
         abbreviations::restore(children, &sink.abbreviations);
         fill_empty_items(children);
+        if sink.is_djot {
+            comment_empty_djot_notes(children);
+        }
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
                 0,
@@ -1671,6 +1678,19 @@ fn last_flow_char(node: &Value) -> Option<char> {
             .iter()
             .rev()
             .find_map(last_flow_char),
+    }
+}
+
+fn comment_empty_djot_notes(children: &mut [Value]) {
+    for node in children {
+        if node.get("type").and_then(Value::as_str) == Some("footnote")
+            && node
+                .get("children")
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+        {
+            node["children"] = json!([{"type": "comment", "form": "line", "value": ""}]);
+        }
     }
 }
 
