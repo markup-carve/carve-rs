@@ -1128,13 +1128,12 @@ fn attr_text(attrs: Option<&Attrs>, lang: Option<&str>) -> String {
 }
 
 fn bare_or_quoted(v: &str) -> String {
-    if !v.is_empty()
-        && v.chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/'))
+    if v.chars()
+        .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | '|' | '}'))
     {
-        v.to_string()
-    } else {
         format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        v.to_string()
     }
 }
 
