@@ -96,6 +96,11 @@ fn word_boundaries_across_semantic_spans_follow_the_carve_parser() {
         "*[A]: a\n\npre[A]{abbr=b}post\n"
     );
     assert_eq!(gfm("*[A]: a\n\nA here.\n"), "*[A]: a\n\nA here.\n");
+    assert_eq!(
+        gfm("*[A]: a\n\npre<abbr title=\"a\">A</abbr>post\n"),
+        "*[A]: a\n\npre[A]{abbr=a}post\n"
+    );
+    assert_eq!(gfm("*[A]: a\n\nA`x`\n"), "*[A]: a\n\nA`x`\n");
 }
 
 #[test]

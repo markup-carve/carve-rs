@@ -170,7 +170,7 @@ fn rewrite_markdown_nodes<'a>(
                 display_math_code(node, &code, &later_content, &mut loose);
             }
             NodeValue::List(list) => tight.push((std::ptr::from_ref(node), list.tight)),
-            NodeValue::BlockQuote if gfm => alert(&arena, node),
+            NodeValue::BlockQuote if gfm => alert(arena, node),
             _ => {}
         }
     }
@@ -1043,10 +1043,11 @@ pub(crate) fn resolve_abbreviations(tree: &mut Value) {
     };
     let mut definitions = std::collections::BTreeMap::new();
     for child in children.iter() {
-        if child["type"] == "abbreviation_def" {
-            if let (Some(key), Some(expansion)) =
-                (child["key"].as_str(), child["expansion"].as_str())
-            {
+        if child.get("type").and_then(Value::as_str) == Some("abbreviation_def") {
+            if let (Some(key), Some(expansion)) = (
+                child.get("key").and_then(Value::as_str),
+                child.get("expansion").and_then(Value::as_str),
+            ) {
                 definitions
                     .entry(key.to_string())
                     .or_insert_with(|| expansion.to_string());
@@ -1070,41 +1071,78 @@ fn resolve_abbreviation_children(
     let (befores, afters) = flow_contexts(nodes, before, after, inline_flow);
     let mut output = Vec::with_capacity(nodes.len());
     for (index, mut node) in nodes.drain(..).enumerate() {
-        if node["type"] == "text" {
-            let text = node["value"].as_str().unwrap_or("");
-            let hits =
-                crate::inline::abbreviation_hits(text, befores[index], afters[index], definitions);
+        let before = befores.get(index).copied().flatten();
+        let after = afters.get(index).copied().flatten();
+        if node.get("type").and_then(Value::as_str) == Some("text") {
+            let text = node.get("value").and_then(Value::as_str).unwrap_or("");
+            let hits = crate::inline::abbreviation_hits(text, before, after, definitions);
             if hits.is_empty() {
                 output.push(node);
                 continue;
             }
             let mut from = 0;
-            for (start, end, index) in hits {
+            for (start, end, term_index) in hits {
                 if start > from {
-                    output.push(json!({"type": "text", "value": &text[from..start]}));
+                    output.push(
+                        json!({"type": "text", "value": text.get(from..start).unwrap_or("")}),
+                    );
                 }
-                let (key, expansion) = &definitions[index];
+                let Some((key, expansion)) = definitions.get(term_index) else {
+                    continue;
+                };
                 output.push(json!({"type": "abbreviation", "key": key, "expansion": expansion, "namespace": "abbr"}));
                 from = end;
             }
             if from < text.len() {
-                output.push(json!({"type": "text", "value": &text[from..]}));
+                output.push(json!({"type": "text", "value": text.get(from..).unwrap_or("")}));
             }
         } else {
-            let inline = inline_container(node["type"].as_str().unwrap_or(""));
+            if node.get("type").and_then(Value::as_str) == Some("abbreviation")
+                && (before.is_some_and(crate::chars::is_word)
+                    || after.is_some_and(crate::chars::is_word))
+            {
+                unspellable_abbreviation_as_span(&mut node);
+            }
+            let inline = inline_container(node.get("type").and_then(Value::as_str).unwrap_or(""));
             if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
-                resolve_abbreviation_children(
-                    children,
-                    definitions,
-                    befores[index],
-                    afters[index],
-                    inline,
-                );
+                resolve_abbreviation_children(children, definitions, before, after, inline);
             }
             output.push(node);
         }
     }
     *nodes = output;
+}
+
+fn unspellable_abbreviation_as_span(node: &mut Value) {
+    let Some(m) = node.as_object_mut() else {
+        return;
+    };
+    let (Some(key), Some(expansion)) = (
+        m.get("key").and_then(Value::as_str).map(str::to_string),
+        m.get("expansion")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    ) else {
+        return;
+    };
+    m.insert("type".into(), "span".into());
+    m.remove("key");
+    m.remove("expansion");
+    m.remove("namespace");
+    m.insert("children".into(), json!([{"type": "text", "value": key}]));
+    let attrs = m
+        .entry("attrs")
+        .or_insert_with(|| json!({}))
+        .as_object_mut();
+    if let Some(attrs) = attrs {
+        let key_values = attrs
+            .entry("keyValues")
+            .or_insert_with(|| json!([]))
+            .as_array_mut();
+        if let Some(key_values) = key_values {
+            key_values.insert(0, json!(["abbr", expansion]));
+        }
+    }
 }
 
 fn inline_container(kind: &str) -> bool {
@@ -1131,24 +1169,26 @@ fn flow_contexts(
         return (befores, afters);
     }
     let mut prev = before;
-    for (index, node) in nodes.iter().enumerate() {
-        befores[index] = prev;
+    for (slot, node) in befores.iter_mut().zip(nodes) {
+        *slot = prev;
         prev = last_flow_char(node).or(prev);
     }
     let mut next = after;
-    for (index, node) in nodes.iter().enumerate().rev() {
-        afters[index] = next;
+    for (slot, node) in afters.iter_mut().rev().zip(nodes.iter().rev()) {
+        *slot = next;
         next = first_flow_char(node).or(next);
     }
     (befores, afters)
 }
 
 fn first_flow_char(node: &Value) -> Option<char> {
-    match node["type"].as_str()? {
-        "text" | "code" => node["value"].as_str()?.chars().next(),
-        "abbreviation" => node["key"].as_str()?.chars().next(),
+    match node.get("type")?.as_str()? {
+        "text" => node.get("value")?.as_str()?.chars().next(),
+        "code" => Some(' '),
+        "abbreviation" => node.get("key")?.as_str()?.chars().next(),
         "soft_break" | "hard_break" => Some(' '),
-        _ => node["children"]
+        _ => node
+            .get("children")?
             .as_array()?
             .iter()
             .find_map(first_flow_char),
@@ -1156,11 +1196,13 @@ fn first_flow_char(node: &Value) -> Option<char> {
 }
 
 fn last_flow_char(node: &Value) -> Option<char> {
-    match node["type"].as_str()? {
-        "text" | "code" => node["value"].as_str()?.chars().next_back(),
-        "abbreviation" => node["key"].as_str()?.chars().next_back(),
+    match node.get("type")?.as_str()? {
+        "text" => node.get("value")?.as_str()?.chars().next_back(),
+        "code" => Some(' '),
+        "abbreviation" => node.get("key")?.as_str()?.chars().next_back(),
         "soft_break" | "hard_break" => Some(' '),
-        _ => node["children"]
+        _ => node
+            .get("children")?
             .as_array()?
             .iter()
             .rev()
