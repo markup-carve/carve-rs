@@ -2269,9 +2269,9 @@ fn opener_byte(a: V<'_>) -> Option<u8> {
 fn is_chain_opener(a: V<'_>) -> bool {
     match ty(a) {
         "footnote_ref" => true,
-        "link" | "image" | "span" | "inline_footnote" => {
-            !has(a, "key") || matches!(s(a, "refForm"), Some("full" | "collapsed" | "shortcut"))
-        }
+        // Escaping a reference opener changes its label, so another bracket
+        // in the same run need not open that reference (carve#6681).
+        "link" | "image" | "span" | "inline_footnote" => !has(a, "key"),
         _ => false,
     }
 }
@@ -2573,6 +2573,11 @@ fn escape_brackets<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>, at: usize
         escape_footnote_brackets(w, c, node, at, end);
         return;
     }
+    // A closer inside the construct can take the next bracket after this one
+    // is escaped; the next parse must decide whether it reports that opener.
+    if a.holds_closer {
+        return;
+    }
     let sigil = sigil_of(b, at);
     let opens =
         |k: usize| sigil_of(b, k) == sigil && (sigil == b'^' || b.get(k + 1) != Some(&b'^'));
@@ -2586,9 +2591,6 @@ fn escape_brackets<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>, at: usize
             break;
         }
         escape_at(w, c, node, k);
-    }
-    if a.holds_closer {
-        return;
     }
     for k in at + 1..end {
         if b.get(k) != Some(&b'[') {
