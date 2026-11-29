@@ -412,16 +412,33 @@ fn reference_label_open_before_comment(before: &str) -> bool {
             continue;
         }
         let in_note = note_depth != 0;
-        let note = !in_note
-            && at
-                .checked_sub(1)
-                .is_some_and(|prev| bytes.get(prev) == Some(&b'^') && !escaped(bytes, prev));
-        let glued = at > 0 && last_closer == Some(at - 1);
-        let footnote_ref = !in_note && !note && bytes.get(at + 1) == Some(&b'^');
-        stack.push((note, !note && (glued || footnote_ref)));
+        let note = starts_inline_note(bytes, at, in_note);
+        stack.push((
+            note,
+            starts_reference_label(bytes, at, in_note, note, last_closer),
+        ));
         note_depth += usize::from(note);
     }
     stack.last().is_some_and(|(_, candidate)| *candidate)
+}
+
+fn starts_inline_note(bytes: &[u8], at: usize, in_note: bool) -> bool {
+    !in_note
+        && at
+            .checked_sub(1)
+            .is_some_and(|prev| bytes.get(prev) == Some(&b'^') && !escaped(bytes, prev))
+}
+
+fn starts_reference_label(
+    bytes: &[u8],
+    at: usize,
+    in_note: bool,
+    note: bool,
+    last_closer: Option<usize>,
+) -> bool {
+    !note
+        && ((at > 0 && last_closer == Some(at - 1))
+            || (!in_note && bytes.get(at + 1) == Some(&b'^')))
 }
 
 fn escaped(text: &[u8], at: usize) -> bool {
