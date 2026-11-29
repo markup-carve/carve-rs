@@ -73,11 +73,15 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
     literal_lines.extend(code_lines);
     evidence.notes = note_definitions(source, &literal_lines);
     let mut seen = HashSet::new();
-    for (at, line) in lines.into_iter().enumerate() {
+    for (at, line) in lines.iter().enumerate() {
         if literal_lines.contains(&(at + 1)) {
             continue;
         }
-        if let Some(definition) = definition_line(line) {
+        let continuation = lines
+            .get(at + 1)
+            .copied()
+            .filter(|_| !literal_lines.contains(&(at + 2)));
+        if let Some(definition) = definition_line(line, continuation) {
             if seen.insert(definition.key.to_lowercase()) {
                 evidence.definitions.push(definition);
             }
@@ -242,7 +246,14 @@ fn unescape(value: &str) -> String {
     while let Some(c) = chars.next() {
         if c == '\\' {
             if let Some(next) = chars.next() {
-                out.push(next);
+                if next.is_ascii_punctuation() {
+                    out.push(next);
+                } else {
+                    out.push('\\');
+                    out.push(next);
+                }
+            } else {
+                out.push('\\');
             }
         } else {
             out.push(c);
@@ -251,7 +262,7 @@ fn unescape(value: &str) -> String {
     out
 }
 
-fn definition_line(line: &str) -> Option<Definition> {
+fn definition_line(line: &str, continuation: Option<&str>) -> Option<Definition> {
     let text = source_content(line);
     if text.starts_with("[^") {
         return None;
@@ -270,16 +281,28 @@ fn definition_line(line: &str) -> Option<Definition> {
         let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
         rest.split_at(end)
     };
-    let tooltip = tail
-        .trim()
-        .strip_prefix(['"', '\'', '('])
-        .and_then(|s| s.strip_suffix(['"', '\'', ')']))
-        .map(unescape);
+    let tooltip = title(tail.trim()).or_else(|| continuation.and_then(continuation_title));
     Some(Definition {
         key,
         href: unescape(href),
         tooltip,
     })
+}
+
+fn title(text: &str) -> Option<String> {
+    let (open, close) = match text.chars().next()? {
+        '"' => ('"', '"'),
+        '\'' => ('\'', '\''),
+        '(' => ('(', ')'),
+        _ => return None,
+    };
+    text.strip_prefix(open)
+        .and_then(|value| value.strip_suffix(close))
+        .map(unescape)
+}
+
+fn continuation_title(line: &str) -> Option<String> {
+    title(source_content(line))
 }
 
 pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
@@ -315,13 +338,14 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
 }
 
 fn restore_unused_notes(children: &mut Vec<Value>, notes: &[(String, String)]) {
+    let mut present: HashSet<String> = children
+        .iter()
+        .filter(|child| child.get("type").and_then(Value::as_str) == Some("footnote"))
+        .filter_map(|child| child.get("key").and_then(Value::as_str))
+        .map(str::to_lowercase)
+        .collect();
     for (key, source) in notes {
-        if children.iter().any(|child| {
-            child["type"] == "footnote"
-                && child["key"]
-                    .as_str()
-                    .is_some_and(|found| found.eq_ignore_ascii_case(key))
-        }) {
+        if !present.insert(key.to_lowercase()) {
             continue;
         }
         let synthetic = format!("[^{key}]\n\n{source}\n");

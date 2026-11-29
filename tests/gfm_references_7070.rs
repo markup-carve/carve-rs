@@ -26,6 +26,22 @@ fn used_reference_keeps_its_form_and_definition() {
 }
 
 #[test]
+fn definition_continuation_title_and_literal_backslash_survive() {
+    assert_eq!(
+        imported("[x][r]\n\n[r]: /u\n  \"title\"\n"),
+        "[x][r]\n\n[r]: /u \"title\"\n"
+    );
+    assert_eq!(
+        imported("[x][r]\n\n[r]: /u\n\"title\"\n"),
+        "[x][r]\n\n[r]: /u \"title\"\n"
+    );
+    assert_eq!(
+        imported("[x][r]\n\n[r]: foo\\bar\n"),
+        "[x][r]\n\n[r]: foo\\bar\n"
+    );
+}
+
+#[test]
 fn unused_definition_survives() {
     assert_eq!(imported("[a]: /u\n---\n"), "***\n\n[a]: /u\n");
 }
