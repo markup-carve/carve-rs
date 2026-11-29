@@ -720,6 +720,26 @@ fn alert<'a>(arena: &'a comrak::Arena<'a>, quote: comrak::nodes::Node<'a>) {
     quote.detach();
 }
 
+/// Keep an unspellable empty Djot code event as its literal marker.
+fn next_djot_event<'s>(
+    parser: &mut std::iter::Peekable<
+        impl Iterator<Item = (crate::jotdown::Event<'s>, std::ops::Range<usize>)>,
+    >,
+    source: &'s str,
+) -> Option<crate::jotdown::Event<'s>> {
+    use crate::jotdown::{Container, Event};
+    let (event, span) = parser.next()?;
+    // An empty Djot code event cannot be spelled as a Carve code span. Keep
+    // its source marker as text before the HTML importer drops empty code.
+    if matches!(event, Event::Start(Container::Verbatim, _))
+        && matches!(parser.peek(), Some((Event::End(Container::Verbatim), _)))
+    {
+        parser.next();
+        return Some(Event::Str(source[span].into()));
+    }
+    Some(event)
+}
+
 /// Djot to HTML with jotdown; raw content of every format is carried as in
 /// Markdown, a start of 0 is kept (C2-B-041), and generated ids are
 /// left out.
@@ -730,7 +750,10 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     // Per open section, whether its element is written.
     let mut wrapped: Vec<bool> = Vec::new();
     let mut raw: Option<(String, String)> = None;
-    for event in crate::jotdown::Parser::new(input) {
+    let mut parser = crate::jotdown::Parser::new(input)
+        .into_offset_iter()
+        .peekable();
+    while let Some(event) = next_djot_event(&mut parser, input) {
         if let Some((format, text)) = raw.as_mut() {
             match event {
                 Event::Str(s) => text.push_str(&s),
