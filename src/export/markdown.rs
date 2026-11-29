@@ -2037,7 +2037,7 @@ fn fence_line(line: &str, allow_list: bool) -> Option<(char, usize, bool, usize,
     let mut column = 0;
     loop {
         let trimmed = content.trim_start_matches([' ', '\t']);
-        column = advance_column(column, content.strip_suffix(trimmed).unwrap_or(""));
+        column = advance_column(column, &content[..content.len() - trimmed.len()]);
         content = trimmed;
         if let Some(rest) = content.strip_prefix('>') {
             quotes += 1;
