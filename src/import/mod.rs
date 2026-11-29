@@ -241,6 +241,52 @@ pub(crate) fn parse_html(input: &str) -> Result<Parsed, Refused> {
     Ok(Parsed { dom, full, depth })
 }
 
+/// C2-M-114: charge parsed nodes and every extra table slot before either
+/// ordinary or list-table construction can expand a span.
+pub(crate) fn within_node_budget(parsed: &Parsed, limit: usize) -> bool {
+    let dom = &parsed.dom;
+    let mut remaining = vec![1usize; dom.nodes.len()];
+    for id in 1..dom.nodes.len() {
+        if !matches!(dom.tag(id), Some("thead" | "tbody" | "tfoot" | "table")) {
+            continue;
+        }
+        let rows: Vec<Id> = dom
+            .children(id)
+            .iter()
+            .copied()
+            .filter(|&child| dom.is(child, "tr"))
+            .collect();
+        for (index, row) in rows.iter().enumerate() {
+            remaining[*row] = rows.len() - index;
+        }
+    }
+    let mut count = 0usize;
+    for id in 1..dom.nodes.len() {
+        if matches!(dom.node(id).kind, dom::Kind::Fragment) {
+            continue;
+        }
+        count = count.saturating_add(1);
+        if count > limit {
+            return false;
+        }
+        if !matches!(dom.tag(id), Some("td" | "th")) {
+            continue;
+        }
+        let columns = blocks::html_span(dom.attr(id, "colspan"), 1_000).unwrap_or(1) as usize;
+        let rows = blocks::html_span(dom.attr(id, "rowspan"), 65_534).unwrap_or(1) as usize;
+        let available = dom
+            .parent(id)
+            .and_then(|row| remaining.get(row))
+            .copied()
+            .unwrap_or(1);
+        count = count.saturating_add(columns.saturating_mul(rows.min(available)) - 1);
+        if count > limit {
+            return false;
+        }
+    }
+    true
+}
+
 /// The tree half of an import, recursing once per level of `parsed`.
 pub(crate) fn build(
     input: &str,

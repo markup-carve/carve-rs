@@ -28,6 +28,8 @@ pub enum Error {
     },
     /// `ImportInputError`: an HTML input the importer refuses (C2-M-006).
     ImportInput { message: String },
+    /// `ImportLimitError`: the caller's HTML node budget was exceeded.
+    ImportLimit,
     /// `CarvePatchError`: a patch that cannot be applied; `path` points into
     /// the patch, or into the tree the patch gave (C2-A-167).
     Patch { path: String, reason: String },
@@ -58,6 +60,7 @@ impl Error {
             Self::Layout { .. } => "CarveLayoutError",
             Self::Write { .. } => "CarveWriteError",
             Self::ImportInput { .. } => "ImportInputError",
+            Self::ImportLimit => "ImportLimitError",
             Self::Patch { .. } => "CarvePatchError",
             Self::Export { .. } => "CarveExportError",
         }
@@ -73,6 +76,7 @@ impl Error {
             Self::Tree(_) | Self::Layout { .. } | Self::Patch { .. } => "ast-json-invalid",
             Self::Write { .. } => "writer-refused",
             Self::ImportInput { .. } => "import-input-invalid",
+            Self::ImportLimit => "import-input-invalid",
         }
     }
 
@@ -123,6 +127,7 @@ impl std::fmt::Display for Error {
                 target, message, ..
             } => write!(f, "writer {target}: {message}"),
             Self::ImportInput { message } => write!(f, "{message}"),
+            Self::ImportLimit => write!(f, "HTML import nodes limit exceeded"),
             Self::Export { diagnostics } => {
                 let codes: Vec<&str> = diagnostics.iter().map(|e| e.code.as_str()).collect();
                 let n = diagnostics.len();

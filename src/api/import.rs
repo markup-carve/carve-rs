@@ -384,6 +384,7 @@ fn run(
     raw_html: bool,
     adapter: ImportAdapter,
     list_table: bool,
+    max_nodes: Option<usize>,
 ) -> Result<crate::import::Imported, Error> {
     let refused = |r: crate::import::Refused| Error::ImportInput { message: r.0 };
     // A panic is an error, on the caller as from the thread's join.
@@ -393,6 +394,9 @@ fn run(
     let parsed = std::panic::catch_unwind(|| crate::import::parse_html(html))
         .map_err(failed)?
         .map_err(refused)?;
+    if max_nodes.is_some_and(|limit| !crate::import::within_node_budget(&parsed, limit)) {
+        return Err(Error::ImportLimit);
+    }
     // A shallow tree builds on the caller's stack: the thread costs a fresh
     // stack mapping per call. wasm32 targets have no threads at all.
     let inline = parsed.depth <= INLINE_DEPTH || cfg!(target_family = "wasm");
@@ -449,7 +453,31 @@ impl super::Carve {
         opts: &ImportOptions,
         limits: &LossOptions,
     ) -> Result<Imported, Error> {
-        let imported = run(html, opts.raw_html, opts.adapter, opts.list_table)?;
+        let imported = run(html, opts.raw_html, opts.adapter, opts.list_table, None)?;
+        self.finish_import(imported, *opts, limits)
+    }
+
+    /// Import HTML with a caller node budget (C2-M-114). Every parsed node and
+    /// table slot covered by a span counts toward `max_nodes`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ImportLimit`] when the budget is exceeded, or as
+    /// [`Carve::import_document_with`] otherwise.
+    pub fn import_document_with_node_budget(
+        &self,
+        html: &str,
+        opts: &ImportOptions,
+        limits: &LossOptions,
+        max_nodes: usize,
+    ) -> Result<Imported, Error> {
+        let imported = run(
+            html,
+            opts.raw_html,
+            opts.adapter,
+            opts.list_table,
+            Some(max_nodes),
+        )?;
         self.finish_import(imported, *opts, limits)
     }
 
@@ -474,7 +502,7 @@ impl super::Carve {
         }
         let mut sink = super::hub::Sink::default();
         let html = super::hub::to_html(input, format, &mut sink)?;
-        let mut imported = run(&html, true, opts.adapter, false)?;
+        let mut imported = run(&html, true, opts.adapter, false, None)?;
         imported.tree = super::hub::finish(imported.tree, &sink);
         imported.facts = None;
         // The library's own line breaks are no whitespace of the input, and a
