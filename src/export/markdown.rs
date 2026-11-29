@@ -1299,23 +1299,33 @@ fn panel(m: &mut State<'_, '_>, node: &Value) -> R {
     ))
 }
 
+fn heading_text(raw: &str) -> String {
+    let mut text = String::new();
+    let mut whitespace_start = None;
+    let trailing_hash_start = raw.trim_end_matches('#').len();
+    for (index, c) in raw.char_indices() {
+        if matches!(c, ' ' | '\t' | '\n') {
+            whitespace_start.get_or_insert(index);
+            continue;
+        }
+        if let Some(start) = whitespace_start.take() {
+            if !text.is_empty() {
+                if index == trailing_hash_start && !raw[start..index].contains('\n') {
+                    text.push_str(&raw[start..index]);
+                } else {
+                    text.push(' ');
+                }
+            }
+        }
+        text.push(c);
+    }
+    trim_line(&text).to_string()
+}
+
 fn heading(m: &mut State<'_, '_>, node: &Value) -> R {
     static CLOSING: Re = LazyLock::new(|| Regex::new(r"(^|[ \t])(#+)$").ok());
     let raw = single_line(m, |m| inlines(m, children(node)))?;
-    let mut text = String::new();
-    let mut space = false;
-    for c in raw.chars() {
-        if matches!(c, ' ' | '\t' | '\n') {
-            space = true;
-            continue;
-        }
-        if space && !text.is_empty() {
-            text.push(' ');
-        }
-        space = false;
-        text.push(c);
-    }
-    let text = trim_line(&text).to_string();
+    let text = heading_text(&raw);
     // A closing run of `#` would be read as the optional closing sequence.
     let text = match CLOSING.as_ref() {
         Some(r) => r.replace(&text, "$1\\$2").into_owned(),
