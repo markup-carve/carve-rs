@@ -169,7 +169,6 @@ fn transform_markdown_nodes<'a>(
             node,
             &value,
             sink,
-            gfm,
             &semantic,
             &source_lines,
             comrak_display,
@@ -184,7 +183,7 @@ fn transform_markdown_nodes<'a>(
             }
             NodeValue::List(list) => tight.push((std::ptr::from_ref(node), list.tight)),
             NodeValue::BlockQuote if gfm && !escaped_alert(node, &source_lines) => {
-                alert(&arena, node)
+                alert(arena, node);
             }
             _ => {}
         }
@@ -200,7 +199,6 @@ fn rewrite_source_node<'a>(
     node: comrak::nodes::Node<'a>,
     value: &comrak::nodes::NodeValue,
     sink: &mut Sink,
-    gfm: bool,
     semantic: &std::collections::HashSet<*const comrak::nodes::AstNode<'a>>,
     source_lines: &[&str],
     comrak_display: bool,
@@ -208,7 +206,7 @@ fn rewrite_source_node<'a>(
     use comrak::nodes::{NodeHtmlBlock, NodeValue};
     let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
     match value {
-        NodeValue::Paragraph if gfm && orphan_thematic(node, source_lines) => {
+        NodeValue::Paragraph if sink.gfm && orphan_thematic(node, source_lines) => {
             for child in node.children().collect::<Vec<_>>() {
                 child.detach();
             }
@@ -1123,11 +1121,22 @@ fn attach_list_comments(nodes: &mut Vec<Value>) {
     }
     let mut at = 1;
     while at < nodes.len() {
-        let follows_list = nodes[at - 1]["type"] == "list" && nodes[at]["type"] == "comment";
+        let follows_list = nodes
+            .get(at - 1)
+            .and_then(|node| node.get("type"))
+            .and_then(Value::as_str)
+            == Some("list")
+            && nodes
+                .get(at)
+                .and_then(|node| node.get("type"))
+                .and_then(Value::as_str)
+                == Some("comment");
         if follows_list {
             let comment = nodes.remove(at);
-            if let Some(item) = nodes[at - 1]["children"]
-                .as_array_mut()
+            if let Some(item) = nodes
+                .get_mut(at - 1)
+                .and_then(|node| node.get_mut("children"))
+                .and_then(Value::as_array_mut)
                 .and_then(|v| v.last_mut())
             {
                 if let Some(children) = item.get_mut("children").and_then(Value::as_array_mut) {

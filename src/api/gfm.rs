@@ -70,8 +70,8 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
             autolink,
         });
     }
-    evidence.notes = note_definitions(source, &code_lines);
     literal_lines.extend(code_lines);
+    evidence.notes = note_definitions(source, &literal_lines);
     let mut seen = HashSet::new();
     for (at, line) in lines.into_iter().enumerate() {
         if literal_lines.contains(&(at + 1)) {
@@ -117,7 +117,10 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
             at += 1;
             continue;
         }
-        let Some(after) = lines[at].trim_start().strip_prefix("[^") else {
+        let Some(after) = lines
+            .get(at)
+            .and_then(|line| line.trim_start().strip_prefix("[^"))
+        else {
             at += 1;
             continue;
         };
@@ -131,14 +134,15 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
         }
         let start = at;
         at += 1;
-        while at < lines.len()
-            && (lines[at].trim().is_empty()
-                || lines[at].starts_with("    ")
-                || lines[at].starts_with('\t'))
-        {
+        while lines.get(at).is_some_and(|line| {
+            line.trim().is_empty() || line.starts_with("    ") || line.starts_with('\t')
+        }) {
             at += 1;
         }
-        notes.push((key.to_owned(), lines[start..at].join("\n")));
+        notes.push((
+            key.to_owned(),
+            lines.get(start..at).unwrap_or(&[]).join("\n"),
+        ));
     }
     notes
 }
@@ -301,7 +305,9 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
         let mut value = json!({"type":"link_reference_definition", "namespace":"link",
             "key":definition.key, "href":definition.href});
         if let Some(tooltip) = &definition.tooltip {
-            value["tooltip"] = tooltip.clone().into();
+            if let Some(map) = value.as_object_mut() {
+                map.insert("tooltip".into(), tooltip.clone().into());
+            }
         }
         children.push(value);
     }
@@ -327,14 +333,19 @@ fn restore_unused_notes(children: &mut Vec<Value>, notes: &[(String, String)]) {
         let Ok(imported) = crate::import::build(&html, parsed, true, false, false) else {
             continue;
         };
-        if let Some(note) = imported.tree["children"].as_array().and_then(|nodes| {
-            nodes.iter().find(|node| {
-                node["type"] == "footnote"
-                    && node["key"]
-                        .as_str()
-                        .is_some_and(|found| found.eq_ignore_ascii_case(key))
+        if let Some(note) = imported
+            .tree
+            .get("children")
+            .and_then(Value::as_array)
+            .and_then(|nodes| {
+                nodes.iter().find(|node| {
+                    node["type"] == "footnote"
+                        && node["key"]
+                            .as_str()
+                            .is_some_and(|found| found.eq_ignore_ascii_case(key))
+                })
             })
-        }) {
+        {
             children.push(note.clone());
         }
     }
@@ -402,18 +413,20 @@ fn percent_decode(value: &str) -> String {
     let mut out = Vec::with_capacity(value.len());
     let bytes = value.as_bytes();
     let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at] == b'%' && at + 2 < bytes.len() {
+    while let Some(&byte) = bytes.get(at) {
+        if byte == b'%' {
             if let (Some(a), Some(b)) = (
-                (bytes[at + 1] as char).to_digit(16),
-                (bytes[at + 2] as char).to_digit(16),
+                bytes.get(at + 1).and_then(|b| (*b as char).to_digit(16)),
+                bytes.get(at + 2).and_then(|b| (*b as char).to_digit(16)),
             ) {
-                out.push((a * 16 + b) as u8);
-                at += 3;
-                continue;
+                if let Ok(decoded) = u8::try_from(a * 16 + b) {
+                    out.push(decoded);
+                    at += 3;
+                    continue;
+                }
             }
         }
-        out.push(bytes[at]);
+        out.push(byte);
         at += 1;
     }
     String::from_utf8(out).unwrap_or_else(|_| value.to_owned())

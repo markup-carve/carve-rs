@@ -36,6 +36,8 @@ fn a_paragraph_line_is_not_an_unused_definition() {
     assert!(!output.contains("\n\n[a]: /u"), "{output:?}");
     let quoted = imported("> text\n> [a]: /u\n");
     assert!(!quoted.contains("\n\n[a]: /u"), "{quoted:?}");
+    let note = imported("text\n[^a]: note\n");
+    assert_eq!(note, "text\n\n[^a]: note\n");
 }
 
 #[test]
