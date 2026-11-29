@@ -1035,6 +1035,134 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
     tree
 }
 
+/// A GFM abbreviation definition changes the reading of plain text in its
+/// imported Carve source. Use the parser's whole-word matcher before writing.
+pub(crate) fn resolve_abbreviations(tree: &mut Value) {
+    let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut definitions = std::collections::BTreeMap::new();
+    for child in children.iter() {
+        if child["type"] == "abbreviation_def" {
+            if let (Some(key), Some(expansion)) =
+                (child["key"].as_str(), child["expansion"].as_str())
+            {
+                definitions
+                    .entry(key.to_string())
+                    .or_insert_with(|| expansion.to_string());
+            }
+        }
+    }
+    if definitions.is_empty() {
+        return;
+    }
+    let definitions: Vec<(String, String)> = definitions.into_iter().collect();
+    resolve_abbreviation_children(children, &definitions, None, None, false);
+}
+
+fn resolve_abbreviation_children(
+    nodes: &mut Vec<Value>,
+    definitions: &[(String, String)],
+    before: Option<char>,
+    after: Option<char>,
+    inline_flow: bool,
+) {
+    let (befores, afters) = flow_contexts(nodes, before, after, inline_flow);
+    let mut output = Vec::with_capacity(nodes.len());
+    for (index, mut node) in nodes.drain(..).enumerate() {
+        if node["type"] == "text" {
+            let text = node["value"].as_str().unwrap_or("");
+            let hits =
+                crate::inline::abbreviation_hits(text, befores[index], afters[index], definitions);
+            if hits.is_empty() {
+                output.push(node);
+                continue;
+            }
+            let mut from = 0;
+            for (start, end, index) in hits {
+                if start > from {
+                    output.push(json!({"type": "text", "value": &text[from..start]}));
+                }
+                let (key, expansion) = &definitions[index];
+                output.push(json!({"type": "abbreviation", "key": key, "expansion": expansion, "namespace": "abbr"}));
+                from = end;
+            }
+            if from < text.len() {
+                output.push(json!({"type": "text", "value": &text[from..]}));
+            }
+        } else {
+            let inline = inline_container(node["type"].as_str().unwrap_or(""));
+            if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+                resolve_abbreviation_children(
+                    children,
+                    definitions,
+                    befores[index],
+                    afters[index],
+                    inline,
+                );
+            }
+            output.push(node);
+        }
+    }
+    *nodes = output;
+}
+
+fn inline_container(kind: &str) -> bool {
+    matches!(
+        kind,
+        "paragraph" | "heading" | "caption" | "definition_term" | "line_block_line"
+    ) || crate::import::attrs::is_nesting_inline(kind)
+}
+
+fn flow_contexts(
+    nodes: &[Value],
+    before: Option<char>,
+    after: Option<char>,
+    inline: bool,
+) -> (Vec<Option<char>>, Vec<Option<char>>) {
+    let mut befores = vec![None; nodes.len()];
+    let mut afters = vec![None; nodes.len()];
+    if !inline {
+        return (befores, afters);
+    }
+    let mut prev = before;
+    for (index, node) in nodes.iter().enumerate() {
+        befores[index] = prev;
+        prev = last_flow_char(node).or(prev);
+    }
+    let mut next = after;
+    for (index, node) in nodes.iter().enumerate().rev() {
+        afters[index] = next;
+        next = first_flow_char(node).or(next);
+    }
+    (befores, afters)
+}
+
+fn first_flow_char(node: &Value) -> Option<char> {
+    match node["type"].as_str()? {
+        "text" | "code" => node["value"].as_str()?.chars().next(),
+        "abbreviation" => node["key"].as_str()?.chars().next(),
+        "soft_break" | "hard_break" => Some(' '),
+        _ => node["children"]
+            .as_array()?
+            .iter()
+            .find_map(first_flow_char),
+    }
+}
+
+fn last_flow_char(node: &Value) -> Option<char> {
+    match node["type"].as_str()? {
+        "text" | "code" => node["value"].as_str()?.chars().next_back(),
+        "abbreviation" => node["key"].as_str()?.chars().next_back(),
+        "soft_break" | "hard_break" => Some(' '),
+        _ => node["children"]
+            .as_array()?
+            .iter()
+            .rev()
+            .find_map(last_flow_char),
+    }
+}
+
 /// An empty source item or description is a marker plus a comment, as a
 /// parse of `- %%` gives (C2-A-186); a childless one has no spelling (C2-W-057).
 fn fill_empty_items(nodes: &mut [Value]) {

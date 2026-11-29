@@ -5,15 +5,23 @@
 use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
 
 fn gfm(source: &str) -> String {
-    Carve::new()
+    let imported = Carve::new()
         .import_from(
             source,
             ImportFormat::Gfm,
             &ImportOptions::default(),
             &LossOptions::default(),
         )
-        .expect("GFM import")
-        .source
+        .expect("GFM import");
+    assert!(
+        imported
+            .diagnostics
+            .iter()
+            .all(|entry| entry.channel != "render-loss"),
+        "{source:?}: {:?}",
+        imported.diagnostics
+    );
+    imported.source
 }
 
 #[test]
@@ -49,6 +57,45 @@ fn definition_immediately_before_text_keeps_both_lines() {
 #[test]
 fn nonbreaking_space_in_definition_expansion_is_preserved() {
     assert_eq!(gfm("*[A]: word\u{a0}\n"), "*[A]: word\u{a0}\n");
+}
+
+#[test]
+fn cli_import_accepts_abbreviation_definitions_and_uses() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut process = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args(["import", "--from", "gfm", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run carve");
+    process
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"*[A]: a\n\n<abbr title=\"b\">A</abbr> here.\n")
+        .unwrap();
+    let output = process.wait_with_output().expect("CLI output");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "*[A]: a\n\n[A]{abbr=b} here.\n"
+    );
+}
+
+#[test]
+fn word_boundaries_across_semantic_spans_follow_the_carve_parser() {
+    assert_eq!(
+        gfm("*[A]: a\n\npre<abbr title=\"b\">A</abbr>post\n"),
+        "*[A]: a\n\npre[A]{abbr=b}post\n"
+    );
+    assert_eq!(gfm("*[A]: a\n\nA here.\n"), "*[A]: a\n\nA here.\n");
 }
 
 #[test]

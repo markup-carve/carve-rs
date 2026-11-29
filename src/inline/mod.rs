@@ -2,6 +2,24 @@
 //! and the builder that turns them into inline nodes.
 
 mod abbr;
+
+/// The parser's whole-word abbreviation matches for an importer text run.
+pub(crate) fn abbreviation_hits(
+    text: &str,
+    before: Option<char>,
+    after: Option<char>,
+    definitions: &[(String, String)],
+) -> Vec<abbr::Hit> {
+    abbr::find(
+        text,
+        before,
+        after,
+        &Terms {
+            own: definitions,
+            outer: &[],
+        },
+    )
+}
 mod atoms;
 mod build;
 mod content;
