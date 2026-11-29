@@ -3909,7 +3909,8 @@ fn drop_idle_trials<'t>(
 }
 
 fn remember_kept_trial<'t>(w: &mut Writer<'t>, node: N<'t>, at: usize) {
-    if w.kept_trials.len() >= MAX_RETESTED_TRIALS
+    if text(node).as_bytes().get(at) != Some(&b'[')
+        || w.kept_trials.len() >= MAX_RETESTED_TRIALS
         || w.kept_trials
             .iter()
             .any(|&(seen, offset)| (id(seen), offset) == (id(node), at))
@@ -4665,10 +4666,11 @@ impl NoteEscapes {
         if !source.get(at + 1..).is_some_and(|r| r.starts_with("[^]")) {
             return false;
         }
-        if w.bracket_kind_reported {
+        let behind = self.behind_opener(source, at);
+        if w.bracket_kind_reported && !behind {
             return true;
         }
-        if !self.behind_opener(source, at) {
+        if !behind {
             return false;
         }
         self.bare
