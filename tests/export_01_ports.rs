@@ -220,6 +220,19 @@ fn cli_allows_selected_export_loss_5021() {
 }
 
 #[test]
+fn cli_strict_export_keeps_source_diagnostics_5021() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args(["render", "--strict", "--to", "markdown", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"```\nx\n").unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+}
+
+#[test]
 fn unspellable_inline_drops_its_attributes_7083() {
     // Port of carve-grammars v0.1.24 tests/interchange-nodes-test.js.
     let source = r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"small_caps","attrs":{"id":"agency","classes":["org"]},"children":[{"type":"text","value":"nasa"}]}]}]}"#;

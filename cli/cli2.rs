@@ -1545,12 +1545,14 @@ fn render_file(
         .map_err(api_fail)
     };
     let written = target.map(write).transpose()?;
-    let diagnostics = written
-        .as_ref()
-        .map_or(&rendered.diagnostics, |out| &out.diagnostics);
     let (retained, suppressed, lost) = render_losses(written.as_ref(), &rendered, opts);
     let strict_entry = bool_value(args, "strict", false)
-        && (lost || diagnostics.iter().any(|e| e.channel != "render-loss"));
+        && (lost
+            || rendered
+                .diagnostics
+                .iter()
+                .chain(written.iter().flat_map(|out| &out.diagnostics))
+                .any(|e| e.channel != "render-loss"));
     let strict_losses = bool_value(args, "strict-losses", false);
     if str_value(args, "report-losses").is_some() {
         loss_reports.push(loss_report(
