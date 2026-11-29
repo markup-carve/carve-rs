@@ -74,6 +74,11 @@ fn tree_pair_count(paragraph: V<'_>) -> Option<usize> {
             }
             match node::ty(item) {
                 "link" | "emphasis" | "strong" => {
+                    // C2-W-075 chooses full and shortcut reference spellings
+                    // after the kind rounds.
+                    if node::ty(item) == "link" && node::s(item, "refForm") != Some("collapsed") {
+                        return None;
+                    }
                     node::span(item)?;
                     count += 1 + count_children(item, depth + 1)?;
                 }
@@ -270,6 +275,17 @@ mod tests {
     {
         let unit = "{*{  *}{{*x*} {/{ /}{{/x/} {*{ *} {{*{x*} a *b* ";
         let source = format!("{}\n", unit.repeat(40).trim_end());
+        let fast = format_with_shortcut(&source, false)?;
+        let ordered = format_with_shortcut(&source, true)?;
+        assert_eq!((&fast.0, &fast.1), (&ordered.0, &ordered.1));
+        assert_eq!(fast.2, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn full_references_past_the_cap_keep_the_ordered_spelling()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source = "[a *[a][x]*[x]: /u\n".repeat(122);
         let fast = format_with_shortcut(&source, false)?;
         let ordered = format_with_shortcut(&source, true)?;
         assert_eq!((&fast.0, &fast.1), (&ordered.0, &ordered.1));
