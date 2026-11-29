@@ -73,10 +73,13 @@ pub fn resolve<'a>(
     ctx: &Ctx<'_>,
     arena: &'a Arena,
     stacks: &mut Vec<Vec<Entry>>,
+    is_caption: bool,
 ) {
     group(toks, 0, toks.len(), 0, ctx, stacks);
     attach(toks, arena);
-    caption(toks, arena);
+    if is_caption {
+        caption(toks, ctx.t, arena);
+    }
 }
 
 fn group(
@@ -300,7 +303,7 @@ fn attach<'a>(toks: &mut [Tok<'a>], arena: &'a Arena) {
                 }
                 // C2-I-035: an unattached block is printed as written.
                 if let Some(t) = toks.get_mut(k) {
-                    t.make_text(false);
+                    t.k = K::DetachedAttr { mark: None };
                 }
             }
             _ => {}
@@ -339,7 +342,7 @@ fn add_attrs<'a>(host: &mut Tok<'a>, block: AttrBlock, arena: &'a Arena) {
 }
 
 /// C2-B-207: the first bare `#` outside inline markup is the caption mark.
-fn caption<'a>(toks: &mut [Tok<'a>], arena: &'a Arena) {
+fn caption<'a>(toks: &mut [Tok<'a>], source: &str, arena: &'a Arena) {
     let mut depth = 0usize;
     let mut done = false;
     for t in toks.iter_mut() {
@@ -354,8 +357,34 @@ fn caption<'a>(toks: &mut [Tok<'a>], arena: &'a Arena) {
                     transparent: false,
                 };
             }
+            K::DetachedAttr { ref mut mark } if depth == 0 && !done => {
+                if let Some(i) = detached_mark(source.as_bytes(), t.v0, t.v1) {
+                    *mark = Some(i);
+                    done = true;
+                }
+            }
             K::CaptionMark => t.make_text(true),
             _ => {}
         }
     }
+}
+
+/// The first unescaped caption mark in a detached attribute's literal source.
+fn detached_mark(bytes: &[u8], from: usize, to: usize) -> Option<usize> {
+    let mut escaped = false;
+    for i in from..to {
+        match bytes.get(i) {
+            Some(b'\\') => escaped = !escaped,
+            Some(b'#')
+                if !escaped
+                    && bytes.get(i + 1).is_none_or(|c| {
+                        !c.is_ascii_alphanumeric() && !matches!(c, b'_' | b'-')
+                    }) =>
+            {
+                return Some(i);
+            }
+            _ => escaped = false,
+        }
+    }
+    None
 }

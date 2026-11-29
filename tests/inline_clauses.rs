@@ -688,6 +688,23 @@ fn c2_b_207_caption_mark() {
         "\"Figure \" caption_number \": the \" strong[\"a #\"] \" #1 #\""
     );
     assert_eq!(po("#tag #", &o), "tag(name=tag) \" \" caption_number");
+    assert_eq!(po("Table {k=#}", &o), "\"Table {k=\" caption_number \"}\"");
+    assert_eq!(
+        po("Table {k=# }", &o),
+        "\"Table {k=\" caption_number \" }\""
+    );
+    assert_eq!(
+        po("Table {k=#tag} #", &o),
+        "\"Table {k=#tag} \" caption_number"
+    );
+    assert_eq!(
+        po("Table [x]{k=#} #", &o),
+        "\"Table \" span(attrs={\"keyValues\":[[\"k\",\"#\"]]})[\"x\"] \" \" caption_number"
+    );
+    assert_eq!(
+        po("Table {k=\"\\#\"} #", &o),
+        "\"Table {k=\\\"\\\\#\\\"} \" caption_number"
+    );
 }
 
 #[test]

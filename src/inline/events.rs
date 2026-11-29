@@ -29,6 +29,11 @@ pub enum Ev<'a> {
         val: Option<String>,
         plain: bool,
     },
+    DetachedAttr {
+        v0: usize,
+        v1: usize,
+        mark: Option<usize>,
+    },
     Nbsp {
         v0: usize,
         v1: usize,
@@ -109,6 +114,7 @@ impl<'t, 'a> Stream<'t, 'a> {
         Some(match k {
             K::Skip => return None,
             K::Text { val, plain } => Ev::Text { v0, v1, val, plain },
+            K::DetachedAttr { mark } => Ev::DetachedAttr { v0, v1, mark },
             K::Nbsp => Ev::Nbsp { v0, v1 },
             K::Break { hard } => Ev::Break { v0, v1, hard },
             K::CellJoin => Ev::CellJoin { v0, v1 },
