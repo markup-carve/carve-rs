@@ -278,6 +278,14 @@ enum Raw {
     Other,
 }
 
+#[derive(Clone, Copy)]
+enum BlockContext {
+    TightList,
+    LooseList,
+    Item,
+    Other,
+}
+
 /// [`Render`] implementor that writes HTML output.
 ///
 /// By default, block elements are placed on separate lines. To configure the formatting of the
@@ -289,7 +297,7 @@ pub struct Renderer<'s> {
     img_alt_text: usize,
     /// The outermost open image has an undefined reference: djot.js writes no alt and no src for it.
     img_unresolved: bool,
-    list_tightness: Vec<bool>,
+    block_context: Vec<BlockContext>,
     first_line: bool,
     ignore: bool,
     footnotes: Footnotes<'s>,
@@ -308,7 +316,7 @@ impl<'s> Renderer<'s> {
             raw: Raw::default(),
             img_alt_text: 0,
             img_unresolved: false,
-            list_tightness: Vec::new(),
+            block_context: Vec::new(),
             first_line: true,
             ignore: false,
             footnotes: Footnotes::default(),
@@ -351,6 +359,13 @@ impl<'s> Renderer<'s> {
             }
         }
         Ok(())
+    }
+
+    fn tight_item_paragraph(&self) -> bool {
+        matches!(
+            self.block_context.as_slice(),
+            [.., BlockContext::TightList, BlockContext::Item]
+        )
     }
 
     fn render_event<W>(&mut self, e: Event<'s>, out: &mut W) -> std::fmt::Result
@@ -397,11 +412,18 @@ impl<'s> Renderer<'s> {
                 if self.img_alt_text > 0 && !matches!(c, Container::Image(..)) {
                     return Ok(());
                 }
+                if c.is_block_container() {
+                    self.block_context.push(match &c {
+                        Container::List { tight: true, .. } => BlockContext::TightList,
+                        Container::List { .. } => BlockContext::LooseList,
+                        Container::ListItem | Container::TaskListItem { .. } => BlockContext::Item,
+                        _ => BlockContext::Other,
+                    });
+                }
                 match &c {
                     Container::Document => return Ok(()),
                     Container::Blockquote => out.write_str("<blockquote")?,
-                    Container::List { kind, tight } => {
-                        self.list_tightness.push(*tight);
+                    Container::List { kind, .. } => {
                         match kind {
                             ListKind::Unordered(..) | ListKind::Task(..) => out.write_str("<ul")?,
                             ListKind::Ordered {
@@ -434,7 +456,7 @@ impl<'s> Renderer<'s> {
                     Container::Section { .. } => out.write_str("<section")?,
                     Container::Div { .. } => out.write_str("<div")?,
                     Container::Paragraph => {
-                        if matches!(self.list_tightness.last(), Some(true)) {
+                        if self.tight_item_paragraph() {
                             return Ok(());
                         }
                         out.write_str("<p")?;
@@ -578,11 +600,13 @@ impl<'s> Renderer<'s> {
                 if self.img_alt_text > 0 && !matches!(c, Container::Image(..)) {
                     return Ok(());
                 }
+                if c.is_block_container() {
+                    self.block_context.pop();
+                }
                 match c {
                     Container::Document => return self.render_epilogue(out),
                     Container::Blockquote => out.write_str("</blockquote>")?,
                     Container::List { kind, .. } => {
-                        self.list_tightness.pop();
                         match kind {
                             ListKind::Unordered(..) | ListKind::Task(..) => {
                                 out.write_str("</ul>")?;
@@ -601,7 +625,7 @@ impl<'s> Renderer<'s> {
                     Container::Section { .. } => out.write_str("</section>")?,
                     Container::Div { .. } => out.write_str("</div>")?,
                     Container::Paragraph => {
-                        if matches!(self.list_tightness.last(), Some(true)) {
+                        if self.tight_item_paragraph() {
                             return Ok(());
                         }
                         if !self.footnotes.in_epilogue() {
@@ -723,7 +747,7 @@ impl<'s> Renderer<'s> {
                     }
                     self.render_event(e.clone(), out)?;
                     unclosed_para = matches!(e, Event::End(Container::Paragraph { .. }))
-                        && !matches!(self.list_tightness.last(), Some(true));
+                        && !self.tight_item_paragraph();
                 }
                 if !unclosed_para {
                     // create a new paragraph
