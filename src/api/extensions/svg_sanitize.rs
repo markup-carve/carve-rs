@@ -419,10 +419,14 @@ impl State<'_> {
         if (is_root && name != "svg") || (outside && self.saw_root) {
             return false;
         }
-        if !self.drop_stack.is_empty()
-            || !self.tag_allowed(name)
-            || (!is_root && foreign_default_namespace(raw))
-        {
+        if !self.drop_stack.is_empty() || !self.tag_allowed(name) {
+            if !self_close {
+                self.drop_stack.push(name.to_string());
+            }
+            return true;
+        }
+        let attrs = parse_attrs(raw);
+        if !is_root && foreign_default_namespace(&attrs) {
             if !self_close {
                 self.drop_stack.push(name.to_string());
             }
@@ -432,11 +436,18 @@ impl State<'_> {
             self.saw_root = true;
             self.root_self_closed = self_close;
         }
-        self.write_open(name, raw, is_root, self_close);
+        self.write_open(name, raw, &attrs, is_root, self_close);
         true
     }
 
-    fn write_open(&mut self, name: &str, raw: &str, is_root: bool, self_close: bool) {
+    fn write_open(
+        &mut self,
+        name: &str,
+        raw: &str,
+        attrs: &[(&str, Option<&str>)],
+        is_root: bool,
+        self_close: bool,
+    ) {
         let mut tag = String::with_capacity(name.len() + raw.len() + 48);
         tag.push('<');
         tag.push_str(name);
@@ -446,7 +457,7 @@ impl State<'_> {
             tag.push('"');
         }
         let mut xlink = XlinkUse::default();
-        self.sanitize_attrs(raw, name, is_root, &mut tag, &mut xlink);
+        self.sanitize_attrs(attrs, name, is_root, &mut tag, &mut xlink);
         let xlink_bound = xlink.declared || self.kept.last().is_some_and(|k| k.2);
         if xlink.used && !xlink_bound {
             self.bind_xlink = true;
@@ -471,7 +482,7 @@ impl State<'_> {
 
     fn sanitize_attrs(
         &self,
-        raw: &str,
+        attrs: &[(&str, Option<&str>)],
         tag: &str,
         is_root: bool,
         out: &mut String,
@@ -480,10 +491,9 @@ impl State<'_> {
         let lower_tag = tag.to_ascii_lowercase();
         let external_href = (self.opts.allow_links && lower_tag == "a")
             || (self.opts.allow_external_images && lower_tag == "image");
-        let attrs = parse_attrs(raw);
-        let animates_href = animates_href(&attrs);
+        let animates_href = animates_href(attrs);
         let mut seen: HashSet<&str> = HashSet::with_capacity(attrs.len());
-        for &(name, value) in &attrs {
+        for &(name, value) in attrs {
             if !seen.insert(name) {
                 continue;
             }
@@ -1089,14 +1099,11 @@ fn namespace_unwritable(name: &str, value: &str) -> bool {
 
 /// A writable child declaration changes the element's namespace, so an
 /// allowed local name can still be foreign content (carve#6867).
-fn foreign_default_namespace(raw: &str) -> bool {
-    if !raw.contains("xmlns") {
-        return false;
-    }
-    parse_attrs(raw)
-        .into_iter()
+fn foreign_default_namespace(attrs: &[(&str, Option<&str>)]) -> bool {
+    attrs
+        .iter()
         .find(|(name, _)| *name == "xmlns")
-        .and_then(|(_, value)| value)
+        .and_then(|(_, value)| *value)
         .is_some_and(|value| {
             !namespace_unwritable("xmlns", value) && decode_entities(value) != SVG_NS
         })
