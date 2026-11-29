@@ -251,6 +251,7 @@ fn restore<'t>(w: &mut Writer<'t>, ids: &[usize], nodes: &[N<'t>], s: Snapshot) 
 }
 
 /// What one group of the memo left behind.
+#[derive(Clone)]
 struct Taken<'t> {
     node: N<'t>,
     before: Snapshot,
@@ -263,7 +264,7 @@ struct Taken<'t> {
     links: (bool, bool),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct GroupMemo<'t> {
     taken: HashMap<String, Vec<Taken<'t>>>,
 }

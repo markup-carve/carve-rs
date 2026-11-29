@@ -86,7 +86,7 @@ pub enum GroupCertificate {
 }
 
 /// The state a probe of the repair swaps in and out (write-check).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Spelling<'t> {
     pub escapes: AddrMap<usize, Vec<usize>>,
     pub attempts: AddrMap<usize, Attempt<'t>>,
@@ -109,6 +109,7 @@ pub enum Below {
 /// A group's first and last node and length, and its node ids.
 pub type GroupIds = ((usize, usize, usize), std::rc::Rc<Vec<usize>>);
 
+#[derive(Clone)]
 #[allow(clippy::struct_excessive_bools)] // Independent switches of one write.
 pub struct Writer<'t> {
     pub pool: &'t typed_arena::Arena<Value>,
@@ -232,6 +233,8 @@ pub struct Writer<'t> {
     /// C2-I-118: the escapes the comparison placed at once behind capped openers, in the order the rounds would
     /// place them.
     pub capped_runs: Vec<(N<'t>, usize)>,
+    /// The sole reported bracket opener escaped by the last group round, when it changed nothing else.
+    pub chain_step: Option<(N<'t>, usize)>,
     /// C2-W-133: the walk of the last group keyed for repeats, by its first and last node and length: each node's
     /// id and whether it is text. The tree does not change while the group is written.
     pub repair_walk: ((usize, usize, usize), Vec<(usize, bool)>),
@@ -345,6 +348,7 @@ impl<'t> Writer<'t> {
             strict_pairs: false,
             kid_lists: Vec::new(),
             capped_runs: Vec::new(),
+            chain_step: None,
             repair_walk: ((0, 0, 0), Vec::new()),
             group_ids: std::cell::RefCell::default(),
             authored: None,

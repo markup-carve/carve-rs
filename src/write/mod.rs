@@ -192,6 +192,26 @@ mod verbatim_pass_settlement_test {
 }
 
 #[cfg(test)]
+mod probe_bracket_chain_test {
+    #[test]
+    fn preserves_long_escaped_bracket_content() -> Result<(), Box<dyn std::error::Error>> {
+        let line = "\\[^[\\`[`[[^]\\[]][]\\[\n";
+        for count in [390, 1560] {
+            let source = line.repeat(count);
+            let result = crate::api::Carve::new()
+                .format_with_diagnostics(&source, &crate::api::WriteOptions::default())?;
+            assert_eq!(result.output, source);
+            assert!(
+                result.diagnostics.is_empty(),
+                "{count} lines: {:?}",
+                result.diagnostics
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod nested_inline_write_test {
     use super::*;
 
@@ -2640,12 +2660,175 @@ const WORK_FACTOR: usize = 1000;
 const WORK_FLOOR: usize = 24_000_000;
 const MAX_ROUNDS: usize = 8192;
 
+#[derive(Clone)]
 struct History {
     ids: AddrMap<usize, usize>,
     recent: std::collections::VecDeque<RepairKey>,
     seen: HashSet<RepairKey>,
     rounds: usize,
     remaining: i64,
+}
+
+#[derive(Clone, Copy)]
+struct GroupChainStep<'t> {
+    escape: (N<'t>, usize),
+    chars: usize,
+    parses: usize,
+}
+
+#[derive(Default)]
+struct GroupChain<'t> {
+    last: Option<GroupChainStep<'t>>,
+}
+
+/// The batch represents rounds whose sole state change is the next text bracket escape.
+fn advance_group_chain<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    context: (usize, bool, usize),
+    history: &mut History,
+    chain: &mut GroupChain<'t>,
+    before: (usize, usize),
+) {
+    let current = w.chain_step.map(|escape| GroupChainStep {
+        escape,
+        chars: w.work_chars - before.0,
+        parses: w.parses - before.1,
+    });
+    if let (Some(previous), Some(step)) = (chain.last, current)
+        && step.parses == previous.parses
+        && step.chars == previous.chars + 1
+        && text(step.escape.0).as_bytes().get(step.escape.1) == Some(&b'[')
+    {
+        let nodes = children(doc);
+        let end = group_end(w, nodes, context.0);
+        let group = nodes.slice(context.0, end).unwrap_or_else(Arr::empty);
+        let candidates = check::group_openers_before(w, group, step.escape);
+        if batch_group_brackets(w, doc, context, history, step, &candidates) {
+            chain.last = None;
+            return;
+        }
+    }
+    chain.last = current;
+}
+
+fn group_chain_charge(base: usize, count: usize) -> usize {
+    count
+        .saturating_mul(base)
+        .saturating_add(count.saturating_mul(count + 1) / 2)
+}
+
+fn group_chain_fits(
+    w: &Writer<'_>,
+    history: &History,
+    step: GroupChainStep<'_>,
+    size: usize,
+    written: usize,
+) -> bool {
+    let parse_charge = group_chain_charge(step.chars, size + 1);
+    let write_charge = group_chain_charge(written, size + 1);
+    w.work_chars.saturating_add(parse_charge) <= w.work_limit.min(w.work_cap)
+        && i64::try_from(write_charge).is_ok_and(|charge| history.remaining >= charge)
+        && history.rounds + size < MAX_ROUNDS
+}
+
+fn largest_group_batch(
+    w: &Writer<'_>,
+    history: &History,
+    step: GroupChainStep<'_>,
+    candidates: usize,
+) -> usize {
+    let written: usize = w.lines.iter().map(|line| line.len() + 1).sum();
+    let mut low = 0;
+    let mut high = candidates.saturating_sub(1);
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if group_chain_fits(w, history, step, mid, written) {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    low
+}
+
+fn group_chain_trial<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    context: (usize, bool, usize),
+    history: &History,
+    step: GroupChainStep<'t>,
+    candidates: &[(N<'t>, usize)],
+    size: usize,
+) -> Option<(Writer<'t>, History)> {
+    // The memo records completed groups; a trial of this group's next round does not read it.
+    let memo = std::mem::take(&mut w.group_memo);
+    let mut trial = w.clone();
+    w.group_memo = memo;
+    for &(node, at) in candidates.iter().take(size) {
+        trial.add_escape(node, at);
+    }
+    trial.work_chars = trial
+        .work_chars
+        .saturating_add(group_chain_charge(step.chars, size));
+    trial.parses += step.parses * size;
+    let mut trial_history = history.clone();
+    trial_history.rounds += size;
+    let written: usize = w.lines.iter().map(|line| line.len() + 1).sum();
+    trial_history.remaining -= i64::try_from(group_chain_charge(written, size)).unwrap_or(i64::MAX);
+    let before = (trial.work_chars, trial.parses);
+    let chunks = typed_arena::Arena::new();
+    let reads = Reads::default();
+    let mut first_round = None;
+    let done = repair_round(
+        &mut trial,
+        doc,
+        context,
+        (&mut trial_history, &mut first_round),
+        &chunks,
+        &reads,
+    );
+    let verified = done.is_none()
+        && trial.chain_step.is_some_and(|escape| {
+            candidates
+                .get(size)
+                .is_some_and(|&(node, at)| id(escape.0) == id(node) && escape.1 == at)
+        })
+        && trial.parses - before.1 == step.parses
+        && trial.work_chars - before.0 == step.chars + size + 1;
+    verified.then_some((trial, trial_history))
+}
+
+fn batch_group_brackets<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    context: (usize, bool, usize),
+    history: &mut History,
+    step: GroupChainStep<'t>,
+    candidates: &[(N<'t>, usize)],
+) -> bool {
+    if candidates.len() < 3 || step.parses == 0 || !w.sp.losses.is_empty() {
+        return false;
+    }
+    // The skipped writes grow by one only when each skipped opener is a lone text bracket.
+    // A mixed text node can change an intervening round even if the final readback agrees.
+    let units = candidates
+        .iter()
+        .take_while(|&&(node, at)| text(node) == "[" && at == 0)
+        .count();
+    let mut size = largest_group_batch(w, history, step, candidates.len().min(units + 1));
+    while size >= 2 {
+        if let Some((mut trial, result)) =
+            group_chain_trial(w, doc, context, history, step, candidates, size)
+        {
+            trial.group_memo = std::mem::take(&mut w.group_memo);
+            *w = trial;
+            *history = result;
+            return true;
+        }
+        size >>= 1;
+    }
+    false
 }
 
 /// C2-W-125: once the rounds settle, the stale braced forms are taken out together with the escapes of the
@@ -2709,8 +2892,10 @@ fn repair_rounds_once<'t>(
         remaining: i64::try_from(MAX_REPAIR_CHARS).unwrap_or(i64::MAX),
     };
     let mut first_round = None;
+    let mut chain = GroupChain::default();
     w.capped_runs.clear();
     loop {
+        let before = (w.work_chars, w.parses);
         let done = if kept_reads.added() <= MAX_KEPT_READ_CHARS {
             repair_round(
                 w,
@@ -2737,6 +2922,14 @@ fn repair_rounds_once<'t>(
             w.last_repair_rounds = history.rounds;
             return end;
         }
+        advance_group_chain(
+            w,
+            doc,
+            (from, first, reported),
+            &mut history,
+            &mut chain,
+            before,
+        );
     }
 }
 
@@ -2749,6 +2942,7 @@ fn repair_round<'t, 's>(
     chunks: &'s typed_arena::Arena<Chunk>,
     reads: &'s Reads<'s>,
 ) -> Option<usize> {
+    w.chain_step = None;
     let nodes = children(doc);
     let end = group_end(w, nodes, from);
     let group = nodes.slice(from, end).unwrap_or_else(Arr::empty);
@@ -3421,12 +3615,14 @@ fn link_repair_requested(group: Arr<'_>, c: &Check<'_>) -> bool {
 /// Only a changed parse asks for the bounded unmatched-bracket fallback; the rounds after a first round that
 /// did not read back write the lone brackets of link text with their backslash (C2-W-125 case five).
 fn carry_reported_openers<'t>(w: &Writer<'t>, bare: &Check<'t>, repaired: &mut Check<'t>) {
+    let trials: AddrSet<(usize, usize)> = bare
+        .trials
+        .iter()
+        .map(|&(node, at)| (id(node), at))
+        .collect();
     for &(node, at) in &bare.escapes {
         let key = (id(node), at);
-        let trial = bare
-            .trials
-            .iter()
-            .any(|&(trial, offset)| (id(trial), offset) == key);
+        let trial = trials.contains(&key);
         if bare.own_escapes.contains(&key)
             || bare.closers.contains(&key)
             || trial && (bare.losses.is_empty() || text(node).as_bytes().get(at) != Some(&b'['))
@@ -3584,18 +3780,40 @@ fn settle_changes<'t>(
     extend_chains(w, &mut c);
     let capped = check::escape_capped_run(w, &mut c);
     w.capped_runs.extend(capped);
-    if c.changes() == 0 && !c.losses.is_empty() && first && !w.blank_first {
+    if only_loss(&c) && first && !w.blank_first {
         // C2-W-005: what only line 1 reads differently is written below one blank line.
         w.blank_first = compare_group(w, doc, group, false, round).losses.is_empty();
         if w.blank_first {
             return true;
         }
     }
-    if c.changes() == 0 && !c.losses.is_empty() && braces_unpaired(w, group) {
+    if only_loss(&c) && braces_unpaired(w, group) {
         return true;
     }
     oust(w, &mut c, group, first);
-    apply_changes(w, &c)
+    let step = group_chain_step(&c);
+    let changed = apply_changes(w, &c);
+    w.chain_step = if changed { step } else { None };
+    changed
+}
+
+fn only_loss(c: &Check<'_>) -> bool {
+    c.changes() == 0 && !c.losses.is_empty()
+}
+
+fn group_chain_step<'t>(c: &Check<'t>) -> Option<(N<'t>, usize)> {
+    let (&escape, &construct) = (c.escapes.first()?, c.constructs.first()?);
+    (c.escapes.len() == 1
+        && c.constructs.len() == 1
+        && c.forms.is_empty()
+        && c.retracted.is_empty()
+        && c.trials.is_empty()
+        && c.losses.is_empty()
+        && c.ousted.is_empty()
+        && !c.misaligned
+        && node::id(escape.0) == node::id(construct.0)
+        && escape.1 == construct.1)
+        .then_some(escape)
 }
 
 /// C2-W-088, C2-W-125 (carve-js#5464): in the rounds of the reported openers only, a round whose parse holds a
