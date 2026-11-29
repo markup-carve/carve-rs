@@ -40,6 +40,24 @@ fn named_notes_keep_keys_in_quotes_and_html_attributes() {
 }
 
 #[test]
+fn djot_note_whitespace_folds_to_a_representable_key_without_loss() {
+    for input in ["x[^a  b]\n\n[^a  b]: y\n", "x[^a\tb]\n\n[^a\tb]: y\n"] {
+        let imported = Carve::new()
+            .import_from(
+                input,
+                ImportFormat::Djot,
+                &ImportOptions {
+                    strict_losses: true,
+                    ..ImportOptions::default()
+                },
+                &LossOptions::default(),
+            )
+            .expect("Djot key whitespace folds without loss");
+        assert_eq!(imported.source, "x[^a b]\n\n[^a b]: y\n", "{input:?}");
+    }
+}
+
+#[test]
 fn generated_named_notes_keep_their_authored_keys() {
     for n in 0..1000 {
         let key = format!("note{n}x");

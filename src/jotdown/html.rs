@@ -14,6 +14,7 @@ use crate::jotdown::OrderedListNumbering::RomanLower;
 use crate::jotdown::OrderedListNumbering::RomanUpper;
 use crate::jotdown::Render;
 use crate::jotdown::SpanLinkType;
+use crate::chars::fold_label;
 
 /// Render events into a string.
 ///
@@ -749,9 +750,10 @@ impl<'s> Renderer<'s> {
             while let Some((number, label, events)) = self.footnotes.next() {
                 self.block(out, 0)?;
                 write!(out, "<li id=\"fn{number}\"")?;
-                if self.carve_footnote_labels {
+                let key = self.carve_footnote_labels.then(|| fold_label(&label));
+                if let Some(key) = key.as_deref().filter(|key| !key.is_empty()) {
                     out.write_str(" data-carve-footnote-label=\"")?;
-                    write_attr(&label, out)?;
+                    write_attr(key, out)?;
                     out.write_char('"')?;
                 }
                 out.write_char('>')?;
