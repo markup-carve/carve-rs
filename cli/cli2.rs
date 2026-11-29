@@ -84,42 +84,12 @@ fn parse(arguments: &[String]) -> Result<Args, String> {
             }
             "--help" | "-h" => parsed.help = true,
             "--version" | "-V" => parsed.version = true,
-            "-o" if ["render", "fmt", "import", "flatten"].contains(&command) => {
-                at += 1;
-                let path = arguments
-                    .get(at)
-                    .ok_or_else(|| "missing value for -o".to_string())?;
-                parsed.values.insert("output".into(), json!(path));
-            }
-            "-w" if ["fmt", "lint", "fix"].contains(&command) => {
-                parsed.values.insert("write".into(), json!(true));
-            }
-            // Engine flag (C2-T-003), the 0.1 spelling of the `locale` of
-            // `carve.smartQuotes` (carve-rs#4838).
-            "--quote-locale" if command == "render" => {
-                at += 1;
-                let locale = arguments
-                    .get(at)
-                    .ok_or("--quote-locale requires a locale")?;
-                parsed.values.insert("quote-locale".into(), json!(locale));
-            }
-            arg if command == "render" && arg.starts_with("--quote-locale=") => {
-                parsed
-                    .values
-                    .insert("quote-locale".into(), json!(&arg[15..]));
-            }
-            "--directory" if command == "import" => {
-                at += 1;
-                let path = arguments.get(at).ok_or("missing value for --directory")?;
-                parsed.values.insert("directory".into(), json!(path));
-            }
-            arg if command == "import" && arg.starts_with("--directory=") => {
-                parsed.values.insert("directory".into(), json!(&arg[12..]));
-            }
             arg if arg == "-" || !arg.starts_with('-') => parsed.files.push(arg.into()),
-            _ => {
-                let rows = rows.get_or_insert_with(flag_rows);
-                at = read_flag(arguments, at, rows, &mut parsed)?;
+            arg => {
+                if !parse_special_flag(arg, arguments, &mut at, command, &mut parsed)? {
+                    let rows = rows.get_or_insert_with(flag_rows);
+                    at = read_flag(arguments, at, rows, &mut parsed)?;
+                }
             }
         }
         at += 1;
@@ -131,6 +101,64 @@ fn parse(arguments: &[String]) -> Result<Args, String> {
         validate_args(&parsed)?;
     }
     Ok(parsed)
+}
+
+fn parse_special_flag(
+    arg: &str,
+    arguments: &[String],
+    at: &mut usize,
+    command: &str,
+    parsed: &mut Args,
+) -> Result<bool, String> {
+    match arg {
+        "-o" if ["render", "fmt", "import", "flatten"].contains(&command) => {
+            *at += 1;
+            let path = arguments
+                .get(*at)
+                .ok_or_else(|| "missing value for -o".to_string())?;
+            parsed.values.insert("output".into(), json!(path));
+        }
+        "-w" if ["fmt", "lint", "fix"].contains(&command) => {
+            parsed.values.insert("write".into(), json!(true));
+        }
+        _ => return parse_context_flag(arg, arguments, at, command, parsed),
+    }
+    Ok(true)
+}
+
+fn parse_context_flag(
+    arg: &str,
+    arguments: &[String],
+    at: &mut usize,
+    command: &str,
+    parsed: &mut Args,
+) -> Result<bool, String> {
+    match arg {
+        // Engine flag (C2-T-003), the 0.1 spelling of the `locale` of
+        // `carve.smartQuotes` (carve-rs#4838).
+        "--quote-locale" if command == "render" => {
+            *at += 1;
+            let locale = arguments
+                .get(*at)
+                .ok_or("--quote-locale requires a locale")?;
+            parsed.values.insert("quote-locale".into(), json!(locale));
+        }
+        arg if command == "render" && arg.starts_with("--quote-locale=") => {
+            parsed
+                .values
+                .insert("quote-locale".into(), json!(&arg[15..]));
+        }
+        "--directory" if command == "import" => {
+            *at += 1;
+            let path = arguments.get(*at).ok_or("missing value for --directory")?;
+            parsed.values.insert("directory".into(), json!(path));
+        }
+        arg if command == "import" && arg.starts_with("--directory=") => {
+            parsed.values.insert("directory".into(), json!(&arg[12..]));
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 fn read_flag(
     arguments: &[String],
@@ -236,31 +264,52 @@ fn enum_flag_value(name: &str, input: &str, row: &Value) -> bool {
     }
 }
 fn validate_args(parsed: &Args) -> Result<(), String> {
-    let yes = |name: &str| parsed.values.get(name) == Some(&json!(true));
+    validate_modes(parsed)?;
+    validate_format_output(parsed)?;
+    validate_output_report(parsed)?;
+    validate_input(parsed)?;
+    validate_directory(parsed)?;
+    validate_report_pair(parsed)?;
+    Ok(())
+}
+
+fn yes(parsed: &Args, name: &str) -> bool {
+    parsed.values.get(name) == Some(&json!(true))
+}
+
+fn validate_modes(parsed: &Args) -> Result<(), String> {
     if parsed.command == "fmt"
         && ["check", "diff", "write"]
             .iter()
-            .filter(|name| yes(name))
+            .filter(|name| yes(parsed, name))
             .count()
             > 1
     {
         return Err("--check, --diff and --write cannot be combined".into());
     }
     if parsed.command == "lint" || parsed.command == "fix" {
-        let fixed = parsed.command == "fix" || yes("fix");
-        if yes("write") && !fixed {
+        let fixed = parsed.command == "fix" || yes(parsed, "fix");
+        if yes(parsed, "write") && !fixed {
             return Err("--write needs --fix".into());
         }
-        if yes("json") && fixed && !yes("write") {
+        if yes(parsed, "json") && fixed && !yes(parsed, "write") {
             return Err("--json with --fix needs --write".into());
         }
     }
+    Ok(())
+}
+
+fn validate_format_output(parsed: &Args) -> Result<(), String> {
     if parsed.command == "fmt"
         && parsed.values.contains_key("output")
-        && (yes("write") || yes("check") || yes("diff"))
+        && (yes(parsed, "write") || yes(parsed, "check") || yes(parsed, "diff"))
     {
         return Err("--output cannot combine with --write, --check or --diff".into());
     }
+    Ok(())
+}
+
+fn validate_output_report(parsed: &Args) -> Result<(), String> {
     if let Some(out) = str_value(parsed, "output") {
         for report in ["report-includes", "report-losses"] {
             if let Some(path) = str_value(parsed, report) {
@@ -270,21 +319,29 @@ fn validate_args(parsed: &Args) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+fn validate_input(parsed: &Args) -> Result<(), String> {
     // Only the HTML renderer reads the quotes of `carve.smartQuotes`.
     if parsed.values.contains_key("quote-locale")
         && str_value(parsed, "to").is_some_and(|to| to != "html")
     {
         return Err("--quote-locale applies to HTML output only".into());
     }
-    if yes("normalize") && yes("from-ast") {
+    if yes(parsed, "normalize") && yes(parsed, "from-ast") {
         return Err("--normalize needs source input".into());
     }
-    if yes("write") && parsed.files.iter().any(|file| file == "-") {
+    if yes(parsed, "write") && parsed.files.iter().any(|file| file == "-") {
         return Err("--write cannot replace standard input".into());
     }
     if parsed.command == "import" && !parsed.values.contains_key("from") {
         return Err("import requires --from".into());
     }
+    Ok(())
+}
+
+fn validate_directory(parsed: &Args) -> Result<(), String> {
     if parsed.command == "import" && parsed.values.contains_key("directory") {
         if str_value(parsed, "from") != Some("gfm")
             || !parsed.values.contains_key("output")
@@ -300,6 +357,10 @@ fn validate_args(parsed: &Args) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+fn validate_report_pair(parsed: &Args) -> Result<(), String> {
     if let (Some(a), Some(b)) = (
         str_value(parsed, "report-includes"),
         str_value(parsed, "report-losses"),
@@ -897,24 +958,7 @@ impl StandardExtensions {
         let rows: Value = serde_json::from_str(include_str!("../spec-data/extensions.json"))
             .unwrap_or(Value::Null);
         let rows = rows["extensions"].as_array().cloned().unwrap_or_default();
-        let row = |name: &str| rows.iter().find(|r| r["name"] == name);
-        let mut names = Vec::new();
-        if let Some(list) = value(args, "extensions") {
-            let list = list.as_array().ok_or_else(|| {
-                usage("--extensions takes a JSON list of standard extension names")
-            })?;
-            for item in list {
-                let name = item.as_str().ok_or_else(|| {
-                    usage("--extensions takes a JSON list of standard extension names")
-                })?;
-                if row(name).is_none() {
-                    return Err(usage(format!("{name} is not a standard extension")));
-                }
-                if !names.iter().any(|n| n == name) {
-                    names.push(name.to_string());
-                }
-            }
-        }
+        let names = extension_names(args, &rows)?;
         let empty = serde_json::Map::new();
         let options = match value(args, "extension-options") {
             Some(v) => v
@@ -922,76 +966,8 @@ impl StandardExtensions {
                 .ok_or_else(|| usage("--extension-options takes a JSON object"))?,
             None => &empty,
         };
-        for (name, settings) in options {
-            let Some(declared) = row(name) else {
-                return Err(usage(format!("{name} is not a standard extension")));
-            };
-            // The text leaves open options for an extension that is not enabled.
-            if !names.iter().any(|n| n == name) {
-                return Err(usage(format!("{name} is not among --extensions")));
-            }
-            let settings = settings
-                .as_object()
-                .ok_or_else(|| usage(format!("the options of {name} are not a JSON object")))?;
-            for (option, setting) in settings {
-                let row = &declared["rendererOptions"][option];
-                let values = &row["values"];
-                if values.is_null() {
-                    return Err(usage(format!("{name} has no renderer option {option}")));
-                }
-                // An `open` option takes any string; its values are the ones
-                // with a meaning of their own (C2-X-075).
-                let open = row["open"] == true && setting.is_string();
-                if !open && !values.as_array().is_some_and(|v| v.contains(setting)) {
-                    return Err(usage(format!("bad value for the {name} option {option}")));
-                }
-            }
-        }
-        let render = args.command == "render";
-        let mut host = Carve::new();
-        let mut spoiler_enabled = false;
-        for name in &names {
-            // `carve.tab` has neither a matcher nor a transform: the matcher
-            // of its parent claims it. Transform rows register (C2-X-072).
-            if row(name).is_some_and(|r| r.get("matcher").is_none() && r["transform"] != true) {
-                continue;
-            }
-            let setting = |key: &str| {
-                options
-                    .get(name)
-                    .and_then(|o| o.get(key))
-                    .and_then(Value::as_str)
-            };
-            let mode = setting("mode");
-            let enabled = match (name.as_str(), mode) {
-                ("carve.spoiler" | "carve.spoilerBlock", _) if spoiler_enabled => Ok(()),
-                ("carve.spoiler" | "carve.spoilerBlock", _) => {
-                    spoiler_enabled = true;
-                    let bundle = api::extensions::spoiler();
-                    host.register(if render {
-                        bundle
-                    } else {
-                        bundle.without_renderers()
-                    })
-                }
-                ("carve.tabs", Some(mode)) if render => host.enable_standard_tabs_renderer(mode),
-                ("carve.cite", Some(mode)) if render => host.enable_standard_cite_renderer(mode),
-                ("carve.smartQuotes", _) => host.register(api::extensions::smart_quotes(
-                    &api::extensions::SmartQuotesOptions {
-                        locale: setting("locale")
-                            .or_else(|| str_value(args, "quote-locale"))
-                            .map(str::to_string),
-                        ..api::extensions::SmartQuotesOptions::default()
-                    },
-                )),
-                // An extension with no standard renderer (C2-X-058) keeps its fallback.
-                _ if render => host
-                    .enable_standard(name, true)
-                    .or_else(|_| host.enable_standard(name, false)),
-                _ => host.enable_standard(name, false),
-            };
-            enabled.map_err(|e| usage(format!("{name}: {e}")))?;
-        }
+        validate_extension_options(&rows, &names, options)?;
+        let host = register_standard_extensions(args, &rows, &names, options)?;
         Ok(Self { names, host })
     }
     /// The names the Carve writer models claims for (`writer.md`).
@@ -1155,36 +1131,7 @@ fn apply_fixes(bytes: &[u8], options: &LintOptions) -> Result<FixedSource, i32> 
                 counts,
             });
         }
-        let entries = api::lint(source.as_bytes(), options).map_err(api_fail)?;
-        let mut candidates = BTreeMap::<(usize, usize), Vec<(String, String)>>::new();
-        let mut order = Vec::new();
-        for entry in entries {
-            let Some(range) = entry.range else {
-                continue;
-            };
-            let Some(slice) = source.get(range.start_offset..range.end_offset) else {
-                continue;
-            };
-            if let Some(replacement) = fix_fragment(&entry.code, slice) {
-                if replacement != slice {
-                    if !order.contains(&entry.code) {
-                        order.push(entry.code.clone());
-                    }
-                    let start = if entry.code == "heading-closing-hashes"
-                        && range.start_offset > 0
-                        && source.as_bytes()[range.start_offset - 1] == b' '
-                    {
-                        range.start_offset - 1
-                    } else {
-                        range.start_offset
-                    };
-                    candidates
-                        .entry((start, range.end_offset))
-                        .or_default()
-                        .push((entry.code, replacement));
-                }
-            }
-        }
+        let (candidates, order) = collect_fix_candidates(&source, options)?;
         let mut changes: Vec<_> = candidates
             .into_iter()
             .filter_map(|(range, replacements)| {
@@ -1322,27 +1269,7 @@ fn lint_file(
     opts: &Options,
     diagnostics: &mut Vec<Value>,
 ) -> Result<i32, i32> {
-    let mut lint_opts = LintOptions {
-        includes: opts.includes.clone(),
-        heading_ids: opts.heading_ids,
-        raw_html: opts.raw_html,
-        extensions: standard.names.clone(),
-        ..Default::default()
-    };
-    if let Some(map) = value(args, "rules").and_then(Value::as_object) {
-        lint_opts.rules = map
-            .iter()
-            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.into())))
-            .collect();
-    }
-    if let Some(list) = value(args, "platforms").and_then(Value::as_array) {
-        lint_opts.platforms = list
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-    }
-    lint_opts.upgrade = bool_value(args, "upgrade", false);
+    let lint_opts = lint_options(args, standard, opts);
     // C2-T-049: under `--fix` every rule keeps the state it has under `lint`.
     let fixed = args.command == "fix" || bool_value(args, "fix", false);
     let FixedSource { source, counts } = if fixed {
@@ -1357,15 +1284,7 @@ fn lint_file(
         api::lint_with_suppressed(source.as_slice(), &lint_opts).map_err(api_fail)?;
     let entries: Vec<Entry> = entries
         .into_iter()
-        .filter(|e| {
-            !value(args, "ignore")
-                .and_then(Value::as_array)
-                .is_some_and(|files| {
-                    files
-                        .iter()
-                        .any(|f| f.as_str() == Some(path) || f.as_str() == e.file.as_deref())
-                })
-        })
+        .filter(|e| !ignored_lint_entry(args, path, e))
         .collect();
     if fixed {
         if bool_value(args, "write", false) {
@@ -1401,9 +1320,23 @@ fn lint_file(
             opts.includes.as_ref(),
         )?;
     }
-    Ok(i32::from(entries.iter().any(|e| {
+    Ok(lint_exit_status(args, &entries))
+}
+
+fn lint_exit_status(args: &Args, entries: &[Entry]) -> i32 {
+    i32::from(entries.iter().any(|e| {
         bool_value(args, "strict", false) || e.severity == "warning" || e.severity == "error"
-    })))
+    }))
+}
+
+fn ignored_lint_entry(args: &Args, path: &str, entry: &Entry) -> bool {
+    value(args, "ignore")
+        .and_then(Value::as_array)
+        .is_some_and(|files| {
+            files
+                .iter()
+                .any(|f| f.as_str() == Some(path) || f.as_str() == entry.file.as_deref())
+        })
 }
 
 fn fmt_file(
@@ -1708,7 +1641,6 @@ fn help(command: &str) -> String {
     out
 }
 
-#[allow(clippy::cognitive_complexity)]
 pub fn run(arguments: &[String]) -> i32 {
     let args = match parse(arguments) {
         Ok(a) => a,
@@ -1723,34 +1655,17 @@ pub fn run(arguments: &[String]) -> i32 {
         return 0;
     }
     if let Some(source) = str_value(&args, "directory") {
-        return match crate::migrate_directory::run(
-            source,
-            str_value(&args, "output").unwrap_or(""),
-            bool_value(&args, "strict-losses", false),
-        ) {
-            Ok(status) => i32::from(status),
-            Err(error) => fail("import-input-invalid", error),
-        };
+        return run_directory(&args, source);
     }
     // Before `-o` truncates its file.
     let standard = match StandardExtensions::from_args(&args) {
         Ok(standard) => standard,
         Err(code) => return code,
     };
-    let mut staged = vec![None; args.files.len()];
-    if let Some(path) = str_value(&args, "output") {
-        for (index, input) in args.files.iter().enumerate() {
-            if input != "-" && absolute(input) == absolute(path) {
-                staged[index] = Some(match read(input) {
-                    Ok(bytes) => bytes,
-                    Err(code) => return code,
-                });
-            }
-        }
-        if let Err(e) = std::fs::write(path, "") {
-            return fail("output-unwritable", e);
-        }
-    }
+    let staged = match stage_output(&args) {
+        Ok(staged) => staged,
+        Err(code) => return code,
+    };
     let mut status = 0;
     let mut losses = Vec::new();
     let mut includes = Vec::new();
@@ -1777,20 +1692,41 @@ pub fn run(arguments: &[String]) -> i32 {
             Err(code) => return code,
         }
     }
-    if bool_value(&args, "json", false)
+    finish_run_output(&args, status, &losses, &includes, &diagnostics)
+}
+
+fn run_directory(args: &Args, source: &str) -> i32 {
+    match crate::migrate_directory::run(
+        source,
+        str_value(args, "output").unwrap_or(""),
+        bool_value(args, "strict-losses", false),
+    ) {
+        Ok(status) => i32::from(status),
+        Err(error) => fail("import-input-invalid", error),
+    }
+}
+
+fn finish_run_output(
+    args: &Args,
+    status: i32,
+    losses: &[Value],
+    includes: &[Value],
+    diagnostics: &[Value],
+) -> i32 {
+    if bool_value(args, "json", false)
         && matches!(args.command.as_str(), "lint" | "fix" | "diagnostics")
     {
         if let Err(code) = output(&format!("{}\n", json!({"files":diagnostics}))) {
             return code;
         }
     }
-    if let Some(path) = str_value(&args, "report-losses") {
-        if let Err(code) = report(path, &losses) {
+    if let Some(path) = str_value(args, "report-losses") {
+        if let Err(code) = report(path, losses) {
             return code;
         }
     }
-    if let Some(path) = str_value(&args, "report-includes") {
-        if let Err(code) = report(path, &includes) {
+    if let Some(path) = str_value(args, "report-includes") {
+        if let Err(code) = report(path, includes) {
             return code;
         }
     }
@@ -1833,6 +1769,201 @@ pub fn region_command(args: &[String]) -> i32 {
         eprintln!("carve region: include-region-invalid");
         1
     }
+}
+
+fn catalog_row<'a>(rows: &'a [Value], name: &str) -> Option<&'a Value> {
+    rows.iter().find(|r| r["name"] == name)
+}
+
+fn extension_names(args: &Args, rows: &[Value]) -> Result<Vec<String>, i32> {
+    let mut names = Vec::new();
+    if let Some(list) = value(args, "extensions") {
+        let list = list
+            .as_array()
+            .ok_or_else(|| usage("--extensions takes a JSON list of standard extension names"))?;
+        for item in list {
+            let name = item.as_str().ok_or_else(|| {
+                usage("--extensions takes a JSON list of standard extension names")
+            })?;
+            if catalog_row(rows, name).is_none() {
+                return Err(usage(format!("{name} is not a standard extension")));
+            }
+            if !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    Ok(names)
+}
+
+fn validate_extension_options(
+    rows: &[Value],
+    names: &[String],
+    options: &serde_json::Map<String, Value>,
+) -> Result<(), i32> {
+    for (name, settings) in options {
+        let Some(declared) = catalog_row(rows, name) else {
+            return Err(usage(format!("{name} is not a standard extension")));
+        };
+        // The text leaves open options for an extension that is not enabled.
+        if !names.iter().any(|n| n == name) {
+            return Err(usage(format!("{name} is not among --extensions")));
+        }
+        let settings = settings
+            .as_object()
+            .ok_or_else(|| usage(format!("the options of {name} are not a JSON object")))?;
+        for (option, setting) in settings {
+            let row = &declared["rendererOptions"][option];
+            let values = &row["values"];
+            if values.is_null() {
+                return Err(usage(format!("{name} has no renderer option {option}")));
+            }
+            // An `open` option takes any string; its values are the ones
+            // with a meaning of their own (C2-X-075).
+            let open = row["open"] == true && setting.is_string();
+            if !open && !values.as_array().is_some_and(|v| v.contains(setting)) {
+                return Err(usage(format!("bad value for the {name} option {option}")));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn register_standard_extensions(
+    args: &Args,
+    rows: &[Value],
+    names: &[String],
+    options: &serde_json::Map<String, Value>,
+) -> Result<Carve, i32> {
+    let render = args.command == "render";
+    let mut host = Carve::new();
+    let mut spoiler_enabled = false;
+    for name in names {
+        // `carve.tab` has neither a matcher nor a transform: the matcher
+        // of its parent claims it. Transform rows register (C2-X-072).
+        if skip_standard_extension(rows, name) {
+            continue;
+        }
+        let setting = |key: &str| {
+            options
+                .get(name)
+                .and_then(|o| o.get(key))
+                .and_then(Value::as_str)
+        };
+        let mode = setting("mode");
+        let enabled = match (name.as_str(), mode) {
+            ("carve.spoiler" | "carve.spoilerBlock", _) if spoiler_enabled => Ok(()),
+            ("carve.spoiler" | "carve.spoilerBlock", _) => {
+                spoiler_enabled = true;
+                let bundle = api::extensions::spoiler();
+                host.register(if render {
+                    bundle
+                } else {
+                    bundle.without_renderers()
+                })
+            }
+            ("carve.tabs", Some(mode)) if render => host.enable_standard_tabs_renderer(mode),
+            ("carve.cite", Some(mode)) if render => host.enable_standard_cite_renderer(mode),
+            ("carve.smartQuotes", _) => host.register(api::extensions::smart_quotes(
+                &api::extensions::SmartQuotesOptions {
+                    locale: setting("locale")
+                        .or_else(|| str_value(args, "quote-locale"))
+                        .map(str::to_string),
+                    ..api::extensions::SmartQuotesOptions::default()
+                },
+            )),
+            // An extension with no standard renderer (C2-X-058) keeps its fallback.
+            _ if render => host
+                .enable_standard(name, true)
+                .or_else(|_| host.enable_standard(name, false)),
+            _ => host.enable_standard(name, false),
+        };
+        enabled.map_err(|e| usage(format!("{name}: {e}")))?;
+    }
+    Ok(host)
+}
+
+fn skip_standard_extension(rows: &[Value], name: &str) -> bool {
+    catalog_row(rows, name).is_some_and(|r| r.get("matcher").is_none() && r["transform"] != true)
+}
+
+type FixCandidates = BTreeMap<(usize, usize), Vec<(String, String)>>;
+
+fn collect_fix_candidates(
+    source: &str,
+    options: &LintOptions,
+) -> Result<(FixCandidates, Vec<String>), i32> {
+    let entries = api::lint(source.as_bytes(), options).map_err(api_fail)?;
+    let mut candidates = FixCandidates::new();
+    let mut order = Vec::new();
+    for entry in entries {
+        let Some(range) = entry.range else {
+            continue;
+        };
+        let Some(slice) = source.get(range.start_offset..range.end_offset) else {
+            continue;
+        };
+        if let Some(replacement) = fix_fragment(&entry.code, slice) {
+            if replacement != slice {
+                if !order.contains(&entry.code) {
+                    order.push(entry.code.clone());
+                }
+                let start = if entry.code == "heading-closing-hashes"
+                    && range.start_offset > 0
+                    && source.as_bytes()[range.start_offset - 1] == b' '
+                {
+                    range.start_offset - 1
+                } else {
+                    range.start_offset
+                };
+                candidates
+                    .entry((start, range.end_offset))
+                    .or_default()
+                    .push((entry.code, replacement));
+            }
+        }
+    }
+    Ok((candidates, order))
+}
+
+fn lint_options(args: &Args, standard: &StandardExtensions, opts: &Options) -> LintOptions {
+    let mut lint_opts = LintOptions {
+        includes: opts.includes.clone(),
+        heading_ids: opts.heading_ids,
+        raw_html: opts.raw_html,
+        extensions: standard.names.clone(),
+        ..Default::default()
+    };
+    if let Some(map) = value(args, "rules").and_then(Value::as_object) {
+        lint_opts.rules = map
+            .iter()
+            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.into())))
+            .collect();
+    }
+    if let Some(list) = value(args, "platforms").and_then(Value::as_array) {
+        lint_opts.platforms = list
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+    }
+    lint_opts.upgrade = bool_value(args, "upgrade", false);
+    lint_opts
+}
+
+fn stage_output(args: &Args) -> Result<Vec<Option<Vec<u8>>>, i32> {
+    let mut staged = vec![None; args.files.len()];
+    if let Some(path) = str_value(args, "output") {
+        for (index, input) in args.files.iter().enumerate() {
+            if input != "-" && absolute(input) == absolute(path) {
+                staged[index] = Some(read(input)?);
+            }
+        }
+        if let Err(e) = std::fs::write(path, "") {
+            return Err(fail("output-unwritable", e));
+        }
+    }
+    Ok(staged)
 }
 
 #[cfg(test)]

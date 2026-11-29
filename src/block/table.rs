@@ -317,44 +317,54 @@ fn cell_brace(text: &str, i: usize, end: usize) -> Option<CellBrace> {
         _ => None,
     };
     if mark.is_some() || b.get(i + 1) == Some(&b'?') {
-        let mut prefix_end = i + 2;
-        let valign = match b.get(prefix_end) {
-            Some(b'^') => Some("top"),
-            Some(b'~') => Some("middle"),
-            Some(b'v') => Some("bottom"),
-            _ => None,
-        };
-        if valign.is_some() {
-            prefix_end += 1;
-        }
-        if mark.is_none() && valign.is_none() {
-            return None;
-        }
-        let (first, after) = if b.get(prefix_end) == Some(&b'}') {
-            (None, prefix_end + 1)
-        } else {
-            let inner = format!("{{{}", text.get(prefix_end..end)?);
-            let (block, e) = parse_glued(&inner, 0)?;
-            if !block.empty {
-                return Some((Some(block), mark, valign, prefix_end + e - 1));
-            }
-            (Some(block), prefix_end + e - 1)
-        };
-        // C2-B-182: the blocks glued after the marks are attribute blocks.
-        let glued = (b.get(after) == Some(&b'{'))
-            .then(|| parse_glued(text, after))
-            .flatten()
-            .filter(|(blk, e)| *e <= end && !blk.empty);
-        return Some(match glued {
-            Some((block, e)) => (Some(block), mark, valign, e),
-            None => (first, mark, valign, after),
-        });
+        return marked_cell_brace(text, b, i, end, mark);
     }
     let (block, e) = parse_glued(text, i)?;
     if e > end || block.empty {
         return None;
     }
     Some((Some(block), None, None, e))
+}
+
+fn marked_cell_brace(
+    text: &str,
+    b: &[u8],
+    i: usize,
+    end: usize,
+    mark: Option<&'static str>,
+) -> Option<CellBrace> {
+    let mut prefix_end = i + 2;
+    let valign = match b.get(prefix_end) {
+        Some(b'^') => Some("top"),
+        Some(b'~') => Some("middle"),
+        Some(b'v') => Some("bottom"),
+        _ => None,
+    };
+    if valign.is_some() {
+        prefix_end += 1;
+    }
+    if mark.is_none() && valign.is_none() {
+        return None;
+    }
+    let (first, after) = if b.get(prefix_end) == Some(&b'}') {
+        (None, prefix_end + 1)
+    } else {
+        let inner = format!("{{{}", text.get(prefix_end..end)?);
+        let (block, e) = parse_glued(&inner, 0)?;
+        if !block.empty {
+            return Some((Some(block), mark, valign, prefix_end + e - 1));
+        }
+        (Some(block), prefix_end + e - 1)
+    };
+    // C2-B-182: the blocks glued after the marks are attribute blocks.
+    let glued = (b.get(after) == Some(&b'{'))
+        .then(|| parse_glued(text, after))
+        .flatten()
+        .filter(|(blk, e)| *e <= end && !blk.empty);
+    Some(match glued {
+        Some((block, e)) => (Some(block), mark, valign, e),
+        None => (first, mark, valign, after),
+    })
 }
 
 /// Joins the fragments of a continuation row into the row above (C2-B-184).

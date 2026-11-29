@@ -235,6 +235,10 @@ fn field_kind(name: &str, p: &Value) -> FieldKind {
             FieldKind::Str
         };
     }
+    field_kind_from_type(p)
+}
+
+fn field_kind_from_type(p: &Value) -> FieldKind {
     match p.get("type").and_then(Value::as_str) {
         Some("array") if is_node_list(p) => FieldKind::Nodes,
         Some("array") => {
@@ -425,7 +429,25 @@ fn write_view(out: &mut String, n: &NodeDef) {
         fields.iter().map(|f| (f.json.as_str(), Some(*f))).collect();
     keys.push(("type", None));
     keys.sort_by(|a, b| a.0.cmp(b.0));
-    for &(key, f) in &keys {
+    write_view_each_fields(out, n, &keys);
+    // `view_zip`: the keys of two nodes of this type in `view_each` order, each with the
+    // value of either side; a key absent on both sides is skipped.
+    let _ = writeln!(
+        out,
+        "    }}\n\n    pub(crate) fn view_zip<'b>(&'a self, o: &'b {ty}<'b>, f: &mut dyn FnMut(&'static str, Option<V<'a>>, Option<V<'b>>)) {{"
+    );
+    write_view_zip_fields(out, n, ty, &keys);
+    let _ = writeln!(out, "    }}\n}}\n");
+}
+
+fn write_view_each_fields(out: &mut String, n: &NodeDef, keys: &[(&str, Option<&Field>)]) {
+    for (index, &(key, f)) in keys.iter().enumerate() {
+        if keys.len() > 12 && index == keys.len() / 2 {
+            let _ = writeln!(
+                out,
+                "        self.view_each_rest(f);\n    }}\n\n    fn view_each_rest(&'a self, f: &mut dyn FnMut(&'a str, V<'a>)) {{"
+            );
+        }
         match f {
             None => {
                 let _ = writeln!(out, "        f(\"type\", V::Str({:?}));", n.name);
@@ -448,13 +470,16 @@ fn write_view(out: &mut String, n: &NodeDef) {
             }
         }
     }
-    // `view_zip`: the keys of two nodes of this type in `view_each` order, each with the
-    // value of either side; a key absent on both sides is skipped.
-    let _ = writeln!(
-        out,
-        "    }}\n\n    pub(crate) fn view_zip<'b>(&'a self, o: &'b {ty}<'b>, f: &mut dyn FnMut(&'static str, Option<V<'a>>, Option<V<'b>>)) {{"
-    );
-    for &(key, f) in &keys {
+}
+
+fn write_view_zip_fields(out: &mut String, n: &NodeDef, ty: &str, keys: &[(&str, Option<&Field>)]) {
+    for (index, &(key, f)) in keys.iter().enumerate() {
+        if keys.len() > 12 && index == keys.len() / 2 {
+            let _ = writeln!(
+                out,
+                "        self.view_zip_rest(o, f);\n    }}\n\n    fn view_zip_rest<'b>(&'a self, o: &'b {ty}<'b>, f: &mut dyn FnMut(&'static str, Option<V<'a>>, Option<V<'b>>)) {{"
+            );
+        }
         match f {
             None => {
                 let _ = writeln!(
@@ -481,7 +506,6 @@ fn write_view(out: &mut String, n: &NodeDef) {
             }
         }
     }
-    let _ = writeln!(out, "    }}\n}}\n");
 }
 
 fn write_node_view(out: &mut String, nodes: &[NodeDef]) {
@@ -1066,7 +1090,6 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
 
     /// Visits every node held in a node-bearing slot, in node-slots.json order.
     // generated from the schema
-    #[allow(clippy::cognitive_complexity)]
     pub fn for_each_child(&self, f: &mut dyn FnMut(&{node})) {{
         match self {{
 {}            _ => {{}}
@@ -1075,7 +1098,6 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
 
     /// Visits every node held in a node-bearing slot, mutable.
     // generated from the schema
-    #[allow(clippy::cognitive_complexity)]
     pub fn for_each_child_mut(&mut self, f: &mut dyn FnMut(&mut {node})) {{
         match self {{
 {}            _ => {{}}
@@ -1126,7 +1148,6 @@ pub fn payload_addr(&self) -> usize {{
 
 /// Visits every node-bearing slot, a list or a single node, mutable.
 // generated from the schema
-#[allow(clippy::cognitive_complexity)]
 pub fn for_each_slot_mut(&mut self, f: &mut dyn FnMut(crate::ast::SlotMut<'_, 'a>)) {{
     match self {{
 {}            _ => {{}}
@@ -1260,20 +1281,34 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
             a.addr,
             "            Self::{ty}(n) => std::ptr::from_ref(&**n).addr(),"
         );
-        if !lists.is_empty() {
+        if fam == Fam::Arena && !lists.is_empty() {
+            let _ = writeln!(
+                out,
+                "impl<'a> {ty}<'a> {{\n    fn visit_slots_mut_generated(&mut self, f: &mut dyn FnMut(crate::ast::SlotMut<'_, 'a>)) {{\n        let n = self;\n{lists}    }}\n}}"
+            );
             let _ = writeln!(
                 a.lists,
-                "            Self::{ty}(n) => {{\n{lists}            }}"
+                "            Self::{ty}(n) => n.visit_slots_mut_generated(f),"
             );
         }
         if !body.is_empty() {
+            let head = if fam == Fam::Arena {
+                format!("impl<'a> {ty}<'a>")
+            } else {
+                format!("impl {ty}")
+            };
+            let node = sigs(fam).node;
+            let _ = writeln!(
+                out,
+                "{head} {{\n    fn visit_children_generated(&self, f: &mut dyn FnMut(&{node})) {{\n        let n = self;\n{body}    }}\n\n    fn visit_children_mut_generated(&mut self, f: &mut dyn FnMut(&mut {node})) {{\n        let n = self;\n{body_mut}    }}\n}}"
+            );
             let _ = writeln!(
                 a.walk,
-                "            Self::{ty}(n) => {{\n{body}            }}"
+                "            Self::{ty}(n) => n.visit_children_generated(f),"
             );
             let _ = writeln!(
                 a.walk_mut,
-                "            Self::{ty}(n) => {{\n{body_mut}            }}"
+                "            Self::{ty}(n) => n.visit_children_mut_generated(f),"
             );
         }
     }

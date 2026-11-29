@@ -80,21 +80,10 @@ fn decimal(token: &[u8]) -> Option<(bool, Vec<u8>, i64)> {
     if !int_ok || !frac.iter().all(u8::is_ascii_digit) {
         return None;
     }
-    let mut e: i64 = 0;
-    if let Some(exp) = exp {
-        let (sign, digits) = match exp.split_first() {
-            Some((b'-', rest)) => (-1, rest),
-            Some((b'+', rest)) => (1, rest),
-            _ => (1, exp),
-        };
-        if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        for d in digits {
-            e = e.saturating_mul(10).saturating_add(i64::from(d - b'0'));
-        }
-        e = e.min(1 << 40) * sign;
-    }
+    let e = match exp {
+        Some(exp) => parse_exponent(exp)?,
+        None => 0,
+    };
     let all: Vec<u8> = int.iter().chain(frac).copied().collect();
     let lead = all.iter().take_while(|&&d| d == b'0').count();
     let trail = all.iter().rev().take_while(|&&d| d == b'0').count();
@@ -107,6 +96,22 @@ fn decimal(token: &[u8]) -> Option<(bool, Vec<u8>, i64)> {
         all.get(lead..all.len() - trail)?.to_vec(),
         point.saturating_add(e),
     ))
+}
+
+fn parse_exponent(exp: &[u8]) -> Option<i64> {
+    let (sign, digits) = match exp.split_first() {
+        Some((b'-', rest)) => (-1, rest),
+        Some((b'+', rest)) => (1, rest),
+        _ => (1, exp),
+    };
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut e: i64 = 0;
+    for d in digits {
+        e = e.saturating_mul(10).saturating_add(i64::from(d - b'0'));
+    }
+    Some(e.min(1 << 40) * sign)
 }
 
 /// False when the JSON number `token` has no finite binary64 value, or the
@@ -200,13 +205,7 @@ pub(crate) fn scan(text: &str, depth: usize, mut wanted: impl FnMut(&str) -> boo
         match byte {
             b'"' => {
                 let start = i;
-                i += 1;
-                while let Some(&b) = bytes.get(i) {
-                    i += if b == b'\\' { 2 } else { 1 };
-                    if b == b'"' {
-                        break;
-                    }
-                }
+                i = string_end(bytes, i);
                 if let Some(top) = frames.last_mut().filter(|f| !f.array && f.expect_key) {
                     top.key = (start, i.min(bytes.len()));
                     top.expect_key = false;
@@ -254,6 +253,17 @@ pub(crate) fn scan(text: &str, depth: usize, mut wanted: impl FnMut(&str) -> boo
         i += 1;
     }
     Scan::Clean
+}
+
+fn string_end(bytes: &[u8], mut i: usize) -> usize {
+    i += 1;
+    while let Some(&b) = bytes.get(i) {
+        i += if b == b'\\' { 2 } else { 1 };
+        if b == b'"' {
+            break;
+        }
+    }
+    i
 }
 
 fn pointer(text: &str, frames: &[Frame]) -> String {

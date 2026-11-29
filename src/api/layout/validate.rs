@@ -67,40 +67,7 @@ fn base64_len(text: &str) -> Result<usize, Error> {
     let mut decoded = Vec::with_capacity(bytes.len() / 4 * 3);
     for (index, group) in bytes.chunks_exact(4).enumerate() {
         let last = index + 1 == bytes.len() / 4;
-        let digit = |byte: u8| -> Option<u8> {
-            match byte {
-                b'A'..=b'Z' => Some(byte - b'A'),
-                b'a'..=b'z' => Some(byte - b'a' + 26),
-                b'0'..=b'9' => Some(byte - b'0' + 52),
-                b'+' => Some(62),
-                b'/' => Some(63),
-                _ => None,
-            }
-        };
-        let a = digit(group[0]).ok_or_else(|| fail("/source", "is not base64"))?;
-        let b = digit(group[1]).ok_or_else(|| fail("/source", "is not base64"))?;
-        let pad2 = group[2] == b'=';
-        let pad3 = group[3] == b'=';
-        if pad2 && !pad3 || pad3 && !last {
-            return Err(fail("/source", "is not base64"));
-        }
-        let c = if pad2 {
-            0
-        } else {
-            digit(group[2]).ok_or_else(|| fail("/source", "is not base64"))?
-        };
-        let d = if pad3 {
-            0
-        } else {
-            digit(group[3]).ok_or_else(|| fail("/source", "is not base64"))?
-        };
-        decoded.push(a << 2 | b >> 4);
-        if !pad2 {
-            decoded.push(b << 4 | c >> 2);
-        }
-        if !pad3 {
-            decoded.push(c << 6 | d);
-        }
+        decode_group(group, last, &mut decoded)?;
     }
     if std::str::from_utf8(&decoded).is_ok() {
         return Err(fail(
@@ -109,6 +76,45 @@ fn base64_len(text: &str) -> Result<usize, Error> {
         ));
     }
     Ok(decoded.len())
+}
+
+fn base64_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+fn decode_group(group: &[u8], last: bool, decoded: &mut Vec<u8>) -> Result<(), Error> {
+    let a = base64_digit(group[0]).ok_or_else(|| fail("/source", "is not base64"))?;
+    let b = base64_digit(group[1]).ok_or_else(|| fail("/source", "is not base64"))?;
+    let pad2 = group[2] == b'=';
+    let pad3 = group[3] == b'=';
+    if pad2 && !pad3 || pad3 && !last {
+        return Err(fail("/source", "is not base64"));
+    }
+    let c = if pad2 {
+        0
+    } else {
+        base64_digit(group[2]).ok_or_else(|| fail("/source", "is not base64"))?
+    };
+    let d = if pad3 {
+        0
+    } else {
+        base64_digit(group[3]).ok_or_else(|| fail("/source", "is not base64"))?
+    };
+    decoded.push(a << 2 | b >> 4);
+    if !pad2 {
+        decoded.push(b << 4 | c >> 2);
+    }
+    if !pad3 {
+        decoded.push(c << 6 | d);
+    }
+    Ok(())
 }
 
 const SLOTS: &[&str] = &["title", "children", "caption", "columns"];

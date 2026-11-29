@@ -2219,6 +2219,12 @@ impl<'a> Eval<'_, 'a> {
                 let found = self.find(list, test);
                 resolve_from(self.records, found, field)
             }
+            _ => self.value_strings(expr),
+        }
+    }
+
+    fn value_strings(&mut self, expr: &Expr) -> Val<'a> {
+        match expr {
             Expr::Nth(args) => {
                 let list = self.value(&args.0);
                 let at = self.value(&args.1);
@@ -2258,6 +2264,12 @@ impl<'a> Eval<'_, 'a> {
                     percent_decode(&text).unwrap_or_else(|| text.into_owned()),
                 ))
             }
+            _ => self.value_lookup(expr),
+        }
+    }
+
+    fn value_lookup(&mut self, expr: &Expr) -> Val<'a> {
+        match expr {
             Expr::Column(args) => {
                 let at = self.value(&args.0);
                 let quotes = self.value(&args.1);
@@ -2284,6 +2296,12 @@ impl<'a> Eval<'_, 'a> {
                 let needle = self.string(&args.1);
                 Val::Num(text.find(&*needle).map_or(-1, |at| at as i64))
             }
+            _ => self.value_measure(expr),
+        }
+    }
+
+    fn value_measure(&mut self, expr: &Expr) -> Val<'a> {
+        match expr {
             Expr::Match { group, end } => self
                 .spans
                 .iter()
@@ -2304,6 +2322,12 @@ impl<'a> Eval<'_, 'a> {
                 let quoted = serde_json::to_string(&*text).unwrap_or_default();
                 Val::Str(Cow::Owned(quoted[1..quoted.len() - 1].to_owned()))
             }
+            _ => self.value_arithmetic(expr),
+        }
+    }
+
+    fn value_arithmetic(&mut self, expr: &Expr) -> Val<'a> {
+        match expr {
             // Arithmetic on an absent value is absent, so a comparison with it does not hold (C2-W-141).
             Expr::Add(args) => {
                 let mut sum = 0;
@@ -2324,6 +2348,12 @@ impl<'a> Eval<'_, 'a> {
                 }
                 Val::Num(self.number(&left) - self.number(&right))
             }
+            _ => self.value_sequence(expr),
+        }
+    }
+
+    fn value_sequence(&mut self, expr: &Expr) -> Val<'a> {
+        match expr {
             Expr::Slice(args) => self.slice(&args.0, &args.1, args.2.as_ref()),
             Expr::Concat(args) => {
                 let mut out = String::new();
@@ -2333,6 +2363,12 @@ impl<'a> Eval<'_, 'a> {
                 }
                 Val::Str(Cow::Owned(out))
             }
+            _ => self.value_text(expr),
+        }
+    }
+
+    fn value_text(&mut self, expr: &Expr) -> Val<'a> {
+        match expr {
             Expr::TrimEnd(arg) => {
                 let value = self.value(arg);
                 Val::Str(match self.text(&value) {
@@ -2394,21 +2430,7 @@ impl<'a> Eval<'_, 'a> {
                 let text = self.string(arg);
                 super::lines::valid_attribute_line(&text)
             }
-            Expr::Within { field, test } => {
-                let first = match &**test {
-                    Expr::Matches {
-                        pattern: Some(pattern),
-                        ..
-                    } => pattern.first.as_deref(),
-                    _ => None,
-                };
-                let held = self.resolve(field);
-                let possible = match (first, self.str_of(&held)) {
-                    (Some(first), Some(text)) => text.bytes().any(|b| first[b as usize]),
-                    _ => true,
-                };
-                possible && self.test(test)
-            }
+            Expr::Within { field, test } => self.within(field, test),
             Expr::ShapeIs(name) => match self.subject {
                 Subject::Line(index) => self.records.line_shape_is(index, name),
                 _ => false,
@@ -2418,6 +2440,22 @@ impl<'a> Eval<'_, 'a> {
                 truth(&value)
             }
         }
+    }
+
+    fn within(&mut self, field: &Path, test: &Expr) -> bool {
+        let first = match test {
+            Expr::Matches {
+                pattern: Some(pattern),
+                ..
+            } => pattern.first.as_deref(),
+            _ => None,
+        };
+        let held = self.resolve(field);
+        let possible = match (first, self.str_of(&held)) {
+            (Some(first), Some(text)) => text.bytes().any(|b| first[b as usize]),
+            _ => true,
+        };
+        possible && self.test(test)
     }
 
     pub fn offset(&mut self, expr: Option<&Expr>) -> usize {

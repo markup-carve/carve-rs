@@ -201,25 +201,35 @@ pub fn lint(source: &str, opts: &LintOptions) -> Vec<Diagnostic> {
             || !data_rules::modeled_ids().contains(diagnostic.code)
     }));
     if includes {
-        // C2-N-087: a file included twice reports each parse finding once.
-        let mut seen = HashSet::new();
-        out.retain(|d| match (&d.file, d.pos) {
-            (Some(file), Some(pos)) => seen.insert((
-                file.clone(),
-                pos.start_offset,
-                pos.end_offset,
-                d.code,
-                d.message.clone(),
-            )),
-            _ => true,
-        });
-        match scanned {
-            Some(scanned) => includes::finish(scanned, opts, &mut out),
-            None if walk => {}
-            None => includes::scan(source, opts, &mut out),
-        }
+        finish_includes(source, opts, &mut out, scanned, walk);
     }
     out
+}
+
+fn finish_includes(
+    source: &str,
+    opts: &LintOptions,
+    out: &mut Vec<Diagnostic>,
+    scanned: Option<includes::Scanned>,
+    walk: bool,
+) {
+    // C2-N-087: a file included twice reports each parse finding once.
+    let mut seen = HashSet::new();
+    out.retain(|d| match (&d.file, d.pos) {
+        (Some(file), Some(pos)) => seen.insert((
+            file.clone(),
+            pos.start_offset,
+            pos.end_offset,
+            d.code,
+            d.message.clone(),
+        )),
+        _ => true,
+    });
+    match scanned {
+        Some(scanned) => includes::finish(scanned, opts, out),
+        None if walk => {}
+        None => includes::scan(source, opts, out),
+    }
 }
 
 /// A copy has no position, so the source-based lint model cannot see its use of a note.

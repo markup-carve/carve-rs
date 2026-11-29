@@ -234,77 +234,97 @@ fn unsafe_markup(html: &str, svg: bool) -> Option<String> {
     while let Some(node) = stack.pop() {
         if let NodeData::Element { name, attrs, .. } = &node.data {
             let tag = name.local.to_string().to_ascii_lowercase();
-            let attrs = attrs.borrow();
-            let attr = |n: &str| {
-                attrs
-                    .iter()
-                    .find(|a| a.name.local.to_string().eq_ignore_ascii_case(n))
-                    .map(|a| a.value.to_string())
-            };
-            if tag == "script" && attr("type").as_deref() != Some("application/json") {
-                return Some("a script element".into());
-            }
-            if matches!(
-                tag.as_str(),
-                "iframe" | "frame" | "frameset" | "object" | "embed" | "base" | "meta" | "applet"
-            ) {
-                return Some(format!("a {tag} element"));
-            }
-            if svg && matches!(tag.as_str(), "foreignobject" | "style" | "iframe" | "a") {
-                return Some(format!("a {tag} element in an imgFence image"));
-            }
-            let mut image = false;
-            if tag == "img" {
-                if let Some(data) = attr("src")
-                    .as_deref()
-                    .and_then(|v| v.strip_prefix("data:image/svg+xml,"))
-                {
-                    if svg {
-                        return Some("an image inside an imgFence image".into());
-                    }
-                    if let Some(p) = unsafe_markup(&percent_decode(data), true) {
-                        return Some(format!("imgFence image: {p}"));
-                    }
-                    image = true;
-                }
-            }
-            for a in attrs.iter() {
-                let n = a.name.local.to_string().to_ascii_lowercase();
-                let qualified = match &a.name.prefix {
-                    Some(p) => format!("{p}:{n}"),
-                    None => n.clone(),
-                };
-                let v: &str = &a.value;
-                if n.starts_with("on") || n == "srcdoc" {
-                    return Some(format!("attribute {n} on {tag}"));
-                }
-                if (URL_ATTRIBUTES.contains(&n.as_str())
-                    || URL_ATTRIBUTES.contains(&qualified.as_str()))
-                    && !(image && n == "src")
-                    && (denied(v) || n == "ping" && v.split_ascii_whitespace().any(denied))
-                {
-                    return Some(format!("{n}={v:?} on {tag}"));
-                }
-                if LIST_ATTRIBUTES.contains(&n.as_str())
-                    && v.split(',').any(|c| denied(c.trim_start()))
-                {
-                    return Some(format!("{n}={v:?} on {tag}"));
-                }
-                if svg
-                    && (n == "href" || qualified == "xlink:href")
-                    && !v.trim_start().starts_with('#')
-                {
-                    return Some(format!("{qualified}={v:?} in an imgFence image"));
-                }
-                if n == "style" {
-                    let lower = v.to_ascii_lowercase();
-                    if let Some(p) = STYLE_PATTERNS.iter().find(|p| lower.contains(*p)) {
-                        return Some(format!("style with {p} on {tag}"));
-                    }
-                }
+            if let Some(problem) = unsafe_element(&tag, &attrs.borrow(), svg) {
+                return Some(problem);
             }
         }
         stack.extend(node.children.borrow().iter().cloned());
+    }
+    None
+}
+
+fn unsafe_element(tag: &str, attrs: &[html5ever::Attribute], svg: bool) -> Option<String> {
+    let attr = |n: &str| {
+        attrs
+            .iter()
+            .find(|a| a.name.local.to_string().eq_ignore_ascii_case(n))
+            .map(|a| a.value.to_string())
+    };
+    if tag == "script" && attr("type").as_deref() != Some("application/json") {
+        return Some("a script element".into());
+    }
+    if matches!(
+        tag,
+        "iframe" | "frame" | "frameset" | "object" | "embed" | "base" | "meta" | "applet"
+    ) {
+        return Some(format!("a {tag} element"));
+    }
+    if svg && matches!(tag, "foreignobject" | "style" | "iframe" | "a") {
+        return Some(format!("a {tag} element in an imgFence image"));
+    }
+    let mut image = false;
+    if tag == "img" {
+        if let Some(data) = attr("src")
+            .as_deref()
+            .and_then(|v| v.strip_prefix("data:image/svg+xml,"))
+        {
+            if svg {
+                return Some("an image inside an imgFence image".into());
+            }
+            if let Some(p) = unsafe_markup(&percent_decode(data), true) {
+                return Some(format!("imgFence image: {p}"));
+            }
+            image = true;
+        }
+    }
+    for a in attrs {
+        if let Some(problem) = unsafe_attribute(a, tag, svg, image) {
+            return Some(problem);
+        }
+    }
+    None
+}
+
+fn unsafe_attribute(a: &html5ever::Attribute, tag: &str, svg: bool, image: bool) -> Option<String> {
+    let n = a.name.local.to_string().to_ascii_lowercase();
+    let qualified = match &a.name.prefix {
+        Some(p) => format!("{p}:{n}"),
+        None => n.clone(),
+    };
+    let v: &str = &a.value;
+    if n.starts_with("on") || n == "srcdoc" {
+        return Some(format!("attribute {n} on {tag}"));
+    }
+    if let Some(problem) = unsafe_url_attribute(&n, &qualified, v, tag, image) {
+        return Some(problem);
+    }
+    if svg && (n == "href" || qualified == "xlink:href") && !v.trim_start().starts_with('#') {
+        return Some(format!("{qualified}={v:?} in an imgFence image"));
+    }
+    if n == "style" {
+        let lower = v.to_ascii_lowercase();
+        if let Some(p) = STYLE_PATTERNS.iter().find(|p| lower.contains(*p)) {
+            return Some(format!("style with {p} on {tag}"));
+        }
+    }
+    None
+}
+
+fn unsafe_url_attribute(
+    n: &str,
+    qualified: &str,
+    v: &str,
+    tag: &str,
+    image: bool,
+) -> Option<String> {
+    if (URL_ATTRIBUTES.contains(&n) || URL_ATTRIBUTES.contains(&qualified))
+        && !(image && n == "src")
+        && (denied(v) || n == "ping" && v.split_ascii_whitespace().any(denied))
+    {
+        return Some(format!("{n}={v:?} on {tag}"));
+    }
+    if LIST_ATTRIBUTES.contains(&n) && v.split(',').any(|c| denied(c.trim_start())) {
+        return Some(format!("{n}={v:?} on {tag}"));
     }
     None
 }

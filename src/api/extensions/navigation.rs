@@ -1306,6 +1306,10 @@ fn link_allowed(href: &str, opts: &LinkPolicyOptions) -> bool {
     if !matches!(scheme.as_str(), "http" | "https") {
         return true;
     }
+    allowed_http_host(rest, opts)
+}
+
+fn allowed_http_host(rest: &str, opts: &LinkPolicyOptions) -> bool {
     let authority = rest
         .split(['/', '\\', '?', '#'])
         .next()

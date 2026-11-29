@@ -263,6 +263,31 @@ pub struct Tail {
 pub fn link_tail(t: &str, i: usize, cell: bool) -> Option<Tail> {
     let b = t.as_bytes();
     let mut dest = String::new();
+    let (j, closed) = link_destination(t, i, cell, &mut dest)?;
+    if closed {
+        return Some(Tail {
+            dest,
+            title: None,
+            end: j + 1,
+        });
+    }
+    if b.get(j) != Some(&b' ') {
+        return None;
+    }
+    let q = *b.get(j + 1).filter(|&&q| q == b'"' || q == b'\'')?;
+    let (title, mut k) = quoted(t, j + 2, q)?;
+    while b.get(k) == Some(&b' ') {
+        k += 1;
+    }
+    (b.get(k) == Some(&b')')).then(|| Tail {
+        dest,
+        title: Some(title),
+        end: k + 1,
+    })
+}
+
+fn link_destination(t: &str, i: usize, cell: bool, dest: &mut String) -> Option<(usize, bool)> {
+    let b = t.as_bytes();
     let mut depth = 0usize;
     let mut j = i + 1;
     loop {
@@ -284,11 +309,7 @@ pub fn link_tail(t: &str, i: usize, cell: bool) -> Option<Tail> {
                 dest.push('(');
             }
             ')' if depth == 0 => {
-                return Some(Tail {
-                    dest,
-                    title: None,
-                    end: j + 1,
-                });
+                return Some((j, true));
             }
             ')' => {
                 depth -= 1;
@@ -298,19 +319,7 @@ pub fn link_tail(t: &str, i: usize, cell: bool) -> Option<Tail> {
         }
         j += c.len_utf8();
     }
-    if b.get(j) != Some(&b' ') {
-        return None;
-    }
-    let q = *b.get(j + 1).filter(|&&q| q == b'"' || q == b'\'')?;
-    let (title, mut k) = quoted(t, j + 2, q)?;
-    while b.get(k) == Some(&b' ') {
-        k += 1;
-    }
-    (b.get(k) == Some(&b')')).then(|| Tail {
-        dest,
-        title: Some(title),
-        end: k + 1,
-    })
+    Some((j, false))
 }
 
 /// A quoted title body from `i` up to the closing `q` (C2-I-068, escapes read).

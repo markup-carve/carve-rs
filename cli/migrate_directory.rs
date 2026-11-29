@@ -6,6 +6,9 @@ use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{NodeData, RcDom};
 use serde_json::{Value, json};
 
+type LinkIds = HashMap<String, HashSet<String>>;
+type LinkAliases = HashMap<String, HashMap<String, Option<String>>>;
+
 fn decode_url(value: &str) -> Option<String> {
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
@@ -137,32 +140,34 @@ fn html_urls(html: &str) -> Vec<(String, bool)> {
         for child in node.children.borrow().iter() {
             if let NodeData::Element { name, attrs, .. } = &child.data {
                 for attr in attrs.borrow().iter() {
-                    let key = &*attr.name.local;
-                    let tag = &*name.local;
-                    if key == "srcset" || key == "imagesrcset" {
-                        let value = attr.value.to_string();
-                        if value.to_ascii_lowercase().contains("data:") {
-                            urls.push((value, true));
-                        } else {
-                            for target in srcset_urls(&value) {
-                                urls.push((target, false));
-                            }
-                        }
-                    } else if key == "href"
-                        || key == "src"
-                        || key == "poster"
-                        || (key == "data" && tag == "object")
-                        || (key == "action" && tag == "form")
-                        || (key == "formaction" && (tag == "button" || tag == "input"))
-                    {
-                        urls.push((normalize_html_url(&attr.value), false));
-                    }
+                    record_html_url(&mut urls, &attr.name.local, &name.local, &attr.value);
                 }
             }
             pending.push(child.clone());
         }
     }
     urls
+}
+
+fn record_html_url(urls: &mut Vec<(String, bool)>, key: &str, tag: &str, value: &str) {
+    if key == "srcset" || key == "imagesrcset" {
+        let value = value.to_string();
+        if value.to_ascii_lowercase().contains("data:") {
+            urls.push((value, true));
+        } else {
+            for target in srcset_urls(&value) {
+                urls.push((target, false));
+            }
+        }
+    } else if key == "href"
+        || key == "src"
+        || key == "poster"
+        || (key == "data" && tag == "object")
+        || (key == "action" && tag == "form")
+        || (key == "formaction" && (tag == "button" || tag == "input"))
+    {
+        urls.push((normalize_html_url(value), false));
+    }
 }
 
 /// A fragment rewritten to its heading id's case: the fragment as written, and as rewritten.
@@ -176,18 +181,7 @@ fn inspect_link(
     ids: &std::collections::HashMap<String, HashSet<String>>,
     aliases: &HashMap<String, HashMap<String, Option<String>>>,
 ) -> Option<(String, Value, Recased)> {
-    if destination.starts_with("//")
-        || destination.split(':').next().is_some_and(|prefix| {
-            prefix
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_alphabetic)
-                && prefix
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b))
-                && destination.contains(':')
-        })
-    {
+    if external_destination(destination) {
         return None;
     }
     if destination.starts_with('/') {
@@ -227,44 +221,21 @@ fn inspect_link(
     }) else {
         return Some(failure("outside source directory"));
     };
-    let mapped = if target.to_ascii_lowercase().ends_with(".markdown") {
-        format!("{}.crv", &target[..target.len() - 9])
-    } else if target.to_ascii_lowercase().ends_with(".md") {
-        format!("{}.crv", &target[..target.len() - 3])
-    } else {
-        target.clone()
-    };
+    let mapped = mapped_output(&target);
     if !outputs.contains(&mapped) {
         return Some(failure("target missing from output"));
     }
     if !fragment.is_empty() && !ids.contains_key(&mapped) {
         return Some(failure("asset fragment needs site check"));
     }
-    let resolved = if ids.get(&mapped).is_some_and(|ids| ids.contains(&fragment)) {
-        Some(fragment.as_str())
-    } else {
-        aliases
-            .get(&mapped)
-            .and_then(|map| map.get(&fragment.to_lowercase()))
-            .and_then(Option::as_deref)
-    };
+    let resolved = resolved_fragment(&mapped, &fragment, ids, aliases);
     if !fragment.is_empty() && resolved.is_none() {
         return Some(failure("fragment missing from target"));
     }
-    if mapped != target
-        && !path.is_empty()
-        && !raw_path.to_ascii_lowercase().ends_with(".md")
-        && !raw_path.to_ascii_lowercase().ends_with(".markdown")
-    {
+    if needs_manual_extension_rewrite(&mapped, &target, &path, raw_path) {
         return Some(failure("encoded extension needs manual rewrite"));
     }
-    let new_path = if mapped == target || path.is_empty() {
-        raw_path.to_string()
-    } else if raw_path.to_ascii_lowercase().ends_with(".markdown") {
-        format!("{}.crv", &raw_path[..raw_path.len() - 9])
-    } else {
-        format!("{}.crv", &raw_path[..raw_path.len() - 3])
-    };
+    let new_path = rewritten_path(raw_path, &path, &mapped, &target);
     let recased = raw_fragment
         .zip(resolved)
         .filter(|(_, id)| !fragment.is_empty() && *id != fragment)
@@ -288,6 +259,63 @@ fn inspect_link(
     ))
 }
 
+fn external_destination(destination: &str) -> bool {
+    destination.starts_with("//")
+        || destination.split(':').next().is_some_and(|prefix| {
+            prefix
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphabetic)
+                && prefix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b))
+                && destination.contains(':')
+        })
+}
+
+fn mapped_output(target: &str) -> String {
+    if target.to_ascii_lowercase().ends_with(".markdown") {
+        format!("{}.crv", &target[..target.len() - 9])
+    } else if target.to_ascii_lowercase().ends_with(".md") {
+        format!("{}.crv", &target[..target.len() - 3])
+    } else {
+        target.to_string()
+    }
+}
+
+fn rewritten_path(raw_path: &str, path: &str, mapped: &str, target: &str) -> String {
+    if mapped == target || path.is_empty() {
+        raw_path.to_string()
+    } else if raw_path.to_ascii_lowercase().ends_with(".markdown") {
+        format!("{}.crv", &raw_path[..raw_path.len() - 9])
+    } else {
+        format!("{}.crv", &raw_path[..raw_path.len() - 3])
+    }
+}
+
+fn resolved_fragment<'a>(
+    mapped: &str,
+    fragment: &'a str,
+    ids: &HashMap<String, HashSet<String>>,
+    aliases: &'a HashMap<String, HashMap<String, Option<String>>>,
+) -> Option<&'a str> {
+    if ids.get(mapped).is_some_and(|ids| ids.contains(fragment)) {
+        Some(fragment)
+    } else {
+        aliases
+            .get(mapped)
+            .and_then(|map| map.get(&fragment.to_lowercase()))
+            .and_then(Option::as_deref)
+    }
+}
+
+fn needs_manual_extension_rewrite(mapped: &str, target: &str, path: &str, raw_path: &str) -> bool {
+    mapped != target
+        && !path.is_empty()
+        && !raw_path.to_ascii_lowercase().ends_with(".md")
+        && !raw_path.to_ascii_lowercase().ends_with(".markdown")
+}
+
 fn check_links(
     temporary: &Path,
     files: &mut [Value],
@@ -299,28 +327,7 @@ fn check_links(
         .filter_map(|f| f["output"].as_str().map(str::to_owned))
         .chain(assets.iter().cloned())
         .collect();
-    let mut ids = HashMap::new();
-    let mut aliases = HashMap::new();
-    for file in files.iter() {
-        let output = file["output"].as_str().ok_or("invalid output name")?;
-        let tree = trees.get(output).ok_or("missing imported tree")?;
-        let html = carve::api::render_tree(tree, &carve::api::Options::default())
-            .map_err(|e| e.to_string())?;
-        let file_ids = html_ids(html);
-        let mut file_aliases = HashMap::new();
-        for id in &file_ids {
-            file_aliases
-                .entry(id.to_lowercase())
-                .and_modify(|old: &mut Option<String>| {
-                    if old.as_ref() != Some(id) {
-                        *old = None;
-                    }
-                })
-                .or_insert(Some(id.clone()));
-        }
-        ids.insert(output.to_owned(), file_ids);
-        aliases.insert(output.to_owned(), file_aliases);
-    }
+    let (ids, aliases) = collect_html_ids(files, trees)?;
     let host = carve::api::Carve::new();
     let mut broken = HashSet::new();
     for file in files.iter_mut() {
@@ -365,7 +372,35 @@ fn check_links(
     Ok(broken)
 }
 
-#[allow(clippy::cognitive_complexity)]
+fn collect_html_ids(
+    files: &[Value],
+    trees: &HashMap<String, carve::api::Tree>,
+) -> Result<(LinkIds, LinkAliases), String> {
+    let mut ids = HashMap::new();
+    let mut aliases = HashMap::new();
+    for file in files {
+        let output = file["output"].as_str().ok_or("invalid output name")?;
+        let tree = trees.get(output).ok_or("missing imported tree")?;
+        let html = carve::api::render_tree(tree, &carve::api::Options::default())
+            .map_err(|e| e.to_string())?;
+        let file_ids = html_ids(html);
+        let mut file_aliases = HashMap::new();
+        for id in &file_ids {
+            file_aliases
+                .entry(id.to_lowercase())
+                .and_modify(|old: &mut Option<String>| {
+                    if old.as_ref() != Some(id) {
+                        *old = None;
+                    }
+                })
+                .or_insert(Some(id.clone()));
+        }
+        ids.insert(output.to_owned(), file_ids);
+        aliases.insert(output.to_owned(), file_aliases);
+    }
+    Ok((ids, aliases))
+}
+
 fn check_value(
     value: &mut Value,
     source: &str,
@@ -377,26 +412,7 @@ fn check_value(
 ) {
     match value {
         Value::Object(object) => {
-            if matches!(
-                object.get("type").and_then(Value::as_str),
-                Some("raw_inline" | "raw_block")
-            ) && object.get("format").and_then(Value::as_str) == Some("html")
-            {
-                if let Some(content) = object.get("content").and_then(Value::as_str) {
-                    for (destination, manual) in html_urls(content) {
-                        if manual {
-                            links.push(json!({"target":destination,"status":"unresolved","reason":"raw HTML srcset needs manual review"}));
-                        } else if let Some((_, mut check, _)) =
-                            inspect_link(&destination, source, outputs, ids, aliases)
-                        {
-                            if check["status"] == "rewritten" {
-                                check = json!({"target":destination,"status":"unresolved","reason":"raw HTML link needs manual rewrite"});
-                            }
-                            links.push(check);
-                        }
-                    }
-                }
-            }
+            check_raw_html(object, source, outputs, ids, aliases, links);
             let key = match object.get("type").and_then(Value::as_str) {
                 Some("link") => Some("href"),
                 Some("image") => Some("src"),
@@ -433,6 +449,36 @@ fn check_value(
             }
         }
         _ => {}
+    }
+}
+
+fn check_raw_html(
+    object: &serde_json::Map<String, Value>,
+    source: &str,
+    outputs: &HashSet<String>,
+    ids: &HashMap<String, HashSet<String>>,
+    aliases: &HashMap<String, HashMap<String, Option<String>>>,
+    links: &mut Vec<Value>,
+) {
+    if matches!(
+        object.get("type").and_then(Value::as_str),
+        Some("raw_inline" | "raw_block")
+    ) && object.get("format").and_then(Value::as_str) == Some("html")
+    {
+        if let Some(content) = object.get("content").and_then(Value::as_str) {
+            for (destination, manual) in html_urls(content) {
+                if manual {
+                    links.push(json!({"target":destination,"status":"unresolved","reason":"raw HTML srcset needs manual review"}));
+                } else if let Some((_, mut check, _)) =
+                    inspect_link(&destination, source, outputs, ids, aliases)
+                {
+                    if check["status"] == "rewritten" {
+                        check = json!({"target":destination,"status":"unresolved","reason":"raw HTML link needs manual rewrite"});
+                    }
+                    links.push(check);
+                }
+            }
+        }
     }
 }
 
@@ -559,26 +605,7 @@ fn future_path(path: &Path) -> Result<PathBuf, String> {
 
 #[allow(clippy::too_many_lines)]
 pub fn run(source: &str, output: &str, check_loss: bool) -> Result<u8, String> {
-    let source =
-        fs::canonicalize(source).map_err(|e| format!("cannot open source directory: {e}"))?;
-    if !source.is_dir() {
-        return Err("source is not a directory".into());
-    }
-    let requested = PathBuf::from(output);
-    let absolute_output = if requested.is_absolute() {
-        requested
-    } else {
-        std::env::current_dir()
-            .map_err(|e| e.to_string())?
-            .join(requested)
-    };
-    let output = future_path(&absolute_output)?;
-    if fs::symlink_metadata(&output).is_ok() {
-        return Err(format!("output already exists: {}", output.display()));
-    }
-    if output.starts_with(&source) {
-        return Err("output must be outside the source directory".into());
-    }
+    let (source, output) = migration_paths(source, output)?;
     let mut entries = Vec::new();
     collect(&source, &source, &mut entries)?;
     entries.sort_by_key(|(path, _, _)| display(path).into_bytes());
@@ -600,109 +627,7 @@ pub fn run(source: &str, output: &str, check_loss: bool) -> Result<u8, String> {
             .as_nanos()
     ));
     fs::create_dir(&temporary).map_err(|e| e.to_string())?;
-    let result = (|| -> Result<(usize, usize, usize, usize), String> {
-        let mut files = Vec::<Value>::new();
-        let mut trees = HashMap::<String, carve::api::Tree>::new();
-        let mut assets = Vec::<String>::new();
-        let mut skipped = Vec::<String>::new();
-        let mut review = Vec::<String>::new();
-        let mut destinations = HashSet::from(["migration-report.json".to_string()]);
-        for (relative, kind, seen) in &entries {
-            let source_name = display(relative);
-            if matches!(kind, Kind::Skipped) {
-                skipped.push(source_name);
-                continue;
-            }
-            let destination = if matches!(kind, Kind::Markdown) {
-                let name = relative
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .ok_or("Markdown filename is not UTF-8")?;
-                let stem = markdown_stem(name).ok_or("invalid Markdown filename")?;
-                relative.with_file_name(format!("{stem}.crv"))
-            } else {
-                relative.clone()
-            };
-            let destination_name = display(&destination);
-            if !destinations.insert(destination_name.to_lowercase()) {
-                return Err(format!(
-                    "two inputs map to the same output: {destination_name}"
-                ));
-            }
-            let target = temporary.join(&destination);
-            fs::create_dir_all(target.parent().ok_or("invalid output path")?)
-                .map_err(|e| e.to_string())?;
-            let mut input = open_unchanged(&source.join(relative), *seen, &source_name)?;
-            if matches!(kind, Kind::Asset) {
-                let permissions = input.metadata().map_err(|e| e.to_string())?.permissions();
-                let mut copy = fs::File::create(&target).map_err(|e| e.to_string())?;
-                std::io::copy(&mut input, &mut copy)
-                    .map_err(|e| format!("cannot read {source_name}: {e}"))?;
-                fs::set_permissions(&target, permissions).map_err(|e| e.to_string())?;
-                assets.push(source_name);
-            } else {
-                let mut bytes = Vec::new();
-                std::io::Read::read_to_end(&mut input, &mut bytes)
-                    .map_err(|e| format!("cannot read {source_name}: {e}"))?;
-                // CARVE-P0-023: a document's ill-formed bytes are replaced, as
-                // single-file migration does.
-                let text = String::from_utf8_lossy(&bytes);
-                let migrated = carve::api::try_migrate_markdown_for_directory(&text)
-                    .map_err(|e| format!("{source_name}: {e}"))?;
-                fs::write(target, migrated.source).map_err(|e| e.to_string())?;
-                let mut diagnostics: Vec<Value> = migrated
-                    .diagnostics
-                    .iter()
-                    .map(|d| serde_json::to_value(d).map_err(|e| e.to_string()))
-                    .collect::<Result<_, _>>()?;
-                if matches!(text, std::borrow::Cow::Owned(_)) {
-                    diagnostics.push(json!({
-                        "code": "invalid-utf8-replaced",
-                        "severity": "warning",
-                        "message": "Invalid UTF-8 bytes were replaced during migration"
-                    }));
-                }
-                if diagnostics
-                    .iter()
-                    .any(|row| row["severity"] == "warning" || row["severity"] == "error")
-                {
-                    review.push(source_name.clone());
-                }
-                trees.insert(destination_name.clone(), migrated.tree);
-                files.push(json!({"source": source_name, "output": destination_name, "diagnostics": diagnostics}));
-            }
-        }
-        let broken = check_links(&temporary, &mut files, &assets, &trees)?;
-        for file in &files {
-            let source = file["source"].as_str().ok_or("invalid source name")?;
-            if broken.contains(source) && !review.iter().any(|item| item == source) {
-                review.push(source.to_string());
-            }
-        }
-        review.sort();
-        let counts = (files.len(), assets.len(), review.len(), skipped.len());
-        let report = json!({"schemaVersion": 1, "sourceFormat": "markdown", "files": files, "assets": assets, "skipped": skipped, "review": review});
-        fs::write(
-            temporary.join("migration-report.json"),
-            format!(
-                "{}\n",
-                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-            ),
-        )
-        .map_err(|e| e.to_string())?;
-        // Claim the output with an exclusive mkdir: `rename` replaces an
-        // empty directory on POSIX, so one created after the existence check
-        // would otherwise be replaced silently.
-        fs::create_dir(&output)
-            .map_err(|_| format!("output appeared during conversion: {}", output.display()))?;
-        #[cfg(not(unix))]
-        fs::remove_dir(&output).map_err(|e| e.to_string())?;
-        if let Err(error) = fs::rename(&temporary, &output) {
-            let _ = fs::remove_dir(&output);
-            return Err(error.to_string());
-        }
-        Ok(counts)
-    })();
+    let result = perform_migration(&source, &output, &temporary, &entries);
     if result.is_err() {
         let _ = fs::remove_dir_all(&temporary);
     }
@@ -712,4 +637,176 @@ pub fn run(source: &str, output: &str, check_loss: bool) -> Result<u8, String> {
         output.join("migration-report.json").display()
     );
     Ok(u8::from(check_loss && (review > 0 || skipped > 0)))
+}
+
+fn perform_migration(
+    source: &Path,
+    output: &Path,
+    temporary: &Path,
+    entries: &[(PathBuf, Kind, Identity)],
+) -> Result<(usize, usize, usize, usize), String> {
+    let mut state = MigrationFiles {
+        destinations: HashSet::from(["migration-report.json".to_string()]),
+        ..Default::default()
+    };
+    for (relative, kind, seen) in entries {
+        migrate_entry(&mut state, source, temporary, relative, *kind, *seen)?;
+    }
+    let broken = check_links(temporary, &mut state.files, &state.assets, &state.trees)?;
+    for file in &state.files {
+        let source = file["source"].as_str().ok_or("invalid source name")?;
+        if broken.contains(source) && !state.review.iter().any(|item| item == source) {
+            state.review.push(source.to_string());
+        }
+    }
+    state.review.sort();
+    let counts = (
+        state.files.len(),
+        state.assets.len(),
+        state.review.len(),
+        state.skipped.len(),
+    );
+    let report = json!({"schemaVersion": 1, "sourceFormat": "markdown", "files": state.files, "assets": state.assets, "skipped": state.skipped, "review": state.review});
+    fs::write(
+        temporary.join("migration-report.json"),
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    // Claim the output with an exclusive mkdir: `rename` replaces an
+    // empty directory on POSIX, so one created after the existence check
+    // would otherwise be replaced silently.
+    fs::create_dir(output)
+        .map_err(|_| format!("output appeared during conversion: {}", output.display()))?;
+    #[cfg(not(unix))]
+    fs::remove_dir(output).map_err(|e| e.to_string())?;
+    if let Err(error) = fs::rename(temporary, output) {
+        let _ = fs::remove_dir(output);
+        return Err(error.to_string());
+    }
+    Ok(counts)
+}
+
+#[derive(Default)]
+struct MigrationFiles {
+    files: Vec<Value>,
+    trees: HashMap<String, carve::api::Tree>,
+    assets: Vec<String>,
+    skipped: Vec<String>,
+    review: Vec<String>,
+    destinations: HashSet<String>,
+}
+
+fn migrate_entry(
+    state: &mut MigrationFiles,
+    source: &Path,
+    temporary: &Path,
+    relative: &Path,
+    kind: Kind,
+    seen: Identity,
+) -> Result<(), String> {
+    let source_name = display(relative);
+    if matches!(kind, Kind::Skipped) {
+        state.skipped.push(source_name);
+        return Ok(());
+    }
+    let destination = if matches!(kind, Kind::Markdown) {
+        let name = relative
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("Markdown filename is not UTF-8")?;
+        let stem = markdown_stem(name).ok_or("invalid Markdown filename")?;
+        relative.with_file_name(format!("{stem}.crv"))
+    } else {
+        relative.to_path_buf()
+    };
+    let destination_name = display(&destination);
+    if !state.destinations.insert(destination_name.to_lowercase()) {
+        return Err(format!(
+            "two inputs map to the same output: {destination_name}"
+        ));
+    }
+    let target = temporary.join(&destination);
+    fs::create_dir_all(target.parent().ok_or("invalid output path")?).map_err(|e| e.to_string())?;
+    let mut input = open_unchanged(&source.join(relative), seen, &source_name)?;
+    if matches!(kind, Kind::Asset) {
+        let permissions = input.metadata().map_err(|e| e.to_string())?.permissions();
+        let mut copy = fs::File::create(&target).map_err(|e| e.to_string())?;
+        std::io::copy(&mut input, &mut copy)
+            .map_err(|e| format!("cannot read {source_name}: {e}"))?;
+        fs::set_permissions(&target, permissions).map_err(|e| e.to_string())?;
+        state.assets.push(source_name);
+    } else {
+        migrate_markdown(state, &mut input, &target, &source_name, &destination_name)?;
+    }
+    Ok(())
+}
+
+fn migrate_markdown(
+    state: &mut MigrationFiles,
+    input: &mut fs::File,
+    target: &Path,
+    source_name: &str,
+    destination_name: &str,
+) -> Result<(), String> {
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(input, &mut bytes)
+        .map_err(|e| format!("cannot read {source_name}: {e}"))?;
+    // CARVE-P0-023: a document's ill-formed bytes are replaced, as
+    // single-file migration does.
+    let text = String::from_utf8_lossy(&bytes);
+    let migrated = carve::api::try_migrate_markdown_for_directory(&text)
+        .map_err(|e| format!("{source_name}: {e}"))?;
+    fs::write(target, migrated.source).map_err(|e| e.to_string())?;
+    let mut diagnostics: Vec<Value> = migrated
+        .diagnostics
+        .iter()
+        .map(|d| serde_json::to_value(d).map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
+    if matches!(text, std::borrow::Cow::Owned(_)) {
+        diagnostics.push(json!({
+            "code": "invalid-utf8-replaced",
+            "severity": "warning",
+            "message": "Invalid UTF-8 bytes were replaced during migration"
+        }));
+    }
+    if diagnostics
+        .iter()
+        .any(|row| row["severity"] == "warning" || row["severity"] == "error")
+    {
+        state.review.push(source_name.to_string());
+    }
+    state
+        .trees
+        .insert(destination_name.to_string(), migrated.tree);
+    state.files.push(
+        json!({"source": source_name, "output": destination_name, "diagnostics": diagnostics}),
+    );
+    Ok(())
+}
+
+fn migration_paths(source: &str, output: &str) -> Result<(PathBuf, PathBuf), String> {
+    let source =
+        fs::canonicalize(source).map_err(|e| format!("cannot open source directory: {e}"))?;
+    if !source.is_dir() {
+        return Err("source is not a directory".into());
+    }
+    let requested = PathBuf::from(output);
+    let absolute_output = if requested.is_absolute() {
+        requested
+    } else {
+        std::env::current_dir()
+            .map_err(|e| e.to_string())?
+            .join(requested)
+    };
+    let output = future_path(&absolute_output)?;
+    if fs::symlink_metadata(&output).is_ok() {
+        return Err(format!("output already exists: {}", output.display()));
+    }
+    if output.starts_with(&source) {
+        return Err("output must be outside the source directory".into());
+    }
+    Ok((source, output))
 }

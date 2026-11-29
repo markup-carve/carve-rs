@@ -704,6 +704,32 @@ pub(crate) fn locate_wraps(
     if pieces.len() < 2 {
         return Vec::new();
     }
+    let (content, starts) = wrap_content(src, pieces);
+    let ranges = child_ranges(&content, &starts, pieces, kids);
+    let mut child = 0;
+    starts
+        .iter()
+        .skip(1)
+        .map(|&c| {
+            let space = c - 1;
+            while ranges
+                .get(child)
+                .is_some_and(|r| r.is_none_or(|(_, b)| b <= space))
+            {
+                child += 1;
+            }
+            let (a, b) = ranges.get(child).copied().flatten()?;
+            let kid = *kids.get(child)?;
+            if ty(kid) != "text" || !(a <= space && space < b) {
+                return None;
+            }
+            let offset = unescaped_len(content.get(a..space)?) + 1;
+            (text(kid).as_bytes().get(offset - 1) == Some(&b' ')).then_some((child, offset))
+        })
+        .collect()
+}
+
+fn wrap_content(src: &str, pieces: &[(usize, usize)]) -> (String, Vec<usize>) {
     let mut content = String::new();
     let mut starts = Vec::with_capacity(pieces.len());
     for (k, &(a, b)) in pieces.iter().enumerate() {
@@ -713,6 +739,15 @@ pub(crate) fn locate_wraps(
         starts.push(content.len());
         content.push_str(src.get(a..b).unwrap_or(""));
     }
+    (content, starts)
+}
+
+fn child_ranges(
+    content: &str,
+    starts: &[usize],
+    pieces: &[(usize, usize)],
+    kids: &[V<'_>],
+) -> Vec<Option<(usize, usize)>> {
     // Children come in content order, so the piece of each position is found moving forward.
     let mut cursor = 0;
     let mut to_content = |at: usize, end: bool| {
@@ -757,25 +792,5 @@ pub(crate) fn locate_wraps(
             *r = Some((f, content.len()));
         }
     }
-    let mut child = 0;
-    starts
-        .iter()
-        .skip(1)
-        .map(|&c| {
-            let space = c - 1;
-            while ranges
-                .get(child)
-                .is_some_and(|r| r.is_none_or(|(_, b)| b <= space))
-            {
-                child += 1;
-            }
-            let (a, b) = ranges.get(child).copied().flatten()?;
-            let kid = *kids.get(child)?;
-            if ty(kid) != "text" || !(a <= space && space < b) {
-                return None;
-            }
-            let offset = unescaped_len(content.get(a..space)?) + 1;
-            (text(kid).as_bytes().get(offset - 1) == Some(&b' ')).then_some((child, offset))
-        })
-        .collect()
+    ranges
 }
