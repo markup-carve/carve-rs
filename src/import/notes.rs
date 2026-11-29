@@ -14,11 +14,15 @@ pub(crate) struct Note {
     pub inline: bool,
 }
 
-pub(crate) fn is_footnote_section(dom: &Dom, id: Id) -> bool {
+pub(crate) fn has_footnote_marker(dom: &Dom, id: Id) -> bool {
     dom.attr(id, "role") == Some("doc-endnotes")
         || dom
             .attr(id, "class")
             .is_some_and(|c| c.split(' ').any(|n| n == "footnotes"))
+}
+
+pub(crate) fn is_footnote_section(dom: &Dom, id: Id) -> bool {
+    has_footnote_marker(dom, id) && dom.elements(id).into_iter().any(|c| dom.is(c, "ol"))
 }
 
 /// C2-M-063: the backlink of a note, as a render and as GitHub write it.
