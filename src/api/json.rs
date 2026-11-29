@@ -478,20 +478,26 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         .get("source")
         .and_then(Value::as_str)
         .ok_or_else(|| Error::option("source", "importDocument takes the input as source text"))?;
-    let imported = host.import_from(
-        input,
-        format,
-        &super::ImportOptions {
-            raw_html: opts.options.raw_html,
-            strict_losses: opts.options.strict_losses,
-            adapter: opts.adapter,
-            list_table: opts.list_table,
-        },
-        &super::LossOptions {
-            allow_losses: opts.options.allow_losses.clone(),
-            max_losses: opts.options.max_losses,
-        },
-    )?;
+    if opts.max_nodes.is_some() && format != super::ImportFormat::Html {
+        return Err(Error::option("maxNodes", "HTML only"));
+    }
+    let settings = super::ImportOptions {
+        raw_html: opts.options.raw_html,
+        strict_losses: opts.options.strict_losses,
+        adapter: opts.adapter,
+        list_table: opts.list_table,
+    };
+    let losses = super::LossOptions {
+        allow_losses: opts.options.allow_losses.clone(),
+        max_losses: opts.options.max_losses,
+    };
+    let imported = if format == super::ImportFormat::Html
+        && let Some(max_nodes) = opts.max_nodes
+    {
+        host.import_document_with_node_budget(input, &settings, &losses, max_nodes)
+    } else {
+        host.import_from(input, format, &settings, &losses)
+    }?;
     Ok(json!({
         "tree": tree_value(&imported.tree),
         "source": imported.source,

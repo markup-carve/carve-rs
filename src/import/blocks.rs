@@ -31,8 +31,10 @@ fn html_integer(value: Option<&str>) -> Option<i64> {
     (number < (1 << 53)).then_some(sign * number)
 }
 
-fn html_span(value: Option<&str>) -> Option<i64> {
-    html_integer(value).filter(|&n| n > 1)
+pub(super) fn html_span(value: Option<&str>, maximum: i64) -> Option<i64> {
+    html_integer(value)
+        .filter(|&n| n > 1)
+        .map(|n| n.min(maximum))
 }
 
 /// C2-H-020: a bare image is a block image; C2-H-102: a paragraph of one
@@ -1338,14 +1340,14 @@ impl Cx {
         let mut m = node("table_cell");
         m.insert("header".into(), header.into());
         m.insert("children".into(), Value::Array(children));
-        if let Some(c) = html_span(self.dom.attr(id, "colspan")) {
+        if let Some(c) = html_span(self.dom.attr(id, "colspan"), 1_000) {
             m.insert("colspan".into(), c.into());
         }
         let raw = self.dom.attr(id, "rowspan").map(str::to_string);
         if html_integer(raw.as_deref()) == Some(0) {
             self.report(id, Code::StructureRepaired, "HTML rowspan=0 gives no span");
         }
-        if let Some(r) = html_span(raw.as_deref()) {
+        if let Some(r) = html_span(raw.as_deref(), 65_534) {
             m.insert("rowspan".into(), r.into());
         }
         let styled = self.cell_marks(id, &mut m, in_head);

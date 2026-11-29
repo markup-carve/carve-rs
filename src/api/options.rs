@@ -95,6 +95,8 @@ pub(crate) struct CallOptions {
     pub adapter: super::ImportAdapter,
     /// `listTable` of the HTML importer (C2-M-112).
     pub list_table: bool,
+    /// `maxNodes` of the HTML importer (C2-M-114).
+    pub max_nodes: Option<usize>,
 }
 
 /// Reads the options of a call from a JSON object, refusing an unknown
@@ -138,6 +140,14 @@ fn from_json_in(
         return Err(Error::option("options", "the options are not an object"));
     };
     for (name, v) in map {
+        if call == "importDocument" && name == "maxNodes" {
+            out.max_nodes = Some(
+                v.as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| Error::option(name, "the value is not a count"))?,
+            );
+            continue;
+        }
         let Some(row) = option_rows().iter().find(|r| r["name"] == *name) else {
             return Err(Error::option(name, "unknown option"));
         };

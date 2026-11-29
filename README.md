@@ -195,6 +195,8 @@ assert_eq!(report.pointer_for("/children/1/children/1"), Some("/content/1/conten
 
 Content from a stock Tiptap editor saves too: `colspan` and `rowspan` become the Carve spans, leading header rows become the head, a block-level `image` is an image paragraph, and an image with no alt text saves as `![](src)`.
 
+HTML import clamps `colspan` to 1,000 before building a table. To bound a caller's import, use `Carve::import_document_with_node_budget(html, &options, &loss_options, max_nodes)`. Parsed HTML nodes and every table slot covered by spans count toward `max_nodes`; exceeding it returns `Error::ImportLimit` without a tree. The JSON `importDocument` call accepts `"maxNodes"` in `options` for HTML and reports `ImportLimitError` on overflow.
+
 ## Extensions (provisional)
 
 `api::extension` is the extension host of `extensions.md`. A host registers an `Extension`: its `ExtensionDeclaration`, renderers per `Channel` and an optional `DocumentTransform`. The types may change before 0.2 is final.
