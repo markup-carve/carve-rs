@@ -3790,24 +3790,47 @@ fn compare_slots<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
 
 /// C2-W-088: an attribute line consumed by the next paragraph is a reported block opener.
 /// Reporting its line kind lets the round escape every brace line of this leaf block.
-fn report_consumed_attribute_line<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+fn attribute_line(value: &str) -> bool {
+    let mut end = 0;
+    while let Some((block, next)) = crate::attr::parse_block(value, end) {
+        if block.empty {
+            break;
+        }
+        end = next;
+    }
+    end != 0 && end == value.len()
+}
+
+fn report_consumed_attribute_line<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    a: V<'_>,
+) -> usize {
     if ty(e) != "paragraph" || ty(a) != "paragraph" || has(e, "attrs") || !has(a, "attrs") {
-        return;
+        return 0;
     }
     let content = children(e);
     let (Some(first), Some(second)) = (content.get(0), content.get(1)) else {
-        return;
+        return 0;
     };
     if ty(first) != "text" || ty(second) != "soft_break" {
-        return;
+        return 0;
     }
-    let value = text(first);
-    if crate::attr::parse_block(value, 0)
-        .is_none_or(|(block, end)| block.empty || end != value.len())
-    {
-        return;
+    if !attribute_line(text(first)) {
+        return 0;
     }
     escape_line_start(w, c, &refs(content), 0, e);
+    // The parse took these text and break nodes as block attributes. Compare only the
+    // surviving paragraph text so an attribute key is not mistaken for an inline opener.
+    let mut from = 2;
+    while let (Some(first), Some(second)) = (content.get(from), content.get(from + 1)) {
+        if ty(first) != "text" || ty(second) != "soft_break" || !attribute_line(text(first)) {
+            break;
+        }
+        from += 2;
+    }
+    from
 }
 
 fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
@@ -3826,13 +3849,20 @@ fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
     if ty(e) == "table_cell" {
         c.flags |= IN_CELL;
     }
-    report_consumed_attribute_line(w, c, e, a);
+    let consumed = report_consumed_attribute_line(w, c, e, a);
     compare_fields(w, c, e, a);
     // A content that ended early in another block keeps nothing of this one from being compared.
     c.cut = false;
     if is_inline_parent(e) {
         let outer_node = c.stop_node.take();
-        compare_inlines(w, c, &refs(children(e)), children(a), e);
+        let expected = refs(children(e));
+        compare_inlines(
+            w,
+            c,
+            expected.get(consumed..).unwrap_or_default(),
+            children(a),
+            e,
+        );
         // The rounds of the reported escapes only (C2-W-088) keep to the comparison's own reports.
         if c.stop_node.is_some() && w.report_behind && w.kind_escapes && ty(e) == "paragraph" {
             report_unheld(w, c, e, a);
