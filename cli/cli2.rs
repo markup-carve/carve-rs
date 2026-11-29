@@ -1614,7 +1614,12 @@ fn render_losses(
             .cloned()
             .collect()
     };
-    let suppressed = all.len().saturating_sub(opts.max_losses);
+    let source_suppressed = if written.is_some() {
+        parsed.map_or(0, |source| source.suppressed_diagnostics)
+    } else {
+        rendered.suppressed_diagnostics
+    };
+    let suppressed = source_suppressed + all.len().saturating_sub(opts.max_losses);
     let lost = !all.is_empty();
     let retained = all
         .into_iter()

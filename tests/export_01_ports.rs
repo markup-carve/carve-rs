@@ -3,6 +3,7 @@
 use carve::api::{self, Carve, Options, WriteOptions};
 use carve::export::{self, ExportOptions};
 use carve::include::{Cause, Includes, Request};
+use std::fmt::Write as _;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -321,6 +322,36 @@ fn cli_export_reports_source_losses_5021() {
         body["files"][0]["diagnostics"][0]["code"],
         "markdown-attributes-dropped"
     );
+}
+
+#[test]
+fn cli_loss_report_counts_capped_include_causes_5021() {
+    let input =
+        std::env::temp_dir().join(format!("carve-5021-includes-{}.crv", std::process::id()));
+    let report =
+        std::env::temp_dir().join(format!("carve-5021-includes-{}.json", std::process::id()));
+    let mut source = String::new();
+    for i in 0..105 {
+        let _ = writeln!(source, "{{{{ missing{i}.crv }}}}\n");
+    }
+    std::fs::write(&input, source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args([
+            "render",
+            "--to",
+            "markdown",
+            "--max-render-losses",
+            "1000",
+            "--report-losses",
+        ])
+        .arg(&report)
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let body: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(report).unwrap()).unwrap();
+    assert!(body["files"][0]["suppressed"].as_u64().unwrap() > 0);
 }
 
 #[test]
