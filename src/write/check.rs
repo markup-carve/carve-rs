@@ -3855,7 +3855,14 @@ fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
     c.cut = false;
     if is_inline_parent(e) {
         let outer_node = c.stop_node.take();
-        compare_inlines(w, c, &refs(children(e))[consumed..], children(a), e);
+        let expected = refs(children(e));
+        compare_inlines(
+            w,
+            c,
+            expected.get(consumed..).unwrap_or_default(),
+            children(a),
+            e,
+        );
         // The rounds of the reported escapes only (C2-W-088) keep to the comparison's own reports.
         if c.stop_node.is_some() && w.report_behind && w.kind_escapes && ty(e) == "paragraph" {
             report_unheld(w, c, e, a);
