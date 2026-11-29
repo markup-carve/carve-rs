@@ -1528,7 +1528,7 @@ fn render_file(
     let host = &standard.host;
     let (rendered, tree) = render_input(args, path, bytes, standard, opts)?;
     let parsed_tree = tree_if_needed(args, bytes, host, opts, tree.as_ref())?;
-    let resolved_tree = tree.as_ref().or(parsed_tree.as_ref());
+    let resolved_tree = tree.as_ref().or(parsed_tree.as_ref().map(|p| &p.tree));
     let target = str_value(args, "to").filter(|s| *s != "html");
     let write = |target: &str| {
         let mut writer_render = opts.clone();
@@ -1545,7 +1545,8 @@ fn render_file(
         .map_err(api_fail)
     };
     let written = target.map(write).transpose()?;
-    let (retained, suppressed, lost) = render_losses(written.as_ref(), &rendered, opts);
+    let (retained, suppressed, lost) =
+        render_losses(written.as_ref(), &rendered, parsed_tree.as_ref(), opts);
     let strict_entry = bool_value(args, "strict", false)
         && (lost
             || rendered
@@ -1589,19 +1590,30 @@ fn render_file(
 fn render_losses(
     written: Option<&api::Written>,
     rendered: &api::Rendered,
+    parsed: Option<&api::Parsed>,
     opts: &Options,
 ) -> (Vec<Entry>, usize, bool) {
-    let diagnostics = written.map_or(&rendered.diagnostics, |out| &out.diagnostics);
-    let all: Vec<Entry> = diagnostics
-        .iter()
-        .filter(|e| e.channel == "render-loss" && !opts.allow_losses.contains(&e.code))
-        .cloned()
-        .collect();
+    let is_reportable_loss =
+        |e: &&Entry| e.channel == "render-loss" && !opts.allow_losses.contains(&e.code);
     if written.is_none() {
+        let all: Vec<Entry> = rendered
+            .diagnostics
+            .iter()
+            .filter(is_reportable_loss)
+            .cloned()
+            .collect();
         let lost = !all.is_empty() || rendered.suppressed_diagnostics > 0;
         return (all, rendered.suppressed_diagnostics, lost);
     }
-    let suppressed = all.len().saturating_sub(opts.max_losses);
+    let all: Vec<Entry> = parsed
+        .into_iter()
+        .flat_map(|source| &source.diagnostics)
+        .chain(written.iter().flat_map(|out| &out.diagnostics))
+        .filter(is_reportable_loss)
+        .cloned()
+        .collect();
+    let suppressed = parsed.map_or(0, |source| source.suppressed_diagnostics)
+        + all.len().saturating_sub(opts.max_losses);
     let lost = !all.is_empty();
     let retained = all
         .into_iter()
@@ -1644,11 +1656,13 @@ fn tree_if_needed(
     host: &Carve,
     opts: &Options,
     existing: Option<&api::Tree>,
-) -> Result<Option<api::Tree>, i32> {
+) -> Result<Option<api::Parsed>, i32> {
     let needs_tree = str_value(args, "report-includes").is_some()
         || str_value(args, "to").is_some_and(|target| target != "html");
     if needs_tree && existing.is_none() {
-        Ok(Some(host.parse(bytes, opts).map_err(api_fail)?))
+        Ok(Some(
+            host.parse_with_diagnostics(bytes, opts).map_err(api_fail)?,
+        ))
     } else {
         Ok(None)
     }

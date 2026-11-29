@@ -233,6 +233,41 @@ fn cli_strict_export_keeps_source_diagnostics_5021() {
 }
 
 #[test]
+fn cli_export_reports_source_losses_5021() {
+    let report =
+        std::env::temp_dir().join(format!("carve-5021-source-{}.json", std::process::id()));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args([
+            "render",
+            "--to",
+            "markdown",
+            "--strict-losses",
+            "--report-losses",
+        ])
+        .arg(&report)
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"[t]{data-carve-raw=html}\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    let body: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(report).unwrap()).unwrap();
+    assert_eq!(
+        body["files"][0]["diagnostics"][0]["code"],
+        "markdown-attributes-dropped"
+    );
+}
+
+#[test]
 fn unspellable_inline_drops_its_attributes_7083() {
     // Port of carve-grammars v0.1.24 tests/interchange-nodes-test.js.
     let source = r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"small_caps","attrs":{"id":"agency","classes":["org"]},"children":[{"type":"text","value":"nasa"}]}]}]}"#;
@@ -393,6 +428,15 @@ fn check_code_container_variants(i: usize, word: &str) {
 }
 
 fn check_structure_variants(i: usize, word: &str, include_opts: &Options) {
+    let source = format!("[{word}]{{.{word}}}\n");
+    let tree = api::parse(&source, &Options::default()).unwrap();
+    let result = export::to_markdown(&tree, &ExportOptions::default()).unwrap();
+    assert_eq!(result.output, format!("{word}\n"), "span text {i}");
+    assert_eq!(
+        result.diagnostics[0].code, "markdown-attributes-dropped",
+        "span attribute loss {i}"
+    );
+
     let source = format!("</#H>\n\n[^u{i}]: # H\n\n[^m]: # H\n\n{word}[^m]\n");
     assert!(md(&source).starts_with("[H](#h)\n"), "unused footnote {i}");
 

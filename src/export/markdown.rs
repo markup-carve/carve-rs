@@ -661,8 +661,41 @@ fn inline_small_caps(m: &mut State<'_, '_>, node: &Value) -> R {
     element(m, "span", node, &["smallcaps"])
 }
 
+fn span_has_unwritten_attributes(node: &Value) -> bool {
+    let Some(attrs) = node.get("attrs") else {
+        return false;
+    };
+    if attrs.get("id").is_some()
+        || attrs
+            .get("classes")
+            .and_then(Value::as_array)
+            .is_some_and(|classes| !classes.is_empty())
+    {
+        return true;
+    }
+    let Some(pairs) = attrs.get("keyValues").and_then(Value::as_array) else {
+        return false;
+    };
+    pairs
+        .iter()
+        .any(|pair| pair.get(0).and_then(Value::as_str) != Some("abbr"))
+        || pairs
+            .iter()
+            .filter(|pair| pair.get(0).and_then(Value::as_str) == Some("abbr"))
+            .count()
+            > 1
+}
+
 fn inline_span(m: &mut State<'_, '_>, node: &Value) -> R {
     Ok({
+        let extra_attributes = span_has_unwritten_attributes(node);
+        if extra_attributes {
+            m.x.loss(
+                node,
+                "markdown-attributes-dropped",
+                "Dropped inline attributes in Markdown",
+            );
+        }
         let Some(abbr) = key_value(node, "abbr") else {
             return inlines(m, children(node));
         };
@@ -671,6 +704,13 @@ fn inline_span(m: &mut State<'_, '_>, node: &Value) -> R {
         m.abbr_depth -= 1;
         let inner = inner?;
         if abbr.is_empty() || !m.x.draw_derived(node, abbr) {
+            if !extra_attributes {
+                m.x.loss(
+                    node,
+                    "markdown-attributes-dropped",
+                    "Dropped inline attributes in Markdown",
+                );
+            }
             return Ok(inner);
         }
         format!("<abbr title=\"{}\">{inner}</abbr>", escape_attribute(abbr))
