@@ -3788,6 +3788,28 @@ fn compare_slots<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
     }
 }
 
+/// C2-W-088: an attribute line consumed by the next paragraph is a reported block opener.
+/// Reporting its line kind lets the round escape every brace line of this leaf block.
+fn report_consumed_attribute_line<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+    if ty(e) != "paragraph" || ty(a) != "paragraph" || has(e, "attrs") || !has(a, "attrs") {
+        return;
+    }
+    let content = children(e);
+    let (Some(first), Some(second)) = (content.get(0), content.get(1)) else {
+        return;
+    };
+    if ty(first) != "text" || ty(second) != "soft_break" {
+        return;
+    }
+    let value = text(first);
+    if crate::attr::parse_block(value, 0)
+        .is_none_or(|(block, end)| block.empty || end != value.len())
+    {
+        return;
+    }
+    escape_line_start(w, c, &refs(content), 0, e);
+}
+
 fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
     if w.is_lost(e) || super::extension::source_core_equivalent(e, Some(a)) {
         return true;
@@ -3804,6 +3826,7 @@ fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
     if ty(e) == "table_cell" {
         c.flags |= IN_CELL;
     }
+    report_consumed_attribute_line(w, c, e, a);
     compare_fields(w, c, e, a);
     // A content that ended early in another block keeps nothing of this one from being compared.
     c.cut = false;
