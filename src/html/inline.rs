@@ -1128,12 +1128,25 @@ fn attr_text(attrs: Option<&Attrs>, lang: Option<&str>) -> String {
 }
 
 fn bare_or_quoted(v: &str) -> String {
-    if v.chars()
-        .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | '|' | '}'))
-    {
+    // Match the model's whitespace trigger: ECMAScript \s includes FEFF but excludes NEL.
+    if v.chars().any(|c| {
+        (c.is_whitespace() && c != '\u{0085}')
+            || matches!(c, '\u{feff}' | '"' | '\'' | '\\' | '|' | '}')
+    }) {
         format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
         v.to_string()
+    }
+}
+
+#[cfg(test)]
+mod attribute_text_tests {
+    use super::bare_or_quoted;
+
+    #[test]
+    fn c2_h_139_uses_the_model_whitespace_set() {
+        assert_eq!(bare_or_quoted("a\u{feff}b"), "\"a\u{feff}b\"");
+        assert_eq!(bare_or_quoted("a\u{0085}b"), "a\u{0085}b");
     }
 }
 
