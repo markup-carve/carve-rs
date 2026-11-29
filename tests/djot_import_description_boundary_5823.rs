@@ -35,6 +35,15 @@ fn unclosed_code_in_a_hosted_description_keeps_two_paragraphs() {
 }
 
 #[test]
+fn empty_djot_code_keeps_the_full_source_marker() {
+    for marker in ["`", "``", "```", "````"] {
+        let input = format!("a {marker}\n");
+        let (written, _) = import(&input);
+        assert!(written.contains(marker), "{input:?}: {written:?}");
+    }
+}
+
+#[test]
 fn generated_hosted_descriptions_keep_their_paragraphs() {
     // Five ordinary hosts, 100 text and sibling variations each.
     let hosts = [
