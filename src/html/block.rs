@@ -749,10 +749,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 _ => None,
             };
             if let Some(children) = children {
-                let t = crate::resolve::plain::text_of(children);
-                if !t.is_empty() {
-                    texts.push(t);
-                }
+                texts.push(crate::resolve::plain::text_of(children));
             }
         }
         let label = texts.join(" ");
