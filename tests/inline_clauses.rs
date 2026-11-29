@@ -701,6 +701,10 @@ fn c2_b_207_caption_mark() {
         po("Table [x]{k=#} #", &o),
         "\"Table \" span(attrs={\"keyValues\":[[\"k\",\"#\"]]})[\"x\"] \" \" caption_number"
     );
+    assert_eq!(
+        po("Table {k=\"\\#\"} #", &o),
+        "\"Table {k=\\\"\\\\#\\\"} \" caption_number"
+    );
 }
 
 #[test]

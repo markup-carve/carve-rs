@@ -358,21 +358,33 @@ fn caption<'a>(toks: &mut [Tok<'a>], source: &str, arena: &'a Arena) {
                 };
             }
             K::DetachedAttr { ref mut mark } if depth == 0 && !done => {
-                let bytes = source.as_bytes();
-                for i in t.v0..t.v1 {
-                    if bytes.get(i) == Some(&b'#')
-                        && bytes
-                            .get(i + 1)
-                            .is_none_or(|c| !c.is_ascii_alphanumeric() && !matches!(c, b'_' | b'-'))
-                    {
-                        *mark = Some(i);
-                        done = true;
-                        break;
-                    }
+                if let Some(i) = detached_mark(source.as_bytes(), t.v0, t.v1) {
+                    *mark = Some(i);
+                    done = true;
                 }
             }
             K::CaptionMark => t.make_text(true),
             _ => {}
         }
     }
+}
+
+/// The first unescaped caption mark in a detached attribute's literal source.
+fn detached_mark(bytes: &[u8], from: usize, to: usize) -> Option<usize> {
+    let mut escaped = false;
+    for i in from..to {
+        match bytes.get(i) {
+            Some(b'\\') => escaped = !escaped,
+            Some(b'#')
+                if !escaped
+                    && bytes.get(i + 1).is_none_or(|c| {
+                        !c.is_ascii_alphanumeric() && !matches!(c, b'_' | b'-')
+                    }) =>
+            {
+                return Some(i);
+            }
+            _ => escaped = false,
+        }
+    }
+    None
 }
