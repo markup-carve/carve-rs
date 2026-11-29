@@ -613,13 +613,13 @@ impl Cx {
             _ => None,
         };
         let Some((first, level, index)) = opens else {
-            if marked {
-                return self.ordinary_marked_section(id, reader);
-            }
             for name in ["data-carve-explicit-id", "data-carve-generated-id"] {
                 if self.dom.has(id, name) {
                     self.ignored_carrier(id, name, "the section opens with no heading");
                 }
+            }
+            if marked {
+                return self.ordinary_marked_section(id, reader);
             }
             // C2-M-028: a section that does not open with a heading is a div.
             self.report(
