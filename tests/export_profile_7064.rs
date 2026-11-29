@@ -122,6 +122,22 @@ fn degraded_ruby_keeps_base_and_annotation() {
 }
 
 #[test]
+fn degraded_block_extension_keeps_its_fallback() {
+    let tree = api::decode_tree(
+        r#"{"type":"document","astVersion":"2.0","children":[{"type":"block_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"paragraph","children":[{"type":"text","value":"Fallback"}]}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#,
+    )
+    .unwrap();
+    let minimal = ExportOptions {
+        profile: Profile::Minimal,
+        ..ExportOptions::default()
+    };
+    assert_eq!(
+        export::to_plain_text(&tree, &minimal).unwrap().output,
+        "Fallback\n"
+    );
+}
+
+#[test]
 fn five_hundred_image_contexts_degrade_in_each_text_export() {
     let mut checked = 0;
     for container in 0..5 {

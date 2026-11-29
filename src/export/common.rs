@@ -251,16 +251,8 @@ impl<'v> Exporter<'v> {
         if self.losses.is_empty() {
             return Vec::new();
         }
-        let wanted: HashSet<*const Value> = self.losses.iter().map(|l| l.node).collect();
-        let mut found: HashMap<*const Value, Place> = HashMap::new();
-        let mut around = Around::default();
-        locate(
-            self.document,
-            &mut String::new(),
-            &mut around,
-            &wanted,
-            &mut found,
-        );
+        let targets: Vec<_> = self.losses.iter().map(|loss| loss.node).collect();
+        let found = locations(self.document, &targets);
         self.losses
             .iter()
             .map(|l| {
@@ -283,7 +275,23 @@ impl<'v> Exporter<'v> {
 }
 
 /// The pointer of a node, the file an include around it read and the include chain (C2-N-087).
-type Place = (String, Option<String>, Vec<IncludedBy>);
+pub(super) type Place = (String, Option<String>, Vec<IncludedBy>);
+
+pub(super) fn locations(
+    document: &Value,
+    targets: &[*const Value],
+) -> HashMap<*const Value, Place> {
+    let wanted: HashSet<_> = targets.iter().copied().collect();
+    let mut found = HashMap::new();
+    locate(
+        document,
+        &mut String::new(),
+        &mut Around::default(),
+        &wanted,
+        &mut found,
+    );
+    found
+}
 
 /// The files the include nodes around a node read, and their sites, innermost last.
 #[derive(Default)]

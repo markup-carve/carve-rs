@@ -20,6 +20,7 @@ struct Filter<'a> {
     row: &'static ProfileRow,
     xrefs: &'a HashMap<String, String>,
     diagnostics: Vec<Entry>,
+    loss_nodes: Vec<*const Value>,
 }
 
 pub fn apply(
@@ -37,8 +38,16 @@ pub fn apply(
         row,
         xrefs,
         diagnostics: Vec::new(),
+        loss_nodes: Vec::new(),
     };
     let view = filter.node(document, "", 0);
+    let places = super::common::locations(document, &filter.loss_nodes);
+    for (entry, node) in filter.diagnostics.iter_mut().zip(&filter.loss_nodes) {
+        if let Some((_, file, included_by)) = places.get(node) {
+            entry.file.clone_from(file);
+            entry.included_by.clone_from(included_by);
+        }
+    }
     (Some(view), filter.diagnostics)
 }
 
@@ -124,6 +133,7 @@ impl Filter<'_> {
     }
 
     fn report(&mut self, node: &Value, path: &str, block: bool, depth: usize) {
+        self.loss_nodes.push(std::ptr::from_ref(node));
         let kind = ty(node);
         let allowed = if block {
             self.row.allowed_block
@@ -273,6 +283,7 @@ impl Filter<'_> {
             }
             "include" => crate::write::include_spelling(node),
             "table" => return self.degraded_table(node),
+            "block_extension" => return self.degraded_extension(node),
             _ => {
                 return children(node)
                     .iter()
@@ -300,6 +311,19 @@ impl Filter<'_> {
             }
         }
         paragraph(&rows.join("\n"))
+    }
+
+    fn degraded_extension(&self, node: &Value) -> Vec<Value> {
+        let fallback = list(node, "fallback");
+        let blocks = if fallback.is_empty() {
+            children(node)
+        } else {
+            fallback
+        };
+        blocks
+            .iter()
+            .flat_map(|child| self.degraded_blocks(child))
+            .collect()
     }
 
     fn block_text(&self, nodes: &[Value]) -> String {
@@ -410,4 +434,50 @@ fn is_unwritten(kind: &str) -> bool {
             | "citation_definition"
             | "footnote"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply;
+    use crate::api::Range;
+    use crate::options::Profile;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    #[test]
+    fn profile_loss_keeps_the_include_file_and_site() {
+        let document = json!({
+            "type": "document",
+            "children": [{
+                "type": "include",
+                "file": "chapter.crv",
+                "pos": { "startOffset": 0, "endOffset": 17 },
+                "children": [{
+                    "type": "paragraph",
+                    "children": [{
+                        "type": "raw_inline",
+                        "format": "html",
+                        "value": "<b>x</b>",
+                        "pos": { "startOffset": 0, "endOffset": 14 }
+                    }]
+                }]
+            }]
+        });
+        let (_, diagnostics) = apply(&document, Profile::Article, &HashMap::new());
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics.first().and_then(|entry| entry.file.as_deref()),
+            Some("chapter.crv")
+        );
+        assert_eq!(
+            diagnostics
+                .first()
+                .and_then(|entry| entry.included_by.first())
+                .map(|site| site.range),
+            Some(Range {
+                start_offset: 0,
+                end_offset: 17
+            })
+        );
+    }
 }
