@@ -194,9 +194,16 @@ fn mark_abbreviation_paragraph<'a>(
     lines: &[&str],
 ) {
     use comrak::nodes::{NodeHtmlBlock, NodeValue};
-    let Some((definitions, count, complete)) = abbreviation_paragraph(node, lines) else {
+    let Some((mut definitions, mut count, mut complete)) = abbreviation_paragraph(node, lines)
+    else {
         return;
     };
+    if let Some((normalized, used, all)) = code_wrapped_definition(node, lines, &definitions, count)
+    {
+        definitions = normalized;
+        count = used;
+        complete = all;
+    }
     // A line break inside emphasis or a link is nested in Comrak's tree.
     // A code span may hold a literal newline and expose no break at all.
     if !complete && count_inline_breaks(node) < count {
@@ -219,6 +226,43 @@ fn mark_abbreviation_paragraph<'a>(
         let mut remaining = count;
         strip_definition_prefix(node, &mut remaining);
     }
+}
+
+fn code_wrapped_definition(
+    node: comrak::nodes::Node<'_>,
+    lines: &[&str],
+    definitions: &str,
+    count: usize,
+) -> Option<(String, usize, bool)> {
+    let pos = node.data.borrow().sourcepos;
+    let source = lines.get(pos.start.line.checked_sub(1)?..pos.end.line)?;
+    let (start_line, end_line) = crossing_code_span(node, pos.start.line, count)?;
+    let used = start_line.checked_sub(pos.start.line)? + 1;
+    let end = end_line.checked_sub(pos.start.line)? + 1;
+    let joined = source.get(used - 1..end)?.join(" ");
+    let last = abbreviation_definition(&joined)?;
+    let mut parts: Vec<&str> = definitions.split("\n\n").take(used - 1).collect();
+    parts.push(&last);
+    Some((parts.join("\n\n"), used, end == source.len()))
+}
+
+fn crossing_code_span(
+    node: comrak::nodes::Node<'_>,
+    first_line: usize,
+    count: usize,
+) -> Option<(usize, usize)> {
+    use comrak::nodes::NodeValue;
+    node.descendants()
+        .filter_map(|child| {
+            let data = child.data.borrow();
+            let pos = data.sourcepos;
+            (matches!(data.value, NodeValue::Code(_))
+                && pos.start.line >= first_line
+                && pos.start.line < first_line + count
+                && pos.end.line > pos.start.line)
+                .then_some((pos.start.line, pos.end.line))
+        })
+        .min_by_key(|(start, _)| *start)
 }
 
 fn count_inline_breaks(node: comrak::nodes::Node<'_>) -> usize {
@@ -1220,7 +1264,9 @@ fn first_flow_char(node: &Value) -> Option<char> {
     match node.get("type")?.as_str()? {
         "text" => node.get("value")?.as_str()?.chars().next(),
         "abbreviation" => node.get("key")?.as_str()?.chars().next(),
-        "code" | "soft_break" | "hard_break" => Some(' '),
+        "code" | "image" | "math" | "raw_inline" | "literal_inline" | "symbol" | "mention"
+        | "tag" | "autolink" | "xref" | "footnote_ref" | "snippet_use" | "non_breaking_space"
+        | "smart_punctuation" | "comment" | "soft_break" | "hard_break" => Some(' '),
         _ => node
             .get("children")?
             .as_array()?
@@ -1233,7 +1279,9 @@ fn last_flow_char(node: &Value) -> Option<char> {
     match node.get("type")?.as_str()? {
         "text" => node.get("value")?.as_str()?.chars().next_back(),
         "abbreviation" => node.get("key")?.as_str()?.chars().next_back(),
-        "code" | "soft_break" | "hard_break" => Some(' '),
+        "code" | "image" | "math" | "raw_inline" | "literal_inline" | "symbol" | "mention"
+        | "tag" | "autolink" | "xref" | "footnote_ref" | "snippet_use" | "non_breaking_space"
+        | "smart_punctuation" | "comment" | "soft_break" | "hard_break" => Some(' '),
         _ => node
             .get("children")?
             .as_array()?

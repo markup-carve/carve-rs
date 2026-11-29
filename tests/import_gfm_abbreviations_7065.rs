@@ -67,6 +67,22 @@ fn definition_followed_by_multiline_inline_keeps_the_suffix() {
 }
 
 #[test]
+fn multiline_code_span_keeps_its_definition_and_following_text() {
+    assert_eq!(gfm("*[A]: `foo\nbar`\n"), "*[A]: `foo bar`\n");
+    let source = gfm("*[A]: `foo\nbar`\nbaz\n");
+    assert!(source.contains("*[A]: `foo bar`"), "{source}");
+    assert!(source.contains("baz"), "{source}");
+}
+
+#[test]
+fn image_is_a_boundary_for_adjacent_abbreviations() {
+    assert_eq!(
+        gfm("*[A]: Apple\n\nA![x](u)A\n"),
+        "*[A]: Apple\n\nA![x](u)A\n"
+    );
+}
+
+#[test]
 fn nonbreaking_space_in_definition_expansion_is_preserved() {
     assert_eq!(gfm("*[A]: word\u{a0}\n"), "*[A]: word\u{a0}\n");
 }
@@ -164,5 +180,31 @@ fn five_hundred_sibling_and_container_variants_keep_abbreviations() {
         let source = gfm(&input);
         assert!(source.contains(&definition), "variant {index}: {source}");
         assert!(source.contains(&semantic), "variant {index}: {source}");
+    }
+}
+
+#[test]
+fn five_hundred_opaque_boundary_and_wrapped_definition_variants() {
+    for index in 0..500 {
+        let key = format!("K{index}");
+        let input = if index % 2 == 0 {
+            format!("*[{key}]: `foo{index}\nbar{index}`\n\n{key}\n")
+        } else {
+            format!("*[{key}]: Apple{index}\n\n{key}![x](u){key}\n")
+        };
+        let source = gfm(&input);
+        assert!(
+            source.starts_with(&format!("*[{key}]: ")),
+            "variant {index}: {source}"
+        );
+        assert!(source.contains(&key), "variant {index}: {source}");
+        if index % 2 == 0 {
+            assert!(
+                source.contains(&format!("foo{index} bar{index}")),
+                "variant {index}: {source}"
+            );
+        } else {
+            assert!(source.contains("![x](u)"), "variant {index}: {source}");
+        }
     }
 }
