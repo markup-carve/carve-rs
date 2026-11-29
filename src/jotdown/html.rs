@@ -14,6 +14,7 @@ use crate::jotdown::OrderedListNumbering::RomanLower;
 use crate::jotdown::OrderedListNumbering::RomanUpper;
 use crate::jotdown::Render;
 use crate::jotdown::SpanLinkType;
+use crate::jotdown::Set;
 use crate::chars::fold_label;
 
 /// Render events into a string.
@@ -740,6 +741,9 @@ impl<'s> Renderer<'s> {
         W: std::fmt::Write,
     {
         if self.footnotes.reference_encountered() {
+            let import_keys = self
+                .carve_footnote_labels
+                .then(|| self.footnotes.import_keys());
             self.block(out, 0)?;
             out.write_str("<section role=\"doc-endnotes\">")?;
             self.block(out, 0)?;
@@ -747,11 +751,14 @@ impl<'s> Renderer<'s> {
             self.block(out, 0)?;
             out.write_str("<ol>")?;
 
-            while let Some((number, label, events)) = self.footnotes.next() {
+            while let Some((number, events)) = self.footnotes.next() {
                 self.block(out, 0)?;
                 write!(out, "<li id=\"fn{number}\"")?;
-                let key = self.carve_footnote_labels.then(|| fold_label(&label));
-                if let Some(key) = key.as_deref().filter(|key| !key.is_empty()) {
+                if let Some(key) = import_keys
+                    .as_ref()
+                    .and_then(|keys| keys.get(number - 1))
+                    .and_then(Option::as_deref)
+                {
                     out.write_str(" data-carve-footnote-label=\"")?;
                     write_attr(key, out)?;
                     out.write_char('"')?;
@@ -883,6 +890,35 @@ struct Footnotes<'s> {
 }
 
 impl<'s> Footnotes<'s> {
+    /// Keys carried through the HTML importer. A numeric fallback has no carrier.
+    fn import_keys(&self) -> Vec<Option<String>> {
+        let folded: Vec<String> = self.references.iter().map(|key| fold_label(key)).collect();
+        let mut counts: Map<&str, usize> = Map::new();
+        for key in &folded {
+            *counts.entry(key.as_str()).or_default() += 1;
+        }
+        let mut used = Set::new();
+        let mut keys: Vec<Option<String>> = folded
+            .iter()
+            .map(|key| {
+                (counts.get(key.as_str()) == Some(&1) && representable_note_key(key))
+                    .then(|| key.clone())
+            })
+            .collect();
+        for key in keys.iter().flatten() {
+            used.insert(key.clone());
+        }
+        for (index, key) in keys.iter_mut().enumerate() {
+            if key.is_none() {
+                *key = Some(fallback_note_key(index + 1, &mut used));
+            }
+        }
+        keys.into_iter()
+            .enumerate()
+            .map(|(index, key)| key.filter(|key| key != &(index + 1).to_string()))
+            .collect()
+    }
+
     /// Returns `true` if any reference has been encountered.
     fn reference_encountered(&self) -> bool {
         !self.references.is_empty()
@@ -925,12 +961,41 @@ impl<'s> Footnotes<'s> {
 }
 
 impl<'s> Iterator for Footnotes<'s> {
-    type Item = (usize, CowStr<'s>, Option<Vec<Event<'s>>>);
+    type Item = (usize, Option<Vec<Event<'s>>>);
 
     fn next(&mut self) -> Option<Self::Item> {
         self.references.get(self.number).map(|label| {
             self.number += 1;
-            (self.number, label.clone(), self.events.remove(label))
+            (self.number, self.events.remove(label))
         })
+    }
+}
+
+/// A key must read as both a Carve footnote reference and definition.
+fn representable_note_key(key: &str) -> bool {
+    if key.is_empty() || key.match_indices("%%").any(|(at, _)| {
+        key.get(..at)
+            .and_then(|before| before.chars().next_back())
+            .is_some_and(crate::chars::is_flank_space)
+    }) {
+        return false;
+    }
+    let marker = format!("[^{key}]: body");
+    crate::block::shapes::footnote_marker_len(&marker) == Some(key.len() + 4)
+}
+
+/// Use the old numbered key unless it would collide with an authored one.
+fn fallback_note_key(number: usize, used: &mut Set<String>) -> String {
+    let numeric = number.to_string();
+    if used.insert(numeric.clone()) {
+        return numeric;
+    }
+    let mut extra = 0;
+    loop {
+        let key = format!("carve-djot-note-{number}-{extra}");
+        if used.insert(key.clone()) {
+            return key;
+        }
+        extra += 1;
     }
 }

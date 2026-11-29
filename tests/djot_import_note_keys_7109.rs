@@ -58,6 +58,31 @@ fn djot_note_whitespace_folds_to_a_representable_key_without_loss() {
 }
 
 #[test]
+fn folded_djot_key_collision_keeps_both_notes_distinct() {
+    let input = "x[^a  b] y[^a b]\n\n[^a  b]: one\n\n[^a b]: two\n";
+    let (written, html) = imported(input);
+    assert!(written.contains("[^1]: one"), "{written:?}");
+    assert!(written.contains("[^2]: two"), "{written:?}");
+    assert!(html.contains("one"), "{html}");
+    assert!(html.contains("two"), "{html}");
+}
+
+#[test]
+fn fallback_key_does_not_claim_an_authored_number() {
+    let input = "x[^a  b] y[^a b] z[^1]\n\n[^a  b]: one\n\n[^a b]: two\n\n[^1]: three\n";
+    let (written, html) = imported(input);
+    assert!(
+        written.contains("[^carve-djot-note-1-0]: one"),
+        "{written:?}"
+    );
+    assert!(written.contains("[^2]: two"), "{written:?}");
+    assert!(written.contains("[^1]: three"), "{written:?}");
+    for word in ["one", "two", "three"] {
+        assert!(html.contains(word), "{html}");
+    }
+}
+
+#[test]
 fn generated_named_notes_keep_their_authored_keys() {
     for n in 0..1000 {
         let key = format!("note{n}x");
