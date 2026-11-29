@@ -35,6 +35,33 @@ fn unclosed_code_in_a_hosted_description_keeps_two_paragraphs() {
 }
 
 #[test]
+fn five_hosted_definitions_from_the_0_1_assertion_keep_the_boundary() {
+    let inputs = [
+        "- : `A\n\n    B`\n\n    desc",
+        "- : `A\n\n    B`\n\n    `d\n    e`",
+        "> - : `A\n>\n>     B`\n>\n>     desc",
+        "1. : `A\n\n     B`\n\n     desc",
+        "::: box\n- : `A\n\n    B`\n\n    desc\n:::",
+    ];
+    for input in inputs {
+        let (source, html) = import(input);
+        assert!(
+            html.contains("<dt><code>A</code></dt>"),
+            "{input:?}: {html}"
+        );
+        assert!(html.contains("<p>B`</p>"), "{input:?}: {html}");
+        assert!(html.matches("<p>").count() >= 2, "{input:?}: {html}");
+        assert_eq!(
+            Carve::new()
+                .render(&source, &Options::default())
+                .expect("the written source renders"),
+            html,
+            "{input:?}: {source}"
+        );
+    }
+}
+
+#[test]
 fn empty_djot_code_keeps_the_full_source_marker() {
     for marker in ["`", "``", "```", "````"] {
         let input = format!("a {marker}\n");
