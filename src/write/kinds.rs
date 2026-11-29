@@ -294,29 +294,43 @@ fn alphanumeric_prefix(value: &str) -> usize {
 }
 
 fn run_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
-    let value = run.text.as_str();
-    let b = value.as_bytes();
     if key.starts_with('L') {
-        if !run.line_start() || value.is_empty() || format!("L{}", line_shape(value)) != key {
-            return Vec::new();
-        }
-        if key.starts_with("L0") {
-            return vec![alphanumeric_prefix(value)];
-        }
-        return vec![usize::from(value.starts_with("--"))];
+        return line_offsets(key, run);
     }
     if key == "--" {
-        // C2-W-088: a single hyphen is no potential opener of this kind, unless a dash node beside it extends it.
-        return (0..b.len())
-            .filter(|&at| {
-                (b.get(at) == Some(&b'-')
-                    && before(b, at, 1) == Some(b'-')
-                    && before(b, at, 2) != Some(b'-'))
-                    || (at == 0 && run.after_dash && b.get(at) == Some(&b'-'))
-                    || run.beside_dash(at)
-            })
-            .collect();
+        return dash_offsets(run);
     }
+    mark_offsets(key, run)
+}
+
+fn line_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
+    let value = run.text.as_str();
+    if !run.line_start() || value.is_empty() || format!("L{}", line_shape(value)) != key {
+        return Vec::new();
+    }
+    if key.starts_with("L0") {
+        return vec![alphanumeric_prefix(value)];
+    }
+    vec![usize::from(value.starts_with("--"))]
+}
+
+fn dash_offsets(run: &Run<'_>) -> Vec<usize> {
+    let b = run.text.as_bytes();
+    // C2-W-088: a single hyphen is no potential opener of this kind, unless a dash node beside it extends it.
+    (0..b.len())
+        .filter(|&at| {
+            (b.get(at) == Some(&b'-')
+                && before(b, at, 1) == Some(b'-')
+                && before(b, at, 2) != Some(b'-'))
+                || (at == 0 && run.after_dash && b.get(at) == Some(&b'-'))
+                || run.beside_dash(at)
+        })
+        .collect()
+}
+
+fn mark_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
+    let value = run.text.as_str();
+    let b = value.as_bytes();
     let Some(&ch) = key.as_bytes().first() else {
         return Vec::new();
     };

@@ -217,18 +217,7 @@ fn main() {
         .position(|a| a == "--profile")
         .and_then(|i| args.get(i + 1))
     {
-        let carve = host(name);
-        let src = doc(128 * 1024);
-        if std::env::var_os("EXT_T").is_some() {
-            for _ in 0..5 {
-                black_box(carve.render(src.as_str(), &opts).map_or(0, |h| h.len()));
-            }
-            return;
-        }
-        let start = Instant::now();
-        while start.elapsed().as_secs() < 10 {
-            black_box(carve.render(src.as_str(), &opts).map_or(0, |h| h.len()));
-        }
+        profile(name, &opts);
         return;
     }
     // `--only NAME`: times that bundle alone.
@@ -269,6 +258,21 @@ fn main() {
                 hosted / old
             );
         }
+    }
+}
+
+fn profile(name: &str, opts: &Options) {
+    let carve = host(name);
+    let src = doc(128 * 1024);
+    if std::env::var_os("EXT_T").is_some() {
+        for _ in 0..5 {
+            black_box(carve.render(src.as_str(), opts).map_or(0, |h| h.len()));
+        }
+        return;
+    }
+    let start = Instant::now();
+    while start.elapsed().as_secs() < 10 {
+        black_box(carve.render(src.as_str(), opts).map_or(0, |h| h.len()));
     }
 }
 

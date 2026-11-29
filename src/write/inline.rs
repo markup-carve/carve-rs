@@ -1380,6 +1380,12 @@ fn own<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
         "strong" => paired(w, node, flags, '*', 2, IN_STRONG),
         "underline" => braced(w, node, flags, '_', '_'),
         "strike" => braced(w, node, flags, '~', '~'),
+        _ => return own_markup(w, node, flags),
+    })
+}
+
+fn own_markup<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
+    Some(match ty(node) {
         "highlight" => braced(w, node, flags, '=', '='),
         "superscript" => braced(w, node, flags, '^', '^'),
         "subscript" => braced(w, node, flags, ',', ','),
@@ -1387,6 +1393,12 @@ fn own<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
         "delete" => braced(w, node, flags, '-', '-'),
         "critic_comment" => format!("{{#{}#}}", cell_value(w, node, text(node), flags)),
         "span" => format!("[{}]", write_inlines(w, &refs(children(node)), flags)),
+        _ => return own_links(w, node, flags),
+    })
+}
+
+fn own_links<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
+    Some(match ty(node) {
         "link" => link_node(w, node, flags),
         "image" => image_node(w, node, flags),
         "inline_footnote" => format!(
@@ -1410,12 +1422,24 @@ fn own<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
             span_value(w, node, flags),
             s(node, "format").unwrap_or("")
         ),
+        _ => return own_symbols(w, node, flags),
+    })
+}
+
+fn own_symbols<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
+    Some(match ty(node) {
         "symbol" => format!(":{}:", s(node, "name").unwrap_or("")),
         "mention" => mention_node(w, node),
         "tag" => format!("#{}", s(node, "name").unwrap_or("")),
         "snippet_use" => crate::snippet::spelling(s(node, "name").unwrap_or("")),
         "autolink" => autolink_node(w, node),
         "xref" => format!("</#{}>", s(node, "key").unwrap_or("")),
+        _ => return own_misc(w, node, flags),
+    })
+}
+
+fn own_misc<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
+    Some(match ty(node) {
         "non_breaking_space" => "\\ ".into(),
         "smart_punctuation" => s(node, "source").unwrap_or("").to_string(),
         "abbreviation" => abbreviation_node(w, node),

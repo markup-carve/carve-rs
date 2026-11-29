@@ -105,6 +105,10 @@ fn check_schema(root: &Value) -> Result<(), TreeError> {
     }
     let defs = definitions()?;
     schema::validate(root, defs)?;
+    check_schema_nodes(root, defs)
+}
+
+fn check_schema_nodes(root: &Value, defs: &Value) -> Result<(), TreeError> {
     let mut pending = vec![(root, String::new())];
     while let Some((value, path)) = pending.pop() {
         match value {
@@ -170,6 +174,20 @@ fn schema_node(value: &Value, path: &str, defs: &Value) -> Result<(), TreeError>
 }
 
 fn schema_fields(value: &Value, path: &str) -> Result<(), TreeError> {
+    schema_positions(value, path)?;
+    schema_direct_fields(value, path)?;
+    for (name, allowed) in [
+        ("payload", &["format", "value", "base64"] as &[&str]),
+        ("resources", &["id", "mediaType", "digest", "href", "size"]),
+    ] {
+        for (i, entry) in value[name].as_array().into_iter().flatten().enumerate() {
+            fields_only(entry, &format!("{path}/{name}/{i}"), allowed)?;
+        }
+    }
+    schema_extensions(value, path)
+}
+
+fn schema_positions(value: &Value, path: &str) -> Result<(), TreeError> {
     if let Some(pos) = value.get("pos") {
         for key in ["startLine", "endLine", "startColumn", "endColumn"] {
             if pos[key].as_u64().is_none_or(|n| n < 1) {
@@ -180,6 +198,10 @@ fn schema_fields(value: &Value, path: &str) -> Result<(), TreeError> {
             }
         }
     }
+    Ok(())
+}
+
+fn schema_direct_fields(value: &Value, path: &str) -> Result<(), TreeError> {
     if let Some(attrs) = value.get("attrs") {
         schema_attrs(attrs, &format!("{path}/attrs"))?;
     }
@@ -189,14 +211,10 @@ fn schema_fields(value: &Value, path: &str) -> Result<(), TreeError> {
     if let Some(task) = value.get("task") {
         fields_only(task, &format!("{path}/task"), &["mark"])?;
     }
-    for (name, allowed) in [
-        ("payload", &["format", "value", "base64"] as &[&str]),
-        ("resources", &["id", "mediaType", "digest", "href", "size"]),
-    ] {
-        for (i, entry) in value[name].as_array().into_iter().flatten().enumerate() {
-            fields_only(entry, &format!("{path}/{name}/{i}"), allowed)?;
-        }
-    }
+    Ok(())
+}
+
+fn schema_extensions(value: &Value, path: &str) -> Result<(), TreeError> {
     for (i, decl) in value["extensions"]
         .as_array()
         .into_iter()
@@ -699,6 +717,22 @@ fn check_supplied_bounds(
     path: &str,
     resource_references: &mut usize,
 ) -> Result<(), TreeError> {
+    check_metadata_depth(node, path)?;
+    let ty = node["type"].as_str().unwrap_or("");
+    if ty == "image" && node["resourceId"].is_string() {
+        *resource_references += 1;
+    }
+    if matches!(ty, "inline_extension" | "block_extension") {
+        *resource_references += node["resourceIds"].as_array().map_or(0, Vec::len);
+        check_payload_bytes(node, path)?;
+    }
+    if *resource_references > 4096 {
+        return Err(reader(path, "more than 4096 resource references"));
+    }
+    Ok(())
+}
+
+fn check_metadata_depth(node: &Value, path: &str) -> Result<(), TreeError> {
     if let Some(fields) = node.pointer("/metadata/fields").and_then(Value::as_object) {
         let mut pending: Vec<(&Value, usize, String)> = fields
             .iter()
@@ -727,43 +761,36 @@ fn check_supplied_bounds(
             }
         }
     }
+    Ok(())
+}
 
-    let ty = node["type"].as_str().unwrap_or("");
-    if ty == "image" && node["resourceId"].is_string() {
-        *resource_references += 1;
-    }
-    if matches!(ty, "inline_extension" | "block_extension") {
-        *resource_references += node["resourceIds"].as_array().map_or(0, Vec::len);
-        let mut bytes = 0usize;
-        for payload in node["payload"].as_array().into_iter().flatten() {
-            let value = &payload["value"];
-            let remaining = (8 * 1024 * 1024usize).saturating_sub(bytes);
-            let next = if let Some(text) = value.as_str() {
-                text.len()
-            } else {
-                let mut counter = PayloadByteCounter {
-                    remaining,
-                    written: 0,
-                };
-                if serde_json::to_writer(&mut counter, value).is_err() {
-                    return Err(reader(
-                        &format!("{path}/payload"),
-                        "decoded extension payload exceeds 8 MiB",
-                    ));
-                }
-                counter.written
+fn check_payload_bytes(node: &Value, path: &str) -> Result<(), TreeError> {
+    let mut bytes = 0usize;
+    for payload in node["payload"].as_array().into_iter().flatten() {
+        let value = &payload["value"];
+        let remaining = (8 * 1024 * 1024usize).saturating_sub(bytes);
+        let next = if let Some(text) = value.as_str() {
+            text.len()
+        } else {
+            let mut counter = PayloadByteCounter {
+                remaining,
+                written: 0,
             };
-            bytes = bytes.saturating_add(next);
-            if bytes > 8 * 1024 * 1024 {
+            if serde_json::to_writer(&mut counter, value).is_err() {
                 return Err(reader(
                     &format!("{path}/payload"),
                     "decoded extension payload exceeds 8 MiB",
                 ));
             }
+            counter.written
+        };
+        bytes = bytes.saturating_add(next);
+        if bytes > 8 * 1024 * 1024 {
+            return Err(reader(
+                &format!("{path}/payload"),
+                "decoded extension payload exceeds 8 MiB",
+            ));
         }
-    }
-    if *resource_references > 4096 {
-        return Err(reader(path, "more than 4096 resource references"));
     }
     Ok(())
 }

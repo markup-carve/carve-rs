@@ -1519,18 +1519,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             return true;
         }
         if can_close && let Some(j) = pair {
-            let opener = self.open_delims.get(base + j).map_or(at, |entry| entry.at);
-            let between = if mark == '*' {
-                self.last_star
-            } else {
-                self.last_slash
-            };
-            if between.is_some_and(|pos| pos > opener) {
-                self.open_delims.remove(base + j);
-            } else {
-                self.open_delims.truncate(base + j);
-            }
-            true
+            self.close_depth_bare(base, j, at, mark)
         } else if can_open && self.depth_room() {
             self.own_delim();
             self.open_delims.push(DepthMark {
@@ -1542,6 +1531,21 @@ impl<'a> Scanner<'_, '_, 'a> {
         } else {
             !can_open
         }
+    }
+
+    fn close_depth_bare(&mut self, base: usize, j: usize, at: usize, mark: char) -> bool {
+        let opener = self.open_delims.get(base + j).map_or(at, |entry| entry.at);
+        let between = if mark == '*' {
+            self.last_star
+        } else {
+            self.last_slash
+        };
+        if between.is_some_and(|pos| pos > opener) {
+            self.open_delims.remove(base + j);
+        } else {
+            self.open_delims.truncate(base + j);
+        }
+        true
     }
 
     /// C2-I-026: a comment to the right has not entered `comments` yet.
@@ -1613,28 +1617,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             return true;
         }
         if self.env.link_keys.is_empty() {
-            // Without definitions, nested labels cannot resolve. Only the
-            // bracket depth and construct-making suffixes matter.
-            let mut depth = 0usize;
-            let mut i = inner;
-            while let Some(&byte) = b.get(i) {
-                match byte {
-                    b'[' => depth += 1,
-                    b'\\' | b'`' | b'{' => return false,
-                    b']' => {
-                        if matches!(b.get(i + 1), Some(b'(' | b'[' | b'{')) {
-                            return false;
-                        }
-                        if depth == 0 {
-                            return true;
-                        }
-                        depth -= 1;
-                    }
-                    _ => {}
-                }
-                i += 1;
-            }
-            return true;
+            return self.simple_bracket_without_keys(inner);
         }
         let mut i = inner;
         let mut nested = Vec::new();
@@ -1669,6 +1652,32 @@ impl<'a> Scanner<'_, '_, 'a> {
                 }
                 _ => i += 1,
             }
+        }
+        true
+    }
+
+    fn simple_bracket_without_keys(&self, inner: usize) -> bool {
+        let b = self.b;
+        // Without definitions, nested labels cannot resolve. Only the
+        // bracket depth and construct-making suffixes matter.
+        let mut depth = 0usize;
+        let mut i = inner;
+        while let Some(&byte) = b.get(i) {
+            match byte {
+                b'[' => depth += 1,
+                b'\\' | b'`' | b'{' => return false,
+                b']' => {
+                    if matches!(b.get(i + 1), Some(b'(' | b'[' | b'{')) {
+                        return false;
+                    }
+                    if depth == 0 {
+                        return true;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+            i += 1;
         }
         true
     }

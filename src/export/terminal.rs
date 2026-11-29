@@ -21,6 +21,12 @@ fn superscript(c: char) -> Option<char> {
         '7' => '⁷',
         '8' => '⁸',
         '9' => '⁹',
+        _ => return superscript_symbol(c),
+    })
+}
+
+fn superscript_symbol(c: char) -> Option<char> {
+    Some(match c {
         '+' => '⁺',
         '-' => '⁻',
         '=' => '⁼',
@@ -44,6 +50,12 @@ fn subscript(c: char) -> Option<char> {
         '7' => '₇',
         '8' => '₈',
         '9' => '₉',
+        _ => return subscript_symbol(c),
+    })
+}
+
+fn subscript_symbol(c: char) -> Option<char> {
+    Some(match c {
         '+' => '₊',
         '-' => '₋',
         '=' => '₌',

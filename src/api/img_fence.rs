@@ -323,11 +323,7 @@ fn tag(s: &str) -> Option<Read<'_>> {
     let b = s.as_bytes();
     let close = b.get(1) == Some(&b'/');
     let start = 1 + usize::from(close);
-    let name_len = b
-        .get(start..)?
-        .iter()
-        .take_while(|&&c| c.is_ascii_alphanumeric() || matches!(c, b':' | b'-' | b'_' | b'.'))
-        .count();
+    let name_len = tag_name_len(b.get(start..)?);
     if name_len == 0 {
         return None;
     }
@@ -360,6 +356,13 @@ fn tag(s: &str) -> Option<Read<'_>> {
             _ => i = attribute(b, i)?,
         }
     }
+}
+
+fn tag_name_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .take_while(|&&c| c.is_ascii_alphanumeric() || matches!(c, b':' | b'-' | b'_' | b'.'))
+        .count()
 }
 
 /// The end of the attribute `name="value"` at `i`.
