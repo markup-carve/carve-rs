@@ -412,7 +412,10 @@ fn reference_label_open_before_comment(before: &str) -> bool {
             continue;
         }
         let in_note = note_depth != 0;
-        let note = !in_note && at > 0 && bytes[at - 1] == b'^' && !escaped(bytes, at - 1);
+        let note = !in_note
+            && at
+                .checked_sub(1)
+                .is_some_and(|prev| bytes.get(prev) == Some(&b'^') && !escaped(bytes, prev));
         let glued = at > 0 && last_closer == Some(at - 1);
         let footnote_ref = !in_note && !note && bytes.get(at + 1) == Some(&b'^');
         stack.push((note, !note && (glued || footnote_ref)));
