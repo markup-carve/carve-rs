@@ -79,6 +79,28 @@ fn degraded_leaf_text_and_caption_remain_visible() {
     let text = export::to_plain_text(&captioned, &minimal).unwrap().output;
     assert!(text.contains("[img: p]"), "{text}");
     assert!(text.contains("Figure 1: q"), "{text}");
+    let losses = export::to_plain_text(&captioned, &minimal)
+        .unwrap()
+        .diagnostics;
+    assert!(
+        losses
+            .iter()
+            .any(|entry| entry.message.contains("does not allow: figure"))
+    );
+}
+
+#[test]
+fn degraded_smart_punctuation_uses_source_when_requested() {
+    let tree = api::parse("a --- b\n", &Options::default()).unwrap();
+    let options = ExportOptions {
+        profile: Profile::Minimal,
+        smart_typography: false,
+        ..ExportOptions::default()
+    };
+    assert_eq!(
+        export::to_plain_text(&tree, &options).unwrap().output,
+        "a --- b\n"
+    );
 }
 
 #[test]

@@ -19,6 +19,7 @@ enum Axis {
 struct Filter<'a> {
     row: &'static ProfileRow,
     xrefs: &'a HashMap<String, String>,
+    smart_typography: bool,
     diagnostics: Vec<Entry>,
     loss_nodes: Vec<*const Value>,
 }
@@ -26,6 +27,7 @@ struct Filter<'a> {
 pub fn apply(
     document: &Value,
     profile: Profile,
+    smart_typography: bool,
     xrefs: &HashMap<String, String>,
 ) -> (Option<Value>, Vec<Entry>) {
     if profile == Profile::Full {
@@ -37,6 +39,7 @@ pub fn apply(
     let mut filter = Filter {
         row,
         xrefs,
+        smart_typography,
         diagnostics: Vec::new(),
         loss_nodes: Vec::new(),
     };
@@ -111,14 +114,7 @@ impl Filter<'_> {
     }
 
     fn outside(&self, node: &Value, block: bool, depth: usize) -> bool {
-        let kind = if block
-            && matches!(ty(node), "paragraph" | "code_block" | "block_quote")
-            && node.get("caption").is_some()
-        {
-            "figure"
-        } else {
-            ty(node)
-        };
+        let kind = profile_type(node, block);
         let (denied, allowed) = if block {
             (self.row.denied_block, self.row.allowed_block)
         } else {
@@ -134,7 +130,7 @@ impl Filter<'_> {
 
     fn report(&mut self, node: &Value, path: &str, block: bool, depth: usize) {
         self.loss_nodes.push(std::ptr::from_ref(node));
-        let kind = ty(node);
+        let kind = profile_type(node, block);
         let allowed = if block {
             self.row.allowed_block
         } else {
@@ -200,12 +196,14 @@ impl Filter<'_> {
 
     fn inline_named(&self, node: &Value) -> Option<String> {
         match ty(node) {
-            "smart_punctuation" => Some(
+            "smart_punctuation" => Some(if self.smart_typography {
                 sv(node, "glyph")
                     .or_else(|| sv(node, "source"))
                     .unwrap_or("")
-                    .into(),
-            ),
+                    .into()
+            } else {
+                sv(node, "source").unwrap_or("").into()
+            }),
             "symbol" => Some(format!(":{}:", sv(node, "name").unwrap_or(""))),
             "xref" => Some(
                 sv(node, "href")
@@ -412,6 +410,17 @@ fn is_block_type(kind: &str) -> bool {
     )
 }
 
+fn profile_type(node: &Value, block: bool) -> &str {
+    if block
+        && matches!(ty(node), "paragraph" | "code_block" | "block_quote")
+        && node.get("caption").is_some()
+    {
+        "figure"
+    } else {
+        ty(node)
+    }
+}
+
 fn is_structural(kind: &str) -> bool {
     matches!(
         kind,
@@ -463,7 +472,7 @@ mod tests {
                 }]
             }]
         });
-        let (_, diagnostics) = apply(&document, Profile::Article, &HashMap::new());
+        let (_, diagnostics) = apply(&document, Profile::Article, true, &HashMap::new());
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(
             diagnostics.first().and_then(|entry| entry.file.as_deref()),

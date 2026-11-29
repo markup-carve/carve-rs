@@ -203,7 +203,12 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
         .collect()
     });
     let value = crate::api::writer::tree_value(&crate::to_json(&doc))?;
-    let (view, profile_diagnostics) = profile::apply(&value, options.profile, &xref_text);
+    let (view, profile_diagnostics) = profile::apply(
+        &value,
+        options.profile,
+        options.smart_typography,
+        &xref_text,
+    );
     let mut x = common::Exporter::new(target, view.as_ref().unwrap_or(&value), xref_text, options);
     if let Some(budget) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {
         x.derived_left = budget.left;
