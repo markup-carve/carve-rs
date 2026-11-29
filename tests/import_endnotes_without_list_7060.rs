@@ -19,9 +19,8 @@ fn listless_endnotes_section_keeps_ordinary_content() {
 #[test]
 fn headingless_endnotes_section_reports_ignored_heading_carrier() {
     // Follow-up to the 0.1.18 no-list content assertion; C2-H-184/186 and C2-M-009.
-    let (source, codes) = import(
-        "<section role=\"doc-endnotes\" data-carve-explicit-id=\"\"><p>x</p></section>",
-    );
+    let (source, codes) =
+        import("<section role=\"doc-endnotes\" data-carve-explicit-id=\"\"><p>x</p></section>");
     assert_eq!(source, "x\n");
     assert_eq!(codes, ["import-carrier-ignored"]);
 }
