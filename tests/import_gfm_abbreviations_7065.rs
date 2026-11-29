@@ -53,3 +53,34 @@ fn five_hundred_abbreviation_variants_keep_definitions_and_semantic_spans() {
         assert_eq!(gfm(&input), expected, "variant {index}");
     }
 }
+
+#[test]
+fn five_hundred_sibling_and_container_variants_keep_abbreviations() {
+    let before = [
+        "Before.\n\n",
+        "> Before.\n\n",
+        "> > Before.\n\n",
+        "- Before.\n\n",
+        "- Before.\n  - Nested.\n\n",
+    ];
+    let after = [
+        "After.\n",
+        "> After.\n",
+        "> > After.\n",
+        "- After.\n",
+        "- After.\n  - Nested.\n",
+    ];
+    for index in 0..500 {
+        let key = format!("K{index}");
+        let definition = format!("*[{key}]: Meaning {index}");
+        let semantic = format!("[{key}]{{abbr=\"Custom {index}\"}} here.");
+        let input = format!(
+            "{}{definition}\n\n<abbr title=\"Custom {index}\">{key}</abbr> here.\n\n{}",
+            before[index % before.len()],
+            after[(index / before.len()) % after.len()]
+        );
+        let source = gfm(&input);
+        assert!(source.contains(&definition), "variant {index}: {source}");
+        assert!(source.contains(&semantic), "variant {index}: {source}");
+    }
+}
