@@ -983,8 +983,44 @@ fn node_candidate(kind: &str, has_attrs: bool, raw: &str, text_needs_bracket: bo
             .any(|byte| matches!(byte, b'<' | b'>' | b'~' | b'?' | b'^' | b'{'))
 }
 
+fn first_footnote_starts(records: &Records<'_>, rules: &[&Rule]) -> HashMap<String, usize> {
+    let mut first = HashMap::new();
+    if !rules
+        .iter()
+        .any(|rule| rule.id == "unused-footnote-definition")
+    {
+        return first;
+    }
+    for (at, range) in records.ranges.iter().enumerate() {
+        if range.kind == "footnote"
+            && let Some(key) = records.footnote_key(at as u32)
+        {
+            first
+                .entry(key)
+                .and_modify(|start: &mut usize| *start = (*start).min(range.start))
+                .or_insert(range.start);
+        }
+    }
+    first
+}
+
+fn later_unused_footnote(
+    records: &Records<'_>,
+    first: &HashMap<String, usize>,
+    rule: &Rule,
+    range: u32,
+) -> bool {
+    rule.id == "unused-footnote-definition"
+        && records.footnote_key(range).is_some_and(|key| {
+            first
+                .get(&key)
+                .is_some_and(|start| *start < records.ranges[range as usize].start)
+        })
+}
+
 fn run_nodes<'a>(records: &Records<'a>, cache: &mut Cache, out: &mut Vec<Diagnostic>) {
     let text_needs_bracket = compiled().text_needs_bracket;
+    let first_footnotes = first_footnote_starts(records, &cache.block_rules);
     let mut block_alias: Small<BlockAlias, usize> = HashMap::default();
     let mut inline_alias: Small<((usize, usize), u16), usize> = HashMap::default();
     let buckets: RefCell<Vec<Bucket>> = RefCell::new(Vec::new());
@@ -1033,6 +1069,9 @@ fn run_nodes<'a>(records: &Records<'a>, cache: &mut Cache, out: &mut Vec<Diagnos
             Node::Block(record) => {
                 let path = || records.path_of(record.range);
                 for rule in buckets.borrow()[found_block].iter() {
+                    if later_unused_footnote(records, &first_footnotes, rule.0, record.range) {
+                        continue;
+                    }
                     run_rule(
                         *rule,
                         records,

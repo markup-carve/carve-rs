@@ -1017,6 +1017,14 @@ impl<'a> Records<'a> {
         None
     }
 
+    /// The parsed key, after the parser's label folding, of a footnote definition.
+    pub fn footnote_key(&self, range: u32) -> Option<String> {
+        match self.node_key(&self.tree_node(range), "key") {
+            Val::Str(key) => Some(key.into_owned()),
+            _ => None,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         source: &'a str,
