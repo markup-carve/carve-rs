@@ -93,6 +93,9 @@ fn simple_authored(source: &str) -> bool {
     !source.starts_with([' ', '\n', '\u{feff}'])
         && source.ends_with('\n')
         && !source.ends_with("\n\n")
+        // Braced inline forms have their own C2-W-069 canonical choice. A
+        // readback alone cannot certify their authored spelling as canonical.
+        && !source.contains('{')
         && !source.bytes().any(|b| matches!(b, b'\\' | b'\r' | b'\t'))
         && !source.as_bytes().windows(2).any(|pair| pair == b" \n")
 }
@@ -259,6 +262,18 @@ mod tests {
             );
             assert_eq!(fast.2, 0, "deleted {deleted}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn braced_edge_space_pairs_keep_the_canonical_repair() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let unit = "{*{  *}{{*x*} {/{ /}{{/x/} {*{ *} {{*{x*} a *b* ";
+        let source = format!("{}\n", unit.repeat(40).trim_end());
+        let fast = format_with_shortcut(&source, false)?;
+        let ordered = format_with_shortcut(&source, true)?;
+        assert_eq!((&fast.0, &fast.1), (&ordered.0, &ordered.1));
+        assert_eq!(fast.2, 0);
         Ok(())
     }
 
