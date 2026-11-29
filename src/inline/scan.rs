@@ -1612,6 +1612,30 @@ impl<'a> Scanner<'_, '_, 'a> {
         if inner <= b.len() && last.is_none_or(|at| at < inner) {
             return true;
         }
+        if self.env.link_keys.is_empty() {
+            // Without definitions, nested labels cannot resolve. Only the
+            // bracket depth and construct-making suffixes matter.
+            let mut depth = 0usize;
+            let mut i = inner;
+            while let Some(&byte) = b.get(i) {
+                match byte {
+                    b'[' => depth += 1,
+                    b'\\' | b'`' | b'{' => return false,
+                    b']' => {
+                        if matches!(b.get(i + 1), Some(b'(' | b'[' | b'{')) {
+                            return false;
+                        }
+                        if depth == 0 {
+                            return true;
+                        }
+                        depth -= 1;
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            return true;
+        }
         let mut i = inner;
         let mut nested = Vec::new();
         while let Some(&byte) = self.b.get(i) {
