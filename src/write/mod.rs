@@ -11,6 +11,7 @@ mod blocks;
 mod carets;
 mod check;
 mod controls;
+mod counter;
 mod extension;
 mod facts;
 pub(crate) use facts::locate_wraps;
@@ -1436,6 +1437,9 @@ fn take_verbatim_references<'t>(
     (first, reported): (bool, usize),
     cache: GroupReads<'_>,
 ) {
+    if w.authored_counter_settled {
+        return;
+    }
     if !w.tree_refs || w.lines.is_empty() {
         return;
     }
@@ -2198,6 +2202,7 @@ fn repair_group<'t>(
     first: bool,
     reads: GroupReads<'_>,
 ) -> usize {
+    w.authored_counter_settled = false;
     w.group_certificate = GroupCertificate::None;
     w.bracket_kind_reported = false;
     w.reported_openers.clear();
@@ -2775,11 +2780,15 @@ fn repair_round<'t, 's>(
         chunks,
         reads,
         last: None,
+        try_authored: history.rounds == 1,
         source: None,
         equal: false,
     };
     w.new_forms.clear();
     let more = settle(w, doc, group, f, history.rounds == 1, &mut round);
+    if w.authored_counter_settled {
+        return Some(end);
+    }
     // C2-W-125: the forms this round asked for, in its probes too, as against those its write placed.
     w.round_forms.extend(w.new_forms.drain(..));
     if more || exhausted(w) {
@@ -3184,6 +3193,7 @@ impl GroupReads<'_> {
             chunks: self.kept,
             reads: self.reads,
             last: None,
+            try_authored: false,
             source: None,
             equal: false,
         };
@@ -3246,6 +3256,8 @@ struct Round<'s> {
     chunks: &'s typed_arena::Arena<Chunk>,
     reads: &'s Reads<'s>,
     last: Option<V<'s>>,
+    /// The first parse of this round can settle an authored paragraph.
+    try_authored: bool,
     /// The source `last` was parsed from.
     source: Option<&'s str>,
     /// The last read-back parse was already proved equal to the group.
@@ -3343,6 +3355,25 @@ fn compare_group<'t>(
         round.reads.equal.borrow_mut().insert(asked, equal);
         equal
     });
+    if !round.equal && round.try_authored {
+        round.try_authored = false;
+        if let Some(lines) = counter::authored_capped_paragraph(
+            w,
+            doc,
+            group,
+            parsed,
+            first,
+            GroupReads {
+                kept: round.chunks,
+                reads: round.reads,
+            },
+        ) {
+            w.lines = lines;
+            w.authored_counter_settled = true;
+            round.equal = true;
+            return Check::default();
+        }
+    }
     if !round.equal {
         check::count_open_above(w, group);
         compare_blocks(w, &mut c, group, actual, doc);
@@ -3500,6 +3531,9 @@ fn settle<'t>(
     round: &mut Round<'_>,
 ) -> bool {
     let mut c = compare_with_link_fallback(w, doc, group, first, initial, round);
+    if w.authored_counter_settled {
+        return false;
+    }
     check::drop_early_trials(&mut c);
     if drop_trials(w, &mut c, group, first, round) && c.changes() == 0 {
         return true;

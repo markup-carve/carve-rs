@@ -12,6 +12,98 @@ mod scan;
 mod smart;
 mod token;
 
+/// A settled inline pair, in byte offsets of the content being scanned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CounterPair {
+    pub kind: &'static str,
+    pub start: usize,
+    pub end: usize,
+    pub key: Option<String>,
+}
+
+/// The reader's ordinary scan and delimiter pass, stopped before constructing
+/// nodes. This keeps the C2-I-118 depth shadow in the writer's flat counter.
+#[cfg(test)]
+pub(crate) fn counter_pairs(lines: &[String]) -> Option<Vec<CounterPair>> {
+    if lines.is_empty() {
+        return Some(Vec::new());
+    }
+    let source = lines.join("\n");
+    let src = Source::new(&source);
+    let arena = Arena::new();
+    let keys = HashSet::new();
+    let env = Env {
+        src: &src,
+        arena: &arena,
+        link_keys: Keys {
+            own: &keys,
+            outer: None,
+        },
+        abbreviations: Terms {
+            own: &[],
+            outer: &[],
+        },
+        kind: ContentKind::Paragraph,
+        hard_breaks: false,
+        abbreviation_remaining: None,
+        depth_cap: crate::tables::INLINE_DEPTH,
+    };
+    let mut pieces = Vec::with_capacity(lines.len());
+    let mut at = 0;
+    for line in lines {
+        pieces.push(Piece {
+            start: at,
+            end: at + line.len(),
+            join: Join::Line,
+        });
+        at += line.len() + 1;
+    }
+    let mut scratch = Scratch::default();
+    let content = content::Content::new_in(&env, &pieces, &mut scratch);
+    let scan::Scanned { mut toks, comments } =
+        scan::scan(&content, &env, Vec::new(), &mut scratch.scan, 0);
+    let ctx = delim::Ctx {
+        t: &content.text,
+        comments: &comments,
+        cap: env.depth_cap,
+    };
+    delim::resolve(&mut toks, &ctx, &arena, &mut scratch.stacks, false);
+    let mut stack: Vec<(&'static str, usize, Option<String>)> = Vec::new();
+    let mut pairs = Vec::new();
+    for event in events::Stream::new(&mut toks) {
+        match event {
+            events::Ev::Enter { kind, v0, .. } => {
+                let (name, key) = match kind {
+                    token::Kind::Styled("emphasis") => ("emphasis", None),
+                    token::Kind::Styled("strong") => ("strong", None),
+                    token::Kind::Link(target) => ("link", target.key.clone()),
+                    _ => return None,
+                };
+                stack.push((name, v0, key));
+            }
+            events::Ev::Exit { v1, .. } => {
+                let (kind, start, key) = stack.pop()?;
+                pairs.push(CounterPair {
+                    kind,
+                    start,
+                    end: v1,
+                    key,
+                });
+            }
+            events::Ev::Leaf { .. }
+            | events::Ev::DetachedAttr { .. }
+            | events::Ev::Nbsp { .. }
+            | events::Ev::CellJoin { .. } => return None,
+            events::Ev::Text { .. } | events::Ev::Break { .. } => {}
+        }
+    }
+    if !stack.is_empty() {
+        return None;
+    }
+    pairs.sort_by_key(|p| (p.start, std::cmp::Reverse(p.end)));
+    Some(pairs)
+}
+
 pub(crate) use atoms::{Angle, Label, angle, code_span, comment_start, label, sigil_name};
 pub(crate) use direct::{Seg, line_segments};
 
