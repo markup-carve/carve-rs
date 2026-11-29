@@ -1526,7 +1526,10 @@ fn render_file(
     include_reports: &mut Vec<Value>,
 ) -> Result<i32, i32> {
     let host = &standard.host;
-    let (rendered, tree) = render_input(args, path, bytes, standard, opts)?;
+    let mut full_losses = opts.clone();
+    full_losses.max_losses = usize::MAX;
+    full_losses.strict_losses = false;
+    let (rendered, tree) = render_input(args, path, bytes, standard, &full_losses)?;
     let parsed_tree = tree_if_needed(args, bytes, host, opts, tree.as_ref())?;
     let resolved_tree = tree.as_ref().or(parsed_tree.as_ref().map(|p| &p.tree));
     let target = str_value(args, "to").filter(|s| *s != "html");
@@ -1595,25 +1598,23 @@ fn render_losses(
 ) -> (Vec<Entry>, usize, bool) {
     let is_reportable_loss =
         |e: &&Entry| e.channel == "render-loss" && !opts.allow_losses.contains(&e.code);
-    if written.is_none() {
-        let all: Vec<Entry> = rendered
+    let all: Vec<Entry> = if written.is_none() {
+        rendered
             .diagnostics
             .iter()
             .filter(is_reportable_loss)
             .cloned()
-            .collect();
-        let lost = !all.is_empty() || rendered.suppressed_diagnostics > 0;
-        return (all, rendered.suppressed_diagnostics, lost);
-    }
-    let all: Vec<Entry> = parsed
-        .into_iter()
-        .flat_map(|source| &source.diagnostics)
-        .chain(written.iter().flat_map(|out| &out.diagnostics))
-        .filter(is_reportable_loss)
-        .cloned()
-        .collect();
-    let suppressed = parsed.map_or(0, |source| source.suppressed_diagnostics)
-        + all.len().saturating_sub(opts.max_losses);
+            .collect()
+    } else {
+        parsed
+            .into_iter()
+            .flat_map(|source| &source.diagnostics)
+            .chain(written.iter().flat_map(|out| &out.diagnostics))
+            .filter(is_reportable_loss)
+            .cloned()
+            .collect()
+    };
+    let suppressed = all.len().saturating_sub(opts.max_losses);
     let lost = !all.is_empty();
     let retained = all
         .into_iter()

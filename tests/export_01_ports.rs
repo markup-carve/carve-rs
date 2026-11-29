@@ -87,6 +87,20 @@ fn lone_underscores_are_bare_7072() {
 }
 
 #[test]
+fn adjacent_text_nodes_do_not_pair_bare_underscores_7072() {
+    let tree = api::decode_tree(
+        r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a _"},{"type":"text","value":"b_"}]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        export::to_markdown(&tree, &ExportOptions::default())
+            .unwrap()
+            .output,
+        "a \\_b\\_\n"
+    );
+}
+
+#[test]
 fn deletion_uses_gfm_strike_7097() {
     // Port of carve-rs 0.1.14 tests/a_markdown_deletion_is_not_a_strike.rs.
     assert_eq!(md("delete {-del-} here\n"), "delete ~~del~~ here\n");
@@ -411,6 +425,18 @@ fn check_text_variants(i: usize, word: &str) {
         format!("the _ {word}\n")
     };
     assert_eq!(md(&source), source, "lone underscore {i}");
+
+    let source = format!(
+        r#"{{"type":"document","astVersion":"2.0","children":[{{"type":"paragraph","children":[{{"type":"text","value":"{word} _"}},{{"type":"text","value":"b_"}}]}}]}}"#
+    );
+    let tree = api::decode_tree(&source).unwrap();
+    assert_eq!(
+        export::to_markdown(&tree, &ExportOptions::default())
+            .unwrap()
+            .output,
+        format!("{word} \\_b\\_\n"),
+        "split underscores {i}"
+    );
 
     let source = format!("[{word} </#x]> b](u)\n");
     assert_eq!(

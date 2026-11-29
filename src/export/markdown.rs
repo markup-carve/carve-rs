@@ -280,8 +280,33 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     let list = flattened(m, nodes);
     let mut out = String::new();
     m.inline_level += 1;
-    for (at, node) in list.iter().enumerate() {
+    let mut at = 0;
+    while at < list.len() {
+        let Some(&node) = list.get(at) else {
+            break;
+        };
+        if ty(node) == "text" {
+            if list.get(at + 1).is_some_and(|next| ty(next) == "text") {
+                let mut joined = String::new();
+                while let Some(&current) = list.get(at) {
+                    if ty(current) != "text" {
+                        break;
+                    }
+                    joined.push_str(sv(current, "value").unwrap_or(""));
+                    at += 1;
+                }
+                out.push_str(&escape_text(&joined, m.x.link_depth > 0));
+            } else {
+                out.push_str(&escape_text(
+                    sv(node, "value").unwrap_or(""),
+                    m.x.link_depth > 0,
+                ));
+                at += 1;
+            }
+            continue;
+        }
         if matches!(ty(node), "soft_break" | "hard_break") && is_skipped_break(&list, at, inside) {
+            at += 1;
             continue;
         }
         let written = match inline(m, node) {
@@ -294,6 +319,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
         let before = out.chars().last();
         let safe = flanking_safe(node, written, before, || first_character(m, &list, at + 1));
         out.push_str(&safe);
+        at += 1;
     }
     m.inline_level -= 1;
     m.x.leave();
