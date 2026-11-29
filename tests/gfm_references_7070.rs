@@ -54,6 +54,14 @@ fn a_paragraph_line_is_not_an_unused_definition() {
     assert!(!quoted.contains("\n\n[a]: /u"), "{quoted:?}");
     let note = imported("text\n[^a]: note\n");
     assert_eq!(note, "text\n\n[^a]: note\n");
+    let code = imported("[x]: /u\n\n`[fake]: /bad`\n");
+    assert_eq!(code, "`[fake]: /bad`\n\n[x]: /u\n");
+}
+
+#[test]
+fn list_item_definition_keeps_its_key() {
+    let output = imported("- [r]: /u\n\n[x][r]\n");
+    assert_eq!(output, "- %%\n\n[x][r]\n\n[r]: /u\n");
 }
 
 #[test]

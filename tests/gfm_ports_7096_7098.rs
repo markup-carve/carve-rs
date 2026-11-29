@@ -25,6 +25,11 @@ fn a_comment_between_lists_is_native_and_invisible() {
 }
 
 #[test]
+fn a_blank_line_keeps_the_canonical_list_comment() {
+    assert_eq!(imported("- a\n\n<!-- c -->\n"), "- a\n\n  %% c\n");
+}
+
+#[test]
 fn known_inline_tags_map_to_native_emphasis() {
     assert_eq!(imported("foo \\A <b>hi</b>\n"), "foo \\A *hi*\n");
     assert_eq!(imported("<u>z</u>/y/\n"), "{_z_}\\/y/\n");

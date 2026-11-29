@@ -263,7 +263,13 @@ fn unescape(value: &str) -> String {
 }
 
 fn definition_line(line: &str, continuation: Option<&str>) -> Option<Definition> {
-    let text = source_content(line);
+    let mut text = source_content(line);
+    while let Some(after) = list_marker(text) {
+        text = after.trim_start();
+    }
+    if !text.starts_with('[') {
+        return None;
+    }
     if text.starts_with("[^") {
         return None;
     }
@@ -287,6 +293,22 @@ fn definition_line(line: &str, continuation: Option<&str>) -> Option<Definition>
         href: unescape(href),
         tooltip,
     })
+}
+
+fn list_marker(text: &str) -> Option<&str> {
+    let rest = if let Some(rest) = text
+        .strip_prefix(['-', '+', '*'])
+        .filter(|rest| rest.starts_with([' ', '\t']))
+    {
+        rest
+    } else {
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        if !(1..=9).contains(&digits) {
+            return None;
+        }
+        text.get(digits..)?.strip_prefix(['.', ')'])?
+    };
+    rest.strip_prefix([' ', '\t'])
 }
 
 fn title(text: &str) -> Option<String> {
