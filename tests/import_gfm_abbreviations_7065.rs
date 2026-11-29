@@ -1,0 +1,42 @@
+//! 0.1 GFM abbreviation import port for carve#7065.
+//! The abbreviation assertion comes from the 0.1.18
+//! `MarkdownImportFixedPointTest::testImportUsesWriterSpellings`.
+
+use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+
+fn gfm(source: &str) -> String {
+    Carve::new()
+        .import_from(
+            source,
+            ImportFormat::Gfm,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("GFM import")
+        .source
+}
+
+#[test]
+fn gfm_abbreviation_definitions_and_elements() {
+    assert_eq!(
+        gfm("*[HTML]: Hyper Text Markup Language\n\n<abbr title=\"Custom\">HTML</abbr>\n"),
+        "*[HTML]: Hyper Text Markup Language\n\n[HTML]{abbr=Custom}\n"
+    );
+    assert_eq!(
+        gfm("*[A]: a\n\n*[A]: b\n\n<abbr title=\"b\">A</abbr> here.\n"),
+        "*[A]: a\n\n*[A]: b\n\n[A]{abbr=b} here.\n"
+    );
+}
+
+#[test]
+fn five_hundred_abbreviation_variants_keep_definitions_and_semantic_spans() {
+    for index in 0..500 {
+        let key = format!("K{index}");
+        let expansion = format!("Meaning {index}");
+        let authored = format!("Custom {index}");
+        let input =
+            format!("*[{key}]: {expansion}\n\n<abbr title=\"{authored}\">{key}</abbr> here.\n");
+        let expected = format!("*[{key}]: {expansion}\n\n[{key}]{{abbr=\"{authored}\"}} here.\n");
+        assert_eq!(gfm(&input), expected, "variant {index}");
+    }
+}

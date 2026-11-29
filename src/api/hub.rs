@@ -105,7 +105,6 @@ pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'stati
 
 /// Markdown (`CommonMark`) or GFM to HTML with comrak, the cmark-gfm port.
 fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Error> {
-    use comrak::nodes::{NodeHtmlBlock, NodeValue};
     let (input, options) = match split_frontmatter(input) {
         Some((format, value, rest)) => {
             sink.frontmatter = Some((format, value));
@@ -124,6 +123,25 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let comrak_display = matches!(flow, Flow::Comrak);
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, input, &options);
+    let tight = rewrite_markdown_nodes(&arena, root, input, gfm, sink, math_fence, comrak_display);
+    let mut out = String::new();
+    comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
+        message: e.to_string(),
+    })?;
+    Ok(mark_tight(&out, &tight))
+}
+
+fn rewrite_markdown_nodes<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    input: &str,
+    gfm: bool,
+    sink: &mut Sink,
+    math_fence: usize,
+    comrak_display: bool,
+) -> Vec<bool> {
+    use comrak::nodes::{NodeHtmlBlock, NodeValue};
+    let lines = abbreviation_lines(input, gfm);
     let later_content = content_after_lines(input);
     let mut tight = Vec::new();
     let mut loose = std::collections::HashSet::new();
@@ -132,16 +150,13 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         let value = node.data.borrow().value.clone();
         let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
         match value {
+            NodeValue::Paragraph if gfm => mark_abbreviation_paragraph(node, &lines),
             NodeValue::HtmlBlock(block) => {
                 let literal = placeholder(sink, "html", &block.literal) + "\n";
                 node.data.borrow_mut().value =
                     NodeValue::HtmlBlock(NodeHtmlBlock { literal, ..block });
             }
-            NodeValue::HtmlInline(text) => {
-                let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(&text));
-                node.insert_before(html(span));
-                node.detach();
-            }
+            NodeValue::HtmlInline(text) => rewrite_inline_html(arena, node, &text, gfm),
             NodeValue::Math(math) => {
                 node.insert_before(html(math_span(&math, comrak_display)));
                 node.detach();
@@ -156,15 +171,78 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
             _ => {}
         }
     }
-    let mut out = String::new();
-    comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
-        message: e.to_string(),
-    })?;
-    let tight: Vec<bool> = tight
+    tight
         .into_iter()
         .map(|(list, tight)| tight && !loose.contains(&list))
-        .collect();
-    Ok(mark_tight(&out, &tight))
+        .collect()
+}
+
+fn abbreviation_lines(input: &str, gfm: bool) -> Vec<&str> {
+    if gfm && input.contains("*[") {
+        input.lines().collect()
+    } else {
+        Vec::new()
+    }
+}
+
+fn mark_abbreviation_paragraph(node: comrak::nodes::Node<'_>, lines: &[&str]) {
+    use comrak::nodes::{NodeHtmlBlock, NodeValue};
+    let Some(definitions) = abbreviation_paragraph(node, lines) else {
+        return;
+    };
+    node.data.borrow_mut().value = NodeValue::HtmlBlock(NodeHtmlBlock {
+        literal: format!(
+            "<template data-carve-abbreviations>{}</template>\n",
+            escape(&definitions)
+        ),
+        ..NodeHtmlBlock::default()
+    });
+    for child in node.children().collect::<Vec<_>>() {
+        child.detach();
+    }
+}
+
+fn rewrite_inline_html<'a>(
+    arena: &'a comrak::Arena<'a>,
+    node: comrak::nodes::Node<'a>,
+    text: &str,
+    gfm: bool,
+) {
+    if gfm && is_abbr_tag(text) {
+        return;
+    }
+    let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(text));
+    node.insert_before(arena.alloc(comrak::nodes::NodeValue::HtmlInline(span).into()));
+    node.detach();
+}
+
+fn abbreviation_paragraph(node: comrak::nodes::Node<'_>, lines: &[&str]) -> Option<String> {
+    if node.parent()?.parent().is_some() {
+        return None;
+    }
+    let pos = node.data.borrow().sourcepos;
+    let source = lines.get(pos.start.line.checked_sub(1)?..pos.end.line)?;
+    let mut definitions = Vec::with_capacity(source.len());
+    for line in source {
+        let rest = line.strip_prefix("*[")?;
+        let (key, expansion) = rest.split_once("]: ")?;
+        if key.is_empty()
+            || !key.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            || expansion.trim().is_empty()
+        {
+            return None;
+        }
+        definitions.push(format!("*[{key}]: {}", expansion.trim_end()));
+    }
+    (!definitions.is_empty()).then(|| definitions.join("\n\n"))
+}
+
+fn is_abbr_tag(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower == "</abbr>"
+        || lower
+            .strip_prefix("<abbr")
+            .is_some_and(|tail| tail.starts_with([' ', '\t', '\n', '>', '/']))
 }
 
 fn markdown_body_options(input: &str, gfm: bool) -> comrak::Options<'static> {
