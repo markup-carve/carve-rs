@@ -1,6 +1,7 @@
 //! Port of carve-php 0.1.18
 //! tests/TestCase/Converter/AnUnreferencedEndnotesSectionKeepsItsTextTest.php.
 use carve::api::{self, ImportOptions};
+use std::fmt::Write as _;
 
 fn import(html: &str) -> (String, Vec<String>) {
     let got = api::import_document(html, &ImportOptions::default()).unwrap();
@@ -61,7 +62,7 @@ fn five_hundred_listless_variants_keep_every_paragraph() {
         };
         let mut inner = String::new();
         for j in 0..count {
-            inner.push_str(&format!("<p>v{i}-{j}</p>"));
+            write!(&mut inner, "<p>v{i}-{j}</p>").unwrap();
         }
         let section = format!("<section {marker}>{inner}</section>");
         let html = match (i / 10) % 5 {
