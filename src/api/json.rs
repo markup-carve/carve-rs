@@ -478,6 +478,9 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         .get("source")
         .and_then(Value::as_str)
         .ok_or_else(|| Error::option("source", "importDocument takes the input as source text"))?;
+    if opts.max_nodes.is_some() && format != super::ImportFormat::Html {
+        return Err(Error::option("maxNodes", "HTML only"));
+    }
     let settings = super::ImportOptions {
         raw_html: opts.options.raw_html,
         strict_losses: opts.options.strict_losses,

@@ -30,6 +30,15 @@ fn html_node_budget_refuses_without_a_partial_tree() {
 }
 
 #[test]
+fn node_budget_is_html_only() {
+    let call = json!({"call":"importDocument", "from":"gfm", "source":"x",
+        "options":{"maxNodes":1}});
+    let answer: Value = serde_json::from_str(&api::json::call(&call.to_string())).unwrap();
+    assert_eq!(answer["error"]["name"], "CarveOptionError");
+    assert_eq!(answer["error"]["message"], "option maxNodes: HTML only");
+}
+
+#[test]
 fn huge_colspan_is_clamped_before_table_allocation() {
     for columns in [1_000, 1_001, 1_000_000_000] {
         let html = format!("<table><tr><td colspan=\"{columns}\">x</td></tr></table>");
@@ -75,6 +84,25 @@ fn rowspan_is_bounded_by_its_group_before_slot_expansion() {
     assert_eq!(
         tree["children"][0]["children"][0]["children"][0]["children"][0]["rowspan"],
         2
+    );
+}
+
+#[test]
+fn budget_counts_parsed_header_row_spans_before_head_split() {
+    let html = "<table><tr><th rowspan=\"2\">x</th></tr><tr><td>y</td></tr></table>";
+    let host = api::Carve::default();
+    let options = ImportOptions::default();
+    let losses = LossOptions::default();
+    // The HTML parser inserts a tbody. Its eight parsed nodes plus the one
+    // extra slot of the authored rowspan are charged before table reshaping.
+    assert_eq!(
+        host.import_document_with_node_budget(html, &options, &losses, 8)
+            .unwrap_err(),
+        Error::ImportLimit
+    );
+    assert!(
+        host.import_document_with_node_budget(html, &options, &losses, 9)
+            .is_ok()
     );
 }
 
