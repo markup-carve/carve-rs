@@ -40,6 +40,8 @@ struct Bracket {
     /// Offset behind the opener markup.
     inner: usize,
     delim_base: usize,
+    /// Whether lookahead proved this pending plain bracket cannot form a construct.
+    plain_unformed: Option<bool>,
     last_star: Option<usize>,
     last_slash: Option<usize>,
 }
@@ -1082,6 +1084,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             probes,
             inner: v1,
             delim_base,
+            plain_unformed: None,
             last_star: self.last_star.take(),
             last_slash: self.last_slash.take(),
         });
@@ -1572,15 +1575,23 @@ impl<'a> Scanner<'_, '_, 'a> {
         }) else {
             return false;
         };
-        let Some(bracket) = self
+        let Some(index) = self
             .brackets
             .iter()
-            .find(|bracket| bracket.delim_base > opener)
+            .position(|bracket| bracket.delim_base > opener)
         else {
             return false;
         };
-        let (kind, inner) = (bracket.kind.clone(), bracket.inner);
-        kind == BKind::Plain && self.simple_unformed_bracket(inner)
+        let bracket = &self.brackets[index];
+        if bracket.kind != BKind::Plain {
+            return false;
+        }
+        if let Some(unformed) = bracket.plain_unformed {
+            return unformed;
+        }
+        let unformed = self.simple_unformed_bracket(bracket.inner);
+        self.brackets[index].plain_unformed = Some(unformed);
+        unformed
     }
 
     /// A conservative lookahead for a bracket that cannot fence delimiters.
