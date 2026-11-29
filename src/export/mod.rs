@@ -19,11 +19,12 @@
 
 mod common;
 mod markdown;
+mod profile;
 mod terminal;
 mod text;
 
 use crate::api::{Error, Tree, WriteOptions, Writer, Written};
-use crate::options::UrlPolicy;
+use crate::options::{Profile, UrlPolicy};
 
 /// The options every export reads.
 #[derive(Debug, Clone)]
@@ -39,6 +40,10 @@ pub struct ExportOptions {
     /// `headingShift` (C2-H-209): read by the Markdown export, which writes a
     /// level above 6 as 6; plain text and ANSI refuse any value, 0 included.
     pub heading_shift: Option<u8>,
+    /// Degrades constructs outside this render profile in every export target.
+    pub profile: Profile,
+    /// ANSI only: keeps terminal layout without SGR color and style sequences when false.
+    pub use_colors: bool,
 }
 
 impl Default for ExportOptions {
@@ -49,6 +54,8 @@ impl Default for ExportOptions {
             strict_losses: false,
             url_policy: UrlPolicy::default(),
             heading_shift: None,
+            profile: Profile::Full,
+            use_colors: true,
         }
     }
 }
@@ -63,6 +70,8 @@ impl ExportOptions {
             strict_losses: opts.strict_losses,
             url_policy: opts.url_policy.clone(),
             heading_shift: (opts.heading_shift != 0).then_some(opts.heading_shift),
+            profile: opts.profile,
+            use_colors: true,
         }
     }
 }
@@ -149,6 +158,12 @@ pub fn to_ansi(tree: &Tree, options: &ExportOptions) -> Result<Written, Error> {
 ///
 /// As [`to_markdown`].
 pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result<Written, Error> {
+    if target != Target::Ansi && !options.use_colors {
+        return Err(Error::option(
+            "useColors",
+            "the color option applies to ANSI only",
+        ));
+    }
     if target != Target::Markdown && options.heading_shift.is_some() {
         return Err(Error::option(
             "headingShift",
@@ -188,7 +203,8 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
         .collect()
     });
     let value = crate::api::writer::tree_value(&crate::to_json(&doc))?;
-    let mut x = common::Exporter::new(target, &value, xref_text, options);
+    let (view, profile_diagnostics) = profile::apply(&value, options.profile, &xref_text);
+    let mut x = common::Exporter::new(target, view.as_ref().unwrap_or(&value), xref_text, options);
     if let Some(budget) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {
         x.derived_left = budget.left;
         x.derived_reported = budget.reported;
@@ -204,6 +220,7 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
         .map(crate::api::Entry::from)
         .collect();
     diagnostics.extend(x.diagnostics());
+    diagnostics.extend(profile_diagnostics);
     if options.strict_losses && !diagnostics.is_empty() {
         return Err(Error::Export { diagnostics });
     }
@@ -225,7 +242,14 @@ impl Writer for ExportWriter {
     }
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
-        export_to(self.0, tree, &ExportOptions::from_render(&opts.render))
+        export_to(
+            self.0,
+            tree,
+            &ExportOptions {
+                use_colors: opts.ansi_colors.unwrap_or(true),
+                ..ExportOptions::from_render(&opts.render)
+            },
+        )
     }
 }
 

@@ -50,6 +50,7 @@ type R = Result<String, Error>;
 struct State<'x, 'v> {
     x: &'x mut Exporter<'v>,
     ansi: bool,
+    use_colors: bool,
     list_depth: usize,
     /// The list depth whose indentation an enclosing continuation prefix already wrote.
     indent_base: usize,
@@ -69,7 +70,7 @@ struct State<'x, 'v> {
 
 impl State<'_, '_> {
     fn style(&self, text: &str, codes: &str) -> String {
-        if self.ansi {
+        if self.ansi && self.use_colors {
             format!("{codes}{text}{RESET}")
         } else {
             text.to_string()
@@ -1218,9 +1219,11 @@ fn run<'v>(
     before: &HashSet<(String, String)>,
 ) -> Result<(String, HashSet<(String, String)>), Error> {
     let document = x.document;
+    let use_colors = x.use_colors;
     let mut s = State {
         x,
         ansi,
+        use_colors,
         list_depth: 0,
         indent_base: 0,
         inline_level: 0,

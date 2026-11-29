@@ -110,6 +110,9 @@ fn parse_special_flag(
     command: &str,
     parsed: &mut Args,
 ) -> Result<bool, String> {
+    if parse_color_flag(arg, command, parsed) {
+        return Ok(true);
+    }
     match arg {
         "-o" if ["render", "fmt", "import", "flatten"].contains(&command) => {
             *at += 1;
@@ -124,6 +127,19 @@ fn parse_special_flag(
         _ => return parse_context_flag(arg, arguments, at, command, parsed),
     }
     Ok(true)
+}
+
+fn parse_color_flag(arg: &str, command: &str, parsed: &mut Args) -> bool {
+    if command != "render" {
+        return false;
+    }
+    let enabled = match arg {
+        "--color" => true,
+        "--no-color" => false,
+        _ => return false,
+    };
+    parsed.values.insert("color".into(), json!(enabled));
+    true
 }
 
 fn parse_context_flag(
@@ -323,6 +339,9 @@ fn validate_output_report(parsed: &Args) -> Result<(), String> {
 }
 
 fn validate_input(parsed: &Args) -> Result<(), String> {
+    if parsed.values.contains_key("color") && str_value(parsed, "to") != Some("ansi") {
+        return Err("--color needs --to ansi".into());
+    }
     // Only the HTML renderer reads the quotes of `carve.smartQuotes`.
     if parsed.values.contains_key("quote-locale")
         && str_value(parsed, "to").is_some_and(|to| to != "html")
@@ -1522,6 +1541,7 @@ fn render_file(
             resolved_tree.unwrap(),
             &WriteOptions {
                 render: opts.clone(),
+                ansi_colors: value(args, "color").and_then(Value::as_bool),
                 ..Default::default()
             },
         )
@@ -1636,7 +1656,7 @@ fn help(command: &str) -> String {
         let _ = writeln!(out, "  --{name} {kind}");
     }
     if command == "render" {
-        out.push_str("  --to html|markdown|plain|ansi\n  --quote-locale LOCALE\n");
+        out.push_str("  --to html|markdown|plain|ansi\n  --quote-locale LOCALE\n  --no-color (ANSI output only)\n");
     }
     out
 }

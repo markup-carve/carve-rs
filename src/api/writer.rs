@@ -15,6 +15,8 @@ pub struct WriteOptions {
     pub align_tables: bool,
     pub normalize: bool,
     pub render: Options,
+    /// ANSI export only: false keeps terminal layout without SGR sequences.
+    pub ansi_colors: Option<bool>,
     /// The standard extensions the Carve writer enables, by name (`carve.tabs`).
     pub extensions: Vec<String>,
     /// The sidecar returned with the tree (C2-L-004), as its JSON value. The

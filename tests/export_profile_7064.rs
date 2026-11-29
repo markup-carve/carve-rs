@@ -1,0 +1,165 @@
+//! Ports carve-rs 0.1.14 tests/profiles.rs::applies_to_non_html_renderers_too.
+
+use carve::api::{self, Options, WriteOptions};
+use carve::export::{self, ExportOptions};
+use carve::options::Profile;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+#[test]
+fn profile_degrades_the_resolved_export_view() {
+    let tree = api::parse("![a](x.png)\n", &Options::default()).unwrap();
+    let minimal = ExportOptions {
+        profile: Profile::Minimal,
+        ..ExportOptions::default()
+    };
+    let plain = export::to_plain_text(&tree, &minimal).unwrap();
+    assert_eq!(plain.output, "[img: a]\n");
+    assert_eq!(plain.diagnostics.len(), 1);
+    assert_eq!(plain.diagnostics[0].code, "profile-construct-degraded");
+    assert_eq!(
+        plain.diagnostics[0].path.as_deref(),
+        Some("/children/0/children/0")
+    );
+    assert_eq!(
+        export::to_ansi(&tree, &minimal).unwrap().output,
+        "[img: a]\n"
+    );
+    assert_eq!(
+        export::to_plain_text(&tree, &ExportOptions::default())
+            .unwrap()
+            .output,
+        "a\n"
+    );
+    assert_eq!(
+        api::Carve::new()
+            .write_to(
+                "plain",
+                &tree,
+                &WriteOptions {
+                    render: Options {
+                        profile: Profile::Minimal,
+                        ..Options::default()
+                    },
+                    ..WriteOptions::default()
+                }
+            )
+            .unwrap()
+            .output,
+        "[img: a]\n"
+    );
+}
+
+#[test]
+fn five_hundred_image_contexts_degrade_in_each_text_export() {
+    let mut checked = 0;
+    for container in 0..5 {
+        for alt in 0..10 {
+            for sibling in 0..10 {
+                let image = format!("![a{alt}](x.png)");
+                let content = format!("p{sibling} {image} z{sibling}");
+                let source = match container {
+                    0 => format!("{content}\n"),
+                    1 => format!("> {content}\n"),
+                    2 => format!("- {content}\n"),
+                    3 => format!("::: note\n{content}\n:::\n"),
+                    _ => format!("- parent\n  - {content}\n"),
+                };
+                let tree = api::parse(&source, &Options::default()).unwrap();
+                let options = ExportOptions {
+                    profile: Profile::Minimal,
+                    use_colors: false,
+                    ..ExportOptions::default()
+                };
+                let expected = format!("[img: a{alt}]");
+                let plain = export::to_plain_text(
+                    &tree,
+                    &ExportOptions {
+                        use_colors: true,
+                        ..options.clone()
+                    },
+                )
+                .unwrap();
+                let ansi = export::to_ansi(&tree, &options).unwrap();
+                assert!(
+                    plain.output.contains(&expected),
+                    "{source}: {}",
+                    plain.output
+                );
+                assert!(ansi.output.contains(&expected), "{source}: {}", ansi.output);
+                assert!(
+                    plain
+                        .diagnostics
+                        .iter()
+                        .any(|diagnostic| diagnostic.code == "profile-construct-degraded"),
+                    "{source}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 500);
+}
+
+#[test]
+fn colorless_ansi_preserves_terminal_layout() {
+    let tree = api::parse("= Title\n\nSee </#Title>.\n", &Options::default()).unwrap();
+    let colored = export::to_ansi(&tree, &ExportOptions::default())
+        .unwrap()
+        .output;
+    let colorless = export::to_ansi(
+        &tree,
+        &ExportOptions {
+            use_colors: false,
+            ..ExportOptions::default()
+        },
+    )
+    .unwrap()
+    .output;
+    assert_eq!(colorless, "Title\n═════\n\nSee Title.\n");
+    assert!(colored.contains("\x1b["));
+    assert!(!colorless.contains("\x1b["));
+    assert!(
+        export::to_plain_text(
+            &tree,
+            &ExportOptions {
+                use_colors: false,
+                ..ExportOptions::default()
+            }
+        )
+        .is_err()
+    );
+}
+
+fn cli(args: &[&str], input: &str) -> std::process::Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn cli_passes_profile_and_color_options() {
+    let plain = cli(
+        &["render", "--to", "plain", "--profile", "minimal"],
+        "![a](x.png)\n",
+    );
+    assert!(plain.status.success());
+    assert_eq!(plain.stdout, b"[img: a]\n");
+    let ansi = cli(
+        &["render", "--to", "ansi", "--no-color"],
+        "= Title\n\nSee </#Title>.\n",
+    );
+    assert!(ansi.status.success());
+    assert_eq!(ansi.stdout, "Title\n═════\n\nSee Title.\n".as_bytes());
+}
