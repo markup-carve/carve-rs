@@ -87,7 +87,7 @@ struct Scanner<'r, 'e, 'a> {
     brackets: Vec<Bracket>,
     open_delims: Vec<DepthMark>,
     /// Lookahead results for capped closers; ordinary brackets never populate it.
-    plain_unformed: HashMap<usize, bool>,
+    plain_unformed: Option<HashMap<usize, bool>>,
     last_star: Option<usize>,
     last_slash: Option<usize>,
     /// No unescaped `]` follows this offset.
@@ -368,7 +368,7 @@ fn scan_pass<'a>(
         text_from: None,
         brackets,
         open_delims,
-        plain_unformed: HashMap::new(),
+        plain_unformed: None,
         last_star: None,
         last_slash: None,
         no_label_from: None,
@@ -1589,11 +1589,17 @@ impl<'a> Scanner<'_, '_, 'a> {
             return false;
         }
         let inner = bracket.inner;
-        if let Some(&unformed) = self.plain_unformed.get(&inner) {
+        if let Some(&unformed) = self
+            .plain_unformed
+            .as_ref()
+            .and_then(|cache| cache.get(&inner))
+        {
             return unformed;
         }
         let unformed = self.simple_unformed_bracket(inner);
-        self.plain_unformed.insert(inner, unformed);
+        self.plain_unformed
+            .get_or_insert_with(HashMap::new)
+            .insert(inner, unformed);
         unformed
     }
 
