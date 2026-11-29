@@ -1506,7 +1506,10 @@ impl<'a> Scanner<'_, '_, 'a> {
             .open_delims
             .get(base..)
             .and_then(|marks| marks.iter().rposition(|m| m.mark == mark && !m.braced));
-        if can_close && pair.is_none() && !self.depth_room() && self.closer_past_plain_brackets(mark)
+        if can_close
+            && pair.is_none()
+            && !self.depth_room()
+            && self.closer_past_plain_brackets(mark)
         {
             // The delimiter pass can pair through these pending plain brackets.
             // Keep this token, but leave the depth stack alone until they settle.
@@ -1562,18 +1565,22 @@ impl<'a> Scanner<'_, '_, 'a> {
             return false;
         };
         let base = top.delim_base;
-        let mut inherited = 0;
-        for index in (0..self.brackets.len()).rev() {
-            let bracket = &self.brackets[index];
-            let (kind, inner) = (bracket.kind.clone(), bracket.inner);
-            if kind != BKind::Plain || !self.simple_unformed_bracket(inner) {
-                inherited = self.brackets[index].delim_base;
-                break;
-            }
-        }
-        self.open_delims
-            .get(inherited..base)
-            .is_some_and(|marks| marks.iter().any(|entry| entry.mark == mark && !entry.braced))
+        let Some(opener) = self.open_delims.get(..base).and_then(|marks| {
+            marks
+                .iter()
+                .rposition(|entry| entry.mark == mark && !entry.braced)
+        }) else {
+            return false;
+        };
+        let Some(bracket) = self
+            .brackets
+            .iter()
+            .find(|bracket| bracket.delim_base > opener)
+        else {
+            return false;
+        };
+        let (kind, inner) = (bracket.kind.clone(), bracket.inner);
+        kind == BKind::Plain && self.simple_unformed_bracket(inner)
     }
 
     /// A conservative lookahead for a bracket that cannot fence delimiters.
@@ -1605,7 +1612,7 @@ impl<'a> Scanner<'_, '_, 'a> {
                         if outer {
                             return true;
                         }
-                    } else {
+                    } else if !self.env.link_keys.is_empty() {
                         let key = self.label_key(start, i);
                         if !key.is_empty() && self.env.link_keys.contains(&key) {
                             return false;

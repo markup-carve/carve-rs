@@ -13,9 +13,13 @@ fn strong_closes_across_unformed_brackets_near_depth_cap() {
         "[".repeat(198),
         "]".repeat(199),
     );
-    assert_eq!(carve::try_render(&source, &Options::default()).unwrap(), expected);
+    assert_eq!(
+        carve::try_render(&source, &Options::default()).unwrap(),
+        expected
+    );
 
-    let tree: Value = serde_json::from_str(&carve::tree_json(&source, &Options::default())).unwrap();
+    let tree: Value =
+        serde_json::from_str(&carve::tree_json(&source, &Options::default())).unwrap();
     let children = tree["children"][0]["children"].as_array().unwrap();
     assert_eq!(children.iter().filter(|n| n["type"] == "strong").count(), 1);
 }
