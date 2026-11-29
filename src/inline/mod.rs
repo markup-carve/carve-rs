@@ -23,7 +23,6 @@ pub(crate) struct CounterPair {
 
 /// The reader's ordinary scan and delimiter pass, stopped before constructing
 /// nodes. This keeps the C2-I-118 depth shadow in the writer's flat counter.
-#[cfg(test)]
 pub(crate) fn counter_pairs(lines: &[String]) -> Option<Vec<CounterPair>> {
     if lines.is_empty() {
         return Some(Vec::new());

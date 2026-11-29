@@ -3355,7 +3355,13 @@ fn compare_group<'t>(
         round.reads.equal.borrow_mut().insert(asked, equal);
         equal
     });
-    if !round.equal && round.try_authored {
+    if !round.equal {
+        check::count_open_above(w, group);
+        compare_blocks(w, &mut c, group, actual, doc);
+    }
+    // With no reported construct or escape, the first spelling offers no
+    // missing opener for the authored shortcut to recover.
+    if !round.equal && round.try_authored && (!c.constructs.is_empty() || !c.escapes.is_empty()) {
         round.try_authored = false;
         if let Some(lines) = counter::authored_capped_paragraph(
             w,
@@ -3373,10 +3379,6 @@ fn compare_group<'t>(
             round.equal = true;
             return Check::default();
         }
-    }
-    if !round.equal {
-        check::count_open_above(w, group);
-        compare_blocks(w, &mut c, group, actual, doc);
     }
     escape_openers(w, &mut c, parsed, if first { 1 } else { 2 });
     c

@@ -1,7 +1,6 @@
 //! C2-I-118, C2-W-088: a flat event count before ordered paragraph repairs.
 
 use super::{GroupReads, Writer, children, node};
-#[cfg(test)]
 use crate::inline::{CounterPair, counter_pairs};
 use crate::view::{Arr, V};
 
@@ -13,7 +12,6 @@ thread_local! {
 
 /// Pairs supplied by the intended tree, in authored byte offsets. An inline
 /// kind the event counter cannot represent leaves the decision to the tree.
-#[cfg(test)]
 fn tree_pairs(paragraph: V<'_>) -> Option<Vec<CounterPair>> {
     if node::ty(paragraph) != "paragraph" {
         return None;
@@ -53,24 +51,42 @@ fn tree_pairs(paragraph: V<'_>) -> Option<Vec<CounterPair>> {
 /// The hot path needs only the number of supported pairs. Exact equality of
 /// the authored readback then checks all fields, positions and keys.
 fn tree_pair_count(paragraph: V<'_>) -> Option<usize> {
-    if node::ty(paragraph) != "paragraph" {
-        return None;
+    fn modeled_fields(item: V<'_>) -> bool {
+        let fields: &[&str] = match node::ty(item) {
+            "paragraph" | "emphasis" | "strong" => &["type", "children", "pos"],
+            "link" => &["type", "children", "pos", "key", "namespace", "refForm"],
+            "text" => &["type", "value", "pos"],
+            "soft_break" | "hard_break" => &["type", "pos"],
+            _ => return false,
+        };
+        let mut supported = true;
+        item.each(&mut |name, _| supported &= fields.contains(&name));
+        supported
     }
-    let mut count = 0;
-    let mut pending: Vec<V<'_>> = children(paragraph).iter().collect();
-    while let Some(item) = pending.pop() {
-        match node::ty(item) {
-            "link" | "emphasis" | "strong" => {
-                node::span(item)?;
-                count += 1;
-                pending.extend(children(item).iter());
-            }
-            "text" if !node::text(item).contains('\n') => {}
-            "soft_break" | "hard_break" => {}
-            _ => return None,
+    fn count_children(parent: V<'_>, depth: usize) -> Option<usize> {
+        if depth > crate::tables::INLINE_DEPTH {
+            return None;
         }
+        let mut count = 0;
+        for item in children(parent) {
+            if !modeled_fields(item) {
+                return None;
+            }
+            match node::ty(item) {
+                "link" | "emphasis" | "strong" => {
+                    node::span(item)?;
+                    count += 1 + count_children(item, depth + 1)?;
+                }
+                "text" if !node::text(item).contains('\n') => {}
+                "soft_break" | "hard_break" => {}
+                _ => return None,
+            }
+        }
+        Some(count)
     }
-    Some(count)
+    (node::ty(paragraph) == "paragraph" && modeled_fields(paragraph))
+        .then(|| count_children(paragraph, 0))
+        .flatten()
 }
 
 fn simple_authored(source: &str) -> bool {
@@ -106,27 +122,24 @@ pub(super) fn authored_capped_paragraph(
     {
         return None;
     }
-    let Some(paragraph) = group.first() else {
-        return None;
-    };
-    let Some(authored) = w.authored.as_deref().filter(|s| simple_authored(s)) else {
-        return None;
-    };
-    let Some(wanted) = tree_pair_count(paragraph) else {
-        return None;
-    };
+    let paragraph = group.first()?;
+    let authored = w.authored.as_deref().filter(|s| simple_authored(s))?;
+    let wanted = tree_pair_count(paragraph)?;
     // The JS planner declines these spellings for a leading bracket or the
     // inline depth cap. No content-specific line text or count is tested.
     if !w.lines.iter().any(|line| line.starts_with('[')) && wanted < crate::tables::INLINE_DEPTH {
         return None;
     }
-    let Some(read_paragraph) = children(parsed).first() else {
-        return None;
-    };
-    let Some(got) = tree_pair_count(read_paragraph) else {
-        return None;
-    };
+    let read_paragraph = children(parsed).first()?;
+    let got = tree_pair_count(read_paragraph)?;
     if got >= wanted {
+        return None;
+    }
+    // Confirm that the first readback used the same settled inline events as
+    // the flat scanner. A key or alignment difference leaves the decision to
+    // the ordered tree repair.
+    let events = counter_pairs(&w.lines)?;
+    if events != tree_pairs(read_paragraph)? || events.len() != got {
         return None;
     }
     let source = authored.to_owned();
@@ -152,17 +165,21 @@ mod tests {
     use super::*;
     use crate::api::{Carve, WriteOptions};
 
-    fn format_with_shortcut(source: &str, disabled: bool) -> (String, Vec<String>, usize, usize) {
+    type FormatResult = (String, Vec<String>, usize, usize);
+
+    fn format_with_shortcut(
+        source: &str,
+        disabled: bool,
+    ) -> Result<FormatResult, Box<dyn std::error::Error>> {
         DISABLED.with(|flag| flag.set(disabled));
         let before = SHORTCUTS.with(std::cell::Cell::get);
         let parsed = super::super::REPAIR_PARSES.with(std::cell::Cell::get);
-        let result = Carve::new()
-            .format_with_diagnostics(source, &WriteOptions::default())
-            .unwrap();
+        let result = Carve::new().format_with_diagnostics(source, &WriteOptions::default());
         DISABLED.with(|flag| flag.set(false));
+        let result = result?;
         let shortcuts = SHORTCUTS.with(std::cell::Cell::get) - before;
         let parses = super::super::REPAIR_PARSES.with(std::cell::Cell::get) - parsed;
-        (
+        Ok((
             result.output,
             result
                 .diagnostics
@@ -171,44 +188,49 @@ mod tests {
                 .collect(),
             shortcuts,
             parses,
-        )
+        ))
     }
 
     #[test]
-    fn missing_pairs_try_authored_before_ordered_repair() {
+    fn missing_pairs_try_authored_before_ordered_repair() -> Result<(), Box<dyn std::error::Error>>
+    {
         for copies in [300, 683, 1820] {
             let source = "[a *[a][]*[x]: /u\n".repeat(copies);
-            let fast = format_with_shortcut(&source, false);
-            let ordered = format_with_shortcut(&source, true);
+            let fast = format_with_shortcut(&source, false)?;
+            let ordered = format_with_shortcut(&source, true)?;
             assert_eq!((&fast.0, &fast.1), (&ordered.0, &ordered.1), "{copies}");
             assert_eq!(fast.0, source, "{copies}");
             assert_eq!(fast.2, 1, "{copies}: shortcut count");
             assert!(fast.3 < ordered.3, "{copies}: parse count");
         }
+        Ok(())
     }
 
     #[test]
-    fn equal_pair_counts_and_source_near_misses_use_rounds() {
-        for copies in [125, 910] {
+    fn equal_pair_counts_and_source_near_misses_use_rounds()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for copies in [113, 125, 227, 455, 910] {
             let source = "[a *[a][]*[x]: /u\n".repeat(copies);
-            assert_eq!(format_with_shortcut(&source, false).2, 0, "{copies}");
+            assert_eq!(format_with_shortcut(&source, false)?.2, 0, "{copies}");
         }
         for prefix in ["\n", "  ", "\u{feff}"] {
             let source = format!("{prefix}{}", "[a *[a][]*[x]: /u\n".repeat(300));
-            let fast = format_with_shortcut(&source, false);
-            let ordered = format_with_shortcut(&source, true);
+            let fast = format_with_shortcut(&source, false)?;
+            let ordered = format_with_shortcut(&source, true)?;
             assert_eq!((&fast.0, &fast.1), (&ordered.0, &ordered.1), "{prefix:?}");
             assert_eq!(fast.2, 0, "{prefix:?}");
         }
+        Ok(())
     }
 
     #[test]
-    fn changed_reference_key_does_not_look_like_a_missing_pair() {
+    fn changed_reference_key_does_not_look_like_a_missing_pair()
+    -> Result<(), Box<dyn std::error::Error>> {
         let unit = "[[[a *[a][]*[x]: /u\n";
         for copies in [124, 125, 126] {
             let source = unit.repeat(copies);
-            let fast = format_with_shortcut(&source, false);
-            let ordered = format_with_shortcut(&source, true);
+            let fast = format_with_shortcut(&source, false)?;
+            let ordered = format_with_shortcut(&source, true)?;
             assert_eq!((&fast.0, &fast.1), (&ordered.0, &ordered.1), "{copies}");
             assert_eq!(fast.2, 0, "{copies}");
         }
@@ -217,8 +239,8 @@ mod tests {
                 .filter(|&i| i != deleted)
                 .map(|_| unit)
                 .collect::<String>();
-            let fast = format_with_shortcut(&source, false);
-            let ordered = format_with_shortcut(&source, true);
+            let fast = format_with_shortcut(&source, false)?;
+            let ordered = format_with_shortcut(&source, true)?;
             assert_eq!(
                 (&fast.0, &fast.1),
                 (&ordered.0, &ordered.1),
@@ -226,10 +248,11 @@ mod tests {
             );
             assert_eq!(fast.2, 0, "deleted {deleted}");
         }
+        Ok(())
     }
 
     #[test]
-    fn flat_events_keep_pair_kind_position_and_key() {
+    fn flat_events_keep_pair_kind_position_and_key() -> Result<(), Box<dyn std::error::Error>> {
         for unit in ["[a *[a][]*[x]: /u\n", "[[[a *[a][]*[x]: /u\n"] {
             for copies in [1, 124, 125, 126, 300] {
                 let source = unit.repeat(copies);
@@ -238,12 +261,17 @@ mod tests {
                     .split('\n')
                     .map(str::to_owned)
                     .collect();
-                let doc = super::super::parse_plain(&source).expect("parsed source");
-                let paragraph = children(V::Json(&doc)).first().expect("paragraph");
-                let tree = tree_pairs(paragraph).expect("modeled pairs");
-                let events = counter_pairs(&lines).expect("supported events");
+                let err = |message| std::io::Error::other(message);
+                let doc = super::super::parse_plain(&source)
+                    .ok_or_else(|| err("source did not parse"))?;
+                let paragraph = children(V::Json(&doc))
+                    .first()
+                    .ok_or_else(|| err("no paragraph"))?;
+                let tree = tree_pairs(paragraph).ok_or_else(|| err("unsupported tree"))?;
+                let events = counter_pairs(&lines).ok_or_else(|| err("unsupported events"))?;
                 assert_eq!(events, tree, "{copies} copies of {unit:?}");
             }
         }
+        Ok(())
     }
 }
