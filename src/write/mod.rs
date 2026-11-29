@@ -2680,11 +2680,14 @@ fn repair_rounds<'t>(
         w.sp.escapes.remove(n);
         w.sp.attempts.remove(n);
     }
+    let counter_settled = w.authored_counter_settled;
+    w.authored_counter_settled = false;
     let again = repair_rounds_once(w, doc, (from, first, reported), reads);
     if w.kind_failed || w.sp.losses.len() != reported || again != end {
         w.kind_failed = false;
         w.group_certificate = certificate;
         saved.restore(w, reported, group);
+        w.authored_counter_settled = counter_settled;
         return end;
     }
     again
