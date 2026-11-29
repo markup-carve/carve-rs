@@ -103,6 +103,7 @@ fn first_char(t: &str, ev: &Ev<'_>) -> Option<Option<char>> {
                 .or_else(|| t.get(*v0..*v1))
                 .and_then(|s| s.chars().next()),
         ),
+        Ev::DetachedAttr { v0, .. } => Some(t.get(*v0..).and_then(|s| s.chars().next())),
         Ev::Break { .. } | Ev::CellJoin { .. } | Ev::Nbsp { .. } => Some(Some(' ')),
         Ev::Leaf {
             transparent: false, ..
@@ -366,6 +367,25 @@ impl<'r, 'a> Builder<'r, '_, 'a> {
                     self.flow_prev = Some(last);
                 }
                 self.text(v0, v1, value);
+            }
+            Ev::DetachedAttr { v0, v1, mark } => {
+                if let Some(mark) = mark {
+                    if v0 < mark {
+                        self.text(v0, mark, self.src(v0, mark));
+                    }
+                    let node =
+                        Node::CaptionNumber(self.a.alloc(crate::ast::CaptionNumber::default()));
+                    self.leaf(node, mark, mark + 1, false);
+                    if mark + 1 < v1 {
+                        self.text(mark + 1, v1, self.src(mark + 1, v1));
+                    }
+                } else {
+                    self.text(v0, v1, self.src(v0, v1));
+                }
+                if let Some(last) = self.src(v0, v1).chars().next_back() {
+                    self.smart.prev = Prev::Char(last);
+                    self.flow_prev = Some(last);
+                }
             }
             Ev::Nbsp { v0, v1 } => {
                 self.space_prev('\u{a0}');

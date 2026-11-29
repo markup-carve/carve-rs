@@ -27,6 +27,15 @@ fn c2_h_019_comment_paragraph_keeps_authored_whitespace_text() {
     ] {
         assert_eq!(html(source), expected, "{source}");
     }
+fn c2_b_207_detached_attribute_text_keeps_caption_number_mark() {
+    assert_eq!(
+        html("||\n^ Table {k=#}\n"),
+        "<table>\n  <caption>Table {k=1}</caption>\n  <tbody>\n    <tr><td></td></tr>\n  </tbody>\n</table>"
+    );
+    assert_eq!(
+        html("||\n^ Table {k=# }\n"),
+        "<table>\n  <caption>Table {k=1 }</caption>\n  <tbody>\n    <tr><td></td></tr>\n  </tbody>\n</table>"
+    );
 }
 
 #[test]

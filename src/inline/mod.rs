@@ -371,7 +371,13 @@ fn full<'a>(
         comments: &comments,
         cap: env.depth_cap,
     };
-    delim::resolve(&mut toks, &ctx, env.arena, &mut s.stacks);
+    delim::resolve(
+        &mut toks,
+        &ctx,
+        env.arena,
+        &mut s.stacks,
+        env.kind == ContentKind::Caption,
+    );
     let out = if env.abbreviations.is_empty() && comments.is_empty() {
         build::build(
             &content,

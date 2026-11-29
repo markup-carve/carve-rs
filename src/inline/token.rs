@@ -65,6 +65,10 @@ pub enum K<'a> {
         transparent: bool,
     },
     Attr(Box<AttrBlock>),
+    /// A valid attribute block with no host, kept distinct for caption marks.
+    DetachedAttr {
+        mark: Option<usize>,
+    },
     Delim(Delim),
     /// A bracket opener on the stack, not decided yet.
     Pending,
