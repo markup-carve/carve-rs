@@ -75,8 +75,7 @@ impl Error {
             Self::Render { .. } | Self::Export { .. } => "render-loss",
             Self::Tree(_) | Self::Layout { .. } | Self::Patch { .. } => "ast-json-invalid",
             Self::Write { .. } => "writer-refused",
-            Self::ImportInput { .. } => "import-input-invalid",
-            Self::ImportLimit => "import-input-invalid",
+            Self::ImportInput { .. } | Self::ImportLimit => "import-input-invalid",
         }
     }
 

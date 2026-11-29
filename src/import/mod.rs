@@ -257,7 +257,9 @@ pub(crate) fn within_node_budget(parsed: &Parsed, limit: usize) -> bool {
             .filter(|&child| dom.is(child, "tr"))
             .collect();
         for (index, row) in rows.iter().enumerate() {
-            remaining[*row] = rows.len() - index;
+            if let Some(slot) = remaining.get_mut(*row) {
+                *slot = rows.len() - index;
+            }
         }
     }
     let mut count = 0usize;
@@ -272,8 +274,11 @@ pub(crate) fn within_node_budget(parsed: &Parsed, limit: usize) -> bool {
         if !matches!(dom.tag(id), Some("td" | "th")) {
             continue;
         }
-        let columns = blocks::html_span(dom.attr(id, "colspan"), 1_000).unwrap_or(1) as usize;
-        let rows = blocks::html_span(dom.attr(id, "rowspan"), 65_534).unwrap_or(1) as usize;
+        let columns =
+            usize::try_from(blocks::html_span(dom.attr(id, "colspan"), 1_000).unwrap_or(1))
+                .unwrap_or(1);
+        let rows = usize::try_from(blocks::html_span(dom.attr(id, "rowspan"), 65_534).unwrap_or(1))
+            .unwrap_or(1);
         let available = dom
             .parent(id)
             .and_then(|row| remaining.get(row))
