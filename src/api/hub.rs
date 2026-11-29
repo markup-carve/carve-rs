@@ -245,7 +245,7 @@ fn paired_abbreviation_tags(
             continue;
         };
         let parent = node_id(parent);
-        if text.eq_ignore_ascii_case("</abbr>") {
+        if is_abbr_close(text) {
             if let Some(open) = opens.get_mut(&parent).and_then(Vec::pop) {
                 paired.insert(open);
                 paired.insert(node_id(node));
@@ -280,10 +280,23 @@ fn abbreviation_paragraph(node: comrak::nodes::Node<'_>, lines: &[&str]) -> Opti
 
 fn is_abbr_tag(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    lower == "</abbr>"
+    is_abbr_close(text)
         || lower
             .strip_prefix("<abbr")
-            .is_some_and(|tail| tail.starts_with([' ', '\t', '\n', '>', '/']))
+            .and_then(|tail| tail.chars().next())
+            .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c' | '>' | '/'))
+}
+
+fn is_abbr_close(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower
+        .strip_prefix("</abbr")
+        .and_then(|tail| tail.strip_suffix('>'))
+        .is_some_and(|space| {
+            space
+                .bytes()
+                .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
+        })
 }
 
 fn markdown_body_options(input: &str, gfm: bool) -> comrak::Options<'static> {

@@ -37,6 +37,11 @@ fn unmatched_abbreviation_close_stays_raw_html() {
 }
 
 #[test]
+fn whitespace_before_abbreviation_close_is_a_matched_tag() {
+    assert_eq!(gfm("<abbr title=\"x\">A</abbr >\n"), "[A]{abbr=x}\n");
+}
+
+#[test]
 fn five_hundred_abbreviation_variants_keep_definitions_and_semantic_spans() {
     for index in 0..500 {
         let key = format!("K{index}");
