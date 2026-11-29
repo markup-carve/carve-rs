@@ -2786,6 +2786,18 @@ fn repair_round<'t, 's>(
     };
     w.new_forms.clear();
     let more = settle(w, doc, group, f, history.rounds == 1, &mut round);
+    finish_repair_round(w, group, f, reported, end, more, &mut round)
+}
+
+fn finish_repair_round<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    first: bool,
+    reported: usize,
+    end: usize,
+    more: bool,
+    round: &mut Round<'_>,
+) -> Option<usize> {
     if w.authored_counter_settled {
         return Some(end);
     }
@@ -2797,12 +2809,12 @@ fn repair_round<'t, 's>(
     if w.kind_failed {
         return Some(end);
     }
-    trim_capped_runs(w, group, f, &mut round);
+    trim_capped_runs(w, group, first, round);
     if w.sp.losses.len() == reported && !round.equal {
         report_unread(w, group, round.last);
     }
     retire_idle_trials(w, group, first && !w.blank_first);
-    prune_group_escapes(w, group, first && !w.blank_first, &round);
+    prune_group_escapes(w, group, first && !w.blank_first, round);
     Some(end)
 }
 
@@ -3532,10 +3544,21 @@ fn settle<'t>(
     initial: bool,
     round: &mut Round<'_>,
 ) -> bool {
-    let mut c = compare_with_link_fallback(w, doc, group, first, initial, round);
+    let c = compare_with_link_fallback(w, doc, group, first, initial, round);
     if w.authored_counter_settled {
         return false;
     }
+    settle_changes(w, doc, group, first, round, c)
+}
+
+fn settle_changes<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    group: Arr<'t>,
+    first: bool,
+    round: &mut Round<'_>,
+    mut c: Check<'t>,
+) -> bool {
     check::drop_early_trials(&mut c);
     if drop_trials(w, &mut c, group, first, round) && c.changes() == 0 {
         return true;

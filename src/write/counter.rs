@@ -97,6 +97,39 @@ fn simple_authored(source: &str) -> bool {
         && !source.as_bytes().windows(2).any(|pair| pair == b" \n")
 }
 
+fn eligible_group(w: &Writer<'_>, doc: V<'_>, group: Arr<'_>, first: bool) -> bool {
+    first
+        && children(doc).len() == 1
+        && group.len() == 1
+        && w.facts.is_some()
+        && w.link_keys.is_empty()
+        && w.abbreviations.is_empty()
+        && w.extensions.is_empty()
+        && !w.blank_first
+}
+
+fn missing_pair_events(w: &Writer<'_>, paragraph: V<'_>, read_paragraph: V<'_>) -> bool {
+    let Some(wanted) = tree_pair_count(paragraph) else {
+        return false;
+    };
+    // The JS planner declines these spellings for a leading bracket or the
+    // inline depth cap. No content-specific line text or count is tested.
+    if !w.lines.iter().any(|line| line.starts_with('[')) && wanted < crate::tables::INLINE_DEPTH {
+        return false;
+    }
+    let Some(got) = tree_pair_count(read_paragraph) else {
+        return false;
+    };
+    if got >= wanted {
+        return false;
+    }
+    // A key or alignment difference leaves the decision to tree repair.
+    let Some(events) = counter_pairs(&w.lines) else {
+        return false;
+    };
+    tree_pairs(read_paragraph).is_some_and(|pairs| events == pairs && events.len() == got)
+}
+
 /// Settle one authored paragraph with a full readback when its first write
 /// lost a settled pair. Every failed or unsupported decision uses the rounds.
 pub(super) fn authored_capped_paragraph(
@@ -111,35 +144,13 @@ pub(super) fn authored_capped_paragraph(
     if DISABLED.with(std::cell::Cell::get) {
         return None;
     }
-    if !first
-        || children(doc).len() != 1
-        || group.len() != 1
-        || w.facts.is_none()
-        || !w.link_keys.is_empty()
-        || !w.abbreviations.is_empty()
-        || !w.extensions.is_empty()
-        || w.blank_first
-    {
+    if !eligible_group(w, doc, group, first) {
         return None;
     }
     let paragraph = group.first()?;
     let authored = w.authored.as_deref().filter(|s| simple_authored(s))?;
-    let wanted = tree_pair_count(paragraph)?;
-    // The JS planner declines these spellings for a leading bracket or the
-    // inline depth cap. No content-specific line text or count is tested.
-    if !w.lines.iter().any(|line| line.starts_with('[')) && wanted < crate::tables::INLINE_DEPTH {
-        return None;
-    }
     let read_paragraph = children(parsed).first()?;
-    let got = tree_pair_count(read_paragraph)?;
-    if got >= wanted {
-        return None;
-    }
-    // Confirm that the first readback used the same settled inline events as
-    // the flat scanner. A key or alignment difference leaves the decision to
-    // the ordered tree repair.
-    let events = counter_pairs(&w.lines)?;
-    if events != tree_pairs(read_paragraph)? || events.len() != got {
+    if !missing_pair_events(w, paragraph, read_paragraph) {
         return None;
     }
     let source = authored.to_owned();
