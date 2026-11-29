@@ -303,15 +303,8 @@ fn abbreviation_paragraph(
 }
 
 fn abbreviation_definition(line: &str) -> Option<String> {
-    let rest = line.strip_prefix("*[")?;
-    let (key, expansion) = rest.split_once("]: ")?;
-    if key.is_empty()
-        || !key.bytes().all(|byte| byte.is_ascii_alphanumeric())
-        || expansion.trim().is_empty()
-    {
-        return None;
-    }
-    Some(format!("*[{key}]: {}", expansion.trim_end()))
+    let (key, expansion) = crate::block::shapes::abbr_def(line)?;
+    Some(format!("*[{key}]: {expansion}"))
 }
 
 fn is_abbr_tag(text: &str) -> bool {

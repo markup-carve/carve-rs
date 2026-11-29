@@ -47,6 +47,11 @@ fn definition_immediately_before_text_keeps_both_lines() {
 }
 
 #[test]
+fn nonbreaking_space_in_definition_expansion_is_preserved() {
+    assert_eq!(gfm("*[A]: word\u{a0}\n"), "*[A]: word\u{a0}\n");
+}
+
+#[test]
 fn five_hundred_abbreviation_variants_keep_definitions_and_semantic_spans() {
     for index in 0..500 {
         let key = format!("K{index}");
