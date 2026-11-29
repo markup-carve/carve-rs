@@ -2020,13 +2020,24 @@ fn visible_footnotes(document: &Value) -> HashSet<&str> {
 static FENCE_LIST_PREFIX: Re =
     LazyLock::new(|| Regex::new(r"^(?:[-+*]|[0-9]{1,9}[.)])[ \t]+").ok());
 
+fn advance_column(mut column: usize, prefix: &str) -> usize {
+    for byte in prefix.bytes() {
+        column = if byte == b'\t' {
+            (column / 4 + 1) * 4
+        } else {
+            column + 1
+        };
+    }
+    column
+}
+
 fn fence_line(line: &str, allow_list: bool) -> Option<(char, usize, bool, usize, usize)> {
     let mut content = line;
     let mut quotes = 0;
     let mut column = 0;
     loop {
         let trimmed = content.trim_start_matches([' ', '\t']);
-        column += content.len() - trimmed.len();
+        column = advance_column(column, content.strip_suffix(trimmed).unwrap_or(""));
         content = trimmed;
         if let Some(rest) = content.strip_prefix('>') {
             quotes += 1;
@@ -2037,7 +2048,7 @@ fn fence_line(line: &str, allow_list: bool) -> Option<(char, usize, bool, usize,
                 .as_ref()
                 .and_then(|pattern| pattern.find(content))
         {
-            column += prefix.end();
+            column = advance_column(column, prefix.as_str());
             content = &content[prefix.end()..];
         } else {
             break;

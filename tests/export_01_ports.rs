@@ -37,6 +37,18 @@ fn code_payload_fence_lookalikes_do_not_end_the_fence_7104() {
 }
 
 #[test]
+fn tab_indented_backticks_stay_in_code_payload_7104() {
+    let tree = api::decode_tree(
+        r#"{"type":"document","astVersion":"2.0","children":[{"type":"code_block","value":"a\n\t```\n\n\n\nb\n"}]}"#,
+    )
+    .unwrap();
+    let output = export::to_markdown(&tree, &ExportOptions::default())
+        .unwrap()
+        .output;
+    assert!(output.contains("\t```\n\n\n\nb\n"), "{output:?}");
+}
+
+#[test]
 fn unused_footnote_heading_does_not_shift_slug_7110() {
     // Port of carve-php 0.1.18 tests/MarkdownExportCommonMarkSweepTest.php.
     assert_eq!(
@@ -461,6 +473,18 @@ fn check_text_variants(i: usize, word: &str) {
     let lookalike = ["---```", "- ```", "> ```"][i % 3];
     let code = format!("```\n{word}\n{lookalike}\n{blanks}end\n```\n");
     assert_eq!(md(&code), code, "code fence lookalike {i}");
+
+    let tree = api::decode_tree(&format!(
+        r#"{{"type":"document","astVersion":"2.0","children":[{{"type":"code_block","value":"{word}\n\t```\n\n\n\nend\n"}}]}}"#
+    ))
+    .unwrap();
+    let output = export::to_markdown(&tree, &ExportOptions::default())
+        .unwrap()
+        .output;
+    assert!(
+        output.contains("\t```\n\n\n\nend\n"),
+        "tab fence {i}: {output:?}"
+    );
 
     let source = format!("delete {{-{word}-}} here\n");
     assert_eq!(
