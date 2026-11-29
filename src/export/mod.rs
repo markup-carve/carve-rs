@@ -212,8 +212,8 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
     }
     let output = match target {
         Target::Markdown => markdown::export_markdown(&mut x)?,
-        Target::Plain => text::export_text(&mut x, false)?,
-        Target::Ansi => text::export_text(&mut x, true)?,
+        Target::Plain => text::export_text(&mut x, false, true)?,
+        Target::Ansi => text::export_text(&mut x, true, options.use_colors)?,
     };
     let mut diagnostics: Vec<_> = expansion_diagnostics
         .iter()

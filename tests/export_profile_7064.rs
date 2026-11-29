@@ -1,4 +1,4 @@
-//! Ports carve-rs 0.1.14 tests/profiles.rs::applies_to_non_html_renderers_too.
+//! Ports carve-rs 0.1.14 `tests/profiles.rs::applies_to_non_html_renderers_too`.
 
 use carve::api::{self, Options, WriteOptions};
 use carve::export::{self, ExportOptions};
@@ -48,6 +48,48 @@ fn profile_degrades_the_resolved_export_view() {
             .output,
         "[img: a]\n"
     );
+    // The same 0.1 assertion also pins a degraded heading in Markdown.
+    let heading = api::parse("= Title\n", &Options::default()).unwrap();
+    assert!(
+        export::to_markdown(
+            &heading,
+            &ExportOptions {
+                profile: Profile::Comment,
+                ..ExportOptions::default()
+            }
+        )
+        .unwrap()
+        .output
+        .contains("# Title")
+    );
+}
+
+#[test]
+fn degraded_leaf_text_and_caption_remain_visible() {
+    let minimal = ExportOptions {
+        profile: Profile::Minimal,
+        ..ExportOptions::default()
+    };
+    let autolink = api::parse("<https://example.com>\n", &Options::default()).unwrap();
+    assert_eq!(
+        export::to_plain_text(&autolink, &minimal).unwrap().output,
+        "https://example.com\n"
+    );
+    let captioned = api::parse("![p](p.png)\n^ Figure #: q\n", &Options::default()).unwrap();
+    let text = export::to_plain_text(&captioned, &minimal).unwrap().output;
+    assert!(text.contains("[img: p]"), "{text}");
+    assert!(text.contains("Figure 1: q"), "{text}");
+}
+
+#[test]
+fn a_degraded_footnote_reference_does_not_export_its_definition() {
+    let tree = api::parse("x[^n]\n\n[^n]: ![a](x.png)\n", &Options::default()).unwrap();
+    let minimal = ExportOptions {
+        profile: Profile::Minimal,
+        ..ExportOptions::default()
+    };
+    let text = export::to_plain_text(&tree, &minimal).unwrap().output;
+    assert_eq!(text, "x[^n]\n");
 }
 
 #[test]

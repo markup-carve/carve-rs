@@ -30,10 +30,9 @@ pub fn apply(
     if profile == Profile::Full {
         return (None, Vec::new());
     }
-    let row = PROFILES
-        .iter()
-        .find(|row| row.name == profile.name())
-        .unwrap();
+    let Some(row) = PROFILES.iter().find(|row| row.name == profile.name()) else {
+        return (None, Vec::new());
+    };
     let mut filter = Filter {
         row,
         xrefs,
@@ -81,8 +80,11 @@ impl Filter<'_> {
             if is_unwritten(ty(node)) {
                 if self.outside(node, block, depth) && ty(node) != "abbreviation_def" {
                     self.report(node, &at, block, depth);
+                    if ty(node) == "footnote" {
+                        continue;
+                    }
                 }
-                out.push(node.clone());
+                out.push(self.node(node, &at, depth));
                 continue;
             }
             if self.outside(node, block, depth) {
@@ -169,33 +171,45 @@ impl Filter<'_> {
     }
 
     fn inline_text(&self, node: &Value) -> String {
+        if let Some(text) = inline_leaf(node).or_else(|| self.inline_named(node)) {
+            return text;
+        }
+        if ty(node) == "inline_extension" && sv(node, "name").is_some_and(|name| name.contains('.'))
+        {
+            return self.inlines(
+                node.get("fallback")
+                    .and_then(Value::as_array)
+                    .map_or_else(|| children(node), Vec::as_slice),
+            );
+        }
+        self.inlines(children(node))
+    }
+
+    fn inline_named(&self, node: &Value) -> Option<String> {
         match ty(node) {
-            "image" => format!("[img: {}]", sv(node, "alt").unwrap_or("")),
-            "comment" | "critic_comment" => String::new(),
-            "text" | "literal_inline" | "code" | "math" | "raw_inline" => {
-                sv(node, "value").unwrap_or("").into()
-            }
-            "smart_punctuation" => sv(node, "glyph")
-                .or_else(|| sv(node, "source"))
-                .unwrap_or("")
-                .into(),
-            "symbol" => format!(":{}:", sv(node, "name").unwrap_or("")),
-            "xref" => sv(node, "href")
-                .and_then(|href| self.xrefs.get(href.trim_start_matches('#')))
-                .cloned()
-                .unwrap_or_else(|| format!("</#{}>", sv(node, "key").unwrap_or(""))),
-            "mention" => format!("@{}", sv(node, "target").unwrap_or("")),
-            "tag" => format!("#{}", sv(node, "name").unwrap_or("")),
-            "footnote_ref" => format!("[^{}]", sv(node, "key").unwrap_or("")),
-            "soft_break" | "hard_break" => "\n".into(),
-            "abbreviation" => sv(node, "key").unwrap_or("").into(),
-            "inline_extension" if sv(node, "name").is_some_and(|name| name.contains('.')) => self
-                .inlines(
-                    node.get("fallback")
-                        .and_then(Value::as_array)
-                        .map_or_else(|| children(node), Vec::as_slice),
-                ),
-            _ => self.inlines(children(node)),
+            "smart_punctuation" => Some(
+                sv(node, "glyph")
+                    .or_else(|| sv(node, "source"))
+                    .unwrap_or("")
+                    .into(),
+            ),
+            "symbol" => Some(format!(":{}:", sv(node, "name").unwrap_or(""))),
+            "xref" => Some(
+                sv(node, "href")
+                    .and_then(|href| self.xrefs.get(href.trim_start_matches('#')))
+                    .cloned()
+                    .unwrap_or_else(|| format!("</#{}>", sv(node, "key").unwrap_or(""))),
+            ),
+            "mention" => Some(format!("@{}", sv(node, "target").unwrap_or(""))),
+            "tag" => Some(format!("#{}", sv(node, "name").unwrap_or(""))),
+            "footnote_ref" => Some(format!("[^{}]", sv(node, "key").unwrap_or(""))),
+            "caption_number" => Some(
+                node.get("n")
+                    .and_then(Value::as_u64)
+                    .map_or_else(|| "#".into(), |number| number.to_string()),
+            ),
+            "abbreviation" => Some(sv(node, "key").unwrap_or("").into()),
+            _ => None,
         }
     }
 
@@ -204,10 +218,23 @@ impl Filter<'_> {
     }
 
     fn degraded_blocks(&self, node: &Value) -> Vec<Value> {
+        let mut out = self.degraded_body(node);
+        if let Some(caption) = node.get("caption") {
+            for block in children(caption) {
+                out.extend(self.degraded_blocks(block));
+            }
+        }
+        out
+    }
+
+    fn degraded_body(&self, node: &Value) -> Vec<Value> {
         let text = match ty(node) {
             "heading" => format!(
                 "{} {}",
-                "#".repeat(node.get("level").and_then(Value::as_u64).unwrap_or(1) as usize),
+                "#".repeat(
+                    usize::try_from(node.get("level").and_then(Value::as_u64).unwrap_or(1))
+                        .unwrap_or(1)
+                ),
                 self.inlines(children(node))
             ),
             "block_quote" => format!("> {}", self.block_text(children(node))),
@@ -239,7 +266,7 @@ impl Filter<'_> {
                     .collect();
             }
         };
-        self.paragraph(text)
+        paragraph(&text)
     }
 
     fn degraded_table(&self, node: &Value) -> Vec<Value> {
@@ -258,7 +285,7 @@ impl Filter<'_> {
                 rows.push(line);
             }
         }
-        self.paragraph(rows.join("\n"))
+        paragraph(&rows.join("\n"))
     }
 
     fn block_text(&self, nodes: &[Value]) -> String {
@@ -270,13 +297,33 @@ impl Filter<'_> {
             .collect::<Vec<_>>()
             .join(" ")
     }
+}
 
-    fn paragraph(&self, text: String) -> Vec<Value> {
-        if text.is_empty() {
-            Vec::new()
-        } else {
-            vec![json!({ "type": "paragraph", "children": [{ "type": "text", "value": text }] })]
+fn inline_leaf(node: &Value) -> Option<String> {
+    match ty(node) {
+        "image" => Some(format!("[img: {}]", sv(node, "alt").unwrap_or(""))),
+        "comment" | "critic_comment" => Some(String::new()),
+        "text" | "literal_inline" | "code" | "math" | "raw_inline" => {
+            Some(sv(node, "value").unwrap_or("").into())
         }
+        "autolink" => Some(
+            sv(node, "text")
+                .or_else(|| sv(node, "href"))
+                .unwrap_or("")
+                .into(),
+        ),
+        "citation_group" => Some(sv(node, "raw").unwrap_or("").into()),
+        "non_breaking_space" => Some("\u{a0}".into()),
+        "soft_break" | "hard_break" => Some("\n".into()),
+        _ => None,
+    }
+}
+
+fn paragraph(text: &str) -> Vec<Value> {
+    if text.is_empty() {
+        Vec::new()
+    } else {
+        vec![json!({ "type": "paragraph", "children": [{ "type": "text", "value": text }] })]
     }
 }
 

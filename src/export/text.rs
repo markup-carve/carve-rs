@@ -1215,11 +1215,11 @@ fn collapse_blank_lines(text: &str) -> String {
 fn run<'v>(
     x: &mut Exporter<'v>,
     ansi: bool,
+    use_colors: bool,
     keys: &Keys<'v>,
     before: &HashSet<(String, String)>,
 ) -> Result<(String, HashSet<(String, String)>), Error> {
     let document = x.document;
-    let use_colors = x.use_colors;
     let mut s = State {
         x,
         ansi,
@@ -1252,20 +1252,20 @@ fn run<'v>(
 }
 
 /// The text of a resolved tree: plain, or styled for a terminal.
-pub fn export_text(x: &mut Exporter<'_>, ansi: bool) -> R {
+pub fn export_text(x: &mut Exporter<'_>, ansi: bool, use_colors: bool) -> R {
     let keys = collect_keys(x.document);
     // A definition's line depends on whether the occurrences after it wrote its
     // expansion, so a document with one runs twice, the first time only to
     // learn that, with its losses and budget thrown away.
     if !keys.abbreviations {
-        return Ok(run(x, ansi, &keys, &HashSet::new())?.0);
+        return Ok(run(x, ansi, use_colors, &keys, &HashSet::new())?.0);
     }
     let entries = x.loss_count();
     let budget = x.derived_left;
     let reported = x.derived_reported;
-    let (_, expanded) = run(x, ansi, &keys, &HashSet::new())?;
+    let (_, expanded) = run(x, ansi, use_colors, &keys, &HashSet::new())?;
     x.truncate_losses(entries);
     x.derived_left = budget;
     x.derived_reported = reported;
-    Ok(run(x, ansi, &keys, &expanded)?.0)
+    Ok(run(x, ansi, use_colors, &keys, &expanded)?.0)
 }
