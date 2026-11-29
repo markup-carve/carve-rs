@@ -29,6 +29,14 @@ fn gfm_abbreviation_definitions_and_elements() {
 }
 
 #[test]
+fn unmatched_abbreviation_close_stays_raw_html() {
+    assert_eq!(
+        gfm("hello </abbr> world\n"),
+        "hello `</abbr>`{=html} world\n"
+    );
+}
+
+#[test]
 fn five_hundred_abbreviation_variants_keep_definitions_and_semantic_spans() {
     for index in 0..500 {
         let key = format!("K{index}");

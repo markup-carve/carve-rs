@@ -146,6 +146,7 @@ fn rewrite_markdown_nodes<'a>(
     let mut tight = Vec::new();
     let mut loose = std::collections::HashSet::new();
     let nodes: Vec<_> = root.descendants().collect();
+    let paired_abbrs = paired_abbreviation_tags(&nodes, gfm);
     for node in nodes {
         let value = node.data.borrow().value.clone();
         let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
@@ -156,7 +157,9 @@ fn rewrite_markdown_nodes<'a>(
                 node.data.borrow_mut().value =
                     NodeValue::HtmlBlock(NodeHtmlBlock { literal, ..block });
             }
-            NodeValue::HtmlInline(text) => rewrite_inline_html(arena, node, &text, gfm),
+            NodeValue::HtmlInline(text) => {
+                rewrite_inline_html(arena, node, &text, paired_abbrs.contains(&node_id(node)));
+            }
             NodeValue::Math(math) => {
                 node.insert_before(html(math_span(&math, comrak_display)));
                 node.detach();
@@ -206,14 +209,52 @@ fn rewrite_inline_html<'a>(
     arena: &'a comrak::Arena<'a>,
     node: comrak::nodes::Node<'a>,
     text: &str,
-    gfm: bool,
+    paired_abbr: bool,
 ) {
-    if gfm && is_abbr_tag(text) {
+    if paired_abbr {
         return;
     }
     let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(text));
     node.insert_before(arena.alloc(comrak::nodes::NodeValue::HtmlInline(span).into()));
     node.detach();
+}
+
+fn node_id(node: comrak::nodes::Node<'_>) -> usize {
+    std::ptr::from_ref(node) as usize
+}
+
+fn paired_abbreviation_tags(
+    nodes: &[comrak::nodes::Node<'_>],
+    gfm: bool,
+) -> std::collections::HashSet<usize> {
+    use comrak::nodes::NodeValue;
+    let mut paired = std::collections::HashSet::new();
+    if !gfm {
+        return paired;
+    }
+    let mut opens: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    for &node in nodes {
+        let value = node.data.borrow();
+        let NodeValue::HtmlInline(text) = &value.value else {
+            continue;
+        };
+        if !is_abbr_tag(text) {
+            continue;
+        }
+        let Some(parent) = node.parent() else {
+            continue;
+        };
+        let parent = node_id(parent);
+        if text.eq_ignore_ascii_case("</abbr>") {
+            if let Some(open) = opens.get_mut(&parent).and_then(Vec::pop) {
+                paired.insert(open);
+                paired.insert(node_id(node));
+            }
+        } else if !text.trim_end().ends_with("/>") {
+            opens.entry(parent).or_default().push(node_id(node));
+        }
+    }
+    paired
 }
 
 fn abbreviation_paragraph(node: comrak::nodes::Node<'_>, lines: &[&str]) -> Option<String> {
