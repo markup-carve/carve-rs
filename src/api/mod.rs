@@ -39,6 +39,7 @@
 mod error;
 pub mod extension;
 pub mod extensions;
+mod gfm;
 mod hub;
 mod img_fence;
 mod import;

@@ -1,0 +1,420 @@
+//! GFM source forms that Comrak's HTML no longer carries (carve#7070).
+
+use comrak::nodes::{Node, NodeValue, Sourcepos};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
+
+#[derive(Default)]
+pub(super) struct Evidence {
+    media: Vec<Media>,
+    definitions: Vec<Definition>,
+    notes: Vec<(String, String)>,
+}
+
+#[derive(Clone)]
+struct Media {
+    kind: &'static str,
+    href: String,
+    label: String,
+    key: Option<String>,
+    form: Option<&'static str>,
+    autolink: bool,
+}
+
+struct Definition {
+    key: String,
+    href: String,
+    tooltip: Option<String>,
+}
+
+pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
+    let mut evidence = Evidence::default();
+    let mut starts = vec![0];
+    for (at, byte) in source.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(at + 1);
+        }
+    }
+    let lines: Vec<_> = source.lines().collect();
+    let mut code_lines = HashSet::new();
+    let mut literal_lines = HashSet::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        if matches!(
+            data.value,
+            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_)
+        ) {
+            code_lines.extend(data.sourcepos.start.line..=data.sourcepos.end.line);
+        }
+        if let NodeValue::Text(text) = &data.value {
+            mark_literal_lines(text, data.sourcepos, &lines, &mut literal_lines);
+        }
+        let (kind, href) = match &data.value {
+            NodeValue::Link(link) => ("link", &link.url),
+            NodeValue::Image(link) => ("image", &link.url),
+            _ => continue,
+        };
+        let Some(raw) = node_source(source, &starts, data.sourcepos) else {
+            continue;
+        };
+        let autolink = kind == "link" && raw.starts_with('<') && raw.ends_with('>');
+        let (key, form) = reference_form(raw);
+        evidence.media.push(Media {
+            kind,
+            href: href.to_owned(),
+            label: visible_label(node),
+            key,
+            form,
+            autolink,
+        });
+    }
+    evidence.notes = note_definitions(source, &code_lines);
+    literal_lines.extend(code_lines);
+    let mut seen = HashSet::new();
+    for (at, line) in lines.into_iter().enumerate() {
+        if literal_lines.contains(&(at + 1)) {
+            continue;
+        }
+        if let Some(definition) = definition_line(line) {
+            if seen.insert(definition.key.to_lowercase()) {
+                evidence.definitions.push(definition);
+            }
+        }
+    }
+    evidence
+}
+
+fn mark_literal_lines(text: &str, pos: Sourcepos, lines: &[&str], marked: &mut HashSet<usize>) {
+    for line in pos.start.line..=pos.end.line {
+        if lines
+            .get(line.saturating_sub(1))
+            .is_some_and(|source_line| {
+                let content = source_content(source_line);
+                !content.is_empty() && text.contains(content)
+            })
+        {
+            marked.insert(line);
+        }
+    }
+}
+
+fn source_content(mut line: &str) -> &str {
+    line = line.trim_start();
+    while let Some(after) = line.strip_prefix('>') {
+        line = after.trim_start();
+    }
+    line.trim_end()
+}
+
+fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, String)> {
+    let lines: Vec<_> = source.lines().collect();
+    let mut notes = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        if code_lines.contains(&(at + 1)) {
+            at += 1;
+            continue;
+        }
+        let Some(after) = lines[at].trim_start().strip_prefix("[^") else {
+            at += 1;
+            continue;
+        };
+        let Some((key, _)) = after.split_once("]:") else {
+            at += 1;
+            continue;
+        };
+        if key.is_empty() {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        at += 1;
+        while at < lines.len()
+            && (lines[at].trim().is_empty()
+                || lines[at].starts_with("    ")
+                || lines[at].starts_with('\t'))
+        {
+            at += 1;
+        }
+        notes.push((key.to_owned(), lines[start..at].join("\n")));
+    }
+    notes
+}
+
+fn node_source<'a>(source: &'a str, starts: &[usize], pos: Sourcepos) -> Option<&'a str> {
+    let start = starts
+        .get(pos.start.line.checked_sub(1)?)?
+        .checked_add(pos.start.column.checked_sub(1)?)?;
+    let end = starts
+        .get(pos.end.line.checked_sub(1)?)?
+        .checked_add(pos.end.column)?;
+    source.get(start..end)
+}
+
+fn visible_label(node: Node<'_>) -> String {
+    let mut out = String::new();
+    for child in node.descendants().skip(1) {
+        match &child.data.borrow().value {
+            NodeValue::Text(value) => out.push_str(value),
+            NodeValue::Code(value) => out.push_str(&value.literal),
+            NodeValue::SoftBreak | NodeValue::LineBreak => out.push('\n'),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn reference_form(raw: &str) -> (Option<String>, Option<&'static str>) {
+    let text = raw.strip_prefix('!').unwrap_or(raw);
+    if !text.starts_with('[') || !text.ends_with(']') {
+        return (None, None);
+    }
+    let Some(label_end) = closing_bracket(text) else {
+        return (None, None);
+    };
+    let label = text.get(1..label_end).unwrap_or("");
+    let suffix = text.get(label_end + 1..).unwrap_or("");
+    let (key, form) = if suffix == "[]" {
+        (label, "collapsed")
+    } else if let Some(key) = suffix.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        (key, "full")
+    } else if suffix.is_empty() {
+        (
+            label,
+            if is_alert_label(label) {
+                "collapsed"
+            } else {
+                "shortcut"
+            },
+        )
+    } else {
+        return (None, None);
+    };
+    let key = crate::chars::fold_label(&unescape(key));
+    if key.is_empty() {
+        (None, None)
+    } else {
+        (Some(key), Some(form))
+    }
+}
+
+fn closing_bracket(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for (at, c) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+            continue;
+        }
+        if c == '[' {
+            depth += 1;
+        }
+        if c == ']' {
+            depth = depth.checked_sub(1)?;
+            if depth == 0 {
+                return Some(at);
+            }
+        }
+    }
+    None
+}
+
+fn is_alert_label(label: &str) -> bool {
+    matches!(
+        label,
+        "!NOTE" | "!TIP" | "!IMPORTANT" | "!WARNING" | "!CAUTION"
+    )
+}
+
+fn unescape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn definition_line(line: &str) -> Option<Definition> {
+    let text = source_content(line);
+    if text.starts_with("[^") {
+        return None;
+    }
+    let close = closing_bracket(text)?;
+    let key = text.get(1..close)?;
+    let rest = text.get(close + 1..)?.strip_prefix(':')?;
+    if key.is_empty() {
+        return None;
+    }
+    let key = crate::chars::fold_label(&unescape(key));
+    let rest = rest.trim_start();
+    let (href, tail) = if let Some(after) = rest.strip_prefix('<') {
+        after.split_once('>')?
+    } else {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        rest.split_at(end)
+    };
+    let tooltip = tail
+        .trim()
+        .strip_prefix(['"', '\'', '('])
+        .and_then(|s| s.strip_suffix(['"', '\'', ')']))
+        .map(unescape);
+    Some(Definition {
+        key,
+        href: unescape(href),
+        tooltip,
+    })
+}
+
+pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
+    if evidence.media.is_empty() && evidence.definitions.is_empty() && evidence.notes.is_empty() {
+        return;
+    }
+    let mut media = evidence.media.clone();
+    let mut queues = MediaQueues::new();
+    for (index, entry) in media.iter().enumerate() {
+        queues
+            .entry((
+                entry.kind.to_owned(),
+                percent_decode(&entry.href),
+                entry.label.clone(),
+            ))
+            .or_default()
+            .push_back(index);
+    }
+    for child in children.iter_mut() {
+        restore_node(child, &mut media, &mut queues);
+    }
+    for definition in &evidence.definitions {
+        let mut value = json!({"type":"link_reference_definition", "namespace":"link",
+            "key":definition.key, "href":definition.href});
+        if let Some(tooltip) = &definition.tooltip {
+            value["tooltip"] = tooltip.clone().into();
+        }
+        children.push(value);
+    }
+    restore_unused_notes(children, &evidence.notes);
+}
+
+fn restore_unused_notes(children: &mut Vec<Value>, notes: &[(String, String)]) {
+    for (key, source) in notes {
+        if children.iter().any(|child| {
+            child["type"] == "footnote"
+                && child["key"]
+                    .as_str()
+                    .is_some_and(|found| found.eq_ignore_ascii_case(key))
+        }) {
+            continue;
+        }
+        let synthetic = format!("[^{key}]\n\n{source}\n");
+        let html =
+            comrak::markdown_to_html(&synthetic, &super::hub::markdown_options(&synthetic, true));
+        let Ok(parsed) = crate::import::parse_html(&html) else {
+            continue;
+        };
+        let Ok(imported) = crate::import::build(&html, parsed, true, false, false) else {
+            continue;
+        };
+        if let Some(note) = imported.tree["children"].as_array().and_then(|nodes| {
+            nodes.iter().find(|node| {
+                node["type"] == "footnote"
+                    && node["key"]
+                        .as_str()
+                        .is_some_and(|found| found.eq_ignore_ascii_case(key))
+            })
+        }) {
+            children.push(note.clone());
+        }
+    }
+}
+
+fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues) {
+    let kind = node["type"].as_str().unwrap_or("");
+    if kind == "link" || kind == "image" {
+        let href = node[if kind == "link" { "href" } else { "src" }]
+            .as_str()
+            .unwrap_or("");
+        let label = if kind == "link" {
+            text_of(&node["children"])
+        } else {
+            node["alt"].as_str().unwrap_or("").to_owned()
+        };
+        let key = (kind.to_owned(), percent_decode(href), label.clone());
+        if let Some(entry) = queues
+            .get_mut(&key)
+            .and_then(VecDeque::pop_front)
+            .and_then(|index| media.get_mut(index))
+        {
+            if entry.autolink {
+                let authored = entry.href.clone();
+                *node = json!({"type":"autolink", "href":authored});
+                if label != authored {
+                    node["text"] = label.into();
+                }
+                return;
+            }
+            if let (Some(key), Some(form)) = (&entry.key, entry.form) {
+                if let Some(map) = node.as_object_mut() {
+                    map.insert("key".into(), key.clone().into());
+                    map.insert("namespace".into(), "link".into());
+                    map.insert("refForm".into(), form.into());
+                    map.remove("tooltip");
+                }
+            }
+        }
+    }
+    if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children {
+            restore_node(child, media, queues);
+        }
+    }
+}
+
+fn text_of(nodes: &Value) -> String {
+    let mut out = String::new();
+    if let Some(nodes) = nodes.as_array() {
+        for node in nodes {
+            if let Some(text) = node["value"].as_str() {
+                out.push_str(text);
+            } else if node["type"] == "image" {
+                out.push_str(node["alt"].as_str().unwrap_or(""));
+            } else if let Some(children) = node.get("children") {
+                out.push_str(&text_of(children));
+            }
+        }
+    }
+    out
+}
+
+fn percent_decode(value: &str) -> String {
+    let mut out = Vec::with_capacity(value.len());
+    let bytes = value.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' && at + 2 < bytes.len() {
+            if let (Some(a), Some(b)) = (
+                (bytes[at + 1] as char).to_digit(16),
+                (bytes[at + 2] as char).to_digit(16),
+            ) {
+                out.push((a * 16 + b) as u8);
+                at += 3;
+                continue;
+            }
+        }
+        out.push(bytes[at]);
+        at += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| value.to_owned())
+}
