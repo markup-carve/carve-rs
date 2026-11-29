@@ -30,6 +30,11 @@ mod width_data;
 pub(crate) use blocks::include_spelling;
 pub(crate) use table::display_width;
 
+/// The visible Carve spelling of an inline attribute run, for export fallbacks.
+pub(crate) fn visible_attributes(node: &serde_json::Value) -> String {
+    attrs::plain_block(V::from(node))
+}
+
 use crate::api::{Entry, Range};
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};

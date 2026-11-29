@@ -194,7 +194,7 @@ fn markdown_writes_each_construct() {
         ),
         (
             "{=mark=} {+ins+} {-del-}",
-            "<mark>mark</mark> <ins>ins</ins> <del class=\"critic-delete\">del</del>\n",
+            "<mark>mark</mark> <ins>ins</ins> ~~del~~\n",
         ),
         ("[t](https://e.x \"T\")", "[t](https://e.x \"T\")\n"),
         ("![a](i.png)", "![a](i.png)\n"),

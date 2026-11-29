@@ -1528,12 +1528,6 @@ fn render_file(
     let (rendered, tree) = render_input(args, path, bytes, standard, opts)?;
     let parsed_tree = tree_if_needed(args, bytes, host, opts, tree.as_ref())?;
     let resolved_tree = tree.as_ref().or(parsed_tree.as_ref());
-    let strict_entry = bool_value(args, "strict", false) && !rendered.diagnostics.is_empty();
-    let retained: Vec<Entry> = rendered
-        .diagnostics
-        .into_iter()
-        .filter(|e| e.channel == "render-loss")
-        .collect();
     let target = str_value(args, "to").filter(|s| *s != "html");
     let write = |target: &str| {
         host.write_to(
@@ -1547,6 +1541,16 @@ fn render_file(
         )
         .map_err(api_fail)
     };
+    let written = target.map(write).transpose()?;
+    let diagnostics = written
+        .as_ref()
+        .map_or(&rendered.diagnostics, |out| &out.diagnostics);
+    let strict_entry = bool_value(args, "strict", false) && !diagnostics.is_empty();
+    let retained: Vec<Entry> = diagnostics
+        .iter()
+        .filter(|e| e.channel == "render-loss")
+        .cloned()
+        .collect();
     let strict_losses = bool_value(args, "strict-losses", false);
     if str_value(args, "report-losses").is_some() {
         loss_reports.push(loss_report(
@@ -1572,8 +1576,7 @@ fn render_file(
     if strict {
         return Ok(1);
     }
-    if let Some(target) = target {
-        let out = write(target)?;
+    if let Some(out) = written {
         product(args, &out.output)?;
     } else {
         product(args, &format!("{}\n", rendered.html))?;
