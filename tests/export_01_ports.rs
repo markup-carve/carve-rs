@@ -106,6 +106,20 @@ fn literal_underscores_do_not_pair_across_a_deletion_7072() {
 }
 
 #[test]
+fn literal_underscores_do_not_pair_through_a_span_7072() {
+    let tree = api::decode_tree(
+        r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"text","value":"_a"},{"type":"span","children":[{"type":"text","value":"b_"}]}]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        export::to_markdown(&tree, &ExportOptions::default())
+            .unwrap()
+            .output,
+        "\\_ab\\_\n"
+    );
+}
+
+#[test]
 fn deletion_uses_gfm_strike_7097() {
     // Port of carve-rs 0.1.14 tests/a_markdown_deletion_is_not_a_strike.rs.
     assert_eq!(md("delete {-del-} here\n"), "delete ~~del~~ here\n");

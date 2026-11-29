@@ -288,7 +288,9 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     let inside = m.inline_level > 0;
     let list = flattened(m, nodes);
     let prior_underscore_context = m.escape_text_underscores;
-    if !(list.len() == 1 && list.first().is_some_and(|node| ty(node) == "text")) {
+    if m.inline_level == 0
+        && !(list.len() == 1 && list.first().is_some_and(|node| ty(node) == "text"))
+    {
         m.escape_text_underscores |= has_paired_text_underscores(&list);
     }
     let mut out = String::new();
@@ -299,25 +301,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             break;
         };
         if ty(node) == "text" {
-            if list.get(at + 1).is_some_and(|next| ty(next) == "text") {
-                let mut joined = String::new();
-                while let Some(&current) = list.get(at) {
-                    if ty(current) != "text" {
-                        break;
-                    }
-                    joined.push_str(sv(current, "value").unwrap_or(""));
-                    at += 1;
-                }
-                let lone = !m.escape_text_underscores
-                    && joined.bytes().filter(|c| *c == b'_').count() == 1;
-                out.push_str(&escape_text_with_lone(&joined, m.x.link_depth > 0, lone));
-            } else {
-                let value = sv(node, "value").unwrap_or("");
-                let lone =
-                    !m.escape_text_underscores && value.bytes().filter(|c| *c == b'_').count() == 1;
-                out.push_str(&escape_text_with_lone(value, m.x.link_depth > 0, lone));
-                at += 1;
-            }
+            write_text_run(m, &list, &mut at, &mut out);
             continue;
         }
         if matches!(ty(node), "soft_break" | "hard_break") && is_skipped_break(&list, at, inside) {
@@ -341,6 +325,31 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     m.escape_text_underscores = prior_underscore_context;
     m.x.leave();
     Ok(out)
+}
+
+fn write_text_run(m: &State<'_, '_>, list: &[&Value], at: &mut usize, out: &mut String) {
+    let Some(&node) = list.get(*at) else {
+        return;
+    };
+    let joined = if list.get(*at + 1).is_some_and(|next| ty(next) == "text") {
+        let mut joined = String::new();
+        while let Some(&current) = list.get(*at) {
+            if ty(current) != "text" {
+                break;
+            }
+            joined.push_str(sv(current, "value").unwrap_or(""));
+            *at += 1;
+        }
+        Some(joined)
+    } else {
+        *at += 1;
+        None
+    };
+    let value = joined
+        .as_deref()
+        .unwrap_or_else(|| sv(node, "value").unwrap_or(""));
+    let lone = !m.escape_text_underscores && value.bytes().filter(|c| *c == b'_').count() == 1;
+    out.push_str(&escape_text_with_lone(value, m.x.link_depth > 0, lone));
 }
 
 fn has_paired_text_underscores(nodes: &[&Value]) -> bool {
