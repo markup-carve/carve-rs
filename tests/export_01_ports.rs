@@ -49,6 +49,29 @@ fn unused_footnote_heading_does_not_shift_slug_7110() {
 }
 
 #[test]
+fn unused_included_footnote_does_not_reach_other_definitions_7110() {
+    let resolver = Arc::new(|request: &Request<'_>| {
+        (request.path == "notes.crv")
+            .then(|| {
+                (
+                    b"[^unused]: [^ghost]\n\n[^ghost]: # H\n".to_vec(),
+                    "notes.crv".to_string(),
+                )
+            })
+            .ok_or(Cause::NotFound)
+    });
+    let opts = Options {
+        includes: Some(Includes::new(resolver)),
+        ..Options::default()
+    };
+    let tree = api::parse("{{ notes.crv }}\n\n</#H>\n\n# H\n", &opts).unwrap();
+    let output = export::to_markdown(&tree, &ExportOptions::default())
+        .unwrap()
+        .output;
+    assert!(output.contains("[H](#h)"), "{output}");
+}
+
+#[test]
 fn unresolved_xref_bracket_in_link_label_7035() {
     // Port of carve-js 0.1.17 test/issue-3695-3696-markdown-label-brackets.test.ts.
     assert_eq!(md("[a </#x]> b](u)\n"), "[a </#x\\]> b](u)\n");

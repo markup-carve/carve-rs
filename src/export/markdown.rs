@@ -1890,15 +1890,34 @@ fn heading_slugs(
 
 /// Only footnotes reached from visible content take part in heading numbering.
 fn visible_footnotes(document: &Value) -> HashSet<&str> {
+    fn push_slots<'a>(node: &'a Value, pending: &mut Vec<&'a Value>) {
+        if let Some(map) = node.as_object() {
+            for (key, value) in map {
+                if key == "pos" || key == "attrs" {
+                    continue;
+                }
+                match value {
+                    Value::Array(items) => pending.extend(items.iter().filter(|i| i.is_object())),
+                    Value::Object(_) => pending.push(value),
+                    _ => {}
+                }
+            }
+        }
+    }
     fn collect_refs<'a>(node: &'a Value, found: &mut HashSet<&'a str>, pending: &mut Vec<&'a str>) {
-        each_node(node, &mut |at| {
+        let mut nodes = vec![node];
+        while let Some(at) = nodes.pop() {
+            if ty(at) == "footnote" {
+                continue;
+            }
             if ty(at) == "footnote_ref" {
                 let key = sv(at, "key").unwrap_or("");
                 if found.insert(key) {
                     pending.push(key);
                 }
             }
-        });
+            push_slots(at, &mut nodes);
+        }
     }
     let definitions: HashMap<&str, &Value> = footnote_definitions(document)
         .into_iter()
@@ -1916,7 +1935,9 @@ fn visible_footnotes(document: &Value) -> HashSet<&str> {
     }
     while let Some(key) = pending.pop() {
         if let Some(definition) = definitions.get(key) {
-            collect_refs(definition, &mut found, &mut pending);
+            for child in children(definition) {
+                collect_refs(child, &mut found, &mut pending);
+            }
         }
     }
     found
