@@ -1546,25 +1546,21 @@ fn render_file(
         .as_ref()
         .map_or(&rendered.diagnostics, |out| &out.diagnostics);
     let strict_entry = bool_value(args, "strict", false) && !diagnostics.is_empty();
-    let retained: Vec<Entry> = diagnostics
-        .iter()
-        .filter(|e| e.channel == "render-loss")
-        .cloned()
-        .collect();
+    let (retained, suppressed, lost) = render_losses(written.as_ref(), &rendered, opts);
     let strict_losses = bool_value(args, "strict-losses", false);
     if str_value(args, "report-losses").is_some() {
         loss_reports.push(loss_report(
             path,
             &retained,
             bytes,
-            rendered.suppressed_diagnostics,
+            suppressed,
             opts.includes.as_ref(),
         ));
     }
     if str_value(args, "report-includes").is_some() {
         include_reports.push(include_report(path, resolved_tree.unwrap()));
     }
-    let strict = strict_losses && !retained.is_empty();
+    let strict = strict_losses && lost;
     if strict {
         eprintln!(
             "carve[render-loss]: {}: {} render losses under --strict-losses",
@@ -1582,6 +1578,36 @@ fn render_file(
         product(args, &format!("{}\n", rendered.html))?;
     }
     Ok(i32::from(strict_entry))
+}
+
+fn render_losses(
+    written: Option<&api::Written>,
+    rendered: &api::Rendered,
+    opts: &Options,
+) -> (Vec<Entry>, usize, bool) {
+    let diagnostics = written.map_or(&rendered.diagnostics, |out| &out.diagnostics);
+    let all: Vec<Entry> = diagnostics
+        .iter()
+        .filter(|e| e.channel == "render-loss")
+        .cloned()
+        .collect();
+    if written.is_none() {
+        let lost = !all.is_empty() || rendered.suppressed_diagnostics > 0;
+        return (all, rendered.suppressed_diagnostics, lost);
+    }
+    let suppressed = all.len().saturating_sub(opts.max_losses);
+    let lost = !all.is_empty();
+    let retained = all
+        .into_iter()
+        .take(opts.max_losses)
+        .map(|mut entry| {
+            if opts.strict_losses {
+                entry.severity = "error".into();
+            }
+            entry
+        })
+        .collect();
+    (retained, suppressed, lost)
 }
 fn render_input(
     args: &Args,

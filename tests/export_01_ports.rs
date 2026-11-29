@@ -147,6 +147,38 @@ fn cli_reports_the_export_target_losses_5021() {
 }
 
 #[test]
+fn cli_caps_selected_export_losses_5021() {
+    let report = std::env::temp_dir().join(format!("carve-5021-cap-{}.json", std::process::id()));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args([
+            "render",
+            "--to",
+            "markdown",
+            "--max-render-losses",
+            "0",
+            "--report-losses",
+        ])
+        .arg(&report)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"{.outer k=one}\n![a](b){.inner k=two}\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"![a](b)\n");
+    let body: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(report).unwrap()).unwrap();
+    assert_eq!(body["files"][0]["diagnostics"], serde_json::json!([]));
+    assert_eq!(body["files"][0]["suppressed"], 1);
+}
+
+#[test]
 fn unspellable_inline_drops_its_attributes_7083() {
     // Port of carve-grammars v0.1.24 tests/interchange-nodes-test.js.
     let source = r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"small_caps","attrs":{"id":"agency","classes":["org"]},"children":[{"type":"text","value":"nasa"}]}]}]}"#;
