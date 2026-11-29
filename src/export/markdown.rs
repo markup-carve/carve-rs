@@ -29,6 +29,8 @@ struct State<'x, 'v> {
     abbr_depth: usize,
     /// Above 0 while the children of an inline node are written.
     inline_level: usize,
+    /// Literal underscores in this inline sequence can pair across nodes.
+    escape_text_underscores: bool,
     /// The delimiter runs open around the inline being written.
     open: Vec<&'static str>,
     /// Inside a table cell or a heading, which hold one line: a hard break is
@@ -94,9 +96,16 @@ static REFERENCE_OPENER: Re = LazyLock::new(|| {
 /// `[` is escaped only inside a link label, where an unbalanced one would
 /// take the label's closing bracket.
 fn escape_text(text: &str, label: bool) -> String {
+    escape_text_with_lone(
+        text,
+        label,
+        text.bytes().filter(|c| *c == b'_').count() == 1,
+    )
+}
+
+fn escape_text_with_lone(text: &str, label: bool, lone_underscore: bool) -> String {
     let value = clean(text);
     let chars: Vec<(usize, char)> = value.char_indices().collect();
-    let lone_underscore = chars.iter().filter(|(_, c)| *c == '_').count() == 1;
     let mut out = String::with_capacity(value.len());
     for (at, &(byte, ch)) in chars.iter().enumerate() {
         let before = at.checked_sub(1).and_then(|b| chars.get(b)).map(|c| c.1);
@@ -278,6 +287,10 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     m.x.enter()?;
     let inside = m.inline_level > 0;
     let list = flattened(m, nodes);
+    let prior_underscore_context = m.escape_text_underscores;
+    if !(list.len() == 1 && list.first().is_some_and(|node| ty(node) == "text")) {
+        m.escape_text_underscores |= has_paired_text_underscores(&list);
+    }
     let mut out = String::new();
     m.inline_level += 1;
     let mut at = 0;
@@ -295,12 +308,14 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
                     joined.push_str(sv(current, "value").unwrap_or(""));
                     at += 1;
                 }
-                out.push_str(&escape_text(&joined, m.x.link_depth > 0));
+                let lone = !m.escape_text_underscores
+                    && joined.bytes().filter(|c| *c == b'_').count() == 1;
+                out.push_str(&escape_text_with_lone(&joined, m.x.link_depth > 0, lone));
             } else {
-                out.push_str(&escape_text(
-                    sv(node, "value").unwrap_or(""),
-                    m.x.link_depth > 0,
-                ));
+                let value = sv(node, "value").unwrap_or("");
+                let lone =
+                    !m.escape_text_underscores && value.bytes().filter(|c| *c == b'_').count() == 1;
+                out.push_str(&escape_text_with_lone(value, m.x.link_depth > 0, lone));
                 at += 1;
             }
             continue;
@@ -313,6 +328,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             Ok(w) => w,
             Err(e) => {
                 m.inline_level -= 1;
+                m.escape_text_underscores = prior_underscore_context;
                 return Err(e);
             }
         };
@@ -322,8 +338,31 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
         at += 1;
     }
     m.inline_level -= 1;
+    m.escape_text_underscores = prior_underscore_context;
     m.x.leave();
     Ok(out)
+}
+
+fn has_paired_text_underscores(nodes: &[&Value]) -> bool {
+    let mut pending = nodes.to_vec();
+    let mut found = 0;
+    while let Some(node) = pending.pop() {
+        if ty(node) == "text" {
+            for _ in sv(node, "value")
+                .unwrap_or("")
+                .bytes()
+                .filter(|c| *c == b'_')
+            {
+                found += 1;
+                if found == 2 {
+                    return true;
+                }
+            }
+        } else {
+            pending.extend(children(node));
+        }
+    }
+    false
 }
 
 /// Inlines of a slot other than `children`, which a title's unwrapping does not reach.
@@ -2070,6 +2109,7 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         referenced,
         abbr_depth: 0,
         inline_level: 0,
+        escape_text_underscores: false,
         open: Vec::new(),
         single_line: 0,
         unwrap_strong: 0,

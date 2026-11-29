@@ -101,6 +101,11 @@ fn adjacent_text_nodes_do_not_pair_bare_underscores_7072() {
 }
 
 #[test]
+fn literal_underscores_do_not_pair_across_a_deletion_7072() {
+    assert_eq!(md("\\_a{-b-}c\\_\n"), "\\_a~~b~~c\\_\n");
+}
+
+#[test]
 fn deletion_uses_gfm_strike_7097() {
     // Port of carve-rs 0.1.14 tests/a_markdown_deletion_is_not_a_strike.rs.
     assert_eq!(md("delete {-del-} here\n"), "delete ~~del~~ here\n");
@@ -436,6 +441,13 @@ fn check_text_variants(i: usize, word: &str) {
             .output,
         format!("{word} \\_b\\_\n"),
         "split underscores {i}"
+    );
+
+    let source = format!("\\_{word}{{-b-}}c\\_\n");
+    assert_eq!(
+        md(&source),
+        format!("\\_{word}~~b~~c\\_\n"),
+        "sibling underscores {i}"
     );
 
     let source = format!("[{word} </#x]> b](u)\n");
