@@ -497,9 +497,88 @@ fn a_child_default_namespace_with_whitespace_is_dropped() {
             );
         }
     }
-    let kept = "<g xmlns=\"\"/><g xmlns=\"urn:x\"/><g xmlns=\"http://www.w3.org/2000/svg\"/>";
+    // carve#6867: empty and foreign default namespaces remove the child.
+    let input = "<g xmlns=\"\"/><g xmlns=\"urn:x\"/><g xmlns=\"http://www.w3.org/2000/svg\"/>";
+    let kept = "<g xmlns=\"http://www.w3.org/2000/svg\"/>";
     assert_eq!(
-        sanitize(&format!("<svg>{kept}</svg>")).svg,
+        sanitize(&format!("<svg>{input}</svg>")).svg,
         format!("{OPEN}>{kept}</svg>")
     );
+}
+
+#[test]
+fn prefixed_attributes_require_exact_case() {
+    // carve#6781: the prefixed names cannot use the unprefixed case folding.
+    let cases = [
+        (
+            "<svg XMLNS:XLINK=\"http://www.w3.org/1999/xlink\"><rect/></svg>",
+            format!("{OPEN}><rect/></svg>"),
+        ),
+        (
+            "<svg xmlns:xlink=\"http://www.w3.org/1999/xlink\"><use XLINK:HREF=\"#a\"/></svg>",
+            format!("{OPEN} xmlns:xlink=\"http://www.w3.org/1999/xlink\"><use/></svg>"),
+        ),
+        (
+            "<svg><text XML:SPACE=\"preserve\" xml:space=\"preserve\">t</text></svg>",
+            format!("{OPEN}><text xml:space=\"preserve\">t</text></svg>"),
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(sanitize(source).svg, expected, "{source}");
+    }
+}
+
+#[test]
+fn foreign_default_namespace_drops_subtree() {
+    // carve#6867: only a child declaration that binds SVG keeps its element.
+    let cases = [
+        (
+            "<svg><g xmlns=\"urn:x\"><rect/></g><g/></svg>",
+            format!("{OPEN}><g/></svg>"),
+        ),
+        ("<svg><g xmlns=\"\"/></svg>", format!("{OPEN}/>")),
+        (
+            "<svg><g xmlns=\"http://www.w3.org/2000/svg\"/></svg>",
+            format!("{OPEN}><g xmlns=\"http://www.w3.org/2000/svg\"/></svg>"),
+        ),
+        (
+            "<svg><g xmlns=\"urn:&#xE9;\"><rect/></g><g xmlns:xlink=\"urn:é\"/></svg>",
+            format!("{OPEN}><g xmlns:xlink=\"urn:é\"/></svg>"),
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(sanitize(source).svg, expected, "{source}");
+    }
+}
+
+#[test]
+fn foreign_default_namespace_family() {
+    let tags = ["g", "rect", "text", "defs", "symbol"];
+    let namespaces = [
+        ("", false),
+        ("urn:x", false),
+        ("http://www.w3.org/2000/svg", true),
+        ("http://www.w3.org/2000/&#x73;vg", true),
+    ];
+    let mut checked = 0;
+    for tag in tags {
+        for depth in 0..5 {
+            let prefix = "<g>".repeat(depth);
+            let suffix = "</g>".repeat(depth);
+            for (namespace, stays) in namespaces {
+                for siblings in 0..10 {
+                    let before = "<circle/>".repeat(siblings);
+                    let after = "<path/>".repeat(10 - siblings);
+                    let child = format!("<{tag} xmlns=\"{namespace}\"><rect/></{tag}>");
+                    let source = format!("<svg>{prefix}{before}{child}{after}{suffix}</svg>");
+                    let expected_child = if stays { child.as_str() } else { "" };
+                    let expected =
+                        format!("{OPEN}>{prefix}{before}{expected_child}{after}{suffix}</svg>");
+                    assert_eq!(sanitize(&source).svg, expected, "{source}");
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 1000);
 }

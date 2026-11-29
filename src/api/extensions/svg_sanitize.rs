@@ -419,7 +419,10 @@ impl State<'_> {
         if (is_root && name != "svg") || (outside && self.saw_root) {
             return false;
         }
-        if !self.drop_stack.is_empty() || !self.tag_allowed(name) {
+        if !self.drop_stack.is_empty()
+            || !self.tag_allowed(name)
+            || (!is_root && foreign_default_namespace(raw))
+        {
             if !self_close {
                 self.drop_stack.push(name.to_string());
             }
@@ -1082,4 +1085,19 @@ fn namespace_unwritable(name: &str, value: &str) -> bool {
         let decoded = decode_entities(value);
         decoded.is_empty() || decoded.contains(NAMESPACE_WS)
     }
+}
+
+/// A writable child declaration changes the element's namespace, so an
+/// allowed local name can still be foreign content (carve#6867).
+fn foreign_default_namespace(raw: &str) -> bool {
+    if !raw.contains("xmlns") {
+        return false;
+    }
+    parse_attrs(raw)
+        .into_iter()
+        .find(|(name, _)| *name == "xmlns")
+        .and_then(|(_, value)| value)
+        .is_some_and(|value| {
+            !namespace_unwritable("xmlns", value) && decode_entities(value) != SVG_NS
+        })
 }
