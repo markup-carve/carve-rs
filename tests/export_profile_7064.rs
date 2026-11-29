@@ -93,6 +93,35 @@ fn a_degraded_footnote_reference_does_not_export_its_definition() {
 }
 
 #[test]
+fn disallowed_reference_definitions_do_not_export() {
+    let tree = api::parse("[a]: https://example.com\n", &Options::default()).unwrap();
+    let minimal = ExportOptions {
+        profile: Profile::Minimal,
+        ..ExportOptions::default()
+    };
+    let written = export::to_plain_text(&tree, &minimal).unwrap();
+    assert_eq!(written.output, "\n");
+    assert_eq!(written.diagnostics.len(), 1);
+    assert_eq!(written.diagnostics[0].code, "profile-construct-degraded");
+}
+
+#[test]
+fn degraded_ruby_keeps_base_and_annotation() {
+    let tree = api::decode_tree(
+        r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"ruby","pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"漢"}],"annotation":[{"type":"text","value":"kan"}]}]}]}]}"#,
+    )
+    .unwrap();
+    let minimal = ExportOptions {
+        profile: Profile::Minimal,
+        ..ExportOptions::default()
+    };
+    assert_eq!(
+        export::to_plain_text(&tree, &minimal).unwrap().output,
+        "漢(kan)\n"
+    );
+}
+
+#[test]
 fn five_hundred_image_contexts_degrade_in_each_text_export() {
     let mut checked = 0;
     for container in 0..5 {

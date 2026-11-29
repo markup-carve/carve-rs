@@ -78,11 +78,11 @@ impl Filter<'_> {
                 continue;
             }
             if is_unwritten(ty(node)) {
-                if self.outside(node, block, depth) && ty(node) != "abbreviation_def" {
-                    self.report(node, &at, block, depth);
-                    if ty(node) == "footnote" {
-                        continue;
+                if self.outside(node, block, depth) {
+                    if ty(node) != "abbreviation_def" {
+                        self.report(node, &at, block, depth);
                     }
+                    continue;
                 }
                 out.push(self.node(node, &at, depth));
                 continue;
@@ -174,6 +174,9 @@ impl Filter<'_> {
         if let Some(text) = inline_leaf(node).or_else(|| self.inline_named(node)) {
             return text;
         }
+        if ty(node) == "ruby" {
+            return self.ruby_text(node);
+        }
         if ty(node) == "inline_extension" && sv(node, "name").is_some_and(|name| name.contains('.'))
         {
             return self.inlines(
@@ -215,6 +218,17 @@ impl Filter<'_> {
 
     fn inlines(&self, nodes: &[Value]) -> String {
         nodes.iter().map(|node| self.inline_text(node)).collect()
+    }
+
+    fn ruby_text(&self, node: &Value) -> String {
+        let mut out = String::new();
+        for pair in list(node, "pairs") {
+            out.push_str(&self.inlines(list(pair, "base")));
+            out.push('(');
+            out.push_str(&self.inlines(list(pair, "annotation")));
+            out.push(')');
+        }
+        out
     }
 
     fn degraded_blocks(&self, node: &Value) -> Vec<Value> {
