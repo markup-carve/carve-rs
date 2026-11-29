@@ -832,7 +832,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             other => events.push(other),
         }
     }
-    crate::jotdown::html::render_to_string(events.into_iter())
+    crate::jotdown::html::render_to_string_for_import(events.into_iter())
 }
 
 /// C2-M-026, C2-M-027: djot.js gives an authored id and every other attribute to the section, so the

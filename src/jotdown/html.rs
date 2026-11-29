@@ -35,6 +35,18 @@ where
     s
 }
 
+/// Render HTML for the Carve Djot import bridge, retaining authored footnote keys.
+pub(crate) fn render_to_string_for_import<'s, I>(events: I) -> String
+where
+    I: Iterator<Item = Event<'s>>,
+{
+    let mut s = String::new();
+    let mut renderer = Renderer::default();
+    renderer.carve_footnote_labels = true;
+    renderer.push_events(events, &mut s).unwrap();
+    s
+}
+
 #[derive(Clone)]
 /// Options for indentation of HTML output.
 pub struct Indentation {
@@ -301,6 +313,7 @@ pub struct Renderer<'s> {
     first_line: bool,
     ignore: bool,
     footnotes: Footnotes<'s>,
+    carve_footnote_labels: bool,
 }
 
 impl<'s> Renderer<'s> {
@@ -320,6 +333,7 @@ impl<'s> Renderer<'s> {
             first_line: true,
             ignore: false,
             footnotes: Footnotes::default(),
+            carve_footnote_labels: false,
         }
     }
 
@@ -677,13 +691,15 @@ impl<'s> Renderer<'s> {
                 Raw::Other => {}
             },
             Event::FootnoteReference(label) => {
-                let number = self.footnotes.reference(label);
+                let number = self.footnotes.reference(label.clone());
                 if self.img_alt_text == 0 {
-                    write!(
-                        out,
-                        r##"<a id="fnref{}" href="#fn{}" role="doc-noteref"><sup>{}</sup></a>"##,
-                        number, number, number
-                    )?;
+                    write!(out, r##"<a id="fnref{number}" href="#fn{number}" role="doc-noteref""##)?;
+                    if self.carve_footnote_labels {
+                        out.write_str(" data-carve-footnote-label=\"")?;
+                        write_attr(&label, out)?;
+                        out.write_char('"')?;
+                    }
+                    write!(out, "><sup>{number}</sup></a>")?;
                 }
             }
             Event::Symbol(sym) => write!(out, ":{sym}:")?,
@@ -732,9 +748,15 @@ impl<'s> Renderer<'s> {
             self.block(out, 0)?;
             out.write_str("<ol>")?;
 
-            while let Some((number, events)) = self.footnotes.next() {
+            while let Some((number, label, events)) = self.footnotes.next() {
                 self.block(out, 0)?;
-                write!(out, "<li id=\"fn{number}\">")?;
+                write!(out, "<li id=\"fn{number}\"")?;
+                if self.carve_footnote_labels {
+                    out.write_str(" data-carve-footnote-label=\"")?;
+                    write_attr(&label, out)?;
+                    out.write_char('"')?;
+                }
+                out.write_char('>')?;
 
                 let mut unclosed_para = false;
                 for e in events.into_iter().flatten() {
@@ -903,12 +925,12 @@ impl<'s> Footnotes<'s> {
 }
 
 impl<'s> Iterator for Footnotes<'s> {
-    type Item = (usize, Option<Vec<Event<'s>>>);
+    type Item = (usize, CowStr<'s>, Option<Vec<Event<'s>>>);
 
     fn next(&mut self) -> Option<Self::Item> {
         self.references.get(self.number).map(|label| {
             self.number += 1;
-            (self.number, self.events.remove(label))
+            (self.number, label.clone(), self.events.remove(label))
         })
     }
 }

@@ -1,0 +1,48 @@
+//! Port of Rust 0.1.14
+//! `a_djot_table_caption_and_an_empty_note_body_survive_import.rs::a_non_empty_footnote_body_is_untouched`
+//! for markup-carve/carve#7109.
+
+use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+
+fn imported(input: &str) -> (String, String) {
+    let carve = Carve::new();
+    let result = carve
+        .import_from(
+            input,
+            ImportFormat::Djot,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("Djot import succeeds");
+    let html = carve
+        .render_tree(&result.tree, &Options::default())
+        .expect("imported tree renders");
+    (result.source, html)
+}
+
+#[test]
+fn authored_djot_footnote_key_survives_import() {
+    let (source, _) = imported("x[^a]\n\n[^a]: y\n");
+    assert_eq!(source, "x[^a]\n\n[^a]: y\n");
+}
+
+#[test]
+fn generated_named_notes_keep_their_authored_keys() {
+    for n in 0..1000 {
+        let key = format!("note{n}x");
+        let first = if n % 2 == 0 { "before\n\n" } else { "" };
+        let again = if n % 3 == 0 {
+            format!(" and again[^{key}]")
+        } else {
+            String::new()
+        };
+        let source = format!("{first}text[^{key}]{again}\n\n[^{key}]: body{n}\n");
+        let (written, html) = imported(&source);
+        assert_eq!(
+            written.matches(&format!("[^{key}]")).count(),
+            2 + usize::from(n % 3 == 0),
+            "{source:?}: {written:?}"
+        );
+        assert!(html.contains(&format!("body{n}")), "{source:?}: {html}");
+    }
+}
