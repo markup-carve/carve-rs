@@ -969,6 +969,9 @@ fn image_node(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
     if !has(node, "alt") && node.get("decorative").and_then(V::as_bool) != Some(true) {
         w.unknown_alts.insert(id(node));
     }
+    if !has(node, "src") && !has(node, "key") {
+        w.unknown_srcs.insert(id(node));
+    }
     if let Some(raw) = raw_reference(w, node, flags) {
         w.raw_refs.push(raw.clone());
         return format!("!{raw}");

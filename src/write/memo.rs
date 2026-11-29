@@ -29,6 +29,7 @@ pub struct Snapshot {
     link_brackets: Vec<(usize, (usize, usize))>,
     case_eight_links: Vec<usize>,
     unknown_alts: Vec<usize>,
+    unknown_srcs: Vec<usize>,
     collapsed_reads: Vec<(usize, Vec<(String, bool)>)>,
     facts: Vec<(usize, Facts)>,
     wrap_points: Vec<(usize, Vec<usize>)>,
@@ -177,6 +178,7 @@ fn snapshot(w: &Writer<'_>, ids: &[usize]) -> Option<Snapshot> {
         link_brackets: entries(&w.link_brackets, ids),
         case_eight_links: members(&w.case_eight_links, ids),
         unknown_alts: members(&w.unknown_alts, ids),
+        unknown_srcs: members(&w.unknown_srcs, ids),
         collapsed_reads: entries(&w.collapsed_reads, ids),
         facts: w
             .facts
@@ -235,6 +237,7 @@ fn restore<'t>(w: &mut Writer<'t>, ids: &[usize], nodes: &[N<'t>], s: Snapshot) 
     put(&mut w.link_brackets, ids, s.link_brackets);
     put_set(&mut w.case_eight_links, ids, s.case_eight_links);
     put_set(&mut w.unknown_alts, ids, s.unknown_alts);
+    put_set(&mut w.unknown_srcs, ids, s.unknown_srcs);
     put(&mut w.collapsed_reads, ids, s.collapsed_reads);
     if let Some(f) = w.facts.as_mut() {
         put(f, ids, s.facts);

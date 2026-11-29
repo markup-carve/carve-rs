@@ -217,6 +217,8 @@ pub struct Writer<'t> {
     pub raw_refs: Vec<String>,
     /// C2-W-011: the images written whose alt text is unknown, reported as `image-alt-unknown` after the rounds.
     pub unknown_alts: AddrSet<usize>,
+    /// C2-W-011: the images written without a destination, reported as `image-src-unknown` after the rounds.
+    pub unknown_srcs: AddrSet<usize>,
     /// C2-W-088, C2-W-075: the rounds write every reference from the tree; the verbatim texts are taken after them.
     pub tree_refs: bool,
     /// C2-W-088: the rounds report the constructs behind a comparison's stop.
@@ -336,6 +338,7 @@ impl<'t> Writer<'t> {
             written_chars: 0,
             raw_refs: Vec::new(),
             unknown_alts: AddrSet::default(),
+            unknown_srcs: AddrSet::default(),
             tree_refs: false,
             tree_ref_ids: HashSet::new(),
             report_behind: false,
