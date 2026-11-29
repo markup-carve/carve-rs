@@ -1582,7 +1582,9 @@ impl<'a> Scanner<'_, '_, 'a> {
         else {
             return false;
         };
-        let bracket = &self.brackets[index];
+        let Some(bracket) = self.brackets.get(index) else {
+            return false;
+        };
         if bracket.kind != BKind::Plain {
             return false;
         }
@@ -1590,7 +1592,9 @@ impl<'a> Scanner<'_, '_, 'a> {
             return unformed;
         }
         let unformed = self.simple_unformed_bracket(bracket.inner);
-        self.brackets[index].plain_unformed = Some(unformed);
+        if let Some(bracket) = self.brackets.get_mut(index) {
+            bracket.plain_unformed = Some(unformed);
+        }
         unformed
     }
 
