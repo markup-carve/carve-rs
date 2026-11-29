@@ -404,8 +404,10 @@ impl Cx {
                 out.push(item);
                 continue;
             }
-            let kept = item.get("attrs").is_some();
-            if kind == "span" && (kept || item.get("lang").is_some() || item.get("dir").is_some()) {
+            let kept = ["attrs", "lang", "dir"]
+                .iter()
+                .any(|field| item.get(*field).is_some());
+            if kind == "span" && kept {
                 out.push(item);
                 continue;
             }

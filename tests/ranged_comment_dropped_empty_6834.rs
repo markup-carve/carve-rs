@@ -49,7 +49,12 @@ const CASES: &[(&str, &str, &[&str], bool)] = &[
         &["import-structure-repaired"],
         false,
     ),
-    ("<sup lang=\"de\"></sup>", "{#n#}y\n", &[], false),
+    (
+        "<sup lang=\"de\"></sup>",
+        "{#n#}y\n",
+        &["import-structure-repaired"],
+        false,
+    ),
     ("<a href=\"u\"></a>", "{#n#}y\n", &[], false),
     (
         "<strong><em title=\"x\"></em></strong>",
