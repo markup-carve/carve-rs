@@ -500,7 +500,9 @@ fn destination(value: &str, pipes: bool) -> String {
     let mut out = String::with_capacity(value.len());
     for (at, c) in value.char_indices() {
         let next = bytes.get(at + 1).copied().unwrap_or(b')');
-        if unmatched.contains(&at) || (c == '\\' && b"()\\".contains(&next)) || (pipes && c == '|')
+        if unmatched.contains(&at)
+            || (c == '\\' && (b"()\\".contains(&next) || (pipes && next == b'|')))
+            || (pipes && c == '|')
         {
             out.push('\\');
         }
