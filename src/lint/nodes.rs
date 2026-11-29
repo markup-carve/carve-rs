@@ -377,19 +377,48 @@ fn comment(item: &Item<'_>, sink: &mut Sink<'_>) {
         let rest = rest
             .get(..rest.find('\n').unwrap_or(rest.len()))
             .unwrap_or("");
-        // C2-I-072, C2-I-087: a label is glued to the `]` of its text, or follows `[^`; link text and `^[` take none.
-        // C2-I-077: only a comment that takes the label's closer leaves the label unclosed.
-        if let Some(open) = before.rfind('[')
-            && !before.get(open..).unwrap_or("").contains(']')
-            && (before.get(..open).is_some_and(|head| head.ends_with(']'))
-                || before
-                    .get(open + 1..)
-                    .is_some_and(|tail| tail.starts_with('^')))
-            && rest.contains(']')
+        // C2-I-077: report only when a comment takes a real label's closer.
+        if reference_label_open_before_comment(before)
+            && rest
+                .match_indices(']')
+                .any(|(at, _)| !escaped(rest.as_bytes(), at))
         {
             sink.emit_range("comment-in-reference-label", from, to, item.path(), &[], 0);
         }
     }
+}
+
+/// C2-I-010, C2-I-072, C2-I-087, C2-I-089: check bracket syntax, not just
+/// neighboring bytes. In an inline footnote, `[^` is an ordinary bracket.
+fn reference_label_open_before_comment(before: &str) -> bool {
+    let bytes = before.as_bytes();
+    let mut stack: Vec<(bool, bool)> = Vec::new(); // (inline footnote, label candidate)
+    let mut note_depth = 0usize;
+    let mut last_closer = None;
+    for (at, &byte) in bytes.iter().enumerate() {
+        if (byte != b'[' && byte != b']') || escaped(bytes, at) {
+            continue;
+        }
+        // C2-I-076: a label takes its source whole up to its next closer.
+        // Brackets inside it do not start another bracket pair.
+        if stack.last().is_some_and(|(_, candidate)| *candidate) && byte == b'[' {
+            continue;
+        }
+        if byte == b']' {
+            if let Some((note, candidate)) = stack.pop() {
+                note_depth -= usize::from(note);
+                last_closer = (!note && !candidate).then_some(at);
+            }
+            continue;
+        }
+        let in_note = note_depth != 0;
+        let note = !in_note && at > 0 && bytes[at - 1] == b'^' && !escaped(bytes, at - 1);
+        let glued = at > 0 && last_closer == Some(at - 1);
+        let footnote_ref = !in_note && !note && bytes.get(at + 1) == Some(&b'^');
+        stack.push((note, !note && (glued || footnote_ref)));
+        note_depth += usize::from(note);
+    }
+    stack.last().is_some_and(|(_, candidate)| *candidate)
 }
 
 fn escaped(text: &[u8], at: usize) -> bool {

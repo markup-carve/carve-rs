@@ -65,6 +65,63 @@ fn a_footnote_label_reports() {
 }
 
 #[test]
+fn comment_needs_a_real_reference_label_opener() {
+    for source in [
+        "\\[^a %% b]\n",
+        "x ^[^a %% b] y\n",
+        "[x\\][a %% b]\n",
+        "[x]\\[a %% b]\n",
+        "x ^[a [^b %% c] y]\n",
+        "[x][a %% b\\]\n",
+    ] {
+        assert_eq!(findings(source, &[]), Vec::<String>::new(), "{source:?}");
+    }
+    for source in [
+        "[x][a %% b]\n",
+        "[^a %% b]\n",
+        "[x][a[b %% c]\n",
+        "[^a[b %% c]\n",
+        "x ^[a [x][b %% c] y]\n",
+    ] {
+        assert!(
+            findings(source, &[])
+                .iter()
+                .any(|finding| finding.contains("comment-in-reference-label")),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn escaped_and_inline_note_labels_stay_clear_across_1200_surroundings() {
+    let cases = ["\\[^a %% b]", "x ^[^a %% b] y", "[x\\][a %% b]"];
+    let containers = ["", "> ", "- ", "1. "];
+    let shifts = ["", " ", "  ", "   "];
+    let prefixes = ["", "x ", "[q] ", "\\[ ", "`c` "];
+    let suffixes = ["", " z", " [q]", " *z*", " `x`"];
+    let mut checked = 0;
+    for case in cases {
+        for container in containers {
+            for shift in shifts {
+                for prefix in prefixes {
+                    for suffix in suffixes {
+                        let source = format!("{container}{shift}{prefix}{case}{suffix}\n");
+                        assert!(
+                            findings(&source, &[])
+                                .iter()
+                                .all(|finding| !finding.contains("comment-in-reference-label")),
+                            "{source:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 1200);
+}
+
+#[test]
 fn link_text_and_a_shortcut_take_no_label() {
     assert_eq!(
         findings("[a %% b][r]\n\n[r]: /u\n", &[]),
