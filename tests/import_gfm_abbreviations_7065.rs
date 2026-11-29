@@ -55,6 +55,18 @@ fn definition_immediately_before_text_keeps_both_lines() {
 }
 
 #[test]
+fn definition_followed_by_multiline_inline_keeps_the_suffix() {
+    for (input, suffix) in [
+        ("*[A]: **foo\nbar**\n", "bar"),
+        ("*[A]: [foo\nbar](x)\n", "bar"),
+        ("*[A]: `foo\nbar`\n", "bar"),
+    ] {
+        let source = gfm(input);
+        assert!(source.contains(suffix), "{input:?}: {source}");
+    }
+}
+
+#[test]
 fn nonbreaking_space_in_definition_expansion_is_preserved() {
     assert_eq!(gfm("*[A]: word\u{a0}\n"), "*[A]: word\u{a0}\n");
 }

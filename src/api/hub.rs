@@ -197,6 +197,11 @@ fn mark_abbreviation_paragraph<'a>(
     let Some((definitions, count, complete)) = abbreviation_paragraph(node, lines) else {
         return;
     };
+    // A line break inside emphasis or a link is nested in Comrak's tree.
+    // A code span may hold a literal newline and expose no break at all.
+    if !complete && count_inline_breaks(node) < count {
+        return;
+    }
     let block = NodeValue::HtmlBlock(NodeHtmlBlock {
         literal: format!(
             "<template data-carve-abbreviations>{}</template>\n",
@@ -211,21 +216,51 @@ fn mark_abbreviation_paragraph<'a>(
         }
     } else {
         node.insert_before(arena.alloc(block.into()));
-        let mut breaks = 0;
-        for child in node.children().collect::<Vec<_>>() {
-            let line_end = matches!(
+        let mut remaining = count;
+        strip_definition_prefix(node, &mut remaining);
+    }
+}
+
+fn count_inline_breaks(node: comrak::nodes::Node<'_>) -> usize {
+    use comrak::nodes::NodeValue;
+    node.descendants()
+        .filter(|child| {
+            matches!(
                 child.data.borrow().value,
                 NodeValue::SoftBreak | NodeValue::LineBreak
-            );
+            )
+        })
+        .count()
+}
+
+/// Remove a definition's source lines, retaining the inline tree after its
+/// final break even when that break is inside a styled or linked node.
+fn strip_definition_prefix(node: comrak::nodes::Node<'_>, remaining: &mut usize) -> bool {
+    use comrak::nodes::NodeValue;
+    for child in node.children().collect::<Vec<_>>() {
+        let line_end = matches!(
+            child.data.borrow().value,
+            NodeValue::SoftBreak | NodeValue::LineBreak
+        );
+        if line_end {
             child.detach();
-            if line_end {
-                breaks += 1;
-                if breaks == count {
-                    break;
-                }
+            *remaining -= 1;
+            if *remaining == 0 {
+                return true;
             }
+        } else if child.children().next().is_some() {
+            if strip_definition_prefix(child, remaining) {
+                if child.children().next().is_none() {
+                    child.detach();
+                }
+                return true;
+            }
+            child.detach();
+        } else {
+            child.detach();
         }
     }
+    false
 }
 
 fn rewrite_inline_html<'a>(
