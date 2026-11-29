@@ -589,8 +589,8 @@ fn equal_nodes(
     zipped.then_some(same)
 }
 
-/// [`equal_objects`] of a JSON node and a typed node of the same type, the two
-/// sorted field lists walked side by side; `None` for any other pair.
+/// [`equal_objects`] of a JSON node and a typed node of the same type.
+/// JSON object order is independent of the typed node's field order.
 fn equal_json_node(
     a: V<'_>,
     b: V<'_>,
@@ -607,18 +607,57 @@ fn equal_json_node(
     }
     let inner = inner_marks(a, b, name == "table", span_marks, unmarked);
     let fields = results().get(name);
-    let mut left = map.iter().filter(|(k, _)| !skipped_in(a, fields, k, inner));
     let mut same = true;
+    let mut count = 0;
     node.view_each(&mut |kr, q| {
         if !same || skipped_in(b, fields, kr, inner) {
             return;
         }
-        same = match left.next() {
-            Some((kl, p)) => kl == kr && equal_field(kl, V::Json(p), q, joined, inner, unmarked),
-            None => false,
+        same = match crate::view::json_field(value, kr) {
+            Some(p) if !skipped_in(a, fields, kr, inner) => {
+                count += 1;
+                equal_field(kr, V::Json(p), q, joined, inner, unmarked)
+            }
+            _ => false,
         };
     });
-    Some((same && left.next().is_none()) || unset_alt_equal(a, b))
+    let fields_left = map
+        .keys()
+        .filter(|k| !skipped_in(a, fields, k, inner))
+        .count();
+    Some((same && count == fields_left) || unset_alt_equal(a, b))
+}
+
+fn equal_json_fields(
+    a: V<'_>,
+    b: V<'_>,
+    joined: (Option<&str>, Option<&str>),
+    inner: bool,
+    unmarked: bool,
+) -> Option<bool> {
+    let V::Json(value @ Value::Object(map)) = a else {
+        return None;
+    };
+    let (left_fields, right_fields) = (result_fields(a), result_fields(b));
+    let mut same = true;
+    let mut count = 0;
+    b.each(&mut |key, right| {
+        if !same || skipped_in(b, right_fields, key, inner) {
+            return;
+        }
+        same = match crate::view::json_field(value, key) {
+            Some(left) if !skipped_in(a, left_fields, key, inner) => {
+                count += 1;
+                equal_field(key, V::Json(left), right, joined, inner, unmarked)
+            }
+            _ => false,
+        };
+    });
+    let fields_left = map
+        .keys()
+        .filter(|key| !skipped_in(a, left_fields, key, inner))
+        .count();
+    Some(same && count == fields_left)
 }
 
 fn equal_objects(
@@ -681,6 +720,9 @@ fn equal_fields_of(
         return same;
     }
     let inner = inner_marks(a, b, ty(a) == "table", span_marks, unmarked);
+    if let Some(same) = equal_json_fields(a, b, (lv, rv), inner, unmarked) {
+        return same;
+    }
     if let Some(same) = equal_nodes(a, b, (lv, rv), inner, unmarked) {
         return same;
     }
@@ -989,5 +1031,22 @@ mod tests {
             &paragraph(&[text("a"), text("b")]),
             &paragraph(&[text("ab")])
         ));
+    }
+
+    #[test]
+    fn json_object_field_order_does_not_change_tree_equality() {
+        let first = json!({
+            "type": "paragraph",
+            "children": [{ "type": "text", "value": "one" }],
+        });
+        let second = json!({
+            "children": [{ "value": "one", "type": "text" }],
+            "type": "paragraph",
+        });
+        assert_ne!(
+            first.as_object().unwrap().keys().next(),
+            second.as_object().unwrap().keys().next()
+        );
+        assert!(trees_equal(&first, &second));
     }
 }

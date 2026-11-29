@@ -6,19 +6,14 @@
 use crate::ast::{Attrs, Document, Marker, Node, Pos, Task};
 use serde_json::Value;
 
-/// `value[key]`. A node object holds a few keys, which a scan finds faster
-/// than the map's ordered search; `type` sorts near the end.
+/// `value[key]`. A node has few fields, so a linear scan of the compact
+/// insertion-order map avoids a hash for each writer field read.
 pub(crate) fn json_field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    let map = value.as_object()?;
-    if map.len() > 16 {
-        return map.get(key);
-    }
-    let found = if key == "type" {
-        map.iter().rev().find(|(k, _)| k.as_str() == key)
-    } else {
-        map.iter().find(|(k, _)| k.as_str() == key)
-    };
-    found.map(|(_, v)| v)
+    value
+        .as_object()?
+        .iter()
+        .find(|(name, _)| name.as_str() == key)
+        .map(|(_, value)| value)
 }
 
 /// Whether an object at or below `value` satisfies `hit`. One pass over each
