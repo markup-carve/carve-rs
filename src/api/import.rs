@@ -3,6 +3,8 @@
 use super::{Entry, Error, Tree};
 use serde_json::Value;
 
+mod fragments;
+
 /// The editor that wrote the HTML, the option `adapter` (C2-M-102).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ImportAdapter {
@@ -165,11 +167,12 @@ pub struct Imported {
 ///
 /// Returns an import or writer error if the document cannot be converted.
 pub fn try_migrate_markdown_for_directory(source: &str) -> Result<Imported, Error> {
-    super::Carve::new().import_from(
+    super::Carve::new().import_from_with(
         source,
         super::ImportFormat::Gfm,
-        &ImportOptions::default(),
+        ImportOptions::default(),
         &LossOptions::default(),
+        false,
     )
 }
 
@@ -494,14 +497,26 @@ impl super::Carve {
         opts: &ImportOptions,
         limits: &LossOptions,
     ) -> Result<Imported, Error> {
+        self.import_from_with(input, format, *opts, limits, true)
+    }
+
+    fn import_from_with(
+        &self,
+        input: &str,
+        format: super::ImportFormat,
+        opts: ImportOptions,
+        limits: &LossOptions,
+        repair_local_fragments: bool,
+    ) -> Result<Imported, Error> {
         if format == super::ImportFormat::Html {
-            return self.import_document_with(input, opts, limits);
+            return self.import_document_with(input, &opts, limits);
         }
         if opts.list_table {
             return Err(Error::option("listTable", "HTML only"));
         }
         let mut sink = super::hub::Sink::default();
         let html = super::hub::to_html(input, format, &mut sink)?;
+        let has_local_fragment = format == super::ImportFormat::Gfm && html.contains("href=\"#");
         let mut imported = run(&html, true, opts.adapter, false, None)?;
         imported.tree = super::hub::finish(imported.tree, &sink);
         imported.facts = None;
@@ -515,7 +530,12 @@ impl super::Carve {
                 e.range = None;
             }
         }
-        self.finish_import(imported, *opts, limits)
+        if repair_local_fragments && has_local_fragment {
+            imported
+                .diagnostics
+                .extend(fragments::rewrite(self, &mut imported.tree));
+        }
+        self.finish_import(imported, opts, limits)
     }
 
     fn finish_import(

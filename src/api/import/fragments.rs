@@ -1,0 +1,363 @@
+//! The single-file GFM heading fragment fixup of carve#3323 and carve#7024.
+
+use crate::api::{Carve, Entry, Options, Tree};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+
+struct LinkSite {
+    path: String,
+    href: String,
+}
+
+struct Sites {
+    links: Vec<LinkSite>,
+    simple: bool,
+    headings: Vec<String>,
+}
+
+/// Rewrite only local links with a unique case-only heading target. The HTML
+/// renderer supplies all actual ids, including generated footnote ids, so an
+/// exact target always wins over a heading alias.
+pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
+    let sites = link_sites(value);
+    if sites.links.is_empty() {
+        return Vec::new();
+    }
+    if sites.simple && !sites.headings.is_empty() {
+        let (aliases, ids) = simple_targets(&sites.headings);
+        return rewrite_links(value, sites.links, &aliases, &ids);
+    }
+    let Ok(tree) = Tree::trusted_imported(value.clone()) else {
+        return Vec::new();
+    };
+    let arena = crate::Arena::new();
+    let mut resolved = tree.document().in_arena(&arena);
+    crate::resolve::resolve(&mut resolved, &Options::default(), &arena);
+    let mut aliases = HashMap::new();
+    for node in &*resolved.children {
+        collect_headings(node, &mut aliases, 0);
+    }
+    if aliases.is_empty() {
+        return Vec::new();
+    }
+    let Ok(html) = host.render_tree(&tree, &Options::default()) else {
+        return Vec::new();
+    };
+    let mut ids = rendered_ids(&html);
+    authored_ids(value, &mut ids);
+    rewrite_links(value, sites.links, &aliases, &ids)
+}
+
+fn rewrite_links(
+    value: &mut Value,
+    links: Vec<LinkSite>,
+    aliases: &HashMap<String, Option<String>>,
+    ids: &HashSet<String>,
+) -> Vec<Entry> {
+    let mut diagnostics = Vec::new();
+    for link in links {
+        if let Some(entry) = rewrite_link(value, &link, aliases, ids) {
+            diagnostics.push(entry);
+        }
+    }
+    diagnostics
+}
+
+fn link_sites(value: &Value) -> Sites {
+    let mut sites = Sites {
+        links: Vec::new(),
+        simple: true,
+        headings: Vec::new(),
+    };
+    visit_sites(value, &mut String::new(), &mut sites, 0);
+    sites
+}
+
+fn visit_sites(value: &Value, path: &mut String, sites: &mut Sites, depth: usize) {
+    if depth > crate::resolve::WALK_CAP + 16 {
+        sites.simple = false;
+        return;
+    }
+    match value {
+        Value::Array(items) => {
+            for (at, child) in items.iter().enumerate() {
+                if child.get("type").and_then(Value::as_str) == Some("text")
+                    || is_plain_paragraph(child)
+                {
+                    continue;
+                }
+                let len = path.len();
+                path.push('/');
+                let _ = write!(path, "{at}");
+                visit_sites(child, path, sites, depth + 1);
+                path.truncate(len);
+            }
+        }
+        Value::Object(map) => visit_site_object(map, path, sites, depth),
+        _ => {}
+    }
+}
+
+fn is_plain_paragraph(value: &Value) -> bool {
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    map.len() == 2
+        && map.get("type").and_then(Value::as_str) == Some("paragraph")
+        && map
+            .get("children")
+            .and_then(Value::as_array)
+            .is_some_and(|children| {
+                children
+                    .iter()
+                    .all(|child| child.get("type").and_then(Value::as_str) == Some("text"))
+            })
+}
+
+fn visit_site_object(
+    map: &serde_json::Map<String, Value>,
+    path: &mut String,
+    sites: &mut Sites,
+    depth: usize,
+) {
+    let ty = map.get("type").and_then(Value::as_str);
+    inspect_simple(map, ty, sites);
+    if ty == Some("link")
+        && !map.contains_key("ref")
+        && map
+            .get("targetKind")
+            .and_then(Value::as_str)
+            .is_none_or(|kind| kind == "url")
+        && let Some(href) = map.get("href").and_then(Value::as_str)
+        && href.starts_with('#')
+        && href.len() > 1
+    {
+        sites.links.push(LinkSite {
+            path: path.clone(),
+            href: href.to_owned(),
+        });
+    }
+    for (key, child) in map {
+        if !matches!(key.as_str(), "attrs" | "pos" | "data" | "extensions")
+            && (child.is_array() || child.is_object())
+        {
+            let len = path.len();
+            path.push('/');
+            if key.contains(['~', '/']) {
+                path.push_str(&key.replace('~', "~0").replace('/', "~1"));
+            } else {
+                path.push_str(key);
+            }
+            visit_sites(child, path, sites, depth + 1);
+            path.truncate(len);
+        }
+    }
+}
+
+fn inspect_simple(map: &serde_json::Map<String, Value>, ty: Option<&str>, sites: &mut Sites) {
+    if map.contains_key("attrs") {
+        sites.simple = false;
+    }
+    match ty {
+        Some(
+            "document" | "paragraph" | "link" | "text" | "block_quote" | "list" | "list_item"
+            | "thematic_break" | "code_block" | "soft_break" | "hard_break",
+        )
+        | None => {}
+        Some("heading") => {
+            if let Some(text) = simple_heading_text(map) {
+                sites.headings.push(text);
+            } else {
+                sites.simple = false;
+            }
+        }
+        Some(_) => sites.simple = false,
+    }
+}
+
+fn simple_targets(headings: &[String]) -> (HashMap<String, Option<String>>, HashSet<String>) {
+    let mut taken = crate::resolve::slug::Taken::default();
+    let mut aliases = HashMap::new();
+    let mut ids = HashSet::new();
+    for heading in headings {
+        let slug = crate::resolve::slug::slug(heading, Options::default().heading_ids);
+        let id = taken.unique(&slug);
+        ids.insert(id.clone());
+        // CARVE-P2-031: collision suffixes do not gain case-only aliases.
+        if id == slug {
+            aliases
+                .entry(id.to_lowercase())
+                .and_modify(|previous: &mut Option<String>| {
+                    if previous.as_deref() != Some(id.as_str()) {
+                        *previous = None;
+                    }
+                })
+                .or_insert_with(|| Some(id));
+        }
+    }
+    (aliases, ids)
+}
+
+fn simple_heading_text(map: &serde_json::Map<String, Value>) -> Option<String> {
+    let children = map.get("children")?.as_array()?;
+    let mut text = String::new();
+    for child in children {
+        if child.get("type")?.as_str()? != "text" {
+            return None;
+        }
+        text.push_str(child.get("value")?.as_str()?);
+    }
+    Some(text)
+}
+
+fn collect_headings(
+    node: &crate::ast::Node<'_>,
+    aliases: &mut HashMap<String, Option<String>>,
+    depth: usize,
+) {
+    if depth > crate::resolve::WALK_CAP {
+        return;
+    }
+    if let crate::ast::Node::Heading(heading) = node
+        && let Some(id) = heading
+            .attrs
+            .and_then(|attrs| attrs.id)
+            .or(heading.generated_id)
+    {
+        // CARVE-P2-031: generated collision suffixes differ from Markdown's,
+        // so a suffixed heading id has no case-only alias.
+        if heading.attrs.and_then(|attrs| attrs.id).is_none()
+            && id
+                != crate::resolve::slug::slug(
+                    &crate::resolve::plain::text_of(heading.children),
+                    Options::default().heading_ids,
+                )
+        {
+            return;
+        }
+        let key = id.to_lowercase();
+        aliases
+            .entry(key)
+            .and_modify(|previous| {
+                if previous.as_deref() != Some(id) {
+                    *previous = None;
+                }
+            })
+            .or_insert_with(|| Some(id.to_owned()));
+    }
+    node.for_each_child(&mut |child| collect_headings(child, aliases, depth + 1));
+}
+
+fn rendered_ids(html: &str) -> HashSet<String> {
+    let dom = crate::import::parse::fragment(html);
+    let mut ids = HashSet::new();
+    for at in 0..dom.nodes.len() {
+        if let Some(id) = dom.attr(at, "id") {
+            ids.insert(id.to_owned());
+        }
+        if dom.is(at, "a")
+            && let Some(name) = dom.attr(at, "name")
+        {
+            ids.insert(name.to_owned());
+        }
+    }
+    ids
+}
+
+fn authored_ids(value: &Value, ids: &mut HashSet<String>) {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(items) => pending.extend(items),
+            Value::Object(map) => {
+                if let Some(id) = map
+                    .get("attrs")
+                    .and_then(|attrs| attrs.get("id"))
+                    .and_then(Value::as_str)
+                {
+                    ids.insert(id.to_owned());
+                }
+                if matches!(
+                    map.get("type").and_then(Value::as_str),
+                    Some("raw_inline" | "raw_block")
+                ) && map.get("format").and_then(Value::as_str) == Some("html")
+                    && let Some(raw) = map.get("value").and_then(Value::as_str)
+                {
+                    ids.extend(rendered_ids(raw));
+                }
+                pending.extend(map.values());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn rewrite_link(
+    value: &mut Value,
+    link: &LinkSite,
+    aliases: &HashMap<String, Option<String>>,
+    ids: &HashSet<String>,
+) -> Option<Entry> {
+    let fragment = decode_fragment(link.href.strip_prefix('#')?)?;
+    if ids.contains(&fragment) {
+        return None;
+    }
+    let target = aliases.get(&fragment.to_lowercase())?.as_deref()?;
+    if target == fragment {
+        return None;
+    }
+    let encoded = encode_fragment(target);
+    let node = value.pointer_mut(&link.path)?.as_object_mut()?;
+    node.insert("href".into(), Value::String(format!("#{encoded}")));
+    Some(Entry {
+        code: "link-fragment-case-rewritten".into(),
+        severity: "hint".into(),
+        channel: "parse".into(),
+        message: format!(
+            "Rewrote link fragment #{fragment} to #{encoded}, the one heading id it matches without regard to case."
+        ),
+        path: Some(link.path.clone()),
+        range: None,
+        file: None,
+        foreign_type: None,
+        included_by: Vec::new(),
+    })
+}
+
+fn decode_fragment(value: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(value.len());
+    let source = value.as_bytes();
+    let mut at = 0;
+    while let Some(&byte) = source.get(at) {
+        if byte == b'%' {
+            let digits = source.get(at + 1..at + 3)?;
+            let hex = std::str::from_utf8(digits).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            at += 3;
+        } else {
+            bytes.push(byte);
+            at += 1;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn encode_fragment(value: &str) -> String {
+    use std::fmt::Write as _;
+    let mut encoded = String::new();
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric()
+            || matches!(ch, '-' | '_' | '.' | '!' | '~' | '*' | '\'' | '(' | ')')
+            || (!ch.is_ascii() && !ch.is_whitespace() && !ch.is_control())
+        {
+            encoded.push(ch);
+        } else {
+            let mut buffer = [0; 4];
+            for byte in ch.encode_utf8(&mut buffer).bytes() {
+                let _ = write!(encoded, "%{byte:02X}");
+            }
+        }
+    }
+    encoded
+}
