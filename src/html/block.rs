@@ -24,7 +24,7 @@ pub(super) fn visible(n: &Node) -> bool {
     }
 }
 
-/// A node list that holds only comments, breaks and blank text (C2-H-019).
+/// A node list that holds only comments and omitted breaks (C2-H-019).
 pub(super) fn comments_only(nodes: &[Node]) -> bool {
     comments_only_with_critic(nodes, false)
 }
@@ -37,7 +37,6 @@ pub(super) fn comments_only_with_critic(nodes: &[Node], critic: bool) -> bool {
         && nodes.iter().all(|n| match n {
             Node::Comment(_) | Node::SoftBreak(_) | Node::HardBreak(_) => true,
             Node::CriticComment(_) => critic,
-            Node::Text(t) => t.value.trim_matches([' ', '\t', '\n']).is_empty(),
             _ => false,
         })
         && hard_breaks_dropped(nodes, &comment)

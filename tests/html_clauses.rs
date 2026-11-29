@@ -5,6 +5,31 @@ fn html(src: &str) -> String {
 }
 
 #[test]
+fn c2_h_139_unresolved_reference_quotes_only_the_named_value_chars() {
+    for (source, expected) in [
+        ("[][a]{x=#}", "<p>[][a]{x=#}</p>"),
+        ("[a][e]{k=a=b}", "<p>[a][e]{k=a=b}</p>"),
+        ("[a][e]{k=a?b}", "<p>[a][e]{k=a?b}</p>"),
+        ("[a][e]{k='a b'}", "<p>[a][e]{k=\"a b\"}</p>"),
+        ("[a][e]{k='a|b'}", "<p>[a][e]{k=\"a|b\"}</p>"),
+    ] {
+        assert_eq!(html(source), expected, "{source}");
+    }
+}
+
+#[test]
+fn c2_h_019_comment_paragraph_keeps_authored_whitespace_text() {
+    for (source, expected) in [
+        ("{%%} {%%}", "<p> </p>"),
+        ("{%%}\t{%%}", "<p>\t</p>"),
+        ("{%%}{%%}", ""),
+        ("> {%%} {%%}", "<blockquote><p> </p></blockquote>"),
+    ] {
+        assert_eq!(html(source), expected, "{source}");
+    }
+}
+
+#[test]
 fn c2_h_168_static_math_keeps_the_core_span_in_every_host() {
     let cases = [
         (
