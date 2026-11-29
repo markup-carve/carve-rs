@@ -1110,7 +1110,12 @@ fn resolve_abbreviation_children(
 fn inline_container(kind: &str) -> bool {
     matches!(
         kind,
-        "paragraph" | "heading" | "caption" | "definition_term" | "line_block_line"
+        "paragraph"
+            | "cell_paragraph"
+            | "heading"
+            | "caption"
+            | "definition_term"
+            | "line_block_line"
     ) || crate::import::attrs::is_nesting_inline(kind)
 }
 

@@ -99,6 +99,14 @@ fn word_boundaries_across_semantic_spans_follow_the_carve_parser() {
 }
 
 #[test]
+fn word_boundaries_inside_a_gfm_table_cell_are_kept() {
+    let source = gfm("*[A]: Apple\n\n| x |\n|---|\n| pre**A**post |\n");
+    assert!(source.contains("|="), "{source}");
+    assert!(source.contains("pre"), "{source}");
+    assert!(source.contains("post"), "{source}");
+}
+
+#[test]
 fn five_hundred_abbreviation_variants_keep_definitions_and_semantic_spans() {
     for index in 0..500 {
         let key = format!("K{index}");
