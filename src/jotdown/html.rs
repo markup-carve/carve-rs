@@ -691,15 +691,13 @@ impl<'s> Renderer<'s> {
                 Raw::Other => {}
             },
             Event::FootnoteReference(label) => {
-                let number = self.footnotes.reference(label.clone());
+                let number = self.footnotes.reference(label);
                 if self.img_alt_text == 0 {
-                    write!(out, r##"<a id="fnref{number}" href="#fn{number}" role="doc-noteref""##)?;
-                    if self.carve_footnote_labels {
-                        out.write_str(" data-carve-footnote-label=\"")?;
-                        write_attr(&label, out)?;
-                        out.write_char('"')?;
-                    }
-                    write!(out, "><sup>{number}</sup></a>")?;
+                    write!(
+                        out,
+                        r##"<a id="fnref{}" href="#fn{}" role="doc-noteref"><sup>{}</sup></a>"##,
+                        number, number, number
+                    )?;
                 }
             }
             Event::Symbol(sym) => write!(out, ":{sym}:")?,
