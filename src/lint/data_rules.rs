@@ -730,6 +730,10 @@ fn line_literal_mask(line: &LineRec<'_>, possible: &[(usize, bool, &str)]) -> u6
 }
 
 fn run_lines(records: &Records<'_>, cache: &mut Cache, out: &mut Vec<Diagnostic>) {
+    let quote_fence = cache
+        .line_rules
+        .iter()
+        .any(|rule| rule.id == "quote-fence-ends-the-quote-above");
     let mut leaves: Vec<&str> = Vec::new();
     let possible = possible_line_literals(records, &cache.literals);
     let mut by_key: Small<u64, usize> = HashMap::default();
@@ -795,7 +799,48 @@ fn run_lines(records: &Records<'_>, cache: &mut Cache, out: &mut Vec<Diagnostic>
             }
             run_rule(*rule, records, Subject::Line(index), index, out, &path);
         }
+        if quote_fence {
+            report_list_quote_fence(records, index, out);
+        }
     }
+}
+
+/// The raw-line model misses a quote mark behind a list marker on the prior line.
+fn report_list_quote_fence(records: &Records<'_>, index: usize, out: &mut Vec<Diagnostic>) {
+    let Some(previous) = index.checked_sub(1).and_then(|at| records.lines.get(at)) else {
+        return;
+    };
+    let line = &records.lines[index];
+    if !line.text.contains("::: >")
+        || compiled().verbatim_leaves.contains(&line.leaf_kind)
+        || previous.quote_depth() <= line.quote_depth()
+        || previous
+            .text
+            .trim_start_matches([' ', '\t'])
+            .starts_with('>')
+    {
+        return;
+    }
+    let trimmed = line.text.trim_end_matches([' ', '\t']);
+    let opener = trimmed.trim_start_matches([' ', '\t']);
+    if !opener.starts_with("::: >") {
+        return;
+    }
+    let start = line.start + trimmed.len() - opener.len();
+    let Some(owner_column) = records.quote_item_column(index - 1, index) else {
+        return;
+    };
+    if records.column_at(start, line.quote_depth()) < owner_column {
+        return;
+    }
+    let mut finding = Diagnostic::new(
+        "quote-fence-ends-the-quote-above",
+        &[],
+        None,
+        Some(records.positions().pos(start, line.start + trimmed.len())),
+    );
+    finding.path = Some(records.line_path(index));
+    out.push(finding);
 }
 
 /// What a block's bucket is keyed by: its type, its parent's type, its `attributed` and `image_line`,

@@ -408,6 +408,10 @@ impl<'a> LineRec<'a> {
     pub fn body(&self) -> &'a str {
         self.body
     }
+
+    pub fn quote_depth(&self) -> usize {
+        self.quote_depth
+    }
 }
 
 /// A block record for a node a block rule can select; the fields that scan the source are read on demand.
@@ -992,6 +996,27 @@ struct TableLines {
 }
 
 impl<'a> Records<'a> {
+    /// The first item's content column when a quoted line belongs to a list item
+    /// that also contains the following line.
+    pub fn quote_item_column(&self, previous: usize, current: usize) -> Option<usize> {
+        let mut holder = self.lines.get(previous)?.leaf.and_then(|leaf| {
+            self.ranges
+                .get(leaf as usize)
+                .and_then(|range| range.holder)
+        });
+        while let Some(at) = holder {
+            let entry = self.holders.get(at as usize)?;
+            if let Some(range) = entry.range.and_then(|id| self.ranges.get(id as usize))
+                && range.kind == "list_item"
+            {
+                return (range.start_line <= current + 1 && range.end_line > current)
+                    .then(|| self.owner(Some(at)).0);
+            }
+            holder = entry.up;
+        }
+        None
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         source: &'a str,
