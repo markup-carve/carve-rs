@@ -3376,7 +3376,11 @@ fn compare_group<'t>(
     }
     // With no reported construct or escape, the first spelling offers no
     // missing opener for the authored shortcut to recover.
-    if !round.equal && round.try_authored && (!c.constructs.is_empty() || !c.escapes.is_empty()) {
+    if !round.equal
+        && round.try_authored
+        && c.constructs.len() <= 1
+        && (!c.constructs.is_empty() || !c.escapes.is_empty())
+    {
         round.try_authored = false;
         if let Some(lines) = counter::authored_capped_paragraph(
             w,
