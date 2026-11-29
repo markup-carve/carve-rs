@@ -27,6 +27,19 @@ fn authored_djot_footnote_key_survives_import() {
 }
 
 #[test]
+fn named_notes_keep_keys_in_quotes_and_html_attributes() {
+    for (key, reference) in [("a&b", "x"), ("n-2", "x"), ("abc", "> x")] {
+        let input = format!("{reference}[^{key}]\n\n[^{key}]: body\n");
+        let (written, _) = imported(&input);
+        assert_eq!(
+            written.matches(&format!("[^{key}]")).count(),
+            2,
+            "{input:?}: {written:?}"
+        );
+    }
+}
+
+#[test]
 fn generated_named_notes_keep_their_authored_keys() {
     for n in 0..1000 {
         let key = format!("note{n}x");
