@@ -86,6 +86,8 @@ struct Scanner<'r, 'e, 'a> {
     text_from: Option<usize>,
     brackets: Vec<Bracket>,
     open_delims: Vec<DepthMark>,
+    /// Lookahead results for capped closers; ordinary brackets never populate it.
+    plain_unformed: Option<HashMap<usize, bool>>,
     last_star: Option<usize>,
     last_slash: Option<usize>,
     /// No unescaped `]` follows this offset.
@@ -366,6 +368,7 @@ fn scan_pass<'a>(
         text_from: None,
         brackets,
         open_delims,
+        plain_unformed: None,
         last_star: None,
         last_slash: None,
         no_label_from: None,
@@ -1506,9 +1509,14 @@ impl<'a> Scanner<'_, '_, 'a> {
             .open_delims
             .get(base..)
             .and_then(|marks| marks.iter().rposition(|m| m.mark == mark && !m.braced));
-        if can_close && pair.is_none() && !self.depth_room() && self.transparent_unformed_bracket()
+        if can_close
+            && pair.is_none()
+            && !self.depth_room()
+            && self.closer_past_plain_brackets(mark)
         {
-            return self.depth_bare(at, mark);
+            // The delimiter pass can pair through these pending plain brackets.
+            // Keep this token, but leave the depth stack alone until they settle.
+            return true;
         }
         if can_close && let Some(j) = pair {
             let opener = self.open_delims.get(base + j).map_or(at, |entry| entry.at);
@@ -1555,30 +1563,47 @@ impl<'a> Scanner<'_, '_, 'a> {
     }
 
     /// C2-I-006: a simple bracket that forms no construct bounds no delimiter.
-    fn transparent_unformed_bracket(&mut self) -> bool {
+    fn closer_past_plain_brackets(&mut self, mark: char) -> bool {
         let Some(top) = self.brackets.last() else {
             return false;
         };
-        let inherited = self
+        let base = top.delim_base;
+        let Some(opener) = self.open_delims.get(..base).and_then(|marks| {
+            marks
+                .iter()
+                .rposition(|entry| entry.mark == mark && !entry.braced)
+        }) else {
+            return false;
+        };
+        let Some(index) = self
             .brackets
             .iter()
-            .rev()
-            .nth(1)
-            .map_or(0, |b| b.delim_base);
-        let (base, inner) = (top.delim_base, top.inner);
-        let saved = (top.last_star, top.last_slash);
-        if inherited >= base || !self.simple_unformed_bracket(inner) {
+            .position(|bracket| bracket.delim_base > opener)
+        else {
+            return false;
+        };
+        let Some(bracket) = self.brackets.get(index) else {
+            return false;
+        };
+        if bracket.kind != BKind::Plain {
             return false;
         }
-        if let Some(top) = self.brackets.last_mut() {
-            top.delim_base = inherited;
+        let inner = bracket.inner;
+        if let Some(&unformed) = self
+            .plain_unformed
+            .as_ref()
+            .and_then(|cache| cache.get(&inner))
+        {
+            return unformed;
         }
-        self.last_star = self.last_star.or(saved.0);
-        self.last_slash = self.last_slash.or(saved.1);
-        true
+        let unformed = self.simple_unformed_bracket(inner);
+        self.plain_unformed
+            .get_or_insert_with(HashMap::new)
+            .insert(inner, unformed);
+        unformed
     }
 
-    /// A conservative lookahead used only at the depth cap.
+    /// A conservative lookahead for a bracket that cannot fence delimiters.
     fn simple_unformed_bracket(&mut self, inner: usize) -> bool {
         let b = self.b;
         let last = *self
@@ -1588,19 +1613,35 @@ impl<'a> Scanner<'_, '_, 'a> {
             return true;
         }
         let mut i = inner;
+        let mut nested = Vec::new();
         while let Some(&byte) = self.b.get(i) {
             match byte {
-                b'[' | b'\\' | b'`' | b'{' => return false,
+                b'[' => {
+                    nested.push(i + 1);
+                    i += 1;
+                }
+                b'\\' | b'`' | b'{' => return false,
                 b']' => {
                     if matches!(self.at(i + 1), Some(b'(' | b'[' | b'{')) {
                         return false;
                     }
-                    let raw = self.t.get(inner..i).unwrap_or("");
+                    let outer = nested.is_empty();
+                    let start = nested.pop().unwrap_or(inner);
+                    let raw = self.t.get(start..i).unwrap_or("");
                     if raw.starts_with('@') {
+                        if outer {
+                            return true;
+                        }
+                    } else if !self.env.link_keys.is_empty() {
+                        let key = self.label_key(start, i);
+                        if !key.is_empty() && self.env.link_keys.contains(&key) {
+                            return false;
+                        }
+                    }
+                    if outer {
                         return true;
                     }
-                    let key = self.label_key(inner, i);
-                    return key.is_empty() || !self.env.link_keys.contains(&key);
+                    i += 1;
                 }
                 _ => i += 1,
             }
