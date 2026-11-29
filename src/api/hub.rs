@@ -151,7 +151,7 @@ fn rewrite_markdown_nodes<'a>(
         let value = node.data.borrow().value.clone();
         let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
         match value {
-            NodeValue::Paragraph if gfm => mark_abbreviation_paragraph(node, &lines),
+            NodeValue::Paragraph if gfm => mark_abbreviation_paragraph(arena, node, &lines),
             NodeValue::HtmlBlock(block) => {
                 let literal = placeholder(sink, "html", &block.literal) + "\n";
                 node.data.borrow_mut().value =
@@ -188,20 +188,43 @@ fn abbreviation_lines(input: &str, gfm: bool) -> Vec<&str> {
     }
 }
 
-fn mark_abbreviation_paragraph(node: comrak::nodes::Node<'_>, lines: &[&str]) {
+fn mark_abbreviation_paragraph<'a>(
+    arena: &'a comrak::Arena<'a>,
+    node: comrak::nodes::Node<'a>,
+    lines: &[&str],
+) {
     use comrak::nodes::{NodeHtmlBlock, NodeValue};
-    let Some(definitions) = abbreviation_paragraph(node, lines) else {
+    let Some((definitions, count, complete)) = abbreviation_paragraph(node, lines) else {
         return;
     };
-    node.data.borrow_mut().value = NodeValue::HtmlBlock(NodeHtmlBlock {
+    let block = NodeValue::HtmlBlock(NodeHtmlBlock {
         literal: format!(
             "<template data-carve-abbreviations>{}</template>\n",
             escape(&definitions)
         ),
         ..NodeHtmlBlock::default()
     });
-    for child in node.children().collect::<Vec<_>>() {
-        child.detach();
+    if complete {
+        node.data.borrow_mut().value = block;
+        for child in node.children().collect::<Vec<_>>() {
+            child.detach();
+        }
+    } else {
+        node.insert_before(arena.alloc(block.into()));
+        let mut breaks = 0;
+        for child in node.children().collect::<Vec<_>>() {
+            let line_end = matches!(
+                child.data.borrow().value,
+                NodeValue::SoftBreak | NodeValue::LineBreak
+            );
+            child.detach();
+            if line_end {
+                breaks += 1;
+                if breaks == count {
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -257,7 +280,10 @@ fn paired_abbreviation_tags(
     paired
 }
 
-fn abbreviation_paragraph(node: comrak::nodes::Node<'_>, lines: &[&str]) -> Option<String> {
+fn abbreviation_paragraph(
+    node: comrak::nodes::Node<'_>,
+    lines: &[&str],
+) -> Option<(String, usize, bool)> {
     if node.parent()?.parent().is_some() {
         return None;
     }
@@ -265,17 +291,27 @@ fn abbreviation_paragraph(node: comrak::nodes::Node<'_>, lines: &[&str]) -> Opti
     let source = lines.get(pos.start.line.checked_sub(1)?..pos.end.line)?;
     let mut definitions = Vec::with_capacity(source.len());
     for line in source {
-        let rest = line.strip_prefix("*[")?;
-        let (key, expansion) = rest.split_once("]: ")?;
-        if key.is_empty()
-            || !key.bytes().all(|byte| byte.is_ascii_alphanumeric())
-            || expansion.trim().is_empty()
-        {
-            return None;
-        }
-        definitions.push(format!("*[{key}]: {}", expansion.trim_end()));
+        let Some(definition) = abbreviation_definition(line) else {
+            break;
+        };
+        definitions.push(definition);
     }
-    (!definitions.is_empty()).then(|| definitions.join("\n\n"))
+    (!definitions.is_empty()).then(|| {
+        let count = definitions.len();
+        (definitions.join("\n\n"), count, count == source.len())
+    })
+}
+
+fn abbreviation_definition(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("*[")?;
+    let (key, expansion) = rest.split_once("]: ")?;
+    if key.is_empty()
+        || !key.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        || expansion.trim().is_empty()
+    {
+        return None;
+    }
+    Some(format!("*[{key}]: {}", expansion.trim_end()))
 }
 
 fn is_abbr_tag(text: &str) -> bool {

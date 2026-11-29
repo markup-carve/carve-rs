@@ -42,6 +42,11 @@ fn whitespace_before_abbreviation_close_is_a_matched_tag() {
 }
 
 #[test]
+fn definition_immediately_before_text_keeps_both_lines() {
+    assert_eq!(gfm("*[A]: Apple\ntext\n"), "*[A]: Apple\n\ntext\n");
+}
+
+#[test]
 fn five_hundred_abbreviation_variants_keep_definitions_and_semantic_spans() {
     for index in 0..500 {
         let key = format!("K{index}");
