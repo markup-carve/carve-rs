@@ -40,8 +40,6 @@ struct Bracket {
     /// Offset behind the opener markup.
     inner: usize,
     delim_base: usize,
-    /// Whether lookahead proved this pending plain bracket cannot form a construct.
-    plain_unformed: Option<bool>,
     last_star: Option<usize>,
     last_slash: Option<usize>,
 }
@@ -88,6 +86,8 @@ struct Scanner<'r, 'e, 'a> {
     text_from: Option<usize>,
     brackets: Vec<Bracket>,
     open_delims: Vec<DepthMark>,
+    /// Lookahead results for capped closers; ordinary brackets never populate it.
+    plain_unformed: HashMap<usize, bool>,
     last_star: Option<usize>,
     last_slash: Option<usize>,
     /// No unescaped `]` follows this offset.
@@ -368,6 +368,7 @@ fn scan_pass<'a>(
         text_from: None,
         brackets,
         open_delims,
+        plain_unformed: HashMap::new(),
         last_star: None,
         last_slash: None,
         no_label_from: None,
@@ -1084,7 +1085,6 @@ impl<'a> Scanner<'_, '_, 'a> {
             probes,
             inner: v1,
             delim_base,
-            plain_unformed: None,
             last_star: self.last_star.take(),
             last_slash: self.last_slash.take(),
         });
@@ -1588,13 +1588,12 @@ impl<'a> Scanner<'_, '_, 'a> {
         if bracket.kind != BKind::Plain {
             return false;
         }
-        if let Some(unformed) = bracket.plain_unformed {
+        let inner = bracket.inner;
+        if let Some(&unformed) = self.plain_unformed.get(&inner) {
             return unformed;
         }
-        let unformed = self.simple_unformed_bracket(bracket.inner);
-        if let Some(bracket) = self.brackets.get_mut(index) {
-            bracket.plain_unformed = Some(unformed);
-        }
+        let unformed = self.simple_unformed_bracket(inner);
+        self.plain_unformed.insert(inner, unformed);
         unformed
     }
 
