@@ -239,6 +239,8 @@ pub struct Writer<'t> {
     pub authored: Option<String>,
     /// C2-W-088: the leaf blocks written with their authored content while that fallback tries them.
     pub authored_leaves: HashMap<usize, String>,
+    /// A source-backed paragraph whose authored spelling passed the early readback.
+    pub authored_counter_settled: bool,
     /// Whether a candidate content of a collapsed reference reads back as that reference, by node and candidate:
     /// every write of a group asks again, and the answer depends on neither.
     pub collapsed_reads: AddrMap<usize, Vec<(String, bool)>>,
@@ -344,6 +346,7 @@ impl<'t> Writer<'t> {
             group_ids: std::cell::RefCell::default(),
             authored: None,
             authored_leaves: HashMap::new(),
+            authored_counter_settled: false,
             collapsed_reads: AddrMap::default(),
             collapsed_candidates: HashMap::new(),
             collapsed_candidate_chars: 0,

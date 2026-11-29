@@ -11,6 +11,7 @@ mod blocks;
 mod carets;
 mod check;
 mod controls;
+mod counter;
 mod extension;
 mod facts;
 pub(crate) use facts::locate_wraps;
@@ -1436,6 +1437,9 @@ fn take_verbatim_references<'t>(
     (first, reported): (bool, usize),
     cache: GroupReads<'_>,
 ) {
+    if w.authored_counter_settled {
+        return;
+    }
     if !w.tree_refs || w.lines.is_empty() {
         return;
     }
@@ -2198,6 +2202,7 @@ fn repair_group<'t>(
     first: bool,
     reads: GroupReads<'_>,
 ) -> usize {
+    w.authored_counter_settled = false;
     w.group_certificate = GroupCertificate::None;
     w.bracket_kind_reported = false;
     w.reported_openers.clear();
@@ -2675,11 +2680,14 @@ fn repair_rounds<'t>(
         w.sp.escapes.remove(n);
         w.sp.attempts.remove(n);
     }
+    let counter_settled = w.authored_counter_settled;
+    w.authored_counter_settled = false;
     let again = repair_rounds_once(w, doc, (from, first, reported), reads);
     if w.kind_failed || w.sp.losses.len() != reported || again != end {
         w.kind_failed = false;
         w.group_certificate = certificate;
         saved.restore(w, reported, group);
+        w.authored_counter_settled = counter_settled;
         return end;
     }
     again
@@ -2775,11 +2783,27 @@ fn repair_round<'t, 's>(
         chunks,
         reads,
         last: None,
+        try_authored: history.rounds == 1,
         source: None,
         equal: false,
     };
     w.new_forms.clear();
     let more = settle(w, doc, group, f, history.rounds == 1, &mut round);
+    finish_repair_round(w, group, f, reported, end, more, &mut round)
+}
+
+fn finish_repair_round<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    first: bool,
+    reported: usize,
+    end: usize,
+    more: bool,
+    round: &mut Round<'_>,
+) -> Option<usize> {
+    if w.authored_counter_settled {
+        return Some(end);
+    }
     // C2-W-125: the forms this round asked for, in its probes too, as against those its write placed.
     w.round_forms.extend(w.new_forms.drain(..));
     if more || exhausted(w) {
@@ -2788,12 +2812,12 @@ fn repair_round<'t, 's>(
     if w.kind_failed {
         return Some(end);
     }
-    trim_capped_runs(w, group, f, &mut round);
+    trim_capped_runs(w, group, first, round);
     if w.sp.losses.len() == reported && !round.equal {
         report_unread(w, group, round.last);
     }
     retire_idle_trials(w, group, first && !w.blank_first);
-    prune_group_escapes(w, group, first && !w.blank_first, &round);
+    prune_group_escapes(w, group, first && !w.blank_first, round);
     Some(end)
 }
 
@@ -3184,6 +3208,7 @@ impl GroupReads<'_> {
             chunks: self.kept,
             reads: self.reads,
             last: None,
+            try_authored: false,
             source: None,
             equal: false,
         };
@@ -3246,6 +3271,8 @@ struct Round<'s> {
     chunks: &'s typed_arena::Arena<Chunk>,
     reads: &'s Reads<'s>,
     last: Option<V<'s>>,
+    /// The first parse of this round can settle an authored paragraph.
+    try_authored: bool,
     /// The source `last` was parsed from.
     source: Option<&'s str>,
     /// The last read-back parse was already proved equal to the group.
@@ -3346,6 +3373,31 @@ fn compare_group<'t>(
     if !round.equal {
         check::count_open_above(w, group);
         compare_blocks(w, &mut c, group, actual, doc);
+    }
+    // With no reported construct or escape, the first spelling offers no
+    // missing opener for the authored shortcut to recover.
+    if !round.equal
+        && round.try_authored
+        && c.constructs.len() <= 1
+        && (!c.constructs.is_empty() || !c.escapes.is_empty())
+    {
+        round.try_authored = false;
+        if let Some(lines) = counter::authored_capped_paragraph(
+            w,
+            doc,
+            group,
+            parsed,
+            first,
+            GroupReads {
+                kept: round.chunks,
+                reads: round.reads,
+            },
+        ) {
+            w.lines = lines;
+            w.authored_counter_settled = true;
+            round.equal = true;
+            return Check::default();
+        }
     }
     escape_openers(w, &mut c, parsed, if first { 1 } else { 2 });
     c
@@ -3499,7 +3551,21 @@ fn settle<'t>(
     initial: bool,
     round: &mut Round<'_>,
 ) -> bool {
-    let mut c = compare_with_link_fallback(w, doc, group, first, initial, round);
+    let c = compare_with_link_fallback(w, doc, group, first, initial, round);
+    if w.authored_counter_settled {
+        return false;
+    }
+    settle_changes(w, doc, group, first, round, c)
+}
+
+fn settle_changes<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    group: Arr<'t>,
+    first: bool,
+    round: &mut Round<'_>,
+    mut c: Check<'t>,
+) -> bool {
     check::drop_early_trials(&mut c);
     if drop_trials(w, &mut c, group, first, round) && c.changes() == 0 {
         return true;
