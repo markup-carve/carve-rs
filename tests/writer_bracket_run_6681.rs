@@ -1,0 +1,57 @@
+//! carve#6681: a reference label can change when its opener is escaped. A later
+//! bracket in the same run gets an escape only if another round reports it.
+
+use carve::api::{Carve, Options, Tree, WriteOptions, encode_tree};
+
+fn semantic(tree: &Tree) -> serde_json::Value {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                for key in ["pos", "srcByteLength", "stages"] {
+                    fields.remove(key);
+                }
+                fields.values_mut().for_each(strip);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut value: serde_json::Value = serde_json::from_str(&encode_tree(tree)).unwrap();
+    strip(&mut value);
+    value
+}
+
+#[test]
+fn bracket_runs_follow_reported_rounds() {
+    let carve = Carve::new();
+    let parse_options = Options::default();
+    let write_options = WriteOptions::default();
+    for (source, expected) in [
+        ("\\[\\[\\[x\\]\n\n[x]: /u\n", "\\[[\\[x]\n\n[x]: /u\n"),
+        (
+            "\\[\\[\\[x\\]\\[\\]\n\n[x]: /u\n",
+            "\\[[\\[x]\\[]\n\n[x]: /u\n",
+        ),
+        (
+            "\\[\\[\\[a\\]\\[x\\]\n\n[x]: /u\n",
+            "\\[[\\[a]\\[x]\n\n[x]: /u\n",
+        ),
+        ("\\[\\[x\\]\n\n[x]: /u\n", "\\[\\[x]\n\n[x]: /u\n"),
+        ("\\[\\[x\\[a [b\\] c](u)\n", "\\[[x\\[a [b\\] c](u)\n"),
+        ("\\[\\[a \\[a [b\\] c](/u)\n", "\\[[a \\[a [b\\] c](/u)\n"),
+        ("\\[\\[\\[x \\[b\\] c\\](u)\n", "\\[[\\[x \\[b] c](u)\n"),
+        ("\\[\\[\\[x\\](u)\n", "\\[\\[\\[x](u)\n"),
+    ] {
+        let tree = carve.parse(source, &parse_options).unwrap();
+        let written = carve.write_with_diagnostics(&tree, &write_options).unwrap();
+        assert!(
+            written.diagnostics.is_empty(),
+            "{source:?}: {:?}",
+            written.diagnostics
+        );
+        assert_eq!(written.output, expected, "{source:?}");
+        let back = carve.parse(expected, &parse_options).unwrap();
+        assert_eq!(semantic(&tree), semantic(&back), "{source:?}");
+        assert_eq!(carve.format(expected, &write_options).unwrap(), expected);
+    }
+}
