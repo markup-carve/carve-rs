@@ -3391,22 +3391,22 @@ fn carry_reported_openers<'t>(w: &Writer<'t>, bare: &Check<'t>, repaired: &mut C
     }
 }
 
-/// An outside text opener, or a bracket beside a text closer inside a span, may report a kind
-/// before seeding the span's own closer. Other groups seed early so nested spans read linearly.
+/// A text opener before a bracketed node whose text holds a closer may report a kind before
+/// seeding the node's own closer. Other groups seed early so nested spans read linearly.
 fn needs_bare_bracket_read(group: Arr<'_>) -> bool {
-    let mut pending: Vec<(N<'_>, bool)> = group.iter().map(|node| (node, false)).collect();
+    let mut pending: Vec<(N<'_>, bool)> = group.iter().rev().map(|node| (node, false)).collect();
+    let mut outer_opener = false;
     while let Some((node, bracketed)) = pending.pop() {
         match ty(node) {
-            "text" if text(node).contains('[') && (!bracketed || text(node).contains(']')) => {
-                return true;
-            }
+            "text" if bracketed && outer_opener && text(node).contains(']') => return true,
+            "text" if !bracketed && text(node).contains('[') => outer_opener = true,
             "span" | "inline_footnote" | "inline_extension" => {
                 node::for_each_slot(node, false, &mut |kids, _, _| {
-                    pending.extend(kids.iter().map(|kid| (kid, true)));
+                    pending.extend(kids.iter().rev().map(|kid| (kid, true)));
                 });
             }
             _ => node::for_each_slot(node, false, &mut |kids, _, _| {
-                pending.extend(kids.iter().map(|kid| (kid, bracketed)));
+                pending.extend(kids.iter().rev().map(|kid| (kid, bracketed)));
             }),
         }
     }
