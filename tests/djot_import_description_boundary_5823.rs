@@ -26,9 +26,11 @@ fn import(source: &str) -> (String, String) {
 
 #[test]
 fn unclosed_code_in_a_hosted_description_keeps_two_paragraphs() {
+    let (source, html) = import("- : `A\n\n    B`\n\n    desc\n");
+    assert_eq!(source, "- :: `A`\n  : B`\n\n    desc\n");
     assert_eq!(
-        import("- : `A\n\n    B`\n\n    desc\n").0,
-        "- :: `A`\n  : B`\n\n    desc\n"
+        html,
+        "<ul>\n  <li>\n    <dl>\n      <dt><code>A</code></dt>\n      <dd>\n        <p>B`</p>\n        <p>desc</p>\n      </dd>\n    </dl>\n  </li>\n</ul>"
     );
 }
 
@@ -52,7 +54,11 @@ fn generated_hosted_descriptions_keep_their_paragraphs() {
                     String::new()
                 }
             );
-            let (_, html) = import(&source);
+            let (written, html) = import(&source);
+            let reread = Carve::new()
+                .render(&written, &Options::default())
+                .expect("the written source renders");
+            assert_eq!(reread, html, "{source:?}: {written}");
             assert!(
                 html.contains(&format!("<p>B{n}`</p>")),
                 "{source:?}: {html}"
