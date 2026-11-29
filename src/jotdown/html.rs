@@ -892,7 +892,11 @@ struct Footnotes<'s> {
 impl<'s> Footnotes<'s> {
     /// Keys carried through the HTML importer. A numeric fallback has no carrier.
     fn import_keys(&self) -> Vec<Option<String>> {
-        let folded: Vec<String> = self.references.iter().map(|key| fold_label(key)).collect();
+        let folded: Vec<String> = self
+            .reachable_references()
+            .iter()
+            .map(|key| fold_label(key))
+            .collect();
         let mut counts: Map<&str, usize> = Map::new();
         for key in &folded {
             *counts.entry(key.as_str()).or_default() += 1;
@@ -917,6 +921,26 @@ impl<'s> Footnotes<'s> {
             .enumerate()
             .map(|(index, key)| key.filter(|key| key != &(index + 1).to_string()))
             .collect()
+    }
+
+    /// The epilogue discovers references inside note bodies as it emits notes.
+    fn reachable_references(&self) -> Vec<CowStr<'s>> {
+        let mut references = self.references.clone();
+        let mut seen: Set<CowStr<'s>> = references.iter().cloned().collect();
+        let mut index = 0;
+        while index < references.len() {
+            if let Some(events) = self.events.get(&references[index]) {
+                for event in events {
+                    if let Event::FootnoteReference(label) = event
+                        && seen.insert(label.clone())
+                    {
+                        references.push(label.clone());
+                    }
+                }
+            }
+            index += 1;
+        }
+        references
     }
 
     /// Returns `true` if any reference has been encountered.

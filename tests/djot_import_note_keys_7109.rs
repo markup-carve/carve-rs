@@ -83,6 +83,15 @@ fn fallback_key_does_not_claim_an_authored_number() {
 }
 
 #[test]
+fn note_first_referenced_inside_another_note_keeps_its_key() {
+    let input = "x[^outer]\n\n[^outer]: body[^inner]\n\n[^inner]: inner body\n";
+    let (written, html) = imported(input);
+    assert!(written.contains("[^outer]: body[^inner]"), "{written:?}");
+    assert!(written.contains("[^inner]: inner body"), "{written:?}");
+    assert!(html.contains("inner body"), "{html}");
+}
+
+#[test]
 fn generated_named_notes_keep_their_authored_keys() {
     for n in 0..1000 {
         let key = format!("note{n}x");
