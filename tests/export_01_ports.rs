@@ -28,6 +28,14 @@ fn code_payload_keeps_all_blank_lines_7104() {
 }
 
 #[test]
+fn code_payload_fence_lookalikes_do_not_end_the_fence_7104() {
+    for payload in ["---```", "- ```", "> ```"] {
+        let source = format!("```\na\n{payload}\n\n\nb\n```\n");
+        assert_eq!(md(&source), source, "payload {payload}");
+    }
+}
+
+#[test]
 fn unused_footnote_heading_does_not_shift_slug_7110() {
     // Port of carve-php 0.1.18 tests/MarkdownExportCommonMarkSweepTest.php.
     assert_eq!(
@@ -179,6 +187,39 @@ fn cli_caps_selected_export_losses_5021() {
 }
 
 #[test]
+fn cli_allows_selected_export_loss_5021() {
+    let report = std::env::temp_dir().join(format!("carve-5021-allow-{}.json", std::process::id()));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args([
+            "render",
+            "--to",
+            "markdown",
+            "--allow-loss",
+            "markdown-attributes-dropped",
+            "--strict-losses",
+            "--report-losses",
+        ])
+        .arg(&report)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"{.outer k=one}\n![a](b){.inner k=two}\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"![a](b)\n");
+    let body: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(report).unwrap()).unwrap();
+    assert_eq!(body["files"][0]["diagnostics"], serde_json::json!([]));
+    assert_eq!(body["files"][0]["suppressed"], 0);
+}
+
+#[test]
 fn unspellable_inline_drops_its_attributes_7083() {
     // Port of carve-grammars v0.1.24 tests/interchange-nodes-test.js.
     let source = r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"small_caps","attrs":{"id":"agency","classes":["org"]},"children":[{"type":"text","value":"nasa"}]}]}]}"#;
@@ -281,6 +322,10 @@ fn check_text_variants(i: usize, word: &str) {
     let blanks = "\n".repeat(i % 5 + 1);
     let code = format!("```\n{word}\n{blanks}end\n```\n");
     assert_eq!(md(&code), code, "code payload {i}");
+
+    let lookalike = ["---```", "- ```", "> ```"][i % 3];
+    let code = format!("```\n{word}\n{lookalike}\n{blanks}end\n```\n");
+    assert_eq!(md(&code), code, "code fence lookalike {i}");
 
     let source = format!("delete {{-{word}-}} here\n");
     assert_eq!(

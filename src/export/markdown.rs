@@ -1882,11 +1882,43 @@ fn visible_footnotes(document: &Value) -> HashSet<&str> {
     found
 }
 
-fn fence_line(line: &str) -> Option<(char, usize, bool)> {
-    let content = line.trim_start_matches([' ', '\t', '>', '-', '+', '*']);
+static FENCE_LIST_PREFIX: Re =
+    LazyLock::new(|| Regex::new(r"^(?:[-+*]|[0-9]{1,9}[.)])[ \t]+").ok());
+
+fn fence_line(line: &str, allow_list: bool) -> Option<(char, usize, bool, usize, usize)> {
+    let mut content = line;
+    let mut quotes = 0;
+    let mut column = 0;
+    loop {
+        let trimmed = content.trim_start_matches([' ', '\t']);
+        column += content.len() - trimmed.len();
+        content = trimmed;
+        if let Some(rest) = content.strip_prefix('>') {
+            quotes += 1;
+            column += 1;
+            content = rest;
+        } else if allow_list
+            && let Some(prefix) = FENCE_LIST_PREFIX
+                .as_ref()
+                .and_then(|pattern| pattern.find(content))
+        {
+            column += prefix.end();
+            content = &content[prefix.end()..];
+        } else {
+            break;
+        }
+    }
     let marker = content.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let count = content.chars().take_while(|c| *c == marker).count();
-    (count >= 3).then(|| (marker, count, content[count..].trim().is_empty()))
+    (count >= 3).then(|| {
+        (
+            marker,
+            count,
+            content[count..].trim().is_empty(),
+            quotes,
+            column,
+        )
+    })
 }
 
 fn collapse_blank_lines(text: &str) -> String {
@@ -1895,16 +1927,21 @@ fn collapse_blank_lines(text: &str) -> String {
     }
     let mut out = String::with_capacity(text.len());
     let mut run = 0;
-    let mut open: Option<(char, usize)> = None;
+    let mut open: Option<(char, usize, usize, usize)> = None;
     for line in text.split_inclusive('\n') {
-        if let Some((marker, count, empty_tail)) = fence_line(line.trim_end_matches('\n')) {
-            match open {
-                Some((active, width)) if active == marker && count >= width && empty_tail => {
-                    open = None;
-                }
-                None => open = Some((marker, count)),
-                _ => {}
+        let candidate = line.trim_end_matches('\n');
+        if let Some((marker, width, quotes, max_column)) = open {
+            if let Some((found, count, empty_tail, depth, column)) = fence_line(candidate, false)
+                && found == marker
+                && count >= width
+                && empty_tail
+                && depth == quotes
+                && column <= max_column
+            {
+                open = None;
             }
+        } else if let Some((marker, width, _, quotes, column)) = fence_line(candidate, true) {
+            open = Some((marker, width, quotes, column + 3));
         }
         for c in line.chars() {
             if c == '\n' {

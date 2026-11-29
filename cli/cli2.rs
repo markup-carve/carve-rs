@@ -597,6 +597,7 @@ fn set_loss_options(args: &Args, options: &mut Options) -> Result<(), i32> {
                 .unwrap()
                 .iter()
                 .any(|rule| rule["id"] == code && rule["channel"] == "render-loss")
+                && !carve::export::EXPORT_LOSS_CODES.contains(&code)
             {
                 return Err(usage(format!(
                     "{code} is no code of the render-loss channel"
@@ -1530,11 +1531,13 @@ fn render_file(
     let resolved_tree = tree.as_ref().or(parsed_tree.as_ref());
     let target = str_value(args, "to").filter(|s| *s != "html");
     let write = |target: &str| {
+        let mut writer_render = opts.clone();
+        writer_render.strict_losses = false;
         host.write_to(
             target,
             resolved_tree.unwrap(),
             &WriteOptions {
-                render: opts.clone(),
+                render: writer_render,
                 ansi_colors: value(args, "color").and_then(Value::as_bool),
                 ..Default::default()
             },
@@ -1545,8 +1548,9 @@ fn render_file(
     let diagnostics = written
         .as_ref()
         .map_or(&rendered.diagnostics, |out| &out.diagnostics);
-    let strict_entry = bool_value(args, "strict", false) && !diagnostics.is_empty();
     let (retained, suppressed, lost) = render_losses(written.as_ref(), &rendered, opts);
+    let strict_entry = bool_value(args, "strict", false)
+        && (lost || diagnostics.iter().any(|e| e.channel != "render-loss"));
     let strict_losses = bool_value(args, "strict-losses", false);
     if str_value(args, "report-losses").is_some() {
         loss_reports.push(loss_report(
@@ -1588,7 +1592,7 @@ fn render_losses(
     let diagnostics = written.map_or(&rendered.diagnostics, |out| &out.diagnostics);
     let all: Vec<Entry> = diagnostics
         .iter()
-        .filter(|e| e.channel == "render-loss")
+        .filter(|e| e.channel == "render-loss" && !opts.allow_losses.contains(&e.code))
         .cloned()
         .collect();
     if written.is_none() {
