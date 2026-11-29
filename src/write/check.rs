@@ -1774,18 +1774,21 @@ fn run_probe<'t>(
 ) -> Option<bool> {
     let mut probe = probe_spelling(w, expected);
     let mut found = false;
+    let mut chains = ProbeChains::default();
+    let mut chain_eligible = None;
     let mut kinds = ProbeKinds {
         blocks: None,
         partners: None,
     };
-    for round in 0..MAX_PROBE_ROUNDS {
+    let mut round = 0;
+    while round < MAX_PROBE_ROUNDS {
         if exhausted(w) {
             return Some(found);
         }
         std::mem::swap(&mut w.sp, &mut probe);
         let result = probe_round(w, e, expected, flags, &mut kinds);
         std::mem::swap(&mut w.sp, &mut probe);
-        let Some((asked, lossy, ousted)) = result else {
+        let Some((asked, lossy, ousted, pure)) = result else {
             return if round == 0 { None } else { Some(found) };
         };
         let placed: Vec<(N<'t>, usize)> = asked
@@ -1799,24 +1802,73 @@ fn run_probe<'t>(
             return Some(found);
         }
         found = true;
-        // One sort per node and round: one per escape made a node with many escapes quadratic.
-        let mut touched: AddrSet<usize> = AddrSet::default();
-        for (n, at) in placed {
-            probe.escapes.entry(id(n)).or_default().push(at);
-            touched.insert(id(n));
-        }
-        for n in touched {
-            if let Some(list) = probe.escapes.get_mut(&n) {
-                #[cfg(test)]
-                super::PROBE_SORTED.with(|c| c.set(c.get() + list.len()));
-                list.sort_unstable();
-            }
-        }
+        add_round_probe_escapes(&mut probe, &placed);
         if !ousted.is_empty() {
             oust(w, c, &mut probe, &ousted, (e, expected, flags), &mut kinds);
         }
+        if let Some(only) = chain_probe_step(pure, &ousted, &placed, expected, &mut chain_eligible)
+        {
+            round += advance_probe_chain(
+                w,
+                c,
+                &mut probe,
+                e,
+                expected,
+                flags,
+                takes,
+                &mut chains,
+                only,
+                MAX_PROBE_ROUNDS - round - 1,
+            );
+        } else {
+            chains = ProbeChains::default();
+        }
+        round += 1;
     }
     Some(found)
+}
+
+fn chain_probe_step<'t>(
+    pure: bool,
+    ousted: &[Bracket<'t>],
+    placed: &[Bracket<'t>],
+    expected: &[N<'t>],
+    eligible: &mut Option<bool>,
+) -> Option<Bracket<'t>> {
+    if pure
+        && ousted.is_empty()
+        && placed.len() == 1
+        && *eligible
+            .get_or_insert_with(|| expected.iter().all(|&n| matches!(ty(n), "text" | "code")))
+    {
+        placed.first().copied()
+    } else {
+        None
+    }
+}
+
+/// One sort per node and round, so several escapes on one node stay linear.
+fn add_round_probe_escapes(probe: &mut Spelling<'_>, placed: &[(N<'_>, usize)]) {
+    if let [(node, at)] = placed {
+        let list = probe.escapes.entry(id(*node)).or_default();
+        list.push(*at);
+        #[cfg(test)]
+        super::PROBE_SORTED.with(|c| c.set(c.get() + list.len()));
+        list.sort_unstable();
+        return;
+    }
+    let mut touched: AddrSet<usize> = AddrSet::default();
+    for &(n, at) in placed {
+        probe.escapes.entry(id(n)).or_default().push(at);
+        touched.insert(id(n));
+    }
+    for n in touched {
+        if let Some(list) = probe.escapes.get_mut(&n) {
+            #[cfg(test)]
+            super::PROBE_SORTED.with(|c| c.set(c.get() + list.len()));
+            list.sort_unstable();
+        }
+    }
 }
 
 /// C2-W-125: the escapes in `ousted` come out of the probe and of `c` where the probed inlines read
@@ -1832,7 +1884,7 @@ fn oust<'t>(
     std::mem::swap(&mut w.sp, probe);
     let base = probe_round(w, e, expected, flags, kinds);
     std::mem::swap(&mut w.sp, probe);
-    let Some((_, base_lossy, _)) = base else {
+    let Some((_, base_lossy, _, _)) = base else {
         return;
     };
     let placed = probe.escapes.clone();
@@ -1844,7 +1896,7 @@ fn oust<'t>(
     std::mem::swap(&mut w.sp, probe);
     let result = probe_round(w, e, expected, flags, kinds);
     std::mem::swap(&mut w.sp, probe);
-    if !result.is_some_and(|(asked, lossy, _)| asked.is_empty() && (!lossy || base_lossy)) {
+    if !result.is_some_and(|(asked, lossy, _, _)| asked.is_empty() && (!lossy || base_lossy)) {
         probe.escapes = placed;
         return;
     }
@@ -1862,8 +1914,367 @@ struct ProbeKinds<'t> {
     partners: Option<Partners<'t>>,
 }
 
+type Bracket<'t> = (N<'t>, usize);
+
+#[derive(Default)]
+struct ProbeChains<'t> {
+    backward: Vec<Bracket<'t>>,
+    forward: Vec<Bracket<'t>>,
+}
+
+/// Text openers that a freed closer could reach, nearest first.
+fn openers_before<'t>(
+    probe: &Spelling<'t>,
+    expected: &[N<'t>],
+    only: Bracket<'t>,
+) -> Vec<Bracket<'t>> {
+    let Some(index) = expected.iter().position(|n| id(*n) == id(only.0)) else {
+        return Vec::new();
+    };
+    let mut openers = Vec::new();
+    let mut depth = 0;
+    for &node in expected.iter().take(index + 1).rev() {
+        if ty(node) != "text" {
+            continue;
+        }
+        let bytes = text(node).as_bytes();
+        let end = if id(node) == id(only.0) {
+            only.1
+        } else {
+            bytes.len()
+        };
+        let mut escaped = probe
+            .escapes
+            .get(&id(node))
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .rev()
+            .peekable();
+        for at in (0..end).rev() {
+            while escaped.peek().is_some_and(|&&skip| skip > at) {
+                escaped.next();
+            }
+            if escaped.peek().is_some_and(|&&skip| skip == at) {
+                escaped.next();
+                continue;
+            }
+            match bytes.get(at) {
+                Some(b']') => depth += 1,
+                Some(b'[') if depth > 0 => depth -= 1,
+                Some(b'[') => openers.push((node, at)),
+                _ => {}
+            }
+        }
+    }
+    openers
+}
+
+/// The group's unmatched text brackets before one just escaped, in source order reversed.
+pub fn group_openers_before<'t>(
+    w: &Writer<'t>,
+    group: Arr<'t>,
+    only: (N<'t>, usize),
+) -> Vec<(N<'t>, usize)> {
+    let mut pending: Vec<N<'t>> = group.iter().rev().collect();
+    let mut texts = Vec::new();
+    while let Some(node) = pending.pop() {
+        if ty(node) == "text" {
+            texts.push(node);
+            if id(node) == id(only.0) {
+                break;
+            }
+        }
+        let mut slots = Vec::new();
+        super::node::for_each_slot(node, true, &mut |kids, _, _| slots.extend(kids.iter()));
+        pending.extend(slots.into_iter().rev());
+    }
+    if texts.last().is_none_or(|&n| id(n) != id(only.0)) {
+        return Vec::new();
+    }
+    scan_group_openers(w, &texts, only)
+}
+
+fn scan_group_openers<'t>(w: &Writer<'t>, texts: &[N<'t>], only: Bracket<'t>) -> Vec<Bracket<'t>> {
+    let mut openers = Vec::new();
+    let mut depth = 0;
+    for &node in texts.iter().rev() {
+        let bytes = text(node).as_bytes();
+        let end = if id(node) == id(only.0) {
+            only.1
+        } else {
+            bytes.len()
+        };
+        let mut escaped = w.escapes_of(node).iter().rev().peekable();
+        for at in (0..end).rev() {
+            while escaped.peek().is_some_and(|&&skip| skip > at) {
+                escaped.next();
+            }
+            if escaped.peek().is_some_and(|&&skip| skip == at) {
+                escaped.next();
+                continue;
+            }
+            match bytes.get(at) {
+                Some(b']') => depth += 1,
+                Some(b'[') if depth > 0 => depth -= 1,
+                Some(b'[') => openers.push((node, at)),
+                _ => {}
+            }
+        }
+    }
+    openers
+}
+
+/// The other direction of a chain crosses only verbatim code and one-character text brackets.
+fn forward_probe_openers<'t>(
+    probe: &Spelling<'t>,
+    expected: &[N<'t>],
+    only: Bracket<'t>,
+) -> Vec<Bracket<'t>> {
+    let Some(index) = expected.iter().position(|n| id(*n) == id(only.0)) else {
+        return Vec::new();
+    };
+    if text(only.0) != "[" {
+        return Vec::new();
+    }
+    let mut openers = Vec::new();
+    for &node in expected.iter().skip(index + 1) {
+        if ty(node) == "code" {
+            continue;
+        }
+        if ty(node) != "text" || text(node) != "[" {
+            break;
+        }
+        if !probe.escapes.get(&id(node)).is_some_and(|a| a.contains(&0)) {
+            openers.push((node, 0));
+        }
+    }
+    openers
+}
+
+#[allow(clippy::too_many_arguments)]
+fn advance_probe_chain<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    probe: &mut Spelling<'t>,
+    e: N<'t>,
+    expected: &[N<'t>],
+    flags: u32,
+    takes: &Takes<'t>,
+    chains: &mut ProbeChains<'t>,
+    only: Bracket<'t>,
+    remaining: usize,
+) -> usize {
+    if text(only.0).as_bytes().get(only.1) != Some(&b'[') {
+        *chains = ProbeChains::default();
+        return 0;
+    }
+    let backward = chains
+        .backward
+        .first()
+        .is_some_and(|&b| same_bracket(b, only));
+    let forward = chains
+        .forward
+        .first()
+        .is_some_and(|&b| same_bracket(b, only));
+    if backward || forward {
+        let candidates = if backward {
+            openers_before(probe, expected, only)
+        } else {
+            forward_probe_openers(probe, expected, only)
+        };
+        let skipped = batch_probe_brackets(
+            w,
+            c,
+            probe,
+            e,
+            expected,
+            flags,
+            takes,
+            &candidates,
+            remaining,
+        );
+        if skipped > 0 {
+            *chains = ProbeChains::default();
+            return skipped;
+        }
+    }
+    *chains = ProbeChains {
+        backward: openers_before(probe, expected, only),
+        forward: forward_probe_openers(probe, expected, only),
+    };
+    0
+}
+
+fn same_bracket(a: Bracket<'_>, b: Bracket<'_>) -> bool {
+    id(a.0) == id(b.0) && a.1 == b.1
+}
+
+#[allow(clippy::too_many_arguments)]
+fn batch_probe_brackets<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    probe: &mut Spelling<'t>,
+    e: N<'t>,
+    expected: &[N<'t>],
+    flags: u32,
+    takes: &Takes<'t>,
+    candidates: &[Bracket<'t>],
+    remaining: usize,
+) -> usize {
+    if remaining < 3 || !c.trials.is_empty() {
+        return 0;
+    }
+    let mut size = (remaining - 1).min(candidates.len().saturating_sub(1));
+    while size >= 2 {
+        if batch_candidates_taken(takes, candidates, size)
+            && let Some((mut trial, charged)) =
+                trial_probe_batch(w, c, probe, expected, flags, candidates, size)
+            && w.work_chars.saturating_add(charged) <= w.work_limit.min(w.work_cap)
+            && candidates.get(size).is_some_and(|&target| {
+                verify_probe_batch(&mut trial, e, expected, flags, takes, target)
+            })
+        {
+            for &(node, at) in candidates.iter().take(size + 1) {
+                escape_at(w, c, node, at);
+                add_probe_escape(probe, node, at);
+            }
+            w.parses += size + 1;
+            w.work_chars = w.work_chars.saturating_add(charged);
+            return size + 1;
+        }
+        size >>= 1;
+    }
+    0
+}
+
+fn batch_candidates_taken(takes: &Takes<'_>, candidates: &[Bracket<'_>], size: usize) -> bool {
+    candidates
+        .iter()
+        .take(size + 1)
+        .all(|&(node, at)| takes.takes(node, at))
+}
+
+fn verify_probe_batch<'t>(
+    trial: &mut Writer<'t>,
+    e: N<'t>,
+    expected: &[N<'t>],
+    flags: u32,
+    takes: &Takes<'t>,
+    target: Bracket<'t>,
+) -> bool {
+    let mut kinds = ProbeKinds {
+        blocks: None,
+        partners: None,
+    };
+    let Some((asked, lossy, ousted, pure)) = probe_round(trial, e, expected, flags, &mut kinds)
+    else {
+        return false;
+    };
+    pure && !lossy
+        && ousted.is_empty()
+        && asked.len() == 1
+        && asked
+            .first()
+            .is_some_and(|&escape| same_bracket(escape, target))
+        && takes.takes(target.0, target.1)
+}
+
+fn trial_probe_batch<'t>(
+    w: &Writer<'t>,
+    c: &Check<'t>,
+    probe: &Spelling<'t>,
+    expected: &[N<'t>],
+    flags: u32,
+    candidates: &[Bracket<'t>],
+    size: usize,
+) -> Option<(Writer<'t>, usize)> {
+    let mut trial = isolated_probe_writer(w, probe);
+    let unit = candidates
+        .iter()
+        .take(size)
+        .all(|&(node, at)| text(node) == "[" && at == 0);
+    let first = format!("{}\n", write_inlines(&mut trial, expected, flags));
+    if unit {
+        for &(node, at) in candidates.iter().take(size) {
+            if !trial_escape(w, c, &mut trial.sp, node, at) {
+                return None;
+            }
+        }
+        let final_len = write_inlines(&mut trial, expected, flags).len() + 1;
+        if final_len == first.len() + size {
+            return Some((trial, (size + 1) * first.len() + size * (size + 1) / 2));
+        }
+        return None;
+    }
+    let mut charged = first.len();
+    for &(node, at) in candidates.iter().take(size) {
+        if !trial_escape(w, c, &mut trial.sp, node, at) {
+            return None;
+        }
+        charged += write_inlines(&mut trial, expected, flags).len() + 1;
+    }
+    Some((trial, charged))
+}
+
+fn trial_escape<'t>(
+    w: &Writer<'t>,
+    c: &Check<'t>,
+    probe: &mut Spelling<'t>,
+    node: N<'t>,
+    at: usize,
+) -> bool {
+    if c.marks.get(&id(node)).and_then(|m| m.get(&at)) == Some(&false)
+        || w.escapes_of(node).contains(&at)
+        || probe
+            .escapes
+            .get(&id(node))
+            .is_some_and(|a| a.contains(&at))
+    {
+        return false;
+    }
+    add_probe_escape(probe, node, at);
+    true
+}
+
+fn add_probe_escape(probe: &mut Spelling<'_>, node: N<'_>, at: usize) {
+    let list = probe.escapes.entry(id(node)).or_default();
+    list.push(at);
+    list.sort_unstable();
+}
+
+/// A batch trial gets the fixed options and no mutable readback stores of the real writer.
+fn isolated_probe_writer<'t>(w: &Writer<'t>, probe: &Spelling<'t>) -> Writer<'t> {
+    let mut trial = Writer::new(w.pool, w.align_tables);
+    trial.matchers.clone_from(&w.matchers);
+    trial.extensions.clone_from(&w.extensions);
+    trial.sp = probe.clone();
+    trial.forms.clone_from(&w.forms);
+    trial.round_forms.clone_from(&w.round_forms);
+    trial.glued.clone_from(&w.glued);
+    trial.facts.clone_from(&w.facts);
+    trial.wrap_points.clone_from(&w.wrap_points);
+    trial.wrap_starts.clone_from(&w.wrap_starts);
+    trial.abbreviations.clone_from(&w.abbreviations);
+    trial.link_keys = w.link_keys.clone();
+    trial.kind_escapes = w.kind_escapes;
+    trial.closer_kinds = w.closer_kinds;
+    trial.whole_trials = w.whole_trials;
+    trial.no_mark_text = w.no_mark_text;
+    trial.open_above.clone_from(&w.open_above);
+    trial.raw_refs.clone_from(&w.raw_refs);
+    trial.tree_refs = w.tree_refs;
+    trial.tree_ref_ids.clone_from(&w.tree_ref_ids);
+    trial.strict_pairs = w.strict_pairs;
+    trial.stand_ins.clone_from(&w.stand_ins);
+    trial.collapsed_reads.clone_from(&w.collapsed_reads);
+    trial
+        .collapsed_candidates
+        .clone_from(&w.collapsed_candidates);
+    trial
+}
+
 /// What one probe round asks for: its escapes, whether it found losses, and the escapes a brace ousts.
-type ProbeRound<'t> = (Vec<(N<'t>, usize)>, bool, Vec<(N<'t>, usize)>);
+type ProbeRound<'t> = (Vec<(N<'t>, usize)>, bool, Vec<(N<'t>, usize)>, bool);
 
 /// C2-I-118: counts, once per group, the inline constructs around the content of each inline node of `group`.
 /// A probe writes that content apart, and read from the top it would nest past the cap the document reads it at:
@@ -1938,7 +2349,14 @@ fn probe_round_in<'t>(
         }
     }
     extend_chains(w, &mut probe);
-    Some((probe.escapes, !probe.losses.is_empty(), probe.ousted))
+    let pure = probe.escapes.len() == 1
+        && probe.constructs.len() == 1
+        && probe.forms.is_empty()
+        && probe.retracted.is_empty()
+        && probe.trials.is_empty()
+        && probe.losses.is_empty()
+        && !probe.misaligned;
+    Some((probe.escapes, !probe.losses.is_empty(), probe.ousted, pure))
 }
 
 /// C2-W-088: a probe round escapes every opener of each kind its parse reports
@@ -4466,6 +4884,36 @@ pub fn compare_blocks<'t>(
         missing_block(w, c, m);
     } else {
         c.losses.push((owner, None));
+    }
+}
+
+#[cfg(test)]
+mod probe_batch_takes_test {
+    use super::*;
+
+    #[test]
+    fn across_closer_rejects_an_earlier_caret_pair_candidate() {
+        let nodes = [
+            serde_json::json!({"type":"text","value":"["}),
+            serde_json::json!({"type":"text","value":"^["}),
+            serde_json::json!({"type":"text","value":"["}),
+        ];
+        let candidates = [
+            (V::Json(&nodes[0]), 0),
+            (V::Json(&nodes[1]), 1),
+            (V::Json(&nodes[2]), 0),
+        ];
+        let mut own = AddrSet::default();
+        own.insert(id(V::Json(&nodes[1])));
+        let across = Takes::Across {
+            closer: 0,
+            word: 0,
+            own,
+            mark: None,
+            note: true,
+        };
+        assert!(!batch_candidates_taken(&across, &candidates, 2));
+        assert!(batch_candidates_taken(&Takes::All, &candidates, 2));
     }
 }
 
