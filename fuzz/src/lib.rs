@@ -310,7 +310,13 @@ fn unsafe_attribute(a: &html5ever::Attribute, tag: &str, svg: bool, image: bool)
     None
 }
 
-fn unsafe_url_attribute(n: &str, qualified: &str, v: &str, tag: &str, image: bool) -> Option<String> {
+fn unsafe_url_attribute(
+    n: &str,
+    qualified: &str,
+    v: &str,
+    tag: &str,
+    image: bool,
+) -> Option<String> {
     if (URL_ATTRIBUTES.contains(&n) || URL_ATTRIBUTES.contains(&qualified))
         && !(image && n == "src")
         && (denied(v) || n == "ping" && v.split_ascii_whitespace().any(denied))
