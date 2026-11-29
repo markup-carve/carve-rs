@@ -443,7 +443,8 @@ fn a_namespace_declaration_with_whitespace_is_dropped() {
 
 #[test]
 fn a_child_default_namespace_with_whitespace_is_dropped() {
-    // carve#6843: the carve#6811 rule on a child's xmlns; an empty one is a legal undeclaration.
+    // carve#6843: invalid namespace values write nothing. An empty value is a
+    // legal undeclaration, but carve#6867 drops the now-foreign child.
     assert_eq!(
         sanitize("<svg><g xmlns=\" \"><rect/></g><g xmlns=\"&#160;urn:x\"/></svg>"),
         SanitizeResult {
