@@ -786,6 +786,7 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
         restore_node(child, &mut media, &mut queues);
     }
     restore_unused_notes(children, evidence);
+    order_notes_by_source(children, evidence);
     let policy = crate::options::UrlPolicy::default();
     for definition in &evidence.definitions {
         if !crate::html::url::allowed(&definition.href, &policy) {
@@ -799,6 +800,52 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
             }
         }
         children.push(value);
+    }
+}
+
+/// A note label as GFM matches it: whitespace folded, case folded.
+fn note_fold(label: &str) -> String {
+    label
+        .split([' ', '\t', '\n', '\r'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_uppercase()
+        .to_lowercase()
+}
+
+/// The HTML note section lists notes by first reference; the top-level
+/// definitions go back into the source order of their first definition (carve#7142).
+fn order_notes_by_source(children: &mut [Value], evidence: &Evidence) {
+    let slots: Vec<usize> = children
+        .iter()
+        .enumerate()
+        .filter(|(_, child)| child["type"] == "footnote")
+        .map(|(at, _)| at)
+        .collect();
+    if slots.len() < 2 {
+        return;
+    }
+    let mut ranks: HashMap<String, usize> = HashMap::new();
+    for (index, (key, _)) in evidence.notes.iter().enumerate() {
+        ranks.entry(note_fold(key)).or_insert(index);
+    }
+    let rank = |node: &Value| {
+        let key = percent_decode(node["key"].as_str().unwrap_or(""));
+        ranks
+            .get(&note_fold(&key))
+            .copied()
+            .unwrap_or(evidence.notes.len())
+    };
+    let mut notes: Vec<Value> = slots
+        .iter()
+        .map(|&at| children.get_mut(at).map(Value::take).unwrap_or_default())
+        .collect();
+    notes.sort_by_key(rank);
+    for (at, note) in slots.into_iter().zip(notes) {
+        if let Some(slot) = children.get_mut(at) {
+            *slot = note;
+        }
     }
 }
 
