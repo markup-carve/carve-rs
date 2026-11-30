@@ -2321,7 +2321,8 @@ impl<'s> PrePass<'s> {
                         }
                     }
 
-                    used_ids.insert(id_auto.clone());
+                    // carve#7053: as djot.js, a heading with an authored id reserves that id, not its own.
+                    used_ids.insert(id_override.clone().unwrap_or_else(|| id_auto.clone()));
                     headings.push(Heading {
                         location: e.span.start as u32,
                         id_auto,

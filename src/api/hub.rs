@@ -1653,6 +1653,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     // Per open section, whether its element is written.
     let mut wrapped: Vec<bool> = Vec::new();
     let mut has_section_carrier = false;
+    let mut note_depth = 0usize;
     let has_image = input.contains("![");
     let mut raw: Option<(String, String)> = None;
     let mut parser = crate::jotdown::Parser::new(input)
@@ -1712,6 +1713,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
                 }
             }
             // A heading outside a section carries the id jotdown generated; only an authored id is written.
+            // carve#7053: a note heading keeps the Djot id, which Carve would number after the body's.
             Event::Start(Container::Heading { level, id, .. }, mut attrs) => {
                 if let Some(open) = section.take() {
                     has_section_carrier |=
@@ -1719,7 +1721,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
                 }
                 let c = Container::Heading {
                     level,
-                    has_section: true,
+                    has_section: note_depth == 0,
                     id,
                 };
                 events.push(Event::Start(c, attrs));
@@ -1735,11 +1737,24 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
                 }
                 events.push(Event::Start(c, attrs));
             }
-            other => events.push(other),
+            other => {
+                note_depth = djot_note_depth(&other, note_depth);
+                events.push(other);
+            }
         }
     }
     events = mark_trailing_breaks(events, input, sink);
     render_djot_events(events, sink, has_section_carrier, has_image)
+}
+
+/// The note nesting after `event`.
+fn djot_note_depth(event: &crate::jotdown::Event<'_>, depth: usize) -> usize {
+    use crate::jotdown::{Container, Event};
+    match event {
+        Event::Start(Container::Footnote { .. }, _) => depth + 1,
+        Event::End(Container::Footnote { .. }) => depth.saturating_sub(1),
+        _ => depth,
+    }
 }
 
 /// A single final definition already occupies the renderer's terminal note position.
