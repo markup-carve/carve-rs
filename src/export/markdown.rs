@@ -7,8 +7,8 @@
 #![allow(clippy::unnecessary_wraps)]
 
 use super::common::{
-    Exporter, children, each_node, flag, footnote_definitions, int, is_skipped_break,
-    is_unresolved, key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
+    Exporter, children, flag, footnote_definitions, int, is_skipped_break, is_unresolved,
+    key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
 };
 use crate::api::Error;
 use regex::Regex;
@@ -474,6 +474,10 @@ fn delimited_node(m: &mut State<'_, '_>, node: &Value, delimiter: &'static str, 
 
 fn is_punctuation(c: char) -> bool {
     static P: Re = LazyLock::new(|| Regex::new(r"^[\p{P}\p{S}]$").ok());
+    // In ASCII, `\p{P}` and `\p{S}` together are exactly the ASCII punctuation.
+    if c.is_ascii() {
+        return c.is_ascii_punctuation();
+    }
     hit(&P, c.encode_utf8(&mut [0; 4]))
 }
 
@@ -1918,6 +1922,13 @@ fn gfm_slug(x: &Exporter<'_>, heading: &Value) -> String {
     }
 }
 
+fn holds_slug_heading(nodes: &[Value]) -> bool {
+    nodes.iter().any(|child| {
+        ty(child) == "heading"
+            || (SLUG_CONTAINERS.contains(&ty(child)) && holds_slug_heading(children(child)))
+    })
+}
+
 /// The GFM slug of each heading with an id, in document order, with GFM's numbering of repeats.
 fn heading_slugs(
     x: &Exporter<'_>,
@@ -1983,37 +1994,43 @@ fn heading_slugs(
     slugs
 }
 
-/// Only footnotes reached from visible content take part in heading numbering.
-fn visible_footnotes<'v>(document: &'v Value, live: Option<&HashSet<String>>) -> HashSet<&'v str> {
-    fn push_slots<'a>(node: &'a Value, pending: &mut Vec<&'a Value>) {
-        if let Some(map) = node.as_object() {
-            for (key, value) in map {
-                if key == "pos" || key == "attrs" {
-                    continue;
-                }
-                match value {
-                    Value::Array(items) => pending.extend(items.iter().filter(|i| i.is_object())),
-                    Value::Object(_) => pending.push(value),
-                    _ => {}
-                }
-            }
+/// Each node of the tree, with the footnote definition it sits in (none at the top level).
+fn each_owned_node<'v>(root: &'v Value, visit: &mut impl FnMut(&'v Value, Option<&'v Value>)) {
+    let mut pending: Vec<(&Value, Option<&Value>)> = vec![(root, None)];
+    while let Some((node, owner)) = pending.pop() {
+        if node.get("type").is_some() {
+            visit(node, owner);
         }
-    }
-    fn collect_refs<'a>(node: &'a Value, found: &mut HashSet<&'a str>, pending: &mut Vec<&'a str>) {
-        let mut nodes = vec![node];
-        while let Some(at) = nodes.pop() {
-            if ty(at) == "footnote" {
+        let inner = if ty(node) == "footnote" {
+            Some(node)
+        } else {
+            owner
+        };
+        let Some(map) = node.as_object() else {
+            continue;
+        };
+        for (key, value) in map {
+            if key == "pos" || key == "attrs" {
                 continue;
             }
-            if ty(at) == "footnote_ref" {
-                let key = sv(at, "key").unwrap_or("");
-                if found.insert(key) {
-                    pending.push(key);
+            match value {
+                Value::Array(items) => {
+                    pending.extend(items.iter().filter(|i| i.is_object()).map(|i| (i, inner)));
                 }
+                Value::Object(_) => pending.push((value, inner)),
+                _ => {}
             }
-            push_slots(at, &mut nodes);
         }
     }
+}
+
+/// Only footnotes reached from visible content take part in heading numbering.
+/// `refs` holds each footnote reference with the definition it sits in.
+fn visible_footnotes<'v>(
+    document: &'v Value,
+    live: Option<&HashSet<String>>,
+    refs: &[(Option<&'v Value>, &'v str)],
+) -> HashSet<&'v str> {
     let definitions: HashMap<&str, &Value> = footnote_definitions(document, live)
         .into_iter()
         .map(|def| (sv(def, "key").unwrap_or(""), def))
@@ -2023,23 +2040,58 @@ fn visible_footnotes<'v>(document: &'v Value, live: Option<&HashSet<String>>) ->
     }
     let mut found = HashSet::new();
     let mut pending = Vec::new();
-    for child in children(document) {
-        if ty(child) != "footnote" {
-            collect_refs(child, &mut found, &mut pending);
+    let mut inside: HashMap<*const Value, Vec<&str>> = HashMap::new();
+    for &(owner, key) in refs {
+        match owner {
+            None => {
+                if found.insert(key) {
+                    pending.push(key);
+                }
+            }
+            Some(owner) => inside
+                .entry(std::ptr::from_ref(owner))
+                .or_default()
+                .push(key),
         }
     }
     while let Some(key) = pending.pop() {
-        if let Some(definition) = definitions.get(key) {
-            for child in children(definition) {
-                collect_refs(child, &mut found, &mut pending);
+        let Some(&definition) = definitions.get(key) else {
+            continue;
+        };
+        for &key in inside
+            .get(&std::ptr::from_ref(definition))
+            .into_iter()
+            .flatten()
+        {
+            if found.insert(key) {
+                pending.push(key);
             }
         }
     }
     found
 }
 
-static FENCE_LIST_PREFIX: Re =
-    LazyLock::new(|| Regex::new(r"^(?:[-+*]|[0-9]{1,9}[.)])[ \t]+").ok());
+/// The byte length of a list marker and the blanks after it (`[-+*]` or one
+/// to nine digits and `.` or `)`, then at least one space or tab).
+fn fence_list_prefix(content: &str) -> Option<usize> {
+    let bytes = content.as_bytes();
+    let marker = match bytes.first()? {
+        b'-' | b'+' | b'*' => 1,
+        _ => {
+            let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+            if !(1..=9).contains(&digits) || !matches!(bytes.get(digits), Some(b'.' | b')')) {
+                return None;
+            }
+            digits + 1
+        }
+    };
+    let blanks = bytes
+        .iter()
+        .skip(marker)
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count();
+    (blanks > 0).then_some(marker + blanks)
+}
 
 fn advance_column(mut column: usize, prefix: &str) -> usize {
     for byte in prefix.bytes() {
@@ -2064,13 +2116,9 @@ fn fence_line(line: &str, allow_list: bool) -> Option<(char, usize, bool, usize,
             quotes += 1;
             column += 1;
             content = rest;
-        } else if allow_list
-            && let Some(prefix) = FENCE_LIST_PREFIX
-                .as_ref()
-                .and_then(|pattern| pattern.find(content))
-        {
-            column = advance_column(column, prefix.as_str());
-            content = &content[prefix.end()..];
+        } else if allow_list && let Some(end) = fence_list_prefix(content) {
+            column = advance_column(column, &content[..end]);
+            content = &content[end..];
         } else {
             break;
         }
@@ -2130,10 +2178,14 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
     let document = x.document;
     let mut footnotes = HashSet::new();
     let mut referenced = HashSet::new();
-    each_node(document, &mut |node| match ty(node) {
+    let mut notes_hold_headings = false;
+    let mut note_refs = Vec::new();
+    each_owned_node(document, &mut |node, owner| match ty(node) {
         "footnote" => {
             footnotes.insert(sv(node, "key").unwrap_or(""));
+            notes_hold_headings = notes_hold_headings || holds_slug_heading(children(node));
         }
+        "footnote_ref" => note_refs.push((owner, sv(node, "key").unwrap_or(""))),
         "link" | "image" => {
             if let Some(key) = sv(node, "key").filter(|_| !is_unresolved(node)) {
                 referenced.insert(key);
@@ -2141,7 +2193,12 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         }
         _ => {}
     });
-    let referenced_footnotes = visible_footnotes(document, x.live_notes.as_ref());
+    // Only a footnote with a heading can shift the slug numbering.
+    let referenced_footnotes = if notes_hold_headings {
+        visible_footnotes(document, x.live_notes.as_ref(), &note_refs)
+    } else {
+        HashSet::new()
+    };
     let slugs = heading_slugs(x, document, &referenced_footnotes);
     let mut m = State {
         x,
