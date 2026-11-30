@@ -12,6 +12,7 @@ mod notes;
 pub(crate) mod parse;
 mod snippets;
 mod template;
+pub(crate) mod value;
 
 use crate::api::{Entry, Range};
 use dom::{Dom, Id};

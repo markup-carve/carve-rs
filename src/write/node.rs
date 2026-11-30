@@ -4,7 +4,7 @@
 //! are not compared).
 
 use crate::hash::{AddrMap, AddrSet};
-use crate::view::{Arr, V};
+use crate::view::{Arr, JsonTree, V};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -423,12 +423,16 @@ impl<'t> Compared<'t> {
 
 /// Whether two neighbors of `items` are text nodes, which C2-A-161 compares joined.
 fn has_adjacent_text(items: Arr<'_>) -> bool {
-    if let Arr::Json(values) = items {
-        let is_text =
-            |v: &Value| crate::view::json_field(v, "type").and_then(Value::as_str) == Some("text");
-        return values
+    fn adjacent<J: JsonTree>(values: &[J]) -> bool {
+        let is_text = |v: &J| v.field("type").and_then(J::string) == Some("text");
+        values
             .windows(2)
-            .any(|w| matches!(w, [x, y] if is_text(x) && is_text(y)));
+            .any(|w| matches!(w, [x, y] if is_text(x) && is_text(y)))
+    }
+    match items {
+        Arr::Json(values) => return adjacent(values),
+        Arr::Imp(values) => return adjacent(values),
+        _ => {}
     }
     let mut last_text = false;
     for item in items {
@@ -506,7 +510,8 @@ fn inner_marks(a: V<'_>, b: V<'_>, table: bool, span_marks: bool, unmarked: bool
     if !table {
         return span_marks;
     }
-    list_has_span_marks(b) || (!(unmarked && matches!(a, V::Json(_))) && list_has_span_marks(a))
+    list_has_span_marks(b)
+        || (!(unmarked && matches!(a, V::Json(_) | V::Imp(_))) && list_has_span_marks(a))
 }
 
 pub fn equal_scalars(a: V<'_>, b: V<'_>) -> bool {
@@ -598,23 +603,41 @@ fn equal_json_node(
     span_marks: bool,
     unmarked: bool,
 ) -> Option<bool> {
-    let (V::Json(value @ Value::Object(map)), V::Node(node)) = (a, b) else {
-        return None;
-    };
+    match (a, b) {
+        (V::Json(value), V::Node(node)) => {
+            equal_tree_node(value, node, b, joined, (span_marks, unmarked))
+        }
+        (V::Imp(value), V::Node(node)) => {
+            equal_tree_node(value, node, b, joined, (span_marks, unmarked))
+        }
+        _ => None,
+    }
+}
+
+/// [`equal_json_node`] of the JSON value `value`.
+fn equal_tree_node<'n, J: JsonTree>(
+    value: &J,
+    node: &'n crate::ast::Node<'n>,
+    b: V<'_>,
+    joined: (Option<&str>, Option<&str>),
+    (span_marks, unmarked): (bool, bool),
+) -> Option<bool> {
+    let map = value.entries()?;
+    let a = value.view();
     let name = node.type_name();
-    if crate::view::json_field(value, "type").and_then(Value::as_str) != Some(name) {
+    if value.field("type").and_then(J::string) != Some(name) {
         return None;
     }
     let inner = inner_marks(a, b, name == "table", span_marks, unmarked);
     let fields = results().get(name);
-    let mut left = map.iter().filter(|(k, _)| !skipped_in(a, fields, k, inner));
+    let mut left = map.filter(|(k, _)| !skipped_in(a, fields, k, inner));
     let mut same = true;
     node.view_each(&mut |kr, q| {
         if !same || skipped_in(b, fields, kr, inner) {
             return;
         }
         same = match left.next() {
-            Some((kl, p)) => kl == kr && equal_field(kl, V::Json(p), q, joined, inner, unmarked),
+            Some((kl, p)) => kl == kr && equal_field(kl, p.view(), q, joined, inner, unmarked),
             None => false,
         };
     });
@@ -675,7 +698,7 @@ fn equal_fields_of(
     if !(a.is_object() && b.is_object()) {
         return lv.is_none() && rv.is_none() && equal_values(a, b, span_marks, unmarked);
     }
-    if let (V::Json(_), V::Node(_)) = (a, b)
+    if let (V::Json(_) | V::Imp(_), V::Node(_)) = (a, b)
         && let Some(same) = equal_json_node(a, b, (lv, rv), span_marks, unmarked)
     {
         return same;
@@ -720,24 +743,13 @@ fn equal_values(a: V<'_>, b: V<'_>, span_marks: bool, unmarked: bool) -> bool {
         return same;
     }
     // The JSON side of an imported tree, read without the view's dispatch.
-    if let V::Json(p) = a {
-        match p {
-            Value::String(x) => return b.as_str() == Some(x.as_str()),
-            Value::Bool(x) => return b.as_bool() == Some(*x),
-            Value::Array(x) => {
-                return b
-                    .as_array()
-                    .is_some_and(|y| equal_arrays(Arr::Json(x), y, span_marks, unmarked));
-            }
-            Value::Object(_) => {
-                if let V::Node(_) = b
-                    && let Some(same) = equal_json_node(a, b, (None, None), span_marks, unmarked)
-                {
-                    return same;
-                }
-            }
-            _ => {}
-        }
+    let json = match a {
+        V::Json(p) => equal_tree_value(p, b, span_marks, unmarked),
+        V::Imp(p) => equal_tree_value(p, b, span_marks, unmarked),
+        _ => None,
+    };
+    if let Some(same) = json {
+        return same;
     }
     match (a.as_array(), b.as_array()) {
         (Some(x), Some(y)) => return equal_arrays(x, y, span_marks, unmarked),
@@ -750,6 +762,31 @@ fn equal_values(a: V<'_>, b: V<'_>, span_marks: bool, unmarked: bool) -> bool {
             && equal_objects(a, None, b, None, span_marks, unmarked);
     }
     equal_scalars(a, b)
+}
+
+/// [`equal_values`] of the JSON value `p` where its kind decides the comparison.
+fn equal_tree_value<J: JsonTree>(
+    p: &J,
+    b: V<'_>,
+    span_marks: bool,
+    unmarked: bool,
+) -> Option<bool> {
+    if let Some(x) = p.string() {
+        return Some(b.as_str() == Some(x));
+    }
+    if let Some(x) = p.boolean() {
+        return Some(b.as_bool() == Some(x));
+    }
+    if let Some(x) = p.items() {
+        return Some(
+            b.as_array()
+                .is_some_and(|y| equal_arrays(J::arr(x), y, span_marks, unmarked)),
+        );
+    }
+    if p.entries().is_some() && matches!(b, V::Node(_)) {
+        return equal_json_node(p.view(), b, (None, None), span_marks, unmarked);
+    }
+    None
 }
 
 /// C2-A-161 on two node lists, as the children of two paragraphs compare.
@@ -886,10 +923,13 @@ pub fn places(doc: V<'_>, wanted: &AddrSet<usize>) -> AddrMap<usize, (String, us
 
 /// One step down from `node` along `segments`: the node a slot holds there and how many segments name it.
 pub fn descend<'t>(node: V<'t>, segments: &[&str]) -> Option<(V<'t>, usize)> {
-    if let V::Json(value) = node
-        && let Some(found) = descend_json(value, segments)
-    {
-        return found.map(|(c, used)| (V::Json(c), used));
+    let fast = match node {
+        V::Json(value) => descend_json(value, segments),
+        V::Imp(value) => descend_json(value, segments),
+        _ => None,
+    };
+    if let Some(found) = fast {
+        return found;
     }
     let mut next = None;
     for_each_slot(node, true, &mut |nodes, step, single| {
@@ -923,8 +963,8 @@ fn index_at(segments: &[&str], at: usize) -> Option<usize> {
 }
 
 /// [`descend`] in a JSON value without a walk of every slot; `None` where a slot path has a wildcard.
-fn descend_json<'t>(node: &'t Value, segments: &[&str]) -> Option<Option<(&'t Value, usize)>> {
-    for p in slot_paths(ty(V::Json(node))) {
+fn descend_json<'t, J: JsonTree>(node: &'t J, segments: &[&str]) -> Option<Option<(V<'t>, usize)>> {
+    for p in slot_paths(ty(node.view())) {
         if p.iter().any(|part| part == "*") {
             return None;
         }
@@ -934,18 +974,17 @@ fn descend_json<'t>(node: &'t Value, segments: &[&str]) -> Option<Option<(&'t Va
         {
             continue;
         }
-        let Some(value) = p
-            .iter()
-            .try_fold(node, |v, part| crate::view::json_field(v, part))
-        else {
+        let Some(value) = p.iter().try_fold(node, |v, part| v.field(part)) else {
             continue;
         };
-        let next = match value {
-            Value::Array(items) => index_at(segments, p.len())
+        let next = if let Some(items) = value.items() {
+            index_at(segments, p.len())
                 .and_then(|i| items.get(i))
-                .map(|c| (c, p.len() + 1)),
-            Value::Object(map) if map.contains_key("type") => Some((value, p.len())),
-            _ => None,
+                .map(|c| (c.view(), p.len() + 1))
+        } else if value.entries().is_some() && value.field("type").is_some() {
+            Some((value.view(), p.len()))
+        } else {
+            None
         };
         if next.is_some() {
             return Some(next);
