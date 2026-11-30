@@ -197,44 +197,26 @@ impl ScannedTables {
     }
 }
 
-/// The span of each row with continuation lines of the table node that spans `start..end`, by its
-/// group and row index: the row entries [`entries`] gives that table, without building and walking
-/// the whole tree (carve#6489).
-pub(crate) fn continuation_rows(
+/// The layout entries of the table node at `path` that spans `start..end`: its rows with continuation
+/// lines and its joined cells, as [`entries`] gives them, without building and walking the whole tree
+/// (carve#6489).
+pub(crate) fn table_entries(
     source: &str,
-    tables: &ScannedTables,
-    table: crate::view::V<'_>,
+    tables: &mut ScannedTables,
+    table: &Value,
+    path: &str,
     start: usize,
     end: usize,
-) -> Vec<((usize, usize), (usize, usize))> {
-    let mut spans = Vec::new();
-    let Some(data) = tables.find(start, end) else {
-        return spans;
+) -> Vec<Value> {
+    let mut walk = Walk {
+        source,
+        nodes: Vec::new(),
+        tables: std::mem::take(tables),
+        offsets: None,
     };
-    let mut row_index = 0;
-    let groups = table.get("children").and_then(crate::view::V::as_array);
-    for (group_index, group) in groups
-        .into_iter()
-        .flat_map(crate::view::Arr::iter)
-        .enumerate()
-    {
-        let Some(rows) = group.get("children").and_then(crate::view::V::as_array) else {
-            continue;
-        };
-        for (index, node) in rows.iter().enumerate() {
-            if node.ty().as_str() != Some("table_row") {
-                continue;
-            }
-            let Some(row) = data.rows.get(row_index) else {
-                return spans;
-            };
-            row_index += 1;
-            if continuation_lines(source, row.start, row.end) > 0 {
-                spans.push(((group_index, index), (row.start, row.end)));
-            }
-        }
-    }
-    spans
+    walk.table_rows(table, path, start, end);
+    *tables = walk.tables;
+    walk.nodes
 }
 
 fn tables(source: &str) -> Vec<(usize, TableData)> {
