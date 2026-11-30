@@ -24,6 +24,7 @@ pub struct Snapshot {
     below_list: Vec<(usize, Below)>,
     indented: Vec<(usize, bool)>,
     read_comments: Vec<usize>,
+    open_colons: Vec<usize>,
     top_blocks: Vec<usize>,
     open_above: Vec<(usize, usize)>,
     link_brackets: Vec<(usize, (usize, usize))>,
@@ -173,6 +174,7 @@ fn snapshot(w: &Writer<'_>, ids: &[usize]) -> Option<Snapshot> {
         below_list: entries(&w.below_list, ids),
         indented: entries(&w.indented, ids),
         read_comments: members(&w.read_comments, ids),
+        open_colons: members(&w.open_colons, ids),
         top_blocks: members(&w.top_blocks, ids),
         open_above: entries(&w.open_above, ids),
         link_brackets: entries(&w.link_brackets, ids),
@@ -232,6 +234,7 @@ fn restore<'t>(w: &mut Writer<'t>, ids: &[usize], nodes: &[N<'t>], s: Snapshot) 
     put(&mut w.below_list, ids, s.below_list);
     put(&mut w.indented, ids, s.indented);
     put_set(&mut w.read_comments, ids, s.read_comments);
+    put_set(&mut w.open_colons, ids, s.open_colons);
     put_set(&mut w.top_blocks, ids, s.top_blocks);
     put(&mut w.open_above, ids, s.open_above);
     put(&mut w.link_brackets, ids, s.link_brackets);

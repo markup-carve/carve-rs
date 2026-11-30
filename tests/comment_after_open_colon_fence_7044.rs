@@ -5,13 +5,16 @@
 
 use carve::api::{self, Carve, EncodeOptions, Options, WriteOptions};
 use serde_json::Value;
+use std::fmt::Write as _;
 
 fn tree(source: &str) -> Value {
     let encoded = api::encode_tree_with(
         &Carve::new().parse(source, &Options::default()).unwrap(),
         EncodeOptions { positions: false },
     );
-    serde_json::from_str(&encoded).unwrap()
+    let mut tree: Value = serde_json::from_str(&encoded).unwrap();
+    tree.as_object_mut().unwrap().remove("srcByteLength");
+    tree
 }
 
 fn fmt(source: &str) -> String {
@@ -42,13 +45,17 @@ fn every_colon_container_and_host_round_trips() {
                     if host.starts_with("[^") {
                         source.push_str("r[^n]\n\n");
                     }
-                    source.push_str(&format!("{host}{outer}\n"));
+                    writeln!(source, "{host}{outer}").unwrap();
                     if !inner.is_empty() {
-                        source.push_str(&format!("{pad}{inner}\n"));
+                        writeln!(source, "{pad}{inner}").unwrap();
                     }
-                    source.push_str(&format!("{pad}{fence}\n{pad}body\n%% j\n  x\n"));
+                    writeln!(source, "{pad}{fence}\n{pad}body\n%% j\n  x").unwrap();
                     let written = fmt(&source);
-                    assert_eq!(tree(&written), tree(&source), "{source:?} wrote {written:?}");
+                    assert_eq!(
+                        tree(&written),
+                        tree(&source),
+                        "{source:?} wrote {written:?}"
+                    );
                     assert_eq!(fmt(&written), written, "{source:?}");
                     variants += 1;
                 }

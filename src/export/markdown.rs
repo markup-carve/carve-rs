@@ -570,7 +570,12 @@ fn shares_run(node: &Value, previous: Option<&Value>) -> bool {
 /// carve#2045: touching delimiter runs of one character read as one run. The right of two adjacent marks takes its
 /// HTML element, unless they are an emphasis and a strong whose joined run can both close the left and open the right.
 fn seam_safe(node: &Value, written: String, out: &str, list: &[&Value], at: usize) -> String {
-    let previous = list.iter().take(at).rev().find(|n| !writes_nothing(n)).copied();
+    let previous = list
+        .iter()
+        .take(at)
+        .rev()
+        .find(|n| !writes_nothing(n))
+        .copied();
     let (Some(previous), Some(delimiter)) = (previous, mark_delimiter(node)) else {
         return written;
     };
@@ -641,8 +646,7 @@ fn html_mark(m: &mut State<'_, '_>, tag: &str, node: &Value) -> R {
 fn delimited_node(m: &mut State<'_, '_>, node: &Value, delimiter: &'static str, tag: &str) -> R {
     // Adjacent star runs can pair in a different order from the source marks (carve#7048).
     let clashes = if matches!(delimiter, "*" | "**") {
-        m.open.contains(&"*")
-            || (m.open.contains(&"**") && !(delimiter == "*" && m.html_boundary))
+        m.open.contains(&"*") || (m.open.contains(&"**") && !(delimiter == "*" && m.html_boundary))
     } else {
         m.open.contains(&delimiter)
     };
