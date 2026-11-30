@@ -56,6 +56,10 @@ pub(crate) struct Sink {
     djot_break: Option<String>,
     is_djot: bool,
     djot_placed: bool,
+    /// Lines of the body before the first one comrak reads (the frontmatter).
+    body_line: usize,
+    /// The 1-based input lines where a raw span lost line-end whitespace (carve#2804).
+    pub(crate) trimmed_raw_lines: Vec<usize>,
 }
 
 const PLACEHOLDER: &str = "carve-hub-raw-";
@@ -128,6 +132,9 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let (input, options) = match split_frontmatter(input) {
         Some((format, value, rest)) => {
             sink.frontmatter = Some((format, value));
+            sink.body_line = input
+                .get(..input.len() - rest.len())
+                .map_or(0, |head| head.matches('\n').count());
             let mut options = markdown_options(rest, gfm);
             options.extension.front_matter_delimiter = None;
             (rest, options)
@@ -266,7 +273,9 @@ fn rewrite_source_node<'a>(
         }
         NodeValue::HtmlInline(text) => {
             if !semantic.contains(&node_id(node)) {
-                let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(text));
+                let line = node.data.borrow().sourcepos.start.line;
+                let text = trimmed_raw_span(sink, text, line);
+                let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(&text));
                 node.insert_before(html(span));
                 node.detach();
             }
@@ -284,6 +293,28 @@ fn in_image(node: comrak::nodes::Node<'_>) -> bool {
     node.ancestors()
         .skip(1)
         .any(|a| matches!(a.data.borrow().value, comrak::nodes::NodeValue::Image(_)))
+}
+
+/// A raw span cannot end a content line in whitespace (carve#2804): the span keeps
+/// its text without it, and the line is recorded as a degraded loss.
+fn trimmed_raw_span<'t>(sink: &mut Sink, text: &'t str, line: usize) -> std::borrow::Cow<'t, str> {
+    if !text.contains(" \n") && !text.contains("\t\n") {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    for (at, part) in text.split_inclusive('\n').enumerate() {
+        let Some(content) = part.strip_suffix('\n') else {
+            out.push_str(part);
+            continue;
+        };
+        let kept = content.trim_end_matches([' ', '\t']);
+        if kept.len() < content.len() {
+            sink.trimmed_raw_lines.push(sink.body_line + line + at);
+        }
+        out.push_str(kept);
+        out.push('\n');
+    }
+    out.into()
 }
 
 fn escaped_alert(node: comrak::nodes::Node<'_>, lines: &[&str]) -> bool {

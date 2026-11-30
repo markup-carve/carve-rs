@@ -533,6 +533,10 @@ impl super::Carve {
                 e.range = None;
             }
         }
+        if !sink.trimmed_raw_lines.is_empty() {
+            let rows = trimmed_raw_spans(input, &sink.trimmed_raw_lines);
+            imported.diagnostics.splice(0..0, rows);
+        }
         if repair_local_fragments && has_local_fragment {
             imported
                 .diagnostics
@@ -596,6 +600,35 @@ impl super::Carve {
             suppressed_diagnostics,
         })
     }
+}
+
+/// carve#2804: one degraded row per input line whose raw span lost line-end whitespace.
+fn trimmed_raw_spans(input: &str, lines: &[usize]) -> Vec<Entry> {
+    let mut starts = vec![0];
+    starts.extend(input.match_indices('\n').map(|(at, _)| at + 1));
+    lines
+        .iter()
+        .map(|&line| {
+            let start = starts.get(line.saturating_sub(1)).copied().unwrap_or(0);
+            let end = starts.get(line).map_or(input.len(), |next| next - 1);
+            Entry {
+                code: "raw-span-whitespace-trimmed".into(),
+                severity: "warning".into(),
+                channel: "render-loss".into(),
+                message: "A raw span ends a content line in whitespace, which Carve drops; \
+                          the whitespace did not reach the converted source"
+                    .into(),
+                path: None,
+                range: Some(super::record::Range {
+                    start_offset: start,
+                    end_offset: end.max(start),
+                }),
+                file: None,
+                foreign_type: Some("htmlText".into()),
+                included_by: Vec::new(),
+            }
+        })
+        .collect()
 }
 
 fn losses(entries: &[Entry]) -> Vec<String> {
