@@ -197,3 +197,39 @@ fn single_terminal_definition_keeps_reference_order() {
     let got = imported("djot", "t[^x]\n\nr[^a]\n\n[^x]:\n");
     assert_eq!(got["source"], "t[^x]\n\nr[^a]\n\n[^x]: %%\n\n[^a]: %%\n");
 }
+
+#[test]
+fn image_alt_references_call_no_note() {
+    for (input, want) in [
+        ("![x[^ghost]](u)\n", "![x](u)\n"),
+        (
+            "t[^a]\n\n[^a]: ![x[^b]](u)\n\n[^b]: B\n",
+            "t[^a]\n\n[^a]: ![x](u)\n\n[^b]: B\n",
+        ),
+    ] {
+        assert_eq!(imported("djot", input)["source"], want, "{input:?}");
+    }
+}
+
+#[test]
+fn hidden_reference_in_a_note_keeps_later_labels() {
+    let got = imported(
+        "djot",
+        "x[^a]\n\n[^b]: B\n\n[^a]: ![x[^ghost]][missing] b[^b]\n\ntail\n",
+    );
+    let source = got["source"].as_str().unwrap_or("");
+    assert!(source.starts_with("x[^a]\n\n[^b]: B\n\n[^a]: "), "{got}");
+    assert!(source.ends_with(" b[^b]\n\ntail\n"), "{got}");
+}
+
+#[test]
+fn unreferenced_djot_definitions_keep_their_position() {
+    for input in [
+        "t\n\n[^a]: body\n",
+        "[^a]: body\n\nt\n",
+        "[^b]: B\n\nt[^a]\n\n[^a]: A\n\n[^c]: C[^d]\n\n[^d]: D\n",
+        "[^2]: two\n\n[^1]: one\n\nt\n",
+    ] {
+        assert_eq!(imported("djot", input)["source"], input, "{input:?}");
+    }
+}

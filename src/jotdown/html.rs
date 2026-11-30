@@ -45,6 +45,7 @@ where
     let mut s = String::new();
     let mut renderer = Renderer::default();
     renderer.carve_footnote_labels = true;
+    renderer.footnotes.keep_unreferenced = true;
     renderer.push_events(events, &mut s).unwrap();
     s
 }
@@ -692,9 +693,10 @@ impl<'s> Renderer<'s> {
                 Raw::Html => out.write_str(&s)?,
                 Raw::Other => {}
             },
+            // carve-rs: a reference in alt text is left out and calls no note, as in carve-js.
             Event::FootnoteReference(label) => {
-                let number = self.footnotes.reference(label);
                 if self.img_alt_text == 0 {
+                    let number = self.footnotes.reference(label);
                     write!(
                         out,
                         r##"<a id="fnref{}" href="#fn{}" role="doc-noteref"><sup>{}</sup></a>"##,
@@ -740,7 +742,7 @@ impl<'s> Renderer<'s> {
     where
         W: std::fmt::Write,
     {
-        if self.footnotes.reference_encountered() {
+        if self.footnotes.reference_encountered() || self.footnotes.unreferenced_pending() {
             let import_keys = self
                 .carve_footnote_labels
                 .then(|| self.footnotes.import_keys());
@@ -887,6 +889,11 @@ struct Footnotes<'s> {
     events: Map<CowStr<'s>, Vec<Event<'s>>>,
     /// Number of last footnote that was emitted.
     number: usize,
+    /// carve-rs: footnote labels in definition order, and whether a note no reference reaches is
+    /// still written after the referenced ones, as the carve-js importer does (carve-js#5908).
+    defined: Vec<CowStr<'s>>,
+    keep_unreferenced: bool,
+    unreferenced_at: usize,
 }
 
 impl<'s> Footnotes<'s> {
@@ -928,10 +935,26 @@ impl<'s> Footnotes<'s> {
         let mut references = self.references.clone();
         let mut seen: Set<CowStr<'s>> = references.iter().cloned().collect();
         let mut index = 0;
-        while index < references.len() {
+        let mut cursor = 0;
+        loop {
+            if index == references.len() {
+                let Some(label) = self.next_unreferenced(&mut cursor, |label| seen.contains(label))
+                else {
+                    break;
+                };
+                seen.insert(label.clone());
+                references.push(label);
+            }
             if let Some(events) = self.events.get(&references[index]) {
+                let mut images = 0usize;
                 for event in events {
+                    match event {
+                        Event::Start(Container::Image(..), _) => images += 1,
+                        Event::End(Container::Image(..)) => images = images.saturating_sub(1),
+                        _ => {}
+                    }
                     if let Event::FootnoteReference(label) = event
+                        && images == 0
                         && seen.insert(label.clone())
                     {
                         references.push(label.clone());
@@ -941,6 +964,28 @@ impl<'s> Footnotes<'s> {
             index += 1;
         }
         references
+    }
+
+    fn unreferenced_pending(&self) -> bool {
+        self.keep_unreferenced && !self.defined.is_empty()
+    }
+
+    /// The next defined label from `cursor` on not yet numbered, when unreferenced notes are kept.
+    fn next_unreferenced(
+        &self,
+        cursor: &mut usize,
+        numbered: impl Fn(&CowStr<'s>) -> bool,
+    ) -> Option<CowStr<'s>> {
+        if !self.keep_unreferenced {
+            return None;
+        }
+        while let Some(label) = self.defined.get(*cursor) {
+            *cursor += 1;
+            if !numbered(label) {
+                return Some(label.clone());
+            }
+        }
+        None
     }
 
     /// Returns `true` if any reference has been encountered.
@@ -980,7 +1025,9 @@ impl<'s> Footnotes<'s> {
     /// End the current (most recently started) footnote.
     fn end(&mut self) {
         let (label, stage) = self.open.pop().unwrap();
-        self.events.insert(label, stage);
+        if self.events.insert(label.clone(), stage).is_none() {
+            self.defined.push(label);
+        }
     }
 }
 
@@ -988,6 +1035,15 @@ impl<'s> Iterator for Footnotes<'s> {
     type Item = (usize, Option<Vec<Event<'s>>>);
 
     fn next(&mut self) -> Option<Self::Item> {
+        if self.number == self.references.len() {
+            let mut cursor = self.unreferenced_at;
+            let references = &self.references;
+            let next = self.next_unreferenced(&mut cursor, |label| references.contains(label));
+            self.unreferenced_at = cursor;
+            if let Some(label) = next {
+                self.references.push(label);
+            }
+        }
         self.references.get(self.number).map(|label| {
             self.number += 1;
             (self.number, self.events.remove(label))

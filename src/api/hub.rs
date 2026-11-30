@@ -1583,34 +1583,19 @@ fn render_djot_events(
     crate::jotdown::html::render_to_string_for_import(events.into_iter())
 }
 
+/// References in alt text call no note (see the jotdown renderer).
 #[derive(Default)]
 struct DjotImageState {
     depth: usize,
-    hidden: bool,
-    note_depth: usize,
 }
 
 impl DjotImageState {
     fn keep(&mut self, event: &crate::jotdown::Event<'_>) -> bool {
-        use crate::jotdown::{Container, Event, SpanLinkType};
+        use crate::jotdown::{Container, Event};
         match event {
-            Event::Start(Container::Footnote { .. }, _) => self.note_depth += 1,
-            Event::End(Container::Footnote { .. }) => {
-                self.note_depth = self.note_depth.saturating_sub(1);
-            }
-            Event::Start(Container::Image(_, ty), _) => {
-                if self.depth == 0 {
-                    self.hidden = matches!(ty, SpanLinkType::Unresolved);
-                }
-                self.depth += 1;
-            }
-            Event::End(Container::Image(..)) => {
-                self.depth = self.depth.saturating_sub(1);
-                if self.depth == 0 {
-                    self.hidden = false;
-                }
-            }
-            Event::FootnoteReference(_) if self.hidden && self.note_depth == 0 => return false,
+            Event::Start(Container::Image(..), _) => self.depth += 1,
+            Event::End(Container::Image(..)) => self.depth = self.depth.saturating_sub(1),
+            Event::FootnoteReference(_) => return self.depth == 0,
             _ => {}
         }
         true
@@ -1681,7 +1666,14 @@ fn record_djot_note_positions<'e, 's>(
             _ => {}
         }
     }
-    number_djot_refs(main_refs, note_refs, &mut sink.djot_numbers);
+    let mut defined = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (label, _) in &sink.djot_positions {
+        if seen.insert(label.as_str()) {
+            defined.push(label.clone());
+        }
+    }
+    number_djot_refs(main_refs, note_refs, &defined, &mut sink.djot_numbers);
 }
 
 fn record_djot_break(blocks: &mut usize, flow_depth: usize, note_stack: &[String]) {
@@ -1690,13 +1682,26 @@ fn record_djot_break(blocks: &mut usize, flow_depth: usize, note_stack: &[String
     }
 }
 
+/// Mirrors the renderer: references in reading order, then each unreferenced definition in
+/// definition order, each followed by the references its note body reaches.
 fn number_djot_refs(
     mut main_refs: Vec<String>,
     mut note_refs: HashMap<String, Vec<String>>,
+    defined: &[String],
     numbers: &mut HashMap<String, usize>,
 ) {
     let mut at = 0;
-    while let Some(label) = main_refs.get(at).cloned() {
+    let mut unreferenced = defined.iter();
+    loop {
+        if at == main_refs.len() {
+            match unreferenced.find(|label| !numbers.contains_key(*label)) {
+                Some(label) => main_refs.push(label.clone()),
+                None => break,
+            }
+        }
+        let Some(label) = main_refs.get(at).cloned() else {
+            break;
+        };
         at += 1;
         if numbers.contains_key(&label) {
             continue;
