@@ -209,6 +209,8 @@ pub struct Writer<'t> {
     pub case_eight_links: AddrSet<usize>,
     pub node_ids: AddrMap<usize, usize>,
     pub stand_ins: AddrMap<usize, HashMap<String, N<'t>>>,
+    /// C2-A-175: the pair text of each ruby or small caps it lost, and the stand-ins for its parentheses.
+    pub lost_content: AddrSet<usize>,
     pub line_opens: HashMap<String, bool>,
     pub work_chars: usize,
     pub work_limit: usize,
@@ -337,6 +339,7 @@ impl<'t> Writer<'t> {
             case_eight_links: AddrSet::default(),
             node_ids: AddrMap::default(),
             stand_ins: AddrMap::default(),
+            lost_content: AddrSet::default(),
             line_opens: HashMap::new(),
             work_chars: 0,
             work_limit: usize::MAX,

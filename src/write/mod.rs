@@ -2275,6 +2275,16 @@ fn reset_lines(w: &mut Writer<'_>) {
     w.raw_refs.clear();
 }
 
+/// C2-W-075: a pass settles the group where it reports no loss, or only the loss of a node with no spelling
+/// whose content reads back (C2-A-175).
+fn pass_settled<'t>(w: &mut Writer<'t>, group: Arr<'t>, first: bool, reported: usize) -> bool {
+    if w.sp.losses.len() == reported {
+        return true;
+    }
+    let source = group_source(w, first);
+    check::only_unspelled_lost(w, group, source, reported)
+}
+
 fn group_source(w: &Writer<'_>, first: bool) -> String {
     let mut src = String::with_capacity(w.lines.iter().map(|l| l.len() + 1).sum::<usize>() + 1);
     if !first {
@@ -2312,7 +2322,7 @@ fn repair_group<'t>(
     let kind_work = (w.work_chars - work.0, w.parses - work.1);
     // These rounds read none of the switches the closer and trial rounds turn on.
     let switch_free = w.take_asked() == (false, false) && !w.seeded;
-    if (w.sp.losses.len() == reported && !w.kind_failed) || !w.kind_escapes {
+    if (!w.kind_failed && pass_settled(w, group, first, reported)) || !w.kind_escapes {
         return end;
     }
     let written = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
@@ -2355,7 +2365,7 @@ fn repair_group<'t>(
     let work = (w.work_chars, w.parses);
     let end = repair_rounds(w, doc, (from, first, reported), reads);
     w.kind_escapes = true;
-    if w.sp.losses.len() == reported {
+    if pass_settled(w, group, first, reported) {
         return end;
     }
     let settled = Settled::new(w, group, reported, end, work);
@@ -2384,7 +2394,8 @@ fn closer_rounds<'t>(
     let work = (w.work_chars, w.parses);
     let end = repair_rounds(w, doc, (from, first, reported), reads);
     w.closer_kinds = false;
-    if w.sp.losses.len() == reported && !w.kind_failed {
+    let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
+    if !w.kind_failed && pass_settled(w, group, first, reported) {
         return Ok(end);
     }
     Err((w.take_asked() == (false, false)).then(|| (w.work_chars - work.0, w.parses - work.1)))
@@ -2425,7 +2436,7 @@ fn trial_rounds<'t>(
         let end = repair_rounds(w, doc, (from, first, reported), reads);
         w.whole_trials = false;
         w.kind_escapes = true;
-        if w.sp.losses.len() == reported && !w.kind_failed {
+        if !w.kind_failed && pass_settled(w, group, first, reported) {
             return end;
         }
         w.kind_failed = false;
@@ -4045,10 +4056,11 @@ fn gives_tree<'t>(
         }
     }
     parsed.len() == group.len()
-        && group
-            .iter()
-            .zip(parsed)
-            .all(|(expected, block)| writer_equal(expected, block))
+        && group.iter().zip(parsed).all(|(expected, block)| {
+            writer_equal(expected, block)
+                || check::with_lost_content_read(w, expected)
+                    .is_some_and(|read| node::trees_equal(&read, block))
+        })
 }
 
 /// [`is_asked`] for a node of the group: the escapes of the text behind it are set aside in place, so the
