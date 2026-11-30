@@ -7,7 +7,22 @@ use crate::tables::{PROFILES, ProfileRow};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-use super::common::{children, list, sv, ty};
+use super::common::{Around, children, list, sv, ty};
+use std::fmt::Write as _;
+
+enum Step {
+    /// Stays as it is, unvisited.
+    Keep,
+    /// Leaves the view without a report.
+    Drop,
+    /// Leaves the view with a report.
+    Report,
+    Degrade,
+    /// Its lists are filtered.
+    Walk,
+    /// An unwritten node kept and filtered, a note definition owning its references.
+    Note,
+}
 
 #[derive(Clone, Copy)]
 enum Axis {
@@ -22,7 +37,15 @@ struct Filter<'a> {
     /// The URL policy under `comment`, whose denied links are written as text.
     denied: Option<&'a UrlPolicy>,
     diagnostics: Vec<Entry>,
-    loss_nodes: Vec<*const Value>,
+    /// The JSON pointer of the list or node being filtered.
+    path: String,
+    around: Around,
+    /// The keys the references outside every note name (C2-H-094).
+    live: HashSet<String>,
+    /// Each note definition the profile keeps: its key and the keys its references name.
+    notes: Vec<(String, Vec<String>)>,
+    /// The index in `notes` of the definition being filtered.
+    owner: Option<usize>,
 }
 
 /// The degraded text of inline nodes (C2-H-165).
@@ -31,23 +54,23 @@ pub(super) struct Text<'a> {
     pub smart: bool,
 }
 
-/// What the profile pass gives an export: the view, its losses, and the keys
-/// of the notes it still writes.
+/// What the profile pass gives an export: its losses and the keys of the
+/// notes it still writes.
 pub struct Applied {
-    pub view: Option<Value>,
     pub diagnostics: Vec<Entry>,
     pub live_notes: Option<HashSet<String>>,
 }
 
+/// Degrades, in place, every node of the export's own resolved copy that is
+/// outside `profile`.
 pub fn apply(
-    document: &Value,
+    document: &mut Value,
     profile: Profile,
     smart_typography: bool,
     xrefs: &HashMap<String, String>,
     url_policy: &UrlPolicy,
 ) -> Applied {
     let none = || Applied {
-        view: None,
         diagnostics: Vec::new(),
         live_notes: None,
     };
@@ -65,19 +88,15 @@ pub fn apply(
         },
         denied: (profile == Profile::Comment).then_some(url_policy),
         diagnostics: Vec::new(),
-        loss_nodes: Vec::new(),
+        path: String::new(),
+        around: Around::default(),
+        live: HashSet::new(),
+        notes: Vec::new(),
+        owner: None,
     };
-    let view = filter.node(document, "", 0);
-    let live_notes = Some(live_notes(&view, filter.denied));
-    let places = super::common::locations(document, &filter.loss_nodes);
-    for (entry, node) in filter.diagnostics.iter_mut().zip(&filter.loss_nodes) {
-        if let Some((_, file, included_by)) = places.get(node) {
-            entry.file.clone_from(file);
-            entry.included_by.clone_from(included_by);
-        }
-    }
+    filter.node(document, 0);
+    let live_notes = Some(live_notes(filter.live, filter.notes));
     Applied {
-        view: Some(view),
         diagnostics: filter.diagnostics,
         live_notes,
     }
@@ -93,144 +112,158 @@ pub fn comment_denied_link(node: &Value, policy: &UrlPolicy) -> bool {
 
 /// C2-H-094: the notes a reference left by the degraded forms keeps written,
 /// from the body outward; a note without one writes nothing.
-fn live_notes(view: &Value, denied: Option<&UrlPolicy>) -> HashSet<String> {
-    let mut definitions = Vec::new();
-    let mut live = HashSet::new();
-    note_refs(view, denied, &mut live, Some(&mut definitions));
+fn live_notes(mut live: HashSet<String>, mut notes: Vec<(String, Vec<String>)>) -> HashSet<String> {
     // The first definition of a key is the note; a later one is never written.
     let mut keys = HashSet::new();
-    definitions.retain(|note| keys.insert(sv(note, "key").unwrap_or("")));
-    let mut done = vec![false; definitions.len()];
+    notes.retain(|(key, _)| keys.insert(key.clone()));
     loop {
-        let mut grew = false;
-        for (note, done) in definitions.iter().zip(done.iter_mut()) {
-            if *done || !live.contains(sv(note, "key").unwrap_or("")) {
-                continue;
+        let before = notes.len();
+        notes.retain(|(key, refs)| {
+            if !live.contains(key) {
+                return true;
             }
-            *done = true;
-            grew = true;
-            note_refs_in(note, denied, &mut live);
-        }
-        if !grew {
+            live.extend(refs.iter().cloned());
+            false
+        });
+        if notes.len() == before {
             return live;
         }
     }
 }
 
-fn note_refs_in(note: &Value, denied: Option<&UrlPolicy>, live: &mut HashSet<String>) {
-    if let Some(fields) = note.as_object() {
-        for value in fields.values() {
-            note_refs(value, denied, live, None);
-        }
-    }
-}
-
-fn note_refs<'v>(
-    value: &'v Value,
-    denied: Option<&UrlPolicy>,
-    live: &mut HashSet<String>,
-    mut definitions: Option<&mut Vec<&'v Value>>,
-) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                note_refs(item, denied, live, definitions.as_deref_mut());
+impl Filter<'_> {
+    fn node(&mut self, node: &mut Value, depth: usize) {
+        let parent = Parent::of(node);
+        let include = parent.include.then(|| Around::include_site(node)).flatten();
+        let Some(fields) = node.as_object_mut() else {
+            return;
+        };
+        for (key, value) in fields.iter_mut() {
+            if matches!(key.as_str(), "pos" | "attrs") {
+                continue;
             }
-        }
-        Value::Object(fields) => {
-            match ty(value) {
-                "footnote" => {
-                    if let Some(found) = definitions {
-                        found.push(value);
-                    }
-                    return;
+            let len = self.path.len();
+            self.path.push('/');
+            self.path.push_str(key);
+            let entered = include
+                .as_ref()
+                .filter(|_| key == "children")
+                .map(|(site, file)| self.around.enter_site(*site, file));
+            match value {
+                Value::Array(items) if items.first().is_some_and(Value::is_object) => {
+                    let axis = parent.axis(key, items);
+                    self.nodes(items, depth + usize::from(parent.container), axis);
                 }
-                "footnote_ref" => {
-                    live.insert(sv(value, "key").unwrap_or("").to_string());
-                    return;
-                }
-                "link" if denied.is_some_and(|policy| comment_denied_link(value, policy)) => {
-                    return;
-                }
+                Value::Object(_) if value.get("type").is_some() => self.node(value, depth),
                 _ => {}
             }
-            for (key, child) in fields {
-                if key != "pos" && key != "attrs" {
-                    note_refs(child, denied, live, definitions.as_deref_mut());
-                }
+            if let Some(sited) = entered {
+                self.around.leave(sited);
             }
+            self.path.truncate(len);
         }
-        _ => {}
-    }
-}
-
-impl Filter<'_> {
-    fn node(&mut self, node: &Value, path: &str, depth: usize) -> Value {
-        let Some(fields) = node.as_object() else {
-            return node.clone();
-        };
-        let mut view = serde_json::Map::new();
-        for (key, value) in fields {
-            if matches!(key.as_str(), "pos" | "attrs") {
-                view.insert(key.clone(), value.clone());
-                continue;
-            }
-            let at = format!("{path}/{key}");
-            let next = match value {
-                Value::Array(items) if items.first().is_some_and(Value::is_object) => {
-                    let axis = axis(node, key, items);
-                    let level = depth + usize::from(is_container(node));
-                    Value::Array(self.nodes(items, &at, level, axis))
-                }
-                Value::Object(_) if value.get("type").is_some() => self.node(value, &at, depth),
-                _ => value.clone(),
-            };
-            view.insert(key.clone(), next);
-        }
-        Value::Object(view)
     }
 
-    fn nodes(&mut self, nodes: &[Value], path: &str, depth: usize, axis: Axis) -> Vec<Value> {
-        let mut out = Vec::with_capacity(nodes.len());
-        for (index, node) in nodes.iter().enumerate() {
-            let at = format!("{path}/{index}");
-            let block = matches!(axis, Axis::Block);
-            if matches!(axis, Axis::Member) || is_structural(ty(node)) {
-                out.push(self.node(node, &at, depth));
+    fn nodes(&mut self, items: &mut Vec<Value>, depth: usize, axis: Axis) {
+        let block = matches!(axis, Axis::Block);
+        let mut out = Vec::with_capacity(items.len());
+        for (index, mut node) in std::mem::take(items).into_iter().enumerate() {
+            let step = self.step(&node, axis, depth);
+            if matches!(step, Step::Keep) {
+                out.push(node);
                 continue;
             }
-            if is_unwritten(ty(node)) {
-                if self.outside(node, block, depth) {
-                    if ty(node) != "abbreviation_def" {
-                        self.report(node, &at, block, depth);
+            let len = self.path.len();
+            let _ = write!(self.path, "/{index}");
+            match step {
+                Step::Keep | Step::Drop => {}
+                Step::Walk => {
+                    self.node(&mut node, depth);
+                    out.push(node);
+                }
+                Step::Note => {
+                    self.note_body(&mut node, depth);
+                    out.push(node);
+                }
+                Step::Report => self.report(&node, block, depth),
+                Step::Degrade => {
+                    self.report(&node, block, depth);
+                    if block {
+                        out.extend(self.degraded_blocks(&node));
+                    } else if let Some(inline) = self.degraded_inline(&node) {
+                        out.push(inline);
                     }
-                    continue;
                 }
-                out.push(self.node(node, &at, depth));
-                continue;
             }
-            if self.outside(node, block, depth) {
-                self.report(node, &at, block, depth);
-                if block {
-                    out.extend(self.degraded_blocks(node));
-                } else if let Some(inline) = self.degraded_inline(node) {
-                    out.push(inline);
-                }
-            } else if self
-                .denied
-                .is_some_and(|policy| comment_denied_link(node, policy))
-            {
-                // Written as text, so nothing inside it degrades.
-                out.push(node.clone());
-            } else {
-                out.push(self.node(node, &at, depth));
-            }
+            self.path.truncate(len);
         }
-        out
+        *items = out;
     }
 
-    fn outside(&self, node: &Value, block: bool, depth: usize) -> bool {
-        let kind = profile_type(node, block);
+    /// What the filter does with one node of a list, from its type read once.
+    fn step(&mut self, node: &Value, axis: Axis, depth: usize) -> Step {
+        let kind = ty(node);
+        if matches!(axis, Axis::Member) || is_structural(kind) {
+            return Step::Walk;
+        }
+        let outside = self.outside_kind(node, kind, matches!(axis, Axis::Block), depth);
+        if is_unwritten(kind) {
+            return match (outside, kind) {
+                (false, _) => Step::Note,
+                (true, "abbreviation_def") => Step::Drop,
+                (true, _) => Step::Report,
+            };
+        }
+        if outside {
+            return Step::Degrade;
+        }
+        match kind {
+            "text" => Step::Keep,
+            "footnote_ref" => {
+                self.reference(node);
+                Step::Keep
+            }
+            // A denied link under `comment` is written as text, so nothing inside it degrades.
+            "link"
+                if self
+                    .denied
+                    .is_some_and(|policy| comment_denied_link(node, policy)) =>
+            {
+                Step::Keep
+            }
+            _ => Step::Walk,
+        }
+    }
+
+    /// Filters a kept unwritten node; a note definition owns the references in it.
+    fn note_body(&mut self, node: &mut Value, depth: usize) {
+        if ty(node) != "footnote" {
+            self.node(node, depth);
+            return;
+        }
+        let outer = self.owner.replace(self.notes.len());
+        self.notes
+            .push((sv(node, "key").unwrap_or("").to_string(), Vec::new()));
+        self.node(node, depth);
+        self.owner = outer;
+    }
+
+    fn reference(&mut self, node: &Value) {
+        if ty(node) != "footnote_ref" {
+            return;
+        }
+        let key = sv(node, "key").unwrap_or("").to_string();
+        match self.owner.and_then(|at| self.notes.get_mut(at)) {
+            Some((_, refs)) => refs.push(key),
+            None => {
+                self.live.insert(key);
+            }
+        }
+    }
+
+    fn outside_kind(&self, node: &Value, kind: &str, block: bool, depth: usize) -> bool {
+        let container = is_container_kind(kind);
+        let kind = profile_kind(node, kind, block);
         let (denied, allowed) = if block {
             (self.row.denied_block, self.row.allowed_block)
         } else {
@@ -241,11 +274,10 @@ impl Filter<'_> {
             || self
                 .row
                 .max_nesting
-                .is_some_and(|bound| depth + usize::from(is_container(node)) > bound)
+                .is_some_and(|bound| depth + usize::from(container) > bound)
     }
 
-    fn report(&mut self, node: &Value, path: &str, block: bool, depth: usize) {
-        self.loss_nodes.push(std::ptr::from_ref(node));
+    fn report(&mut self, node: &Value, block: bool, depth: usize) {
         let kind = profile_type(node, block);
         let allowed = if block {
             self.row.allowed_block
@@ -279,11 +311,11 @@ impl Filter<'_> {
             severity: "warning".into(),
             channel: "render-loss".into(),
             message,
-            path: Some(path.into()),
+            path: Some(self.path.clone()),
             range,
-            file: None,
+            file: self.around.files.last().cloned(),
             foreign_type: None,
-            included_by: Vec::new(),
+            included_by: self.around.chain.clone(),
         });
     }
 
@@ -502,27 +534,50 @@ fn paragraph(text: &str) -> Vec<Value> {
     }
 }
 
-fn axis(parent: &Value, key: &str, items: &[Value]) -> Axis {
-    if key == "children" {
-        return match ty(parent) {
-            "paragraph" | "cell_paragraph" | "heading" | "definition_term" | "line"
-            | "caption_number" | "emphasis" | "strong" | "underline" | "strike" | "highlight"
-            | "insert" | "delete" | "subscript" | "superscript" | "small_caps" | "span"
-            | "link" | "ruby_pair" | "inline_footnote" | "inline_extension" => Axis::Inline,
-            "table" | "table_group" | "table_row" => Axis::Member,
-            _ => Axis::Block,
-        };
+/// What the lists of a node need to know of it while they are filtered in place.
+#[derive(Clone, Copy)]
+struct Parent {
+    children: Axis,
+    block_extension: bool,
+    container: bool,
+    include: bool,
+}
+
+impl Parent {
+    fn of(node: &Value) -> Self {
+        let kind = ty(node);
+        let container = is_container_kind(kind);
+        Self {
+            children: match kind {
+                "paragraph" | "cell_paragraph" | "heading" | "definition_term" | "line"
+                | "caption_number" | "emphasis" | "strong" | "underline" | "strike"
+                | "highlight" | "insert" | "delete" | "subscript" | "superscript"
+                | "small_caps" | "span" | "link" | "ruby_pair" | "inline_footnote"
+                | "inline_extension" => Axis::Inline,
+                "table" | "table_group" | "table_row" => Axis::Member,
+                _ => Axis::Block,
+            },
+            block_extension: kind == "block_extension",
+            container,
+            include: kind == "include",
+        }
     }
-    if matches!(key, "pairs" | "columns") {
-        return Axis::Member;
-    }
-    if matches!(key, "fallback" | "longDescription") && ty(parent) == "block_extension" {
-        return Axis::Block;
-    }
-    if items.first().is_some_and(|node| is_block_type(ty(node))) {
-        Axis::Block
-    } else {
-        Axis::Inline
+
+    fn axis(self, key: &str, items: &[Value]) -> Axis {
+        if key == "children" {
+            return self.children;
+        }
+        if matches!(key, "pairs" | "columns") {
+            return Axis::Member;
+        }
+        if matches!(key, "fallback" | "longDescription") && self.block_extension {
+            return Axis::Block;
+        }
+        if items.first().is_some_and(|node| is_block_type(ty(node))) {
+            Axis::Block
+        } else {
+            Axis::Inline
+        }
     }
 }
 
@@ -550,13 +605,17 @@ fn is_block_type(kind: &str) -> bool {
 }
 
 fn profile_type(node: &Value, block: bool) -> &str {
+    profile_kind(node, ty(node), block)
+}
+
+fn profile_kind<'k>(node: &Value, kind: &'k str, block: bool) -> &'k str {
     if block
-        && matches!(ty(node), "paragraph" | "code_block" | "block_quote")
+        && matches!(kind, "paragraph" | "code_block" | "block_quote")
         && node.get("caption").is_some()
     {
         "figure"
     } else {
-        ty(node)
+        kind
     }
 }
 
@@ -567,8 +626,8 @@ fn is_structural(kind: &str) -> bool {
     )
 }
 
-fn is_container(node: &Value) -> bool {
-    matches!(ty(node), "list" | "block_quote" | "div" | "admonition")
+fn is_container_kind(kind: &str) -> bool {
+    matches!(kind, "list" | "block_quote" | "div" | "admonition")
 }
 
 fn is_unwritten(kind: &str) -> bool {
@@ -594,7 +653,7 @@ mod tests {
 
     #[test]
     fn profile_loss_keeps_the_include_file_and_site() {
-        let document = json!({
+        let mut document = json!({
             "type": "document",
             "children": [{
                 "type": "include",
@@ -612,7 +671,7 @@ mod tests {
             }]
         });
         let diagnostics = apply(
-            &document,
+            &mut document,
             Profile::Article,
             true,
             &HashMap::new(),

@@ -317,22 +317,37 @@ pub(super) fn locations(
 
 /// The files the include nodes around a node read, and their sites, innermost last.
 #[derive(Default)]
-struct Around {
-    files: Vec<String>,
-    chain: Vec<IncludedBy>,
+pub(super) struct Around {
+    pub files: Vec<String>,
+    pub chain: Vec<IncludedBy>,
 }
 
 impl Around {
+    /// The range and file of an expanded include, whose children another file gives.
+    pub fn include_site(include: &Value) -> Option<(Option<Range>, String)> {
+        if ty(include) != "include" || include.get("children").is_none() {
+            return None;
+        }
+        let file = sv(include, "file")?.to_string();
+        let range = include.get("pos").and_then(|pos| {
+            Some(Range {
+                start_offset: usize::try_from(pos.get("startOffset")?.as_u64()?).ok()?,
+                end_offset: usize::try_from(pos.get("endOffset")?.as_u64()?).ok()?,
+            })
+        });
+        Some((range, file))
+    }
+
     /// Enters the children of an include that read `file`; `true` when its site was known.
     fn enter(&mut self, include: &Value, file: &str) -> bool {
-        let site = include.get("pos").and_then(|pos| {
-            Some(IncludedBy {
-                file: self.files.last().cloned(),
-                range: Range {
-                    start_offset: usize::try_from(pos.get("startOffset")?.as_u64()?).ok()?,
-                    end_offset: usize::try_from(pos.get("endOffset")?.as_u64()?).ok()?,
-                },
-            })
+        let range = Self::include_site(include).and_then(|(range, _)| range);
+        self.enter_site(range, file)
+    }
+
+    pub fn enter_site(&mut self, range: Option<Range>, file: &str) -> bool {
+        let site = range.map(|range| IncludedBy {
+            file: self.files.last().cloned(),
+            range,
         });
         let sited = site.is_some();
         self.chain.extend(site);
@@ -340,7 +355,7 @@ impl Around {
         sited
     }
 
-    fn leave(&mut self, sited: bool) {
+    pub fn leave(&mut self, sited: bool) {
         self.files.pop();
         if sited {
             self.chain.pop();
