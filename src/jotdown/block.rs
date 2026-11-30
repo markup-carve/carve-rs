@@ -1048,7 +1048,7 @@ struct Lazy {
 
 impl Lazy {
     /// Nested markers read on one line; a cap keeps a line of many markers linear.
-    const DEPTH: u8 = 64;
+    const DEPTH: u8 = 16;
 
     fn step(&mut self, mut content: &str) {
         let mut depth = 0;
