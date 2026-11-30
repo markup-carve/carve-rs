@@ -388,6 +388,7 @@ fn run(
     adapter: ImportAdapter,
     list_table: bool,
     max_nodes: Option<usize>,
+    edges: crate::import::Edges,
 ) -> Result<crate::import::Imported, Error> {
     let refused = |r: crate::import::Refused| Error::ImportInput { message: r.0 };
     // A panic is an error, on the caller as from the thread's join.
@@ -404,8 +405,15 @@ fn run(
     // stack mapping per call. wasm32 targets have no threads at all.
     let inline = parsed.depth <= INLINE_DEPTH || cfg!(target_family = "wasm");
     let import = || {
-        crate::import::build(html, parsed, raw_html, adapter.runs_note_pass(), list_table)
-            .map_err(refused)
+        crate::import::build(
+            html,
+            parsed,
+            raw_html,
+            adapter.runs_note_pass(),
+            list_table,
+            edges,
+        )
+        .map_err(refused)
     };
     if inline {
         return std::panic::catch_unwind(std::panic::AssertUnwindSafe(import)).map_err(failed)?;
@@ -456,7 +464,14 @@ impl super::Carve {
         opts: &ImportOptions,
         limits: &LossOptions,
     ) -> Result<Imported, Error> {
-        let imported = run(html, opts.raw_html, opts.adapter, opts.list_table, None)?;
+        let imported = run(
+            html,
+            opts.raw_html,
+            opts.adapter,
+            opts.list_table,
+            None,
+            crate::import::Edges::Html,
+        )?;
         self.finish_import(imported, *opts, limits)
     }
 
@@ -480,6 +495,7 @@ impl super::Carve {
             opts.adapter,
             opts.list_table,
             Some(max_nodes),
+            crate::import::Edges::Html,
         )?;
         self.finish_import(imported, *opts, limits)
     }
@@ -517,7 +533,12 @@ impl super::Carve {
         let mut sink = super::hub::Sink::default();
         let html = super::hub::to_html(input, format, &mut sink)?;
         let has_local_fragment = format == super::ImportFormat::Gfm && html.contains("href=\"#");
-        let mut imported = run(&html, true, opts.adapter, false, None)?;
+        let edges = if format == super::ImportFormat::Djot {
+            crate::import::Edges::Html
+        } else {
+            crate::import::Edges::Markdown
+        };
+        let mut imported = run(&html, true, opts.adapter, false, None, edges)?;
         imported.tree = super::hub::finish(imported.tree, &sink);
         if format == super::ImportFormat::Gfm {
             super::hub::resolve_abbreviations(&mut imported.tree);
@@ -532,6 +553,10 @@ impl super::Carve {
             if e.code.starts_with("import-") {
                 e.range = None;
             }
+        }
+        if !sink.trimmed_raw_lines.is_empty() {
+            let rows = trimmed_raw_spans(input, &sink.trimmed_raw_lines);
+            imported.diagnostics.splice(0..0, rows);
         }
         if repair_local_fragments && has_local_fragment {
             imported
@@ -596,6 +621,35 @@ impl super::Carve {
             suppressed_diagnostics,
         })
     }
+}
+
+/// carve#2804: one degraded row per input line whose raw span lost line-end whitespace.
+fn trimmed_raw_spans(input: &str, lines: &[usize]) -> Vec<Entry> {
+    let mut starts = vec![0];
+    starts.extend(input.match_indices('\n').map(|(at, _)| at + 1));
+    lines
+        .iter()
+        .map(|&line| {
+            let start = starts.get(line.saturating_sub(1)).copied().unwrap_or(0);
+            let end = starts.get(line).map_or(input.len(), |next| next - 1);
+            Entry {
+                code: "raw-span-whitespace-trimmed".into(),
+                severity: "warning".into(),
+                channel: "render-loss".into(),
+                message: "A raw span ends a content line in whitespace, which Carve drops; \
+                          the whitespace did not reach the converted source"
+                    .into(),
+                path: None,
+                range: Some(super::record::Range {
+                    start_offset: start,
+                    end_offset: end.max(start),
+                }),
+                file: None,
+                foreign_type: Some("htmlText".into()),
+                included_by: Vec::new(),
+            }
+        })
+        .collect()
 }
 
 fn losses(entries: &[Entry]) -> Vec<String> {

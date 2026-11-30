@@ -7,6 +7,7 @@
 mod abbreviations;
 mod angles;
 mod recovery;
+mod tildes;
 
 use super::Error;
 
@@ -56,6 +57,10 @@ pub(crate) struct Sink {
     djot_break: Option<String>,
     is_djot: bool,
     djot_placed: bool,
+    /// Lines of the body before the first one comrak reads (the frontmatter).
+    body_line: usize,
+    /// The 1-based input lines where a raw span lost line-end whitespace (carve#2804).
+    pub(crate) trimmed_raw_lines: Vec<usize>,
 }
 
 const PLACEHOLDER: &str = "carve-hub-raw-";
@@ -128,6 +133,9 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let (input, options) = match split_frontmatter(input) {
         Some((format, value, rest)) => {
             sink.frontmatter = Some((format, value));
+            sink.body_line = input
+                .get(..input.len() - rest.len())
+                .map_or(0, |head| head.matches('\n').count());
             let mut options = markdown_options(rest, gfm);
             options.extension.front_matter_delimiter = None;
             (rest, options)
@@ -192,7 +200,7 @@ fn transform_markdown_nodes<'a>(
     let mut tight = Vec::new();
     let mut loose = std::collections::HashSet::new();
     let nodes: Vec<_> = root.descendants().collect();
-    let source_lines: Vec<_> = if gfm && input.contains('[') {
+    let source_lines: Vec<_> = if gfm && (input.contains('[') || input.contains("\t ")) {
         input.lines().collect()
     } else {
         Vec::new()
@@ -223,9 +231,7 @@ fn transform_markdown_nodes<'a>(
                 display_math_code(node, &code, &later_content, &mut loose);
             }
             NodeValue::List(list) => tight.push((std::ptr::from_ref(node), list.tight)),
-            NodeValue::BlockQuote if gfm && !escaped_alert(node, &source_lines) => {
-                alert(arena, node);
-            }
+            _ if gfm => rewrite_gfm_node(arena, node, &value, &source_lines),
             _ => {}
         }
     }
@@ -233,6 +239,22 @@ fn transform_markdown_nodes<'a>(
         .into_iter()
         .map(|(list, tight)| tight && !loose.contains(&list))
         .collect()
+}
+
+/// The GFM extensions whose reach or reading differs from comrak's.
+fn rewrite_gfm_node<'a>(
+    arena: &'a comrak::Arena<'a>,
+    node: comrak::nodes::Node<'a>,
+    value: &comrak::nodes::NodeValue,
+    source_lines: &[&str],
+) {
+    use comrak::nodes::NodeValue;
+    match value {
+        NodeValue::BlockQuote if alert_eligible(node, source_lines) => alert(arena, node),
+        NodeValue::TaskItem(task) => scope_task(arena, node, task, source_lines),
+        NodeValue::LineBreak => tabbed_break(arena, node, source_lines),
+        _ => {}
+    }
 }
 
 fn rewrite_source_node<'a>(
@@ -266,7 +288,9 @@ fn rewrite_source_node<'a>(
         }
         NodeValue::HtmlInline(text) => {
             if !semantic.contains(&node_id(node)) {
-                let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(text));
+                let line = node.data.borrow().sourcepos.start.line;
+                let text = trimmed_raw_span(sink, text, line);
+                let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(&text));
                 node.insert_before(html(span));
                 node.detach();
             }
@@ -286,11 +310,172 @@ fn in_image(node: comrak::nodes::Node<'_>) -> bool {
         .any(|a| matches!(a.data.borrow().value, comrak::nodes::NodeValue::Image(_)))
 }
 
-fn escaped_alert(node: comrak::nodes::Node<'_>, lines: &[&str]) -> bool {
+/// A raw span cannot end a content line in whitespace (carve#2804): the span keeps
+/// its text without it, and the line is recorded as a degraded loss.
+fn trimmed_raw_span<'t>(sink: &mut Sink, text: &'t str, line: usize) -> std::borrow::Cow<'t, str> {
+    if !text.contains(" \n") && !text.contains("\t\n") {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    for (at, part) in text.split_inclusive('\n').enumerate() {
+        let Some(content) = part.strip_suffix('\n') else {
+            out.push_str(part);
+            continue;
+        };
+        let kept = content.trim_end_matches([' ', '\t']);
+        if kept.len() < content.len() {
+            sink.trimmed_raw_lines.push(sink.body_line + line + at);
+        }
+        out.push_str(kept);
+        out.push('\n');
+    }
+    out.into()
+}
+
+/// cmark-gfm's tasklist extension reads a box only off a line holding one
+/// container marker, with a space, `x` or `X` in the pair and a space or tab
+/// after it on that line (carve-php#2366, carve#7080); comrak reads more. Out of
+/// that reach the item keeps the pair as text.
+fn scope_task<'a>(
+    arena: &'a comrak::Arena<'a>,
+    item: comrak::nodes::Node<'a>,
+    task: &comrak::nodes::NodeTaskItem,
+    lines: &[&str],
+) {
+    use comrak::nodes::NodeValue;
+    let at = task.symbol_sourcepos.start;
+    let Some(line) = lines.get(at.line.saturating_sub(1)) else {
+        return;
+    };
+    let bytes = line.as_bytes();
+    let symbol = at.column.saturating_sub(1);
+    if symbol == 0 || bytes.get(symbol - 1) != Some(&b'[') || bytes.get(symbol + 1) != Some(&b']') {
+        return;
+    }
+    let in_reach = matches!(bytes.get(symbol), Some(b' ' | b'x' | b'X'))
+        && matches!(bytes.get(symbol + 2), Some(b' ' | b'\t'))
+        && line_markers(item, at.line) == 1;
+    if in_reach {
+        return;
+    }
+    let list = item
+        .parent()
+        .and_then(|parent| match &parent.data.borrow().value {
+            NodeValue::List(list) => Some(*list),
+            _ => None,
+        })
+        .unwrap_or_default();
+    item.data.borrow_mut().value = NodeValue::Item(list);
+    literal_pair(arena, item, line, symbol - 1, at.line);
+}
+
+/// The container markers on `line`: each item opened there and each quote around it.
+fn line_markers(item: comrak::nodes::Node<'_>, line: usize) -> usize {
+    use comrak::nodes::NodeValue;
+    item.ancestors()
+        .filter(|node| {
+            let data = node.data.borrow();
+            match data.value {
+                NodeValue::Item(_) | NodeValue::TaskItem(_) => data.sourcepos.start.line == line,
+                NodeValue::BlockQuote => true,
+                _ => false,
+            }
+        })
+        .count()
+}
+
+/// Puts the pair comrak consumed, with what followed it on its line, back in
+/// front of the item's first paragraph.
+fn literal_pair<'a>(
+    arena: &'a comrak::Arena<'a>,
+    item: comrak::nodes::Node<'a>,
+    line: &str,
+    open: usize,
+    line_no: usize,
+) {
+    use comrak::nodes::NodeValue;
+    let first = item
+        .first_child()
+        .filter(|child| matches!(child.data.borrow().value, NodeValue::Paragraph));
+    let end = first
+        .map(|p| p.data.borrow().sourcepos.start)
+        .filter(|start| start.line == line_no && start.column > open + 3)
+        .map_or(open + 3, |start| start.column - 1);
+    let text = line.get(open..end).unwrap_or("[ ]").to_owned();
+    let lead = arena.alloc(NodeValue::Text(text.into()).into());
+    if let Some(paragraph) = first {
+        paragraph.prepend(lead);
+    } else {
+        let paragraph = arena.alloc(NodeValue::Paragraph.into());
+        paragraph.append(lead);
+        item.prepend(paragraph);
+    }
+}
+
+/// A hard break's spaces end the line; the spaces and tabs before them up to a
+/// tab stay text, as GFM reads them and 0.1 kept them (carve#7027).
+fn tabbed_break<'a>(arena: &'a comrak::Arena<'a>, node: comrak::nodes::Node<'a>, lines: &[&str]) {
     let line = node.data.borrow().sourcepos.start.line;
-    lines
+    let Some(before) = lines
         .get(line.saturating_sub(1))
-        .is_some_and(|source| source.contains("\\[!"))
+        .map(|line| line.trim_end_matches(' '))
+    else {
+        return;
+    };
+    if !before.ends_with('\t') {
+        return;
+    }
+    let kept = before.trim_end_matches([' ', '\t']);
+    let tail = &before[kept.len()..];
+    let text = comrak::nodes::NodeValue::Text(tail.to_owned().into());
+    node.insert_before(arena.alloc(text.into()));
+}
+
+/// The 0.1 alert boundary (carve#7027): a top-level quote whose first line is
+/// `>`, spaces or tabs, an unescaped `[!KIND]` and no hard break, with a later
+/// line that holds content.
+fn alert_eligible(node: comrak::nodes::Node<'_>, lines: &[&str]) -> bool {
+    let top_level = node.parent().is_some_and(|parent| {
+        matches!(
+            parent.data.borrow().value,
+            comrak::nodes::NodeValue::Document
+        )
+    });
+    if !top_level {
+        return false;
+    }
+    let pos = node.data.borrow().sourcepos;
+    let Some(first) = lines
+        .get(pos.start.line.saturating_sub(1))
+        .and_then(|line| line.get(pos.start.column.saturating_sub(1)..))
+    else {
+        return false;
+    };
+    let Some(tag) = first
+        .strip_prefix('>')
+        .map(|rest| rest.trim_start_matches([' ', '\t']))
+        .and_then(|rest| rest.strip_prefix("[!"))
+        .and_then(|rest| rest.split_once(']'))
+    else {
+        return false;
+    };
+    let (kind, tail) = tag;
+    let known = matches!(kind, "NOTE" | "TIP" | "IMPORTANT" | "WARNING" | "CAUTION");
+    let plain_end = tail
+        .trim_end_matches('\r')
+        .chars()
+        .all(|c| c == ' ' || c == '\t')
+        && !tail.trim_end_matches('\r').ends_with("  ");
+    let body = (pos.start.line..pos.end.line)
+        .filter_map(|at| lines.get(at))
+        .any(|line| {
+            let line = line.trim_start_matches([' ', '\t']);
+            let line = line
+                .strip_prefix('>')
+                .map_or(line, |rest| rest.strip_prefix([' ', '\t']).unwrap_or(rest));
+            !line.trim().is_empty()
+        });
+    known && plain_end && body
 }
 
 /// Comrak can leave a thematic line as paragraph text after consuming an
@@ -492,6 +677,14 @@ fn read_document<'a>(
     let pipes = reread::pipes::rewrite(input);
     let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
     let mut root = comrak::parse_document(arena, first, options);
+    let tilde = (options.extension.strikethrough && first.contains('~'))
+        .then(|| tildes::reread(arena, root, first, options))
+        .flatten()
+        .map(|(tree, text)| {
+            root = tree;
+            text
+        });
+    let first = tilde.as_deref().unwrap_or(first);
     let keys = reread::Keys::new(marker);
     let second = keys.rewrite(first, root);
     if let Some(text) = &second {
@@ -504,7 +697,7 @@ fn read_document<'a>(
     }
     Reread {
         root,
-        text: second.or_else(|| pipes.map(|(text, _)| text)),
+        text: second.or(tilde).or_else(|| pipes.map(|(text, _)| text)),
         keys,
         pipe,
     }
@@ -1330,7 +1523,8 @@ fn alert<'a>(arena: &'a comrak::Arena<'a>, quote: comrak::nodes::Node<'a>) {
     let after = lead.next_sibling();
     match after.as_ref().map(|n| n.data.borrow().value.clone()) {
         None => first.detach(),
-        Some(NodeValue::SoftBreak | NodeValue::LineBreak) => {
+        // A hard break after the tag keeps the quote, as 0.1 did (carve#7027).
+        Some(NodeValue::SoftBreak) => {
             lead.detach();
             if let Some(n) = after {
                 n.detach();
@@ -1767,7 +1961,15 @@ pub(super) fn import_notes(synthetic: &str) -> Option<Value> {
     let mut sink = Sink::default();
     let html = to_html(synthetic, ImportFormat::Gfm, &mut sink).ok()?;
     let parsed = crate::import::parse_html(&html).ok()?;
-    let imported = crate::import::build(&html, parsed, true, false, false).ok()?;
+    let imported = crate::import::build(
+        &html,
+        parsed,
+        true,
+        false,
+        false,
+        crate::import::Edges::Markdown,
+    )
+    .ok()?;
     sink.references.notes.clear();
     Some(finish(imported.tree, &sink))
 }

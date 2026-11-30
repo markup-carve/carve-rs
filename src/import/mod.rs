@@ -42,6 +42,8 @@ pub(crate) struct Cx {
     raw_html: bool,
     /// C2-M-112: tables whose cells hold blocks become list tables.
     list_table: bool,
+    /// Markdown and GFM through the hub: a block's edges keep U+000C (carve#7076).
+    markdown_edges: bool,
     diagnostics: Vec<Entry>,
     root_lang: Option<String>,
     root_dir: Option<String>,
@@ -65,6 +67,15 @@ pub(crate) struct Cx {
     probe_reads: Option<(Id, Vec<Id>)>,
     /// C2-H-186: the `<li>` elements a bare run gave a paragraph.
     bare_items: HashSet<Id>,
+}
+
+/// Which edge whitespace a block of the input drops.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Edges {
+    /// HTML whitespace, U+000C included.
+    Html,
+    /// `CommonMark` strips spaces and tabs at a block's edges, not U+000C.
+    Markdown,
 }
 
 /// The codes of C2-M-083.
@@ -101,6 +112,7 @@ impl Cx {
             dom,
             raw_html,
             list_table: false,
+            markdown_edges: false,
             diagnostics: Vec::new(),
             root_lang: None,
             root_dir: None,
@@ -213,7 +225,14 @@ pub(crate) fn import_html(
     raw_html: bool,
     note_pass: bool,
 ) -> Result<Imported, Refused> {
-    build(input, parse_html(input)?, raw_html, note_pass, false)
+    build(
+        input,
+        parse_html(input)?,
+        raw_html,
+        note_pass,
+        false,
+        Edges::Html,
+    )
 }
 
 /// The parsed input of [`build`]. Parsing does not recurse, so it runs on any stack.
@@ -299,6 +318,7 @@ pub(crate) fn build(
     raw_html: bool,
     note_pass: bool,
     list_table: bool,
+    edges: Edges,
 ) -> Result<Imported, Refused> {
     let Parsed { mut dom, full, .. } = parsed;
     if note_pass {
@@ -306,6 +326,7 @@ pub(crate) fn build(
     }
     let mut cx = Cx::new(dom, raw_html);
     cx.list_table = list_table;
+    cx.markdown_edges = edges == Edges::Markdown;
     if !full {
         fragment_body(input, &mut cx);
     }
