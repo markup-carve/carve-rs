@@ -78,7 +78,8 @@ fn node_shape(node: &Handle) -> Value {
 }
 
 fn shape(html: &str) -> Value {
-    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
+    let dom =
+        html5ever::parse_document(RcDom::default(), html5ever::ParseOpts::default()).one(html);
     node_shape(&dom.document)
 }
 
