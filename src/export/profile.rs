@@ -113,6 +113,17 @@ pub fn apply(
 
 /// carve-js `comment` profile: a resolved link whose destination the URL
 /// policy denies is written as the text of its children.
+/// Whether `profile` admits the inline type `kind` (C2-H-163).
+pub fn admits_inline(profile: Profile, kind: &str) -> bool {
+    PROFILES
+        .iter()
+        .find(|row| row.name == profile.name())
+        .is_none_or(|row| {
+            !row.denied_inline.contains(&kind)
+                && row.allowed_inline.is_none_or(|names| names.contains(&kind))
+        })
+}
+
 pub fn comment_denied_link(node: &Value, policy: &UrlPolicy) -> bool {
     ty(node) == "link"
         && !(node.get("key").is_some() && node.get("href").is_none())

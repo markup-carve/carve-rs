@@ -86,6 +86,7 @@ pub mod reader;
 #[doc(hidden)]
 pub mod resolve;
 pub mod snippet;
+mod social;
 #[doc(hidden)]
 pub mod source;
 #[doc(hidden)]
