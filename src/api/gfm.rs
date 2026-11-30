@@ -801,6 +801,7 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
         }
         children.push(value);
     }
+    restore_note_labels(children, evidence);
 }
 
 /// A note label as GFM matches it: whitespace folded, case folded.
@@ -847,6 +848,68 @@ fn order_notes_by_source(children: &mut [Value], evidence: &Evidence) {
             *slot = note;
         }
     }
+}
+
+/// Each note and reference takes its first definition's label as written,
+/// whitespace folded (carve#7172, C2-I-079); the HTML id percent-encodes it.
+fn restore_note_labels(children: &mut [Value], evidence: &Evidence) {
+    if evidence.notes.is_empty() {
+        return;
+    }
+    let mut labels: HashMap<String, String> = HashMap::new();
+    for (key, _) in &evidence.notes {
+        let folded = key
+            .split([' ', '\t', '\n', '\r'])
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        labels.entry(note_fold(key)).or_insert(folded);
+    }
+    // A table cell keeps an encoded `|`, which would split the cell.
+    labels.retain(|_, label| !label.contains('|') || !in_table_cell(children, label));
+    if labels.is_empty() {
+        return;
+    }
+    let mut pending: Vec<&mut Value> = children.iter_mut().collect();
+    while let Some(node) = pending.pop() {
+        if node.is_object()
+            && matches!(node["type"].as_str(), Some("footnote" | "footnote_ref"))
+            && let Some(key) = node["key"].as_str()
+            && let Some(label) = labels.get(&note_fold(&percent_decode(key)))
+        {
+            node["key"] = Value::String(label.clone());
+        }
+        match node {
+            Value::Array(items) => pending.extend(items.iter_mut()),
+            Value::Object(map) => pending.extend(
+                map.values_mut()
+                    .filter(|value| value.is_array() || value.is_object()),
+            ),
+            _ => {}
+        }
+    }
+}
+
+fn in_table_cell(children: &[Value], label: &str) -> bool {
+    let folded = note_fold(label);
+    let mut pending: Vec<(&Value, bool)> = children.iter().map(|child| (child, false)).collect();
+    while let Some((node, in_table)) = pending.pop() {
+        let in_table = in_table || node["type"] == "table";
+        if in_table
+            && node["type"] == "footnote_ref"
+            && node["key"]
+                .as_str()
+                .is_some_and(|key| note_fold(&percent_decode(key)) == folded)
+        {
+            return true;
+        }
+        match node {
+            Value::Array(items) => pending.extend(items.iter().map(|item| (item, in_table))),
+            Value::Object(map) => pending.extend(map.values().map(|value| (value, in_table))),
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Comrak renders a footnote only after a call; an unused note is imported from a

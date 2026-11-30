@@ -156,7 +156,7 @@ fn image_alt_keeps_footnote_shaped_text() {
     for (source, expected) in [
         (
             "![x [^a|b]][i]\n\n[i]: /i\n[^a|b]: Note.\n",
-            "![x [^a|b]][i]\n\n[^a%7Cb]: Note.\n\n[i]: /i\n",
+            "![x [^a|b]][i]\n\n[^a|b]: Note.\n\n[i]: /i\n",
         ),
         (
             "![x [^n] y [^n]](/i)\n\n[^n]: Note.\n",
