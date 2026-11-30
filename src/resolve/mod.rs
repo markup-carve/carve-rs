@@ -317,6 +317,27 @@ pub(crate) fn with_parse_ids<T>(ids: Option<HashMap<usize, String>>, f: impl FnO
     out
 }
 
+thread_local! {
+    /// carve#7116, carve#7174: the published id of each heading of an
+    /// import, by heading address.
+    static PUBLISHED_IDS: std::cell::RefCell<Option<HashMap<usize, String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// carve#7116, carve#7174: resolves `doc` with `keep-case` ids, giving each
+/// heading of `published` its published id where the source written with
+/// the ids applied so far, in walk order, would not generate it. Such a
+/// heading takes the id as authored: it is reserved and gets no generated id.
+pub(crate) fn resolve_published_ids<'a>(
+    doc: &mut Document<'a>,
+    published: HashMap<usize, String>,
+    arena: &'a Arena,
+) {
+    let prior = PUBLISHED_IDS.with(|p| p.replace(Some(published)));
+    resolve(doc, &Options::default(), arena);
+    PUBLISHED_IDS.with(|p| p.replace(prior));
+}
+
 /// C2-H-022 to C2-H-025: authored ids are reserved first, in document order;
 /// generated ids follow in resolution order. Returns the heading id of each
 /// heading address that has one.
@@ -346,6 +367,7 @@ fn heading_ids<'a>(
     }
     let mut ids = AddrMap::default();
     let parse = PARSE_IDS.with(|p| p.borrow().clone());
+    let published = PUBLISHED_IDS.with(|p| p.borrow().clone());
     for v in &order.visits {
         let Node::Heading(h) = v.node else { continue };
         if let Some(id) = h.attrs.and_then(|a| a.id) {
@@ -358,7 +380,17 @@ fn heading_ids<'a>(
                 res.insert(addr(v.node), Res::GeneratedId(id));
             }
         } else if mode != HeadingIds::Off {
-            let id = arena.str(&taken.unique(&slug::slug(&plain::text_of(h.children), mode)));
+            let base = slug::slug(&plain::text_of(h.children), mode);
+            let (id, next) = taken.peek(&base);
+            let kept = published.as_ref().and_then(|p| p.get(&addr(v.node)));
+            // carve#7174: a published id the ids applied so far do not generate is authored, so it is reserved and takes no suffix.
+            if let Some(kept) = kept.filter(|kept| **kept != id) {
+                taken.reserve(kept);
+                ids.insert(addr(v.node), arena.str(kept));
+                continue;
+            }
+            taken.take_peeked(&base, &id, next);
+            let id = arena.str(&id);
             ids.insert(addr(v.node), id);
             res.insert(addr(v.node), Res::GeneratedId(id));
         }
