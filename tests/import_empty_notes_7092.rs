@@ -17,22 +17,25 @@ fn imported(from: &str, source: &str) -> Value {
 #[test]
 fn empty_djot_footnotes_get_comment_bodies() {
     let got = imported("djot", "[^a]\n[^b]\n\n[^b]:\n");
-    assert_eq!(got["source"], "[^1]\n[^2]\n\n[^1]: %%\n\n[^2]: %%\n");
+    assert_eq!(got["source"], "[^a]\n[^b]\n\n[^a]: %%\n\n[^b]: %%\n");
 }
 
 #[test]
-fn five_hundred_empty_notes_keep_a_spellable_body() {
-    for n in 0..500 {
+fn thousand_empty_notes_keep_a_spellable_body() {
+    for n in 0..1000 {
         let key = format!("note{n}");
         let input = match n % 4 {
-            0 => format!("[^{}]\n\n[^{}]:\n", key, key),
-            1 => format!("before [^{}]\n\n[^{}]:\n", key, key),
-            2 => format!("[^{}]\n", key),
-            _ => format!("[^{}]\n\nafter\n", key),
+            0 => format!("[^{key}]\n\n[^{key}]:\n"),
+            1 => format!("before [^{key}]\n\n[^{key}]:\n"),
+            2 => format!("[^{key}]\n"),
+            _ => format!("[^{key}]\n\nafter\n"),
         };
         let got = imported("djot", &input);
         assert!(
-            got["source"].as_str().unwrap_or("").contains("[^1]: %%"),
+            got["source"]
+                .as_str()
+                .unwrap_or("")
+                .contains(&format!("[^{key}]: %%")),
             "{input:?}: {got}"
         );
     }

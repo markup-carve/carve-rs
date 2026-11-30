@@ -24,8 +24,8 @@ fn representable_html_div_label_survives() {
 }
 
 #[test]
-fn five_hundred_div_labels_fold_only_representable_whitespace() {
-    for n in 0..500 {
+fn thousand_div_labels_fold_only_representable_whitespace() {
+    for n in 0..1000 {
         let label = format!("label{n}");
         let gap = ["  ", "\n", "\r\n", " \n  ", " \r\t"][n % 5];
         let inner =

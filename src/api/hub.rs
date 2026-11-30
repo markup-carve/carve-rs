@@ -10,6 +10,7 @@ use super::Error;
 
 mod reread;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 /// The input formats of `importDocument` (C2-M-001, carve-js#5074).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +49,8 @@ pub(crate) struct Sink {
     gfm: bool,
     references: super::gfm::Evidence,
     abbreviations: Vec<abbreviations::Evidence>,
+    djot_positions: Vec<(String, usize)>,
+    djot_numbers: HashMap<String, usize>,
     is_djot: bool,
 }
 
@@ -1444,7 +1447,84 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             other => events.push(other),
         }
     }
+    render_djot_events(events, sink)
+}
+
+fn render_djot_events(events: Vec<crate::jotdown::Event<'_>>, sink: &mut Sink) -> String {
+    if sink.is_djot {
+        record_djot_note_positions(&events, sink);
+    }
     crate::jotdown::html::render_to_string_for_import(events.into_iter())
+}
+
+/// The HTML renderer emits notes in reference order, so retain only their
+/// authored position among blocks and the renderer's reference numbering.
+fn record_djot_note_positions(events: &[crate::jotdown::Event<'_>], sink: &mut Sink) {
+    use crate::jotdown::{Container, Event};
+    let mut flow_depth = 0usize;
+    let mut blocks = 0usize;
+    let mut note_stack = Vec::new();
+    let mut main_refs = Vec::new();
+    let mut note_refs: HashMap<String, Vec<String>> = HashMap::new();
+    for event in events {
+        match event {
+            Event::Start(Container::Footnote { label }, _) => {
+                sink.djot_positions.push((label.to_string(), blocks));
+                // A later definition replaces the earlier body and its references.
+                note_refs.insert(label.to_string(), Vec::new());
+                note_stack.push(label.to_string());
+            }
+            Event::End(Container::Footnote { .. }) => {
+                note_stack.pop();
+            }
+            Event::Start(Container::Document, _) | Event::End(Container::Document) => {}
+            Event::Start(Container::LinkDefinition { .. }, _) => {
+                flow_depth += 1;
+            }
+            Event::Start(_, _) => {
+                if flow_depth == 0 && note_stack.is_empty() {
+                    blocks += 1;
+                }
+                flow_depth += 1;
+            }
+            Event::End(_) => {
+                flow_depth = flow_depth.saturating_sub(1);
+            }
+            Event::ThematicBreak(_) if flow_depth == 0 && note_stack.is_empty() => {
+                blocks += 1;
+            }
+            Event::FootnoteReference(label) => {
+                if let Some(note) = note_stack.last() {
+                    note_refs
+                        .entry(note.to_string())
+                        .or_default()
+                        .push(label.to_string());
+                } else {
+                    main_refs.push(label.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    number_djot_refs(main_refs, note_refs, &mut sink.djot_numbers);
+}
+
+fn number_djot_refs(
+    mut main_refs: Vec<String>,
+    mut note_refs: HashMap<String, Vec<String>>,
+    numbers: &mut HashMap<String, usize>,
+) {
+    let mut at = 0;
+    while let Some(label) = main_refs.get(at).cloned() {
+        at += 1;
+        if numbers.contains_key(&label) {
+            continue;
+        }
+        numbers.insert(label.clone(), numbers.len() + 1);
+        if let Some(more) = note_refs.remove(&label) {
+            main_refs.extend(more);
+        }
+    }
 }
 
 /// C2-M-026, C2-M-027: djot.js gives an authored id and every other attribute to the section, so the
@@ -1492,7 +1572,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         abbreviations::restore(children, &sink.abbreviations);
         fill_empty_items(children);
         if sink.is_djot {
-            comment_empty_djot_notes(children);
+            restore_djot_notes(children, sink);
         }
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
@@ -1679,6 +1759,54 @@ fn last_flow_char(node: &Value) -> Option<char> {
             .rev()
             .find_map(last_flow_char),
     }
+}
+
+fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
+    if sink.djot_positions.is_empty() {
+        comment_empty_djot_notes(children);
+        return;
+    }
+    let mut flow = Vec::new();
+    let mut notes = Vec::new();
+    for node in std::mem::take(children) {
+        if node.get("type").and_then(Value::as_str) == Some("footnote") {
+            notes.push(Some(node));
+        } else {
+            flow.push(node);
+        }
+    }
+    let flow_len = flow.len();
+    let mut slots: Vec<Vec<Value>> = vec![Vec::new(); flow_len + 1];
+    let mut last = HashMap::new();
+    for (index, (label, _)) in sink.djot_positions.iter().enumerate() {
+        last.insert(label.as_str(), index);
+    }
+    for (index, (label, before)) in sink.djot_positions.iter().enumerate() {
+        if last.get(label.as_str()) != Some(&index) {
+            continue;
+        }
+        let Some(&ordinal) = sink.djot_numbers.get(label) else {
+            continue;
+        };
+        if let Some(note) = notes
+            .get_mut(ordinal.saturating_sub(1))
+            .and_then(Option::take)
+            && let Some(slot) = slots.get_mut((*before).min(flow_len))
+        {
+            slot.push(note);
+        }
+    }
+    let mut placed = Vec::with_capacity(flow_len + notes.len());
+    for (slot, node) in slots.iter_mut().zip(flow) {
+        placed.append(slot);
+        placed.push(node);
+    }
+    placed.extend(notes.into_iter().flatten());
+    if let Some(slot) = slots.last_mut() {
+        placed.append(slot);
+    }
+    *children = placed;
+    comment_empty_djot_notes(children);
 }
 
 fn comment_empty_djot_notes(children: &mut [Value]) {
