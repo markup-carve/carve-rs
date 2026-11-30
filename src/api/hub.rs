@@ -250,6 +250,10 @@ fn rewrite_source_node<'a>(
                 ..block.clone()
             });
         }
+        NodeValue::HtmlInline(_) if in_image(node) => {
+            // GFM: an image description is its plain string, without raw HTML (carve-js#5815).
+            node.detach();
+        }
         NodeValue::HtmlInline(text) => {
             if !semantic.contains(&node_id(node)) {
                 let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(text));
@@ -264,6 +268,12 @@ fn rewrite_source_node<'a>(
         _ => return false,
     }
     true
+}
+
+fn in_image(node: comrak::nodes::Node<'_>) -> bool {
+    node.ancestors()
+        .skip(1)
+        .any(|a| matches!(a.data.borrow().value, comrak::nodes::NodeValue::Image(_)))
 }
 
 fn escaped_alert(node: comrak::nodes::Node<'_>, lines: &[&str]) -> bool {
