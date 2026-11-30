@@ -23,6 +23,9 @@ struct Media {
     autolink: bool,
     /// An inline `""`, `''` or `()` title, which Comrak's HTML drops (carve#7071).
     empty_title: bool,
+    /// The destination and title as GFM reads them where Comrak decoded an
+    /// escaped `&` (carve#7028).
+    authored: Option<(String, String)>,
 }
 
 struct Definition {
@@ -106,6 +109,9 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
             form,
             autolink,
             empty_title,
+            authored: (form.is_none() && !autolink && raw.contains("\\&"))
+                .then(|| escaped_ampersand_link(raw))
+                .flatten(),
         });
     }
     let text_lines = literal_lines.clone();
@@ -391,6 +397,41 @@ fn explicit_empty_title(raw: &str, href: &str) -> bool {
     separated || prefix_only
 }
 
+/// Comrak decodes character references after backslash escapes, so `\&lt;`
+/// becomes `<`. An escaped `&` is literal: the destination is read again with
+/// it spelled `&amp;`, which decodes once.
+fn escaped_ampersand_link(raw: &str) -> Option<(String, String)> {
+    let arena = comrak::Arena::new();
+    let options = super::hub::markdown_options("", true);
+    let mut spelled = String::with_capacity(raw.len() + 8);
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            spelled.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('&') => spelled.push_str("&amp;"),
+            Some(next) => {
+                spelled.push(c);
+                spelled.push(next);
+            }
+            None => spelled.push(c),
+        }
+    }
+    if spelled.len() == raw.len() {
+        return None;
+    }
+    let root = comrak::parse_document(&arena, &spelled, &options);
+    root.descendants()
+        .find_map(|node| match &node.data.borrow().value {
+            NodeValue::Link(link) | NodeValue::Image(link) => {
+                Some((link.url.clone(), link.title.clone()))
+            }
+            _ => None,
+        })
+}
+
 /// Comrak ends a link whose title is on the next line at its first line; the
 /// source then runs to a `)` of that next line.
 fn continued_title(source: &str, starts: &[usize], pos: Sourcepos, raw: &str, href: &str) -> bool {
@@ -478,12 +519,31 @@ fn is_alert_label(label: &str) -> bool {
 
 /// Backslash escapes, then character references, as an HTML text node reads them.
 fn decoded(value: &str) -> String {
-    let text = unescape(value);
-    if !text.contains('&') {
-        return text;
+    if !value.contains('&') {
+        return unescape(value);
     }
-    let dom =
-        crate::import::parse::fragment(&format!("<span>{}</span>", text.replace('<', "&lt;")));
+    // One pass, as GFM reads them: an escaped `&` stays literal (carve#7028).
+    let mut html = String::with_capacity(value.len() + 8);
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        let c = match (c, chars.clone().next()) {
+            ('\\', Some(next)) if next.is_ascii_punctuation() => {
+                chars.next();
+                if next == '&' {
+                    html.push_str("&amp;");
+                    continue;
+                }
+                next
+            }
+            _ => c,
+        };
+        if c == '<' {
+            html.push_str("&lt;");
+        } else {
+            html.push(c);
+        }
+    }
+    let dom = crate::import::parse::fragment(&format!("<span>{html}</span>"));
     dom.children(dom.root)
         .iter()
         .map(|&child| dom.plain(child))
@@ -780,8 +840,12 @@ fn restore_unused_notes(children: &mut Vec<Value>, evidence: &Evidence) {
 }
 
 fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues) {
-    let kind = node["type"].as_str().unwrap_or("");
-    if kind == "link" || kind == "image" {
+    let kind = match node["type"].as_str() {
+        Some("link") => "link",
+        Some("image") => "image",
+        _ => "",
+    };
+    if !kind.is_empty() {
         let href = node[if kind == "link" { "href" } else { "src" }]
             .as_str()
             .unwrap_or("");
@@ -804,9 +868,7 @@ fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues)
                 }
                 return;
             }
-            if entry.empty_title && node.get("tooltip").is_none() {
-                node["tooltip"] = "".into();
-            }
+            restore_authored(node, entry, kind);
             if let (Some(key), Some(form)) = (&entry.key, entry.form) {
                 if let Some(map) = node.as_object_mut() {
                     map.insert("key".into(), key.clone().into());
@@ -821,6 +883,20 @@ fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues)
         for child in children {
             restore_node(child, media, queues);
         }
+    }
+}
+
+/// The destination, title or empty title the GFM source holds and Comrak lost.
+fn restore_authored(node: &mut Value, entry: &Media, kind: &str) {
+    if let Some((href, title)) = &entry.authored {
+        let field = if kind == "link" { "href" } else { "src" };
+        node[field] = href.clone().into();
+        if !title.is_empty() {
+            node["tooltip"] = title.clone().into();
+        }
+    }
+    if entry.empty_title && node.get("tooltip").is_none() {
+        node["tooltip"] = "".into();
     }
 }
 

@@ -156,3 +156,26 @@ fn an_explicit_empty_link_title_is_kept() {
         );
     }
 }
+
+// Port of tests/AMarkdownDestinationKeepsWhatCarveReadsLiterallyTest.php in PHP 0.1.18 (carve#7028).
+#[test]
+fn an_escaped_ampersand_in_a_destination_stays_literal() {
+    for input in ["[a](<a\\&lt;b>)\n", "[a](a\\&lt;b)\n"] {
+        assert_eq!(gfm(input), "[a](a&lt;b)\n", "{input:?}");
+        assert_eq!(html(input), "<p><a href=\"a&amp;lt;b\">a</a></p>");
+    }
+    assert_eq!(gfm("[a](a\\&lt;b \"t\\&lt;\")\n"), "[a](a&lt;b \"t&lt;\")\n");
+    assert_eq!(gfm("[a]\n\n[a]: a\\&lt;b\n"), "[a]\n\n[a]: a&lt;b\n");
+    let references = ["&lt;", "&amp;", "&#60;", "&quot;", "&copy;"];
+    for i in 0..500 {
+        let reference = references[i % references.len()];
+        let lead = ["", "> ", "- "][i % 3];
+        let image = if i % 2 == 0 { "!" } else { "" };
+        let input = format!("{lead}{image}[w{i}](<a\\{reference}b{i}>)\n");
+        assert_eq!(
+            gfm(&input),
+            format!("{lead}{image}[w{i}](a{reference}b{i})\n"),
+            "{input:?}"
+        );
+    }
+}
