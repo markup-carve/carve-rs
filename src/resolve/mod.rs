@@ -298,6 +298,25 @@ pub(crate) fn gathered(n: &Node<'_>) -> bool {
         )
 }
 
+thread_local! {
+    /// carve#7148: the generated heading ids of a parse, by heading address,
+    /// which an export's resolve keeps instead of generating its own.
+    static PARSE_IDS: std::cell::RefCell<Option<HashMap<usize, String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the generated heading ids of `ids` kept: a heading outside
+/// it takes no generated id, as under the `parse` value of carve-js.
+pub(crate) fn with_parse_ids<T>(ids: Option<HashMap<usize, String>>, f: impl FnOnce() -> T) -> T {
+    let Some(ids) = ids else {
+        return f();
+    };
+    let prior = PARSE_IDS.with(|p| p.replace(Some(ids)));
+    let out = f();
+    PARSE_IDS.with(|p| p.replace(prior));
+    out
+}
+
 /// C2-H-022 to C2-H-025: authored ids are reserved first, in document order;
 /// generated ids follow in resolution order. Returns the heading id of each
 /// heading address that has one.
@@ -326,10 +345,18 @@ fn heading_ids<'a>(
         }
     }
     let mut ids = AddrMap::default();
+    let parse = PARSE_IDS.with(|p| p.borrow().clone());
     for v in &order.visits {
         let Node::Heading(h) = v.node else { continue };
         if let Some(id) = h.attrs.and_then(|a| a.id) {
             ids.insert(addr(v.node), id);
+        } else if let Some(parse) = &parse {
+            if let Some(id) = parse.get(&addr(v.node)) {
+                let id = arena.str(id);
+                taken.reserve(id);
+                ids.insert(addr(v.node), id);
+                res.insert(addr(v.node), Res::GeneratedId(id));
+            }
         } else if mode != HeadingIds::Off {
             let id = arena.str(&taken.unique(&slug::slug(&plain::text_of(h.children), mode)));
             ids.insert(addr(v.node), id);
