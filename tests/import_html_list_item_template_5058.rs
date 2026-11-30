@@ -62,7 +62,9 @@ fn empty_item_in_a_list_table_cell_holds_the_empty_comment() {
         carve::api::EncodeOptions { positions: false },
     );
     assert!(
-        cell.contains(r#"{"children":[{"form":"line","type":"comment","value":""}],"type":"list_item"}"#),
+        cell.contains(
+            r#"{"children":[{"form":"line","type":"comment","value":""}],"type":"list_item"}"#
+        ),
         "{cell}"
     );
 }
