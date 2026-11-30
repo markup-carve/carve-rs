@@ -125,28 +125,17 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     };
     let comrak_display = matches!(flow, Flow::Comrak);
     let arena = comrak::Arena::new();
-    let mut root = comrak::parse_document(&arena, input, &options);
-    let keys = reread::Keys::new(&sink.marker);
-    let reread = keys.rewrite(input, root);
-    if let Some(text) = &reread {
-        root = comrak::parse_document(&arena, text, &options);
-        keys.settle(&arena, text, root);
-    }
+    let (root, reread) = read_document(&arena, input, &options, &sink.marker);
+    let read = reread.as_deref().unwrap_or(input);
+    let destinations = Destinations::new(&sink.marker).authored(&arena, root, read);
     let later_content = content_after_lines(input);
     let mut tight = Vec::new();
     let mut loose = std::collections::HashSet::new();
-    let mut destinations = Destinations::new(&sink.marker);
-    let read = reread.as_deref().unwrap_or(input);
-    let mut image_notes = std::collections::HashMap::new();
     let nodes: Vec<_> = root.descendants().collect();
     for node in nodes {
         let value = node.data.borrow().value.clone();
         let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
         match value {
-            NodeValue::Link(_) | NodeValue::Image(_) => destinations.hold(node),
-            NodeValue::FootnoteReference(note) => {
-                image_note(&arena, node, &note.name, read, &mut image_notes);
-            }
             NodeValue::HtmlBlock(block) => {
                 let literal = placeholder(sink, "html", &block.literal) + "\n";
                 node.data.borrow_mut().value =
@@ -171,7 +160,6 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
             _ => {}
         }
     }
-    drop_image_notes(root, &image_notes);
     let mut out = String::new();
     comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
         message: e.to_string(),
@@ -182,6 +170,24 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         .map(|(list, tight)| tight && !loose.contains(&list))
         .collect();
     Ok(mark_tight(&out, &tight))
+}
+
+/// comrak's tree of `input`, and the text it read a second time when
+/// [`reread::Keys`] rewrites the input.
+fn read_document<'a>(
+    arena: &'a comrak::Arena<'a>,
+    input: &str,
+    options: &comrak::Options<'_>,
+    marker: &str,
+) -> (&'a comrak::nodes::AstNode<'a>, Option<String>) {
+    let root = comrak::parse_document(arena, input, options);
+    let keys = reread::Keys::new(marker);
+    let Some(text) = keys.rewrite(input, root) else {
+        return (root, None);
+    };
+    let root = comrak::parse_document(arena, &text, options);
+    keys.settle(arena, &text, root);
+    (root, Some(text))
 }
 
 /// A footnote reference in image text is the text the author wrote: the alt
@@ -251,6 +257,31 @@ impl Destinations {
         }
     }
 
+    /// Holds every destination and keeps footnote references in image text.
+    fn authored<'a>(
+        mut self,
+        arena: &'a comrak::Arena<'a>,
+        root: &'a comrak::nodes::AstNode<'a>,
+        read: &str,
+    ) -> Self {
+        use comrak::nodes::NodeValue;
+        let mut notes = std::collections::HashMap::new();
+        let nodes: Vec<_> = root.descendants().collect();
+        for node in nodes {
+            let note = match &node.data.borrow().value {
+                NodeValue::Link(_) | NodeValue::Image(_) => None,
+                NodeValue::FootnoteReference(note) => Some(note.name.clone()),
+                _ => continue,
+            };
+            match note {
+                None => self.hold(node),
+                Some(name) => image_note(arena, node, &name, read, &mut notes),
+            }
+        }
+        drop_image_notes(root, &notes);
+        self
+    }
+
     /// Swaps the node's URL for a key that comrak writes unchanged.
     fn hold<'a>(&mut self, node: &'a comrak::nodes::AstNode<'a>) {
         use comrak::nodes::NodeValue;
@@ -298,15 +329,13 @@ impl Destinations {
 /// Whitespace and control characters have no spelling in a destination; a
 /// pipe in a table cell stays encoded as before.
 fn authored_destination(url: &str, in_table: bool) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    use std::fmt::Write as _;
     let mut out = String::with_capacity(url.len());
     for ch in url.chars() {
         if ch.is_whitespace() || ch.is_control() || (in_table && ch == '|') {
             let mut buffer = [0; 4];
             for byte in ch.encode_utf8(&mut buffer).bytes() {
-                out.push('%');
-                out.push(HEX[usize::from(byte >> 4)] as char);
-                out.push(HEX[usize::from(byte & 15)] as char);
+                let _ = write!(out, "%{byte:02X}");
             }
         } else {
             out.push(ch);

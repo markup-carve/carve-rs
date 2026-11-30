@@ -34,18 +34,13 @@ impl Keys {
         if deep {
             quote_cap::edits(input, &starts, root, &mut edits);
         }
-        for node in root.descendants().filter(|_| table || email) {
-            let data = node.data.borrow();
-            match data.value {
-                NodeValue::TableRow(_) if table => {
-                    pipe_edits(input, &starts, data.sourcepos, &mut edits);
-                }
-                NodeValue::Text(_) if email && !in_link(node) => {
-                    email_edits(input, &starts, data.sourcepos, &mut edits);
-                }
-                _ => {}
-            }
+        if table || email {
+            node_edits(input, &starts, root, (table, email), &mut edits);
         }
+        self.apply(input, edits)
+    }
+
+    fn apply(&self, input: &str, mut edits: Vec<(usize, usize, Edit)>) -> Option<String> {
         if edits.is_empty() {
             return None;
         }
@@ -111,6 +106,25 @@ impl Keys {
                 node.insert_before(text("<"));
                 node.insert_after(text(">"));
             }
+        }
+    }
+}
+
+fn node_edits<'a>(
+    input: &str,
+    starts: &[usize],
+    root: &'a AstNode<'a>,
+    (table, email): (bool, bool),
+    edits: &mut Vec<(usize, usize, Edit)>,
+) {
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        match data.value {
+            NodeValue::TableRow(_) if table => pipe_edits(input, starts, data.sourcepos, edits),
+            NodeValue::Text(_) if email && !in_link(node) => {
+                email_edits(input, starts, data.sourcepos, edits);
+            }
+            _ => {}
         }
     }
 }
