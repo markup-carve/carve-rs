@@ -134,6 +134,10 @@ fn edge_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\x0c' | '\r')
 }
 
+fn edge_space_but_form_feed(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
+}
+
 fn is_break(v: Option<&Value>) -> bool {
     v.is_some_and(|v| matches!(ty(v), "soft_break" | "hard_break"))
 }
@@ -212,8 +216,16 @@ impl Cx {
 
     /// C2-M-018, C2-M-019: whitespace and breaks at the edges of a block.
     pub(crate) fn trim_inline_edges(&mut self, mut children: Vec<Value>, host: Id) -> Vec<Value> {
-        let leading = trim_leading(&mut children);
-        let trailing = trim_trailing(&mut children);
+        // CommonMark strips spaces and tabs at a block's edges, not U+000C; a
+        // GFM table cell strips it (carve#7076).
+        let edge: fn(char) -> bool =
+            if self.markdown_edges && !self.dom.tag(host).is_some_and(|t| t == "td" || t == "th") {
+                edge_space_but_form_feed
+            } else {
+                edge_space
+            };
+        let leading = trim_leading(&mut children, edge);
+        let trailing = trim_trailing(&mut children, edge);
         if leading || trailing {
             let raw: Vec<Id> = if self.dom.is_element(host) {
                 self.kids(host)
@@ -1462,7 +1474,7 @@ fn format_kind(tag: &str) -> Option<&'static str> {
     })
 }
 
-fn trim_leading(children: &mut Vec<Value>) -> bool {
+fn trim_leading(children: &mut Vec<Value>, edge_space: fn(char) -> bool) -> bool {
     let mut trimmed = false;
     while let Some(first) = children.first_mut() {
         match ty(first) {
@@ -1489,7 +1501,7 @@ fn trim_leading(children: &mut Vec<Value>) -> bool {
     trimmed
 }
 
-fn trim_trailing(children: &mut Vec<Value>) -> bool {
+fn trim_trailing(children: &mut Vec<Value>, edge_space: fn(char) -> bool) -> bool {
     let mut trimmed = false;
     while let Some(last) = children.last_mut() {
         match ty(last) {

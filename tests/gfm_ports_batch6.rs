@@ -111,3 +111,22 @@ fn a_task_box_is_read_only_where_the_extension_reaches() {
         assert!(html(&format!("{indent}- [{state}] w{i}\n")).contains(BOX));
     }
 }
+
+// Port of tests/a_markdown_line_keeps_a_trailing_form_feed.rs in Rust 0.1.14 (carve#7076).
+#[test]
+fn a_markdown_line_keeps_a_trailing_form_feed() {
+    assert_eq!(gfm("a\x0c\n"), "a\x0c\n");
+    assert_eq!(gfm("- a\x0c\n- b\x0c\n"), "- a\x0c\n- b\x0c\n");
+    assert_eq!(gfm("> a\x0c\n"), "> a\x0c\n");
+    assert_eq!(html("a\x0c\n"), "<p>a\x0c</p>");
+    assert_eq!(
+        gfm("| a | b |\n|---|---|\n| c\x0c | d |\n"),
+        gfm("| a | b |\n|---|---|\n| c | d |\n")
+    );
+    for i in 0..500 {
+        let lead = ["", "> ", "- ", "> - ", "1. "][i % 5];
+        let out = ["", "> ", "- ", "> - ", ". "][i % 5];
+        let ff = "\x0c".repeat(1 + i % 2);
+        assert_eq!(gfm(&format!("{lead}w{i}{ff}\n")), format!("{out}w{i}{ff}\n"));
+    }
+}

@@ -1879,7 +1879,15 @@ pub(super) fn import_notes(synthetic: &str) -> Option<Value> {
     let mut sink = Sink::default();
     let html = to_html(synthetic, ImportFormat::Gfm, &mut sink).ok()?;
     let parsed = crate::import::parse_html(&html).ok()?;
-    let imported = crate::import::build(&html, parsed, true, false, false).ok()?;
+    let imported = crate::import::build(
+        &html,
+        parsed,
+        true,
+        false,
+        false,
+        crate::import::Edges::Markdown,
+    )
+    .ok()?;
     sink.references.notes.clear();
     Some(finish(imported.tree, &sink))
 }
