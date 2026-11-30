@@ -4,15 +4,15 @@
 use super::attrs::{self, Mapped, Treatment, class_list, is_key, is_raw_format, is_raw_span};
 use super::dom::Id;
 use super::notes;
+use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
 use crate::chars::fold_label;
-use serde_json::{Map, Value, json};
 
 pub(crate) fn ty(v: &Value) -> &str {
     v["type"].as_str().unwrap_or("")
 }
 
-pub(crate) fn node(kind: &str) -> Map<String, Value> {
+pub(crate) fn node(kind: &str) -> Map {
     let mut m = Map::new();
     m.insert("type".into(), kind.into());
     m
@@ -25,7 +25,7 @@ pub(crate) fn with(kind: &str, children: Vec<Value>, mapped: &Mapped) -> Value {
     Value::Object(m)
 }
 
-/// A node of `kind` holding `children`, moved where `json!` would copy them.
+/// A node of `kind` holding `children`, moved where `obj!` would take a copy.
 pub(crate) fn parent(kind: &str, children: Vec<Value>) -> Value {
     let mut m = node(kind);
     m.insert("children".into(), Value::Array(children));
@@ -65,7 +65,7 @@ pub(crate) fn soft_text(value: &str) -> Vec<Value> {
         if at > start {
             out.push(text(value.get(start..at).unwrap_or("")));
         }
-        out.push(json!({ "type": "soft_break" }));
+        out.push(obj! { "type" => "soft_break" });
         if b == b'\r' && bytes.get(at + 1) == Some(&b'\n') {
             at += 1;
         }
@@ -288,7 +288,7 @@ impl Cx {
         if !self.keeps_raw(id) {
             return Vec::new();
         }
-        vec![json!({ "type": "raw_inline", "format": "html", "value": self.raw_value(id) })]
+        vec![obj! { "type" => "raw_inline", "format" => "html", "value" => self.raw_value(id) }]
     }
 
     /// C2-M-065, C2-M-067: the outer HTML, without the reserved names.
@@ -386,7 +386,7 @@ impl Cx {
 
     fn leaf_inline(&mut self, id: Id) -> Option<Vec<Value>> {
         Some(match self.dom.tag(id)? {
-            "br" => vec![json!({ "type": "hard_break" })],
+            "br" => vec![obj! { "type" => "hard_break" }],
             "img" => self.html_image(id),
             "math" => self.html_math(id),
             "ruby" => self.html_ruby(id),
@@ -481,7 +481,7 @@ impl Cx {
         }
         let key = footnote_key(self.dom.attr(anchor, "href").unwrap_or(""));
         Some(vec![
-            json!({ "type": "footnote_ref", "key": key, "namespace": "footnote" }),
+            obj! { "type" => "footnote_ref", "key" => key, "namespace" => "footnote" },
         ])
     }
 
@@ -651,7 +651,7 @@ impl Cx {
             && self.dom.attrs(id).len() == 1
             && self.dom.children(id).iter().all(|&c| self.dom.is_text(c))
         {
-            return Some(vec![json!({ "type": "caption_number" })]);
+            return Some(vec![obj! { "type" => "caption_number" }]);
         }
         self.ignored_carrier(
             id,
@@ -676,7 +676,7 @@ impl Cx {
             return Some(Vec::new());
         }
         Some(vec![
-            json!({ "type": "raw_inline", "format": format, "value": self.dom.plain(id) }),
+            obj! { "type" => "raw_inline", "format" => format, "value" => self.dom.plain(id) },
         ])
     }
 
@@ -865,7 +865,7 @@ impl Cx {
         };
         if let Some(source) = source {
             let display = self.dom.attr(id, "display") == Some("block");
-            return vec![json!({ "type": "math", "display": display, "value": source })];
+            return vec![obj! { "type" => "math", "display" => display, "value" => source }];
         }
         self.report(
             id,
@@ -890,11 +890,7 @@ impl Cx {
         for child in self.kids(id) {
             if self.dom.is(child, "rt") {
                 let annotation = self.inline_children(child);
-                pairs.push(json!({
-                    "type": "ruby_pair",
-                    "base": coalesce(std::mem::take(&mut base)),
-                    "annotation": annotation,
-                }));
+                pairs.push(obj! { "type" => "ruby_pair", "base" => coalesce(std::mem::take(&mut base)), "annotation" => annotation });
             } else {
                 base.extend(self.ruby_base(child));
             }
@@ -1061,8 +1057,8 @@ impl Cx {
             m.insert("refForm".into(), (*form).into());
         }
         if let Some(l) = long_safe {
-            let link = json!({ "type": "link", "href": l, "children": [text(&l)] });
-            m.insert("longDescription".into(), json!([paragraph(vec![link])]));
+            let link = obj! { "type" => "link", "href" => l.clone(), "children" => arr![text(&l)] };
+            m.insert("longDescription".into(), arr![paragraph(vec![link])]);
         }
         self.attrs(id, &["src", "alt", "title", "longdesc"], false)
             .apply(&mut m);
@@ -1070,7 +1066,7 @@ impl Cx {
     }
 
     /// C2-M-050: no `alt` attribute leaves the alt unknown; an empty one is decorative.
-    fn image_alt(&self, id: Id, m: &mut Map<String, Value>) {
+    fn image_alt(&self, id: Id, m: &mut Map) {
         match self.dom.attr(id, "alt") {
             Some("") => {
                 m.insert("decorative".into(), true.into());

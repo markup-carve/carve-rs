@@ -201,7 +201,15 @@ pub struct Tree {
 struct Lazy {
     document: std::sync::OnceLock<Document>,
     /// Taken by the decode, so a decoded tree holds one form.
-    value: std::sync::Mutex<Option<Value>>,
+    value: std::sync::Mutex<Option<Undecoded>>,
+}
+
+/// A tree [`Lazy`] has not decoded yet.
+#[derive(Debug, Clone)]
+enum Undecoded {
+    Json(Value),
+    /// The importer's own tree, converted to JSON only by the decode (carve-rs#5011).
+    Imp(crate::import::value::Value),
 }
 
 impl Clone for Lazy {
@@ -224,7 +232,7 @@ impl From<Document> for Lazy {
 
 impl Lazy {
     /// `value` without its `type`, which [`Lazy::check`] has decoded in a debug build.
-    fn imported(value: Value) -> Self {
+    fn imported(value: Undecoded) -> Self {
         Self {
             document: std::sync::OnceLock::new(),
             value: std::sync::Mutex::new(Some(value)),
@@ -243,8 +251,12 @@ impl Lazy {
         Ok(())
     }
 
-    fn decode(value: Option<Value>) -> Document {
+    fn decode(value: Option<Undecoded>) -> Document {
         value
+            .map(|v| match v {
+                Undecoded::Json(v) => v,
+                Undecoded::Imp(v) => v.into_json(),
+            })
             .and_then(|v| serde_json::from_value::<Document>(v).ok())
             .unwrap_or_default()
     }
@@ -387,14 +399,36 @@ impl Tree {
                 reason,
             })
         })?;
-        Ok(Self {
+        Ok(Self::undecoded(Undecoded::Json(value)))
+    }
+
+    /// [`Tree::trusted_imported`] of the importer's own tree.
+    pub(crate) fn trusted_imported_value(
+        mut value: crate::import::value::Value,
+    ) -> Result<Self, Error> {
+        if let Some(map) = value.as_object_mut() {
+            map.remove("type");
+        }
+        if cfg!(debug_assertions) {
+            <Document as serde::Deserialize>::deserialize(&value.to_json()).map_err(|e| {
+                Error::Tree(crate::reader::TreeError::Decode {
+                    path: String::new(),
+                    reason: e.to_string(),
+                })
+            })?;
+        }
+        Ok(Self::undecoded(Undecoded::Imp(value)))
+    }
+
+    fn undecoded(value: Undecoded) -> Self {
+        Self {
             document: Lazy::imported(value),
             json: std::sync::OnceLock::new(),
             canonical: true,
             top: None,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
-        })
+        }
     }
 
     fn trusted_inner(

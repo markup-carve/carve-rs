@@ -2,9 +2,9 @@
 //! the list table that `carve.listTable` reads (C2-B-188).
 
 use super::dom::Id;
+use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
 use crate::write::{RowSlot, table_slots};
-use serde_json::{Map, Value, json};
 
 const COUNT_KEYS: [&str; 3] = ["header-rows", "header-cols", "footer-rows"];
 
@@ -43,7 +43,7 @@ struct Slot<'a> {
 }
 
 fn bullet() -> Value {
-    json!({ "kind": "bullet", "char": "-" })
+    obj! { "kind" => "bullet", "char" => "-" }
 }
 
 fn list(spacing: &str, items: Vec<Value>) -> Value {
@@ -56,9 +56,9 @@ fn list(spacing: &str, items: Vec<Value>) -> Value {
 }
 
 fn text_item(value: &str) -> Value {
-    json!({ "type": "list_item", "children": [
-        { "type": "paragraph", "children": [{ "type": "text", "value": value }] },
-    ] })
+    let text = obj! { "type" => "text", "value" => value };
+    let paragraph = obj! { "type" => "paragraph", "children" => arr![text] };
+    obj! { "type" => "list_item", "children" => arr![paragraph] }
 }
 
 fn has_facts(v: &Value) -> bool {
@@ -92,7 +92,10 @@ fn literal_mark(blocks: &mut [Value]) {
         _ => return,
     };
     if text == "<" || text == "^" {
-        only["children"] = json!([{ "type": "literal_inline", "value": text }]);
+        let literal = arr![obj! { "type" => "literal_inline", "value" => text }];
+        if let Some(map) = only.as_object_mut() {
+            map.insert("children".into(), literal);
+        }
     }
 }
 
@@ -106,13 +109,13 @@ fn item_blocks(cell: &Value) -> Vec<Value> {
             }
             // C2-M-069: an empty cell paragraph gives no paragraph.
             let inline = children(block);
-            (!inline.is_empty()).then(|| json!({ "type": "paragraph", "children": inline }))
+            (!inline.is_empty()).then(|| obj! { "type" => "paragraph", "children" => inline })
         })
         .collect();
     literal_mark(&mut blocks);
     // C2-M-112: an item that holds no block holds an empty line comment, as `- %%` parses.
     if blocks.is_empty() {
-        blocks.push(json!({ "type": "comment", "form": "line", "value": "" }));
+        blocks.push(obj! { "type" => "comment", "form" => "line", "value" => "" });
     }
     blocks
 }
@@ -129,20 +132,20 @@ fn item_attrs(cell: &Value, header: bool) -> Option<Value> {
         .collect();
     let mut keys: Vec<Value> = Vec::new();
     if header && !own.iter().any(|k| k == "header") {
-        keys.push(json!(["header", ""]));
+        keys.push(arr!["header", ""]);
     }
     for axis in ["align", "valign"] {
         if let Some(v) = cell.get(axis)
             && !own.iter().any(|k| k == axis)
         {
-            keys.push(json!([axis, v]));
+            keys.push(arr![axis, v]);
         }
     }
     if !keys.is_empty() {
-        let a = attrs.get_or_insert_with(|| json!({}));
+        let a = attrs.get_or_insert_with(|| Value::Object(Map::new()));
         let kv = a
             .as_object_mut()
-            .map(|m| m.entry("keyValues").or_insert_with(|| json!([])));
+            .and_then(|m| m.entry_or_insert_with("keyValues".into(), || Value::Array(Vec::new())));
         if let Some(Value::Array(list)) = kv {
             list.extend(keys);
         }
@@ -234,7 +237,7 @@ impl Cx {
                 "A comment between the groups of a list table dropped",
             );
         }
-        let (placed, unspelled) = table_slots(table);
+        let (placed, unspelled) = table_slots(crate::view::V::Imp(table));
         for _ in &unspelled {
             self.report(
                 id,
@@ -297,7 +300,7 @@ impl Cx {
         }
         for (key, count) in counts {
             if count > 0 {
-                key_values.push(json!([key, count.to_string()]));
+                key_values.push(arr![key, count.to_string()]);
             }
         }
         let mut classes = vec![Value::from("list-table")];
@@ -337,7 +340,7 @@ impl Cx {
             // C2-B-062: a list with one item is tight.
             let loose = cells.len() > 1 && cells.iter().any(|item| children(item).len() > 1);
             let inner = list(if loose { "loose" } else { "tight" }, cells);
-            items.push(json!({ "type": "list_item", "children": [inner] }));
+            items.push(obj! { "type" => "list_item", "children" => arr![inner] });
         }
         let title = table
             .get("caption")
@@ -360,7 +363,7 @@ impl Cx {
         let attrs = self.div_attrs(table, counts, id);
         let mut m = Map::new();
         m.insert("type".into(), "div".into());
-        m.insert("children".into(), json!([list("tight", items)]));
+        m.insert("children".into(), arr![list("tight", items)]);
         if let Some(t) = title {
             m.insert("title".into(), t);
         }
