@@ -5,6 +5,8 @@
 //! of 0.
 
 use super::Error;
+
+mod reread;
 use serde_json::{Value, json};
 
 /// The input formats of `importDocument` (C2-M-001, carve-js#5074).
@@ -123,7 +125,13 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     };
     let comrak_display = matches!(flow, Flow::Comrak);
     let arena = comrak::Arena::new();
-    let root = comrak::parse_document(&arena, input, &options);
+    let mut root = comrak::parse_document(&arena, input, &options);
+    let keys = reread::Keys::new(&sink.marker);
+    let reread = keys.rewrite(input, root);
+    if let Some(text) = &reread {
+        root = comrak::parse_document(&arena, text, &options);
+        keys.settle(&arena, text, root);
+    }
     let later_content = content_after_lines(input);
     let mut tight = Vec::new();
     let mut loose = std::collections::HashSet::new();

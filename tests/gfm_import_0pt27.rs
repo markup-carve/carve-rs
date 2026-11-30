@@ -85,3 +85,66 @@ fn authored_destinations_are_not_re_encoded() {
         assert_eq!(gfm(&source).trim_end(), expected, "{source:?}");
     }
 }
+
+/// carve-js 0.1.17 `test/markdown-table-backslash-runs.test.ts`: cmark-gfm drops
+/// one backslash before a table pipe whatever the run length.
+#[test]
+fn a_table_pipe_drops_one_backslash_at_every_run_length() {
+    for (cell, expected) in [
+        (r"x\|y", r"x\|y"),
+        (r"x\\|y", r"x\|y"),
+        (r"x\\\|y", r"x\\\|y"),
+        (r"x\\\\|y", r"x\\\|y"),
+        (r"x\\\\\\|y", r"x\\\\\|y"),
+        ("`x\\\\|y`", "`x\\|y`"),
+        ("`x\\\\\\\\|y`", "`x\\\\\\|y`"),
+        (r"[l](https://e.com/a\\|b)", "[l](https://e.com/a%7Cb)"),
+        (
+            r"<https://e.com/a\\|b>",
+            r"[https://e.com/a\\\|b](https://e.com/a\%7Cb)",
+        ),
+        (
+            r"https://e.com/a\\\\|b",
+            r"[https://e.com/a\\\\\\\|b](https://e.com/a\\\\\%7Cb)",
+        ),
+    ] {
+        for (source, written) in [
+            (
+                format!("| {cell} | z |\n|---|---|\n"),
+                format!("|= {expected} |= z |\n"),
+            ),
+            (
+                format!("| a | b |\n|---|---|\n| {cell} | z |\n"),
+                format!("|= a |= b |\n| {expected} | z |\n"),
+            ),
+        ] {
+            assert_eq!(gfm(&source), written, "{source:?}");
+        }
+    }
+    assert_eq!(
+        html(&gfm("| x\\\\|y | z |\n|---|---|\n")),
+        "<table>\n  <thead>\n    <tr><th scope=\"col\">x|y</th><th scope=\"col\">z</th></tr>\n  </thead>\n</table>"
+    );
+}
+
+/// carve-js 0.1.17 `test/markdown-autolink-escapes.test.ts`: an escaped plus keeps
+/// the email link, between literal angle brackets.
+#[test]
+fn an_escaped_plus_email_keeps_its_link() {
+    for (source, expected) in [
+        (
+            r"<foo\+@bar.example.com>",
+            r"<[foo+\@bar.example.com](mailto:foo+@bar.example.com)>",
+        ),
+        (r"a <x\+y@b.co> b", r"a <[x+y@b.co](mailto:x+y@b.co)> b"),
+        (r"\<x\+y@b.co>", r"<[x+y@b.co](mailto:x+y@b.co)>"),
+        (r"`<x\+y@b.co>`", r"`<x\+y@b.co>`"),
+        (r"<x\+y@-b.co>", r"<x+[y@-b.co](mailto:y@-b.co)>"),
+    ] {
+        assert_eq!(gfm(source).trim_end(), expected, "{source:?}");
+    }
+    assert_eq!(
+        html(&gfm("<foo\\+@bar.example.com>\n")),
+        "<p>&lt;<a href=\"mailto:foo+@bar.example.com\">foo+@bar.example.com</a>&gt;</p>"
+    );
+}
