@@ -615,7 +615,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             .smart_typography
             .then(|| self.hook.and_then(|h| h.quotes()))
             .flatten();
-        for (id, text) in target_texts(&self.order, self.opts, quotes) {
+        for (id, text) in target_texts(&self.order, self.opts, quotes, self.opts.smart_typography) {
             self.xref_text
                 .entry(id)
                 .or_insert_with(|| esc::text_str(&text));
@@ -845,10 +845,11 @@ pub(crate) fn xref_targets_with_quotes(
     doc: &Document<'_>,
     opts: &Options,
     quotes: Option<&[String; 4]>,
+    smart: bool,
 ) -> HashMap<String, String> {
     let order = Order::build(doc);
     let mut texts = HashMap::new();
-    for (id, text) in target_texts(&order, opts, quotes) {
+    for (id, text) in target_texts(&order, opts, quotes, smart) {
         texts.entry(id).or_insert(text);
     }
     texts
@@ -859,6 +860,7 @@ fn target_texts(
     order: &Order<'_, '_>,
     opts: &Options,
     quotes: Option<&[String; 4]>,
+    smart: bool,
 ) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for v in &order.visits {
@@ -869,7 +871,7 @@ fn target_texts(
             Node::Heading(h) => match heading_id(v.node) {
                 Some(id) => (
                     id.to_string(),
-                    plain::text_of_with_quotes(h.children, quotes),
+                    plain::text_of_with_style(h.children, quotes, smart),
                 ),
                 None => continue,
             },

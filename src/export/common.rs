@@ -59,6 +59,7 @@ pub struct Exporter<'v> {
     /// The tooltip of each top-level link reference definition, first of each key.
     pub definitions: HashMap<String, Option<String>>,
     pub smart_typography: bool,
+    pub quote_glyphs: Option<[String; 4]>,
     pub url_policy: UrlPolicy,
     pub heading_shift: u8,
     pub shift_reported: bool,
@@ -94,6 +95,7 @@ impl<'v> Exporter<'v> {
             xref_text,
             definitions,
             smart_typography: options.smart_typography,
+            quote_glyphs: options.quote_glyphs.clone(),
             url_policy: options.url_policy.clone(),
             heading_shift: options.heading_shift.unwrap_or(0),
             shift_reported: false,
@@ -198,11 +200,19 @@ impl<'v> Exporter<'v> {
         self.loss(node, "raw-format-dropped", message);
     }
 
-    pub fn smart_text<'n>(&self, node: &'n Value) -> &'n str {
+    pub fn smart_text<'n>(&'n self, node: &'n Value) -> &'n str {
         if self.smart_typography {
-            sv(node, "glyph")
+            let glyph = sv(node, "glyph")
                 .or_else(|| sv(node, "source"))
-                .unwrap_or("")
+                .unwrap_or("");
+            if self.quote_glyphs.is_none() {
+                return glyph;
+            }
+            sv(node, "kind")
+                .and_then(crate::ast::SmartPunctuationKind::from_name)
+                .map_or(glyph, |kind| {
+                    crate::resolve::plain::quote_glyph(kind, glyph, self.quote_glyphs.as_ref())
+                })
         } else {
             sv(node, "source").unwrap_or("")
         }

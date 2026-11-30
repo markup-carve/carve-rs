@@ -30,6 +30,8 @@ use crate::options::UrlPolicy;
 pub struct ExportOptions {
     /// Writes the glyph of smart punctuation (the default), or the characters as typed when false.
     pub smart_typography: bool,
+    /// The quote glyphs of a registered `carve.smartQuotes`, when supplied.
+    pub quote_glyphs: Option<[String; 4]>,
     /// Refuses with [`Error::Export`] instead of returning a result that lost something.
     pub strict_losses: bool,
     /// The schemes a link or an image may use; a denied destination is written empty and reported.
@@ -43,6 +45,7 @@ impl Default for ExportOptions {
     fn default() -> Self {
         Self {
             smart_typography: true,
+            quote_glyphs: None,
             strict_losses: false,
             url_policy: UrlPolicy::default(),
             heading_shift: None,
@@ -56,6 +59,7 @@ impl ExportOptions {
     pub fn from_render(opts: &crate::options::Options) -> Self {
         Self {
             smart_typography: opts.smart_typography,
+            quote_glyphs: None,
             strict_losses: opts.strict_losses,
             url_policy: opts.url_policy.clone(),
             heading_shift: (opts.heading_shift != 0).then_some(opts.heading_shift),
@@ -169,9 +173,14 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
     let mut expansion_diagnostics = Vec::new();
     let _snippets = crate::expand_tree(&mut doc, &resolve_opts, &arena, &mut expansion_diagnostics);
     let _ = crate::resolve_tree_unflattened(&mut doc, &resolve_opts, &arena);
-    let xref_text = crate::html::xref_targets(&doc, &resolve_opts)
-        .into_iter()
-        .collect();
+    let xref_text = crate::html::xref_targets_with_quotes(
+        &doc,
+        &resolve_opts,
+        options.quote_glyphs.as_ref(),
+        options.smart_typography,
+    )
+    .into_iter()
+    .collect();
     let value = crate::api::writer::tree_value(&crate::to_json(&doc))?;
     let mut x = common::Exporter::new(target, &value, xref_text, options);
     if let Some(budget) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {

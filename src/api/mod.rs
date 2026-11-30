@@ -1042,6 +1042,9 @@ impl Carve {
             && self.standard.is_empty()
             && opts.includes.is_none()
             && (!self.extensions.has_transforms() || self.extensions.owned_transforms_only())
+            && (self.host.quotes.is_none()
+                || !opts.smart_typography
+                || !self.extensions.has_transforms())
             && let Some(rendered) = self.render_text(text, opts, refuse_loss)
         {
             return rendered;
@@ -1378,6 +1381,11 @@ impl Carve {
                 ),
             ));
         };
+        if let Some(export_target) = crate::export::Target::from_name(target) {
+            let mut export_options = crate::export::ExportOptions::from_render(&opts.render);
+            export_options.quote_glyphs.clone_from(&self.host.quotes);
+            return crate::export::export_to(export_target, tree, &export_options);
+        }
         writer.write(tree, &self.with_standard(opts))
     }
 

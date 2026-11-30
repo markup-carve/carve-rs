@@ -754,7 +754,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     .smart_typography
                     .then(|| self.hook.and_then(|h| h.quotes()))
                     .flatten();
-                texts.push(crate::resolve::plain::text_of_with_quotes(children, quotes));
+                texts.push(crate::resolve::plain::text_of_with_style(
+                    children,
+                    quotes,
+                    self.opts.smart_typography,
+                ));
             }
         }
         let label = texts.join(" ");

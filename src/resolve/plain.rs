@@ -25,8 +25,18 @@ pub fn inline_text_with_quotes(
     quotes: Option<&[String; 4]>,
     out: &mut String,
 ) {
+    inline_text_styled(nodes, symbols, quotes, true, out);
+}
+
+fn inline_text_styled(
+    nodes: &[Node],
+    symbols: Symbols<'_>,
+    quotes: Option<&[String; 4]>,
+    smart: bool,
+    out: &mut String,
+) {
     for n in nodes {
-        node_text(n, symbols, quotes, out, 0, false);
+        node_text(n, symbols, quotes, smart, out, 0, false);
     }
 }
 
@@ -56,9 +66,16 @@ pub fn text_of(nodes: &[Node]) -> String {
 }
 
 /// Plain text as the renderer writes it with a host's quote glyphs.
+#[must_use]
 pub fn text_of_with_quotes(nodes: &[Node], quotes: Option<&[String; 4]>) -> String {
+    text_of_with_style(nodes, quotes, true)
+}
+
+/// Plain text with the renderer's smart typography setting and quote glyphs.
+#[must_use]
+pub fn text_of_with_style(nodes: &[Node], quotes: Option<&[String; 4]>, smart: bool) -> String {
     let mut s = String::new();
-    inline_text_with_quotes(nodes, Symbols::Nothing, quotes, &mut s);
+    inline_text_styled(nodes, Symbols::Nothing, quotes, smart, &mut s);
     s
 }
 
@@ -67,7 +84,7 @@ pub fn text_of_with_quotes(nodes: &[Node], quotes: Option<&[String; 4]>) -> Stri
 pub fn text_of_degraded_block(nodes: &[Node]) -> String {
     let mut s = String::new();
     for n in nodes {
-        node_text(n, Symbols::Nothing, None, &mut s, 0, true);
+        node_text(n, Symbols::Nothing, None, true, &mut s, 0, true);
     }
     s
 }
@@ -76,6 +93,7 @@ fn node_text(
     n: &Node,
     symbols: Symbols<'_>,
     quotes: Option<&[String; 4]>,
+    smart: bool,
     out: &mut String,
     depth: usize,
     image_spelling: bool,
@@ -83,23 +101,39 @@ fn node_text(
     if depth > crate::resolve::WALK_CAP {
         return;
     }
-    if leaf_text(n, symbols, quotes, out, image_spelling) {
+    if leaf_text(n, symbols, quotes, smart, out, image_spelling) {
         return;
     }
     match n {
         Node::Ruby(r) => {
             for p in r.pairs.iter() {
                 if let Node::RubyPair(p) = p {
-                    children_text(p.base, symbols, quotes, out, depth, image_spelling);
+                    children_text(p.base, symbols, quotes, smart, out, depth, image_spelling);
                     out.push('(');
-                    children_text(p.annotation, symbols, quotes, out, depth, image_spelling);
+                    children_text(
+                        p.annotation,
+                        symbols,
+                        quotes,
+                        smart,
+                        out,
+                        depth,
+                        image_spelling,
+                    );
                     out.push(')');
                 }
             }
         }
         Node::InlineExtension(e) if e.name == "index" => {}
         Node::InlineExtension(e) => {
-            children_text(e.children, symbols, quotes, out, depth, image_spelling);
+            children_text(
+                e.children,
+                symbols,
+                quotes,
+                smart,
+                out,
+                depth,
+                image_spelling,
+            );
         }
         Node::FootnoteRef(_)
         | Node::InlineFootnote(_)
@@ -110,7 +144,7 @@ fn node_text(
         | Node::CitationGroup(_) => {}
         other => {
             if let Some(c) = other.children() {
-                children_text(c, symbols, quotes, out, depth, image_spelling);
+                children_text(c, symbols, quotes, smart, out, depth, image_spelling);
             }
         }
     }
@@ -120,12 +154,13 @@ fn children_text(
     nodes: &[Node],
     symbols: Symbols<'_>,
     quotes: Option<&[String; 4]>,
+    smart: bool,
     out: &mut String,
     depth: usize,
     image_spelling: bool,
 ) {
     for c in nodes {
-        node_text(c, symbols, quotes, out, depth + 1, image_spelling);
+        node_text(c, symbols, quotes, smart, out, depth + 1, image_spelling);
     }
 }
 
@@ -134,11 +169,12 @@ fn leaf_text(
     n: &Node,
     symbols: Symbols<'_>,
     quotes: Option<&[String; 4]>,
+    smart: bool,
     out: &mut String,
     image_spelling: bool,
 ) -> bool {
     match n {
-        _ if leaf_text_simple(n, quotes, out, image_spelling) => return true,
+        _ if leaf_text_simple(n, quotes, smart, out, image_spelling) => return true,
         Node::Mention(m) => {
             out.push('@');
             out.push_str(m.target);
@@ -165,6 +201,7 @@ fn leaf_text(
 fn leaf_text_simple(
     n: &Node,
     quotes: Option<&[String; 4]>,
+    smart: bool,
     out: &mut String,
     image_spelling: bool,
 ) -> bool {
@@ -175,7 +212,11 @@ fn leaf_text_simple(
         Node::Math(t) => out.push_str(t.value),
         Node::NonBreakingSpace(_) => out.push('\u{a0}'),
         Node::SoftBreak(_) | Node::HardBreak(_) => out.push(' '),
-        Node::SmartPunctuation(s) => out.push_str(quote_glyph(s.kind, s.glyph, quotes)),
+        Node::SmartPunctuation(s) => out.push_str(if smart {
+            quote_glyph(s.kind, s.glyph, quotes)
+        } else {
+            s.source
+        }),
         Node::Image(i) => {
             if image_spelling {
                 out.push_str("[img: ");
@@ -226,7 +267,7 @@ pub fn source_text(nodes: &[Node], out: &mut String, depth: usize) {
                 continue;
             }
             _ => {
-                node_text(n, Symbols::Nothing, None, out, depth, false);
+                node_text(n, Symbols::Nothing, None, true, out, depth, false);
                 continue;
             }
         };
