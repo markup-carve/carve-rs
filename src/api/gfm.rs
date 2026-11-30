@@ -72,21 +72,74 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
             autolink,
         });
     }
-    literal_lines.extend(code_lines);
+    let text_lines = literal_lines.clone();
+    literal_lines.extend(&code_lines);
     evidence.notes = note_definitions(source, &literal_lines);
-    let mut seen = HashSet::new();
-    for at in 0..lines.len() {
-        if literal_lines.contains(&(at + 1)) {
-            continue;
-        }
-        if let Some(definition) = definition_at(&lines, at, &literal_lines) {
-            if seen.insert(definition.key.to_lowercase()) {
-                evidence.definitions.push(definition);
-            }
-        }
-    }
+    evidence.definitions = scan_definitions(&lines, &code_lines, &text_lines, &literal_lines);
     drop_unspellable_definitions(&mut evidence);
     evidence
+}
+
+/// Definitions start only where no paragraph is open.
+fn scan_definitions(
+    lines: &[&str],
+    code_lines: &HashSet<usize>,
+    text_lines: &HashSet<usize>,
+    literal_lines: &HashSet<usize>,
+) -> Vec<Definition> {
+    let mut definitions = Vec::new();
+    let mut seen = HashSet::new();
+    let mut open = false;
+    let mut at = 0;
+    while let Some(&raw) = lines.get(at) {
+        let previous = at
+            .checked_sub(1)
+            .and_then(|above| lines.get(above))
+            .copied();
+        at += 1;
+        let content = source_content(raw);
+        if code_lines.contains(&at) || content.is_empty() || closes_block(content) {
+            open = false;
+            continue;
+        }
+        open &= !starts_block(raw, previous);
+        if open || text_lines.contains(&at) {
+            open = true;
+            continue;
+        }
+        let Some(definition) = definition_at(lines, at - 1, literal_lines) else {
+            open = true;
+            continue;
+        };
+        at += definition.source.lines().count().saturating_sub(1);
+        if seen.insert(definition.key.to_lowercase()) {
+            definitions.push(definition);
+        }
+    }
+    definitions
+}
+
+/// A line that cannot continue the paragraph above it: a new list item, a deeper
+/// quote, an ATX heading or a fence.
+fn starts_block(line: &str, previous: Option<&str>) -> bool {
+    let depth = |text: &str| {
+        text.trim_start()
+            .bytes()
+            .take_while(|b| matches!(b, b'>' | b' '))
+            .filter(|&b| b == b'>')
+            .count()
+    };
+    let content = source_content(line);
+    list_marker(content).is_some()
+        || interrupts_paragraph(content)
+        || previous.is_some_and(|above| depth(line) > depth(above))
+}
+
+/// A one-line block after which a definition may start: an ATX heading, a
+/// thematic break or a setext underline.
+fn closes_block(content: &str) -> bool {
+    let marks = content.trim_end_matches(['-', '=', '*', '_', ' ']);
+    marks.is_empty() || (interrupts_paragraph(content) && content.starts_with('#'))
 }
 
 /// A destination with whitespace has no definition spelling; its references stay inline links.

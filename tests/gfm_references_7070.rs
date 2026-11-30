@@ -264,3 +264,16 @@ fn unused_note_keeps_lazy_lines_no_block_start_interrupts() {
     assert_eq!(imported("[^a]: note\n#tag\n"), "[^a]: note\n  \\#tag\n");
     assert_eq!(imported("[^a]: note\n```x`\n"), "[^a]: note\n  ```x`\n");
 }
+
+#[test]
+fn a_definition_shaped_line_inside_a_paragraph_stays_text() {
+    assert_eq!(
+        imported("[r]: /u\ntext\n[z]: /bad\n"),
+        "text\n[z]: /bad\n\n[r]: /u\n"
+    );
+    assert_eq!(imported("- a\n[r]: /u\n"), "- a\n  [r]: /u\n");
+    assert_eq!(
+        imported("# h\n[r]: /u\n\n[y][r]\n"),
+        "= h\n\n[y][r]\n\n[r]: /u\n"
+    );
+}
