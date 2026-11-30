@@ -1,7 +1,7 @@
 //! The plain text of inline content (C2-H-143), shared by heading slugs,
 //! caption keys, cross-reference text and task labels.
 
-use crate::ast::Node;
+use crate::ast::{Node, SmartPunctuationKind};
 
 use std::collections::BTreeMap;
 
@@ -15,16 +15,50 @@ pub enum Symbols<'a> {
 
 /// Appends the plain text of `nodes` to `out`.
 pub fn inline_text(nodes: &[Node], symbols: Symbols<'_>, out: &mut String) {
+    inline_text_with_quotes(nodes, symbols, None, out);
+}
+
+/// Plain text using the quote glyphs selected by a render host.
+pub fn inline_text_with_quotes(
+    nodes: &[Node],
+    symbols: Symbols<'_>,
+    quotes: Option<&[String; 4]>,
+    out: &mut String,
+) {
     for n in nodes {
-        node_text(n, symbols, out, 0, false);
+        node_text(n, symbols, quotes, out, 0, false);
     }
+}
+
+/// The selected glyph of a smart quote; other punctuation retains its glyph.
+pub fn quote_glyph<'a>(
+    kind: SmartPunctuationKind,
+    glyph: &'a str,
+    quotes: Option<&'a [String; 4]>,
+) -> &'a str {
+    let Some(quotes) = quotes else {
+        return glyph;
+    };
+    let at = match kind {
+        SmartPunctuationKind::LeftDoubleQuote if glyph == "“" => 0,
+        SmartPunctuationKind::RightDoubleQuote if glyph == "”" => 1,
+        SmartPunctuationKind::LeftSingleQuote if glyph == "‘" => 2,
+        SmartPunctuationKind::RightSingleQuote if glyph == "’" => 3,
+        _ => return glyph,
+    };
+    quotes.get(at).map_or(glyph, String::as_str)
 }
 
 /// The plain text of `nodes` as a new string.
 #[must_use]
 pub fn text_of(nodes: &[Node]) -> String {
+    text_of_with_quotes(nodes, None)
+}
+
+/// Plain text as the renderer writes it with a host's quote glyphs.
+pub fn text_of_with_quotes(nodes: &[Node], quotes: Option<&[String; 4]>) -> String {
     let mut s = String::new();
-    inline_text(nodes, Symbols::Nothing, &mut s);
+    inline_text_with_quotes(nodes, Symbols::Nothing, quotes, &mut s);
     s
 }
 
@@ -33,32 +67,39 @@ pub fn text_of(nodes: &[Node]) -> String {
 pub fn text_of_degraded_block(nodes: &[Node]) -> String {
     let mut s = String::new();
     for n in nodes {
-        node_text(n, Symbols::Nothing, &mut s, 0, true);
+        node_text(n, Symbols::Nothing, None, &mut s, 0, true);
     }
     s
 }
 
-fn node_text(n: &Node, symbols: Symbols<'_>, out: &mut String, depth: usize, image_spelling: bool) {
+fn node_text(
+    n: &Node,
+    symbols: Symbols<'_>,
+    quotes: Option<&[String; 4]>,
+    out: &mut String,
+    depth: usize,
+    image_spelling: bool,
+) {
     if depth > crate::resolve::WALK_CAP {
         return;
     }
-    if leaf_text(n, symbols, out, image_spelling) {
+    if leaf_text(n, symbols, quotes, out, image_spelling) {
         return;
     }
     match n {
         Node::Ruby(r) => {
             for p in r.pairs.iter() {
                 if let Node::RubyPair(p) = p {
-                    children_text(p.base, symbols, out, depth, image_spelling);
+                    children_text(p.base, symbols, quotes, out, depth, image_spelling);
                     out.push('(');
-                    children_text(p.annotation, symbols, out, depth, image_spelling);
+                    children_text(p.annotation, symbols, quotes, out, depth, image_spelling);
                     out.push(')');
                 }
             }
         }
         Node::InlineExtension(e) if e.name == "index" => {}
         Node::InlineExtension(e) => {
-            children_text(e.children, symbols, out, depth, image_spelling);
+            children_text(e.children, symbols, quotes, out, depth, image_spelling);
         }
         Node::FootnoteRef(_)
         | Node::InlineFootnote(_)
@@ -69,7 +110,7 @@ fn node_text(n: &Node, symbols: Symbols<'_>, out: &mut String, depth: usize, ima
         | Node::CitationGroup(_) => {}
         other => {
             if let Some(c) = other.children() {
-                children_text(c, symbols, out, depth, image_spelling);
+                children_text(c, symbols, quotes, out, depth, image_spelling);
             }
         }
     }
@@ -78,19 +119,26 @@ fn node_text(n: &Node, symbols: Symbols<'_>, out: &mut String, depth: usize, ima
 fn children_text(
     nodes: &[Node],
     symbols: Symbols<'_>,
+    quotes: Option<&[String; 4]>,
     out: &mut String,
     depth: usize,
     image_spelling: bool,
 ) {
     for c in nodes {
-        node_text(c, symbols, out, depth + 1, image_spelling);
+        node_text(c, symbols, quotes, out, depth + 1, image_spelling);
     }
 }
 
 /// The nodes that give a fixed text; true when `n` was one of them.
-fn leaf_text(n: &Node, symbols: Symbols<'_>, out: &mut String, image_spelling: bool) -> bool {
+fn leaf_text(
+    n: &Node,
+    symbols: Symbols<'_>,
+    quotes: Option<&[String; 4]>,
+    out: &mut String,
+    image_spelling: bool,
+) -> bool {
     match n {
-        _ if leaf_text_simple(n, out, image_spelling) => return true,
+        _ if leaf_text_simple(n, quotes, out, image_spelling) => return true,
         Node::Mention(m) => {
             out.push('@');
             out.push_str(m.target);
@@ -114,7 +162,12 @@ fn leaf_text(n: &Node, symbols: Symbols<'_>, out: &mut String, image_spelling: b
     true
 }
 
-fn leaf_text_simple(n: &Node, out: &mut String, image_spelling: bool) -> bool {
+fn leaf_text_simple(
+    n: &Node,
+    quotes: Option<&[String; 4]>,
+    out: &mut String,
+    image_spelling: bool,
+) -> bool {
     match n {
         Node::Text(t) => out.push_str(t.value),
         Node::Code(t) => out.push_str(t.value),
@@ -122,7 +175,7 @@ fn leaf_text_simple(n: &Node, out: &mut String, image_spelling: bool) -> bool {
         Node::Math(t) => out.push_str(t.value),
         Node::NonBreakingSpace(_) => out.push('\u{a0}'),
         Node::SoftBreak(_) | Node::HardBreak(_) => out.push(' '),
-        Node::SmartPunctuation(s) => out.push_str(s.glyph),
+        Node::SmartPunctuation(s) => out.push_str(quote_glyph(s.kind, s.glyph, quotes)),
         Node::Image(i) => {
             if image_spelling {
                 out.push_str("[img: ");
@@ -173,7 +226,7 @@ pub fn source_text(nodes: &[Node], out: &mut String, depth: usize) {
                 continue;
             }
             _ => {
-                node_text(n, Symbols::Nothing, out, depth, false);
+                node_text(n, Symbols::Nothing, None, out, depth, false);
                 continue;
             }
         };
