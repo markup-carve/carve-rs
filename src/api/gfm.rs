@@ -10,7 +10,7 @@ type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
 pub(super) struct Evidence {
     media: Vec<Media>,
     definitions: Vec<Definition>,
-    notes: Vec<(String, String)>,
+    pub(super) notes: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -27,6 +27,8 @@ struct Definition {
     key: String,
     href: String,
     tooltip: Option<String>,
+    /// The definition without its container prefixes, for the unused-note pass.
+    source: String,
 }
 
 pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
@@ -135,7 +137,10 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
         let start = at;
         at += 1;
         while lines.get(at).is_some_and(|line| {
-            line.trim().is_empty() || line.starts_with("    ") || line.starts_with('\t')
+            line.trim().is_empty()
+                || line.starts_with("    ")
+                || line.starts_with('\t')
+                || lazy_line(lines.get(at - 1).copied().unwrap_or(""), line)
         }) {
             at += 1;
         }
@@ -145,6 +150,16 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
         ));
     }
     notes
+}
+
+/// A paragraph continuation line that no block start interrupts.
+fn lazy_line(previous: &str, line: &str) -> bool {
+    let text = line.trim_start();
+    !previous.trim().is_empty()
+        && !text.starts_with("[^")
+        && !text.starts_with(['#', '>', '`', '~', '|'])
+        && list_marker(text).is_none()
+        && !matches!(text, "-" | "*" | "+")
 }
 
 fn node_source<'a>(source: &'a str, starts: &[usize], pos: Sourcepos) -> Option<&'a str> {
@@ -311,7 +326,15 @@ fn definition_at(lines: &[&str], at: usize, literal_lines: &HashSet<usize>) -> O
         (rest, end)
     };
     let continuation = definition_source_line(lines, value_at + 1, literal_lines);
-    definition_value(key, rest, continuation)
+    let (mut definition, titled_below) = definition_value(key, rest, continuation)?;
+    let last = value_at + usize::from(titled_below);
+    definition.source = std::iter::once(text)
+        .chain(
+            (at + 1..=last).filter_map(|line| definition_source_line(lines, line, literal_lines)),
+        )
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(definition)
 }
 
 fn definition_label(
@@ -348,19 +371,33 @@ fn definition_source_line<'a>(
     lines.get(at).map(|line| source_content(line))
 }
 
-fn definition_value(key: String, rest: &str, continuation: Option<&str>) -> Option<Definition> {
+fn definition_value(
+    key: String,
+    rest: &str,
+    continuation: Option<&str>,
+) -> Option<(Definition, bool)> {
     let (href, tail) = if let Some(after) = rest.strip_prefix('<') {
         after.split_once('>')?
     } else {
         let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
         rest.split_at(end)
     };
-    let tooltip = title(tail.trim()).or_else(|| continuation.and_then(continuation_title));
-    Some(Definition {
-        key,
-        href: decoded(href),
-        tooltip,
-    })
+    let (tooltip, titled_below) = if let Some(tooltip) = title(tail.trim()) {
+        (Some(tooltip), false)
+    } else {
+        let below = continuation.and_then(continuation_title);
+        let found = below.is_some();
+        (below, found)
+    };
+    Some((
+        Definition {
+            key,
+            href: decoded(href),
+            tooltip,
+            source: String::new(),
+        },
+        titled_below,
+    ))
 }
 
 fn list_marker(text: &str) -> Option<&str> {
@@ -414,7 +451,12 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
     for child in children.iter_mut() {
         restore_node(child, &mut media, &mut queues);
     }
+    restore_unused_notes(children, evidence);
+    let policy = crate::options::UrlPolicy::default();
     for definition in &evidence.definitions {
+        if !crate::html::url::allowed(&definition.href, &policy) {
+            continue;
+        }
         let mut value = json!({"type":"link_reference_definition", "namespace":"link",
             "key":definition.key, "href":definition.href});
         if let Some(tooltip) = &definition.tooltip {
@@ -424,43 +466,56 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
         }
         children.push(value);
     }
-    restore_unused_notes(children, &evidence.notes);
 }
 
-fn restore_unused_notes(children: &mut Vec<Value>, notes: &[(String, String)]) {
+/// Comrak renders a footnote only after a call; an unused note is imported from a
+/// synthetic document that calls it, with every note and allowed definition.
+fn restore_unused_notes(children: &mut Vec<Value>, evidence: &Evidence) {
     let mut present: HashSet<String> = children
         .iter()
         .filter(|child| child.get("type").and_then(Value::as_str) == Some("footnote"))
         .filter_map(|child| child.get("key").and_then(Value::as_str))
         .map(str::to_lowercase)
         .collect();
-    for (key, source) in notes {
-        if !present.insert(key.to_lowercase()) {
-            continue;
-        }
-        let synthetic = format!("[^{key}]\n\n{source}\n");
-        let html =
-            comrak::markdown_to_html(&synthetic, &super::hub::markdown_options(&synthetic, true));
-        let Ok(parsed) = crate::import::parse_html(&html) else {
-            continue;
-        };
-        let Ok(imported) = crate::import::build(&html, parsed, true, false, false) else {
-            continue;
-        };
-        if let Some(note) = imported
-            .tree
-            .get("children")
-            .and_then(Value::as_array)
-            .and_then(|nodes| {
-                nodes.iter().find(|node| {
-                    node["type"] == "footnote"
-                        && node["key"]
-                            .as_str()
-                            .is_some_and(|found| found.eq_ignore_ascii_case(key))
-                })
-            })
-        {
-            children.push(note.clone());
+    let missing: Vec<&str> = evidence
+        .notes
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .filter(|key| !present.contains(&key.to_lowercase()))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let calls: Vec<String> = missing.iter().map(|key| format!("[^{key}]")).collect();
+    let policy = crate::options::UrlPolicy::default();
+    let sources: Vec<&str> = evidence
+        .notes
+        .iter()
+        .map(|(_, source)| source.as_str())
+        .chain(
+            evidence
+                .definitions
+                .iter()
+                .filter(|definition| crate::html::url::allowed(&definition.href, &policy))
+                .map(|definition| definition.source.as_str()),
+        )
+        .collect();
+    let synthetic = format!("{}\n\n{}\n", calls.join(" "), sources.join("\n\n"));
+    let Some(tree) = super::hub::import_notes(&synthetic) else {
+        return;
+    };
+    for node in tree
+        .get("children")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let fresh = node["type"] == "footnote"
+            && node["key"]
+                .as_str()
+                .is_some_and(|key| present.insert(key.to_lowercase()));
+        if fresh {
+            children.push(node.clone());
         }
     }
 }
@@ -513,6 +568,8 @@ fn text_of(nodes: &Value) -> String {
         for node in nodes {
             if let Some(text) = node["value"].as_str() {
                 out.push_str(text);
+            } else if node["type"] == "soft_break" || node["type"] == "hard_break" {
+                out.push('\n');
             } else if node["type"] == "image" {
                 out.push_str(node["alt"].as_str().unwrap_or(""));
             } else if let Some(children) = node.get("children") {

@@ -1021,6 +1021,16 @@ fn open_section<'s>(
     }
 }
 
+/// The finished GFM tree of the unused-note document; its own notes are all called.
+pub(super) fn import_notes(synthetic: &str) -> Option<Value> {
+    let mut sink = Sink::default();
+    let html = to_html(synthetic, ImportFormat::Gfm, &mut sink).ok()?;
+    let parsed = crate::import::parse_html(&html).ok()?;
+    let imported = crate::import::build(&html, parsed, true, false, false).ok()?;
+    sink.references.notes.clear();
+    Some(finish(imported.tree, &sink))
+}
+
 /// The tree of the HTML importer with the frontmatter in front and each raw
 /// placeholder swapped back for the block it stands for.
 pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {

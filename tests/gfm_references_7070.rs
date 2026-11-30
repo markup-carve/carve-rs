@@ -191,3 +191,29 @@ fn indented_destination_on_the_next_line_survives() {
         "[r][]\n\n[r]: /a&b\n"
     );
 }
+
+#[test]
+fn multiline_link_text_keeps_its_reference() {
+    assert_eq!(imported("[a\nb][r]\n\n[r]: /x\n"), "[a\nb][r]\n\n[r]: /x\n");
+}
+
+#[test]
+fn unused_note_resolves_document_definitions() {
+    assert_eq!(
+        imported("[^n]: [link][r]\n\n[r]: /u\n"),
+        "[^n]: [link][r]\n\n[r]: /u\n"
+    );
+    assert_eq!(
+        imported("[^a]: one\n[^b]: [l][r] and [^a]\n\n[r]: /u\n"),
+        "[^a]: one\n\n[^b]: [l][r] and [^a]\n\n[r]: /u\n"
+    );
+}
+
+#[test]
+fn denied_definition_is_dropped() {
+    assert_eq!(imported("[r]: javascript:x\n"), "\n");
+    assert_eq!(
+        imported("[^n]: [link][r]\n\n[r]: javascript:x\n"),
+        "[^n]: \\[link]\\[r]\n"
+    );
+}
