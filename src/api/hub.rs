@@ -324,6 +324,7 @@ fn rewrite_gfm_node<'a>(
     match value {
         NodeValue::BlockQuote if alert_eligible(node, source_lines) => alert(arena, node),
         NodeValue::TaskItem(task) => scope_task(arena, node, task, source_lines),
+        NodeValue::Item(_) => reference_task(arena, node, source_lines),
         NodeValue::LineBreak => tabbed_break(arena, node, source_lines),
         _ => {}
     }
@@ -434,6 +435,79 @@ fn scope_task<'a>(
         .unwrap_or_default();
     item.data.borrow_mut().value = NodeValue::Item(list);
     literal_pair(arena, item, line, symbol - 1, at.line);
+}
+
+/// cmark-gfm reads the box before inlines, so a `[x]` that also names a link
+/// definition is still a task box (carve#2273); comrak has made it a link. Out
+/// of the box's reach (see `scope_task`) the pair stays text.
+fn reference_task<'a>(arena: &'a comrak::Arena<'a>, item: comrak::nodes::Node<'a>, lines: &[&str]) {
+    use comrak::nodes::NodeValue;
+    let Some(link) = item
+        .first_child()
+        .filter(|p| matches!(p.data.borrow().value, NodeValue::Paragraph))
+        .and_then(comrak::arena_tree::Node::first_child)
+        .filter(|l| matches!(l.data.borrow().value, NodeValue::Link(_)))
+    else {
+        return;
+    };
+    let pos = link.data.borrow().sourcepos;
+    let Some(line) = lines.get(pos.start.line.saturating_sub(1)) else {
+        return;
+    };
+    let open = pos.start.column.saturating_sub(1);
+    let shortcut = pos.end.line == pos.start.line && pos.end.column == pos.start.column + 2;
+    if !shortcut || !box_shape(line, open) {
+        return;
+    }
+    if line_markers(item, pos.start.line) == 1 {
+        let symbol = line.as_bytes().get(open + 1).copied().unwrap_or(b' ');
+        box_task(item, link, symbol, pos);
+    } else {
+        let pair = line.get(open..open + 3).unwrap_or("[ ]").to_owned();
+        link.insert_before(arena.alloc(NodeValue::Text(pair.into()).into()));
+        link.detach();
+    }
+}
+
+/// A `[ ]`, `[x]` or `[X]` at `open`, then a space or tab and more content.
+fn box_shape(line: &str, open: usize) -> bool {
+    let bytes = line.as_bytes();
+    bytes.get(open) == Some(&b'[')
+        && matches!(bytes.get(open + 1), Some(b' ' | b'x' | b'X'))
+        && bytes.get(open + 2) == Some(&b']')
+        && matches!(bytes.get(open + 3), Some(b' ' | b'\t'))
+        && line
+            .get(open + 3..)
+            .is_some_and(|rest| !rest.trim().is_empty())
+}
+
+/// Turns `item` into the task item comrak reads when no definition matches.
+fn box_task<'a>(
+    item: comrak::nodes::Node<'a>,
+    link: comrak::nodes::Node<'a>,
+    symbol: u8,
+    pos: comrak::nodes::Sourcepos,
+) {
+    use comrak::nodes::{NodeTaskItem, NodeValue};
+    if let Some(next) = link.next_sibling() {
+        let mut data = next.data.borrow_mut();
+        if let NodeValue::Text(text) = &mut data.value {
+            *text = text.trim_start_matches([' ', '\t']).to_owned().into();
+        }
+    }
+    link.detach();
+    let mut symbol_sourcepos = pos;
+    symbol_sourcepos.start.column += 1;
+    symbol_sourcepos.end.column = symbol_sourcepos.start.column;
+    item.data.borrow_mut().value = NodeValue::TaskItem(NodeTaskItem {
+        symbol: (symbol != b' ').then_some(char::from(symbol)),
+        symbol_sourcepos,
+    });
+    if let Some(parent) = item.parent()
+        && let NodeValue::List(list) = &mut parent.data.borrow_mut().value
+    {
+        list.is_task_list = true;
+    }
 }
 
 /// The container markers on `line`: each item opened there and each quote around it.

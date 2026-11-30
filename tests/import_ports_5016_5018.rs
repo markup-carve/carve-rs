@@ -54,3 +54,29 @@ fn angle_destinations_keep_their_spaces() {
         ],
     );
 }
+
+/// carve-rs#5017, 0.1.14 `tests/markdown_import_regressions.rs`
+/// `task_markers_take_precedence_over_reference_links` (carve#2273).
+#[test]
+fn task_boxes_win_over_reference_links() {
+    check(
+        ImportFormat::Gfm,
+        &[
+            (
+                "- [x] done\n\n[x]: /u \"Title\"\n",
+                "- [x] done\n\n[x]: /u \"Title\"\n",
+            ),
+            ("- [x] done\n", "- [x] done\n"),
+            ("- [x]\tdone\n\n[x]: /u\n", "- [x] done\n\n[x]: /u\n"),
+            ("1. [x] done\n\n[x]: /u\n", ". [x] done\n\n[x]: /u\n"),
+            (
+                "- [ ] a\n- [X] b\n\n[X]: /u\n",
+                "- [ ] a\n- [x] b\n\n[X]: /u\n",
+            ),
+            ("- [x] *d*\n\n[x]: /u\n", "- [x] /d/\n\n[x]: /u\n"),
+            ("> - [x] d\n\n[x]: /u\n", "> - \\[x] d\n\n[x]: /u\n"),
+            ("- [x]d\n\n[x]: /u\n", "- [x]d\n\n[x]: /u\n"),
+            ("- [x] \n\n[x]: /u\n", "- [x]\n\n[x]: /u\n"),
+        ],
+    );
+}
