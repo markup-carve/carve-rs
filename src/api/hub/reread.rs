@@ -4,6 +4,8 @@
 
 use comrak::nodes::{AstNode, NodeValue, Sourcepos};
 
+mod quote_cap;
+
 pub(super) struct Keys {
     /// A table pipe after an even backslash run (carve#7101).
     pipe: String,
@@ -23,12 +25,16 @@ impl Keys {
     pub(super) fn rewrite<'a>(&self, input: &str, root: &'a AstNode<'a>) -> Option<String> {
         let table = input.contains("\\\\|");
         let email = input.contains("\\+") && input.contains('<') && input.contains('@');
-        if !table && !email {
+        let deep = quote_cap::may_reach(input);
+        if !table && !email && !deep {
             return None;
         }
         let starts = line_starts(input);
         let mut edits = Vec::new();
-        for node in root.descendants() {
+        if deep {
+            quote_cap::edits(input, &starts, root, &mut edits);
+        }
+        for node in root.descendants().filter(|_| table || email) {
             let data = node.data.borrow();
             match data.value {
                 NodeValue::TableRow(_) if table => {
@@ -53,6 +59,7 @@ impl Keys {
                 Edit::Pipe => &self.pipe,
                 Edit::Email => &self.email,
                 Edit::Drop => "",
+                Edit::Insert(text) => text,
             });
             at = end;
         }
@@ -114,6 +121,8 @@ enum Edit {
     Email,
     /// The backslash of an escaped `<` that opens such an email.
     Drop,
+    /// Text put in front of a quote marker past the container cap (carve#7114).
+    Insert(&'static str),
 }
 
 fn line_starts(input: &str) -> Vec<usize> {

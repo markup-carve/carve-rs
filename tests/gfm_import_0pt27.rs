@@ -174,3 +174,31 @@ fn image_alt_keeps_footnote_shaped_text() {
         "<img src=\"/i\" alt=\"x [^a|b]\">"
     );
 }
+
+/// carve-js 0.1.17 `test/markdown-import-quote-depth.test.ts`: 201 quote marks
+/// import as 200 quotes and a paragraph that holds the last mark.
+#[test]
+fn a_quote_past_the_block_depth_cap_keeps_its_mark_as_text() {
+    let source = format!("{} x\n", ">".repeat(201));
+    let imported = gfm(&source);
+    assert_eq!(imported, format!("{}x\n", "> ".repeat(201)));
+    let rendered = html(&imported);
+    assert_eq!(rendered.matches("<blockquote>").count(), 200);
+    assert!(rendered.contains("<p>&gt; x</p>"), "{rendered}");
+    for (source, expected) in [
+        (
+            format!("{} x\n", ">".repeat(203)),
+            format!("{}x\n", "> ".repeat(203)),
+        ),
+        (
+            format!("- {} x\n", ">".repeat(199)),
+            format!("- {}x\n", "> ".repeat(199)),
+        ),
+        (
+            format!("{} x\ny\n", ">".repeat(201)),
+            format!("{}x\n{}y\n", "> ".repeat(201), "> ".repeat(200)),
+        ),
+    ] {
+        assert_eq!(gfm(&source), expected, "{source:?}");
+    }
+}
