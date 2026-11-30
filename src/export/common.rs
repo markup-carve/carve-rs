@@ -211,6 +211,7 @@ impl<'v> Exporter<'v> {
         let text = super::profile::Text {
             xrefs: &self.xref_text,
             smart: self.smart_typography,
+            quotes: self.quote_glyphs.as_ref(),
         };
         Some(text.inlines(children(node), true))
     }

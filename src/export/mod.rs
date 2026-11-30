@@ -206,8 +206,11 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
     let applied = profile::apply(
         &mut value,
         options.profile,
-        options.smart_typography,
-        &xref_text,
+        profile::Text {
+            xrefs: &xref_text,
+            smart: options.smart_typography,
+            quotes: options.quote_glyphs.as_ref(),
+        },
         &options.url_policy,
     );
     let profile_diagnostics = applied.diagnostics;

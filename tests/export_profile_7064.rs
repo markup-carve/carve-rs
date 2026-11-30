@@ -447,3 +447,17 @@ fn degraded_quote_and_list_item_without_text_leave_nothing() {
         );
     }
 }
+
+#[test]
+fn degraded_text_uses_the_custom_quote_glyphs() {
+    let tree = api::parse("= \"a\"\n", &Options::default()).unwrap();
+    let options = ExportOptions {
+        profile: Profile::Minimal,
+        quote_glyphs: Some(["«".into(), "»".into(), "‹".into(), "›".into()]),
+        ..ExportOptions::default()
+    };
+    assert_eq!(
+        export::to_plain_text(&tree, &options).unwrap().output,
+        "# «a»\n"
+    );
+}

@@ -54,6 +54,8 @@ struct Filter<'a> {
 pub(super) struct Text<'a> {
     pub xrefs: &'a HashMap<String, String>,
     pub smart: bool,
+    /// The quote glyphs of a registered `carve.smartQuotes`, as the exporter writes them.
+    pub quotes: Option<&'a [String; 4]>,
 }
 
 /// What the profile pass gives an export: its losses and the keys of the
@@ -74,8 +76,7 @@ pub type Origins = HashMap<*const Vec<Value>, Vec<usize>>;
 pub fn apply(
     document: &mut Value,
     profile: Profile,
-    smart_typography: bool,
-    xrefs: &HashMap<String, String>,
+    text: Text<'_>,
     url_policy: &UrlPolicy,
 ) -> Applied {
     let none = || Applied {
@@ -91,10 +92,7 @@ pub fn apply(
     };
     let mut filter = Filter {
         row,
-        text: Text {
-            xrefs,
-            smart: smart_typography,
-        },
+        text,
         denied: (profile == Profile::Comment).then_some(url_policy),
         diagnostics: Vec::new(),
         origins: Origins::new(),
@@ -511,9 +509,14 @@ impl Text<'_> {
     fn inline_named(&self, node: &Value) -> Option<String> {
         match ty(node) {
             "smart_punctuation" => Some(if self.smart {
-                sv(node, "glyph")
+                let glyph = sv(node, "glyph")
                     .or_else(|| sv(node, "source"))
-                    .unwrap_or("")
+                    .unwrap_or("");
+                sv(node, "kind")
+                    .and_then(crate::ast::SmartPunctuationKind::from_name)
+                    .map_or(glyph, |kind| {
+                        crate::resolve::plain::quote_glyph(kind, glyph, self.quotes)
+                    })
                     .into()
             } else {
                 sv(node, "source").unwrap_or("").into()
@@ -710,7 +713,7 @@ fn is_unwritten(kind: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::apply;
+    use super::{Text, apply};
     use crate::api::Range;
     use crate::options::Profile;
     use serde_json::json;
@@ -738,8 +741,11 @@ mod tests {
         let diagnostics = apply(
             &mut document,
             Profile::Article,
-            true,
-            &HashMap::new(),
+            Text {
+                xrefs: &HashMap::new(),
+                smart: true,
+                quotes: None,
+            },
             &crate::options::UrlPolicy::default(),
         )
         .diagnostics;
