@@ -658,6 +658,44 @@ mod capped_run_test {
 }
 
 #[cfg(test)]
+mod chain_batch_test {
+    use super::*;
+    use crate::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+
+    /// carve-rs#5047: a bracket run and `lines` reference-like lines, imported from Markdown.
+    fn import(lines: usize) -> Result<(String, usize), Box<dyn std::error::Error>> {
+        let src = format!("{}{}", "[".repeat(400), "[a *[a][]*[x]: /u\n".repeat(lines));
+        let before = REPAIR_PARSES.with(std::cell::Cell::get);
+        let out = Carve::new().import_from(
+            &src,
+            ImportFormat::Markdown,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )?;
+        assert!(out.diagnostics.is_empty());
+        Ok((
+            out.source,
+            REPAIR_PARSES.with(std::cell::Cell::get) - before,
+        ))
+    }
+
+    #[test]
+    fn repeating_escape_chains_take_fewer_parses_than_lines()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for lines in [100, 200] {
+            let (source, parses) = import(lines)?;
+            // Each line still escapes its opening bracket and its slash, one round each before the batch.
+            assert_eq!(source.matches("\\[a /").count(), lines);
+            assert!(
+                parses < lines,
+                "{parses} read-back parses for {lines} lines"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
 mod capped_probe_test {
     use super::*;
 
@@ -2767,9 +2805,16 @@ struct GroupChainStep<'t> {
 #[derive(Default)]
 struct GroupChain<'t> {
     last: Option<GroupChainStep<'t>>,
+    /// The escapes of the steps that follow each other so far.
+    steps: Vec<(N<'t>, usize)>,
+    /// The size of the last batch, the first guess for the next one.
+    batch: usize,
 }
 
-/// The batch represents rounds whose sole state change is the next text bracket escape.
+const MAX_CHAIN_STEPS: usize = 16;
+
+/// The batch represents rounds whose sole state change is the next escape of a chain: a text bracket before the
+/// last one, or the next escape of steps that repeat.
 fn advance_group_chain<'t>(
     w: &mut Writer<'t>,
     doc: N<'t>,
@@ -2783,21 +2828,77 @@ fn advance_group_chain<'t>(
         chars: w.work_chars - before.0,
         parses: w.parses - before.1,
     });
-    if let (Some(previous), Some(step)) = (chain.last, current)
-        && step.parses == previous.parses
-        && step.chars == previous.chars + 1
-        && text(step.escape.0).as_bytes().get(step.escape.1) == Some(&b'[')
-    {
-        let nodes = children(doc);
-        let end = group_end(w, nodes, context.0);
-        let group = nodes.slice(context.0, end).unwrap_or_else(Arr::empty);
+    let Some(step) = current else {
+        chain.last = None;
+        chain.steps.clear();
+        return;
+    };
+    let follows = chain
+        .last
+        .is_some_and(|previous| step.parses == previous.parses && step.chars == previous.chars + 1);
+    if !follows {
+        chain.steps.clear();
+    }
+    if chain.steps.len() == MAX_CHAIN_STEPS {
+        chain.steps.remove(0);
+    }
+    chain.steps.push(step.escape);
+    if follows && batch_group_chain(w, doc, context, history, chain, step) {
+        chain.last = None;
+        chain.steps.clear();
+        return;
+    }
+    chain.last = Some(step);
+}
+
+fn batch_group_chain<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    context: (usize, bool, usize),
+    history: &mut History,
+    chain: &mut GroupChain<'t>,
+    step: GroupChainStep<'t>,
+) -> bool {
+    let nodes = children(doc);
+    let end = group_end(w, nodes, context.0);
+    let group = nodes.slice(context.0, end).unwrap_or_else(Arr::empty);
+    if text(step.escape.0).as_bytes().get(step.escape.1) == Some(&b'[') {
         let candidates = check::group_openers_before(w, group, step.escape);
-        if batch_group_brackets(w, doc, context, history, step, &candidates) {
-            chain.last = None;
-            return;
+        // The skipped writes grow by one only when each skipped opener is a lone text bracket or sits in the
+        // bracket run that opens the node of the step. Elsewhere in a mixed text node an intervening round can
+        // change even if the final readback agrees.
+        let units = candidates
+            .iter()
+            .take_while(|&&(node, at)| {
+                text(node) == "[" && at == 0
+                    || id(node) == id(step.escape.0)
+                        && text(node)
+                            .as_bytes()
+                            .get(..=step.escape.1)
+                            .is_some_and(|run| run.iter().all(|&b| b == b'['))
+            })
+            .count();
+        if batch_group_brackets(
+            w,
+            (doc, context),
+            history,
+            step,
+            (&candidates, units),
+            &mut chain.batch,
+        ) {
+            return true;
         }
     }
-    chain.last = current;
+    let candidates = check::periodic_chain_openers(w, group, &chain.steps);
+    let units = candidates.len();
+    batch_group_brackets(
+        w,
+        (doc, context),
+        history,
+        step,
+        (&candidates, units),
+        &mut chain.batch,
+    )
 }
 
 fn group_chain_charge(base: usize, count: usize) -> usize {
@@ -2889,34 +2990,41 @@ fn group_chain_trial<'t>(
 
 fn batch_group_brackets<'t>(
     w: &mut Writer<'t>,
-    doc: N<'t>,
-    context: (usize, bool, usize),
+    (doc, context): (N<'t>, (usize, bool, usize)),
     history: &mut History,
     step: GroupChainStep<'t>,
-    candidates: &[(N<'t>, usize)],
+    (candidates, units): (&[(N<'t>, usize)], usize),
+    last: &mut usize,
 ) -> bool {
     if candidates.len() < 3 || step.parses == 0 || !w.sp.losses.is_empty() {
         return false;
     }
-    // The skipped writes grow by one only when each skipped opener is a lone text bracket.
-    // A mixed text node can change an intervening round even if the final readback agrees.
-    let units = candidates
-        .iter()
-        .take_while(|&&(node, at)| text(node) == "[" && at == 0)
-        .count();
-    let mut size = largest_group_batch(w, history, step, candidates.len().min(units + 1));
-    while size >= 2 {
-        if let Some((mut trial, result)) =
-            group_chain_trial(w, doc, context, history, step, candidates, size)
-        {
-            trial.group_memo = std::mem::take(&mut w.group_memo);
-            *w = trial;
-            *history = result;
-            return true;
+    let largest = largest_group_batch(w, history, step, candidates.len().min(units + 1));
+    // The largest batch whose next round verifies; a chain may end before its last candidate, often where the
+    // last batch ended.
+    let (mut low, mut high) = (1, largest);
+    let mut guesses = [largest, *last, *last + 1].into_iter();
+    let mut best = None;
+    while low < high {
+        let size = guesses
+            .find(|&size| size > low && size <= high)
+            .unwrap_or_else(|| low + (high - low).div_ceil(2));
+        match group_chain_trial(w, doc, context, history, step, candidates, size) {
+            Some(found) => {
+                best = Some(found);
+                low = size;
+            }
+            None => high = size - 1,
         }
-        size >>= 1;
     }
-    false
+    let Some((mut trial, result)) = best else {
+        return false;
+    };
+    *last = low;
+    trial.group_memo = std::mem::take(&mut w.group_memo);
+    *w = trial;
+    *history = result;
+    true
 }
 
 /// C2-W-125: once the rounds settle, the stale braced forms are taken out together with the escapes of the
