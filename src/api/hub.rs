@@ -51,7 +51,9 @@ pub(crate) struct Sink {
     abbreviations: Vec<abbreviations::Evidence>,
     djot_positions: Vec<(String, usize)>,
     djot_numbers: HashMap<String, usize>,
+    djot_break: Option<String>,
     is_djot: bool,
+    djot_placed: bool,
 }
 
 const PLACEHOLDER: &str = "carve-hub-raw-";
@@ -95,6 +97,7 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
         }
         ImportFormat::Djot => {
             sink.is_djot = input.contains("[^");
+            sink.djot_placed = sink.is_djot && !single_terminal_djot_note(input);
             Ok(djot_html(input, sink))
         }
     }
@@ -1360,6 +1363,14 @@ fn next_djot_event<'s>(
 /// left out.
 fn djot_html(input: &str, sink: &mut Sink) -> String {
     use crate::jotdown::{Attributes, Container, Event, ListKind};
+    // A final backslash breaks the line in djot.js even without a newline after it.
+    let terminated;
+    let input = if !input.ends_with('\n') && input.trim_end_matches([' ', '\t']).ends_with('\\') {
+        terminated = format!("{input}\n");
+        terminated.as_str()
+    } else {
+        input
+    };
     let mut events = Vec::new();
     let mut section: Option<(Container<'_>, Attributes<'_>)> = None;
     // Per open section, whether its element is written.
@@ -1450,7 +1461,96 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             other => events.push(other),
         }
     }
+    if input.contains('\\') {
+        events = mark_trailing_breaks(events, input, sink);
+    }
     render_djot_events(events, sink, has_section_carrier, has_image)
+}
+
+/// A single final definition already occupies the renderer's terminal note position.
+fn single_terminal_djot_note(input: &str) -> bool {
+    let body = input.strip_suffix('\n').unwrap_or(input);
+    let body = body.strip_suffix('\r').unwrap_or(body);
+    let start = body.rfind('\n').map_or(0, |at| at + 1);
+    let line = &body[start..];
+    let before = &input[..start.saturating_sub(1)];
+    let before = before.strip_suffix('\r').unwrap_or(before);
+    starts_note_definition(line) && !line.contains('\r') && !has_note_definition(before)
+}
+
+fn starts_note_definition(text: &str) -> bool {
+    text.strip_prefix("[^").is_some_and(|label| {
+        label
+            .find([']', '\r', '\n'])
+            .is_some_and(|end| end > 0 && label[end..].starts_with("]:"))
+    })
+}
+
+/// Whether `[^label]:` occurs anywhere, in one pass over the bracket-free runs.
+fn has_note_definition(text: &str) -> bool {
+    text.split(['\r', '\n']).any(|line| {
+        let mut runs = line.split(']').peekable();
+        while let Some(run) = runs.next() {
+            if runs.peek().is_some_and(|next| next.starts_with(':'))
+                && run.find("[^").is_some_and(|at| at + 2 < run.len())
+            {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+/// djot.js keeps a block-final hard break, which the HTML reading trims at a block edge; a raw
+/// comment the input does not spell keeps it until `drop_break_marks` removes the comment.
+fn mark_trailing_breaks<'s>(
+    events: Vec<crate::jotdown::Event<'s>>,
+    input: &str,
+    sink: &mut Sink,
+) -> Vec<crate::jotdown::Event<'s>> {
+    use crate::jotdown::{Attributes, Container, Event};
+    let ends_block = |at: usize| {
+        for event in events.iter().skip(at + 1) {
+            match event {
+                Event::End(Container::Paragraph | Container::Heading { .. }) => return true,
+                Event::End(c) if !c.is_block() => {}
+                _ => return false,
+            }
+        }
+        false
+    };
+    let targets: Vec<usize> = events
+        .iter()
+        .enumerate()
+        .filter(|&(at, event)| matches!(event, Event::Hardbreak) && ends_block(at))
+        .map(|(at, _)| at)
+        .collect();
+    if targets.is_empty() {
+        return events;
+    }
+    let mut mark = String::from("<!--carve-hub-break-->");
+    for index in 0.. {
+        if !input.contains(&mark) {
+            break;
+        }
+        mark = format!("<!--carve-hub-break-{index}-->");
+    }
+    let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(&mark));
+    let raw = || Container::RawInline {
+        format: "html".into(),
+    };
+    let mut marked = Vec::with_capacity(events.len() + 3 * targets.len());
+    let mut next = targets.iter().peekable();
+    for (at, event) in events.into_iter().enumerate() {
+        marked.push(event);
+        if next.next_if(|&&target| target == at).is_some() {
+            marked.push(Event::Start(raw(), Attributes::new()));
+            marked.push(Event::Str(span.clone().into()));
+            marked.push(Event::End(raw()));
+        }
+    }
+    sink.djot_break = Some(mark);
+    marked
 }
 
 fn render_djot_events(
@@ -1459,7 +1559,7 @@ fn render_djot_events(
     has_section_carrier: bool,
     has_image: bool,
 ) -> String {
-    if sink.is_djot {
+    if sink.djot_placed {
         if has_section_carrier {
             use crate::jotdown::{Container, Event};
             let sections = events.iter().filter(|event| {
@@ -1571,7 +1671,7 @@ fn record_djot_note_positions<'e, 's>(
             Event::FootnoteReference(label) => {
                 if let Some(note) = note_stack.last() {
                     note_refs
-                        .entry(note.to_string())
+                        .entry(note.clone())
                         .or_default()
                         .push(label.to_string());
                 } else {
@@ -1654,6 +1754,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         }
         abbreviations::restore(children, &sink.abbreviations);
         fill_empty_items(children);
+        if let Some(mark) = &sink.djot_break {
+            drop_break_marks(children, mark);
+        }
         if sink.is_djot {
             restore_djot_notes(children, sink);
         }
@@ -1841,6 +1944,44 @@ fn last_flow_char(node: &Value) -> Option<char> {
             .iter()
             .rev()
             .find_map(last_flow_char),
+    }
+}
+
+fn drop_break_marks(nodes: &mut [Value], mark: &str) {
+    for node in nodes {
+        if matches!(
+            node.get("type").and_then(Value::as_str),
+            Some("paragraph" | "heading")
+        ) {
+            drop_last_break_mark(node, mark);
+        } else if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+            drop_break_marks(children, mark);
+        }
+    }
+}
+
+fn drop_last_break_mark(block: &mut Value, mark: &str) {
+    let mut children = block.get_mut("children").and_then(Value::as_array_mut);
+    while let Some(nodes) = children {
+        let len = nodes.len();
+        let marked = len > 1
+            && nodes.last().is_some_and(|last| {
+                last.get("type").and_then(Value::as_str) == Some("raw_inline")
+                    && last.get("value").and_then(Value::as_str) == Some(mark)
+            })
+            && nodes
+                .get(len - 2)
+                .and_then(|node| node.get("type"))
+                .and_then(Value::as_str)
+                == Some("hard_break");
+        if marked {
+            nodes.pop();
+            return;
+        }
+        children = nodes
+            .last_mut()
+            .and_then(|last| last.get_mut("children"))
+            .and_then(Value::as_array_mut);
     }
 }
 

@@ -169,3 +169,31 @@ fn thousand_authored_note_positions_stay_before_their_references() {
         );
     }
 }
+
+#[test]
+fn block_final_djot_hard_break_survives() {
+    for (input, want) in [
+        ("x\\\n", "x\\\n"),
+        ("x\\", "x\\\n"),
+        ("x \\  \n", "x\\\n"),
+        ("# h\\\n", "= h\\\n"),
+        ("\\\n", "\\\n"),
+        ("*x\\\n*\n", "*x\\\n*\n"),
+        ("[^1]: a\\\n\nt[^1]\n", "[^1]: a\\\n\nt[^1]\n"),
+        (": x\\\n\n  d\n", ":: x\n: d\n"),
+    ] {
+        assert_eq!(imported("djot", input)["source"], want, "{input:?}");
+    }
+}
+
+#[test]
+fn authored_comment_matching_the_break_marker_is_kept() {
+    let input = "x\\\n`<!--carve-hub-break-->`{=html}\n";
+    assert_eq!(imported("djot", input)["source"], input);
+}
+
+#[test]
+fn single_terminal_definition_keeps_reference_order() {
+    let got = imported("djot", "t[^x]\n\nr[^a]\n\n[^x]:\n");
+    assert_eq!(got["source"], "t[^x]\n\nr[^a]\n\n[^x]: %%\n\n[^a]: %%\n");
+}
