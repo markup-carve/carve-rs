@@ -172,7 +172,13 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
     let resolve_opts = crate::options::Options::default();
     let mut expansion_diagnostics = Vec::new();
     let _snippets = crate::expand_tree(&mut doc, &resolve_opts, &arena, &mut expansion_diagnostics);
-    let _ = crate::resolve_tree_unflattened(&mut doc, &resolve_opts, &arena);
+    let text_quotes = options
+        .smart_typography
+        .then_some(options.quote_glyphs.as_ref())
+        .flatten();
+    let _ = crate::resolve::plain::with_text_quotes(text_quotes, || {
+        crate::resolve_tree_unflattened(&mut doc, &resolve_opts, &arena)
+    });
     let xref_text = crate::html::xref_targets_with_quotes(
         &doc,
         &resolve_opts,

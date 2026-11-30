@@ -1037,6 +1037,24 @@ impl Carve {
         if self.plain() {
             return render_with_diagnostics(input, opts);
         }
+        crate::resolve::plain::with_text_quotes(self.text_quotes(opts), || {
+            self.render_extended(input, opts, refuse_loss)
+        })
+    }
+
+    /// C2-X-075: the quote glyphs the plain text of a render writes, only while smart typography is on.
+    fn text_quotes(&self, opts: &Options) -> Option<&[String; 4]> {
+        opts.smart_typography
+            .then_some(self.host.quotes.as_ref())
+            .flatten()
+    }
+
+    fn render_extended(
+        &self,
+        input: Input<'_>,
+        opts: &Options,
+        refuse_loss: bool,
+    ) -> Result<Rendered, Error> {
         check_length(input.len(), opts)?;
         if let Input::Text(text) = input
             && self.standard.is_empty()
@@ -1218,6 +1236,17 @@ impl Carve {
     }
 
     fn render_view(
+        &self,
+        tree: Tree,
+        opts: &Options,
+        refuse_loss: bool,
+    ) -> Result<Rendered, Error> {
+        crate::resolve::plain::with_text_quotes(self.text_quotes(opts), || {
+            self.render_view_quoted(tree, opts, refuse_loss)
+        })
+    }
+
+    fn render_view_quoted(
         &self,
         tree: Tree,
         opts: &Options,

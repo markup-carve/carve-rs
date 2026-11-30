@@ -3,7 +3,27 @@
 
 use crate::ast::{Node, SmartPunctuationKind};
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+
+thread_local! {
+    // The quote glyphs plain text writes; a render or an export sets them while smart typography is on.
+    static TEXT_QUOTES: RefCell<Option<[String; 4]>> = const { RefCell::new(None) };
+}
+
+/// Runs `run` with plain text writing the quotes as `quotes` (C2-H-143, C2-X-075).
+pub fn with_text_quotes<T>(quotes: Option<&[String; 4]>, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<[String; 4]>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let outer = self.0.take();
+            TEXT_QUOTES.with(|t| *t.borrow_mut() = outer);
+        }
+    }
+    let outer = TEXT_QUOTES.with(|t| t.replace(quotes.cloned()));
+    let _restore = Restore(outer);
+    run()
+}
 
 /// How a symbol contributes: nothing (C2-H-143) or the text the caption
 /// writes for it (C2-B-208).
@@ -213,6 +233,9 @@ fn leaf_text_simple(
         Node::NonBreakingSpace(_) => out.push('\u{a0}'),
         Node::SoftBreak(_) | Node::HardBreak(_) => out.push(' '),
         // Smart typography off keeps the glyph, as carve-js does, until carve#7132.
+        Node::SmartPunctuation(s) if smart && quotes.is_none() => TEXT_QUOTES.with(|t| {
+            out.push_str(quote_glyph(s.kind, s.glyph, t.borrow().as_ref()));
+        }),
         Node::SmartPunctuation(s) => out.push_str(if smart {
             quote_glyph(s.kind, s.glyph, quotes)
         } else {

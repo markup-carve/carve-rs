@@ -210,3 +210,24 @@ fn five_hundred_generated_name_variants_follow_selected_quotes() {
         );
     }
 }
+
+#[test]
+fn locale_quotes_reach_heading_ids_with_and_without_transforms() {
+    let expected = "<section id=\"「Q」\">\n  <h1>「Q」</h1>\n  <p>&lt;/#Q&gt;</p>\n</section>";
+    for with_index in [false, true] {
+        let mut host = Carve::new();
+        host.register(extensions::smart_quotes(&SmartQuotesOptions {
+            locale: Some("ja".into()),
+            ..SmartQuotesOptions::default()
+        }))
+        .unwrap();
+        if with_index {
+            host.register(extensions::index(IndexOptions::default()))
+                .unwrap();
+        }
+        assert_eq!(
+            host.render("# \"Q\"\n\n</#Q>\n", &smart()).unwrap(),
+            expected
+        );
+    }
+}
