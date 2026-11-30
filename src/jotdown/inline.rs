@@ -1364,6 +1364,18 @@ impl<'s> Iterator for Parser<'s> {
         // automatically close unclosed verbatim
         if let Some(VerbatimState { event_opener, .. }) = self.verbatim.take() {
             self.input.lexer.verbatim = false;
+            // carve-rs: the line end a block-final backslash keeps is no verbatim content.
+            while self.events.len() > event_opener + 1
+                && self.events.back().is_some_and(|e| {
+                    matches!(e.kind, EventKind::Str)
+                        && !e.span.is_empty()
+                        && self.input.src.as_bytes()[e.span.clone()]
+                            .iter()
+                            .all(u8::is_ascii_whitespace)
+                })
+            {
+                self.events.pop_back();
+            }
             let EventKind::Enter(ty_opener) = self.events[event_opener].kind else {
                 panic!()
             };

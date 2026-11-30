@@ -563,7 +563,8 @@ impl<'s> TreeParser<'s> {
             // trim ending whitespace of block
             let l = lines.len();
             if l > 0 {
-                lines[l - 1] = self.trim_end(lines[l - 1].clone());
+                let line = lines[l - 1].clone();
+                lines[l - 1] = self.keep_final_break(&leaf, self.trim_end(line.clone()), line.end);
             }
         }
 
@@ -929,6 +930,23 @@ impl<'s> TreeParser<'s> {
 
     fn trim(&self, sp: std::ops::Range<usize>) -> std::ops::Range<usize> {
         self.trim_end(self.trim_start(sp))
+    }
+
+    /// carve-rs: a block-final backslash is a hard break in djot.js, so keep the line end it escapes.
+    fn keep_final_break(
+        &self,
+        leaf: &Leaf,
+        sp: std::ops::Range<usize>,
+        end: usize,
+    ) -> std::ops::Range<usize> {
+        let bytes = &self.src.as_bytes()[sp.clone()];
+        let slashes = bytes.iter().rev().take_while(|&&b| b == b'\\').count();
+        if matches!(leaf, LinkDefinition { .. }) || slashes % 2 == 0 || sp.end >= end {
+            return sp;
+        }
+        let rest = &self.src.as_bytes()[sp.end..end];
+        let newline = rest.iter().position(|&b| b == b'\n');
+        sp.start..newline.map_or(end, |n| sp.end + n + 1)
     }
 }
 

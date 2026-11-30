@@ -799,7 +799,7 @@ impl Cx {
         let rest = nodes.get(index..).unwrap_or(&[]).to_vec();
         Titled {
             title: title.map(|t| self.inline_children(t)),
-            label: label.map(|l| self.dom.plain(l)),
+            label: label.map(|l| normalize_div_label(&self.dom.plain(l))),
             rest,
         }
     }
@@ -1851,6 +1851,38 @@ impl Cx {
             vec![paragraph(children)]
         }
     }
+}
+
+/// Fold HTML line breaks and adjacent spaces in a label, retaining authored tabs.
+fn normalize_div_label(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut after_break = false;
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' || c == '\n' {
+            if c == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            while out.ends_with([' ', '\t']) {
+                out.pop();
+            }
+            after_break = true;
+            continue;
+        }
+        if after_break {
+            if c == ' ' || c == '\t' {
+                continue;
+            }
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            after_break = false;
+        }
+        if c != ' ' || !out.ends_with(' ') {
+            out.push(c);
+        }
+    }
+    out.trim_matches(' ').to_string()
 }
 
 fn without_style(mut mapped: Mapped) -> Mapped {

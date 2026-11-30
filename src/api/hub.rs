@@ -10,6 +10,7 @@ use super::Error;
 
 mod reread;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 /// The input formats of `importDocument` (C2-M-001, carve-js#5074).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +49,11 @@ pub(crate) struct Sink {
     gfm: bool,
     references: super::gfm::Evidence,
     abbreviations: Vec<abbreviations::Evidence>,
+    djot_positions: Vec<(String, usize)>,
+    djot_numbers: HashMap<String, usize>,
+    djot_break: Option<String>,
+    is_djot: bool,
+    djot_placed: bool,
 }
 
 const PLACEHOLDER: &str = "carve-hub-raw-";
@@ -89,7 +95,11 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
         ImportFormat::Markdown | ImportFormat::Gfm => {
             markdown_html(input, format == ImportFormat::Gfm, sink)
         }
-        ImportFormat::Djot => Ok(djot_html(input, sink)),
+        ImportFormat::Djot => {
+            sink.is_djot = input.contains("[^");
+            sink.djot_placed = sink.is_djot && !single_terminal_djot_note(input);
+            Ok(djot_html(input, sink))
+        }
     }
 }
 
@@ -1353,10 +1363,14 @@ fn next_djot_event<'s>(
 /// left out.
 fn djot_html(input: &str, sink: &mut Sink) -> String {
     use crate::jotdown::{Attributes, Container, Event, ListKind};
+    let terminated = djot_terminated(input);
+    let input = terminated.as_ref();
     let mut events = Vec::new();
     let mut section: Option<(Container<'_>, Attributes<'_>)> = None;
     // Per open section, whether its element is written.
     let mut wrapped: Vec<bool> = Vec::new();
+    let mut has_section_carrier = false;
+    let has_image = input.contains("![");
     let mut raw: Option<(String, String)> = None;
     let mut parser = crate::jotdown::Parser::new(input)
         .into_offset_iter()
@@ -1417,7 +1431,8 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             // A heading outside a section carries the id jotdown generated; only an authored id is written.
             Event::Start(Container::Heading { level, id, .. }, mut attrs) => {
                 if let Some(open) = section.take() {
-                    open_section(&mut events, open, &mut wrapped, &mut attrs);
+                    has_section_carrier |=
+                        open_section(&mut events, open, &mut wrapped, &mut attrs);
                 }
                 let c = Container::Heading {
                     level,
@@ -1440,7 +1455,270 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             other => events.push(other),
         }
     }
+    events = mark_trailing_breaks(events, input, sink);
+    render_djot_events(events, sink, has_section_carrier, has_image)
+}
+
+/// A single final definition already occupies the renderer's terminal note position.
+fn single_terminal_djot_note(input: &str) -> bool {
+    let body = input.strip_suffix('\n').unwrap_or(input);
+    let body = body.strip_suffix('\r').unwrap_or(body);
+    let start = body.rfind('\n').map_or(0, |at| at + 1);
+    let line = &body[start..];
+    let before = &input[..start.saturating_sub(1)];
+    let before = before.strip_suffix('\r').unwrap_or(before);
+    starts_note_definition(line) && !line.contains('\r') && !has_note_definition(before)
+}
+
+fn starts_note_definition(text: &str) -> bool {
+    text.strip_prefix("[^").is_some_and(|label| {
+        label
+            .find([']', '\r', '\n'])
+            .is_some_and(|end| end > 0 && label[end..].starts_with("]:"))
+    })
+}
+
+/// Whether `[^label]:` occurs anywhere, in one pass over the bracket-free runs.
+fn has_note_definition(text: &str) -> bool {
+    text.split(['\r', '\n']).any(|line| {
+        let mut runs = line.split(']').peekable();
+        while let Some(run) = runs.next() {
+            if runs.peek().is_some_and(|next| next.starts_with(':'))
+                && run.find("[^").is_some_and(|at| at + 2 < run.len())
+            {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+/// A final backslash breaks the line in djot.js even without a newline after it.
+fn djot_terminated(input: &str) -> std::borrow::Cow<'_, str> {
+    if !input.ends_with('\n') && input.trim_end_matches([' ', '\t']).ends_with('\\') {
+        format!("{input}\n").into()
+    } else {
+        input.into()
+    }
+}
+
+/// djot.js keeps a block-final hard break, which the HTML reading trims at a block edge; a raw
+/// comment the input does not spell keeps it until `drop_break_marks` removes the comment.
+fn mark_trailing_breaks<'s>(
+    events: Vec<crate::jotdown::Event<'s>>,
+    input: &str,
+    sink: &mut Sink,
+) -> Vec<crate::jotdown::Event<'s>> {
+    use crate::jotdown::{Attributes, Container, Event};
+    if !input.contains('\\') {
+        return events;
+    }
+    let ends_block = |at: usize| {
+        for event in events.iter().skip(at + 1) {
+            match event {
+                Event::End(Container::Paragraph | Container::Heading { .. }) => return true,
+                Event::End(c) if !c.is_block() => {}
+                _ => return false,
+            }
+        }
+        false
+    };
+    let targets: Vec<usize> = events
+        .iter()
+        .enumerate()
+        .filter(|&(at, event)| matches!(event, Event::Hardbreak) && ends_block(at))
+        .map(|(at, _)| at)
+        .collect();
+    if targets.is_empty() {
+        return events;
+    }
+    let mut mark = String::from("<!--carve-hub-break-->");
+    for index in 0.. {
+        if !input.contains(&mark) {
+            break;
+        }
+        mark = format!("<!--carve-hub-break-{index}-->");
+    }
+    let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(&mark));
+    let raw = || Container::RawInline {
+        format: "html".into(),
+    };
+    let mut marked = Vec::with_capacity(events.len() + 3 * targets.len());
+    let mut next = targets.iter().peekable();
+    for (at, event) in events.into_iter().enumerate() {
+        marked.push(event);
+        if next.next_if(|&&target| target == at).is_some() {
+            marked.push(Event::Start(raw(), Attributes::new()));
+            marked.push(Event::Str(span.clone().into()));
+            marked.push(Event::End(raw()));
+        }
+    }
+    sink.djot_break = Some(mark);
+    marked
+}
+
+fn render_djot_events(
+    events: Vec<crate::jotdown::Event<'_>>,
+    sink: &mut Sink,
+    has_section_carrier: bool,
+    has_image: bool,
+) -> String {
+    if sink.djot_placed {
+        if has_section_carrier {
+            use crate::jotdown::{Container, Event};
+            let sections = events.iter().filter(|event| {
+                !matches!(
+                    event,
+                    Event::Start(Container::Section { .. }, _)
+                        | Event::End(Container::Section { .. })
+                )
+            });
+            if has_image {
+                record_djot_note_positions_with_images(sections, sink);
+            } else {
+                record_djot_note_positions(sections, sink);
+            }
+        } else if has_image {
+            record_djot_note_positions_with_images(events.iter(), sink);
+        } else {
+            record_djot_note_positions(events.iter(), sink);
+        }
+    }
     crate::jotdown::html::render_to_string_for_import(events.into_iter())
+}
+
+/// References in alt text call no note (see the jotdown renderer).
+#[derive(Default)]
+struct DjotImageState {
+    depth: usize,
+}
+
+impl DjotImageState {
+    fn keep(&mut self, event: &crate::jotdown::Event<'_>) -> bool {
+        use crate::jotdown::{Container, Event};
+        match event {
+            Event::Start(Container::Image(..), _) => self.depth += 1,
+            Event::End(Container::Image(..)) => self.depth = self.depth.saturating_sub(1),
+            Event::FootnoteReference(_) => return self.depth == 0,
+            _ => {}
+        }
+        true
+    }
+}
+
+fn record_djot_note_positions_with_images<'e, 's>(
+    events: impl Iterator<Item = &'e crate::jotdown::Event<'s>>,
+    sink: &mut Sink,
+) where
+    's: 'e,
+{
+    let mut image = DjotImageState::default();
+    record_djot_note_positions(events.filter(|event| image.keep(event)), sink);
+}
+
+/// The HTML renderer emits notes in reference order, so retain only their
+/// authored position among blocks and the renderer's reference numbering.
+fn record_djot_note_positions<'e, 's>(
+    events: impl Iterator<Item = &'e crate::jotdown::Event<'s>>,
+    sink: &mut Sink,
+) where
+    's: 'e,
+{
+    use crate::jotdown::{Container, Event};
+    let mut flow_depth = 0usize;
+    let mut blocks = 0usize;
+    let mut note_stack = Vec::new();
+    let mut main_refs = Vec::new();
+    let mut note_refs: HashMap<String, Vec<String>> = HashMap::new();
+    for event in events {
+        match event {
+            Event::Start(Container::Footnote { label }, _) => {
+                sink.djot_positions.push((label.to_string(), blocks));
+                // A later definition replaces the earlier body and its references.
+                note_refs.insert(label.to_string(), Vec::new());
+                note_stack.push(label.to_string());
+            }
+            Event::End(Container::Footnote { .. }) => {
+                note_stack.pop();
+            }
+            Event::Start(Container::Document, _) | Event::End(Container::Document) => {}
+            Event::Start(Container::LinkDefinition { .. }, _) => {
+                flow_depth += 1;
+            }
+            Event::Start(_, _) => {
+                if flow_depth == 0 && note_stack.is_empty() {
+                    blocks += 1;
+                }
+                flow_depth += 1;
+            }
+            Event::End(_) => {
+                flow_depth = flow_depth.saturating_sub(1);
+            }
+            Event::ThematicBreak(_) => {
+                record_djot_break(&mut blocks, flow_depth, &note_stack);
+            }
+            Event::FootnoteReference(label) => {
+                if let Some(note) = note_stack.last() {
+                    note_refs
+                        .entry(note.clone())
+                        .or_default()
+                        .push(label.to_string());
+                } else {
+                    main_refs.push(label.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    let defined = defined_djot_labels(&sink.djot_positions);
+    number_djot_refs(main_refs, note_refs, &defined, &mut sink.djot_numbers);
+}
+
+/// Each definition label once, in the order of its first definition.
+fn defined_djot_labels(positions: &[(String, usize)]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    positions
+        .iter()
+        .filter(|(label, _)| seen.insert(label.as_str()))
+        .map(|(label, _)| label.clone())
+        .collect()
+}
+
+fn record_djot_break(blocks: &mut usize, flow_depth: usize, note_stack: &[String]) {
+    if flow_depth == 0 && note_stack.is_empty() {
+        *blocks += 1;
+    }
+}
+
+/// Mirrors the renderer: references in reading order, then each unreferenced definition in
+/// definition order, each followed by the references its note body reaches.
+fn number_djot_refs(
+    mut main_refs: Vec<String>,
+    mut note_refs: HashMap<String, Vec<String>>,
+    defined: &[String],
+    numbers: &mut HashMap<String, usize>,
+) {
+    let mut at = 0;
+    let mut unreferenced = defined.iter();
+    loop {
+        if at == main_refs.len() {
+            match unreferenced.find(|label| !numbers.contains_key(*label)) {
+                Some(label) => main_refs.push(label.clone()),
+                None => break,
+            }
+        }
+        let Some(label) = main_refs.get(at).cloned() else {
+            break;
+        };
+        at += 1;
+        if numbers.contains_key(&label) {
+            continue;
+        }
+        numbers.insert(label.clone(), numbers.len() + 1);
+        if let Some(more) = note_refs.remove(&label) {
+            main_refs.extend(more);
+        }
+    }
 }
 
 /// C2-M-026, C2-M-027: djot.js gives an authored id and every other attribute to the section, so the
@@ -1453,14 +1731,16 @@ fn open_section<'s>(
     ),
     wrapped: &mut [bool],
     heading: &mut crate::jotdown::Attributes<'s>,
-) {
+) -> bool {
     if more.contains_key("id") && more.unique_pairs().any(|(key, _)| key != "id") {
         events.push(crate::jotdown::Event::Start(section, more));
         if let Some(w) = wrapped.last_mut() {
             *w = true;
         }
+        true
     } else {
         heading.extend(more);
+        false
     }
 }
 
@@ -1487,6 +1767,12 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         }
         abbreviations::restore(children, &sink.abbreviations);
         fill_empty_items(children);
+        if let Some(mark) = &sink.djot_break {
+            drop_break_marks(children, mark);
+        }
+        if sink.is_djot {
+            restore_djot_notes(children, sink);
+        }
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
                 0,
@@ -1671,6 +1957,105 @@ fn last_flow_char(node: &Value) -> Option<char> {
             .iter()
             .rev()
             .find_map(last_flow_char),
+    }
+}
+
+fn drop_break_marks(nodes: &mut [Value], mark: &str) {
+    for node in nodes {
+        if matches!(
+            node.get("type").and_then(Value::as_str),
+            Some("paragraph" | "heading")
+        ) {
+            drop_last_break_mark(node, mark);
+        } else if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+            drop_break_marks(children, mark);
+        }
+    }
+}
+
+fn drop_last_break_mark(block: &mut Value, mark: &str) {
+    let mut children = block.get_mut("children").and_then(Value::as_array_mut);
+    while let Some(nodes) = children {
+        let len = nodes.len();
+        let marked = len > 1
+            && nodes.last().is_some_and(|last| {
+                last.get("type").and_then(Value::as_str) == Some("raw_inline")
+                    && last.get("value").and_then(Value::as_str) == Some(mark)
+            })
+            && nodes
+                .get(len - 2)
+                .and_then(|node| node.get("type"))
+                .and_then(Value::as_str)
+                == Some("hard_break");
+        if marked {
+            nodes.pop();
+            return;
+        }
+        children = nodes
+            .last_mut()
+            .and_then(|last| last.get_mut("children"))
+            .and_then(Value::as_array_mut);
+    }
+}
+
+fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
+    if sink.djot_positions.is_empty() {
+        comment_empty_djot_notes(children);
+        return;
+    }
+    let mut flow = Vec::new();
+    let mut notes = Vec::new();
+    for node in std::mem::take(children) {
+        if node.get("type").and_then(Value::as_str) == Some("footnote") {
+            notes.push(Some(node));
+        } else {
+            flow.push(node);
+        }
+    }
+    let flow_len = flow.len();
+    let mut slots: Vec<Vec<Value>> = vec![Vec::new(); flow_len + 1];
+    let mut last = HashMap::new();
+    for (index, (label, _)) in sink.djot_positions.iter().enumerate() {
+        last.insert(label.as_str(), index);
+    }
+    for (index, (label, before)) in sink.djot_positions.iter().enumerate() {
+        if last.get(label.as_str()) != Some(&index) {
+            continue;
+        }
+        let Some(&ordinal) = sink.djot_numbers.get(label) else {
+            continue;
+        };
+        if let Some(note) = notes
+            .get_mut(ordinal.saturating_sub(1))
+            .and_then(Option::take)
+            && let Some(slot) = slots.get_mut((*before).min(flow_len))
+        {
+            slot.push(note);
+        }
+    }
+    let mut placed = Vec::with_capacity(flow_len + notes.len());
+    for (slot, node) in slots.iter_mut().zip(flow) {
+        placed.append(slot);
+        placed.push(node);
+    }
+    placed.extend(notes.into_iter().flatten());
+    if let Some(slot) = slots.last_mut() {
+        placed.append(slot);
+    }
+    *children = placed;
+    comment_empty_djot_notes(children);
+}
+
+fn comment_empty_djot_notes(children: &mut [Value]) {
+    for node in children {
+        if node.get("type").and_then(Value::as_str) == Some("footnote")
+            && node
+                .get("children")
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+        {
+            node["children"] = json!([{"type": "comment", "form": "line", "value": ""}]);
+        }
     }
 }
 
