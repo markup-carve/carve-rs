@@ -504,6 +504,9 @@ fn link(m: &mut State<'_, '_>, node: &Value) -> R {
             escape_text(&reference_label(node, key), false)
         ));
     }
+    if let Some(text) = m.x.comment_link_text(node) {
+        return Ok(escape_text(&text, false));
+    }
     if m.x.link_depth > 0 {
         return inlines(m, children(node));
     }
@@ -1707,7 +1710,8 @@ fn table(m: &mut State<'_, '_>, node: &Value) -> R {
 
 fn footnote_section(m: &mut State<'_, '_>, document: &Value) -> R {
     let mut out = String::new();
-    for child in footnote_definitions(document) {
+    let live = m.x.live_notes.clone();
+    for child in footnote_definitions(document, live.as_ref()) {
         let depth = std::mem::take(&mut m.x.link_depth);
         let body = blocks(m, children(child));
         m.x.link_depth = depth;

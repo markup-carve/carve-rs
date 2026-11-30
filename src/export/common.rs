@@ -70,6 +70,12 @@ pub struct Exporter<'v> {
     pub derived_reported: bool,
     pub depth: usize,
     pub link_depth: usize,
+    /// The `comment` profile writes a link with a denied destination as its text.
+    pub profile: crate::options::Profile,
+    /// Under a profile, the keys of the notes that are still written (C2-H-094).
+    pub live_notes: Option<HashSet<String>>,
+    /// Under a profile, the source index of each item of a list it changed.
+    pub origins: super::profile::Origins,
 }
 
 impl<'v> Exporter<'v> {
@@ -105,6 +111,9 @@ impl<'v> Exporter<'v> {
             derived_reported: false,
             depth: 0,
             link_depth: 0,
+            profile: options.profile,
+            live_notes: None,
+            origins: super::profile::Origins::new(),
         }
     }
 
@@ -190,6 +199,23 @@ impl<'v> Exporter<'v> {
         String::new()
     }
 
+    /// carve-js `commentDeniedLink`: reports the destination and gives the
+    /// degraded text of the link's children, or `None` for any other link.
+    pub fn comment_link_text(&mut self, node: &Value) -> Option<String> {
+        if self.profile != crate::options::Profile::Comment
+            || !super::profile::comment_denied_link(node, &self.url_policy)
+        {
+            return None;
+        }
+        self.allowed_destination(sv(node, "href").unwrap_or(""), node);
+        let text = super::profile::Text {
+            xrefs: &self.xref_text,
+            smart: self.smart_typography,
+            quotes: self.quote_glyphs.as_ref(),
+        };
+        Some(text.inlines(children(node), true))
+    }
+
     pub fn raw_dropped(&mut self, node: &Value, block: bool) {
         let message = format!(
             "Dropped {} raw format \"{}\" while rendering {}",
@@ -251,16 +277,8 @@ impl<'v> Exporter<'v> {
         if self.losses.is_empty() {
             return Vec::new();
         }
-        let wanted: HashSet<*const Value> = self.losses.iter().map(|l| l.node).collect();
-        let mut found: HashMap<*const Value, Place> = HashMap::new();
-        let mut around = Around::default();
-        locate(
-            self.document,
-            &mut String::new(),
-            &mut around,
-            &wanted,
-            &mut found,
-        );
+        let targets: Vec<_> = self.losses.iter().map(|loss| loss.node).collect();
+        let found = locations(self.document, &targets, &self.origins);
         self.losses
             .iter()
             .map(|l| {
@@ -283,26 +301,61 @@ impl<'v> Exporter<'v> {
 }
 
 /// The pointer of a node, the file an include around it read and the include chain (C2-N-087).
-type Place = (String, Option<String>, Vec<IncludedBy>);
+pub(super) type Place = (String, Option<String>, Vec<IncludedBy>);
+
+pub(super) fn locations(
+    document: &Value,
+    targets: &[*const Value],
+    origins: &super::profile::Origins,
+) -> HashMap<*const Value, Place> {
+    let wanted: HashSet<_> = targets.iter().copied().collect();
+    let mut found = HashMap::new();
+    locate(
+        document,
+        &mut String::new(),
+        &mut Around::default(),
+        &mut Seek {
+            wanted: &wanted,
+            origins,
+            found: &mut found,
+        },
+    );
+    found
+}
 
 /// The files the include nodes around a node read, and their sites, innermost last.
 #[derive(Default)]
-struct Around {
-    files: Vec<String>,
-    chain: Vec<IncludedBy>,
+pub(super) struct Around {
+    pub files: Vec<String>,
+    pub chain: Vec<IncludedBy>,
 }
 
 impl Around {
+    /// The range and file of an expanded include, whose children another file gives.
+    pub fn include_site(include: &Value) -> Option<(Option<Range>, String)> {
+        if ty(include) != "include" || include.get("children").is_none() {
+            return None;
+        }
+        let file = sv(include, "file")?.to_string();
+        let range = include.get("pos").and_then(|pos| {
+            Some(Range {
+                start_offset: usize::try_from(pos.get("startOffset")?.as_u64()?).ok()?,
+                end_offset: usize::try_from(pos.get("endOffset")?.as_u64()?).ok()?,
+            })
+        });
+        Some((range, file))
+    }
+
     /// Enters the children of an include that read `file`; `true` when its site was known.
     fn enter(&mut self, include: &Value, file: &str) -> bool {
-        let site = include.get("pos").and_then(|pos| {
-            Some(IncludedBy {
-                file: self.files.last().cloned(),
-                range: Range {
-                    start_offset: usize::try_from(pos.get("startOffset")?.as_u64()?).ok()?,
-                    end_offset: usize::try_from(pos.get("endOffset")?.as_u64()?).ok()?,
-                },
-            })
+        let range = Self::include_site(include).and_then(|(range, _)| range);
+        self.enter_site(range, file)
+    }
+
+    pub fn enter_site(&mut self, range: Option<Range>, file: &str) -> bool {
+        let site = range.map(|range| IncludedBy {
+            file: self.files.last().cloned(),
+            range,
         });
         let sited = site.is_some();
         self.chain.extend(site);
@@ -310,7 +363,7 @@ impl Around {
         sited
     }
 
-    fn leave(&mut self, sited: bool) {
+    pub fn leave(&mut self, sited: bool) {
         self.files.pop();
         if sited {
             self.chain.pop();
@@ -318,19 +371,19 @@ impl Around {
     }
 }
 
-fn locate(
-    node: &Value,
-    pointer: &mut String,
-    around: &mut Around,
-    wanted: &HashSet<*const Value>,
-    found: &mut HashMap<*const Value, Place>,
-) {
-    if found.len() == wanted.len() {
+struct Seek<'a> {
+    wanted: &'a HashSet<*const Value>,
+    origins: &'a super::profile::Origins,
+    found: &'a mut HashMap<*const Value, Place>,
+}
+
+fn locate(node: &Value, pointer: &mut String, around: &mut Around, seek: &mut Seek<'_>) {
+    if seek.found.len() == seek.wanted.len() {
         return;
     }
     let address = std::ptr::from_ref(node);
-    if wanted.contains(&address) {
-        found.entry(address).or_insert_with(|| {
+    if seek.wanted.contains(&address) {
+        seek.found.entry(address).or_insert_with(|| {
             (
                 pointer.clone(),
                 around.files.last().cloned(),
@@ -340,11 +393,13 @@ fn locate(
     }
     let Some(map) = node.as_object() else {
         if let Some(items) = node.as_array() {
+            let origin = seek.origins.get(&std::ptr::from_ref(items));
             for (at, item) in items.iter().enumerate() {
+                let index = origin.and_then(|o| o.get(at)).copied().unwrap_or(at);
                 let len = pointer.len();
                 pointer.push('/');
-                pointer.push_str(&at.to_string());
-                locate(item, pointer, around, wanted, found);
+                pointer.push_str(&index.to_string());
+                locate(item, pointer, around, seek);
                 pointer.truncate(len);
             }
         }
@@ -363,10 +418,10 @@ fn locate(
         match read.filter(|_| key == "children") {
             Some(file) => {
                 let sited = around.enter(node, file);
-                locate(value, pointer, around, wanted, found);
+                locate(value, pointer, around, seek);
                 around.leave(sited);
             }
-            None => locate(value, pointer, around, wanted, found),
+            None => locate(value, pointer, around, seek),
         }
         pointer.truncate(len);
     }
@@ -427,24 +482,36 @@ pub fn is_skipped_break(nodes: &[&Value], at: usize, nested: bool) -> bool {
         || comment_only_line(nodes, at + 1, 1, true, nested)
 }
 
-/// The footnote definitions of the document in source order, the first of each key only.
-pub fn footnote_definitions(document: &Value) -> Vec<&Value> {
-    fn visit<'v>(list: &'v [Value], keys: &mut HashSet<&'v str>, found: &mut Vec<&'v Value>) {
+/// The footnote definitions of the document in source order, the first of each
+/// key only; under a profile only those in `live`.
+pub fn footnote_definitions<'v>(
+    document: &'v Value,
+    live: Option<&HashSet<String>>,
+) -> Vec<&'v Value> {
+    fn visit<'v>(
+        list: &'v [Value],
+        live: Option<&HashSet<String>>,
+        keys: &mut HashSet<&'v str>,
+        found: &mut Vec<&'v Value>,
+    ) {
         for child in list {
             if ty(child) == "include" {
-                visit(children(child), keys, found);
+                visit(children(child), live, keys, found);
             }
             if ty(child) != "footnote" {
                 continue;
             }
             let key = sv(child, "key").unwrap_or("");
+            if live.is_some_and(|live| !live.contains(key)) {
+                continue;
+            }
             if keys.insert(key) {
                 found.push(child);
             }
         }
     }
     let mut found = Vec::new();
-    visit(children(document), &mut HashSet::new(), &mut found);
+    visit(children(document), live, &mut HashSet::new(), &mut found);
     found
 }
 
