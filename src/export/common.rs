@@ -434,10 +434,51 @@ fn locate(node: &Value, pointer: &mut String, around: &mut Around, seek: &mut Se
 
 /// C2-H-086: the label part of an unresolved reference, as typed.
 pub fn reference_label(node: &Value, key: &str) -> String {
-    match sv(node, "refForm") {
+    let label = match sv(node, "refForm") {
         Some("collapsed") => "[]".into(),
         Some("shortcut") => String::new(),
         _ => format!("[{key}]"),
+    };
+    label + &attribute_block_text(node)
+}
+
+/// C2-H-139: the attribute block of an unresolved reference as text, in the
+/// fixed order of C2-I-088 (carve#7145).
+fn attribute_block_text(node: &Value) -> String {
+    let attrs = node.get("attrs");
+    let mut parts = Vec::new();
+    if let Some(id) = attrs.and_then(|a| sv(a, "id")) {
+        parts.push(format!("#{id}"));
+    }
+    for class in attrs
+        .and_then(|a| a.get("classes"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        parts.push(format!(".{}", class.as_str().unwrap_or("")));
+    }
+    if let Some(lang) = sv(node, "lang") {
+        parts.push(format!(":{lang}"));
+    }
+    for pair in attrs
+        .and_then(|a| a.get("keyValues"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let key = pair.get(0).and_then(Value::as_str).unwrap_or("");
+        let value = pair.get(1).and_then(Value::as_str).unwrap_or("");
+        parts.push(if value.is_empty() {
+            key.to_string()
+        } else {
+            format!("{key}={}", crate::html::bare_or_quoted(value))
+        });
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("{{{}}}", parts.join(" "))
     }
 }
 
@@ -558,24 +599,45 @@ pub fn each_node<'v>(root: &'v Value, visit: &mut impl FnMut(&'v Value)) {
 /// The text of inline content with no styling, for a measure or a slug.
 pub fn plain_inline_text(x: &Exporter<'_>, nodes: &[Value]) -> String {
     let mut out = String::new();
-    plain_into(x, nodes, &mut out);
+    plain_into(x, nodes, false, &mut out);
     out
 }
 
-fn plain_into(x: &Exporter<'_>, nodes: &[Value], out: &mut String) {
+/// The text GFM slugs for a heading: `<br>` adds none, a no-break space and
+/// an emoji shortcode are dropped, as 0.1 slugged them (carve#7143).
+pub fn gfm_heading_text(x: &Exporter<'_>, nodes: &[Value]) -> String {
+    let mut out = String::new();
+    plain_into(x, nodes, true, &mut out);
+    out
+}
+
+fn gfm_heading_atom(node: &Value) -> Option<&'static str> {
+    match ty(node) {
+        "hard_break" | "symbol" => Some(""),
+        "non_breaking_space" => Some("\u{a0}"),
+        _ => None,
+    }
+}
+
+fn plain_into(x: &Exporter<'_>, nodes: &[Value], gfm: bool, out: &mut String) {
     for node in nodes {
+        if let Some(text) = gfm.then(|| gfm_heading_atom(node)).flatten() {
+            out.push_str(text);
+            continue;
+        }
         if let Some(text) = plain_atom(x, node).or_else(|| plain_reference(x, node)) {
             out.push_str(&text);
             continue;
         }
         match ty(node) {
             "comment" | "raw_inline" => {}
+            // A ruby base takes the plain text of every target, as in carve-js.
             "ruby" => {
                 for pair in list(node, "pairs") {
-                    plain_into(x, list(pair, "base"), out);
+                    plain_into(x, list(pair, "base"), false, out);
                 }
             }
-            _ => plain_into(x, children(node), out),
+            _ => plain_into(x, children(node), gfm, out),
         }
     }
 }

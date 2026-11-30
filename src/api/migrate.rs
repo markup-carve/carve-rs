@@ -895,6 +895,7 @@ fn read(document: &Value, envelope: Option<&Value>) -> Result<Tree, Error> {
         canonical: true,
         top: None,
         sources: std::collections::HashMap::new(),
+        heading_ids: None,
     })
 }
 

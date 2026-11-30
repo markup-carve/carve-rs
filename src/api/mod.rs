@@ -190,6 +190,9 @@ pub struct Tree {
     canonical: bool,
     top: Option<String>,
     sources: std::collections::HashMap<String, String>,
+    /// The `headingIds` value this engine's parse resolved the tree with,
+    /// which its generated ids carry; a decoded tree has none (carve#7175).
+    heading_ids: Option<crate::options::HeadingIds>,
 }
 
 /// The owned AST, or the importer's JSON value decoded on first use: an
@@ -300,6 +303,7 @@ impl Tree {
         json: Option<String>,
         top: Option<String>,
         sources: std::collections::HashMap<String, String>,
+        heading_ids: crate::options::HeadingIds,
     ) -> Self {
         Self {
             document: document.into(),
@@ -307,7 +311,13 @@ impl Tree {
             canonical: true,
             top,
             sources,
+            heading_ids: Some(heading_ids),
         }
+    }
+
+    /// The `headingIds` value the engine's own parse resolved this tree with.
+    pub(crate) const fn resolved_heading_ids(&self) -> Option<crate::options::HeadingIds> {
+        self.heading_ids
     }
 
     /// The id of the top-level document, which [`include_dependencies`]
@@ -348,6 +358,7 @@ impl Tree {
             canonical,
             top,
             sources: std::collections::HashMap::new(),
+            heading_ids: None,
         })
     }
 
@@ -382,6 +393,7 @@ impl Tree {
             canonical: true,
             top: None,
             sources: std::collections::HashMap::new(),
+            heading_ids: None,
         })
     }
 
@@ -406,6 +418,7 @@ impl Tree {
             canonical: true,
             top,
             sources: std::collections::HashMap::new(),
+            heading_ids: None,
         })
     }
 
@@ -424,6 +437,7 @@ impl Tree {
             canonical: true,
             top,
             sources: std::collections::HashMap::new(),
+            heading_ids: None,
         })
     }
 
@@ -436,6 +450,7 @@ impl Tree {
             canonical: true,
             top,
             sources: std::collections::HashMap::new(),
+            heading_ids: None,
         }
     }
 
@@ -448,6 +463,7 @@ impl Tree {
             canonical: true,
             top,
             sources: std::collections::HashMap::new(),
+            heading_ids: None,
         }
     }
 }
@@ -1624,18 +1640,28 @@ fn parse_collecting(
                         limit: u32::MAX as usize,
                     }
                 })?;
-            Ok((Tree::parsed(document, json, top, sources), true))
+            Ok((
+                Tree::parsed(document, json, top, sources, opts.heading_ids),
+                true,
+            ))
         }
         Input::Bytes(bytes) if std::str::from_utf8(bytes).is_err() => {
             let arena = Arena::new();
             let doc = crate::try_parse_resolved_bytes_in(bytes, opts, &arena)?;
-            let tree = Tree::parsed(doc.owned(), None, top, std::collections::HashMap::new());
+            let tree = Tree::parsed(
+                doc.owned(),
+                None,
+                top,
+                std::collections::HashMap::new(),
+                opts.heading_ids,
+            );
             Ok((tree, false))
         }
         _ => match crate::tree_parts_with_sources(&input.text(), opts, diags) {
-            Some((json, document, sources)) => {
-                Ok((Tree::parsed(document, json, top, sources), true))
-            }
+            Some((json, document, sources)) => Ok((
+                Tree::parsed(document, json, top, sources, opts.heading_ids),
+                true,
+            )),
             None => Ok((Tree::read("", top)?, true)),
         },
     }

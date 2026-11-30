@@ -7,10 +7,11 @@
 #![allow(clippy::unnecessary_wraps)]
 
 use super::common::{
-    Exporter, children, flag, footnote_definitions, int, is_skipped_break, is_unresolved,
-    key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
+    Exporter, children, flag, footnote_definitions, gfm_heading_text, int, is_skipped_break,
+    is_unresolved, key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
 };
 use super::list_table::{list_table_as_table, list_table_div_as_table};
+use super::markdown_autolinks::{Escapes, autolink_escapes};
 use crate::api::Error;
 use regex::Regex;
 use serde_json::Value;
@@ -41,6 +42,10 @@ struct State<'x, 'v> {
     unwrap_strong: usize,
     /// The host whose caption a figure-group panel writes after it.
     uncaptioned: Option<*const Value>,
+    /// Literal `:`, `.` and `@` that would open a GFM autolink, decided once
+    /// per outermost inline list (carve#7068).
+    autolinks: Option<Escapes>,
+    autolink_line: bool,
 }
 
 impl State<'_, '_> {
@@ -105,10 +110,30 @@ fn escape_text(text: &str, label: bool) -> String {
 }
 
 fn escape_text_with_lone(text: &str, label: bool, lone_underscore: bool) -> String {
+    escape_text_autolinks(text, label, lone_underscore, None)
+}
+
+/// Both GFM readers link an address whatever escape its `@` takes, so an
+/// empty comment splits it (0.1 section 8i E1).
+fn autolink_escape(ch: char, out: &mut String) {
+    out.push_str(if ch == '@' { "<!---->" } else { "\\" });
+}
+
+fn escape_text_autolinks(
+    text: &str,
+    label: bool,
+    lone_underscore: bool,
+    autolinks: Option<&HashSet<usize>>,
+) -> String {
     let value = clean(text);
     let chars: Vec<(usize, char)> = value.char_indices().collect();
     let mut out = String::with_capacity(value.len());
     for (at, &(byte, ch)) in chars.iter().enumerate() {
+        if autolinks.is_some_and(|set| set.contains(&at)) {
+            autolink_escape(ch, &mut out);
+            out.push(ch);
+            continue;
+        }
         let before = at.checked_sub(1).and_then(|b| chars.get(b)).map(|c| c.1);
         let after = chars.get(at + 1).map(|c| c.1);
         match ch {
@@ -284,8 +309,67 @@ fn flattened<'n>(m: &State<'_, '_>, nodes: &'n [Value]) -> Vec<&'n Value> {
     out
 }
 
+/// The literal text an inline emits without a Markdown or HTML boundary.
+fn inline_literal(node: &Value) -> Option<String> {
+    let text = |key: &str| clean(sv(node, key).unwrap_or(""));
+    match ty(node) {
+        "text" | "literal_inline" => Some(text("value")),
+        "mention" => Some(sv(node, "label").map_or_else(
+            || clean(&format!("@{}", sv(node, "target").unwrap_or(""))),
+            clean,
+        )),
+        "tag" => Some(clean(&format!("#{}", sv(node, "name").unwrap_or("")))),
+        "citation_group" => Some(text("raw")),
+        "symbol" => Some(format!(":{}:", text("name"))),
+        _ => None,
+    }
+}
+
+/// The inlines a span or an inline extension writes with no markup around
+/// them. An abbreviation counts too: the derived-text budget can refuse its
+/// `<abbr>`, and an escape too many reads the same while one too few makes a link.
+fn flattened_inlines(node: &Value) -> Option<&[Value]> {
+    match ty(node) {
+        "span" => Some(children(node)),
+        "inline_extension" => {
+            let dotted = sv(node, "name").is_some_and(|n| n.contains('.'));
+            match node.get("fallback").and_then(Value::as_array) {
+                Some(fallback) if dotted => Some(fallback),
+                _ => Some(children(node)),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The outermost inline list outside link text decides the autolink escapes
+/// for every list it writes.
+fn enter_autolink_line(m: &mut State<'_, '_>, nodes: &[Value]) -> bool {
+    if m.autolink_line || m.x.link_depth > 0 {
+        return false;
+    }
+    m.autolink_line = true;
+    m.autolinks = autolink_escapes(nodes, inline_literal, flattened_inlines);
+    true
+}
+
+fn leave_autolink_line(m: &mut State<'_, '_>, root: bool) {
+    if root {
+        m.autolink_line = false;
+        m.autolinks = None;
+    }
+}
+
+fn autolinks_of<'s>(m: &'s State<'_, '_>, node: &Value) -> Option<&'s HashSet<usize>> {
+    if m.x.link_depth > 0 {
+        return None;
+    }
+    m.autolinks.as_ref()?.get(&std::ptr::from_ref(node))
+}
+
 fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     m.x.enter()?;
+    let autolink_root = enter_autolink_line(m, nodes);
     let inside = m.inline_level > 0;
     let list = flattened(m, nodes);
     let prior_underscore_context = m.escape_text_underscores;
@@ -314,6 +398,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             Err(e) => {
                 m.inline_level -= 1;
                 m.escape_text_underscores = prior_underscore_context;
+                leave_autolink_line(m, autolink_root);
                 return Err(e);
             }
         };
@@ -325,6 +410,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     }
     m.inline_level -= 1;
     m.escape_text_underscores = prior_underscore_context;
+    leave_autolink_line(m, autolink_root);
     m.x.leave();
     Ok(out)
 }
@@ -333,17 +419,30 @@ fn write_text_run(m: &State<'_, '_>, list: &[&Value], at: &mut usize, out: &mut 
     let Some(&node) = list.get(*at) else {
         return;
     };
+    let mut escapes: Option<HashSet<usize>> = None;
     let joined = if list.get(*at + 1).is_some_and(|next| ty(next) == "text") {
         let mut joined = String::new();
+        // The escapes of each node, shifted by the cleaned text before it in the run.
+        let mut offset = 0;
         while let Some(&current) = list.get(*at) {
             if ty(current) != "text" {
                 break;
             }
-            joined.push_str(sv(current, "value").unwrap_or(""));
+            let value = sv(current, "value").unwrap_or("");
+            if let Some(set) = autolinks_of(m, current) {
+                escapes
+                    .get_or_insert_with(HashSet::new)
+                    .extend(set.iter().map(|p| p + offset));
+            }
+            if m.autolinks.is_some() {
+                offset += clean(value).chars().count();
+            }
+            joined.push_str(value);
             *at += 1;
         }
         Some(joined)
     } else {
+        escapes = autolinks_of(m, node).cloned();
         *at += 1;
         None
     };
@@ -351,7 +450,12 @@ fn write_text_run(m: &State<'_, '_>, list: &[&Value], at: &mut usize, out: &mut 
         .as_deref()
         .unwrap_or_else(|| sv(node, "value").unwrap_or(""));
     let lone = !m.escape_text_underscores && value.bytes().filter(|c| *c == b'_').count() == 1;
-    out.push_str(&escape_text_with_lone(value, m.x.link_depth > 0, lone));
+    out.push_str(&escape_text_autolinks(
+        value,
+        m.x.link_depth > 0,
+        lone,
+        escapes.as_ref(),
+    ));
 }
 
 fn has_paired_text_underscores(nodes: &[&Value]) -> bool {
@@ -619,13 +723,28 @@ fn link_destination(m: &mut State<'_, '_>, href: &str, node: &Value) -> String {
     destination_text(&allowed)
 }
 
+/// The Markdown title of a link or image: its own, its definition's, or its
+/// `title` attribute, as 0.1 wrote it (carve#7144).
 fn tooltip(m: &State<'_, '_>, node: &Value) -> Option<String> {
-    sv(node, "tooltip").map(str::to_string).or_else(|| {
-        m.x.definitions
-            .get(sv(node, "key").unwrap_or(""))
-            .cloned()
-            .flatten()
-    })
+    sv(node, "tooltip")
+        .map(str::to_string)
+        .or_else(|| {
+            m.x.definitions
+                .get(sv(node, "key").unwrap_or(""))
+                .cloned()
+                .flatten()
+        })
+        .or_else(|| title_attribute(node).map(str::to_string))
+}
+
+fn title_attribute(node: &Value) -> Option<&str> {
+    node.get("attrs")?
+        .get("keyValues")?
+        .as_array()?
+        .iter()
+        .find(|pair| pair.get(0).and_then(Value::as_str) == Some("title"))?
+        .get(1)?
+        .as_str()
 }
 
 fn link(m: &mut State<'_, '_>, node: &Value) -> R {
@@ -742,9 +861,13 @@ const INLINES: &[(&str, InlineFn)] = &[
 ];
 
 fn inline_text(m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(escape_text(
-        sv(node, "value").unwrap_or(""),
+    let value = sv(node, "value").unwrap_or("");
+    let lone = value.bytes().filter(|c| *c == b'_').count() == 1;
+    Ok(escape_text_autolinks(
+        value,
         m.x.link_depth > 0,
+        lone,
+        autolinks_of(m, node),
     ))
 }
 
@@ -821,8 +944,14 @@ fn inline_code(_m: &mut State<'_, '_>, node: &Value) -> R {
     Ok(code_span(sv(node, "value").unwrap_or("")))
 }
 
-fn inline_literal_inline(_m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(escape_text(sv(node, "value").unwrap_or(""), false))
+fn inline_literal_inline(m: &mut State<'_, '_>, node: &Value) -> R {
+    Ok(escape_literal(m, node, sv(node, "value").unwrap_or("")))
+}
+
+/// Literal text outside link markup, with the autolink escapes of its node.
+fn escape_literal(m: &State<'_, '_>, node: &Value, text: &str) -> String {
+    let lone = text.bytes().filter(|c| *c == b'_').count() == 1;
+    escape_text_autolinks(text, false, lone, autolinks_of(m, node))
 }
 
 fn inline_math(_m: &mut State<'_, '_>, node: &Value) -> R {
@@ -991,7 +1120,7 @@ fn social(
             )
         };
     match url {
-        None => escape_text(label, false),
+        None => escape_literal(m, node, label),
         Some(url) => format!(
             "[{}]({})",
             escape_text(label, true),
@@ -1021,8 +1150,8 @@ fn inline_caption_number(_m: &mut State<'_, '_>, node: &Value) -> R {
     Ok(int(node, "n").map_or_else(|| "#".into(), |n| n.to_string()))
 }
 
-fn inline_citation_group(_m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(escape_text(sv(node, "raw").unwrap_or(""), false))
+fn inline_citation_group(m: &mut State<'_, '_>, node: &Value) -> R {
+    Ok(escape_literal(m, node, sv(node, "raw").unwrap_or("")))
 }
 
 fn inline_smart_punctuation(m: &mut State<'_, '_>, node: &Value) -> R {
@@ -1107,33 +1236,126 @@ fn paragraph_text(text: &str) -> String {
         .join("\n")
 }
 
-/// The blocks of a container. Two lists in a row keep apart only where their
-/// markers differ, so the second of two lists with the same bullet or
-/// delimiter takes the other one.
+/// The Markdown written so far for a run of blocks, and the marker of the
+/// list it ends with.
+#[derive(Default)]
+struct BlockRun {
+    out: String,
+    previous: Option<&'static str>,
+}
+
+/// The blocks of a container.
 fn blocks(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
+    let mut run = BlockRun::default();
+    write_blocks(m, &mut run, nodes)?;
+    Ok(run.out)
+}
+
+/// Two lists in a row keep apart only where their markers differ, so the
+/// second of two lists with the same bullet or delimiter takes the other one.
+/// A flattened container writes its blocks into the same run, so a list
+/// after it compares with the last block it wrote (carve#7147).
+fn write_blocks(m: &mut State<'_, '_>, run: &mut BlockRun, nodes: &[Value]) -> Result<(), Error> {
     m.x.enter()?;
-    let mut out = String::new();
-    let mut previous: Option<&'static str> = None;
     for node in nodes {
-        if ty(node) != "list" {
-            let written = block(m, node, None)?;
-            if !written.is_empty() {
-                previous = None;
-            }
-            out.push_str(&written);
-            continue;
-        }
+        write_block(m, run, node)?;
+    }
+    m.x.leave();
+    Ok(())
+}
+
+fn write_block(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<(), Error> {
+    if is_flattened(node) {
+        attributes_loss(m, node);
+        return flatten(m, run, node);
+    }
+    if ty(node) == "list" {
         let mark = list_mark(node);
-        let used = if previous == Some(mark) {
+        let used = if run.previous == Some(mark) {
             alternate_mark(mark)
         } else {
             mark
         };
-        out.push_str(&block(m, node, Some(used))?);
-        previous = Some(used);
+        run.out.push_str(&block(m, node, Some(used))?);
+        run.previous = Some(used);
+        return Ok(());
     }
-    m.x.leave();
-    Ok(out)
+    write_text(run, &block(m, node, None)?);
+    Ok(())
+}
+
+fn write_text(run: &mut BlockRun, written: &str) {
+    if written.is_empty() {
+        return;
+    }
+    run.out.push_str(written);
+    run.previous = None;
+}
+
+/// The containers Markdown has no form for: their title lines and blocks
+/// join the blocks around them.
+fn is_flattened(node: &Value) -> bool {
+    matches!(
+        ty(node),
+        "section"
+            | "admonition"
+            | "directive"
+            | "div"
+            | "definition_list"
+            | "include"
+            | "block_extension"
+    )
+}
+
+fn flatten(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<(), Error> {
+    match ty(node) {
+        "admonition" | "directive" => titled(m, run, node),
+        "div" => {
+            if let Some(converted) = list_table_div_as_table(node) {
+                let label = sv(node, "groupLabel")
+                    .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
+                write_text(run, &format!("{label}{}", table(m, &converted)?));
+                return Ok(());
+            }
+            m.x.loss(
+                node,
+                "markdown-container-flattened",
+                "Flattened a container in Markdown",
+            );
+            titled(m, run, node)
+        }
+        "definition_list" => definition_list(m, run, node),
+        "include" if node.get("children").is_none() => {
+            let caption = m.caption(node);
+            let line = m.x.unexpanded_include(node);
+            let written = format!("{}\n\n", paragraph_text(&escape_text(&line, false)));
+            write_text(run, &captioned(m, node, written, caption, "\n")?);
+            Ok(())
+        }
+        "block_extension" => {
+            if let Some(converted) = list_table_as_table(node) {
+                let label = node
+                    .pointer("/props/label")
+                    .and_then(Value::as_str)
+                    .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
+                write_text(run, &format!("{label}{}", table(m, &converted)?));
+                return Ok(());
+            }
+            let fallback = list(node, "fallback");
+            let nodes = if fallback.is_empty() {
+                children(node)
+            } else {
+                fallback
+            };
+            write_blocks(m, run, nodes)
+        }
+        _ => write_blocks(m, run, children(node)),
+    }
+}
+
+fn titled(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<(), Error> {
+    write_text(run, &title_lines(m, node)?);
+    write_blocks(m, run, children(node))
 }
 
 fn list_mark(node: &Value) -> &'static str {
@@ -1176,13 +1398,23 @@ const ATTRIBUTE_BLOCKS: [&str; 12] = [
     "figure_group",
 ];
 
-fn block(m: &mut State<'_, '_>, node: &Value, mark: Option<&'static str>) -> R {
+fn attributes_loss(m: &mut State<'_, '_>, node: &Value) {
     if ATTRIBUTE_BLOCKS.contains(&ty(node)) && has_attributes(node) {
         m.x.loss(
             node,
             "markdown-attributes-dropped",
             "Dropped block attributes in Markdown",
         );
+    }
+}
+
+fn block(m: &mut State<'_, '_>, node: &Value, mark: Option<&'static str>) -> R {
+    attributes_loss(m, node);
+    if is_flattened(node) {
+        // A flattened container written on its own, outside a run of its siblings.
+        let mut run = BlockRun::default();
+        flatten(m, &mut run, node)?;
+        return Ok(run.out);
     }
     match ty(node) {
         "list" => list_block(m, node, mark.unwrap_or_else(|| list_mark(node))),
@@ -1196,29 +1428,18 @@ fn block(m: &mut State<'_, '_>, node: &Value, mark: Option<&'static str>) -> R {
 type BlockFn = fn(m: &mut State<'_, '_>, node: &Value) -> R;
 
 const BLOCKS: &[(&str, BlockFn)] = &[
-    ("section", block_section),
     ("heading", block_heading),
     ("paragraph", block_paragraph),
     ("code_block", block_code_block),
     ("block_quote", block_block_quote),
     ("thematic_break", block_thematic_break),
     ("table", block_table),
-    ("admonition", block_admonition),
-    ("directive", block_admonition),
-    ("div", block_div),
     ("line_block", block_line_block),
-    ("definition_list", block_definition_list),
     ("figure_group", block_figure_group),
-    ("include", block_include),
-    ("block_extension", block_block_extension),
     ("raw_block", block_raw_block),
     ("abbreviation_def", block_abbreviation_def),
     ("link_reference_definition", block_link_reference_definition),
 ];
-
-fn block_section(m: &mut State<'_, '_>, node: &Value) -> R {
-    blocks(m, children(node))
-}
 
 fn block_heading(m: &mut State<'_, '_>, node: &Value) -> R {
     heading(m, node)
@@ -1250,71 +1471,12 @@ fn block_table(m: &mut State<'_, '_>, node: &Value) -> R {
     table(m, node)
 }
 
-fn block_admonition(m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(format!(
-        "{}{}",
-        title_lines(m, node)?,
-        blocks(m, children(node))?
-    ))
-}
-
-fn block_div(m: &mut State<'_, '_>, node: &Value) -> R {
-    if let Some(converted) = list_table_div_as_table(node) {
-        let label = sv(node, "groupLabel")
-            .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
-        return Ok(format!("{label}{}", table(m, &converted)?));
-    }
-    m.x.loss(
-        node,
-        "markdown-container-flattened",
-        "Flattened a container in Markdown",
-    );
-    Ok(format!(
-        "{}{}",
-        title_lines(m, node)?,
-        blocks(m, children(node))?
-    ))
-}
-
 fn block_line_block(m: &mut State<'_, '_>, node: &Value) -> R {
     line_block(m, node)
 }
 
-fn block_definition_list(m: &mut State<'_, '_>, node: &Value) -> R {
-    definition_list(m, node)
-}
-
 fn block_figure_group(m: &mut State<'_, '_>, node: &Value) -> R {
     figure_group(m, node)
-}
-
-fn block_include(m: &mut State<'_, '_>, node: &Value) -> R {
-    let caption = m.caption(node);
-    if node.get("children").is_none() {
-        let line = m.x.unexpanded_include(node);
-        let written = format!("{}\n\n", paragraph_text(&escape_text(&line, false)));
-        return captioned(m, node, written, caption, "\n");
-    }
-    blocks(m, children(node))
-}
-
-fn block_block_extension(m: &mut State<'_, '_>, node: &Value) -> R {
-    if let Some(converted) = list_table_as_table(node) {
-        let label = node
-            .pointer("/props/label")
-            .and_then(Value::as_str)
-            .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
-        return Ok(format!("{label}{}", table(m, &converted)?));
-    }
-    let fallback = list(node, "fallback");
-    blocks(
-        m,
-        if fallback.is_empty() {
-            children(node)
-        } else {
-            fallback
-        },
-    )
 }
 
 fn block_raw_block(m: &mut State<'_, '_>, node: &Value) -> R {
@@ -1364,16 +1526,15 @@ fn line_block(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn definition_list(m: &mut State<'_, '_>, node: &Value) -> R {
-    let mut out = String::new();
+fn definition_list(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<(), Error> {
     for child in children(node) {
         match ty(child) {
-            "definition_term" => out.push_str(&strong_line(&inlines(m, children(child))?)),
-            "definition_description" => out.push_str(&blocks(m, children(child))?),
+            "definition_term" => write_text(run, &strong_line(&inlines(m, children(child))?)),
+            "definition_description" => write_blocks(m, run, children(child))?,
             _ => {}
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 fn figure_group(m: &mut State<'_, '_>, node: &Value) -> R {
@@ -1753,8 +1914,11 @@ fn item_content(m: &mut State<'_, '_>, nodes: &[Value], tight: bool) -> R {
     let mut out = String::new();
     let mut above: Option<&str> = None;
     let mut above_written = String::new();
+    let mut run = BlockRun::default();
     for child in nodes {
-        let mut written = block(m, child, None)?;
+        run.out.clear();
+        write_block(m, &mut run, child)?;
+        let mut written = std::mem::take(&mut run.out);
         if written.is_empty() {
             continue;
         }
@@ -1862,9 +2026,28 @@ fn rows_of(node: &Value) -> impl Iterator<Item = &Value> {
         .filter(|row| ty(row) != "comment")
 }
 
+/// A table without a header row: each column takes the alignment of its
+/// first cell that has one, as 0.1 wrote it (carve#7146).
+fn body_aligns(node: &Value) -> Vec<Option<&str>> {
+    let mut aligns: Vec<Option<&str>> = Vec::new();
+    for row in rows_of(node) {
+        for (at, cell) in children(row).iter().enumerate() {
+            if aligns.len() <= at {
+                aligns.resize(at + 1, None);
+            }
+            if let Some(slot @ None) = aligns.get_mut(at) {
+                *slot = sv(cell, "align");
+            }
+        }
+    }
+    aligns
+}
+
 /// The alignment row cell of a column.
-fn align_cell(column: Option<&Value>) -> &'static str {
-    let value = column.and_then(|c| sv(c, "align").or_else(|| sv(c, "resolvedAlign")));
+fn align_cell(column: Option<&Value>, fallback: Option<&str>) -> &'static str {
+    let value = column
+        .and_then(|c| sv(c, "align").or_else(|| sv(c, "resolvedAlign")))
+        .or(fallback);
     match value {
         Some("left") => ":---",
         Some("center") => ":---:",
@@ -1910,7 +2093,12 @@ fn table(m: &mut State<'_, '_>, node: &Value) -> R {
         padded.resize(width.max(cells.len()), "");
         format!("| {} |", padded.join(" | "))
     };
-    let align = |at: usize| align_cell(columns.get(at));
+    let fallback = if header.is_none() {
+        body_aligns(node)
+    } else {
+        Vec::new()
+    };
+    let align = |at: usize| align_cell(columns.get(at), fallback.get(at).copied().flatten());
     let mut out = format!(
         "{}\n| {} |\n",
         line(header.as_deref().unwrap_or(&[])),
@@ -1966,11 +2154,9 @@ const SLUG_CONTAINERS: [&str; 9] = [
 /// GFM's slug of the text of a heading: lower case, punctuation dropped, spaces as hyphens.
 fn gfm_slug(x: &Exporter<'_>, heading: &Value) -> String {
     static DROP: Re = LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}\p{Pc} -]").ok());
-    let slug = crate::resolve::slug::slug(
-        &plain_inline_text(x, children(heading)),
-        crate::options::HeadingIds::KeepCase,
-    );
-    let lower = slug.to_lowercase();
+    use unicode_normalization::UnicodeNormalization as _;
+    let text: String = gfm_heading_text(x, children(heading)).nfc().collect();
+    let lower = text.trim_matches([' ', '\t', '\n']).to_lowercase();
     match DROP.as_ref() {
         Some(r) => r.replace_all(&lower, "").replace(' ', "-"),
         None => lower.replace(' ', "-"),
@@ -2267,6 +2453,8 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         single_line: 0,
         unwrap_strong: 0,
         uncaptioned: None,
+        autolinks: None,
+        autolink_line: false,
     };
     let written = format!(
         "{}{}",

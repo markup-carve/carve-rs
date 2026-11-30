@@ -20,12 +20,14 @@
 mod common;
 mod list_table;
 mod markdown;
+mod markdown_autolinks;
 mod profile;
 mod terminal;
 mod text;
 
 use crate::api::{Error, Tree, WriteOptions, Writer, Written};
-use crate::options::{Profile, Social, SocialResolvers, UrlPolicy};
+use crate::options::{HeadingIds, Profile, Social, SocialResolvers, UrlPolicy};
+use std::collections::HashMap;
 
 /// The options every export reads.
 #[derive(Debug, Clone)]
@@ -211,6 +213,105 @@ fn check_options(target: Target, options: &ExportOptions) -> Result<(), Error> {
     Ok(())
 }
 
+/// C2-H-022, C2-H-131: a resolved tree keeps the heading ids of its parse,
+/// so a reference resolves where its HTML resolves it (carve#7148). Those ids
+/// predate snippet expansion, so a tree with snippet uses regenerates them
+/// under the value it was resolved with while its ids still carry it
+/// (carve#7175); otherwise an id that fits several values takes the first.
+/// The second value holds the kept ids by heading address.
+fn export_heading_ids(
+    doc: &crate::ast::Document<'_>,
+    resolved: Option<HeadingIds>,
+) -> (HeadingIds, Option<HashMap<usize, String>>) {
+    if !doc
+        .stages
+        .is_some_and(|s| s.contains(&"referenceResolution"))
+    {
+        return (HeadingIds::KeepCase, None);
+    }
+    let mut headings = Vec::new();
+    collect_headings(doc.children, &mut headings, 1);
+    if !crate::snippet::expand::holds_use(doc.children) {
+        let kept = headings
+            .iter()
+            .filter(|(_, h)| h.attrs.and_then(|a| a.id).is_none())
+            .filter_map(|(at, h)| h.generated_id.map(|id| (*at, id.to_string())))
+            .collect();
+        return (HeadingIds::KeepCase, Some(kept));
+    }
+    let unnamed: Vec<_> = headings
+        .iter()
+        .map(|(_, h)| h)
+        .filter(|h| h.attrs.and_then(|a| a.id).is_none())
+        .collect();
+    if unnamed.is_empty() {
+        return (HeadingIds::KeepCase, None);
+    }
+    if unnamed.iter().all(|h| h.generated_id.is_none()) {
+        return (HeadingIds::Off, None);
+    }
+    let carries = |mode: HeadingIds| {
+        unnamed.iter().all(|h| {
+            h.generated_id.is_none_or(|id| {
+                carries_slug(
+                    id,
+                    &crate::resolve::slug::slug(&crate::resolve::plain::text_of(h.children), mode),
+                )
+            })
+        })
+    };
+    // A tree edited after its resolve may no longer carry the value it was resolved with.
+    if let Some(mode) = resolved.filter(|m| *m != HeadingIds::Off && carries(*m)) {
+        return (mode, None);
+    }
+    let modes = [
+        HeadingIds::KeepCase,
+        HeadingIds::Lower,
+        HeadingIds::Ascii,
+        HeadingIds::AsciiLower,
+        HeadingIds::AsciiStrict,
+        HeadingIds::AsciiStrictLower,
+    ];
+    (
+        modes
+            .into_iter()
+            .find(|m| carries(*m))
+            .unwrap_or(HeadingIds::KeepCase),
+        None,
+    )
+}
+
+/// Whether `id` is `slug`, or `slug` with the suffix of C2-H-024.
+fn carries_slug(id: &str, slug: &str) -> bool {
+    id == slug
+        || id
+            .strip_prefix(slug)
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|n| {
+                n.starts_with(|c: char| ('1'..='9').contains(&c))
+                    && n.bytes().all(|b| b.is_ascii_digit())
+            })
+}
+
+/// Every heading of the tree with its address, in walk order.
+fn collect_headings<'r, 'a>(
+    nodes: &'r [crate::ast::Node<'a>],
+    out: &mut Vec<(usize, &'r crate::ast::Heading<'a>)>,
+    depth: usize,
+) {
+    if depth > crate::resolve::WALK_CAP {
+        return;
+    }
+    for n in nodes {
+        if let crate::ast::Node::Heading(h) = n {
+            out.push((crate::resolve::order::addr(n), h));
+        }
+        for child in crate::resolve::order::slots(n) {
+            collect_headings(std::slice::from_ref(child), out, depth + 1);
+        }
+    }
+}
+
 /// The export of `tree` for `target`.
 ///
 /// # Errors
@@ -241,7 +342,11 @@ pub fn export_with_report(
     let mut doc = tree.document().in_arena(&arena);
     let shift = options.heading_shift.unwrap_or(0);
     crate::heading_shift::apply(doc.children, shift);
-    let resolve_opts = crate::options::Options::default();
+    let (heading_ids, parse_ids) = export_heading_ids(&doc, tree.resolved_heading_ids());
+    let resolve_opts = crate::options::Options {
+        heading_ids,
+        ..crate::options::Options::default()
+    };
     let mut expansion_diagnostics = Vec::new();
     let _snippets = crate::expand_tree(&mut doc, &resolve_opts, &arena, &mut expansion_diagnostics);
     let text_quotes = options
@@ -249,7 +354,9 @@ pub fn export_with_report(
         .then_some(options.quote_glyphs.as_ref())
         .flatten();
     let xref_text = crate::resolve::plain::with_text_quotes(text_quotes, || {
-        let _ = crate::resolve_tree_unflattened(&mut doc, &resolve_opts, &arena);
+        let _ = crate::resolve::with_parse_ids(parse_ids, || {
+            crate::resolve_tree_unflattened(&mut doc, &resolve_opts, &arena)
+        });
         crate::html::xref_targets_with_quotes(
             &doc,
             &resolve_opts,
