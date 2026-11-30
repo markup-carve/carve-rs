@@ -50,6 +50,7 @@ type R = Result<String, Error>;
 struct State<'x, 'v> {
     x: &'x mut Exporter<'v>,
     ansi: bool,
+    use_colors: bool,
     list_depth: usize,
     /// The list depth whose indentation an enclosing continuation prefix already wrote.
     indent_base: usize,
@@ -69,7 +70,7 @@ struct State<'x, 'v> {
 
 impl State<'_, '_> {
     fn style(&self, text: &str, codes: &str) -> String {
-        if self.ansi {
+        if self.ansi && self.use_colors {
             format!("{codes}{text}{RESET}")
         } else {
             text.to_string()
@@ -783,6 +784,9 @@ fn link(s: &mut State<'_, '_>, node: &Value) -> R {
         let label = s.clean(&reference_label(node, key));
         return Ok(format!("[{}]{label}", inlines(s, children(node))?));
     }
+    if let Some(text) = s.x.comment_link_text(node) {
+        return Ok(s.clean(&text));
+    }
     // A link inside link text writes its content only.
     if s.x.link_depth > 0 {
         return inlines(s, children(node));
@@ -1150,7 +1154,8 @@ fn span(s: &mut State<'_, '_>, node: &Value) -> R {
 
 fn footnote_section(s: &mut State<'_, '_>, document: &Value) -> R {
     let mut out = String::new();
-    for child in footnote_definitions(document) {
+    let live = s.x.live_notes.clone();
+    for child in footnote_definitions(document, live.as_ref()) {
         let depth = std::mem::take(&mut s.x.link_depth);
         let body = blocks(s, children(child));
         s.x.link_depth = depth;
@@ -1214,6 +1219,7 @@ fn collapse_blank_lines(text: &str) -> String {
 fn run<'v>(
     x: &mut Exporter<'v>,
     ansi: bool,
+    use_colors: bool,
     keys: &Keys<'v>,
     before: &HashSet<(String, String)>,
 ) -> Result<(String, HashSet<(String, String)>), Error> {
@@ -1221,6 +1227,7 @@ fn run<'v>(
     let mut s = State {
         x,
         ansi,
+        use_colors,
         list_depth: 0,
         indent_base: 0,
         inline_level: 0,
@@ -1249,20 +1256,20 @@ fn run<'v>(
 }
 
 /// The text of a resolved tree: plain, or styled for a terminal.
-pub fn export_text(x: &mut Exporter<'_>, ansi: bool) -> R {
+pub fn export_text(x: &mut Exporter<'_>, ansi: bool, use_colors: bool) -> R {
     let keys = collect_keys(x.document);
     // A definition's line depends on whether the occurrences after it wrote its
     // expansion, so a document with one runs twice, the first time only to
     // learn that, with its losses and budget thrown away.
     if !keys.abbreviations {
-        return Ok(run(x, ansi, &keys, &HashSet::new())?.0);
+        return Ok(run(x, ansi, use_colors, &keys, &HashSet::new())?.0);
     }
     let entries = x.loss_count();
     let budget = x.derived_left;
     let reported = x.derived_reported;
-    let (_, expanded) = run(x, ansi, &keys, &HashSet::new())?;
+    let (_, expanded) = run(x, ansi, use_colors, &keys, &HashSet::new())?;
     x.truncate_losses(entries);
     x.derived_left = budget;
     x.derived_reported = reported;
-    Ok(run(x, ansi, &keys, &expanded)?.0)
+    Ok(run(x, ansi, use_colors, &keys, &expanded)?.0)
 }

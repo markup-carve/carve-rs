@@ -48,33 +48,6 @@ fn span_value(s: &ast::Span<'_>, key: &str, exact: bool) -> Option<String> {
         .map(|(name, value)| url::filter_value(name, value).to_string())
 }
 
-const QUOTE_KINDS: [(ast::SmartPunctuationKind, &str); 4] = [
-    (ast::SmartPunctuationKind::LeftDoubleQuote, "\u{201c}"),
-    (ast::SmartPunctuationKind::RightDoubleQuote, "\u{201d}"),
-    (ast::SmartPunctuationKind::LeftSingleQuote, "\u{2018}"),
-    (ast::SmartPunctuationKind::RightSingleQuote, "\u{2019}"),
-];
-
-/// A closing single quote between two letters is an apostrophe, which locale quotes leave as it is.
-fn is_apostrophe(nodes: &[Node<'_>], at: usize) -> bool {
-    let Some(Node::SmartPunctuation(s)) = nodes.get(at) else {
-        return false;
-    };
-    let (Some(Node::Text(before)), Some(Node::Text(after))) = (
-        at.checked_sub(1).and_then(|b| nodes.get(b)),
-        nodes.get(at + 1),
-    ) else {
-        return false;
-    };
-    s.kind == ast::SmartPunctuationKind::RightSingleQuote
-        && before
-            .value
-            .chars()
-            .next_back()
-            .is_some_and(char::is_alphabetic)
-        && after.value.chars().next().is_some_and(char::is_alphabetic)
-}
-
 /// The C2-H-075 span keys from inside out, with the attribute each value fills.
 pub(crate) const CORE_SEMANTIC_KEYS: crate::api::extensions::SemanticKeys = &[
     ("abbr", Some("title")),
@@ -101,27 +74,21 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     pub(super) fn inlines(&mut self, nodes: &'r [Node<'a>], out: &mut String) {
-        let quotes = self.opts.smart_typography && self.hook.is_some_and(|h| h.quotes().is_some());
-        for (at, n) in nodes.iter().enumerate() {
-            self.apostrophe = quotes && is_apostrophe(nodes, at);
+        for n in nodes {
             self.inline(n, out);
         }
-        self.apostrophe = false;
     }
 
     /// A quote that carries the glyph of its kind takes that of a registered `smartQuotes`.
     fn quote_glyph<'s>(&'s self, s: &'s ast::SmartPunctuation<'_>) -> &'s str {
-        let Some(quotes) = self.hook.and_then(|h| h.quotes()) else {
-            return s.glyph;
-        };
-        if self.apostrophe {
-            return s.glyph;
-        }
-        QUOTE_KINDS
-            .iter()
-            .position(|(kind, glyph)| *kind == s.kind && *glyph == s.glyph)
-            .and_then(|at| quotes.get(at))
-            .map_or(s.glyph, String::as_str)
+        crate::resolve::plain::quote_glyph(
+            s.kind,
+            s.glyph,
+            self.opts
+                .smart_typography
+                .then(|| self.hook.and_then(|h| h.quotes()))
+                .flatten(),
+        )
     }
 
     fn inline(&mut self, n: &'r Node<'a>, out: &mut String) {

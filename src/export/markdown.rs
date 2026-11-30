@@ -504,6 +504,9 @@ fn link(m: &mut State<'_, '_>, node: &Value) -> R {
             escape_text(&reference_label(node, key), false)
         ));
     }
+    if let Some(text) = m.x.comment_link_text(node) {
+        return Ok(escape_text(&text, false));
+    }
     if m.x.link_depth > 0 {
         return inlines(m, children(node));
     }
@@ -1299,25 +1302,20 @@ fn panel(m: &mut State<'_, '_>, node: &Value) -> R {
     ))
 }
 
+// Tree text can carry line breaks, but a Markdown heading is one line; authored spaces and tabs stay.
 fn heading_text(raw: &str) -> String {
-    let mut text = String::new();
-    let mut whitespace_start = None;
-    let trailing_hash_start = raw.trim_end_matches('#').len();
-    for (index, c) in raw.char_indices() {
-        if matches!(c, ' ' | '\t' | '\n') {
-            whitespace_start.get_or_insert(index);
-            continue;
-        }
-        if let Some(start) = whitespace_start.take() {
-            if !text.is_empty() {
-                if index == trailing_hash_start && !raw[start..index].contains('\n') {
-                    text.push_str(&raw[start..index]);
-                } else {
-                    text.push(' ');
-                }
+    let mut text = String::with_capacity(raw.len());
+    let mut in_break = false;
+    for c in raw.chars() {
+        if matches!(c, '\r' | '\n') {
+            if !in_break {
+                text.push(' ');
             }
+            in_break = true;
+        } else {
+            text.push(c);
+            in_break = false;
         }
-        text.push(c);
     }
     trim_line(&text).to_string()
 }
@@ -1712,7 +1710,8 @@ fn table(m: &mut State<'_, '_>, node: &Value) -> R {
 
 fn footnote_section(m: &mut State<'_, '_>, document: &Value) -> R {
     let mut out = String::new();
-    for child in footnote_definitions(document) {
+    let live = m.x.live_notes.clone();
+    for child in footnote_definitions(document, live.as_ref()) {
         let depth = std::mem::take(&mut m.x.link_depth);
         let body = blocks(m, children(child));
         m.x.link_depth = depth;

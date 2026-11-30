@@ -1,0 +1,787 @@
+//! GFM source forms that Comrak's HTML no longer carries (carve#7070).
+
+use comrak::nodes::{Node, NodeValue, Sourcepos};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
+
+#[derive(Default)]
+pub(super) struct Evidence {
+    media: Vec<Media>,
+    definitions: Vec<Definition>,
+    pub(super) notes: Vec<(String, String)>,
+}
+
+#[derive(Clone)]
+struct Media {
+    kind: &'static str,
+    href: String,
+    label: String,
+    key: Option<String>,
+    form: Option<&'static str>,
+    autolink: bool,
+}
+
+struct Definition {
+    key: String,
+    href: String,
+    tooltip: Option<String>,
+    /// The definition without its container prefixes, for the unused-note pass.
+    source: String,
+}
+
+pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
+    let mut evidence = Evidence::default();
+    let mut starts = vec![0];
+    for (at, byte) in source.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(at + 1);
+        }
+    }
+    let lines: Vec<_> = source.lines().collect();
+    let mut code_lines = HashSet::new();
+    let mut literal_lines = HashSet::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        if matches!(
+            data.value,
+            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) | NodeValue::Code(_)
+        ) {
+            code_lines.extend(data.sourcepos.start.line..=data.sourcepos.end.line);
+        }
+        if let NodeValue::Text(text) = &data.value {
+            mark_literal_lines(text, data.sourcepos, &lines, &mut literal_lines);
+        }
+        let (kind, href) = match &data.value {
+            NodeValue::Link(link) => ("link", &link.url),
+            NodeValue::Image(link) => ("image", &link.url),
+            _ => continue,
+        };
+        let Some(raw) = node_source(source, &starts, data.sourcepos) else {
+            continue;
+        };
+        let label = visible_label(node);
+        let autolink = kind == "link" && spelled_as_autolink(raw, &label);
+        let (key, form) = reference_form(raw);
+        evidence.media.push(Media {
+            kind,
+            href: href.to_owned(),
+            label,
+            key,
+            form,
+            autolink,
+        });
+    }
+    let text_lines = literal_lines.clone();
+    literal_lines.extend(&code_lines);
+    evidence.notes = note_definitions(source, &literal_lines);
+    evidence.definitions = scan_definitions(&lines, &code_lines, &text_lines, &literal_lines);
+    drop_unspellable_definitions(&mut evidence);
+    evidence
+}
+
+/// Definitions start only where no paragraph is open.
+fn scan_definitions(
+    lines: &[&str],
+    code_lines: &HashSet<usize>,
+    text_lines: &HashSet<usize>,
+    literal_lines: &HashSet<usize>,
+) -> Vec<Definition> {
+    let mut definitions = Vec::new();
+    let mut seen = HashSet::new();
+    let mut open = false;
+    let mut at = 0;
+    while let Some(&raw) = lines.get(at) {
+        let previous = at
+            .checked_sub(1)
+            .and_then(|above| lines.get(above))
+            .copied();
+        at += 1;
+        let content = source_content(raw);
+        if code_lines.contains(&at) || content.is_empty() || closes_block(content) {
+            open = false;
+            continue;
+        }
+        open &= !starts_block(raw, previous);
+        if open || text_lines.contains(&at) {
+            open = true;
+            continue;
+        }
+        let Some(definition) = definition_at(lines, at - 1, literal_lines) else {
+            open = true;
+            continue;
+        };
+        at += definition.source.lines().count().saturating_sub(1);
+        if seen.insert(definition.key.to_lowercase()) {
+            definitions.push(definition);
+        }
+    }
+    definitions
+}
+
+fn quote_depth(line: &str) -> usize {
+    line.trim_start()
+        .bytes()
+        .take_while(|b| matches!(b, b'>' | b' '))
+        .filter(|&b| b == b'>')
+        .count()
+}
+
+/// A line that cannot continue the paragraph above it: a new list item, a deeper
+/// quote, an ATX heading or a fence.
+fn starts_block(line: &str, previous: Option<&str>) -> bool {
+    let content = source_content(line);
+    list_marker(content).is_some()
+        || interrupts_paragraph(content)
+        || previous.is_some_and(|above| quote_depth(line) > quote_depth(above))
+}
+
+/// A one-line block after which a definition may start: an ATX heading, a
+/// thematic break or a setext underline.
+fn closes_block(content: &str) -> bool {
+    let marks = content.trim_end_matches(['-', '=', '*', '_', ' ']);
+    marks.is_empty() || (interrupts_paragraph(content) && content.starts_with('#'))
+}
+
+/// A destination with whitespace has no definition spelling; its references stay inline links.
+fn drop_unspellable_definitions(evidence: &mut Evidence) {
+    let mut dropped = HashSet::new();
+    evidence.definitions.retain(|definition| {
+        let keep = !definition.href.contains([' ', '\t', '\n', '\r']);
+        if !keep {
+            dropped.insert(definition.key.to_lowercase());
+        }
+        keep
+    });
+    if dropped.is_empty() {
+        return;
+    }
+    for entry in &mut evidence.media {
+        if entry
+            .key
+            .as_ref()
+            .is_some_and(|key| dropped.contains(&key.to_lowercase()))
+        {
+            entry.key = None;
+            entry.form = None;
+        }
+    }
+}
+
+fn mark_literal_lines(text: &str, pos: Sourcepos, lines: &[&str], marked: &mut HashSet<usize>) {
+    for line in pos.start.line..=pos.end.line {
+        if lines
+            .get(line.saturating_sub(1))
+            .is_some_and(|source_line| {
+                let content = source_content(source_line);
+                !content.is_empty() && text.contains(content)
+            })
+        {
+            marked.insert(line);
+        }
+    }
+}
+
+fn source_content(mut line: &str) -> &str {
+    line = line.trim_start();
+    while let Some(after) = line.strip_prefix('>') {
+        line = after.trim_start();
+    }
+    line.trim_end()
+}
+
+fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, String)> {
+    let lines: Vec<_> = source.lines().collect();
+    let mut notes = Vec::new();
+    let mut at = 0;
+    while let Some(&line) = lines.get(at) {
+        at += 1;
+        if code_lines.contains(&at) {
+            continue;
+        }
+        let text = without_containers(line);
+        let Some((key, _)) = text
+            .strip_prefix("[^")
+            .and_then(|after| after.split_once("]:"))
+        else {
+            continue;
+        };
+        if key.is_empty() {
+            continue;
+        }
+        let start = at - 1;
+        let body = if std::ptr::eq(text.as_ptr(), line.trim_start().as_ptr()) {
+            at = top_level_note_end(&lines, at);
+            lines.get(start..at).unwrap_or(&[]).join("\n")
+        } else {
+            let (body, end) = contained_note(&lines, start, text);
+            at = end;
+            body
+        };
+        notes.push((key.to_owned(), body));
+    }
+    notes
+}
+
+fn without_containers(line: &str) -> &str {
+    let mut text = source_content(line);
+    while let Some(after) = list_marker(text) {
+        text = source_content(after);
+    }
+    text
+}
+
+fn top_level_note_end(lines: &[&str], mut at: usize) -> usize {
+    while lines.get(at).is_some_and(|line| {
+        line.trim().is_empty()
+            || line.starts_with("    ")
+            || line.starts_with('\t')
+            || lazy_line(lines.get(at - 1).copied().unwrap_or(""), line)
+    }) {
+        at += 1;
+    }
+    at
+}
+
+/// A note inside a quote or list item, without its container prefixes: its
+/// paragraph runs over the lines that continue it.
+fn contained_note(lines: &[&str], start: usize, first: &str) -> (String, usize) {
+    let mut body = first.to_owned();
+    let mut previous = first;
+    let depth = lines.get(start).map_or(0, |line| {
+        let offset = (first.as_ptr() as usize).saturating_sub(line.as_ptr() as usize);
+        line.get(..offset)
+            .map_or(0, |prefix| prefix.matches('>').count())
+    });
+    let mut at = start + 1;
+    while let Some(&line) = lines.get(at) {
+        let content = source_content(line);
+        if content.is_empty()
+            || quote_depth(line) > depth
+            || list_marker(content).is_some()
+            || !lazy_line(previous, content)
+        {
+            break;
+        }
+        body.push('\n');
+        body.push_str(content);
+        previous = content;
+        at += 1;
+    }
+    (body, at)
+}
+
+/// A paragraph continuation line that no block start interrupts.
+fn lazy_line(previous: &str, line: &str) -> bool {
+    let text = line.trim_start();
+    !previous.trim().is_empty()
+        && !text.starts_with("[^")
+        && !text.starts_with('>')
+        && !interrupts_paragraph(text)
+        && list_marker(text).is_none()
+        && !matches!(text, "-" | "*" | "+")
+}
+
+/// An ATX heading or a code fence opener, the block starts that end a paragraph.
+fn interrupts_paragraph(text: &str) -> bool {
+    let hashes = text.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&hashes)
+        && text[hashes..]
+            .chars()
+            .next()
+            .is_none_or(char::is_whitespace)
+    {
+        return true;
+    }
+    ['`', '~'].into_iter().any(|fence| {
+        let run = text.chars().take_while(|&c| c == fence).count();
+        run >= 3 && (fence == '~' || !text[run..].contains('`'))
+    })
+}
+
+fn node_source<'a>(source: &'a str, starts: &[usize], pos: Sourcepos) -> Option<&'a str> {
+    let start = starts
+        .get(pos.start.line.checked_sub(1)?)?
+        .checked_add(pos.start.column.checked_sub(1)?)?;
+    let end = starts
+        .get(pos.end.line.checked_sub(1)?)?
+        .checked_add(pos.end.column)?;
+    source.get(start..end)
+}
+
+/// An angle autolink whose text reads back as written: no character reference,
+/// backslash or backtick, which Carve's autolink cannot spell (carve-js
+/// `spelledAsAutolink`).
+fn spelled_as_autolink(raw: &str, label: &str) -> bool {
+    raw.strip_prefix('<')
+        .and_then(|r| r.strip_suffix('>'))
+        .is_some_and(|inner| inner == label)
+        && !label.contains(['\\', '`'])
+        && !label.contains("](")
+}
+
+fn visible_label(node: Node<'_>) -> String {
+    let mut out = String::new();
+    for child in node.descendants().skip(1) {
+        match &child.data.borrow().value {
+            NodeValue::Text(value) => out.push_str(value),
+            NodeValue::Code(value) => out.push_str(&value.literal),
+            NodeValue::SoftBreak | NodeValue::LineBreak => out.push('\n'),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn reference_form(raw: &str) -> (Option<String>, Option<&'static str>) {
+    let text = raw.strip_prefix('!').unwrap_or(raw);
+    if !text.starts_with('[') || !text.ends_with(']') {
+        return (None, None);
+    }
+    let Some(label_end) = closing_bracket(text) else {
+        return (None, None);
+    };
+    let label = text.get(1..label_end).unwrap_or("");
+    let suffix = text.get(label_end + 1..).unwrap_or("");
+    let (key, form) = if suffix == "[]" {
+        (label, "collapsed")
+    } else if let Some(key) = suffix.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        (key, "full")
+    } else if suffix.is_empty() {
+        (
+            label,
+            if is_alert_label(label) {
+                "collapsed"
+            } else {
+                "shortcut"
+            },
+        )
+    } else {
+        return (None, None);
+    };
+    let key = spellable_key(&crate::chars::fold_label(&decoded(key)));
+    if key.is_empty() {
+        (None, None)
+    } else {
+        (Some(key), Some(form))
+    }
+}
+
+fn closing_bracket(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for (at, c) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+            continue;
+        }
+        if c == '[' {
+            depth += 1;
+        }
+        if c == ']' {
+            depth = depth.checked_sub(1)?;
+            if depth == 0 {
+                return Some(at);
+            }
+        }
+    }
+    None
+}
+
+fn is_alert_label(label: &str) -> bool {
+    matches!(
+        label,
+        "!NOTE" | "!TIP" | "!IMPORTANT" | "!WARNING" | "!CAUTION"
+    )
+}
+
+/// Backslash escapes, then character references, as an HTML text node reads them.
+fn decoded(value: &str) -> String {
+    let text = unescape(value);
+    if !text.contains('&') {
+        return text;
+    }
+    let dom =
+        crate::import::parse::fragment(&format!("<span>{}</span>", text.replace('<', "&lt;")));
+    dom.children(dom.root)
+        .iter()
+        .map(|&child| dom.plain(child))
+        .collect()
+}
+
+/// A Carve key is raw label text: the brackets and backslashes the unescaped label holds are escaped again.
+fn spellable_key(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    for c in key.chars() {
+        if matches!(c, '\\' | '[' | ']') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn unescape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                if next.is_ascii_punctuation() {
+                    out.push(next);
+                } else {
+                    out.push('\\');
+                    out.push(next);
+                }
+            } else {
+                out.push('\\');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn definition_at(lines: &[&str], at: usize, literal_lines: &HashSet<usize>) -> Option<Definition> {
+    let mut text = source_content(lines.get(at)?);
+    while let Some(after) = list_marker(text) {
+        text = after.trim_start();
+    }
+    if !text.starts_with('[') || text.starts_with("[^") {
+        return None;
+    }
+    let (candidate, end) = definition_label(lines, at, text, literal_lines)?;
+    let close = closing_bracket(&candidate)?;
+    let key = candidate.get(1..close)?;
+    let rest = candidate.get(close + 1..)?.strip_prefix(':')?.trim_start();
+    if key.is_empty() {
+        return None;
+    }
+    let key = spellable_key(&crate::chars::fold_label(&decoded(key)));
+    let (rest, value_at) = if rest.is_empty() {
+        let next = definition_source_line(lines, end + 1, literal_lines).unwrap_or("");
+        if next.is_empty() {
+            (rest, end)
+        } else {
+            (next.trim_start(), end + 1)
+        }
+    } else {
+        (rest, end)
+    };
+    let following = title_lines(lines, value_at + 1, literal_lines);
+    let (mut definition, title_lines) = definition_value(key, rest, &following)?;
+    let last = value_at + title_lines;
+    definition.source = std::iter::once(text)
+        .chain(
+            (at + 1..=last).filter_map(|line| definition_source_line(lines, line, literal_lines)),
+        )
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(definition)
+}
+
+/// The lines a title may continue over: up to a blank line or a block start.
+fn title_lines<'a>(lines: &[&'a str], from: usize, literal_lines: &HashSet<usize>) -> Vec<&'a str> {
+    (from..)
+        .map_while(|line| definition_source_line(lines, line, literal_lines))
+        .take_while(|line| {
+            !line.is_empty() && list_marker(line).is_none() && !interrupts_paragraph(line)
+        })
+        .collect()
+}
+
+fn definition_label(
+    lines: &[&str],
+    at: usize,
+    first: &str,
+    literal_lines: &HashSet<usize>,
+) -> Option<(String, usize)> {
+    let mut candidate = first.to_owned();
+    let mut end = at;
+    while closing_bracket(&candidate).is_none() {
+        if candidate.len() >= 1000 {
+            return None;
+        }
+        end += 1;
+        let next = definition_source_line(lines, end, literal_lines)?;
+        if next.is_empty() {
+            return None;
+        }
+        candidate.push(' ');
+        candidate.push_str(next);
+    }
+    Some((candidate, end))
+}
+
+fn definition_source_line<'a>(
+    lines: &[&'a str],
+    at: usize,
+    literal_lines: &HashSet<usize>,
+) -> Option<&'a str> {
+    if literal_lines.contains(&(at + 1)) {
+        return None;
+    }
+    lines.get(at).map(|line| source_content(line))
+}
+
+/// The definition and how many lines below the destination line its title takes.
+fn definition_value(key: String, rest: &str, following: &[&str]) -> Option<(Definition, usize)> {
+    let (href, tail) = if let Some(after) = rest.strip_prefix('<') {
+        after.split_once('>')?
+    } else {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        rest.split_at(end)
+    };
+    let (tooltip, title_lines) = if tail.trim().is_empty() {
+        // A title below that does not parse leaves the definition without one.
+        match following.split_first() {
+            Some((first, more)) => title(first, more).map_or((None, 0), |(t, n)| (Some(t), n + 1)),
+            None => (None, 0),
+        }
+    } else if tail.starts_with(char::is_whitespace) {
+        let (t, n) = title(tail.trim_start(), following)?;
+        (Some(t), n)
+    } else {
+        return None;
+    };
+    Some((
+        Definition {
+            key,
+            href: super::hub::authored_destination(&decoded(href), false),
+            tooltip,
+            source: String::new(),
+        },
+        title_lines,
+    ))
+}
+
+fn list_marker(text: &str) -> Option<&str> {
+    let rest = if let Some(rest) = text
+        .strip_prefix(['-', '+', '*'])
+        .filter(|rest| rest.starts_with([' ', '\t']))
+    {
+        rest
+    } else {
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        if !(1..=9).contains(&digits) {
+            return None;
+        }
+        text.get(digits..)?.strip_prefix(['.', ')'])?
+    };
+    rest.strip_prefix([' ', '\t'])
+}
+
+/// A link title that opens `first` and may continue over `more`, with only
+/// whitespace after its closer; also the number of `more` lines it takes.
+fn title(first: &str, more: &[&str]) -> Option<(String, usize)> {
+    let (open, close) = match first.chars().next()? {
+        '"' => ('"', '"'),
+        '\'' => ('\'', '\''),
+        '(' => ('(', ')'),
+        _ => return None,
+    };
+    let mut value = String::new();
+    let mut escaped = false;
+    for (index, line) in std::iter::once(&first[1..])
+        .chain(more.iter().copied())
+        .enumerate()
+    {
+        if index > 0 {
+            value.push('\n');
+        }
+        for (at, c) in line.char_indices() {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == close {
+                return line[at + 1..]
+                    .trim()
+                    .is_empty()
+                    .then(|| (decoded(&value), index));
+            } else if open == '(' && c == '(' {
+                return None;
+            }
+            value.push(c);
+        }
+        escaped = false;
+    }
+    None
+}
+
+pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
+    if evidence.media.is_empty() && evidence.definitions.is_empty() && evidence.notes.is_empty() {
+        return;
+    }
+    let mut media = evidence.media.clone();
+    let mut queues = MediaQueues::new();
+    for (index, entry) in media.iter().enumerate() {
+        queues
+            .entry((
+                entry.kind.to_owned(),
+                percent_decode(&entry.href),
+                entry.label.clone(),
+            ))
+            .or_default()
+            .push_back(index);
+    }
+    for child in children.iter_mut() {
+        restore_node(child, &mut media, &mut queues);
+    }
+    restore_unused_notes(children, evidence);
+    let policy = crate::options::UrlPolicy::default();
+    for definition in &evidence.definitions {
+        if !crate::html::url::allowed(&definition.href, &policy) {
+            continue;
+        }
+        let mut value = json!({"type":"link_reference_definition", "namespace":"link",
+            "key":definition.key, "href":definition.href});
+        if let Some(tooltip) = &definition.tooltip {
+            if let Some(map) = value.as_object_mut() {
+                map.insert("tooltip".into(), tooltip.clone().into());
+            }
+        }
+        children.push(value);
+    }
+}
+
+/// Comrak renders a footnote only after a call; an unused note is imported from a
+/// synthetic document that calls it, with every note and allowed definition.
+fn restore_unused_notes(children: &mut Vec<Value>, evidence: &Evidence) {
+    let mut present: HashSet<String> = children
+        .iter()
+        .filter(|child| child.get("type").and_then(Value::as_str) == Some("footnote"))
+        .filter_map(|child| child.get("key").and_then(Value::as_str))
+        .map(str::to_lowercase)
+        .collect();
+    let missing: Vec<&str> = evidence
+        .notes
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .filter(|key| !present.contains(&key.to_lowercase()))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let calls: Vec<String> = missing.iter().map(|key| format!("[^{key}]")).collect();
+    let policy = crate::options::UrlPolicy::default();
+    let sources: Vec<&str> = evidence
+        .notes
+        .iter()
+        .map(|(_, source)| source.as_str())
+        .chain(
+            evidence
+                .definitions
+                .iter()
+                .filter(|definition| crate::html::url::allowed(&definition.href, &policy))
+                .map(|definition| definition.source.as_str()),
+        )
+        .collect();
+    let synthetic = format!("{}\n\n{}\n", calls.join(" "), sources.join("\n\n"));
+    let Some(tree) = super::hub::import_notes(&synthetic) else {
+        return;
+    };
+    for node in tree
+        .get("children")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let fresh = node["type"] == "footnote"
+            && node["key"]
+                .as_str()
+                .is_some_and(|key| present.insert(key.to_lowercase()));
+        if fresh {
+            children.push(node.clone());
+        }
+    }
+}
+
+fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues) {
+    let kind = node["type"].as_str().unwrap_or("");
+    if kind == "link" || kind == "image" {
+        let href = node[if kind == "link" { "href" } else { "src" }]
+            .as_str()
+            .unwrap_or("");
+        let label = if kind == "link" {
+            text_of(&node["children"])
+        } else {
+            node["alt"].as_str().unwrap_or("").to_owned()
+        };
+        let key = (kind.to_owned(), percent_decode(href), label.clone());
+        if let Some(entry) = queues
+            .get_mut(&key)
+            .and_then(VecDeque::pop_front)
+            .and_then(|index| media.get_mut(index))
+        {
+            if entry.autolink {
+                let authored = entry.href.clone();
+                *node = json!({"type":"autolink", "href":authored});
+                if label != authored {
+                    node["text"] = label.into();
+                }
+                return;
+            }
+            if let (Some(key), Some(form)) = (&entry.key, entry.form) {
+                if let Some(map) = node.as_object_mut() {
+                    map.insert("key".into(), key.clone().into());
+                    map.insert("namespace".into(), "link".into());
+                    map.insert("refForm".into(), form.into());
+                    map.remove("tooltip");
+                }
+            }
+        }
+    }
+    if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children {
+            restore_node(child, media, queues);
+        }
+    }
+}
+
+fn text_of(nodes: &Value) -> String {
+    let mut out = String::new();
+    if let Some(nodes) = nodes.as_array() {
+        for node in nodes {
+            if let Some(text) = node["value"].as_str() {
+                out.push_str(text);
+            } else if node["type"] == "soft_break" || node["type"] == "hard_break" {
+                out.push('\n');
+            } else if node["type"] == "image" {
+                out.push_str(node["alt"].as_str().unwrap_or(""));
+            } else if let Some(children) = node.get("children") {
+                out.push_str(&text_of(children));
+            }
+        }
+    }
+    out
+}
+
+fn percent_decode(value: &str) -> String {
+    let mut out = Vec::with_capacity(value.len());
+    let bytes = value.as_bytes();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        if byte == b'%' {
+            if let (Some(a), Some(b)) = (
+                bytes.get(at + 1).and_then(|b| (*b as char).to_digit(16)),
+                bytes.get(at + 2).and_then(|b| (*b as char).to_digit(16)),
+            ) {
+                if let Ok(decoded) = u8::try_from(a * 16 + b) {
+                    out.push(decoded);
+                    at += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(byte);
+        at += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| value.to_owned())
+}

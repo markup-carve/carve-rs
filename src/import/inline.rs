@@ -411,7 +411,13 @@ impl Cx {
                 out.push(item);
                 continue;
             }
-            if kept {
+            let reportable = item.get("attrs").is_some()
+                || item.get("dir").is_some()
+                || item
+                    .get("lang")
+                    .and_then(Value::as_str)
+                    .is_some_and(|lang| !lang.is_empty());
+            if reportable {
                 let tag = self.dom.tag_name(id);
                 self.report(
                     id,
@@ -989,6 +995,8 @@ impl Cx {
         if let Some((key, _)) = &reference {
             self.define(key, safe.as_deref(), id);
         }
+        // C2-M-051: a link that falls back to a span keeps its `title` as an attribute of the span.
+        let span = safe.is_none() && reference.is_none();
         let mut m = node("link");
         m.insert("children".into(), Value::Array(children));
         if let Some(s) = &safe {
@@ -996,6 +1004,7 @@ impl Cx {
         }
         // C2-H-141: the title of a reference is that of its definition.
         if reference.is_none()
+            && !span
             && let Some(t) = self.dom.attr(id, "title")
         {
             m.insert("tooltip".into(), t.into());
@@ -1005,13 +1014,14 @@ impl Cx {
             m.insert("namespace".into(), "link".into());
             m.insert("refForm".into(), (*form).into());
         }
-        self.attrs(id, &["href", "title"], false).apply(&mut m);
+        let dropped: &[&str] = if span { &["href"] } else { &["href", "title"] };
+        self.attrs(id, dropped, false).apply(&mut m);
         with_destination(Value::Object(m))
     }
 
     pub(crate) fn html_image(&mut self, id: Id) -> Vec<Value> {
         let src = self.dom.attr(id, "src").map(str::to_string);
-        let absent = src.is_none();
+        let present = src.is_some();
         let safe = src.and_then(|s| self.safe_url(id, &s));
         let long = self.dom.attr(id, "longdesc").map(str::to_string);
         let long_safe = long.and_then(|l| self.safe_url(id, &l));
@@ -1019,20 +1029,15 @@ impl Cx {
         if let Some((key, _)) = &reference {
             self.define(key, safe.as_deref(), id);
         }
+        // C2-M-050: an absent `src` keeps the image; only a denied one falls back to its alt text (C2-M-051).
+        if present && safe.is_none() && reference.is_none() {
+            return self.denied_image(id, long_safe.is_some());
+        }
         let mut m = node("image");
         if let Some(s) = &safe {
             m.insert("src".into(), s.clone().into());
         }
-        // C2-M-050: no `alt` attribute leaves the alt unknown; an empty one is decorative.
-        match self.dom.attr(id, "alt") {
-            Some("") => {
-                m.insert("decorative".into(), true.into());
-            }
-            Some(alt) => {
-                m.insert("alt".into(), alt.into());
-            }
-            None => {}
-        }
+        self.image_alt(id, &mut m);
         if reference.is_none()
             && let Some(t) = self.dom.attr(id, "title")
         {
@@ -1049,10 +1054,32 @@ impl Cx {
         }
         self.attrs(id, &["src", "alt", "title", "longdesc"], false)
             .apply(&mut m);
-        // C2-M-050: an absent `src` keeps the image; only a denied one falls back to its alt text (C2-M-051).
-        if absent {
-            return vec![Value::Object(m)];
+        vec![Value::Object(m)]
+    }
+
+    /// C2-M-050: no `alt` attribute leaves the alt unknown; an empty one is decorative.
+    fn image_alt(&self, id: Id, m: &mut Map<String, Value>) {
+        match self.dom.attr(id, "alt") {
+            Some("") => {
+                m.insert("decorative".into(), true.into());
+            }
+            Some(alt) => {
+                m.insert("alt".into(), alt.into());
+            }
+            None => {}
         }
+    }
+
+    /// C2-M-051: the span of a denied image keeps its `title` and an allowed `longdesc` as attributes.
+    fn denied_image(&mut self, id: Id, long_allowed: bool) -> Vec<Value> {
+        let mut m = node("image");
+        self.image_alt(id, &mut m);
+        let dropped: &[&str] = if long_allowed {
+            &["src", "alt"]
+        } else {
+            &["src", "alt", "longdesc"]
+        };
+        self.attrs(id, dropped, false).apply(&mut m);
         with_destination(Value::Object(m))
     }
 }
@@ -1553,15 +1580,21 @@ pub(crate) fn link_forms(dom: &super::dom::Dom, id: Id) -> Vec<&'static str> {
 /// A link with no destination and no key becomes its text; an image its alt.
 fn with_destination(v: Value) -> Vec<Value> {
     let kind = ty(&v);
-    let attrs = v.get("attrs").cloned();
-    let span = |children: Vec<Value>| match &attrs {
-        None => children,
-        Some(a) => {
-            let mut m = node("span");
-            m.insert("children".into(), Value::Array(children));
-            m.insert("attrs".into(), a.clone());
-            vec![Value::Object(m)]
+    // The span keeps the attributes, the language and the direction of the node it stands for.
+    let span = |children: Vec<Value>| {
+        let carried: Vec<(&str, &Value)> = ["attrs", "lang", "dir"]
+            .into_iter()
+            .filter_map(|k| v.get(k).map(|x| (k, x)))
+            .collect();
+        if carried.is_empty() {
+            return children;
         }
+        let mut m = node("span");
+        m.insert("children".into(), Value::Array(children));
+        for (k, x) in carried {
+            m.insert(k.into(), x.clone());
+        }
+        vec![Value::Object(m)]
     };
     if kind == "link" && v.get("href").is_none() && v.get("key").is_none() {
         return span(

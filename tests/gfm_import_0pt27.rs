@@ -1,5 +1,5 @@
 //! 0.1 GFM import behavior carried into the 0.2 hub (carve#7056, carve#7043,
-//! carve#7101, carve#7113, carve#7114, carve#7052).
+//! carve#7101, carve#7113, carve#7114, carve#7052, carve#7039).
 
 use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions, Options};
 
@@ -139,7 +139,7 @@ fn an_escaped_plus_email_keeps_its_link() {
         (r"a <x\+y@b.co> b", r"a <[x+y@b.co](mailto:x+y@b.co)> b"),
         (r"\<x\+y@b.co>", r"<[x+y@b.co](mailto:x+y@b.co)>"),
         (r"`<x\+y@b.co>`", r"`<x\+y@b.co>`"),
-        (r"<x\+y@-b.co>", r"<x+[y@-b.co](mailto:y@-b.co)>"),
+        (r"<x\+y@-b.co>", r"<[x+y@-b.co](mailto:x+y@-b.co)>"),
     ] {
         assert_eq!(gfm(source).trim_end(), expected, "{source:?}");
     }
@@ -156,11 +156,11 @@ fn image_alt_keeps_footnote_shaped_text() {
     for (source, expected) in [
         (
             "![x [^a|b]][i]\n\n[i]: /i\n[^a|b]: Note.\n",
-            "![x [^a|b]](/i)\n",
+            "![x [^a|b]][i]\n\n[^a%7Cb]: Note.\n\n[i]: /i\n",
         ),
         (
             "![x [^n] y [^n]](/i)\n\n[^n]: Note.\n",
-            "![x [^n] y [^n]](/i)\n",
+            "![x [^n] y [^n]](/i)\n\n[^n]: Note.\n",
         ),
         (
             "![x [^n]](/i) and text[^n]\n\n[^n]: Note.\n",
@@ -204,5 +204,92 @@ fn a_quote_past_the_block_depth_cap_keeps_its_mark_as_text() {
         ),
     ] {
         assert_eq!(gfm(&source), expected, "{source:?}");
+    }
+}
+
+/// carve-js 0.2 `gfm-email-escapes.ts`, the reading carve-php ports: every email literal that holds
+/// an escaped plus keeps its link, bracketed or bare (carve#7113).
+#[test]
+fn a_bare_escaped_plus_email_keeps_its_link() {
+    for (source, expected) in [
+        (
+            "foo\\+@bar.example.com\n",
+            "[foo+\\@bar.example.com](mailto:foo+@bar.example.com)\n",
+        ),
+        (
+            "x\\+y\\+z@bar.example.com\n",
+            "[x+y+z@bar.example.com](mailto:x+y+z@bar.example.com)\n",
+        ),
+        (
+            "see foo\\+bar@x.com now\n",
+            "see [foo+bar@x.com](mailto:foo+bar@x.com) now\n",
+        ),
+        ("a\\.b\\+c@x.com\n", "[a.b+c@x.com](mailto:a.b+c@x.com)\n"),
+        ("\\_a\\+b@x.com\n", "[_a+b@x.com](mailto:_a+b@x.com)\n"),
+        ("/a\\+b@c.de\n", "/[a+b@c.de](mailto:a+b@c.de)\n"),
+        ("*foo\\+@x.com*\n", "/[foo+\\@x.com](mailto:foo+@x.com)/\n"),
+        (
+            "<x foo\\+@x.com>\n",
+            "<x [foo+\\@x.com](mailto:foo+@x.com)>\n",
+        ),
+        ("- a\\+b@x.com\n", "- [a+b@x.com](mailto:a+b@x.com)\n"),
+        (
+            "| a\\+b@x.com | z |\n|---|---|\n",
+            "|= [a+b@x.com](mailto:a+b@x.com) |= z |\n",
+        ),
+        ("[x a\\+@b.cd](/u)\n", "[x a+\\@b.cd](/u)\n"),
+        ("`foo\\+@x.com`\n", "`foo\\+@x.com`\n"),
+    ] {
+        assert_eq!(gfm(source), expected, "{source:?}");
+    }
+}
+
+/// carve-js `spelledAsAutolink`: an angle autolink with a backslash, a backtick or `](` in its
+/// text, or an escape that stops it being one, keeps the link form.
+#[test]
+fn an_autolink_carve_cannot_spell_stays_a_link() {
+    for (source, expected) in [
+        ("<https://x/a\\b>\n", "[https://x/a\\b](https://x/a\\b)\n"),
+        ("<https://x/`a`>\n", "[https://x/\\`a\\`](https://x/`a`)\n"),
+        (
+            "<https://x/a](b>\n",
+            "[https://x/a\\](b](https://x/a%5D\\(b)\n",
+        ),
+        ("<https://x/a>\n", "<https://x/a>\n"),
+        ("<foo@bar.com>\n", "<foo@bar.com>\n"),
+        (
+            "| <https://e.com/a\\\\|b> | z |\n|---|---|\n",
+            "|= [https://e.com/a\\\\\\|b](https://e.com/a\\%7Cb) |= z |\n",
+        ),
+    ] {
+        assert_eq!(gfm(source), expected, "{source:?}");
+    }
+}
+
+/// A definition destination with a space keeps its reference form; the space is encoded
+/// as in carve-js (carve#7043).
+#[test]
+fn a_reference_definition_keeps_an_encoded_space() {
+    for (source, expected) in [
+        ("[x][r]\n\n[r]: <é b>\n", "[x][r]\n\n[r]: é%20b\n"),
+        ("- [x][r]\n\n[r]: <a\tb>\n", "- [x][r]\n\n[r]: a%09b\n"),
+        ("[x](<a\u{a0}b>)\n", "[x](a\u{a0}b)\n"),
+    ] {
+        assert_eq!(gfm(source), expected, "{source:?}");
+    }
+}
+
+/// 0.1.18 PHP case `F1` of `AMarkdownDestinationKeepsWhatCarveReadsLiterallyTest.php` (carve#7039).
+#[test]
+fn an_autolink_in_link_text_keeps_the_outer_link() {
+    for (source, expected) in [
+        (
+            "[x <https://e.com/a]b> y](/u)\n",
+            "[x https://e.com/a\\]b y](/u)\n",
+        ),
+        ("[<foo@bar.com>](/u)\n", "[foo@bar.com](/u)\n"),
+        ("[<https://x/a\\b>](/u)\n", "[https://x/a\\b](/u)\n"),
+    ] {
+        assert_eq!(gfm(source), expected, "{source:?}");
     }
 }

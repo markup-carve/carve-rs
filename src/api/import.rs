@@ -519,6 +519,9 @@ impl super::Carve {
         let has_local_fragment = format == super::ImportFormat::Gfm && html.contains("href=\"#");
         let mut imported = run(&html, true, opts.adapter, false, None)?;
         imported.tree = super::hub::finish(imported.tree, &sink);
+        if format == super::ImportFormat::Gfm {
+            super::hub::resolve_abbreviations(&mut imported.tree);
+        }
         imported.facts = None;
         // The library's own line breaks are no whitespace of the input, and a
         // range would index the intermediate HTML.

@@ -424,6 +424,11 @@ impl TokenSink for Located {
             Token::NullCharacterToken => self.chars(end),
             Token::EOFToken | Token::ParseError(_) => {}
         }
+        // C2-M-003: U+0000 in text is U+FFFD, where the tree builder drops it in body text.
+        let token = match token {
+            Token::NullCharacterToken => Token::CharacterTokens(StrTendril::from_slice("\u{fffd}")),
+            other => other,
+        };
         let result = self.tb.process_token(token, line);
         if let Current::End(_, e) = t.current.get() {
             self.close(e);

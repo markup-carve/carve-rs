@@ -3,7 +3,7 @@
 
 mod adapter;
 mod align;
-mod attrs;
+pub(crate) mod attrs;
 mod blocks;
 pub(crate) mod dom;
 mod inline;

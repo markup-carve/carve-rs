@@ -585,7 +585,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Cow::Borrowed("<li>")
         } else {
             let mut el = self.el(i.attrs, i.lang, n);
-            let head = Self::item_task(i, ordered, &mut el);
+            let head = self.item_task(i, ordered, &mut el);
             let mut open = String::from("<li");
             el.write_into(self.filter(), &mut open);
             open.push('>');
@@ -723,7 +723,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         false
     }
 
-    fn item_task(i: &ast::ListItem, ordered: bool, el: &mut El<'_>) -> String {
+    fn item_task(&self, i: &ast::ListItem, ordered: bool, el: &mut El<'_>) -> String {
         let Some(task) = &i.task else {
             return String::new();
         };
@@ -736,11 +736,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if !ordered {
             el.style_before = Some("list-style: none".into());
         }
-        Self::task_box(&*i.children, state.is_some_and(|s| s.3))
+        self.task_box(&*i.children, state.is_some_and(|s| s.3))
     }
 
     /// The checkbox of a task item (C2-H-032, C2-H-174).
-    fn task_box(children: &[Node], checked: bool) -> String {
+    fn task_box(&self, children: &[Node], checked: bool) -> String {
         let mut texts = Vec::new();
         for c in children {
             let children = match c {
@@ -749,7 +749,16 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 _ => None,
             };
             if let Some(children) = children {
-                texts.push(crate::resolve::plain::text_of(children));
+                let quotes = self
+                    .opts
+                    .smart_typography
+                    .then(|| self.hook.and_then(|h| h.quotes()))
+                    .flatten();
+                texts.push(crate::resolve::plain::text_of_with_style(
+                    children,
+                    quotes,
+                    self.opts.smart_typography,
+                ));
             }
         }
         let label = texts.join(" ");
