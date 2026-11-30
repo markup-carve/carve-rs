@@ -80,19 +80,24 @@ fn escape_attribute(text: &str) -> String {
     escape_html(text).replace('"', "&quot;")
 }
 
-/// The reference engine reads a neighbor as one UTF-16 unit: half of a surrogate pair is neither space nor punctuation.
-fn utf16_neighbor(c: Option<&char>) -> Option<char> {
-    c.map(|&c| if c.len_utf16() == 1 { c } else { 'a' })
-}
-
 /// Literal underscores need an escape only where a later underscore can close a GFM emphasis run.
 fn underscore_roles(value: &[char], at: usize) -> u8 {
-    let before = utf16_neighbor(at.checked_sub(1).and_then(|b| value.get(b)));
-    let after = utf16_neighbor(value.get(at + 1));
-    let left = flanks(before, after, true);
-    let right = flanks(before, after, false);
-    u8::from(left && (!right || before.is_some_and(is_punctuation)))
-        | u8::from(right && (!left || after.is_some_and(is_punctuation))) << 1
+    let before = at.checked_sub(1).and_then(|b| value.get(b)).copied();
+    let after = value.get(at + 1).copied();
+    let (before_edge, after_edge) = (is_edge(before), is_edge(after));
+    let before_punctuation = before.map_or(0, punctuation_readers);
+    let after_punctuation = after.map_or(0, punctuation_readers);
+    let mut roles = 0;
+    // An underscore one reader pairs needs its escape (carve#7180); the roles of every reader are joined.
+    for reader in [1, 2, 4] {
+        let punctuation_before = before_punctuation & reader != 0;
+        let punctuation_after = after_punctuation & reader != 0;
+        let left = !after_edge && (!punctuation_after || before_edge || punctuation_before);
+        let right = !before_edge && (!punctuation_before || after_edge || punctuation_after);
+        roles |= u8::from(left && (!right || punctuation_before))
+            | u8::from(right && (!left || punctuation_after)) << 1;
+    }
+    roles
 }
 
 fn paired_underscores(value: &[char]) -> HashSet<usize> {
@@ -775,16 +780,55 @@ fn delimited_node(m: &mut State<'_, '_>, node: &Value, delimiter: &'static str, 
     Ok(delimited(&inner?, delimiter, tag))
 }
 
-fn is_punctuation(c: char) -> bool {
-    static P: Re = LazyLock::new(|| Regex::new(r"^[\p{P}\p{S}]$").ok());
+/// Every reader in `punctuation_readers`.
+const EVERY_READER: u8 = 7;
+
+/// carve#7180: a bit per reader that counts `c` as punctuation. `CommonMark` 0.31 (1) counts Unicode P and S;
+/// cmark-gfm 0.29 (2, GitHub) only ASCII punctuation and P; micromark (4, the GFM importer) tests one UTF-16 unit,
+/// so an astral character is a letter there.
+fn punctuation_readers(c: char) -> u8 {
+    static P_OR_S: Re = LazyLock::new(|| Regex::new(r"^[\p{P}\p{S}]$").ok());
+    // The class table alone: compiling a second Unicode pattern costs more than a short document's export.
+    static P: LazyLock<Vec<(char, char)>> = LazyLock::new(|| {
+        let hir = regex_syntax::parse(r"\p{P}").ok();
+        match hir.as_ref().map(regex_syntax::hir::Hir::kind) {
+            Some(regex_syntax::hir::HirKind::Class(regex_syntax::hir::Class::Unicode(class))) => {
+                class
+                    .ranges()
+                    .iter()
+                    .map(|r| (r.start(), r.end()))
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    });
     // In ASCII, `\p{P}` and `\p{S}` together are exactly the ASCII punctuation.
     if c.is_ascii() {
-        return c.is_ascii_punctuation();
+        return if c.is_ascii_punctuation() {
+            EVERY_READER
+        } else {
+            0
+        };
     }
-    hit(&P, c.encode_utf8(&mut [0; 4]))
+    let mut buffer = [0; 4];
+    let text = c.encode_utf8(&mut buffer);
+    if !hit(&P_OR_S, text) {
+        return 0;
+    }
+    let at = P.partition_point(|&(start, _)| start <= c);
+    let unicode_p = at
+        .checked_sub(1)
+        .and_then(|i| P.get(i))
+        .is_some_and(|&(_, end)| c <= end);
+    1 | if unicode_p { 2 } else { 0 } | if c.len_utf16() == 1 { 4 } else { 0 }
 }
 
-/// `CommonMark` 6.2: whether a run between `before` and `after` (none at a line edge) can open or close.
+fn is_edge(c: Option<char>) -> bool {
+    c.is_none_or(char::is_whitespace)
+}
+
+/// `CommonMark` 6.2: whether a run between `before` and `after` (none at a line edge) can open or close for every
+/// reader; each reader that counts the inside character as punctuation needs punctuation or an edge outside.
 fn flanks(before: Option<char>, after: Option<char>, opening: bool) -> bool {
     let (inside, outside) = if opening {
         (after, before)
@@ -794,7 +838,10 @@ fn flanks(before: Option<char>, after: Option<char>, opening: bool) -> bool {
     let Some(inside) = inside.filter(|c| !c.is_whitespace()) else {
         return false;
     };
-    !is_punctuation(inside) || outside.is_none_or(|c| c.is_whitespace() || is_punctuation(c))
+    let inside = punctuation_readers(inside);
+    inside == 0
+        || is_edge(outside)
+        || outside.is_some_and(|c| inside & !punctuation_readers(c) == 0)
 }
 
 /// A delimiter run written next to a letter on one side and punctuation
