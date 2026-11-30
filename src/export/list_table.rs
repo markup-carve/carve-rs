@@ -1,0 +1,264 @@
+//! A recognized `carve.listTable` extension as the table the Markdown writer
+//! already handles (carve#2392, carve-js#5829).
+
+use super::common::{children, list, ty};
+use serde_json::{Map, Value};
+
+const MAX_COUNT: usize = 10_000;
+
+fn value<'v>(attrs: Option<&'v Value>, key: &str) -> Option<&'v str> {
+    attrs?
+        .get("keyValues")?
+        .as_array()?
+        .iter()
+        .find(|kv| kv.get(0).and_then(Value::as_str) == Some(key))?
+        .get(1)?
+        .as_str()
+}
+
+fn count(attrs: Option<&Value>, key: &str) -> usize {
+    match value(attrs, key) {
+        Some(v) if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) => {
+            v.parse::<usize>().map_or(MAX_COUNT, |n| n.min(MAX_COUNT))
+        }
+        _ => 0,
+    }
+}
+
+fn alignment(written: &str) -> Option<&'static str> {
+    match written.trim().to_lowercase().as_str() {
+        "left" => Some("left"),
+        "right" => Some("right"),
+        "center" => Some("center"),
+        _ => None,
+    }
+}
+
+/// A node of `kind` with `fields`; built by moving, as `json!` would copy embedded values.
+fn node(kind: &str, fields: Vec<(&str, Value)>) -> Value {
+    let mut map = Map::new();
+    map.insert("type".into(), kind.into());
+    for (key, value) in fields {
+        map.insert(key.into(), value);
+    }
+    Value::Object(map)
+}
+
+fn text(value: &str) -> Value {
+    node("text", vec![("value", value.into())])
+}
+
+/// A cell is a span mark only as the bare `^` or `<`; an escaped `\^` spans
+/// two source bytes and stays text.
+fn span(item: &Value, blocks: &[&Value]) -> Option<&'static str> {
+    if item.get("attrs").is_some() {
+        return None;
+    }
+    let [paragraph] = blocks else { return None };
+    if ty(paragraph) != "paragraph" {
+        return None;
+    }
+    let [only] = children(paragraph) else {
+        return None;
+    };
+    if ty(only) != "text" || !one_byte(only) {
+        return None;
+    }
+    match only.get("value").and_then(Value::as_str) {
+        Some("^") => Some("rowspan"),
+        Some("<") => Some("colspan"),
+        _ => None,
+    }
+}
+
+/// True for a node without a position (an AST JSON tree) or one spanning one source byte.
+fn one_byte(node: &Value) -> bool {
+    let Some(pos) = node.get("pos") else {
+        return true;
+    };
+    let at = |key: &str| pos.get(key).and_then(Value::as_u64);
+    match (at("startOffset"), at("endOffset")) {
+        (Some(start), Some(end)) => end.checked_sub(start) == Some(1),
+        _ => true,
+    }
+}
+
+fn cell(item: &Value, blocks: &[&Value], header: bool) -> Value {
+    if let Some(mark) = span(item, blocks) {
+        return node(
+            "table_cell",
+            vec![
+                ("header", false.into()),
+                ("span", mark.into()),
+                ("children", Value::Array(Vec::new())),
+            ],
+        );
+    }
+    node(
+        "table_cell",
+        vec![("header", header.into()), ("children", flat_cell(blocks))],
+    )
+}
+
+fn flat_blocks<'v>(blocks: impl IntoIterator<Item = &'v Value>) -> Option<Vec<Value>> {
+    let mut inlines = Vec::new();
+    for block in blocks {
+        let part = flat_block(block)?;
+        if part.is_empty() {
+            continue;
+        }
+        if !inlines.is_empty() {
+            inlines.push(text(" "));
+        }
+        inlines.extend(part);
+    }
+    Some(inlines)
+}
+
+fn flat_list(block: &Value) -> Option<Vec<Value>> {
+    let mut inlines = Vec::new();
+    for (index, item) in children(block).iter().enumerate() {
+        let part = flat_blocks(children(item))?;
+        if index > 0 {
+            inlines.push(text(" "));
+        }
+        inlines.extend(part);
+    }
+    Some(inlines)
+}
+
+fn flat_block(block: &Value) -> Option<Vec<Value>> {
+    match ty(block) {
+        "paragraph" | "heading" => Some(children(block).to_vec()),
+        "code_block" => {
+            let code = block.get("value").and_then(Value::as_str).unwrap_or("");
+            // The closing line ending writes no space before the next block of the cell, as 0.1.17.
+            let code = code
+                .strip_suffix("\r\n")
+                .or_else(|| code.strip_suffix(['\r', '\n']))
+                .unwrap_or(code);
+            Some(vec![text(
+                &code.replace("\r\n", " ").replace(['\r', '\n'], " "),
+            )])
+        }
+        "list" => flat_list(block),
+        "block_quote" | "div" | "section" => flat_blocks(children(block)),
+        _ => None,
+    }
+}
+
+fn flat_cell(blocks: &[&Value]) -> Value {
+    match flat_blocks(blocks.iter().copied()) {
+        Some(inlines) if !inlines.is_empty() => Value::Array(vec![node(
+            "cell_paragraph",
+            vec![("children", Value::Array(inlines))],
+        )]),
+        _ => Value::Array(blocks.iter().copied().cloned().collect()),
+    }
+}
+
+/// The cells of a row: every list in it gives cells, and any other block
+/// joins the cell before it (0.1.17).
+fn row_entries(row: &Value) -> Option<Vec<(&Value, Vec<&Value>)>> {
+    let mut entries: Vec<(&Value, Vec<&Value>)> = Vec::new();
+    for block in children(row) {
+        if ty(block) == "list" {
+            entries.extend(
+                children(block)
+                    .iter()
+                    .map(|item| (item, children(item).iter().collect())),
+            );
+        } else {
+            entries.last_mut()?.1.push(block);
+        }
+    }
+    (!entries.is_empty()).then_some(entries)
+}
+
+/// The rows of the table and its width; `None` where `outer` is no list of row lists.
+fn rows_of(outer: &Value, attrs: Option<&Value>) -> Option<(Vec<Value>, usize)> {
+    if ty(outer) != "list" || children(outer).is_empty() {
+        return None;
+    }
+    let (head_rows, head_cols) = (count(attrs, "header-rows"), count(attrs, "header-cols"));
+    let mut rows = Vec::new();
+    let mut width = 0;
+    for (index, row) in children(outer).iter().enumerate() {
+        let entries = row_entries(row)?;
+        width = width.max(entries.len());
+        let first = entries.first().and_then(|(item, _)| item.get("attrs"));
+        let row_head = index < head_rows || value(first, "header-row").is_some();
+        let cells: Vec<Value> = entries
+            .iter()
+            .enumerate()
+            .map(|(column, (item, blocks))| {
+                let header =
+                    row_head || column < head_cols || value(item.get("attrs"), "header").is_some();
+                cell(item, blocks, header)
+            })
+            .collect();
+        rows.push(node("table_row", vec![("children", Value::Array(cells))]));
+    }
+    Some((rows, width))
+}
+
+fn grid_table(outer: &Value, attrs: Option<&Value>, title: &[Value]) -> Option<Value> {
+    let (rows, width) = rows_of(outer, attrs)?;
+    let aligns: Vec<&str> = value(attrs, "aligns")
+        .map(|a| a.split(',').collect())
+        .unwrap_or_default();
+    let columns: Vec<Value> = (0..width)
+        .map(
+            |index| match aligns.get(index).copied().and_then(alignment) {
+                Some(align) => node("table_column", vec![("align", align.into())]),
+                None => node("table_column", Vec::new()),
+            },
+        )
+        .collect();
+    let body = node("table_body", vec![("children", Value::Array(rows))]);
+    let mut fields = vec![
+        ("columns", Value::Array(columns)),
+        ("children", Value::Array(vec![body])),
+    ];
+    if !title.is_empty() {
+        let paragraph = node(
+            "paragraph",
+            vec![("children", Value::Array(title.to_vec()))],
+        );
+        fields.push((
+            "caption",
+            node("caption", vec![("children", Value::Array(vec![paragraph]))]),
+        ));
+    }
+    Some(node("table", fields))
+}
+
+/// The table a recognized list table writes as; `None` for any other node.
+pub(super) fn list_table_as_table(node: &Value) -> Option<Value> {
+    if node.get("name").and_then(Value::as_str) != Some("carve.listTable")
+        || node.get("version").and_then(Value::as_str) != Some("1")
+    {
+        return None;
+    }
+    let slots = node.get("slots")?;
+    grid_table(
+        slots.pointer("/rows/0")?,
+        node.get("attrs"),
+        list(slots, "caption"),
+    )
+}
+
+/// A div named `list-table` (C2-W-039) that the extension did not claim, read
+/// as 0.1.17 read it: a row may hold several lists, which C2-X-078 leaves a core div.
+pub(super) fn list_table_div_as_table(node: &Value) -> Option<Value> {
+    let attrs = node.get("attrs");
+    if attrs
+        .and_then(|a| a.pointer("/classes/0"))
+        .and_then(Value::as_str)
+        != Some("list-table")
+    {
+        return None;
+    }
+    let [outer] = children(node) else { return None };
+    grid_table(outer, attrs, list(node, "title"))
+}

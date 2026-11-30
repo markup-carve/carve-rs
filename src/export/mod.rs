@@ -18,6 +18,7 @@
 //! ```
 
 mod common;
+mod list_table;
 mod markdown;
 mod profile;
 mod terminal;
