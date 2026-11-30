@@ -654,7 +654,9 @@ impl<'s> Parser<'s> {
     }
 
     fn parse_footnote_reference(&mut self, first: &lex::Token) -> Option<ControlFlow> {
-        if first.kind == lex::Kind::Open(Delimiter::Bracket)
+        // carve-rs: `[^` is a note reference even after `!`, which stays text, as in djot.js.
+        let bang = first.kind == lex::Kind::Sym(Symbol::ExclaimBracket);
+        if (bang || first.kind == lex::Kind::Open(Delimiter::Bracket))
             && matches!(
                 self.input.peek(),
                 Some(lex::Token {
@@ -692,6 +694,11 @@ impl<'s> Parser<'s> {
                 let span_label = self.input.span.end..(self.input.span.end + len);
                 let label = &self.input.src[span_label.clone()];
                 self.input.span.end = span_label.end + 1;
+                if bang {
+                    let start = self.input.span.start;
+                    self.push_sp(EventKind::Str, start..start + 1);
+                    self.input.span.start = start + 1;
+                }
                 return Some(self.push(EventKind::Atom(FootnoteReference { label })));
             }
         }
