@@ -1188,7 +1188,13 @@ impl Cx {
             self.dom.set_text(lead, rest);
         }
         let nodes: Vec<Id> = nodes.into_iter().filter(|c| !further.contains(c)).collect();
-        let mapped = self.attrs(id, &["data-task-state"], false);
+        // C2-M-032, C2-M-053: only a task item reads `data-task-state` into its mark; any other item keeps it as a key.
+        let dropped: &[&str] = if checkbox.is_some() {
+            &["data-task-state"]
+        } else {
+            &[]
+        };
+        let mapped = self.attrs(id, dropped, false);
         let own = if checkbox.is_some() {
             without_style(mapped.without_classes(&["task"]))
         } else {
