@@ -2,6 +2,7 @@
 
 use super::{Entry, Error, Tree};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 mod fragments;
 mod heading_ids;
@@ -401,6 +402,7 @@ fn run(
     list_table: bool,
     budget: ImportBudget,
     edges: crate::import::Edges,
+    labels: Option<&BTreeMap<String, String>>,
 ) -> Result<crate::import::Imported, Error> {
     let refused = |r: crate::import::Refused| Error::ImportInput { message: r.0 };
     // A panic is an error, on the caller as from the thread's join.
@@ -427,6 +429,7 @@ fn run(
             adapter.runs_note_pass(),
             list_table,
             edges,
+            labels,
         )
         .map_err(refused)
     };
@@ -479,15 +482,7 @@ impl super::Carve {
         opts: &ImportOptions,
         limits: &LossOptions,
     ) -> Result<Imported, Error> {
-        let imported = run(
-            html,
-            opts.raw_html,
-            opts.adapter,
-            opts.list_table,
-            ImportBudget::default(),
-            crate::import::Edges::Html,
-        )?;
-        self.finish_import(imported, *opts, limits, Vec::new())
+        self.import_html(html, *opts, limits, ImportBudget::default(), None)
     }
 
     /// Import HTML with a caller node budget (C2-M-114). Every parsed node and
@@ -526,6 +521,20 @@ impl super::Carve {
         limits: &LossOptions,
         budget: ImportBudget,
     ) -> Result<Imported, Error> {
+        self.import_html(html, *opts, limits, budget, None)
+    }
+
+    /// [`Carve::import_document_with_budget`] with the `labels` map the HTML
+    /// was rendered with (C2-H-125). The JSON boundary reads `labels` for
+    /// `importDocument`; [`ImportOptions`] has no field for it.
+    pub(crate) fn import_html(
+        &self,
+        html: &str,
+        opts: ImportOptions,
+        limits: &LossOptions,
+        budget: ImportBudget,
+        labels: Option<&BTreeMap<String, String>>,
+    ) -> Result<Imported, Error> {
         let imported = run(
             html,
             opts.raw_html,
@@ -533,8 +542,9 @@ impl super::Carve {
             opts.list_table,
             budget,
             crate::import::Edges::Html,
+            labels,
         )?;
-        self.finish_import(imported, *opts, limits, Vec::new())
+        self.finish_import(imported, opts, limits, Vec::new())
     }
 
     /// `importDocument` of Markdown, GFM, Djot or HTML (carve-js#5074): the
@@ -611,6 +621,7 @@ impl super::Carve {
             false,
             ImportBudget::default(),
             edges,
+            None,
         )?;
         imported.tree = super::hub::finish(imported.tree, &sink);
         if let Some(ids) = published_ids {

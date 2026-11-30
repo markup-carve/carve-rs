@@ -10,6 +10,7 @@ use super::common::{
     Exporter, children, flag, footnote_definitions, int, is_skipped_break, is_unresolved,
     key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
 };
+use super::list_table::{list_table_as_table, list_table_div_as_table};
 use crate::api::Error;
 use regex::Regex;
 use serde_json::Value;
@@ -1258,6 +1259,11 @@ fn block_admonition(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 fn block_div(m: &mut State<'_, '_>, node: &Value) -> R {
+    if let Some(converted) = list_table_div_as_table(node) {
+        let label = sv(node, "groupLabel")
+            .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
+        return Ok(format!("{label}{}", table(m, &converted)?));
+    }
     m.x.loss(
         node,
         "markdown-container-flattened",
@@ -1293,6 +1299,13 @@ fn block_include(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 fn block_block_extension(m: &mut State<'_, '_>, node: &Value) -> R {
+    if let Some(converted) = list_table_as_table(node) {
+        let label = node
+            .pointer("/props/label")
+            .and_then(Value::as_str)
+            .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
+        return Ok(format!("{label}{}", table(m, &converted)?));
+    }
     let fallback = list(node, "fallback");
     blocks(
         m,

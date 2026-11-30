@@ -867,7 +867,8 @@ impl Cx {
 
     fn div_element(&mut self, id: Id) -> Value {
         let parts = self.titled(id);
-        let mapped = self.attrs(id, &[], true);
+        let authored = self.attrs(id, &[], true);
+        let mapped = self.without_generated_name(authored);
         let kind = mapped.attrs.classes.first().cloned();
         let children = self.flow_of(&parts.rest, id, Reader::Block);
         // C2-H-157: a directive that places nothing is a div with its kind as the first class.
@@ -885,6 +886,27 @@ impl Cx {
         m.insert("children".into(), Value::Array(children));
         mapped.apply(&mut m);
         Value::Object(m)
+    }
+
+    /// C2-M-101: an `aria-label` equal to the `tabsGroup` or `codeGroup`
+    /// label the HTML was rendered with is generated, not authored.
+    fn without_generated_name(&self, mapped: Mapped) -> Mapped {
+        let [tabs, code_group] = &self.group_labels;
+        let generated = match mapped.attrs.classes.first().map(String::as_str) {
+            Some("tabs") => tabs,
+            Some("code-group") => code_group,
+            _ => return mapped,
+        };
+        let named = mapped
+            .attrs
+            .key_values
+            .iter()
+            .any(|(k, v)| k == "aria-label" && v == generated);
+        if named {
+            mapped.without_keys(&["aria-label"])
+        } else {
+            mapped
+        }
     }
 
     /// C2-H-043: one paragraph per stanza, a line per `<br>`, verse whitespace read back as spaces.
