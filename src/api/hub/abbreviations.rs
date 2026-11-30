@@ -46,20 +46,12 @@ static OPEN_TAG: Re = LazyLock::new(|| {
     Regex::new(r#"<!--[\s\S]*?-->|<([A-Za-z][A-Za-z0-9:-]*)(?-u:\b)(?:[^<>"']|"[^"]*"|'[^']*')*>"#)
         .ok()
 });
-static NESTED_CODE: Re =
-    LazyLock::new(|| Regex::new(r"(?i)<code(?-u:\b)[^>]*>[\s\S]*?<[^>]+>[\s\S]*?</code>").ok());
-static NESTED_PRE: Re =
-    LazyLock::new(|| Regex::new(r"(?i)<pre(?-u:\b)[^>]*>[\s\S]*?<[^>]+>[\s\S]*?</pre>").ok());
 static TAG_NAME: Re = LazyLock::new(|| Regex::new(r"^</?([A-Za-z][A-Za-z0-9:-]*)(?-u:\b)").ok());
 
 fn html_tags(html: &str) -> impl Iterator<Item = regex::Captures<'_>> {
     TAG.as_ref()
         .into_iter()
         .flat_map(move |re| re.captures_iter(html))
-}
-
-fn matches(re: &Re, text: &str) -> bool {
-    re.as_ref().is_some_and(|re| re.is_match(text))
 }
 
 fn kind(node: &Value) -> Option<&str> {
@@ -673,6 +665,43 @@ fn without_backtick_spans(text: &str) -> String {
 
 type Markers = Vec<(String, String)>;
 
+/// `<name\b[^>]*>[\s\S]*?<[^>]+>[\s\S]*?</name>`, case-insensitive. A scan, since
+/// compiling that pattern costs more than importing a large document.
+fn has_nested_tag(text: &str, name: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let open = format!("<{name}");
+    let mut from = 0;
+    let opener_end = loop {
+        let Some(at) = lower[from..].find(&open).map(|at| at + from + open.len()) else {
+            return false;
+        };
+        if !bytes
+            .get(at)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            break at;
+        }
+        from = at;
+    };
+    let Some(mut at) = lower[opener_end..].find('>').map(|at| at + opener_end + 1) else {
+        return false;
+    };
+    let inner_end = loop {
+        let Some(lt) = lower[at..].find('<').map(|lt| lt + at) else {
+            return false;
+        };
+        let Some(gt) = lower[lt + 1..].find('>').map(|gt| gt + lt + 1) else {
+            return false;
+        };
+        if gt > lt + 1 {
+            break gt + 1;
+        }
+        at = lt + 1;
+    };
+    lower[inner_end..].contains(&format!("</{name}>"))
+}
+
 /// An HTML comment in an expansion stays raw inline HTML, as in 0.1; the HTML importer would drop it.
 fn raw_comments(html: String, mut markers: Markers) -> (String, Markers) {
     if !html.contains("<!--") {
@@ -702,7 +731,7 @@ fn raw_code_tags(html: &str, expansion: &str, prefix: &str) -> Option<(String, M
         re.captures_iter(&authored)
             .any(|tag| tag_name(&tag).is_some_and(|name| is_raw_text(&name)))
     });
-    let nested = matches(&NESTED_CODE, &authored) || matches(&NESTED_PRE, &authored);
+    let nested = has_nested_tag(&authored, "code") || has_nested_tag(&authored, "pre");
     if !raw_text && !nested {
         return Some((html.to_string(), Vec::new()));
     }
@@ -831,4 +860,38 @@ fn raw_code_tags_beside_spans(
     }
     out.push_str(html.get(source_at..).unwrap_or(""));
     Some((out, markers))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_nested_tag;
+
+    #[test]
+    fn nested_tag_scan_matches_the_carve_js_pattern() {
+        let atoms = [
+            "<code>", "<CODE x>", "<codex>", "<pre>", "</code>", "</PRE>", "<br>", "<>", "<", ">",
+            "a", "\n", "`", "<b\n>", "</pre>", "<code",
+        ];
+        for name in ["code", "pre"] {
+            let pattern = regex::Regex::new(&format!(
+                r"(?i)<{name}\b[^>]*>[\s\S]*?<[^>]+>[\s\S]*?</{name}>"
+            ));
+            assert!(pattern.is_ok());
+            let Ok(re) = pattern else { return };
+            let mut seed = 5027_u64;
+            for _ in 0..20_000 {
+                let mut text = String::new();
+                for _ in 0..(seed % 7 + 1) {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    text.push_str(
+                        atoms
+                            .get((seed >> 33) as usize % atoms.len())
+                            .copied()
+                            .unwrap_or(""),
+                    );
+                }
+                assert_eq!(has_nested_tag(&text, name), re.is_match(&text), "{text:?}");
+            }
+        }
+    }
 }
