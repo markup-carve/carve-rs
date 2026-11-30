@@ -56,13 +56,20 @@ fn overindented_opener_names_its_owner() {
         [27]
     );
 
+    other_owners();
+    footnote_variants();
+}
+
+fn other_owners() {
     let description = warnings(":: term\n: desc\n\n    ***\n");
     assert_eq!(description.len(), 1);
     assert!(description[0].1.contains("of its description,"));
     let quote = warnings("> a\n>\n>  ***\n");
     assert_eq!(quote.len(), 1, "{quote:?}");
     assert!(quote[0].1.contains("of its block quote,"));
+}
 
+fn footnote_variants() {
     let openers = [
         ("***", "thematic break"),
         ("# H", "heading"),
