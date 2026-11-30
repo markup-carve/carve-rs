@@ -9,6 +9,7 @@ mod angles;
 pub(crate) mod assess;
 pub(super) mod djot_notes;
 mod djot_space;
+mod dollar_math;
 mod recovery;
 mod tildes;
 
@@ -70,6 +71,24 @@ pub(crate) struct Sink {
     pub(crate) trimmed_raw_lines: Vec<usize>,
     /// The construct assessments of a GFM import (carve#7059).
     pub(crate) assessments: Vec<assess::Assessed>,
+    /// Dollar math is read, with the 0.1 rules (carve#7155).
+    math: Math,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Math {
+    #[default]
+    Off,
+    On,
+}
+
+impl Sink {
+    pub(crate) fn with_math(math: bool) -> Self {
+        Self {
+            math: if math { Math::On } else { Math::Off },
+            ..Self::default()
+        }
+    }
 }
 
 const PLACEHOLDER: &str = "carve-hub-raw-";
@@ -122,7 +141,6 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
 
 pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'static> {
     let mut o = comrak::Options::default();
-    o.extension.math_dollars = true;
     // comrak skips a leading U+FEFF before its frontmatter scan (carve#6447).
     let start = input.strip_prefix('\u{feff}').unwrap_or(input);
     let toml = start.starts_with("+++\n") || start.starts_with("+++\r\n");
@@ -153,6 +171,9 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         }
         None => (input, markdown_body_options(input, gfm)),
     };
+    let mut options = options;
+    options.extension.math_dollars = sink.math == Math::On;
+    options.extension.math_code = sink.math == Math::On;
     // The lines the frontmatter took, for the source lines of the assessments.
     let base = whole
         .get(..whole.len() - input.len())
@@ -167,12 +188,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         .as_ref()
         .map_or_else(Vec::new, |r| r.joined.clone());
     let input = recovered.map_or(input, |r| std::borrow::Cow::Owned(r.text));
-    let flow = math_flow(&input, &options);
-    let (input, math_fence) = match &flow {
-        Flow::Rewritten(text, floor) => (text.as_str(), *floor),
-        _ => (input.as_ref(), usize::MAX),
-    };
-    let comrak_display = matches!(flow, Flow::Comrak);
+    let input = input.as_ref();
     let arena = comrak::Arena::new();
     let reread = read_document(&arena, input, &options, &sink.marker);
     let root = reread.root;
@@ -202,7 +218,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
                 .collect(),
             base,
             joined: &joined,
-            math_fence,
+            math_fence: usize::MAX,
         };
         // micromark reads only YAML and TOML frontmatter.
         let frontmatter = sink.frontmatter.as_ref().and_then(|(f, _)| {
@@ -219,7 +235,10 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         );
     }
     let destinations = Destinations::new(&sink.marker).held(root, read);
-    let tight = transform_markdown_nodes(&arena, root, read, gfm, sink, math_fence, comrak_display);
+    let tight = transform_markdown_nodes(&arena, root, read, gfm, sink);
+    if sink.math == Math::On {
+        rewrite_math(&arena, root, read, &options);
+    }
     let mut out = String::new();
     comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
         message: e.to_string(),
@@ -265,13 +284,9 @@ fn transform_markdown_nodes<'a>(
     input: &str,
     gfm: bool,
     sink: &mut Sink,
-    math_fence: usize,
-    comrak_display: bool,
 ) -> Vec<bool> {
     use comrak::nodes::NodeValue;
-    let later_content = content_after_lines(input);
     let mut tight = Vec::new();
-    let mut loose = std::collections::HashSet::new();
     let nodes: Vec<_> = root.descendants().collect();
     let source_lines: Vec<_> = if gfm && (input.contains('[') || input.contains("\t ")) {
         input.lines().collect()
@@ -286,32 +301,16 @@ fn transform_markdown_nodes<'a>(
     semantic.extend(paired_abbreviation_tags(&nodes, gfm));
     for node in nodes {
         let value = node.data.borrow().value.clone();
-        if rewrite_source_node(
-            arena,
-            node,
-            &value,
-            sink,
-            &semantic,
-            &source_lines,
-            comrak_display,
-        ) {
+        if rewrite_source_node(arena, node, &value, sink, &semantic, &source_lines) {
             continue;
         }
         match value {
-            NodeValue::CodeBlock(code)
-                if code.fence_char == b'`' && code.fence_length >= math_fence =>
-            {
-                display_math_code(node, &code, &later_content, &mut loose);
-            }
-            NodeValue::List(list) => tight.push((std::ptr::from_ref(node), list.tight)),
+            NodeValue::List(list) => tight.push(list.tight),
             _ if gfm => rewrite_gfm_node(arena, node, &value, &source_lines),
             _ => {}
         }
     }
     tight
-        .into_iter()
-        .map(|(list, tight)| tight && !loose.contains(&list))
-        .collect()
 }
 
 /// The GFM extensions whose reach or reading differs from comrak's.
@@ -337,7 +336,6 @@ fn rewrite_source_node<'a>(
     sink: &mut Sink,
     semantic: &std::collections::HashSet<usize>,
     source_lines: &[&str],
-    comrak_display: bool,
 ) -> bool {
     use comrak::nodes::{NodeHtmlBlock, NodeValue};
     let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
@@ -367,10 +365,6 @@ fn rewrite_source_node<'a>(
                 node.insert_before(html(span));
                 node.detach();
             }
-        }
-        NodeValue::Math(math) => {
-            node.insert_before(html(math_span(math, comrak_display)));
-            node.detach();
         }
         _ => return false,
     }
@@ -1084,267 +1078,53 @@ pub(super) fn directory_markdown_options(input: &str) -> comrak::Options<'static
     }
 }
 
-/// Whether nonblank input follows each 1-based source line.
-fn content_after_lines(input: &str) -> Vec<bool> {
-    let mut later: Vec<bool> = input.lines().map(|line| !line.trim().is_empty()).collect();
-    let mut present = false;
-    for line in later.iter_mut().rev() {
-        present |= *line;
-        *line = present;
-    }
-    later
-}
-
-fn display_math_code<'a>(
-    node: &'a comrak::nodes::AstNode<'a>,
-    code: &comrak::nodes::NodeCodeBlock,
-    later_content: &[bool],
-    loose: &mut std::collections::HashSet<*const comrak::nodes::AstNode<'a>>,
+/// Each dollar math span as the 0.1 rules read it (carve#7155).
+fn rewrite_math<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    text: &str,
+    options: &comrak::Options<'_>,
 ) {
-    let after = later_content
-        .get(node.data.borrow().sourcepos.end.line)
-        .copied()
-        .unwrap_or(false);
-    display_math(node, &code.literal, !code.closed && after, loose);
-}
-
-/// How the hub reads `$$`.
-enum Flow {
-    /// No line is a math fence.
-    Plain,
-    /// The text with its math fences rewritten, and the shortest such fence.
-    Rewritten(String, usize),
-    /// The rewrite was skipped, past its size bound or unsettled: comrak's own
-    /// reading stays, display math included.
-    Comrak,
-}
-
-/// micromark reads `$$` in text as inline math; display math is the flow block
-/// only, unless the rewrite was skipped and comrak's display reading stays.
-fn math_span(math: &comrak::nodes::NodeMath, comrak_display: bool) -> String {
-    if math.display_math && comrak_display {
-        let l = math.literal.as_str();
-        let l = l.strip_prefix('\n').unwrap_or(l);
-        let l = l.strip_suffix('\n').unwrap_or(l);
-        return format!(r#"<span class="math display">\[{}\]</span>"#, escape(l));
-    }
-    format!(
-        r#"<span class="math inline">\({}\)</span>"#,
-        escape(inline_math(&math.literal))
-    )
-}
-
-/// micromark's math flow, which comrak lacks (carve-rs#4639): each `$$` fence
-/// line becomes a backtick fence longer than any backtick run of the input, so
-/// comrak pairs them as micromark pairs math flow and an unclosed one runs to
-/// the end of its container.
-fn math_flow(input: &str, options: &comrak::Options<'_>) -> Flow {
-    if !input.contains("$$") {
-        return Flow::Plain;
-    }
-    let mut lines: Vec<(usize, &str)> = Vec::new();
-    let mut at = 0;
-    for line in input.split_inclusive('\n') {
-        lines.push((at, line.strip_suffix('\n').unwrap_or(line)));
-        at += line.len();
-    }
-    let all: Vec<MathFence> = lines.iter().map(|(_, line)| math_fence(line)).collect();
-    if all.iter().all(Option::is_none) {
-        return Flow::Plain;
-    }
-    // Only a backtick run that starts a line can pair with a fence.
-    let longest = lines
-        .iter()
-        .map(|(_, line)| {
-            let rest = line.get(content_start(line)..).unwrap_or_default();
-            rest.bytes().take_while(|&b| b == b'`').count()
-        })
-        .max()
-        .unwrap_or(0);
-    let floor = longest + 3;
-    let count = all.iter().flatten().count();
-    // The rewrite grows the text by a fence per line; past this bound comrak's own reading stays.
-    if count.saturating_mul(floor) > input.len().saturating_mul(8) + (4 << 20) {
-        return Flow::Comrak;
-    }
-    // A `$$` line in code or raw HTML is content; left in, its fence could close that block.
-    let opaque = read_blocks(input, options, usize::MAX).opaque;
-    let mut active: Vec<MathFence> = all
-        .iter()
-        .enumerate()
-        .map(|(index, fence)| fence.filter(|_| !opaque.contains(&(index + 1))))
-        .collect();
-    // The pairing is read again until it holds, a bounded number of times.
-    let mut barred = Barred {
-        open: vec![false; all.len()],
-        close: vec![false; all.len()],
-    };
-    for _ in 0..8 {
-        let text = rewrite_fences(input, &lines, &active, longest);
-        let next = pair(
-            &all,
-            &active,
-            &mut barred,
-            &read_blocks(&text, options, floor),
-        );
-        if next == active {
-            return if active.iter().any(Option::is_some) {
-                Flow::Rewritten(text, floor)
-            } else {
-                Flow::Plain
-            };
-        }
-        active = next;
-    }
-    Flow::Comrak
-}
-
-/// The 1-based lines of the math blocks (opener, last line, closed) and of the
-/// other code and raw HTML blocks of `text`; a math block is a backtick fence of
-/// at least `floor`.
-struct Blocks {
-    math: Vec<(usize, usize, bool)>,
-    opaque: std::collections::HashSet<usize>,
-}
-
-fn read_blocks(text: &str, options: &comrak::Options<'_>, floor: usize) -> Blocks {
     use comrak::nodes::NodeValue;
-    let arena = comrak::Arena::new();
-    let root = comrak::parse_document(&arena, text, options);
-    let mut blocks = Blocks {
-        math: Vec::new(),
-        opaque: std::collections::HashSet::new(),
-    };
-    for node in root.descendants() {
-        let data = node.data.borrow();
-        let (start, end) = (data.sourcepos.start.line, data.sourcepos.end.line);
-        match &data.value {
-            NodeValue::CodeBlock(code) if code.fence_char == b'`' && code.fence_length >= floor => {
-                blocks.math.push((start, end, code.closed));
-            }
-            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) => blocks.opaque.extend(start..=end),
-            _ => {}
-        }
-    }
-    blocks
-}
-
-/// The fence lines of the next reading: the openers and closers of the math blocks,
-/// and every other fence line outside every block. A fence line that comrak read as
-/// neither opener nor closing fence is barred for good: as an opener when it stood
-/// outside every math block, as a closer when it stood in a math body.
-fn pair(
-    all: &[MathFence],
-    active: &[MathFence],
-    barred: &mut Barred,
-    blocks: &Blocks,
-) -> Vec<MathFence> {
-    let read: std::collections::HashSet<usize> = blocks
-        .math
-        .iter()
-        .flat_map(|&(start, end, closed)| [Some(start), closed.then_some(end)])
-        .flatten()
+    let mut plain = options.clone();
+    plain.extension.math_dollars = false;
+    plain.extension.math_code = false;
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
-    let mut inside = vec![false; all.len()];
-    for &(start, end, _) in &blocks.math {
-        for slot in inside.iter_mut().take(end).skip(start - 1) {
-            *slot = true;
-        }
-    }
-    for (index, fence) in active.iter().enumerate() {
-        if fence.is_none() || read.contains(&(index + 1)) {
-            continue;
-        }
-        let flags = if inside.get(index).copied().unwrap_or(false) {
-            &mut barred.close
-        } else {
-            &mut barred.open
-        };
-        if let Some(flag) = flags.get_mut(index) {
-            *flag = true;
-        }
-    }
-    let mut next = paired(all, &barred.close, blocks);
-    for (index, fence) in all.iter().enumerate() {
-        let free = !inside.get(index).copied().unwrap_or(true)
-            && !blocks.opaque.contains(&(index + 1))
-            && !barred.open.get(index).copied().unwrap_or(true);
-        if free && let Some(slot) = next.get_mut(index) {
-            *slot = *fence;
-        }
-    }
-    next
-}
-
-struct Barred {
-    open: Vec<bool>,
-    close: Vec<bool>,
-}
-
-/// Each math block keeps its opener and takes the first line of its body that can
-/// close it (no meta, a run at least as long).
-fn paired(all: &[MathFence], barred: &[bool], blocks: &Blocks) -> Vec<MathFence> {
-    let mut next = vec![None; all.len()];
-    for &(start, end, _) in &blocks.math {
-        let Some(&Some(opener)) = all.get(start - 1) else {
-            continue;
-        };
-        if let Some(slot) = next.get_mut(start - 1) {
-            *slot = Some(opener);
-        }
-        let closer = (start + 1..=end)
-            .filter(|&line| !barred.get(line - 1).copied().unwrap_or(true))
-            .find_map(|line| match all.get(line - 1) {
-                Some(&Some(fence @ (_, run, false))) if run >= opener.1 => Some((line, fence)),
-                _ => None,
-            });
-        if let Some((line, fence)) = closer
-            && let Some(slot) = next.get_mut(line - 1)
-        {
-            *slot = Some(fence);
-        }
-    }
-    next
-}
-
-type MathFence = Option<(usize, usize, bool)>;
-
-/// `input` with each math fence line written as a backtick fence: `longest` plus one
-/// backticks more than its `$` run, and a meta kept as a word so it cannot close.
-fn rewrite_fences(
-    input: &str,
-    lines: &[(usize, &str)],
-    fences: &[MathFence],
-    longest: usize,
-) -> String {
-    let mut out =
-        String::with_capacity(input.len() + fences.iter().flatten().count() * (longest + 3));
-    let mut done = 0;
-    for ((start, line), fence) in lines.iter().zip(fences) {
-        if let Some((at, run, meta)) = fence {
-            out.push_str(input.get(done..start + at).unwrap_or_default());
-            out.push_str(&"`".repeat(longest + 1 + run));
-            if *meta {
-                out.push_str(" m");
+    let spans: Vec<_> = root
+        .descendants()
+        .filter(|node| matches!(node.data.borrow().value, NodeValue::Math(_)))
+        .collect();
+    for node in spans {
+        match dollar_math::formula(node, text, &starts) {
+            // Read again as inline Markdown without math.
+            Some(dollar_math::Formula::Text(source)) => {
+                let doc = comrak::parse_document(arena, &source, &plain);
+                let inline = doc
+                    .first_child()
+                    .filter(|p| matches!(p.data.borrow().value, NodeValue::Paragraph));
+                for child in inline.iter().flat_map(|p| p.children().collect::<Vec<_>>()) {
+                    child.detach();
+                    node.insert_before(child);
+                }
             }
-            done = start + line.len();
+            Some(dollar_math::Formula::Math { display, value }) => {
+                let html = NodeValue::HtmlInline(math_html(display, &value));
+                node.insert_before(arena.alloc(html.into()));
+            }
+            None => continue,
         }
+        node.detach();
     }
-    out.push_str(input.get(done..).unwrap_or_default());
-    out
 }
 
-/// The content of `$$` math in text as micromark reads it, by the padding rule of a
-/// code span: one space or line ending is stripped from each side when both sides
-/// have one and the content is not all padding.
-fn inline_math(literal: &str) -> &str {
-    let pad = |c: char| matches!(c, ' ' | '\n');
-    let mut chars = literal.chars();
-    match (chars.next(), chars.next_back()) {
-        (Some(first), Some(last)) if pad(first) && pad(last) && !literal.chars().all(pad) => {
-            &literal[1..literal.len() - 1]
-        }
-        _ => literal,
+/// Math as the Carve render spells it, which the HTML importer reads back as a typed formula.
+fn math_html(display: bool, value: &str) -> String {
+    if display {
+        format!(r#"<span class="math display">\[{}\]</span>"#, escape(value))
+    } else {
+        format!(r#"<span class="math inline">\({}\)</span>"#, escape(value))
     }
 }
 
@@ -1354,86 +1134,6 @@ fn lf_endings(input: &str) -> std::borrow::Cow<'_, str> {
         std::borrow::Cow::Owned(input.replace("\r\n", "\n").replace('\r', "\n"))
     } else {
         std::borrow::Cow::Borrowed(input)
-    }
-}
-
-/// A math fence code block as display math: a paragraph of its own also in a tight
-/// list, which renders no `<p>`, so its list is loose, as the HTML of an item with a
-/// paragraph reads (C2-M-033).
-fn display_math<'a>(
-    node: &'a comrak::nodes::AstNode<'a>,
-    literal: &str,
-    trim_boundary: bool,
-    loose: &mut std::collections::HashSet<*const comrak::nodes::AstNode<'a>>,
-) {
-    use comrak::nodes::{NodeHtmlBlock, NodeValue};
-    let literal = literal.strip_suffix('\n').unwrap_or(literal);
-    // Comrak includes the boundary line of an unclosed fence before following
-    // content. A prefixed blank at the document end remains formula content.
-    let literal = if trim_boundary
-        && node
-            .parent()
-            .is_some_and(|parent| !matches!(parent.data.borrow().value, NodeValue::Document))
-    {
-        literal.strip_suffix('\n').unwrap_or(literal)
-    } else {
-        literal
-    };
-    let span = format!(
-        r#"<span class="math display">\[{}\]</span>"#,
-        escape(literal)
-    );
-    node.data.borrow_mut().value = NodeValue::HtmlBlock(NodeHtmlBlock {
-        literal: format!("<p>{span}</p>\n"),
-        ..NodeHtmlBlock::default()
-    });
-    if let Some(list) = node
-        .parent()
-        .filter(|item| matches!(item.data.borrow().value, NodeValue::Item(_)))
-        .and_then(comrak::arena_tree::Node::parent)
-    {
-        loose.insert(std::ptr::from_ref(list));
-    }
-}
-
-/// The offset and length of the `$` run of a line that can be a math fence
-/// behind its container markers, and whether a meta follows it.
-fn math_fence(line: &str) -> MathFence {
-    let at = content_start(line);
-    let rest = line.get(at..)?;
-    let run = rest.bytes().take_while(|&b| b == b'$').count();
-    let meta = rest.get(run..)?;
-    (run >= 2 && !meta.contains('$')).then(|| (at, run, !meta.trim_matches([' ', '\t']).is_empty()))
-}
-
-/// Where a line's content starts behind its quote marks, list markers and blanks.
-fn content_start(line: &str) -> usize {
-    let bytes = line.as_bytes();
-    let mut at = 0;
-    loop {
-        let rest = bytes.get(at..).unwrap_or_default();
-        let blanks = rest
-            .iter()
-            .take_while(|b| matches!(b, b' ' | b'\t'))
-            .count();
-        at += blanks;
-        let rest = rest.get(blanks..).unwrap_or_default();
-        if rest.first() == Some(&b'>') {
-            at += 1;
-            continue;
-        }
-        let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-        let marker = match rest.first() {
-            Some(b'-' | b'+' | b'*') => 1,
-            _ if (1..=9).contains(&digits) && matches!(rest.get(digits), Some(b'.' | b')')) => {
-                digits + 1
-            }
-            _ => return at,
-        };
-        if !matches!(rest.get(marker), Some(b' ' | b'\t')) {
-            return at;
-        }
-        at += marker;
     }
 }
 
@@ -2048,8 +1748,8 @@ fn open_section<'s>(
 }
 
 /// The finished GFM tree of the unused-note document; its own notes are all called.
-pub(super) fn import_notes(synthetic: &str) -> Option<Value> {
-    let mut sink = Sink::default();
+pub(super) fn import_notes(synthetic: &str, math: bool) -> Option<Value> {
+    let mut sink = Sink::with_math(math);
     let html = to_html(synthetic, ImportFormat::Gfm, &mut sink).ok()?;
     let parsed = crate::import::parse_html(&html).ok()?;
     let imported = crate::import::build(
@@ -2075,7 +1775,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         }
         if sink.gfm {
             attach_list_comments(children);
-            super::gfm::restore(children, &sink.references);
+            super::gfm::restore(children, &sink.references, sink.math == Math::On);
         }
         abbreviations::restore(children, &sink.abbreviations, &sink.references);
         fill_empty_items(children);

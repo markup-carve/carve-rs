@@ -81,6 +81,7 @@ fn loss_codes(v: &Value) -> Result<Vec<String>, Error> {
 
 /// The options a JSON request sets, for every stage at once.
 #[derive(Debug, Clone, Default)]
+#[allow(clippy::struct_excessive_bools)] // independent call options
 pub(crate) struct CallOptions {
     pub options: Options,
     pub lint: LintOptions,
@@ -103,6 +104,8 @@ pub(crate) struct CallOptions {
     pub max_depth: Option<usize>,
     /// `preserveHeadingIds` of the Markdown and GFM importers (carve#7116).
     pub preserve_heading_ids: Option<Vec<String>>,
+    /// `math` of the Markdown and GFM importers (carve#7155).
+    pub math: bool,
 }
 
 /// Reads the options of a call from a JSON object, refusing an unknown
@@ -159,8 +162,7 @@ fn from_json_in(
             }
             continue;
         }
-        if call == "importDocument" && name == "preserveHeadingIds" {
-            out.preserve_heading_ids = Some(id_list(name, v)?);
+        if call == "importDocument" && import_option(&mut out, name, v)? {
             continue;
         }
         let Some(row) = option_rows().iter().find(|r| r["name"] == *name) else {
@@ -180,6 +182,20 @@ fn from_json_in(
     out.write.render = out.options.clone();
     out.write.extensions.clone_from(&out.extensions);
     Ok(out)
+}
+
+/// The engine options of `importDocument` outside `data/options.json`.
+fn import_option(out: &mut CallOptions, name: &str, v: &Value) -> Result<bool, Error> {
+    match name {
+        "math" => {
+            out.math = v
+                .as_bool()
+                .ok_or_else(|| Error::option(name, "not a boolean"))?;
+        }
+        "preserveHeadingIds" => out.preserve_heading_ids = Some(id_list(name, v)?),
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 fn id_list(name: &str, v: &Value) -> Result<Vec<String>, Error> {

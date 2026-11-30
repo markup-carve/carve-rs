@@ -776,7 +776,7 @@ fn title(first: &str, more: &[&str]) -> Option<(String, usize)> {
     None
 }
 
-pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
+pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence, math: bool) {
     if evidence.media.is_empty() && evidence.definitions.is_empty() && evidence.notes.is_empty() {
         return;
     }
@@ -795,7 +795,7 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {
     for child in children.iter_mut() {
         restore_node(child, &mut media, &mut queues);
     }
-    restore_unused_notes(children, evidence);
+    restore_unused_notes(children, evidence, math);
     order_notes_by_source(children, evidence);
     let policy = crate::options::UrlPolicy::default();
     for definition in &evidence.definitions {
@@ -924,7 +924,7 @@ fn in_table_cell(children: &[Value], label: &str) -> bool {
 
 /// Comrak renders a footnote only after a call; an unused note is imported from a
 /// synthetic document that calls it, with every note and allowed definition.
-fn restore_unused_notes(children: &mut Vec<Value>, evidence: &Evidence) {
+fn restore_unused_notes(children: &mut Vec<Value>, evidence: &Evidence, math: bool) {
     let mut present: HashSet<String> = children
         .iter()
         .filter(|child| child.get("type").and_then(Value::as_str) == Some("footnote"))
@@ -955,7 +955,7 @@ fn restore_unused_notes(children: &mut Vec<Value>, evidence: &Evidence) {
         )
         .collect();
     let synthetic = format!("{}\n\n{}\n", calls.join(" "), sources.join("\n\n"));
-    let Some(tree) = super::hub::import_notes(&synthetic) else {
+    let Some(tree) = super::hub::import_notes(&synthetic, math) else {
         return;
     };
     for node in tree

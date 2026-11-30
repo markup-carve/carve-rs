@@ -1,13 +1,15 @@
-//! Markdown and GFM import of line endings (carve-rs#4640), math flow
-//! (carve-rs#4639) and a raw block after text in a tight item. Expected
-//! sources are those carve-js `next2` writes.
+//! Markdown and GFM import of line endings (carve-rs#4640), dollar math and a
+//! raw block after text in a tight item. Expected sources are those carve-js
+//! writes; math is on, read with the 0.1 rules (carve#7155).
 
 use carve::api::json::call;
 use serde_json::{Value, json};
 
 fn import(from: &str, source: &str) -> (String, Value) {
     let out: Value = serde_json::from_str(&call(
-        &json!({"call": "importDocument", "from": from, "source": source}).to_string(),
+        &json!({"call": "importDocument", "from": from, "source": source,
+            "options": {"math": true}})
+        .to_string(),
     ))
     .unwrap();
     let ok = out
@@ -42,12 +44,12 @@ fn a_cr_line_ending_is_a_line_ending_in_a_raw_block() {
 }
 
 #[test]
-fn an_unclosed_math_fence_runs_to_the_end_of_its_container() {
+fn an_unclosed_math_fence_stays_text() {
     let cases = [
-        ("$$\n# H\n", "$$`# H`\n"),
-        ("$$\na\n", "$$`a`\n"),
-        ("> $$\n> a\n\nx\n", "> $$`a`\n\nx\n"),
-        ("- $$\n  a\n- y\n", "- $$`a`\n\n- y\n"),
+        ("$$\n# H\n", "$$\n\n= H\n"),
+        ("$$\na\n", "$$\na\n"),
+        ("> $$\n> a\n\nx\n", "> $$\n> a\n\nx\n"),
+        ("- $$\n  a\n- y\n", "- $$\n  a\n- y\n"),
     ];
     for (source, expected) in cases {
         assert_eq!(carve(source), expected, "{source:?}");
@@ -55,18 +57,15 @@ fn an_unclosed_math_fence_runs_to_the_end_of_its_container() {
 }
 
 #[test]
-fn a_math_fence_pairs_as_a_code_fence_does() {
+fn a_dollar_block_is_display_math_in_its_paragraph() {
     let cases = [
-        ("x\n$$\na\n$$\n", "x\n\n$$`a`\n"),
-        ("$$ meta\na\n$$\n", "$$`a`\n"),
-        ("$$\na\n$$$\n", "$$`a`\n"),
-        ("$$$\na\n$$\nb\n", "$$`a\n$$\nb`\n"),
-        ("  $$\n  a\n   b\n  $$\n", "$$`a\n b`\n"),
-        ("$$\na\n$$ x\nb\n", "$$`a\n$$ x\nb`\n"),
-        ("$$\n\n$$\n", "$$``\n"),
-        ("> $$\n> a\n>\n> b\n> $$\n", "> $$`a\n>\n> b`\n"),
-        ("$$\na\n$$\n$$\nb\n$$\n", "$$`a`\n\n$$`b`\n"),
-        ("- x\n  $$\n  a\n  $$\n- y\n", "- x\n\n  $$`a`\n\n- y\n"),
+        ("x\n$$\na\n$$\n", "x\n$$`a`\n"),
+        ("$$\na\n$$$\n", "$$`a`$\n"),
+        ("$$\na\n$$ x\nb\n", "$$`a` x\nb\n"),
+        ("$$\n\n$$\n", "$$\n\n$$\n"),
+        ("> $$\n> a\n>\n> b\n> $$\n", "> $$\n> a\n>\n> b\n> $$\n"),
+        ("$$\na\n$$\n$$\nb\n$$\n", "$$`a`\n$$`b`\n"),
+        ("- x\n  $$\n  a\n  $$\n- y\n", "- x\n  $$`a`\n- y\n"),
     ];
     for (source, expected) in cases {
         assert_eq!(carve(source), expected, "{source:?}");
@@ -88,9 +87,9 @@ fn dollars_in_code_raw_html_and_text_stay_as_they_are() {
 }
 
 #[test]
-fn double_dollars_in_text_are_inline_math() {
-    assert_eq!(carve("$$x$$\n"), "$`x`\n");
-    assert_eq!(carve("a $$x$$ b\n"), "a $`x` b\n");
+fn double_dollars_in_text_are_display_math() {
+    assert_eq!(carve("$$x$$\n"), "$$`x`\n");
+    assert_eq!(carve("a $$x$$ b\n"), "a $$`x` b\n");
 }
 
 #[test]
@@ -123,7 +122,7 @@ fn a_long_backtick_fence_and_many_math_fences_stay_linear_and_display() {
 
 #[test]
 fn a_dollar_line_in_code_does_not_change_a_later_math_fence() {
-    assert_eq!(carve("```\n$$\n```\n$$\na\n"), "```\n$$\n```\n\n$$`a`\n");
+    assert_eq!(carve("```\n$$\n```\n$$\na\n"), "```\n$$\n```\n\n$$\na\n");
     assert_eq!(
         carve("<div>\n$$\n</div>\n\n$$\na\n$$\n"),
         "```=html\n<div>\n$$\n</div>\n```\n\n$$`a`\n"
@@ -131,29 +130,35 @@ fn a_dollar_line_in_code_does_not_change_a_later_math_fence() {
 }
 
 #[test]
-fn inline_math_strips_one_padding_character_from_each_side() {
-    assert_eq!(carve("x $$\nx $$\n"), "x $`x`\n");
-    assert_eq!(carve("a $$ b\nc $$ d\n"), "a $`b\nc` d\n");
+fn display_math_drops_its_edge_line_endings_and_one_padding_space() {
+    assert_eq!(carve("x $$\nx $$\n"), "x $$`x `\n");
+    assert_eq!(carve("a $$ b\nc $$ d\n"), "a $$`b\nc` d\n");
 }
 
 #[test]
-fn a_fence_line_inside_a_math_body_does_not_hide_its_closer() {
-    assert_eq!(carve("$$\n```\n$$\nz\n"), "$$` ``` `\n\nz\n");
-    assert_eq!(carve("$$\n<div>\n$$\nz\n"), "$$`<div>`\n\nz\n");
-    assert_eq!(carve("> $$\n> ```\n> $$\nz\n"), "> $$` ``` `\n\nz\n");
+fn a_fence_line_after_a_dollar_line_opens_its_block() {
+    assert_eq!(carve("$$\n```\n$$\nz\n"), "$$\n\n```\n$$\nz\n```\n");
+    assert_eq!(
+        carve("$$\n<div>\n$$\nz\n"),
+        "$$\n\n```=html\n<div>\n$$\nz\n```\n"
+    );
+    assert_eq!(
+        carve("> $$\n> ```\n> $$\nz\n"),
+        "> $$\n>\n> ```\n> $$\n> ```\n\nz\n"
+    );
 }
 
 #[test]
-fn a_dollar_line_that_cannot_close_stays_math_content() {
-    assert_eq!(carve("$$\n- $$\nx\n"), "$$`- $$\nx`\n");
-    assert_eq!(carve("$$\n    $$\nx\n$$\n"), "$$`    $$\nx`\n");
+fn a_dollar_line_that_starts_a_block_ends_the_paragraph() {
+    assert_eq!(carve("$$\n- $$\nx\n"), "$$\n\n- $$\n  x\n");
+    assert_eq!(carve("$$\n    $$\nx\n$$\n"), "$$`    `\nx\n$$\n");
 }
 
 #[test]
 fn a_math_block_after_one_with_raw_html_inside_still_opens() {
     assert_eq!(
         carve("$$\n<div>\n$$\n\n$$ meta\nx\n"),
-        "$$`<div>`\n\n$$`x`\n"
+        "$$\n\n```=html\n<div>\n$$\n```\n\n$$ meta\nx\n"
     );
 }
 
@@ -178,7 +183,7 @@ fn an_unclosed_math_fence_after_a_long_fence_and_many_blocks_still_opens() {
     );
     let (written, _) = import("markdown", &source);
     assert!(
-        written.ends_with("$$`# H`\n"),
+        written.ends_with("$$\n\n= H\n"),
         "{}",
         &written[written.len() - 40..]
     );

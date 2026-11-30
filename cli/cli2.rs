@@ -164,6 +164,10 @@ fn parse_context_flag(
                 .values
                 .insert("quote-locale".into(), json!(&arg[15..]));
         }
+        // Engine flag (C2-T-003): dollar math with the 0.1 rules (carve#7155).
+        "--math" if command == "import" => {
+            parsed.values.insert("math".into(), json!(true));
+        }
         "--directory" if command == "import" => {
             *at += 1;
             let path = arguments.get(*at).ok_or("missing value for --directory")?;
@@ -1445,6 +1449,7 @@ fn import_file(
             .and_then(api::ImportAdapter::from_name)
             .unwrap_or_default(),
         list_table: bool_value(args, "list-table", false),
+        math: bool_value(args, "math", false),
     };
     let every = LossOptions {
         allow_losses: Vec::new(),
@@ -1706,6 +1711,7 @@ fn help(command: &str) -> String {
     }
     if command == "import" {
         flags.push(("directory".into(), "path".into()));
+        flags.push(("math".into(), "switch".into()));
         flags.sort_by(|a, b| a.0.cmp(&b.0));
     }
     for (name, kind) in flags {

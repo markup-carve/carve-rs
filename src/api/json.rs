@@ -494,6 +494,7 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         strict_losses: opts.options.strict_losses,
         adapter: opts.adapter,
         list_table: opts.list_table,
+        math: opts.math,
     };
     let losses = super::LossOptions {
         allow_losses: opts.options.allow_losses.clone(),

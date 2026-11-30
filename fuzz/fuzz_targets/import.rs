@@ -28,6 +28,7 @@ fuzz_target!(|data: &[u8]| {
         strict_losses: false,
         adapter,
         list_table: false,
+        math: sel & 0x40 != 0 && matches!(format, ImportFormat::Markdown | ImportFormat::Gfm),
     };
     let carve = Carve::new();
     let Ok(imported) = carve.import_from(input, format, &opts, &LossOptions::default()) else {
