@@ -585,10 +585,11 @@ impl super::Carve {
                 .collect(),
             ..crate::write::Settings::default()
         };
-        let (source, writer_diagnostics) = match imported.facts {
-            Some(facts) => crate::write::write_value_with(&imported.tree, &settings, facts),
-            None => crate::write::write_value(&imported.tree, &settings),
-        };
+        let facts = imported
+            .facts
+            .unwrap_or_else(|| crate::write::JsonFacts::of_tree(&imported.tree));
+        let (source, writer_diagnostics) =
+            crate::write::write_value_with(&imported.tree, &settings, facts);
         let allowed = |e: &Entry| limits.allow_losses.contains(&e.code);
         let mut diagnostics = imported.diagnostics;
         diagnostics.retain(|e| !(e.channel == "render-loss" && allowed(e)));
@@ -599,7 +600,9 @@ impl super::Carve {
         );
         if !assessed.is_empty() {
             // carve#7059: the construct assessments come first, the losses after them.
-            let mut entries = super::hub::assess::finish(assessed, &diagnostics, &imported.tree);
+            let counts = |kind: &str| facts.nodes(kind).unwrap_or(0);
+            let mut entries =
+                super::hub::assess::finish(assessed, &diagnostics, &imported.tree, &counts);
             entries.append(&mut diagnostics);
             diagnostics = entries;
         }

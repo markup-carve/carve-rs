@@ -744,7 +744,34 @@ pub(crate) struct JsonFacts {
     span_marks: bool,
     /// [`json_estimate`]
     estimate: usize,
+    /// The count of each [`COUNTED`] node type, for the GFM import assessments (carve#7059).
+    nodes: [u32; COUNTED.len()],
 }
+
+/// The node types whose count the GFM import assessments compare, sorted.
+const COUNTED: [&str; 21] = [
+    "admonition",
+    "block_quote",
+    "code",
+    "code_block",
+    "delete",
+    "div",
+    "emphasis",
+    "footnote",
+    "footnote_ref",
+    "frontmatter",
+    "hard_break",
+    "heading",
+    "image",
+    "link",
+    "list",
+    "math",
+    "raw_block",
+    "raw_inline",
+    "strong",
+    "table",
+    "thematic_break",
+];
 
 impl JsonFacts {
     fn of(doc: &Value) -> Self {
@@ -821,7 +848,19 @@ impl JsonFacts {
             caret_link: false,
             span_marks: false,
             estimate: 0,
+            nodes: [0; COUNTED.len()],
         }
+    }
+
+    /// The facts of `doc` as the writer reads them.
+    pub(crate) fn of_tree(doc: &Value) -> Self {
+        Self::of(doc)
+    }
+
+    /// The number of `kind` nodes in the tree, where `kind` is one of [`COUNTED`].
+    pub(crate) fn nodes(&self, kind: &str) -> Option<usize> {
+        let at = COUNTED.binary_search(&kind).ok()?;
+        self.nodes.get(at).map(|&n| n as usize)
     }
 
     /// The checks on one object, its type returned. Only the keys its type needs are looked up: each key
@@ -834,6 +873,13 @@ impl JsonFacts {
             .find(|(k, _)| k.as_str() == "type")
             .and_then(|(_, v)| v.as_str())
             .unwrap_or("");
+        if let Some(n) = COUNTED
+            .binary_search(&kind)
+            .ok()
+            .and_then(|at| self.nodes.get_mut(at))
+        {
+            *n = n.saturating_add(1);
+        }
         let attrs = if self.attribute_lines {
             None
         } else {

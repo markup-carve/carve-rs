@@ -170,7 +170,8 @@ fn assessed(kind: &'static str, line: usize) -> Assessed {
 }
 
 fn denied(url: &str) -> bool {
-    !crate::html::url::allowed(url, &crate::options::UrlPolicy::default())
+    static POLICY: std::sync::OnceLock<crate::options::UrlPolicy> = std::sync::OnceLock::new();
+    !crate::html::url::allowed(url, POLICY.get_or_init(Default::default))
 }
 
 fn checked(url: &str) -> Option<String> {
@@ -303,7 +304,9 @@ pub(super) fn collect<'a>(
         });
     }
     // comrak moves footnote definitions to the end; micromark reads the input in order.
-    found.sort_by_key(|f| f.key);
+    if !found.is_sorted_by_key(|f| f.key) {
+        found.sort_by_key(|f| f.key);
+    }
     let index: HashMap<usize, usize> = found
         .iter()
         .enumerate()
@@ -348,34 +351,28 @@ fn node_type_at_path<'v>(tree: &'v Value, path: &str) -> Option<&'v str> {
     kind.filter(|&t| t != "document")
 }
 
+const fn nested(value: &Value) -> bool {
+    matches!(value, Value::Array(_) | Value::Object(_))
+}
+
 fn each_node<'v>(tree: &'v Value, mut f: impl FnMut(&'v Value)) {
     let mut pending = vec![tree];
     while let Some(value) = pending.pop() {
         match value {
-            Value::Array(items) => pending.extend(items.iter()),
+            Value::Array(items) => pending.extend(items.iter().filter(|v| nested(v))),
             Value::Object(map) => {
                 if map.get("type").is_some_and(Value::is_string) {
                     f(value);
                 }
                 pending.extend(
                     map.iter()
-                        .filter(|(k, _)| k.as_str() != "data")
+                        .filter(|(k, v)| k.as_str() != "data" && nested(v))
                         .map(|(_, v)| v),
                 );
             }
             _ => {}
         }
     }
-}
-
-fn count_nodes(tree: &Value) -> HashMap<&str, usize> {
-    let mut counts = HashMap::new();
-    each_node(tree, |node| {
-        if let Some(t) = node.get("type").and_then(Value::as_str) {
-            *counts.entry(t).or_insert(0) += 1;
-        }
-    });
-    counts
 }
 
 fn group(node: &str) -> &str {
@@ -386,16 +383,16 @@ fn group(node: &str) -> &str {
     }
 }
 
-fn group_count(counts: &HashMap<&str, usize>, group: &str) -> usize {
-    let get = |t: &str| counts.get(t).copied().unwrap_or(0);
+fn group_count(count: &dyn Fn(&str) -> usize, group: &str) -> usize {
     if group == "admonition-host" {
-        get("block_quote") + get("div") + get("admonition")
+        count("block_quote") + count("div") + count("admonition")
     } else {
-        get(group)
+        count(group)
     }
 }
 
-fn unverified_nodes(assessed: &[Assessed], tree: &Value) -> HashSet<&'static str> {
+/// `count` gives the tree's number of nodes of a type.
+fn unverified_nodes(assessed: &[Assessed], count: &dyn Fn(&str) -> usize) -> HashSet<&'static str> {
     if assessed.iter().all(|a| direct(a.kind)) {
         return HashSet::new();
     }
@@ -403,10 +400,9 @@ fn unverified_nodes(assessed: &[Assessed], tree: &Value) -> HashSet<&'static str
     for node in assessed.iter().filter_map(|a| node_of(a.kind)) {
         *expected.entry(group(node)).or_insert(0) += 1;
     }
-    let counts = count_nodes(tree);
     let failures: HashSet<&str> = expected
         .into_iter()
-        .filter(|&(g, n)| group_count(&counts, g) != n)
+        .filter(|&(g, n)| group_count(count, g) != n)
         .map(|(g, _)| g)
         .collect();
     assessed
@@ -477,7 +473,12 @@ struct Context<'d> {
     denied_check: bool,
 }
 
-fn context<'d>(assessed: &[Assessed], diagnostics: &'d [Entry], tree: &'d Value) -> Context<'d> {
+fn context<'d>(
+    assessed: &[Assessed],
+    diagnostics: &'d [Entry],
+    tree: &'d Value,
+    count: &dyn Fn(&str) -> usize,
+) -> Context<'d> {
     let foreign = |e: &'d Entry| e.foreign_type.as_deref();
     let mut writer_nodes = HashSet::new();
     let mut writer_unknown = false;
@@ -499,7 +500,7 @@ fn context<'d>(assessed: &[Assessed], diagnostics: &'d [Entry], tree: &'d Value)
         flagged: diagnostics.iter().filter_map(foreign).collect(),
         writer_nodes,
         writer_unknown,
-        unverified: unverified_nodes(assessed, tree),
+        unverified: unverified_nodes(assessed, count),
         verified: if denied_check {
             verified_destinations(assessed, tree)
         } else {
@@ -548,15 +549,17 @@ fn finish_one(index: usize, entry: &mut Assessed, cx: &Context<'_>) {
     );
 }
 
-/// The finished assessments as diagnostics entries, given the import's other entries and tree.
+/// The finished assessments as diagnostics entries, given the import's other entries, its tree,
+/// and the tree's count of each node type (read in the writer's walk of it).
 pub(crate) fn finish(
     mut assessed: Vec<Assessed>,
     diagnostics: &[Entry],
     tree: &Value,
+    count: &dyn Fn(&str) -> usize,
 ) -> Vec<Entry> {
     let quick = diagnostics.is_empty() && assessed.iter().all(|a| direct(a.kind));
     if !quick {
-        let cx = context(&assessed, diagnostics, tree);
+        let cx = context(&assessed, diagnostics, tree, count);
         for index in 0..assessed.len() {
             let Some(entry) = assessed.get_mut(index) else {
                 continue;
