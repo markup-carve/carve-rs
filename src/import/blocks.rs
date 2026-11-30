@@ -1352,7 +1352,7 @@ impl Cx {
             mapped
         };
         let task = checkbox.map(|c| self.task_mark(id, c));
-        let children = self.flow_of(&nodes, id, Reader::Block);
+        let children = body_blocks(self.flow_of(&nodes, id, Reader::Block));
         if body.is_some() && !self.own_run(id, &[label, checkbox, body]) {
             self.bare_items.remove(&id);
         }
@@ -1920,7 +1920,7 @@ impl Cx {
                     out.extend(self.with_content(term, child));
                 }
                 Some("dd") => {
-                    let children = self.block_children(child);
+                    let children = body_blocks(self.block_children(child));
                     let mapped = self.plain_attrs(child);
                     out.push(with("definition_description", children, &mapped));
                 }
@@ -2318,4 +2318,12 @@ fn verse_text(s: &str, lead: bool) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// C2-M-116: an item or description left with no block holds the empty line comment of `- %%`.
+fn body_blocks(mut children: Vec<Value>) -> Vec<Value> {
+    if children.is_empty() {
+        children.push(obj! { "type" => "comment", "form" => "line", "value" => "" });
+    }
+    children
 }
