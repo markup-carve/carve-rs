@@ -51,7 +51,11 @@ fn a_raw_span_ending_a_line_in_whitespace_is_trimmed_and_reported() {
     assert!(trimmed("x <a href=\"foo\">\n").is_empty());
     assert!(import("<a href=\"foo  \nbar\">\n", true).is_err());
     for i in 0..500 {
-        let pad = format!("{}{}", " ".repeat(1 + i % 3), if i % 2 == 0 { "" } else { "\t" });
+        let pad = format!(
+            "{}{}",
+            " ".repeat(1 + i % 3),
+            if i % 2 == 0 { "" } else { "\t" }
+        );
         let lead = "> ".repeat(i % 3);
         let input = format!("{lead}w{i} <a title=\"t{i}{pad}\n{lead}u{i}\">\n");
         assert_eq!(
@@ -76,7 +80,11 @@ fn a_task_box_is_read_only_where_the_extension_reaches() {
     text("> - [x] foo\n", "> - \\[x] foo\n", "<li>[x] foo</li>");
     text("- - [ ] foo\n", "- - \\[ ] foo\n", "<li>[ ] foo</li>");
     text("- - [x] foo\n", "- - \\[x] foo\n", "<li>[x] foo</li>");
-    text("> - a\n>   - [ ] foo\n", "> - a\n>   - \\[ ] foo\n", "<li>[ ] foo</li>");
+    text(
+        "> - a\n>   - [ ] foo\n",
+        "> - a\n>   - \\[ ] foo\n",
+        "<li>[ ] foo</li>",
+    );
     text("1. - [ ] foo\n", ". - \\[ ] foo\n", "<li>[ ] foo</li>");
     text("- [ ]\n", "- [ ]\n", "<li>[ ]</li>");
     text("- [x]\n", "- [x]\n", "<li>[x]</li>");
@@ -102,7 +110,9 @@ fn a_task_box_is_read_only_where_the_extension_reaches() {
             "{input:?}"
         );
     }
-    let leads = ["> - ", "> > - ", "- - ", "1. - ", "- - - ", "- > - ", "* + ", ">  - "];
+    let leads = [
+        "> - ", "> > - ", "- - ", "1. - ", "- - - ", "- > - ", "* + ", ">  - ",
+    ];
     for i in 0..500 {
         let lead = leads[i % leads.len()];
         let state = [" ", "x", "X"][i % 3];
@@ -127,7 +137,10 @@ fn a_markdown_line_keeps_a_trailing_form_feed() {
         let lead = ["", "> ", "- ", "> - ", "1. "][i % 5];
         let out = ["", "> ", "- ", "> - ", ". "][i % 5];
         let ff = "\x0c".repeat(1 + i % 2);
-        assert_eq!(gfm(&format!("{lead}w{i}{ff}\n")), format!("{out}w{i}{ff}\n"));
+        assert_eq!(
+            gfm(&format!("{lead}w{i}{ff}\n")),
+            format!("{out}w{i}{ff}\n")
+        );
     }
 }
 
@@ -136,7 +149,10 @@ fn a_markdown_line_keeps_a_trailing_form_feed() {
 fn an_explicit_empty_link_title_is_kept() {
     assert_eq!(gfm("[q](<> \"\")\n"), "[q]( \"\")\n");
     assert_eq!(gfm("> [a](/u\n>\"\")\n"), "> [a](/u \"\")\n");
-    assert_eq!(html("[q](<> \"\")\n"), "<p><a href=\"\" title=\"\">q</a></p>");
+    assert_eq!(
+        html("[q](<> \"\")\n"),
+        "<p><a href=\"\" title=\"\">q</a></p>"
+    );
     assert_eq!(
         html("> [a](/u\n>\"\")\n"),
         "<blockquote><p><a href=\"/u\" title=\"\">a</a></p></blockquote>"
@@ -164,7 +180,10 @@ fn an_escaped_ampersand_in_a_destination_stays_literal() {
         assert_eq!(gfm(input), "[a](a&lt;b)\n", "{input:?}");
         assert_eq!(html(input), "<p><a href=\"a&amp;lt;b\">a</a></p>");
     }
-    assert_eq!(gfm("[a](a\\&lt;b \"t\\&lt;\")\n"), "[a](a&lt;b \"t&lt;\")\n");
+    assert_eq!(
+        gfm("[a](a\\&lt;b \"t\\&lt;\")\n"),
+        "[a](a&lt;b \"t&lt;\")\n"
+    );
     assert_eq!(gfm("[a]\n\n[a]: a\\&lt;b\n"), "[a]\n\n[a]: a&lt;b\n");
     let references = ["&lt;", "&amp;", "&#60;", "&quot;", "&copy;"];
     for i in 0..500 {
@@ -185,12 +204,18 @@ fn an_escaped_ampersand_in_a_destination_stays_literal() {
 #[test]
 fn a_github_alert_keeps_the_0_1_boundary() {
     assert_eq!(gfm("> \\[!NOTE]\n> x\n"), "> [!NOTE]\n> x\n");
-    assert_eq!(html("> \\[!NOTE]\n> x\n"), "<blockquote><p>[!NOTE]\nx</p></blockquote>");
+    assert_eq!(
+        html("> \\[!NOTE]\n> x\n"),
+        "<blockquote><p>[!NOTE]\nx</p></blockquote>"
+    );
     assert_eq!(gfm(">  [!NOTE]\n> x\n"), "::: note\nx\n:::\n");
     assert_eq!(gfm("> [!NOTE] \n> x\n"), "::: note\nx\n:::\n");
     assert_eq!(gfm("> [!NOTE]\t\n> x\n"), "::: note\nx\n:::\n");
     assert_eq!(gfm("> [!TIP]  \n> x\n"), "> [!TIP]\\\n> x\n");
-    assert_eq!(html("> [!TIP]  \n> x\n"), "<blockquote><p>[!TIP]<br>\nx</p></blockquote>");
+    assert_eq!(
+        html("> [!TIP]  \n> x\n"),
+        "<blockquote><p>[!TIP]<br>\nx</p></blockquote>"
+    );
     assert_eq!(gfm("> [!TIP]\t  \n> x\n"), "> [!TIP]\t\\\n> x\n");
     assert_eq!(gfm("a\t  \nb\n"), "a\t\\\nb\n");
     for (input, quote) in [
@@ -217,6 +242,36 @@ fn a_github_alert_keeps_the_0_1_boundary() {
         assert_eq!(
             gfm(&format!("> [!{kind}]  \n> body{i}\n")),
             format!("> [!{kind}]\\\n> body{i}\n")
+        );
+    }
+}
+
+// Port of tests/a_lone_tilde_keeps_its_markdown_strike.rs in Rust 0.1.14,
+// case a_strike_holding_a_lone_tilde_survives_the_markdown_round_trip (carve-rs#5022).
+#[test]
+fn a_strike_holding_a_lone_tilde_stays_a_strike() {
+    assert_eq!(gfm("~~a </#x~>y> b~~\n"), "{-a \\</\\#x~>y> b-}\n");
+    assert_eq!(
+        html("~~a </#x~>y> b~~\n"),
+        "<p><del>a &lt;/#x~&gt;y&gt; b</del></p>"
+    );
+    assert_eq!(gfm("~~a x~ b~~\n"), "{-a x~ b-}\n");
+    assert_eq!(gfm("~a x~~ b~\n"), "{-a x~~ b-}\n");
+    assert_eq!(gfm("~~a x~ b *c*\n"), "~~a x~ b /c/\n");
+    let many = vec!["~~a x~ b~~"; 40].join(" ");
+    assert_eq!(
+        gfm(&format!("{many}\n")),
+        format!("{}\n", vec!["{-a x~ b-}"; 40].join(" "))
+    );
+    assert_eq!(gfm("a \\~~b x~ c~\n"), "a ~{-b x-} c~\n");
+    for i in 0..500 {
+        let lead = ["", "> ", "- ", "1. ", "# "][i % 5];
+        let out = ["", "> ", "- ", ". ", "= "][i % 5];
+        let inner = ["x~ y", "</#x~>y>", "a~"][i % 3];
+        assert_eq!(
+            gfm(&format!("{lead}~~a {inner} b{i}~~\n")),
+            format!("{out}{{-a {} b{i}-}}\n", inner.replace("</#", "\\</\\#")),
+            "{i}"
         );
     }
 }

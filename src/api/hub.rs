@@ -7,6 +7,7 @@
 mod abbreviations;
 mod angles;
 mod recovery;
+mod tildes;
 
 use super::Error;
 
@@ -676,6 +677,14 @@ fn read_document<'a>(
     let pipes = reread::pipes::rewrite(input);
     let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
     let mut root = comrak::parse_document(arena, first, options);
+    let tilde = (options.extension.strikethrough && first.contains('~'))
+        .then(|| tildes::reread(arena, root, first, options))
+        .flatten()
+        .map(|(tree, text)| {
+            root = tree;
+            text
+        });
+    let first = tilde.as_deref().unwrap_or(first);
     let keys = reread::Keys::new(marker);
     let second = keys.rewrite(first, root);
     if let Some(text) = &second {
@@ -688,7 +697,7 @@ fn read_document<'a>(
     }
     Reread {
         root,
-        text: second.or_else(|| pipes.map(|(text, _)| text)),
+        text: second.or(tilde).or_else(|| pipes.map(|(text, _)| text)),
         keys,
         pipe,
     }
