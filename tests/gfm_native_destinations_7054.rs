@@ -172,7 +172,8 @@ fn keeps_angle_edits_only_inside_parsed_destinations() {
     let autolink_tail = html("[a <http://e.com/](x(> \"t\")");
     assert!(autolink_tail.contains("href=\"http://e.com/"));
     assert!(!autolink_tail.contains("%5C("));
-    assert!(html("[a](<x[b](y\\\nz>)").contains("href=\"x%5Bb%5D(y%5C%0Az\""));
+    // carve#7043 ruling: the authored brackets stay (carve-js still writes `%5B`).
+    assert!(html("[a](<x[b](y\\\nz>)").contains("href=\"x[b](y%5C%0Az\""));
     assert!(html("  > [a](<x\\\n    > y>)").contains("href=\"x%5C%0Ay\""));
     assert_eq!(imported("[x] a](<b\\\nc>)"), "[x] a](<b\\\nc>)\n");
 }
