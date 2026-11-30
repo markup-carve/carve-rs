@@ -1363,14 +1363,8 @@ fn next_djot_event<'s>(
 /// left out.
 fn djot_html(input: &str, sink: &mut Sink) -> String {
     use crate::jotdown::{Attributes, Container, Event, ListKind};
-    // A final backslash breaks the line in djot.js even without a newline after it.
-    let terminated;
-    let input = if !input.ends_with('\n') && input.trim_end_matches([' ', '\t']).ends_with('\\') {
-        terminated = format!("{input}\n");
-        terminated.as_str()
-    } else {
-        input
-    };
+    let terminated = djot_terminated(input);
+    let input = terminated.as_ref();
     let mut events = Vec::new();
     let mut section: Option<(Container<'_>, Attributes<'_>)> = None;
     // Per open section, whether its element is written.
@@ -1461,9 +1455,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             other => events.push(other),
         }
     }
-    if input.contains('\\') {
-        events = mark_trailing_breaks(events, input, sink);
-    }
+    events = mark_trailing_breaks(events, input, sink);
     render_djot_events(events, sink, has_section_carrier, has_image)
 }
 
@@ -1501,6 +1493,15 @@ fn has_note_definition(text: &str) -> bool {
     })
 }
 
+/// A final backslash breaks the line in djot.js even without a newline after it.
+fn djot_terminated(input: &str) -> std::borrow::Cow<'_, str> {
+    if !input.ends_with('\n') && input.trim_end_matches([' ', '\t']).ends_with('\\') {
+        format!("{input}\n").into()
+    } else {
+        input.into()
+    }
+}
+
 /// djot.js keeps a block-final hard break, which the HTML reading trims at a block edge; a raw
 /// comment the input does not spell keeps it until `drop_break_marks` removes the comment.
 fn mark_trailing_breaks<'s>(
@@ -1509,6 +1510,9 @@ fn mark_trailing_breaks<'s>(
     sink: &mut Sink,
 ) -> Vec<crate::jotdown::Event<'s>> {
     use crate::jotdown::{Attributes, Container, Event};
+    if !input.contains('\\') {
+        return events;
+    }
     let ends_block = |at: usize| {
         for event in events.iter().skip(at + 1) {
             match event {
@@ -1666,14 +1670,18 @@ fn record_djot_note_positions<'e, 's>(
             _ => {}
         }
     }
-    let mut defined = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for (label, _) in &sink.djot_positions {
-        if seen.insert(label.as_str()) {
-            defined.push(label.clone());
-        }
-    }
+    let defined = defined_djot_labels(&sink.djot_positions);
     number_djot_refs(main_refs, note_refs, &defined, &mut sink.djot_numbers);
+}
+
+/// Each definition label once, in the order of its first definition.
+fn defined_djot_labels(positions: &[(String, usize)]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    positions
+        .iter()
+        .filter(|(label, _)| seen.insert(label.as_str()))
+        .map(|(label, _)| label.clone())
+        .collect()
 }
 
 fn record_djot_break(blocks: &mut usize, flow_depth: usize, note_stack: &[String]) {
