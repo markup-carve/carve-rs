@@ -784,6 +784,9 @@ fn link(s: &mut State<'_, '_>, node: &Value) -> R {
         let label = s.clean(&reference_label(node, key));
         return Ok(format!("[{}]{label}", inlines(s, children(node))?));
     }
+    if let Some(text) = s.x.comment_link_text(node) {
+        return Ok(s.clean(&text));
+    }
     // A link inside link text writes its content only.
     if s.x.link_depth > 0 {
         return inlines(s, children(node));
@@ -1151,7 +1154,8 @@ fn span(s: &mut State<'_, '_>, node: &Value) -> R {
 
 fn footnote_section(s: &mut State<'_, '_>, document: &Value) -> R {
     let mut out = String::new();
-    for child in footnote_definitions(document) {
+    let live = s.x.live_notes.clone();
+    for child in footnote_definitions(document, live.as_ref()) {
         let depth = std::mem::take(&mut s.x.link_depth);
         let body = blocks(s, children(child));
         s.x.link_depth = depth;

@@ -2,10 +2,10 @@
 //! and the resolved original stay untouched.
 
 use crate::api::{Entry, Range};
-use crate::options::Profile;
+use crate::options::{Profile, UrlPolicy};
 use crate::tables::{PROFILES, ProfileRow};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::common::{children, list, sv, ty};
 
@@ -18,10 +18,25 @@ enum Axis {
 
 struct Filter<'a> {
     row: &'static ProfileRow,
-    xrefs: &'a HashMap<String, String>,
-    smart_typography: bool,
+    text: Text<'a>,
+    /// The URL policy under `comment`, whose denied links are written as text.
+    denied: Option<&'a UrlPolicy>,
     diagnostics: Vec<Entry>,
     loss_nodes: Vec<*const Value>,
+}
+
+/// The degraded text of inline nodes (C2-H-165).
+pub(super) struct Text<'a> {
+    pub xrefs: &'a HashMap<String, String>,
+    pub smart: bool,
+}
+
+/// What the profile pass gives an export: the view, its losses, and the keys
+/// of the notes it still writes.
+pub struct Applied {
+    pub view: Option<Value>,
+    pub diagnostics: Vec<Entry>,
+    pub live_notes: Option<HashSet<String>>,
 }
 
 pub fn apply(
@@ -29,21 +44,31 @@ pub fn apply(
     profile: Profile,
     smart_typography: bool,
     xrefs: &HashMap<String, String>,
-) -> (Option<Value>, Vec<Entry>) {
+    url_policy: &UrlPolicy,
+) -> Applied {
+    let none = || Applied {
+        view: None,
+        diagnostics: Vec::new(),
+        live_notes: None,
+    };
     if profile == Profile::Full {
-        return (None, Vec::new());
+        return none();
     }
     let Some(row) = PROFILES.iter().find(|row| row.name == profile.name()) else {
-        return (None, Vec::new());
+        return none();
     };
     let mut filter = Filter {
         row,
-        xrefs,
-        smart_typography,
+        text: Text {
+            xrefs,
+            smart: smart_typography,
+        },
+        denied: (profile == Profile::Comment).then_some(url_policy),
         diagnostics: Vec::new(),
         loss_nodes: Vec::new(),
     };
     let view = filter.node(document, "", 0);
+    let live_notes = Some(live_notes(&view, filter.denied));
     let places = super::common::locations(document, &filter.loss_nodes);
     for (entry, node) in filter.diagnostics.iter_mut().zip(&filter.loss_nodes) {
         if let Some((_, file, included_by)) = places.get(node) {
@@ -51,7 +76,92 @@ pub fn apply(
             entry.included_by.clone_from(included_by);
         }
     }
-    (Some(view), filter.diagnostics)
+    Applied {
+        view: Some(view),
+        diagnostics: filter.diagnostics,
+        live_notes,
+    }
+}
+
+/// carve-js `comment` profile: a resolved link whose destination the URL
+/// policy denies is written as the text of its children.
+pub fn comment_denied_link(node: &Value, policy: &UrlPolicy) -> bool {
+    ty(node) == "link"
+        && !(node.get("key").is_some() && node.get("href").is_none())
+        && !crate::html::url::allowed(sv(node, "href").unwrap_or(""), policy)
+}
+
+/// C2-H-094: the notes a reference left by the degraded forms keeps written,
+/// from the body outward; a note without one writes nothing.
+fn live_notes(view: &Value, denied: Option<&UrlPolicy>) -> HashSet<String> {
+    let mut definitions = Vec::new();
+    let mut live = HashSet::new();
+    note_refs(view, denied, &mut live, Some(&mut definitions));
+    // The first definition of a key is the note; a later one is never written.
+    let mut keys = HashSet::new();
+    definitions.retain(|note| keys.insert(sv(note, "key").unwrap_or("")));
+    let mut done = vec![false; definitions.len()];
+    loop {
+        let mut grew = false;
+        for (note, done) in definitions.iter().zip(done.iter_mut()) {
+            if *done || !live.contains(sv(note, "key").unwrap_or("")) {
+                continue;
+            }
+            *done = true;
+            grew = true;
+            note_refs_in(note, denied, &mut live);
+        }
+        if !grew {
+            return live;
+        }
+    }
+}
+
+fn note_refs_in(note: &Value, denied: Option<&UrlPolicy>, live: &mut HashSet<String>) {
+    if let Some(fields) = note.as_object() {
+        for value in fields.values() {
+            note_refs(value, denied, live, None);
+        }
+    }
+}
+
+fn note_refs<'v>(
+    value: &'v Value,
+    denied: Option<&UrlPolicy>,
+    live: &mut HashSet<String>,
+    mut definitions: Option<&mut Vec<&'v Value>>,
+) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                note_refs(item, denied, live, definitions.as_deref_mut());
+            }
+        }
+        Value::Object(fields) => {
+            match ty(value) {
+                "footnote" => {
+                    if let Some(found) = definitions {
+                        found.push(value);
+                    }
+                    return;
+                }
+                "footnote_ref" => {
+                    live.insert(sv(value, "key").unwrap_or("").to_string());
+                    return;
+                }
+                "link" if denied.is_some_and(|policy| comment_denied_link(value, policy)) => {
+                    return;
+                }
+                _ => {}
+            }
+            for (key, child) in fields {
+                if key != "pos" && key != "attrs" {
+                    note_refs(child, denied, live, definitions.as_deref_mut());
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 impl Filter<'_> {
@@ -106,6 +216,12 @@ impl Filter<'_> {
                 } else if let Some(inline) = self.degraded_inline(node) {
                     out.push(inline);
                 }
+            } else if self
+                .denied
+                .is_some_and(|policy| comment_denied_link(node, policy))
+            {
+                // Written as text, so nothing inside it degrades.
+                out.push(node.clone());
             } else {
                 out.push(self.node(node, &at, depth));
             }
@@ -172,16 +288,130 @@ impl Filter<'_> {
     }
 
     fn degraded_inline(&self, node: &Value) -> Option<Value> {
-        let text = self.inline_text(node);
+        let text = self.text.inline_text(node, false);
         (!text.is_empty()).then(|| json!({ "type": "text", "value": text }))
     }
 
-    fn inline_text(&self, node: &Value) -> String {
+    fn degraded_blocks(&self, node: &Value) -> Vec<Value> {
+        let mut out = self.degraded_body(node);
+        if let Some(caption) = node.get("caption") {
+            for block in children(caption) {
+                out.extend(self.degraded_blocks(block));
+            }
+        }
+        out
+    }
+
+    fn degraded_body(&self, node: &Value) -> Vec<Value> {
+        let text = match ty(node) {
+            "heading" => format!(
+                "{} {}",
+                "#".repeat(
+                    usize::try_from(node.get("level").and_then(Value::as_u64).unwrap_or(1))
+                        .unwrap_or(1)
+                ),
+                self.text.inlines(children(node), true)
+            ),
+            "block_quote" => format!("> {}", self.block_text(children(node))),
+            "list" => children(node)
+                .iter()
+                .map(|item| format!("- {}", self.block_text(children(item))))
+                .collect::<Vec<_>>()
+                .join(" "),
+            "thematic_break" => "---".into(),
+            "code_block" | "raw_block" => sv(node, "value")
+                .unwrap_or("")
+                .trim_end_matches('\n')
+                .into(),
+            "paragraph" | "cell_paragraph" | "line" | "definition_term" => {
+                self.text.inlines(children(node), true)
+            }
+            "div" | "admonition" | "directive" => {
+                let title = self.text.inlines(list(node, "title"), true);
+                [title, self.block_text(children(node))]
+                    .into_iter()
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            }
+            "include" => crate::write::include_spelling(node),
+            "table" => return self.degraded_table(node),
+            "block_extension" => return self.degraded_extension(node),
+            _ => {
+                return children(node)
+                    .iter()
+                    .flat_map(|child| self.degraded_blocks(child))
+                    .collect();
+            }
+        };
+        paragraph(&text)
+    }
+
+    /// One line per row with a hard break between rows; a table that leaves
+    /// no text is dropped (C2-H-165).
+    fn degraded_table(&self, node: &Value) -> Vec<Value> {
+        let mut out = Vec::new();
+        let mut text = false;
+        for group in children(node) {
+            for row in children(group) {
+                if ty(row) != "table_row" {
+                    continue;
+                }
+                let line = children(row)
+                    .iter()
+                    .filter(|cell| cell.get("span").is_none())
+                    .map(|cell| self.block_text(children(cell)))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                if !out.is_empty() {
+                    out.push(json!({ "type": "hard_break" }));
+                }
+                text |= !line.is_empty();
+                out.push(json!({ "type": "text", "value": line }));
+            }
+        }
+        if text {
+            vec![json!({ "type": "paragraph", "children": out })]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn degraded_extension(&self, node: &Value) -> Vec<Value> {
+        let fallback = list(node, "fallback");
+        let blocks = if fallback.is_empty() {
+            children(node)
+        } else {
+            fallback
+        };
+        blocks
+            .iter()
+            .flat_map(|child| self.degraded_blocks(child))
+            .collect()
+    }
+
+    fn block_text(&self, nodes: &[Value]) -> String {
+        nodes
+            .iter()
+            .flat_map(|node| self.degraded_blocks(node))
+            .map(|paragraph| self.text.inlines(children(&paragraph), true))
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+impl Text<'_> {
+    fn inline_text(&self, node: &Value, block: bool) -> String {
+        // C2-H-165: inside a block degraded as a whole a note reference takes its C2-H-143 text, which is empty.
+        if block && matches!(ty(node), "footnote_ref" | "inline_footnote") {
+            return String::new();
+        }
         if let Some(text) = inline_leaf(node).or_else(|| self.inline_named(node)) {
             return text;
         }
         if ty(node) == "ruby" {
-            return self.ruby_text(node);
+            return self.ruby_text(node, block);
         }
         if ty(node) == "inline_extension" && sv(node, "name").is_some_and(|name| name.contains('.'))
         {
@@ -189,14 +419,15 @@ impl Filter<'_> {
                 node.get("fallback")
                     .and_then(Value::as_array)
                     .map_or_else(|| children(node), Vec::as_slice),
+                block,
             );
         }
-        self.inlines(children(node))
+        self.inlines(children(node), block)
     }
 
     fn inline_named(&self, node: &Value) -> Option<String> {
         match ty(node) {
-            "smart_punctuation" => Some(if self.smart_typography {
+            "smart_punctuation" => Some(if self.smart {
                 sv(node, "glyph")
                     .or_else(|| sv(node, "source"))
                     .unwrap_or("")
@@ -224,114 +455,22 @@ impl Filter<'_> {
         }
     }
 
-    fn inlines(&self, nodes: &[Value]) -> String {
-        nodes.iter().map(|node| self.inline_text(node)).collect()
-    }
-
-    fn ruby_text(&self, node: &Value) -> String {
-        let mut out = String::new();
-        for pair in list(node, "pairs") {
-            out.push_str(&self.inlines(list(pair, "base")));
-            out.push('(');
-            out.push_str(&self.inlines(list(pair, "annotation")));
-            out.push(')');
-        }
-        out
-    }
-
-    fn degraded_blocks(&self, node: &Value) -> Vec<Value> {
-        let mut out = self.degraded_body(node);
-        if let Some(caption) = node.get("caption") {
-            for block in children(caption) {
-                out.extend(self.degraded_blocks(block));
-            }
-        }
-        out
-    }
-
-    fn degraded_body(&self, node: &Value) -> Vec<Value> {
-        let text = match ty(node) {
-            "heading" => format!(
-                "{} {}",
-                "#".repeat(
-                    usize::try_from(node.get("level").and_then(Value::as_u64).unwrap_or(1))
-                        .unwrap_or(1)
-                ),
-                self.inlines(children(node))
-            ),
-            "block_quote" => format!("> {}", self.block_text(children(node))),
-            "list" => children(node)
-                .iter()
-                .map(|item| format!("- {}", self.block_text(children(item))))
-                .collect::<Vec<_>>()
-                .join(" "),
-            "thematic_break" => "---".into(),
-            "code_block" | "raw_block" => sv(node, "value")
-                .unwrap_or("")
-                .trim_end_matches('\n')
-                .into(),
-            "paragraph" | "line" | "definition_term" => self.inlines(children(node)),
-            "div" | "admonition" | "directive" => {
-                let title = self.inlines(list(node, "title"));
-                [title, self.block_text(children(node))]
-                    .into_iter()
-                    .filter(|text| !text.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            }
-            "include" => crate::write::include_spelling(node),
-            "table" => return self.degraded_table(node),
-            "block_extension" => return self.degraded_extension(node),
-            _ => {
-                return children(node)
-                    .iter()
-                    .flat_map(|child| self.degraded_blocks(child))
-                    .collect();
-            }
-        };
-        paragraph(&text)
-    }
-
-    fn degraded_table(&self, node: &Value) -> Vec<Value> {
-        let mut rows = Vec::new();
-        for group in children(node) {
-            for row in children(group) {
-                if ty(row) != "table_row" {
-                    continue;
-                }
-                let line = children(row)
-                    .iter()
-                    .filter(|cell| cell.get("span").is_none())
-                    .map(|cell| self.block_text(children(cell)))
-                    .collect::<Vec<_>>()
-                    .join(" | ");
-                rows.push(line);
-            }
-        }
-        paragraph(&rows.join("\n"))
-    }
-
-    fn degraded_extension(&self, node: &Value) -> Vec<Value> {
-        let fallback = list(node, "fallback");
-        let blocks = if fallback.is_empty() {
-            children(node)
-        } else {
-            fallback
-        };
-        blocks
+    pub(super) fn inlines(&self, nodes: &[Value], block: bool) -> String {
+        nodes
             .iter()
-            .flat_map(|child| self.degraded_blocks(child))
+            .map(|node| self.inline_text(node, block))
             .collect()
     }
 
-    fn block_text(&self, nodes: &[Value]) -> String {
-        nodes
-            .iter()
-            .flat_map(|node| self.degraded_blocks(node))
-            .map(|paragraph| self.inlines(children(&paragraph)))
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
+    fn ruby_text(&self, node: &Value, block: bool) -> String {
+        let mut out = String::new();
+        for pair in list(node, "pairs") {
+            out.push_str(&self.inlines(list(pair, "base"), block));
+            out.push('(');
+            out.push_str(&self.inlines(list(pair, "annotation"), block));
+            out.push(')');
+        }
+        out
     }
 }
 
@@ -366,10 +505,10 @@ fn paragraph(text: &str) -> Vec<Value> {
 fn axis(parent: &Value, key: &str, items: &[Value]) -> Axis {
     if key == "children" {
         return match ty(parent) {
-            "paragraph" | "heading" | "definition_term" | "line" | "caption_number"
-            | "emphasis" | "strong" | "underline" | "strike" | "highlight" | "insert"
-            | "delete" | "subscript" | "superscript" | "small_caps" | "span" | "link"
-            | "ruby_pair" | "inline_footnote" | "inline_extension" => Axis::Inline,
+            "paragraph" | "cell_paragraph" | "heading" | "definition_term" | "line"
+            | "caption_number" | "emphasis" | "strong" | "underline" | "strike" | "highlight"
+            | "insert" | "delete" | "subscript" | "superscript" | "small_caps" | "span"
+            | "link" | "ruby_pair" | "inline_footnote" | "inline_extension" => Axis::Inline,
             "table" | "table_group" | "table_row" => Axis::Member,
             _ => Axis::Block,
         };
@@ -472,7 +611,14 @@ mod tests {
                 }]
             }]
         });
-        let (_, diagnostics) = apply(&document, Profile::Article, true, &HashMap::new());
+        let diagnostics = apply(
+            &document,
+            Profile::Article,
+            true,
+            &HashMap::new(),
+            &crate::options::UrlPolicy::default(),
+        )
+        .diagnostics;
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(
             diagnostics.first().and_then(|entry| entry.file.as_deref()),

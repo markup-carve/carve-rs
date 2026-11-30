@@ -272,3 +272,61 @@ fn cli_passes_profile_and_color_options() {
     assert!(ansi.status.success());
     assert_eq!(ansi.stdout, "Title\n═════\n\nSee Title.\n".as_bytes());
 }
+
+fn exported(source: &str, profile: Profile) -> [String; 3] {
+    let tree = api::parse(source, &Options::default()).unwrap();
+    let options = ExportOptions {
+        profile,
+        smart_typography: false,
+        ..ExportOptions::default()
+    };
+    [
+        export::to_markdown(&tree, &options).unwrap().output,
+        export::to_plain_text(&tree, &options).unwrap().output,
+        export::to_ansi(&tree, &options).unwrap().output,
+    ]
+}
+
+#[test]
+fn degraded_table_keeps_cell_text_with_a_break_per_row() {
+    let [markdown, plain, _] = exported("| a --- b | *c* |\n| d | e |\n", Profile::Minimal);
+    assert_eq!(markdown, "a --- b | c\\\nd | e\n");
+    assert_eq!(plain, "a --- b | c\nd | e\n");
+}
+
+#[test]
+fn note_reference_in_a_degraded_block_leaves_no_text() {
+    let [_, plain, _] = exported("> x[^n]\n", Profile::Minimal);
+    assert_eq!(plain, "> x\n");
+    let [_, plain, _] = exported("= x[^n]\n\n[^n]: d\n", Profile::Comment);
+    assert_eq!(plain, "# x\n");
+}
+
+#[test]
+fn profile_writes_only_notes_with_a_live_reference() {
+    let [_, plain, _] = exported("x\n\n[^n]: note x\n", Profile::Article);
+    assert_eq!(plain, "x\n");
+    let [_, plain, _] = exported("x\n\n[^n]: note x\n", Profile::Full);
+    assert_eq!(plain, "x\n\n[^n]: note x\n");
+}
+
+#[test]
+fn comment_profile_writes_a_denied_link_as_its_text() {
+    let source = "[a --- b](javascript:foo)\n";
+    let [markdown, plain, ansi] = exported(source, Profile::Comment);
+    assert_eq!(markdown, "a --- b\n");
+    assert_eq!(plain, "a --- b\n");
+    assert_eq!(ansi, "a --- b\n");
+    let tree = api::parse(source, &Options::default()).unwrap();
+    let options = ExportOptions {
+        profile: Profile::Comment,
+        ..ExportOptions::default()
+    };
+    let result = export::to_plain_text(&tree, &options).unwrap();
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "destination-denied")
+    );
+}

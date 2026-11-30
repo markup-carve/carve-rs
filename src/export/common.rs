@@ -70,6 +70,10 @@ pub struct Exporter<'v> {
     pub derived_reported: bool,
     pub depth: usize,
     pub link_depth: usize,
+    /// The `comment` profile writes a link with a denied destination as its text.
+    pub profile: crate::options::Profile,
+    /// Under a profile, the keys of the notes that are still written (C2-H-094).
+    pub live_notes: Option<HashSet<String>>,
 }
 
 impl<'v> Exporter<'v> {
@@ -105,6 +109,8 @@ impl<'v> Exporter<'v> {
             derived_reported: false,
             depth: 0,
             link_depth: 0,
+            profile: options.profile,
+            live_notes: None,
         }
     }
 
@@ -188,6 +194,22 @@ impl<'v> Exporter<'v> {
         };
         self.push(node, "destination-denied", "error", message.into());
         String::new()
+    }
+
+    /// carve-js `commentDeniedLink`: reports the destination and gives the
+    /// degraded text of the link's children, or `None` for any other link.
+    pub fn comment_link_text(&mut self, node: &Value) -> Option<String> {
+        if self.profile != crate::options::Profile::Comment
+            || !super::profile::comment_denied_link(node, &self.url_policy)
+        {
+            return None;
+        }
+        self.allowed_destination(sv(node, "href").unwrap_or(""), node);
+        let text = super::profile::Text {
+            xrefs: &self.xref_text,
+            smart: self.smart_typography,
+        };
+        Some(text.inlines(children(node), true))
     }
 
     pub fn raw_dropped(&mut self, node: &Value, block: bool) {
@@ -435,24 +457,36 @@ pub fn is_skipped_break(nodes: &[&Value], at: usize, nested: bool) -> bool {
         || comment_only_line(nodes, at + 1, 1, true, nested)
 }
 
-/// The footnote definitions of the document in source order, the first of each key only.
-pub fn footnote_definitions(document: &Value) -> Vec<&Value> {
-    fn visit<'v>(list: &'v [Value], keys: &mut HashSet<&'v str>, found: &mut Vec<&'v Value>) {
+/// The footnote definitions of the document in source order, the first of each
+/// key only; under a profile only those in `live`.
+pub fn footnote_definitions<'v>(
+    document: &'v Value,
+    live: Option<&HashSet<String>>,
+) -> Vec<&'v Value> {
+    fn visit<'v>(
+        list: &'v [Value],
+        live: Option<&HashSet<String>>,
+        keys: &mut HashSet<&'v str>,
+        found: &mut Vec<&'v Value>,
+    ) {
         for child in list {
             if ty(child) == "include" {
-                visit(children(child), keys, found);
+                visit(children(child), live, keys, found);
             }
             if ty(child) != "footnote" {
                 continue;
             }
             let key = sv(child, "key").unwrap_or("");
+            if live.is_some_and(|live| !live.contains(key)) {
+                continue;
+            }
             if keys.insert(key) {
                 found.push(child);
             }
         }
     }
     let mut found = Vec::new();
-    visit(children(document), &mut HashSet::new(), &mut found);
+    visit(children(document), live, &mut HashSet::new(), &mut found);
     found
 }
 
