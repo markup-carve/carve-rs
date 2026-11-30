@@ -406,7 +406,7 @@ pub(crate) fn import_document_edited(
     edit: impl FnOnce(&mut serde_json::Value),
 ) -> Result<Imported, Error> {
     let opts = ImportOptions::default();
-    let mut imported = run(
+    let imported = run(
         html,
         opts.raw_html,
         opts.adapter,
@@ -415,9 +415,15 @@ pub(crate) fn import_document_edited(
         crate::import::Edges::Html,
         None,
     )?;
-    edit(&mut imported.tree);
-    imported.facts = None;
-    super::Carve::default().finish_import(imported, opts, &LossOptions::default(), Vec::new())
+    // `edit` rewrites the tree as JSON.
+    let mut tree = imported.tree.into_json();
+    edit(&mut tree);
+    let built = Built {
+        tree: BuiltTree::Json(tree),
+        diagnostics: imported.diagnostics,
+        facts: None,
+    };
+    super::Carve::default().finish_import(built, opts, &LossOptions::default(), Vec::new())
 }
 
 fn run(
