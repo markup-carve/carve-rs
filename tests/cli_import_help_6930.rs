@@ -38,6 +38,7 @@ fn import_help_describes_each_accepted_engine_flag_once() {
             "  --from html|markdown|gfm|djot\n",
             "  --help switch\n",
             "  --list-table switch\n",
+            "  --math switch\n",
             "  --max-render-losses count\n",
             "  --output path\n",
             "  --raw-html switch\n",

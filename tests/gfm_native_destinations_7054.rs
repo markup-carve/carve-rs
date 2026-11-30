@@ -182,5 +182,16 @@ fn keeps_angle_edits_only_inside_parsed_destinations() {
 fn leaves_frontmatter_and_math_alone() {
     assert!(imported("---\ntitle: [a](/x( \"t\")\n---\n").contains("title: [a](/x( \"t\")\n"));
     assert!(imported("---\ntitle: [a](<x\\\ny>)\n---\n").contains("title: [a](<x\\\ny>)\n"));
-    assert!(imported("$[a](/x( \"t\")$").contains("[a](/x( \"t\")"));
+    let math = Carve::new()
+        .import_from(
+            "$[a](/x( \"t\")$",
+            ImportFormat::Gfm,
+            &ImportOptions {
+                math: true,
+                ..ImportOptions::default()
+            },
+            &LossOptions::default(),
+        )
+        .unwrap();
+    assert!(math.source.contains("[a](/x( \"t\")"));
 }

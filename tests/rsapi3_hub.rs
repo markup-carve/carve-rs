@@ -45,7 +45,7 @@ fn markdown_and_gfm() {
         (
             "markdown",
             "inline $x^2$ math\n\n$$\ny = 1\n$$\n",
-            "inline $`x^2` math\n\n$$`y = 1`\n",
+            "inline $x^2$ math\n\n$$\ny = 1\n$$\n",
         ),
         (
             "markdown",

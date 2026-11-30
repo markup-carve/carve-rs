@@ -62,6 +62,7 @@ fn options(v: &Value) -> Result<ImportOptions, Error> {
             .and_then(api::ImportAdapter::from_name)
             .unwrap_or_default(),
         list_table: v["listTable"].as_bool().unwrap_or(false),
+        math: v["math"].as_bool().unwrap_or(false),
     })
 }
 

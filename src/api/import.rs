@@ -63,6 +63,7 @@ impl ImportAdapter {
 /// The options of [`import_document`] (C2-M-066, C2-M-082). The input format
 /// is HTML; the JSON boundary names it with `from: "html"`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // independent import options
 pub struct ImportOptions {
     /// Keeps comments and raw elements as raw nodes (C2-M-065, C2-M-066).
     pub raw_html: bool,
@@ -72,6 +73,8 @@ pub struct ImportOptions {
     pub adapter: ImportAdapter,
     /// Imports a table whose cells hold blocks as a list table (C2-M-112). HTML only.
     pub list_table: bool,
+    /// Reads dollar math with the 0.1 rules (carve#7155). Markdown and GFM only.
+    pub math: bool,
 }
 
 impl ImportOptions {
@@ -100,7 +103,7 @@ impl ImportOptions {
                     }
                     None => return Err(Error::option("from", "not a string")),
                 },
-                "rawHtml" | "strictLosses" | "listTable" => {
+                "rawHtml" | "strictLosses" | "listTable" | "math" => {
                     let Some(b) = v.as_bool() else {
                         return Err(Error::option(name, "not a boolean"));
                     };
@@ -125,6 +128,7 @@ impl ImportOptions {
         match name {
             "rawHtml" => &mut self.raw_html,
             "listTable" => &mut self.list_table,
+            "math" => &mut self.math,
             _ => &mut self.strict_losses,
         }
     }
@@ -395,6 +399,27 @@ fn collect_destinations(value: &Value, out: &mut std::collections::HashMap<Strin
 /// it the build needs no more stack than the writer that runs on the caller anyway.
 const INLINE_DEPTH: usize = 64;
 
+/// [`import_document`] with default options and `edit` applied to the tree
+/// before the writer reads it.
+pub(crate) fn import_document_edited(
+    html: &str,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> Result<Imported, Error> {
+    let opts = ImportOptions::default();
+    let mut imported = run(
+        html,
+        opts.raw_html,
+        opts.adapter,
+        opts.list_table,
+        ImportBudget::default(),
+        crate::import::Edges::Html,
+        None,
+    )?;
+    edit(&mut imported.tree);
+    imported.facts = None;
+    super::Carve::default().finish_import(imported, opts, &LossOptions::default(), Vec::new())
+}
+
 fn run(
     html: &str,
     raw_html: bool,
@@ -600,13 +625,20 @@ impl super::Carve {
         repair_local_fragments: bool,
         published_ids: Option<&[String]>,
     ) -> Result<Imported, Error> {
+        let markdown = matches!(
+            format,
+            super::ImportFormat::Markdown | super::ImportFormat::Gfm
+        );
+        if opts.math && !markdown {
+            return Err(Error::option("math", "Markdown or GFM only"));
+        }
         if format == super::ImportFormat::Html {
             return self.import_document_with(input, &opts, limits);
         }
         if opts.list_table {
             return Err(Error::option("listTable", "HTML only"));
         }
-        let mut sink = super::hub::Sink::default();
+        let mut sink = super::hub::Sink::with_math(opts.math);
         let html = super::hub::to_html(input, format, &mut sink)?;
         let has_local_fragment = format == super::ImportFormat::Gfm && html.contains("href=\"#");
         let edges = if format == super::ImportFormat::Djot {
