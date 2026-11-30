@@ -3,7 +3,7 @@
 //! content places the lines.
 
 use super::attrs::{BlockParts, brace_block, plain_block, quoted_ticks};
-use super::node::{N, attrs, children, has, id, s, text, ty};
+use super::node::{N, attrs, children, has, id, s, text, ty, written_inlines};
 use super::state::{Writer, lose, trim_end};
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
@@ -723,7 +723,11 @@ fn link_bracket_counts<'t>(w: &mut Writer<'t>, link: N<'t>) -> (usize, usize) {
 }
 
 /// Scan one link label. Counts stand in for the brackets of a nested link to keep deep scans linear.
-fn scan_link_brackets<'t>(w: &mut Writer<'t>, nodes: Arr<'t>, scan: &mut BracketScan<'t>) {
+fn scan_link_brackets<'t>(
+    w: &mut Writer<'t>,
+    nodes: impl IntoIterator<Item = N<'t>>,
+    scan: &mut BracketScan<'t>,
+) {
     for node in nodes {
         match ty(node) {
             "text" => {
@@ -747,6 +751,7 @@ fn scan_link_brackets<'t>(w: &mut Writer<'t>, nodes: Arr<'t>, scan: &mut Bracket
                 counted_brackets(scan, counts);
             }
             "citation_group" => {}
+            "ruby" => scan_link_brackets(w, written_inlines(node), scan),
             _ => scan_link_brackets(w, children(node), scan),
         }
     }

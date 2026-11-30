@@ -77,6 +77,20 @@ pub fn children<'t>(n: impl Into<V<'t>>) -> Arr<'t> {
         .unwrap_or_else(Arr::empty)
 }
 
+/// C2-A-175: the inline content of `n` in written order; a ruby gives each base, then its annotation.
+pub fn written_inlines<'t>(n: impl Into<V<'t>>) -> Vec<V<'t>> {
+    let n: V<'t> = n.into();
+    if ty(n) != "ruby" {
+        return children(n).iter().collect();
+    }
+    let mut out = Vec::new();
+    for pair in list(n, "pairs").unwrap_or_else(Arr::empty) {
+        out.extend(list(pair, "base").unwrap_or_else(Arr::empty).iter());
+        out.extend(list(pair, "annotation").unwrap_or_else(Arr::empty).iter());
+    }
+    out
+}
+
 pub fn list<'t>(n: impl Into<V<'t>>, field: &str) -> Option<Arr<'t>> {
     let n: V<'t> = n.into();
     n.get(field).and_then(V::as_array)

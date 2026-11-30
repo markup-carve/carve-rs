@@ -11,7 +11,7 @@ use super::inline::{
 use super::kinds::KindBlocks;
 use super::node::{
     Fields, N, caption, children, has, id, is_break, is_inline_parent, result_fields, s,
-    skipped_in, span, text, title, ty,
+    skipped_in, span, text, title, ty, written_inlines,
 };
 use super::state::{Attempt, PLACE_COLUMNS, ProbeResult, Spelling, Writer};
 use crate::hash::{AddrMap, AddrSet};
@@ -941,7 +941,11 @@ fn scan_lone_brackets<'t>(w: &Writer<'_>, c: &Check<'_>, e: N<'t>) -> Vec<(N<'t>
                 }
             }
         } else if closing_mark(ty(n)) != Some(b']') {
-            content.extend(children(n).iter().rev().map(|k| (k, true)));
+            if ty(n) == "ruby" {
+                content.extend(written_inlines(n).into_iter().rev().map(|k| (k, true)));
+            } else {
+                content.extend(children(n).iter().rev().map(|k| (k, true)));
+            }
         }
     }
     lone.extend(open);
@@ -3161,6 +3165,15 @@ impl LineCount {
     }
 }
 
+/// C2-A-175: ruby pair text takes the escapes of a bracket, not those of a paired mark.
+fn mark_content(node: V<'_>, m: u8) -> Vec<V<'_>> {
+    if m == b'[' || m == b']' {
+        written_inlines(node)
+    } else {
+        refs(children(node))
+    }
+}
+
 fn escape_mark<'t>(
     w: &Writer<'t>,
     c: &mut Check<'t>,
@@ -3171,7 +3184,7 @@ fn escape_mark<'t>(
 ) -> bool {
     for (at, &node) in nodes.iter().enumerate().skip(start) {
         if ty(node) != "text" {
-            if has(node, "children") && escape_mark(w, c, &refs(children(node)), 0, 0, m) {
+            if escape_mark(w, c, &mark_content(node, m), 0, 0, m) {
                 return true;
             }
             continue;
