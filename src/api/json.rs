@@ -495,6 +495,11 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         adapter: opts.adapter,
         list_table: opts.list_table,
         math: opts.math,
+        labels: if format == super::ImportFormat::Html {
+            opts.options.labels.clone()
+        } else {
+            std::collections::BTreeMap::new()
+        },
     };
     let losses = super::LossOptions {
         allow_losses: opts.options.allow_losses.clone(),
@@ -507,8 +512,7 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
     let imported = if let Some(ids) = &opts.preserve_heading_ids {
         host.import_from_with_heading_ids(input, format, &settings, &losses, ids)
     } else if format == super::ImportFormat::Html {
-        let labels = Some(&opts.options.labels);
-        host.import_html(input, settings, &losses, budget, labels)
+        host.import_document_with_budget(input, &settings, &losses, budget)
     } else {
         host.import_from(input, format, &settings, &losses)
     }?;
