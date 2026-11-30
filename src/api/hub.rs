@@ -1364,6 +1364,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let mut section: Option<(Container<'_>, Attributes<'_>)> = None;
     // Per open section, whether its element is written.
     let mut wrapped: Vec<bool> = Vec::new();
+    let mut has_section_carrier = false;
     let mut raw: Option<(String, String)> = None;
     let mut parser = crate::jotdown::Parser::new(input)
         .into_offset_iter()
@@ -1424,7 +1425,8 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             // A heading outside a section carries the id jotdown generated; only an authored id is written.
             Event::Start(Container::Heading { level, id, .. }, mut attrs) => {
                 if let Some(open) = section.take() {
-                    open_section(&mut events, open, &mut wrapped, &mut attrs);
+                    has_section_carrier |=
+                        open_section(&mut events, open, &mut wrapped, &mut attrs);
                 }
                 let c = Container::Heading {
                     level,
@@ -1447,26 +1449,40 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             other => events.push(other),
         }
     }
-    render_djot_events(events, sink)
+    render_djot_events(events, sink, has_section_carrier)
 }
 
-fn render_djot_events(events: Vec<crate::jotdown::Event<'_>>, sink: &mut Sink) -> String {
+fn render_djot_events(
+    events: Vec<crate::jotdown::Event<'_>>,
+    sink: &mut Sink,
+    has_section_carrier: bool,
+) -> String {
     if sink.is_djot {
-        record_djot_note_positions(&events, sink);
+        if has_section_carrier {
+            record_djot_note_positions::<true>(&events, sink);
+        } else {
+            record_djot_note_positions::<false>(&events, sink);
+        }
     }
     crate::jotdown::html::render_to_string_for_import(events.into_iter())
 }
 
 /// The HTML renderer emits notes in reference order, so retain only their
 /// authored position among blocks and the renderer's reference numbering.
-fn record_djot_note_positions(events: &[crate::jotdown::Event<'_>], sink: &mut Sink) {
+fn record_djot_note_positions<const SECTIONS: bool>(
+    events: &[crate::jotdown::Event<'_>],
+    sink: &mut Sink,
+) {
     use crate::jotdown::{Container, Event};
     let mut flow_depth = 0usize;
     let mut blocks = 0usize;
     let mut note_stack = Vec::new();
     let mut main_refs = Vec::new();
     let mut note_refs: HashMap<String, Vec<String>> = HashMap::new();
-    for event in events {
+    for event in events
+        .iter()
+        .filter(|event| keep_djot_position_event::<SECTIONS>(event))
+    {
         match event {
             Event::Start(Container::Footnote { label }, _) => {
                 sink.djot_positions.push((label.to_string(), blocks));
@@ -1478,10 +1494,6 @@ fn record_djot_note_positions(events: &[crate::jotdown::Event<'_>], sink: &mut S
                 note_stack.pop();
             }
             Event::Start(Container::Document, _) | Event::End(Container::Document) => {}
-            // An authored section carrier is flattened by the HTML reader.
-            // Its heading and paragraphs become document children, so the
-            // wrapper itself consumes no position.
-            Event::Start(Container::Section { .. }, _) | Event::End(Container::Section { .. }) => {}
             Event::Start(Container::LinkDefinition { .. }, _) => {
                 flow_depth += 1;
             }
@@ -1504,6 +1516,16 @@ fn record_djot_note_positions(events: &[crate::jotdown::Event<'_>], sink: &mut S
         }
     }
     number_djot_refs(main_refs, note_refs, &mut sink.djot_numbers);
+}
+
+/// Authored section carriers flatten into document children in HTML import.
+fn keep_djot_position_event<const SECTIONS: bool>(event: &crate::jotdown::Event<'_>) -> bool {
+    use crate::jotdown::{Container, Event};
+    !SECTIONS
+        || !matches!(
+            event,
+            Event::Start(Container::Section { .. }, _) | Event::End(Container::Section { .. })
+        )
 }
 
 fn record_djot_reference(
@@ -1550,14 +1572,16 @@ fn open_section<'s>(
     ),
     wrapped: &mut [bool],
     heading: &mut crate::jotdown::Attributes<'s>,
-) {
+) -> bool {
     if more.contains_key("id") && more.unique_pairs().any(|(key, _)| key != "id") {
         events.push(crate::jotdown::Event::Start(section, more));
         if let Some(w) = wrapped.last_mut() {
             *w = true;
         }
+        true
     } else {
         heading.extend(more);
+        false
     }
 }
 
