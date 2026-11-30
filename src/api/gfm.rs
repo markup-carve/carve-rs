@@ -31,6 +31,31 @@ struct Definition {
     source: String,
 }
 
+impl Evidence {
+    /// Applies `back` to every text the scan took from the source.
+    pub(super) fn read_back(&mut self, back: impl Fn(&str) -> Option<String>) {
+        let mut apply = |text: &mut String| {
+            if let Some(value) = back(text) {
+                *text = value;
+            }
+        };
+        for media in &mut self.media {
+            apply(&mut media.label);
+            media.key.as_mut().map(&mut apply);
+        }
+        for definition in &mut self.definitions {
+            apply(&mut definition.key);
+            apply(&mut definition.href);
+            apply(&mut definition.source);
+            definition.tooltip.as_mut().map(&mut apply);
+        }
+        for (key, source) in &mut self.notes {
+            apply(key);
+            apply(source);
+        }
+    }
+}
+
 pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
     let mut evidence = Evidence::default();
     let mut starts = vec![0];

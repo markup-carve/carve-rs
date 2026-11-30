@@ -107,7 +107,7 @@ impl Keys {
 
 impl Keys {
     /// `text` with every key turned back into its character.
-    fn read_back(&self, text: &str) -> Option<String> {
+    pub(super) fn read_back(&self, text: &str) -> Option<String> {
         if !text.contains(self.email.as_str()) && !self.chars.iter().any(|k| text.contains(k)) {
             return None;
         }
@@ -138,7 +138,8 @@ fn text_runs<'a>(starts: &[usize], root: &'a AstNode<'a>, input: &str) -> Vec<(u
         .filter_map(|node| span(starts, node.data.borrow().sourcepos, len))
         // comrak starts a text node that opens with an escape after its backslash.
         .map(|(start, end)| {
-            let escape = start > 0 && !backslashes_before(input.as_bytes(), start).is_multiple_of(2);
+            let escape =
+                start > 0 && !backslashes_before(input.as_bytes(), start).is_multiple_of(2);
             (start - usize::from(escape), end)
         })
         .collect();

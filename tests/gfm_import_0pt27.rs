@@ -274,6 +274,16 @@ fn a_reference_definition_keeps_an_encoded_space() {
         ("[x][r]\n\n[r]: <é b>\n", "[x][r]\n\n[r]: é%20b\n"),
         ("- [x][r]\n\n[r]: <a\tb>\n", "- [x][r]\n\n[r]: a%09b\n"),
         ("[x](<a\u{a0}b>)\n", "[x](a\u{a0}b)\n"),
+        (
+            r"[x][r]
+
+[r]: <a\\\\|b>
+",
+            r"[x][r]
+
+[r]: a\\\|b
+",
+        ),
     ] {
         assert_eq!(gfm(source), expected, "{source:?}");
     }

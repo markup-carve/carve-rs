@@ -130,8 +130,9 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     };
     let comrak_display = matches!(flow, Flow::Comrak);
     let arena = comrak::Arena::new();
-    let (root, reread) = read_document(&arena, input, &options, &sink.marker);
-    let read = reread.as_deref().unwrap_or(input);
+    let reread = read_document(&arena, input, &options, &sink.marker);
+    let root = reread.root;
+    let read = reread.text.as_deref().unwrap_or(input);
     flatten_nested_links(root);
     keep_image_notes(&arena, root, read);
     if gfm && read.contains("*[") {
@@ -139,6 +140,9 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     }
     if gfm && (read.contains('[') || read.contains('<')) {
         sink.references = super::gfm::collect(root, read);
+        if reread.text.is_some() {
+            sink.references.read_back(|text| reread.read_back(text));
+        }
     }
     let destinations = Destinations::new(&sink.marker).held(root, read);
     let tight = transform_markdown_nodes(&arena, root, read, gfm, sink, math_fence, comrak_display);
@@ -421,14 +425,36 @@ fn is_abbr_close(text: &str) -> bool {
         })
 }
 
-/// comrak's tree of `input`, and the text it read a second time when
-/// [`reread::Keys`] rewrites the input.
+/// comrak's tree of `input`, and the rewritten text it read when
+/// [`reread::Keys`] or the pipe rewrite changed the input.
+struct Reread<'a> {
+    root: &'a comrak::nodes::AstNode<'a>,
+    text: Option<String>,
+    keys: reread::Keys,
+    pipe: Option<char>,
+}
+
+impl Reread<'_> {
+    /// `text` of the rewritten input with every key read back, for evidence
+    /// scanned from the source rather than the tree.
+    fn read_back(&self, text: &str) -> Option<String> {
+        let keyed = self.keys.read_back(text);
+        let pipe = self
+            .pipe
+            .filter(|&k| keyed.as_deref().unwrap_or(text).contains(k));
+        match (keyed, pipe) {
+            (keyed, Some(key)) => Some(keyed.as_deref().unwrap_or(text).replace(key, "|")),
+            (keyed, None) => keyed,
+        }
+    }
+}
+
 fn read_document<'a>(
     arena: &'a comrak::Arena<'a>,
     input: &str,
     options: &comrak::Options<'_>,
     marker: &str,
-) -> (&'a comrak::nodes::AstNode<'a>, Option<String>) {
+) -> Reread<'a> {
     let pipes = reread::pipes::rewrite(input);
     let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
     let mut root = comrak::parse_document(arena, first, options);
@@ -438,10 +464,16 @@ fn read_document<'a>(
         root = comrak::parse_document(arena, text, options);
         keys.settle(arena, text, root);
     }
-    if let Some((_, key)) = &pipes {
-        reread::pipes::settle(root, *key);
+    let pipe = pipes.as_ref().map(|&(_, key)| key);
+    if let Some(key) = pipe {
+        reread::pipes::settle(root, key);
     }
-    (root, second.or_else(|| pipes.map(|(text, _)| text)))
+    Reread {
+        root,
+        text: second.or_else(|| pipes.map(|(text, _)| text)),
+        keys,
+        pipe,
+    }
 }
 
 /// A footnote reference in image text is the text the author wrote: the alt
