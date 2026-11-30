@@ -434,10 +434,51 @@ fn locate(node: &Value, pointer: &mut String, around: &mut Around, seek: &mut Se
 
 /// C2-H-086: the label part of an unresolved reference, as typed.
 pub fn reference_label(node: &Value, key: &str) -> String {
-    match sv(node, "refForm") {
+    let label = match sv(node, "refForm") {
         Some("collapsed") => "[]".into(),
         Some("shortcut") => String::new(),
         _ => format!("[{key}]"),
+    };
+    label + &attribute_block_text(node)
+}
+
+/// C2-H-139: the attribute block of an unresolved reference as text, in the
+/// fixed order of C2-I-088 (carve#7145).
+fn attribute_block_text(node: &Value) -> String {
+    let attrs = node.get("attrs");
+    let mut parts = Vec::new();
+    if let Some(id) = attrs.and_then(|a| sv(a, "id")) {
+        parts.push(format!("#{id}"));
+    }
+    for class in attrs
+        .and_then(|a| a.get("classes"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        parts.push(format!(".{}", class.as_str().unwrap_or("")));
+    }
+    if let Some(lang) = sv(node, "lang") {
+        parts.push(format!(":{lang}"));
+    }
+    for pair in attrs
+        .and_then(|a| a.get("keyValues"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let key = pair.get(0).and_then(Value::as_str).unwrap_or("");
+        let value = pair.get(1).and_then(Value::as_str).unwrap_or("");
+        parts.push(if value.is_empty() {
+            key.to_string()
+        } else {
+            format!("{key}={}", crate::html::bare_or_quoted(value))
+        });
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("{{{}}}", parts.join(" "))
     }
 }
 

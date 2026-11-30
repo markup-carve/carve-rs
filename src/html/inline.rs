@@ -1054,7 +1054,7 @@ fn attr_text(attrs: Option<&Attrs>, lang: Option<&str>) -> String {
     esc::text_str(&format!("{{{}}}", parts.join(" ")))
 }
 
-fn bare_or_quoted(v: &str) -> String {
+pub(crate) fn bare_or_quoted(v: &str) -> String {
     // Match the model's whitespace trigger: ECMAScript \s includes FEFF but excludes NEL.
     if v.chars().any(|c| {
         (c.is_whitespace() && c != '\u{0085}')
