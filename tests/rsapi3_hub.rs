@@ -189,11 +189,14 @@ fn empty_items_are_a_marker_and_a_comment() {
     );
 }
 
-/// An HTML import keeps a childless `<li>` as it stands (C2-M-074).
+/// C2-M-116 (carve#7157): an HTML import fills a childless `<li>` with the empty line comment.
 #[test]
-fn html_keeps_an_empty_item_unfilled() {
+fn html_fills_an_empty_item() {
     let tree = &import("html", "<ul><li></li></ul>")["tree"];
-    assert_eq!(tree["children"][0]["children"][0]["children"], json!([]));
+    assert_eq!(
+        tree["children"][0]["children"][0]["children"],
+        json!([{"type": "comment", "form": "line", "value": ""}])
+    );
 }
 
 /// A block image whose `src` is denied is its alt text or nothing (C2-M-069),
