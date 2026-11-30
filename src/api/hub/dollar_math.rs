@@ -305,27 +305,15 @@ fn holds(found: &[Found], at: usize) -> bool {
 
 /// The dollar span that opens at `at`, as micromark tries it.
 fn attempt(text: &str, at: usize) -> Option<Found> {
-    let bytes = text.as_bytes();
-    let display = bytes.get(at + 1) == Some(&b'$');
+    let display = text.as_bytes().get(at + 1) == Some(&b'$');
     let open = if display { at + 2 } else { at + 1 };
     let first = text.get(open..)?.chars().next()?;
     if first == '$' || (!display && first.is_whitespace()) {
         return None;
     }
     let close = body_end(text, open)?;
-    let last = text.get(..close)?.chars().next_back();
-    if !display && last.is_some_and(char::is_whitespace) {
-        return None;
-    }
-    let end = if display {
-        (bytes.get(close + 1) == Some(&b'$')).then_some(close + 2)?
-    } else {
-        close + 1
-    };
+    let end = closer_end(text, close, display)?;
     let after = text.get(end..).and_then(|rest| rest.chars().next());
-    if !display && after.is_some_and(|c| c.is_ascii_digit()) {
-        return None;
-    }
     let source = text.get(at..end)?;
     let formula = read(source, text.get(open..close)?, display, after);
     Some(Found {
@@ -333,6 +321,19 @@ fn attempt(text: &str, at: usize) -> Option<Found> {
         end,
         formula,
     })
+}
+
+/// The end of the closer at `close`: display math needs `$$`; inline math
+/// needs no whitespace before its `$` and no digit after it.
+fn closer_end(text: &str, close: usize, display: bool) -> Option<usize> {
+    if display {
+        return (text.as_bytes().get(close + 1) == Some(&b'$')).then_some(close + 2);
+    }
+    let last = text.get(..close)?.chars().next_back();
+    let after = text.get(close + 1..).and_then(|rest| rest.chars().next());
+    let refused =
+        last.is_some_and(char::is_whitespace) || after.is_some_and(|c| c.is_ascii_digit());
+    (!refused).then_some(close + 1)
 }
 
 /// The offset of the dollar that ends a body starting at `at`: code spans and escapes hide theirs.
