@@ -127,11 +127,13 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let later_content = content_after_lines(input);
     let mut tight = Vec::new();
     let mut loose = std::collections::HashSet::new();
+    let mut destinations = Destinations::new(&sink.marker);
     let nodes: Vec<_> = root.descendants().collect();
     for node in nodes {
         let value = node.data.borrow().value.clone();
         let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
         match value {
+            NodeValue::Link(_) | NodeValue::Image(_) => destinations.hold(node),
             NodeValue::HtmlBlock(block) => {
                 let literal = placeholder(sink, "html", &block.literal) + "\n";
                 node.data.borrow_mut().value =
@@ -160,11 +162,93 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
         message: e.to_string(),
     })?;
+    let out = destinations.restore(&out);
     let tight: Vec<bool> = tight
         .into_iter()
         .map(|(list, tight)| tight && !loose.contains(&list))
         .collect();
     Ok(mark_tight(&out, &tight))
+}
+
+/// The authored link and image destinations, held apart from comrak, whose
+/// HTML writer percent-encodes every URL. The importer keeps a destination as
+/// written and encodes only what Carve cannot spell there (carve#7043, the 0.1
+/// `encode_markdown_destination`).
+struct Destinations {
+    key: String,
+    values: Vec<String>,
+}
+
+impl Destinations {
+    fn new(marker: &str) -> Self {
+        Self {
+            key: format!("{marker}dest"),
+            values: Vec::new(),
+        }
+    }
+
+    /// Swaps the node's URL for a key that comrak writes unchanged.
+    fn hold<'a>(&mut self, node: &'a comrak::nodes::AstNode<'a>) {
+        use comrak::nodes::NodeValue;
+        let in_table = node
+            .ancestors()
+            .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell));
+        let mut data = node.data.borrow_mut();
+        let (NodeValue::Link(link) | NodeValue::Image(link)) = &mut data.value else {
+            return;
+        };
+        let value = authored_destination(&link.url, in_table);
+        link.url = format!("{}{}z", self.key, self.values.len());
+        self.values.push(escape(&value));
+    }
+
+    /// The HTML with each key back to its destination.
+    fn restore(&self, html: &str) -> String {
+        if self.values.is_empty() {
+            return html.to_string();
+        }
+        let mut out = String::with_capacity(html.len());
+        let mut rest = html;
+        while let Some(at) = rest.find(&self.key) {
+            out.push_str(&rest[..at]);
+            let tail = &rest[at + self.key.len()..];
+            let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+            let value = tail[..digits]
+                .parse::<usize>()
+                .ok()
+                .filter(|_| tail.as_bytes().get(digits) == Some(&b'z'))
+                .and_then(|n| self.values.get(n));
+            if let Some(value) = value {
+                out.push_str(value);
+                rest = &tail[digits + 1..];
+            } else {
+                out.push_str(&self.key);
+                rest = tail;
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
+/// Whitespace and control characters have no spelling in a destination; a
+/// pipe in a table cell stays encoded as before.
+fn authored_destination(url: &str, in_table: bool) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(url.len());
+    for ch in url.chars() {
+        if ch.is_whitespace() || ch.is_control() || (in_table && ch == '|') {
+            let mut buffer = [0; 4];
+            for byte in ch.encode_utf8(&mut buffer).bytes() {
+                out.push('%');
+                out.push(HEX[usize::from(byte >> 4)] as char);
+                out.push(HEX[usize::from(byte & 15)] as char);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 fn markdown_body_options(input: &str, gfm: bool) -> comrak::Options<'static> {
