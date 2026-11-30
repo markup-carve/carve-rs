@@ -345,3 +345,21 @@ fn extension_declarations_are_not_filtered_as_nodes() {
     assert_eq!(result.output, "a\n");
     assert!(result.diagnostics.is_empty());
 }
+
+#[test]
+fn degraded_paths_carry_multi_digit_indexes() {
+    let mut source = "p\n\n".repeat(120);
+    source.push_str("x ![a](x.png)\n");
+    let tree = api::parse(&source, &Options::default()).unwrap();
+    let comment = ExportOptions {
+        profile: Profile::Comment,
+        ..ExportOptions::default()
+    };
+    let plain = export::to_plain_text(&tree, &comment).unwrap();
+    let paths: Vec<_> = plain
+        .diagnostics
+        .iter()
+        .filter_map(|d| d.path.as_deref())
+        .collect();
+    assert_eq!(paths, ["/children/120/children/1"]);
+}

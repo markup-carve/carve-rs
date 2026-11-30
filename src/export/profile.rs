@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 use super::common::{Around, children, list, sv, ty};
-use std::fmt::Write as _;
 
 enum Step {
     /// Stays as it is, unvisited.
@@ -133,13 +132,26 @@ fn live_notes(mut live: HashSet<String>, mut notes: Vec<(String, Vec<String>)>) 
 
 impl Filter<'_> {
     fn node(&mut self, node: &mut Value, depth: usize) {
-        let parent = Parent::of(node);
+        let parent = Parent::of(ty(node));
+        self.walk(node, parent, depth);
+    }
+
+    fn walk(&mut self, node: &mut Value, parent: Parent, depth: usize) {
         let include = parent.include.then(|| Around::include_site(node)).flatten();
         let Some(fields) = node.as_object_mut() else {
             return;
         };
         for (key, value) in fields.iter_mut() {
-            if matches!(key.as_str(), "pos" | "attrs") {
+            // The declarations in `extensions` are no nodes.
+            if matches!(key.as_str(), "pos" | "attrs" | "extensions") {
+                continue;
+            }
+            let holds_nodes = match value {
+                Value::Array(items) => items.first().is_some_and(Value::is_object),
+                Value::Object(_) => value.get("type").is_some(),
+                _ => false,
+            };
+            if !holds_nodes {
                 continue;
             }
             let len = self.path.len();
@@ -149,16 +161,11 @@ impl Filter<'_> {
                 .as_ref()
                 .filter(|_| key == "children")
                 .map(|(site, file)| self.around.enter_site(*site, file));
-            match value {
-                // Only node lists: a declaration in `extensions` has no `type`.
-                Value::Array(items)
-                    if items.first().is_some_and(|item| item.get("type").is_some()) =>
-                {
-                    let axis = parent.axis(key, items);
-                    self.nodes(items, depth + usize::from(parent.container), axis);
-                }
-                Value::Object(_) if value.get("type").is_some() => self.node(value, depth),
-                _ => {}
+            if let Value::Array(items) = value {
+                let axis = parent.axis(key, items);
+                self.nodes(items, depth + usize::from(parent.container), axis);
+            } else {
+                self.node(value, depth);
             }
             if let Some(sited) = entered {
                 self.around.leave(sited);
@@ -167,45 +174,56 @@ impl Filter<'_> {
         }
     }
 
+    /// Filters a list in place; it is rebuilt only when a node leaves or degrades.
     fn nodes(&mut self, items: &mut Vec<Value>, depth: usize, axis: Axis) {
         let block = matches!(axis, Axis::Block);
-        let mut out = Vec::with_capacity(items.len());
-        for (index, mut node) in std::mem::take(items).into_iter().enumerate() {
-            let step = self.step(&node, axis, depth);
+        let mut replaced: Vec<(usize, Vec<Value>)> = Vec::new();
+        for (index, node) in items.iter_mut().enumerate() {
+            let kind = ty(node);
+            let step = self.step(node, kind, axis, depth);
             if matches!(step, Step::Keep) {
-                out.push(node);
                 continue;
             }
+            let parent = Parent::of(kind);
             let len = self.path.len();
-            let _ = write!(self.path, "/{index}");
+            push_index(&mut self.path, index);
             match step {
-                Step::Keep | Step::Drop => {}
-                Step::Walk => {
-                    self.node(&mut node, depth);
-                    out.push(node);
+                Step::Keep => {}
+                Step::Drop => replaced.push((index, Vec::new())),
+                Step::Walk => self.walk(node, parent, depth),
+                Step::Note => self.note_body(node, depth),
+                Step::Report => {
+                    self.report(node, block, depth);
+                    replaced.push((index, Vec::new()));
                 }
-                Step::Note => {
-                    self.note_body(&mut node, depth);
-                    out.push(node);
-                }
-                Step::Report => self.report(&node, block, depth),
                 Step::Degrade => {
-                    self.report(&node, block, depth);
-                    if block {
-                        out.extend(self.degraded_blocks(&node));
-                    } else if let Some(inline) = self.degraded_inline(&node) {
-                        out.push(inline);
-                    }
+                    self.report(node, block, depth);
+                    let degraded = if block {
+                        self.degraded_blocks(node)
+                    } else {
+                        self.degraded_inline(node).into_iter().collect()
+                    };
+                    replaced.push((index, degraded));
                 }
             }
             self.path.truncate(len);
+        }
+        if replaced.is_empty() {
+            return;
+        }
+        let mut out = Vec::with_capacity(items.len());
+        let mut changes = replaced.into_iter().peekable();
+        for (index, node) in std::mem::take(items).into_iter().enumerate() {
+            match changes.next_if(|(at, _)| *at == index) {
+                Some((_, nodes)) => out.extend(nodes),
+                None => out.push(node),
+            }
         }
         *items = out;
     }
 
     /// What the filter does with one node of a list, from its type read once.
-    fn step(&mut self, node: &Value, axis: Axis, depth: usize) -> Step {
-        let kind = ty(node);
+    fn step(&mut self, node: &Value, kind: &str, axis: Axis, depth: usize) -> Step {
         if matches!(axis, Axis::Member) || is_structural(kind) {
             return Step::Walk;
         }
@@ -547,8 +565,7 @@ struct Parent {
 }
 
 impl Parent {
-    fn of(node: &Value) -> Self {
-        let kind = ty(node);
+    fn of(kind: &str) -> Self {
         let container = is_container_kind(kind);
         Self {
             children: match kind {
@@ -581,6 +598,21 @@ impl Parent {
         } else {
             Axis::Inline
         }
+    }
+}
+
+/// Appends `/index` without the formatting machinery: the walk does it for every node it enters.
+fn push_index(path: &mut String, index: usize) {
+    path.push('/');
+    let mut scale = 1;
+    while scale <= index / 10 {
+        scale *= 10;
+    }
+    while scale > 0 {
+        path.push(char::from(
+            b'0' + u8::try_from(index / scale % 10).unwrap_or(0),
+        ));
+        scale /= 10;
     }
 }
 
