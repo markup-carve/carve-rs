@@ -2636,10 +2636,7 @@ impl<'s> Parser<'s> {
             let mut pop = true;
             let event = match ev.kind {
                 block::EventKind::Atom(a) => match a {
-                    block::Atom::Blankline => {
-                        debug_assert_eq!(self.block_attributes, None);
-                        Event::Blankline
-                    }
+                    block::Atom::Blankline => Event::Blankline,
                     block::Atom::ThematicBreak => {
                         let attrs = if let Some((attrs, span)) = self.block_attributes.take() {
                             ev_span.start = span.start;
@@ -2791,11 +2788,15 @@ impl<'s> Parser<'s> {
                             Attributes::new()
                         };
                         Event::Start(cont, attrs)
-                    } else if let Some((attrs, sp)) = self.block_attributes.take() {
+                    } else if matches!(cont, Container::Document)
+                        && let Some((attrs, sp)) = self.block_attributes.take()
+                    {
                         pop = false;
                         ev_span = sp;
                         Event::Attributes(attrs)
                     } else {
+                        // carve-rs: attributes that end any other container pass to the next
+                        // block, as in djot.js.
                         Event::End(cont)
                     }
                 }
