@@ -853,24 +853,44 @@ fn flanking_safe(
     before: Option<char>,
     next: impl FnOnce() -> Option<char>,
 ) -> String {
-    let delimiter = match ty(node) {
-        "emphasis" => "*",
-        "strong" => "**",
-        "strike" | "delete" => "~~",
-        _ => return written,
+    let Some((lead, core, trail)) = mark_run(node, &written) else {
+        return written;
     };
-    if !written.starts_with(delimiter)
-        || !written.ends_with(delimiter)
-        || written.len() <= delimiter.len() * 2
+    let before = if lead.is_empty() {
+        before
+    } else {
+        lead.chars().next_back()
+    };
+    let after = if trail.is_empty() {
+        next()
+    } else {
+        trail.chars().next()
+    };
+    if flanks(before, core.chars().next(), true) && flanks(core.chars().next_back(), after, false) {
+        return written;
+    }
+    format!("{lead}{}{trail}", flanking_fallback(node, core))
+}
+
+/// carve#7182: the delimited run of a mark and the edge spaces `delimited` moved outside it.
+fn mark_run<'w>(node: &Value, written: &'w str) -> Option<(&'w str, &'w str, &'w str)> {
+    let delimiter = mark_delimiter(node)?;
+    let (lead, run, trail) = if written.starts_with(delimiter) && written.ends_with(delimiter) {
+        ("", written, "")
+    } else {
+        let run = written.trim_matches(char::is_whitespace);
+        let start = written.len() - written.trim_start_matches(char::is_whitespace).len();
+        (&written[..start], run, &written[start + run.len()..])
+    };
+    if !run.starts_with(delimiter) || !run.ends_with(delimiter) || run.len() <= delimiter.len() * 2
     {
-        return written;
+        return None;
     }
-    let core = &written[delimiter.len()..written.len() - delimiter.len()];
-    let after = next();
-    if flanks(before, core.chars().next(), true) && flanks(core.chars().last(), after, false) {
-        return written;
-    }
-    flanking_fallback(node, core)
+    Some((
+        lead,
+        &run[delimiter.len()..run.len() - delimiter.len()],
+        trail,
+    ))
 }
 
 fn flanking_fallback(node: &Value, core: &str) -> String {
