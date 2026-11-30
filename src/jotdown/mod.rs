@@ -2870,10 +2870,11 @@ fn block_attributes<'s>(src: &'s str, lines: &[std::ops::Range<usize>]) -> Attri
     let mut attrs = Attributes::new();
     if lines.len() == 1 {
         attrs.parse(&src[lines[0].clone()]).expect("should be valid");
-    } else {
-        attrs
-            .parse_lines(lines.iter().map(|l| &src[l.clone()]))
-            .expect("should be valid");
+        return attrs;
     }
-    attrs
+    // A block djot.js closes after a failure carries no attribute.
+    match attrs.parse_lines(lines.iter().map(|l| &src[l.clone()])) {
+        Ok(()) => attrs,
+        Err(_) => Attributes::new(),
+    }
 }
