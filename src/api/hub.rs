@@ -196,6 +196,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     flatten_nested_links(root);
     drop_repeated_notes(root);
     keep_image_notes(&arena, root, read);
+    reference_tasks(&arena, root, read, gfm);
     if gfm && read.contains("*[") {
         sink.abbreviations = abbreviations::evidence(root, read);
         if reread.text.is_some() {
@@ -434,6 +435,103 @@ fn scope_task<'a>(
         .unwrap_or_default();
     item.data.borrow_mut().value = NodeValue::Item(list);
     literal_pair(arena, item, line, symbol - 1, at.line);
+}
+
+/// Runs before the assessments and the reference evidence, which read the box.
+fn reference_tasks<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    read: &str,
+    gfm: bool,
+) {
+    use comrak::nodes::NodeValue;
+    if !gfm || !read.contains('[') {
+        return;
+    }
+    let items: Vec<_> = root
+        .descendants()
+        .filter(|n| matches!(n.data.borrow().value, NodeValue::Item(_)))
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    let lines: Vec<&str> = read.lines().collect();
+    for item in items {
+        reference_task(arena, item, &lines);
+    }
+}
+
+/// cmark-gfm reads the box before inlines, so a `[x]` that also names a link
+/// definition is still a task box (carve#2273); comrak has made it a link. Out
+/// of the box's reach (see `scope_task`) the pair stays text.
+fn reference_task<'a>(arena: &'a comrak::Arena<'a>, item: comrak::nodes::Node<'a>, lines: &[&str]) {
+    use comrak::nodes::NodeValue;
+    let Some(link) = item
+        .first_child()
+        .filter(|p| matches!(p.data.borrow().value, NodeValue::Paragraph))
+        .and_then(comrak::arena_tree::Node::first_child)
+        .filter(|l| matches!(l.data.borrow().value, NodeValue::Link(_)))
+    else {
+        return;
+    };
+    let pos = link.data.borrow().sourcepos;
+    let Some(line) = lines.get(pos.start.line.saturating_sub(1)) else {
+        return;
+    };
+    let open = pos.start.column.saturating_sub(1);
+    let shortcut = pos.end.line == pos.start.line && pos.end.column == pos.start.column + 2;
+    if !shortcut || !box_shape(line, open) {
+        return;
+    }
+    if line_markers(item, pos.start.line) == 1 {
+        let symbol = line.as_bytes().get(open + 1).copied().unwrap_or(b' ');
+        box_task(item, link, symbol, pos);
+    } else {
+        let pair = line.get(open..open + 3).unwrap_or("[ ]").to_owned();
+        link.insert_before(arena.alloc(NodeValue::Text(pair.into()).into()));
+        link.detach();
+    }
+}
+
+/// A `[ ]`, `[x]` or `[X]` at `open`, then a space or tab and more content.
+fn box_shape(line: &str, open: usize) -> bool {
+    let bytes = line.as_bytes();
+    bytes.get(open) == Some(&b'[')
+        && matches!(bytes.get(open + 1), Some(b' ' | b'x' | b'X'))
+        && bytes.get(open + 2) == Some(&b']')
+        && matches!(bytes.get(open + 3), Some(b' ' | b'\t'))
+        && line
+            .get(open + 3..)
+            .is_some_and(|rest| !rest.trim().is_empty())
+}
+
+/// Turns `item` into the task item comrak reads when no definition matches.
+fn box_task<'a>(
+    item: comrak::nodes::Node<'a>,
+    link: comrak::nodes::Node<'a>,
+    symbol: u8,
+    pos: comrak::nodes::Sourcepos,
+) {
+    use comrak::nodes::{NodeTaskItem, NodeValue};
+    if let Some(next) = link.next_sibling() {
+        let mut data = next.data.borrow_mut();
+        if let NodeValue::Text(text) = &mut data.value {
+            *text = text.trim_start_matches([' ', '\t']).to_owned().into();
+        }
+    }
+    link.detach();
+    let mut symbol_sourcepos = pos;
+    symbol_sourcepos.start.column += 1;
+    symbol_sourcepos.end.column = symbol_sourcepos.start.column;
+    item.data.borrow_mut().value = NodeValue::TaskItem(NodeTaskItem {
+        symbol: (symbol != b' ').then_some(char::from(symbol)),
+        symbol_sourcepos,
+    });
+    if let Some(parent) = item.parent()
+        && let NodeValue::List(list) = &mut parent.data.borrow_mut().value
+    {
+        list.is_task_list = true;
+    }
 }
 
 /// The container markers on `line`: each item opened there and each quote around it.
@@ -947,21 +1045,56 @@ impl Destinations {
     /// Holds every link and image destination.
     fn held<'a>(mut self, root: &'a comrak::nodes::AstNode<'a>, read: &str) -> Self {
         use comrak::nodes::NodeValue;
-        let lines: Vec<&str> = read.split('\n').collect();
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(read.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        let at = |line: usize, column: usize| {
+            starts
+                .get(line.checked_sub(1)?)?
+                .checked_add(column.checked_sub(1)?)
+        };
         for node in root.descendants() {
             let pos = {
                 let data = node.data.borrow();
                 match data.value {
-                    NodeValue::Link(_) | NodeValue::Image(_) => data.sourcepos.start,
+                    NodeValue::Link(_) | NodeValue::Image(_) => data.sourcepos,
                     _ => continue,
                 }
             };
-            let opener = lines
-                .get(pos.line.saturating_sub(1))
-                .and_then(|l| l.as_bytes().get(pos.column.saturating_sub(1)));
-            self.hold(node, !matches!(opener, Some(b'[' | b'!')));
+            let cell = node.ancestors().find_map(|n| {
+                let data = n.data.borrow();
+                matches!(data.value, NodeValue::TableCell)
+                    .then(|| at(data.sourcepos.start.line, data.sourcepos.start.column))
+                    .flatten()
+            });
+            let at = |line: usize, column: usize| {
+                let logical = at(line, column)?;
+                Some(cell.map_or(logical, |c| angles::cell_offset(read, c, logical)))
+            };
+            let start = at(pos.start.line, pos.start.column);
+            let opener = start.and_then(|s| read.as_bytes().get(s));
+            let autolink = !matches!(opener, Some(b'[' | b'!'));
+            if !autolink {
+                if let Some((s, e)) = start.zip(at(pos.end.line, pos.end.column)) {
+                    Self::untrim(node, read, s, e);
+                }
+            }
+            self.hold(node, autolink);
         }
         self
+    }
+
+    fn untrim<'a>(node: &'a comrak::nodes::AstNode<'a>, read: &str, start: usize, end: usize) {
+        use comrak::nodes::NodeValue;
+        if !read.get(start..=end).is_some_and(|r| r.contains('<')) {
+            return;
+        }
+        let mut data = node.data.borrow_mut();
+        if let NodeValue::Link(link) | NodeValue::Image(link) = &mut data.value {
+            if let Some(url) = angles::untrimmed(read, start, end, &link.url) {
+                link.url = url;
+            }
+        }
     }
 
     /// Swaps the node's URL for a key that comrak writes unchanged.
