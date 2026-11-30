@@ -1142,8 +1142,14 @@ impl Cx {
             );
             return Vec::new();
         }
-        let mapped = self.attrs(id, &["start", "type", "data-delim"], false);
         let tasks = items.iter().any(|i| i.get("task").is_some());
+        let editor = tasks && self.dom.attr(id, "data-type") == Some("taskList");
+        let dropped: &[&str] = if editor {
+            &["start", "type", "data-delim", "data-type"]
+        } else {
+            &["start", "type", "data-delim"]
+        };
+        let mapped = self.attrs(id, dropped, false);
         let marker = self.list_marker(id);
         let spacing = self.list_spacing(id, &items);
         let mut m = node("list");
@@ -1172,20 +1178,109 @@ impl Cx {
                 format!("Unknown task state {s} dropped"),
             );
         }
-        if self.dom.attr(checkbox, "checked").is_some() {
+        if self.dom.attr(checkbox, "checked").is_some()
+            || self.dom.attr(id, "data-checked") == Some("true")
+        {
             "x".into()
         } else {
             " ".into()
         }
     }
 
+    fn is_checkbox(&self, id: Id) -> bool {
+        self.dom.is(id, "input")
+            && self
+                .dom
+                .attr(id, "type")
+                .is_some_and(|t| t.eq_ignore_ascii_case("checkbox"))
+    }
+
+    /// The label and box of an attribute-free `<label>` leading the item and
+    /// holding only the box, as Tiptap writes a task item.
+    fn labeled_box(&self, id: Id) -> Option<(Id, Id)> {
+        let label = self
+            .dom
+            .children(id)
+            .iter()
+            .copied()
+            .find(|&c| !self.dom.is_blank(c))?;
+        if !self.dom.is(label, "label") || !self.dom.attrs(label).is_empty() {
+            return None;
+        }
+        let empty_span = |c: Id| {
+            self.dom.is(c, "span")
+                && self.dom.attrs(c).is_empty()
+                && self.dom.children(c).iter().all(|&k| self.dom.is_blank(k))
+        };
+        let mut solid = self
+            .dom
+            .children(label)
+            .iter()
+            .copied()
+            .filter(|&c| !self.dom.is_blank(c) && !empty_span(c));
+        let tick = solid.next().filter(|&b| self.is_checkbox(b))?;
+        solid.next().is_none().then_some((label, tick))
+    }
+
+    /// The item's nodes without its box; after a labeled box, an
+    /// attribute-free `<div>` is the item body, returned too.
+    fn item_nodes(&self, id: Id, checkbox: Option<Id>, label: Option<Id>) -> (Vec<Id>, Option<Id>) {
+        let mut nodes: Vec<Id> = self
+            .kids(id)
+            .into_iter()
+            .filter(|&c| Some(c) != checkbox && Some(c) != label)
+            .collect();
+        if label.is_none() {
+            return (nodes, None);
+        }
+        if let Some(at) = nodes.iter().position(|&c| !self.dom.is_blank(c))
+            && let Some(&div) = nodes.get(at)
+            && self.dom.is(div, "div")
+            && self.dom.attrs(div).is_empty()
+        {
+            let body = self.kids(div);
+            nodes.splice(at..=at, body);
+            return (nodes, Some(div));
+        }
+        (nodes, None)
+    }
+
+    /// C2-M-012: whether the item's own children, beside `skip`, hold a run
+    /// read as a paragraph; a body `<div>` is no run of the item (C2-M-033).
+    fn own_run(&self, id: Id, skip: &[Option<Id>]) -> bool {
+        self.dom.children(id).iter().any(|&c| {
+            !skip.contains(&Some(c))
+                && !self.dom.is_blank(c)
+                && !self.is_raw(c)
+                && self.is_phrasing(c)
+        })
+    }
+
+    /// C2-M-032: the attributes a task item reads: its state and Tiptap's
+    /// `data-checked` and `data-type` markers.
+    fn task_markers(&self, id: Id) -> Vec<&'static str> {
+        let mut dropped = vec!["data-task-state"];
+        if matches!(self.dom.attr(id, "data-checked"), Some("true" | "false")) {
+            dropped.push("data-checked");
+        }
+        if self.dom.attr(id, "data-type") == Some("taskItem") {
+            dropped.push("data-type");
+        }
+        dropped
+    }
+
     /// C2-H-032, C2-H-033: the box of a task item and its state.
     fn list_item(&mut self, id: Id) -> Value {
-        let boxes: Vec<Id> = self
-            .dom
-            .elements(id)
+        let labeled = self.labeled_box(id);
+        let boxes: Vec<Id> = labeled
+            .map(|(_, b)| b)
             .into_iter()
-            .filter(|&c| self.dom.is(c, "input") && self.dom.attr(c, "type") == Some("checkbox"))
+            .chain(
+                self.dom
+                    .elements(id)
+                    .into_iter()
+                    .filter(|&c| self.is_checkbox(c)),
+            )
             .collect();
         let checkbox = boxes.first().copied();
         let further = boxes.get(1..).unwrap_or(&[]).to_vec();
@@ -1210,11 +1305,8 @@ impl Cx {
                 "Checkbox attributes outside task state dropped",
             );
         }
-        let nodes: Vec<Id> = self
-            .kids(id)
-            .into_iter()
-            .filter(|&c| Some(c) != checkbox)
-            .collect();
+        let label = labeled.map(|(l, _)| l);
+        let (nodes, body) = self.item_nodes(id, checkbox, label);
         if checkbox.is_some()
             && let Some(&lead) = nodes.first()
             && self.dom.is_text(lead)
@@ -1225,12 +1317,12 @@ impl Cx {
         }
         let nodes: Vec<Id> = nodes.into_iter().filter(|c| !further.contains(c)).collect();
         // C2-M-032, C2-M-053: only a task item reads `data-task-state` into its mark; any other item keeps it as a key.
-        let dropped: &[&str] = if checkbox.is_some() {
-            &["data-task-state"]
+        let dropped = if checkbox.is_some() {
+            self.task_markers(id)
         } else {
-            &[]
+            Vec::new()
         };
-        let mapped = self.attrs(id, dropped, false);
+        let mapped = self.attrs(id, &dropped, false);
         let own = if checkbox.is_some() {
             without_style(mapped.without_classes(&["task"]))
         } else {
@@ -1238,6 +1330,9 @@ impl Cx {
         };
         let task = checkbox.map(|c| self.task_mark(id, c));
         let children = self.flow_of(&nodes, id, Reader::Block);
+        if body.is_some() && !self.own_run(id, &[label, checkbox, body]) {
+            self.bare_items.remove(&id);
+        }
         let mut m = node("list_item");
         m.insert("children".into(), Value::Array(children));
         if let Some(t) = task {

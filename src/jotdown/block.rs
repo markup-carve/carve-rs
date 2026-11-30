@@ -366,7 +366,7 @@ impl<'s> TreeParser<'s> {
             // skip outer block part for inner content
             lines[0].start += outer_len;
             match kind {
-                Kind::Blockquote
+                Kind::Blockquote { .. }
                     if lines[0].start < lines[0].end
                         && matches!(self.src.as_bytes()[lines[0].start], b'\t' | b' ') =>
                 {
@@ -470,7 +470,7 @@ impl<'s> TreeParser<'s> {
                     label,
                     ..
                 } => Block::Container(Footnote { label }),
-                Kind::Blockquote => Block::Container(Blockquote),
+                Kind::Blockquote { .. } => Block::Container(Blockquote),
                 Kind::ListItem { ty, .. } => Block::Container(ListItem(match ty {
                     ListType::Task(..) => ListItemKind::Task {
                         checked: self.src.as_bytes()[span_start.start + 3] != b' ',
@@ -627,7 +627,7 @@ impl<'s> TreeParser<'s> {
             let src_t = src.trim_matches(|c: char| c.is_ascii_whitespace());
             let whitespace = src_t.as_ptr() as usize - src.as_ptr() as usize;
             let skip = match k {
-                Kind::Blockquote => {
+                Kind::Blockquote { .. } => {
                     if src_t == ">" {
                         whitespace + 1
                     } else if src_t.starts_with('>')
@@ -962,6 +962,12 @@ impl<'s> MeteredBlock<'s> {
     fn new<I: Iterator<Item = &'s str> + Clone>(mut lines: I) -> Option<Self> {
         lines.next().map(|l| {
             let IdentifiedBlock { mut kind, mut span } = IdentifiedBlock::new(l);
+            if let Kind::Blockquote { lazy }
+            | Kind::ListItem { lazy, .. }
+            | Kind::Definition { lazy, .. } = &mut kind
+            {
+                lazy.step(&l[span.end.min(l.len())..]);
+            }
             let rest = lines.clone();
             let mut line_count = 1 + lines.take_while(|l| kind.continues(l)).count();
             // carve-rs: an attribute block that does not end in `}` and a line end is a paragraph.
@@ -1008,12 +1014,16 @@ enum Kind<'s> {
         footnote: bool,
         label: &'s str,
         last_blankline: bool,
+        lazy: Lazy,
     },
-    Blockquote,
+    Blockquote {
+        lazy: Lazy,
+    },
     ListItem {
         indent: usize,
         ty: ListType,
         last_blankline: bool,
+        lazy: Lazy,
     },
     Table {
         caption: bool,
@@ -1024,6 +1034,64 @@ enum Kind<'s> {
         indent: usize,
         state: attr::State,
     },
+}
+
+/// carve-rs: what the last line of a container leaves open. djot.js continues a container
+/// lazily only into an open paragraph, so a line after an attribute block that starts the
+/// container's content, or follows a blank line, is not lazy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Lazy {
+    /// The markers before the open paragraph, if one is open, and which of them are quotes.
+    para: Option<(u8, u64)>,
+    attributes: bool,
+}
+
+impl Lazy {
+    /// Nested markers read on one line; a cap keeps a line of many markers linear.
+    const DEPTH: u8 = 16;
+
+    fn step(&mut self, mut content: &str) {
+        let mut depth = 0;
+        let mut quotes = 0u64;
+        let kind = loop {
+            let block = IdentifiedBlock::new(content);
+            match block.kind {
+                Kind::Blockquote { .. }
+                | Kind::ListItem { .. }
+                | Kind::Definition { footnote: true, .. }
+                    if depth < Self::DEPTH && block.span.end <= content.len() =>
+                {
+                    if matches!(block.kind, Kind::Blockquote { .. }) {
+                        quotes |= 1 << depth;
+                    }
+                    content = &content[block.span.end..];
+                    depth += 1;
+                }
+                kind => break kind,
+            }
+        };
+        let open = self.para.is_some_and(|(d, path)| Self::reaches(depth, quotes, d, path));
+        let attributes = matches!(kind, Kind::Atom(Attributes));
+        self.attributes = attributes && !open;
+        self.para = if matches!(kind, Kind::Paragraph) {
+            Some((depth, quotes))
+        } else if attributes && open {
+            self.para
+        } else {
+            None
+        };
+    }
+
+    /// Whether a line of `depth` markers, all quotes, goes on in the paragraph after `d` markers:
+    /// the line repeats its outer quotes, and the inner containers it skips go on by indentation.
+    fn reaches(depth: u8, quotes: u64, d: u8, path: u64) -> bool {
+        let all = |n: u8| if n >= 64 { u64::MAX } else { (1u64 << n) - 1 };
+        depth <= d && quotes == all(depth) && path & all(depth) == quotes && path & all(d) & !all(depth) == 0
+    }
+
+    fn allows(self) -> bool {
+        !self.attributes
+    }
 }
 
 struct IdentifiedBlock<'s> {
@@ -1061,7 +1129,12 @@ impl<'s> IdentifiedBlock<'s> {
                 }),
             '>' => {
                 if chars.next().is_none_or(|c| c.is_ascii_whitespace()) {
-                    Some((Kind::Blockquote, indent..(indent + 1)))
+                    Some((
+                        Kind::Blockquote {
+                            lazy: Lazy::default(),
+                        },
+                        indent..(indent + 1),
+                    ))
                 } else {
                     None
                 }
@@ -1099,6 +1172,7 @@ impl<'s> IdentifiedBlock<'s> {
                             footnote,
                             label: &label[usize::from(footnote)..],
                             last_blankline: false,
+                            lazy: Lazy::default(),
                         },
                         0..(indent + 3 + l),
                     ))
@@ -1120,6 +1194,7 @@ impl<'s> IdentifiedBlock<'s> {
                             indent,
                             ty: Task(b as u8),
                             last_blankline: false,
+                            lazy: Lazy::default(),
                         },
                         indent..(indent + 5),
                     )
@@ -1129,6 +1204,7 @@ impl<'s> IdentifiedBlock<'s> {
                             indent,
                             ty: Unordered(b as u8),
                             last_blankline: false,
+                            lazy: Lazy::default(),
                         },
                         indent..(indent + 1),
                     )
@@ -1139,6 +1215,7 @@ impl<'s> IdentifiedBlock<'s> {
                     indent,
                     ty: Description,
                     last_blankline: false,
+                    lazy: Lazy::default(),
                 },
                 indent..(indent + 1),
             )),
@@ -1175,6 +1252,7 @@ impl<'s> IdentifiedBlock<'s> {
                         indent,
                         ty: Ordered(num, style),
                         last_blankline: false,
+                        lazy: Lazy::default(),
                     },
                     indent..(indent + len),
                 )
@@ -1309,10 +1387,20 @@ impl<'s> Kind<'s> {
                 has_closing_fence: true,
                 ..
             } => false,
-            Self::Blockquote => matches!(
-                IdentifiedBlock::new(line).kind,
-                Self::Blockquote | Self::Paragraph
-            ),
+            Self::Blockquote { lazy } => {
+                let next = IdentifiedBlock::new(line);
+                match next.kind {
+                    Self::Blockquote { .. } => {
+                        lazy.step(&line[next.span.end..]);
+                        true
+                    }
+                    Self::Paragraph if lazy.allows() => {
+                        lazy.step(line);
+                        true
+                    }
+                    _ => false,
+                }
+            }
             Self::Heading { level } => {
                 let next = IdentifiedBlock::new(line).kind;
                 matches!(next, Self::Paragraph)
@@ -1324,12 +1412,14 @@ impl<'s> Kind<'s> {
             Self::ListItem {
                 indent,
                 last_blankline,
+                lazy,
                 ..
             } => {
                 let line_t = line.trim_start_matches(|c: char| c.is_ascii_whitespace());
                 let whitespace = line.len() - line_t.len();
                 let next = IdentifiedBlock::new(line).kind;
-                let para = !*last_blankline && matches!(next, Self::Paragraph);
+                let para = !*last_blankline && lazy.allows() && matches!(next, Self::Paragraph);
+                lazy.step(line);
                 *last_blankline = matches!(next, Self::Atom(Blankline));
                 *last_blankline || whitespace > *indent || para
             }
@@ -1337,12 +1427,15 @@ impl<'s> Kind<'s> {
                 indent,
                 footnote: true,
                 last_blankline,
+                lazy,
                 ..
             } => {
                 let next = IdentifiedBlock::new(line).kind;
                 let line_t = line.trim_start_matches(|c: char| c.is_ascii_whitespace());
                 let whitespace = line.len() - line_t.len();
-                let cont_para = !*last_blankline && matches!(next, Self::Paragraph);
+                let cont_para =
+                    !*last_blankline && lazy.allows() && matches!(next, Self::Paragraph);
+                lazy.step(line);
                 *last_blankline = matches!(next, Self::Atom(Blankline));
                 whitespace > *indent || *last_blankline || cont_para
             }
@@ -1437,12 +1530,7 @@ fn lines(src: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
             let start = src.len() - chars.as_str().len();
             chars.find(|c| *c == '\n');
             let end = src.len() - chars.as_str().len();
-            if start == end {
-                None
-            } else {
-                Some(start..end)
-            }
+            if start == end { None } else { Some(start..end) }
         }
     })
 }
-
