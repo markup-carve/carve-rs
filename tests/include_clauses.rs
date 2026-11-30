@@ -71,6 +71,46 @@ fn c2_n_047_cols_names_reorder_the_columns() {
 }
 
 #[test]
+fn c2_n_047_a_short_record_keeps_a_selected_value_under_its_own_head() {
+    // carve#7169, ported from carve-js test/include-clauses.test.ts.
+    let opts = with(&[("data.csv", "A,B,C\na,b\nx\n,,z\n")]);
+    let html = |cols: &str| {
+        carve::render(
+            &format!("{{table}}\n{{{{ data.csv @code:csv @cols:\"{cols}\" }}}}"),
+            &opts,
+        )
+    };
+    let table = |head: &[&str], rows: &[&[&str]]| {
+        let mut lines = vec!["<table>".to_string(), "  <thead>".into()];
+        let heads = head.join("</th><th scope=\"col\">");
+        let heads = format!("<th scope=\"col\">{heads}</th>");
+        lines.push(format!("    <tr>{heads}</tr>"));
+        lines.extend(["  </thead>".to_string(), "  <tbody>".into()]);
+        for row in rows {
+            let cells = format!("<td>{}</td>", row.join("</td><td>"));
+            lines.push(format!("    <tr>{cells}</tr>"));
+        }
+        lines.extend(["  </tbody>".to_string(), "</table>".into()]);
+        lines.join("\n")
+    };
+    assert_eq!(
+        html("C,A"),
+        table(&["C", "A"], &[&["", "a"], &["", "x"], &["z", ""]])
+    );
+    assert_eq!(
+        html("A,C"),
+        table(&["A", "C"], &[&["a"], &["x"], &["", "z"]])
+    );
+    assert_eq!(
+        html("C,B,A"),
+        table(
+            &["C", "B", "A"],
+            &[&["", "b", "a"], &["", "", "x"], &["z", "", ""]]
+        )
+    );
+}
+
+#[test]
 fn c2_n_055_a_note_is_reached_in_its_own_file_first() {
     let opts = with(&[("a.crv", "In [^n].\n\n[^n]: Inner.\n")]);
     let html = carve::render("Out [^n].\n\n{{ a.crv }}\n\n[^n]: Outer.", &opts);

@@ -370,6 +370,40 @@ fn numbered(
     Ok((first.saturating_sub(1)..last).collect())
 }
 
+/// A short record stays short: a selected column it lacks behind its last present selected cell
+/// adds no cell, as a delimited table pads no row; one it lacks before that cell keeps its place
+/// with an empty cell (carve#7169).
+fn project_row<'a>(
+    cells: &mut [Node<'a>],
+    columns: &[usize],
+    widest: Option<usize>,
+    arena: &'a Arena,
+) -> &'a mut [Node<'a>] {
+    if widest.is_none_or(|w| w < cells.len()) {
+        return project(cells, columns, arena);
+    }
+    let header = matches!(cells.first(), Some(Node::TableCell(c)) if c.header);
+    let mut out = Vec::with_capacity(columns.len());
+    let mut filled = 0;
+    for &at in columns {
+        match cells.get_mut(at) {
+            Some(cell) => {
+                out.push(take(cell, arena));
+                filled = out.len();
+            }
+            None => out.push(Node::TableCell(arena.alloc(ast::TableCell {
+                header,
+                children: arena.one(Node::CellParagraph(
+                    arena.alloc(ast::CellParagraph::default()),
+                )),
+                ..Default::default()
+            }))),
+        }
+    }
+    out.truncate(filled);
+    arena.nodes(&mut out)
+}
+
 fn project<'a>(cells: &mut [Node<'a>], columns: &[usize], arena: &'a Arena) -> &'a mut [Node<'a>] {
     let mut out: Vec<Node<'a>> = columns
         .iter()
@@ -388,13 +422,14 @@ fn select_columns<'a>(
         Value::Array(names) => named(t, names)?,
         other => numbered(node, t, other.as_str().unwrap_or(""))?,
     };
+    let widest = columns.iter().copied().max();
     for g in t.children.iter_mut() {
         let Some(rows) = g.children_mut() else {
             continue;
         };
         for r in rows.iter_mut() {
             if let Node::TableRow(row) = r {
-                row.children = project(row.children, &columns, arena);
+                row.children = project_row(row.children, &columns, widest, arena);
             }
         }
     }
