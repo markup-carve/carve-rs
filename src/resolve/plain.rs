@@ -218,6 +218,22 @@ fn leaf_text(
     true
 }
 
+fn smart_text(
+    s: &crate::ast::SmartPunctuation<'_>,
+    quotes: Option<&[String; 4]>,
+    smart: bool,
+    out: &mut String,
+) {
+    // Smart typography off keeps the glyph, as carve-js does, until carve#7132.
+    if !smart {
+        out.push_str(s.glyph);
+    } else if quotes.is_some() {
+        out.push_str(quote_glyph(s.kind, s.glyph, quotes));
+    } else {
+        TEXT_QUOTES.with(|t| out.push_str(quote_glyph(s.kind, s.glyph, t.borrow().as_ref())));
+    }
+}
+
 fn leaf_text_simple(
     n: &Node,
     quotes: Option<&[String; 4]>,
@@ -232,15 +248,7 @@ fn leaf_text_simple(
         Node::Math(t) => out.push_str(t.value),
         Node::NonBreakingSpace(_) => out.push('\u{a0}'),
         Node::SoftBreak(_) | Node::HardBreak(_) => out.push(' '),
-        // Smart typography off keeps the glyph, as carve-js does, until carve#7132.
-        Node::SmartPunctuation(s) if smart && quotes.is_none() => TEXT_QUOTES.with(|t| {
-            out.push_str(quote_glyph(s.kind, s.glyph, t.borrow().as_ref()));
-        }),
-        Node::SmartPunctuation(s) => out.push_str(if smart {
-            quote_glyph(s.kind, s.glyph, quotes)
-        } else {
-            s.glyph
-        }),
+        Node::SmartPunctuation(s) => smart_text(s, quotes, smart, out),
         Node::Image(i) => {
             if image_spelling {
                 out.push_str("[img: ");
