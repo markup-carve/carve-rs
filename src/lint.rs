@@ -556,14 +556,14 @@ fn joined_rows<'t>(
         return;
     }
     // Only a block of a table the layout walk reaches has a span.
-    let mut scanned = crate::api::layout::ScannedTables::new(source);
-    let mut spans: HashMap<usize, HashMap<String, (usize, usize)>> = HashMap::new();
+    let scanned = crate::api::layout::ScannedTables::new(source);
+    let mut spans: HashMap<usize, HashMap<SpanKey, (usize, usize)>> = HashMap::new();
     for &(table, ..) in &rows {
         spans
             .entry(table)
             .or_insert_with(|| match (positions.all.get(table), values.get(table)) {
                 (Some(range), Some(&value)) if layout_reaches(tree, range.path.node) => {
-                    layout_spans(source, &mut scanned, value, range)
+                    layout_spans(source, &scanned, value, range)
                 }
                 _ => HashMap::new(),
             });
@@ -583,6 +583,7 @@ fn joined_rows<'t>(
         };
         let place = Place {
             path: format!("{group_path}/children/{row_at}"),
+            key: (group, row_at),
             spans: table_spans,
             line_of: &line_of,
         };
@@ -596,37 +597,33 @@ fn joined_rows<'t>(
 /// Where `joined_rows` places the blocks of one row: the row's path and its table's layout spans.
 struct Place<'p, L: Fn(usize) -> usize> {
     path: String,
-    spans: &'p HashMap<String, (usize, usize)>,
+    /// The indexes of the row's group and of the row in it.
+    key: (usize, usize),
+    spans: &'p HashMap<SpanKey, (usize, usize)>,
     line_of: &'p L,
 }
 
-/// The start and end of each layout entry of a table, by path: its rows with continuation lines and
-/// its joined cells.
+/// The start and end of each layout entry of a table, by group, row and (for a cell) column: its
+/// rows with continuation lines and its joined cells.
 fn layout_spans(
     source: &str,
-    scanned: &mut crate::api::layout::ScannedTables,
+    scanned: &crate::api::layout::ScannedTables,
     table: V<'_>,
     range: &Range<'_>,
-) -> HashMap<String, (usize, usize)> {
-    let entries = crate::api::layout::table_entries(
-        source,
-        scanned,
-        &table.to_value(),
-        range.path.as_str(),
-        range.start,
-        range.end,
-    );
-    entries
-        .iter()
-        .filter_map(|entry| {
-            let number = |key: &str| usize::try_from(entry.get(key)?.as_u64()?).ok();
-            Some((
-                entry.get("path")?.as_str()?.to_owned(),
-                (number("startByte")?, number("endByte")?),
-            ))
+) -> HashMap<SpanKey, (usize, usize)> {
+    crate::api::layout::table_entries(source, scanned, table, range.start, range.end)
+        .into_iter()
+        .map(|entry| {
+            (
+                (entry.group, entry.row, entry.column),
+                (entry.start, entry.end),
+            )
         })
         .collect()
 }
+
+/// A layout entry of a table: its group, row and (for a cell) column.
+type SpanKey = (usize, usize, Option<usize>);
 
 /// Whether the layout walk (`api::layout`) reaches the node at `path`: it descends only through
 /// the `title`, `children` and `caption` slots of typed nodes, and not into an include's children.
@@ -748,7 +745,7 @@ impl JoinIndex {
             return self.holder_of.get(&u32::try_from(*range).ok()?).copied();
         }
         let holder = self.unranged.get(&(parent, at)).copied();
-        if let Some(&span) = place.spans.get(&place.path) {
+        if let Some(&span) = place.spans.get(&(place.key.0, place.key.1, None)) {
             let made = self.place(
                 positions,
                 place.path.clone(),
@@ -781,12 +778,15 @@ impl JoinIndex {
             .flat_map(crate::view::Arr::iter)
             .enumerate()
         {
-            let path = format!("{}/children/{column}", place.path);
-            let (None, Some(&span), Ok(column)) =
-                (cell.pos(), place.spans.get(&path), u32::try_from(column))
-            else {
+            let (None, Some(&span), Ok(at)) = (
+                cell.pos(),
+                place.spans.get(&(place.key.0, place.key.1, Some(column))),
+                u32::try_from(column),
+            ) else {
                 continue;
             };
+            let path = format!("{}/children/{column}", place.path);
+            let column = at;
             let cell_holder = self.unranged.get(&(holder, column)).copied();
             let Some(made) = self.place(
                 positions,
