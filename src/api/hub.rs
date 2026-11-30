@@ -5,6 +5,8 @@
 //! of 0.
 
 mod abbreviations;
+mod angles;
+mod recovery;
 
 use super::Error;
 
@@ -123,6 +125,12 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         None => (input, markdown_body_options(input, gfm)),
     };
     let input = lf_endings(input);
+    let recovered = if gfm {
+        recovery::recover_destinations(&input, &options)
+    } else {
+        None
+    };
+    let input = recovered.map_or(input, std::borrow::Cow::Owned);
     let flow = math_flow(&input, &options);
     let (input, math_fence) = match &flow {
         Flow::Rewritten(text, floor) => (text.as_str(), *floor),
