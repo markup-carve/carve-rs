@@ -216,10 +216,12 @@ fn check_options(target: Target, options: &ExportOptions) -> Result<(), Error> {
 /// C2-H-022, C2-H-131: a resolved tree keeps the heading ids of its parse,
 /// so a reference resolves where its HTML resolves it (carve#7148). Those ids
 /// predate snippet expansion, so a tree with snippet uses regenerates them
-/// under the value its ids carry; an id that fits several values takes the
-/// first. The second value holds the kept ids by heading address.
+/// under the value it was resolved with while its ids still carry it
+/// (carve#7175); otherwise an id that fits several values takes the first.
+/// The second value holds the kept ids by heading address.
 fn export_heading_ids(
     doc: &crate::ast::Document<'_>,
+    resolved: Option<HeadingIds>,
 ) -> (HeadingIds, Option<HashMap<usize, String>>) {
     if !doc
         .stages
@@ -258,6 +260,10 @@ fn export_heading_ids(
             })
         })
     };
+    // A tree edited after its resolve may no longer carry the value it was resolved with.
+    if let Some(mode) = resolved.filter(|m| *m != HeadingIds::Off && carries(*m)) {
+        return (mode, None);
+    }
     let modes = [
         HeadingIds::KeepCase,
         HeadingIds::Lower,
@@ -336,7 +342,7 @@ pub fn export_with_report(
     let mut doc = tree.document().in_arena(&arena);
     let shift = options.heading_shift.unwrap_or(0);
     crate::heading_shift::apply(doc.children, shift);
-    let (heading_ids, parse_ids) = export_heading_ids(&doc);
+    let (heading_ids, parse_ids) = export_heading_ids(&doc, tree.resolved_heading_ids());
     let resolve_opts = crate::options::Options {
         heading_ids,
         ..crate::options::Options::default()
