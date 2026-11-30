@@ -66,6 +66,9 @@ fn call_in(request: &str, includes: Option<Includes>) -> String {
             if let (Some(path), Some(m)) = (e.path(), error.as_object_mut()) {
                 m.insert("path".into(), path.into());
             }
+            if let (Some(limit), Some(m)) = (e.import_limit(), error.as_object_mut()) {
+                m.insert("limit".into(), limit.into());
+            }
             if let (Error::Patch { reason, .. }, Some(m)) = (&e, error.as_object_mut()) {
                 m.insert("reason".into(), reason.as_str().into());
             }
@@ -483,6 +486,9 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
     if opts.max_nodes.is_some() && format != super::ImportFormat::Html {
         return Err(Error::option("maxNodes", "HTML only"));
     }
+    if opts.max_depth.is_some() && format != super::ImportFormat::Html {
+        return Err(Error::option("maxDepth", "HTML only"));
+    }
     let settings = super::ImportOptions {
         raw_html: opts.options.raw_html,
         strict_losses: opts.options.strict_losses,
@@ -493,10 +499,14 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         allow_losses: opts.options.allow_losses.clone(),
         max_losses: opts.options.max_losses,
     };
-    let imported = if format == super::ImportFormat::Html
-        && let Some(max_nodes) = opts.max_nodes
-    {
-        host.import_document_with_node_budget(input, &settings, &losses, max_nodes)
+    let budget = super::ImportBudget {
+        max_nodes: opts.max_nodes,
+        max_depth: opts.max_depth,
+    };
+    let imported = if let Some(ids) = &opts.preserve_heading_ids {
+        host.import_from_with_heading_ids(input, format, &settings, &losses, ids)
+    } else if format == super::ImportFormat::Html {
+        host.import_document_with_budget(input, &settings, &losses, budget)
     } else {
         host.import_from(input, format, &settings, &losses)
     }?;

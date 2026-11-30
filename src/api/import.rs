@@ -4,6 +4,7 @@ use super::{Entry, Error, Tree};
 use serde_json::Value;
 
 mod fragments;
+mod heading_ids;
 
 /// The editor that wrote the HTML, the option `adapter` (C2-M-102).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -149,6 +150,16 @@ impl Default for LossOptions {
     }
 }
 
+/// The caller budgets of an HTML import: `maxNodes` (C2-M-114) and
+/// `maxDepth` (carve-js#5846). An element of the body's top level stands at
+/// depth 1; `html`, `head` and `body` do not count, and text and comments are
+/// leaves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ImportBudget {
+    pub max_nodes: Option<usize>,
+    pub max_depth: Option<usize>,
+}
+
 /// The imported tree, its canonical Carve source, and the record of the
 /// importer followed by that of the writer (C2-M-001, C2-T-005).
 #[derive(Debug, Clone)]
@@ -173,6 +184,7 @@ pub fn try_migrate_markdown_for_directory(source: &str) -> Result<Imported, Erro
         ImportOptions::default(),
         &LossOptions::default(),
         false,
+        None,
     )
 }
 
@@ -387,7 +399,7 @@ fn run(
     raw_html: bool,
     adapter: ImportAdapter,
     list_table: bool,
-    max_nodes: Option<usize>,
+    budget: ImportBudget,
     edges: crate::import::Edges,
 ) -> Result<crate::import::Imported, Error> {
     let refused = |r: crate::import::Refused| Error::ImportInput { message: r.0 };
@@ -395,12 +407,15 @@ fn run(
     let failed = |_| Error::ImportInput {
         message: "the import failed".into(),
     };
-    let parsed = std::panic::catch_unwind(|| crate::import::parse_html(html))
-        .map_err(failed)?
-        .map_err(refused)?;
-    if max_nodes.is_some_and(|limit| !crate::import::within_node_budget(&parsed, limit)) {
-        return Err(Error::ImportLimit);
-    }
+    let parsed = std::panic::catch_unwind(|| crate::import::parse_dom(html)).map_err(failed)?;
+    // The caller's budgets run before the engine's depth guard (carve-js#5846).
+    crate::import::within_budget(&parsed, budget.max_nodes, budget.max_depth).map_err(|limit| {
+        match limit {
+            crate::import::Limit::Nodes => Error::ImportLimit,
+            crate::import::Limit::Depth => Error::ImportDepthLimit,
+        }
+    })?;
+    let parsed = crate::import::within_engine_depth(parsed).map_err(refused)?;
     // A shallow tree builds on the caller's stack: the thread costs a fresh
     // stack mapping per call. wasm32 targets have no threads at all.
     let inline = parsed.depth <= INLINE_DEPTH || cfg!(target_family = "wasm");
@@ -469,7 +484,7 @@ impl super::Carve {
             opts.raw_html,
             opts.adapter,
             opts.list_table,
-            None,
+            ImportBudget::default(),
             crate::import::Edges::Html,
         )?;
         self.finish_import(imported, *opts, limits, Vec::new())
@@ -489,12 +504,34 @@ impl super::Carve {
         limits: &LossOptions,
         max_nodes: usize,
     ) -> Result<Imported, Error> {
+        let budget = ImportBudget {
+            max_nodes: Some(max_nodes),
+            max_depth: None,
+        };
+        self.import_document_with_budget(html, opts, limits, budget)
+    }
+
+    /// Import HTML with the caller budgets `maxNodes` (C2-M-114) and
+    /// `maxDepth` (carve-js#5846). Both run before the engine's own limits.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ImportLimit`] when the node budget is exceeded,
+    /// [`Error::ImportDepthLimit`] when an element nests deeper than
+    /// `max_depth`, or as [`Carve::import_document_with`] otherwise.
+    pub fn import_document_with_budget(
+        &self,
+        html: &str,
+        opts: &ImportOptions,
+        limits: &LossOptions,
+        budget: ImportBudget,
+    ) -> Result<Imported, Error> {
         let imported = run(
             html,
             opts.raw_html,
             opts.adapter,
             opts.list_table,
-            Some(max_nodes),
+            budget,
             crate::import::Edges::Html,
         )?;
         self.finish_import(imported, *opts, limits, Vec::new())
@@ -513,7 +550,35 @@ impl super::Carve {
         opts: &ImportOptions,
         limits: &LossOptions,
     ) -> Result<Imported, Error> {
-        self.import_from_with(input, format, *opts, limits, true)
+        self.import_from_with(input, format, *opts, limits, true, None)
+    }
+
+    /// [`Carve::import_from`] of Markdown or GFM keeping the anchors of the
+    /// published page (carve#7116): `ids` holds one id per heading in
+    /// document order, and each id the renderer would not generate becomes
+    /// the heading's authored id.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Option`] for another format or an empty id or one with
+    /// whitespace; [`Error::ImportInput`] when `ids` does not hold one id per
+    /// heading; otherwise as [`Carve::import_from`].
+    pub fn import_from_with_heading_ids(
+        &self,
+        input: &str,
+        format: super::ImportFormat,
+        opts: &ImportOptions,
+        limits: &LossOptions,
+        ids: &[String],
+    ) -> Result<Imported, Error> {
+        if !matches!(
+            format,
+            super::ImportFormat::Markdown | super::ImportFormat::Gfm
+        ) {
+            return Err(Error::option("preserveHeadingIds", "Markdown or GFM only"));
+        }
+        heading_ids::check(ids)?;
+        self.import_from_with(input, format, *opts, limits, true, Some(ids))
     }
 
     fn import_from_with(
@@ -523,6 +588,7 @@ impl super::Carve {
         opts: ImportOptions,
         limits: &LossOptions,
         repair_local_fragments: bool,
+        published_ids: Option<&[String]>,
     ) -> Result<Imported, Error> {
         if format == super::ImportFormat::Html {
             return self.import_document_with(input, &opts, limits);
@@ -538,26 +604,23 @@ impl super::Carve {
         } else {
             crate::import::Edges::Markdown
         };
-        let mut imported = run(&html, true, opts.adapter, false, None, edges)?;
+        let mut imported = run(
+            &html,
+            true,
+            opts.adapter,
+            false,
+            ImportBudget::default(),
+            edges,
+        )?;
         imported.tree = super::hub::finish(imported.tree, &sink);
+        if let Some(ids) = published_ids {
+            heading_ids::apply(&mut imported.tree, ids)?;
+        }
         if format == super::ImportFormat::Gfm {
             super::hub::resolve_abbreviations(&mut imported.tree);
         }
         imported.facts = None;
-        // The library's own line breaks are no whitespace of the input, and a
-        // range would index the intermediate HTML.
-        imported
-            .diagnostics
-            .retain(|e| e.code != "import-whitespace-normalized");
-        for e in &mut imported.diagnostics {
-            if e.code.starts_with("import-") {
-                e.range = None;
-            }
-        }
-        if !sink.trimmed_raw_lines.is_empty() {
-            let rows = trimmed_raw_spans(input, &sink.trimmed_raw_lines);
-            imported.diagnostics.splice(0..0, rows);
-        }
+        hub_diagnostics(&mut imported.diagnostics, input, format, &sink);
         if repair_local_fragments && has_local_fragment {
             imported
                 .diagnostics
@@ -630,6 +693,30 @@ impl super::Carve {
             diagnostics,
             suppressed_diagnostics,
         })
+    }
+}
+
+/// The record of a hub import in terms of the foreign input.
+fn hub_diagnostics(
+    diagnostics: &mut Vec<Entry>,
+    input: &str,
+    format: super::ImportFormat,
+    sink: &super::hub::Sink,
+) {
+    // The library's own line breaks are no whitespace of the input, and a
+    // range would index the intermediate HTML.
+    diagnostics.retain(|e| e.code != "import-whitespace-normalized");
+    for e in diagnostics.iter_mut() {
+        if e.code.starts_with("import-") {
+            e.range = None;
+        }
+    }
+    if !sink.trimmed_raw_lines.is_empty() {
+        let rows = trimmed_raw_spans(input, &sink.trimmed_raw_lines);
+        diagnostics.splice(0..0, rows);
+    }
+    if format == super::ImportFormat::Djot {
+        diagnostics.extend(sink.djot_notes.losses(input));
     }
 }
 

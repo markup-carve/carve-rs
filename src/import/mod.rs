@@ -246,6 +246,11 @@ pub(crate) struct Parsed {
 
 /// The parse half of an import.
 pub(crate) fn parse_html(input: &str) -> Result<Parsed, Refused> {
+    within_engine_depth(parse_dom(input))
+}
+
+/// [`parse_html`] without the engine's depth guard, for a caller budget that runs first.
+pub(crate) fn parse_dom(input: &str) -> Parsed {
     let full = is_full_document(input);
     let dom = if full {
         parse::document(input)
@@ -253,18 +258,93 @@ pub(crate) fn parse_html(input: &str) -> Result<Parsed, Refused> {
         parse::fragment(input)
     };
     let depth = dom.depth(dom.root);
-    if depth > MAX_FOREIGN_DEPTH {
+    Parsed { dom, full, depth }
+}
+
+/// The engine's own depth guard of [`parse_html`].
+pub(crate) fn within_engine_depth(parsed: Parsed) -> Result<Parsed, Refused> {
+    if parsed.depth > MAX_FOREIGN_DEPTH {
         return Err(Refused(format!(
             "Foreign input exceeds the engine tree depth limit of {MAX_FOREIGN_DEPTH}"
         )));
     }
-    Ok(Parsed { dom, full, depth })
+    Ok(parsed)
 }
 
-/// C2-M-114: charge parsed nodes and every extra table slot before either
-/// ordinary or list-table construction can expand a span.
-pub(crate) fn within_node_budget(parsed: &Parsed, limit: usize) -> bool {
+/// The caller budget of an HTML import that ran out first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Limit {
+    Nodes,
+    Depth,
+}
+
+/// C2-M-114 and carve-js#5846: charge parsed nodes and every extra table slot
+/// before either ordinary or list-table construction can expand a span, and
+/// measure element nesting from the body's top level (`html`, `head` and
+/// `body` do not count; text and comments are leaves).
+pub(crate) fn within_budget(
+    parsed: &Parsed,
+    max_nodes: Option<usize>,
+    max_depth: Option<usize>,
+) -> Result<(), Limit> {
+    if max_nodes.is_none() && max_depth.is_none() {
+        return Ok(());
+    }
+    let count = walk_budget(&parsed.dom, max_nodes, max_depth)?;
+    let Some(limit) = max_nodes else {
+        return Ok(());
+    };
+    // The extra table slots come after the walk, as carve-js charges them while it builds the table.
     let dom = &parsed.dom;
+    let remaining = remaining_rows(dom);
+    let mut count = count;
+    for id in 1..dom.nodes.len() {
+        count = count.saturating_add(extra_slots(dom, &remaining, id));
+        if count > limit {
+            return Err(Limit::Nodes);
+        }
+    }
+    Ok(())
+}
+
+/// Counts the nodes and measures element depth in carve-js's order: a stack
+/// of the top nodes, each node's children and then its template content
+/// pushed in order, the last one taken first.
+fn walk_budget(
+    dom: &Dom,
+    max_nodes: Option<usize>,
+    max_depth: Option<usize>,
+) -> Result<usize, Limit> {
+    let mut pending: Vec<(Id, usize)> = Vec::new();
+    push_children(dom, dom.root, 0, &mut pending);
+    let mut count = 0usize;
+    while let Some((id, parent)) = pending.pop() {
+        count = count.saturating_add(1);
+        if max_nodes.is_some_and(|limit| count > limit) {
+            return Err(Limit::Nodes);
+        }
+        let depth = match dom.tag(id) {
+            None => continue,
+            Some("html" | "head" | "body") => parent,
+            Some(_) => parent + 1,
+        };
+        if max_depth.is_some_and(|limit| depth > limit) {
+            return Err(Limit::Depth);
+        }
+        push_children(dom, id, depth, &mut pending);
+        if let Some(content) = dom.node(id).content {
+            push_children(dom, content, depth, &mut pending);
+        }
+    }
+    Ok(count)
+}
+
+fn push_children(dom: &Dom, id: Id, depth: usize, pending: &mut Vec<(Id, usize)>) {
+    pending.extend(dom.children(id).iter().map(|&child| (child, depth)));
+}
+
+/// For each row, the rows of its group from it to the end, which bound a rowspan.
+fn remaining_rows(dom: &Dom) -> Vec<usize> {
     let mut remaining = vec![1usize; dom.nodes.len()];
     for id in 1..dom.nodes.len() {
         if !matches!(dom.tag(id), Some("thead" | "tbody" | "tfoot" | "table")) {
@@ -282,34 +362,24 @@ pub(crate) fn within_node_budget(parsed: &Parsed, limit: usize) -> bool {
             }
         }
     }
-    let mut count = 0usize;
-    for id in 1..dom.nodes.len() {
-        if matches!(dom.node(id).kind, dom::Kind::Fragment) {
-            continue;
-        }
-        count = count.saturating_add(1);
-        if count > limit {
-            return false;
-        }
-        if !matches!(dom.tag(id), Some("td" | "th")) {
-            continue;
-        }
-        let columns =
-            usize::try_from(blocks::html_span(dom.attr(id, "colspan"), 1_000).unwrap_or(1))
-                .unwrap_or(1);
-        let rows = usize::try_from(blocks::html_span(dom.attr(id, "rowspan"), 65_534).unwrap_or(1))
-            .unwrap_or(1);
-        let available = dom
-            .parent(id)
-            .and_then(|row| remaining.get(row))
-            .copied()
-            .unwrap_or(1);
-        count = count.saturating_add(columns.saturating_mul(rows.min(available)) - 1);
-        if count > limit {
-            return false;
-        }
+    remaining
+}
+
+/// The table slots a cell covers past its own.
+fn extra_slots(dom: &Dom, remaining: &[usize], id: Id) -> usize {
+    if !matches!(dom.tag(id), Some("td" | "th")) {
+        return 0;
     }
-    true
+    let columns = usize::try_from(blocks::html_span(dom.attr(id, "colspan"), 1_000).unwrap_or(1))
+        .unwrap_or(1);
+    let rows = usize::try_from(blocks::html_span(dom.attr(id, "rowspan"), 65_534).unwrap_or(1))
+        .unwrap_or(1);
+    let available = dom
+        .parent(id)
+        .and_then(|row| remaining.get(row))
+        .copied()
+        .unwrap_or(1);
+    columns.saturating_mul(rows.min(available)) - 1
 }
 
 /// The tree half of an import, recursing once per level of `parsed`.
