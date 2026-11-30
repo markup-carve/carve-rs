@@ -8,6 +8,7 @@
 use carve::api::{self, Options, json::call};
 use carve::export::{self, ExportOptions};
 use serde_json::{Value, json};
+use std::fmt::Write as _;
 
 fn md(source: &str) -> String {
     let tree = api::parse(source, &Options::default()).unwrap();
@@ -71,7 +72,7 @@ fn nested_marks_read_back_with_their_hierarchy_across_500_shapes_7048() {
                     source.push('{');
                     source.push(*mark);
                 }
-                source.push_str(&format!("{word}{mask}"));
+                write!(source, "{word}{mask}").unwrap();
                 for mark in chain.iter().rev() {
                     source.push(*mark);
                     source.push('}');
@@ -143,20 +144,32 @@ fn code_block_cell_text_reads_back_across_500_shapes_5814() {
             let mut blocks = Vec::new();
             let mut expected = Vec::new();
             if shape % 2 == 0 {
-                blocks.push(json!({"type": "paragraph", "children": [{"type": "text", "value": "before"}]}));
+                blocks.push(
+                    json!({"type": "paragraph", "children": [{"type": "text", "value": "before"}]}),
+                );
                 expected.push("before".to_string());
             }
             blocks.push(json!({"type": "code_block", "value": format!("{first}\n{second}\n"), "syntax": format!("lang{shape}")}));
             expected.push(first);
             expected.push(second);
             if shape % 3 == 0 {
-                blocks.push(json!({"type": "paragraph", "children": [{"type": "text", "value": "after"}]}));
+                blocks.push(
+                    json!({"type": "paragraph", "children": [{"type": "text", "value": "after"}]}),
+                );
                 expected.push("after".to_string());
             }
             let expected = expected.join(" ");
             let markdown = cell_markdown(&Value::Array(blocks));
-            assert_eq!(markdown, format!("| H |\n| --- |\n| {expected} |\n"), "{word}/{shape}");
-            assert_eq!(gfm_source(&markdown), format!("|= H |\n| {expected} |\n"), "{word}/{shape}");
+            assert_eq!(
+                markdown,
+                format!("| H |\n| --- |\n| {expected} |\n"),
+                "{word}/{shape}"
+            );
+            assert_eq!(
+                gfm_source(&markdown),
+                format!("|= H |\n| {expected} |\n"),
+                "{word}/{shape}"
+            );
             variants += 1;
         }
     }
