@@ -777,7 +777,7 @@ fn inline_span(m: &mut State<'_, '_>, node: &Value) -> R {
         let inner = inlines(m, children(node));
         m.abbr_depth -= 1;
         let inner = inner?;
-        if abbr.is_empty() || !m.x.draw_derived(node, abbr) {
+        if abbr.is_empty() {
             if !extra_attributes {
                 m.x.loss(
                     node,
@@ -785,6 +785,10 @@ fn inline_span(m: &mut State<'_, '_>, node: &Value) -> R {
                     "Dropped inline attributes in Markdown",
                 );
             }
+            return Ok(inner);
+        }
+        // Past the budget the plain form is already reported as derived-text-budget.
+        if !m.x.draw_derived(node, abbr) {
             return Ok(inner);
         }
         format!("<abbr title=\"{}\">{inner}</abbr>", escape_attribute(abbr))
@@ -1963,7 +1967,7 @@ fn heading_slugs(
 }
 
 /// Only footnotes reached from visible content take part in heading numbering.
-fn visible_footnotes(document: &Value) -> HashSet<&str> {
+fn visible_footnotes<'v>(document: &'v Value, live: Option<&HashSet<String>>) -> HashSet<&'v str> {
     fn push_slots<'a>(node: &'a Value, pending: &mut Vec<&'a Value>) {
         if let Some(map) = node.as_object() {
             for (key, value) in map {
@@ -1993,7 +1997,7 @@ fn visible_footnotes(document: &Value) -> HashSet<&str> {
             push_slots(at, &mut nodes);
         }
     }
-    let definitions: HashMap<&str, &Value> = footnote_definitions(document)
+    let definitions: HashMap<&str, &Value> = footnote_definitions(document, live)
         .into_iter()
         .map(|def| (sv(def, "key").unwrap_or(""), def))
         .collect();
@@ -2120,7 +2124,7 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         }
         _ => {}
     });
-    let referenced_footnotes = visible_footnotes(document);
+    let referenced_footnotes = visible_footnotes(document, x.live_notes.as_ref());
     let slugs = heading_slugs(x, document, &referenced_footnotes);
     let mut m = State {
         x,
