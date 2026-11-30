@@ -26,7 +26,10 @@ fn a_denied_image_keeps_the_plain_alt_text() {
 #[test]
 fn an_image_alt_drops_raw_html_and_keeps_code() {
     assert_eq!(imported("x ![<b>a</b>](/ok) y\n"), "x ![a](/ok) y\n");
-    assert_eq!(imported("x ![a <!-- c --> b](/ok) y\n"), "x ![a  b](/ok) y\n");
+    assert_eq!(
+        imported("x ![a <!-- c --> b](/ok) y\n"),
+        "x ![a  b](/ok) y\n"
+    );
     assert_eq!(imported("x ![`<b>`](/ok) y\n"), "x ![<b>](/ok) y\n");
     assert_eq!(imported("<b>z</b> ![<i>a</i>](/ok)\n"), "*z* ![a](/ok)\n");
 }

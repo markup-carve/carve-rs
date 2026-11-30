@@ -95,20 +95,23 @@ fn native_destinations<'a>(input: &str, root: &'a AstNode<'a>) -> Option<String>
     Some(out)
 }
 
+/// Whether any `](` in the text, read as a candidate, would recover an opener. Exclusions and
+/// label matching only drop candidates, so `false` spares the parse that finds them.
 fn native_candidate(b: &[u8]) -> bool {
+    let mut failed = HashMap::new();
     let mut at = find(b, 0);
     while let Some(start) = at {
-        let mut end = start + 2;
-        while let Some(&c) = b.get(end) {
-            match c {
-                b'\\' => end += 1,
-                b'(' => return true,
-                b')' => break,
-                _ => {}
-            }
-            end += 1;
+        let candidate = Candidate {
+            at: start,
+            eligible: true,
+            line_start: 0,
+        };
+        let (open, end) = recovery_at(b, &candidate, &mut failed);
+        if !open.is_empty() {
+            return true;
         }
-        at = find(b, end + 1);
+        // As the full scan does, a destination is read once: no candidate inside it restarts.
+        at = find(b, end.max(start + 2));
     }
     false
 }
