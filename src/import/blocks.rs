@@ -3,7 +3,7 @@
 use super::attrs::{
     self, Attrs, Mapped, Treatment, class_list, dropped_attribute, is_carrier, is_raw_span,
 };
-use super::dom::Id;
+use super::dom::{Id, Kind};
 use super::inline::{
     coalesce, footnote_key, node, paragraph, parent, soft_text, ty, with, with_role,
 };
@@ -600,19 +600,7 @@ impl Cx {
         }
         let marked = has_footnote_marker(&self.dom, id);
         let kids = self.kids(id);
-        let first = self.dom.elements(id).first().copied();
-        let level = first.and_then(|f| self.heading_level(f));
-        let index = first.and_then(|f| kids.iter().position(|&k| k == f));
-        let opens = match (first, level, index) {
-            (Some(f), Some(l), Some(i)) => kids
-                .get(..i)
-                .unwrap_or(&[])
-                .iter()
-                .all(|&k| self.dom.is_blank(k))
-                .then_some((f, l, i)),
-            _ => None,
-        };
-        let Some((first, level, index)) = opens else {
+        let Some((first, level, index)) = self.section_heading(id) else {
             for name in ["data-carve-explicit-id", "data-carve-generated-id"] {
                 if self.dom.has(id, name) {
                     self.ignored_carrier(id, name, "the section opens with no heading");
@@ -637,6 +625,19 @@ impl Cx {
         let mut out = vec![self.heading(first, level, chosen)];
         out.extend(self.flow_of(&rest, id, reader));
         out
+    }
+
+    /// The heading a section opens at, its level and index, so it reads back as the heading and its blocks.
+    fn section_heading(&self, id: Id) -> Option<(Id, u64, usize)> {
+        let kids = self.dom.children(id);
+        let first = self.dom.elements(id).first().copied()?;
+        let level = self.heading_level(first)?;
+        let index = kids.iter().position(|&k| k == first)?;
+        kids.get(..index)
+            .unwrap_or(&[])
+            .iter()
+            .all(|&k| self.dom.is_blank(k))
+            .then_some((first, level, index))
     }
 
     /// A marked section without a list has ordinary blocks, not footnotes.
@@ -720,13 +721,15 @@ impl Cx {
     /// C2-H-093, C2-H-158: a top-level `::: footnotes` directive places the section.
     fn notes_directive(&mut self, id: Id) -> Vec<Value> {
         let parts = self.titled(id);
-        let behind = self.dom.parent(id).is_some_and(|p| {
-            let siblings = self.dom.children(p);
-            siblings
-                .iter()
-                .position(|&s| s == id)
-                .is_some_and(|i| siblings.iter().skip(i + 1).any(|&s| !self.dom.is_blank(s)))
-        });
+        // C2-H-158, C2-M-082: only a top-level directive places the section, so a nested one moves to the end, reported.
+        let Some(behind) = self.placement(id) else {
+            self.report(
+                id,
+                Code::StructureRepaired,
+                "Nested footnote section moved to the end of the document",
+            );
+            return Vec::new();
+        };
         if parts.title.is_none() && parts.label.is_none() && !behind {
             return Vec::new();
         }
@@ -740,6 +743,39 @@ impl Cx {
             m.insert("groupLabel".into(), l.clone().into());
         }
         vec![Value::Object(m)]
+    }
+
+    /// Whether blocks stand behind a top-level section, or `None` when it is nested. A section opened at a
+    /// heading reads back as top-level blocks (C2-H-026), so a footnote section in one is top-level too.
+    fn placement(&self, id: Id) -> Option<bool> {
+        let mut current = id;
+        let mut behind = false;
+        loop {
+            let Some(parent) = self.dom.parent(current) else {
+                return Some(behind);
+            };
+            let siblings = self.dom.children(parent);
+            behind = behind
+                || siblings
+                    .iter()
+                    .position(|&s| s == current)
+                    .is_some_and(|i| {
+                        siblings
+                            .iter()
+                            .skip(i + 1)
+                            .any(|&s| !self.dom.is_blank(s) && !is_footnote_section(&self.dom, s))
+                    });
+            if matches!(self.dom.node(parent).kind, Kind::Fragment) || self.dom.is(parent, "body") {
+                return Some(behind);
+            }
+            if !self.dom.is(parent, "section")
+                || is_footnote_section(&self.dom, parent)
+                || self.section_heading(parent).is_none()
+            {
+                return None;
+            }
+            current = parent;
+        }
     }
 
     /// C2-H-154: `<p class="admonition-title">` and `<p class="div-label">`
