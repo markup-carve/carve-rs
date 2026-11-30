@@ -37,7 +37,7 @@
     "trigger": " > a",
     "near": "> a",
     "fragment": ">",
-    "message": "This quote is indented 1 column past the content column of document, and it still opens a quote, measured from its own line. Remove the indentation to make the structure explicit, or escape the opener to keep the line as text."
+    "message": "This quote is indented 1 column past the content column of the document, and it still opens a quote, measured from its own line. Remove the indentation to make the structure explicit, or escape the opener to keep the line as text."
   },
   {
     "id": "block-opener-without-blank-line",

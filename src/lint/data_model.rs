@@ -194,6 +194,14 @@ pub(super) fn shape_is(body: &str, name: &str) -> bool {
     false
 }
 
+/// The owner facts of a block: its content column, marker column and start line.
+#[derive(Clone, Copy)]
+struct OwnerColumns {
+    content: usize,
+    marker: Option<usize>,
+    start_line: usize,
+}
+
 fn column_of(source: &Source<'_>, at: usize, quotes: usize) -> usize {
     let (start, _) = source.line_range(source.line_of(at));
     let prefix = source.slice(start, at);
@@ -479,7 +487,7 @@ pub(super) struct Records<'a> {
     line_colons: Vec<u32>,
     holder_quotes: Vec<usize>,
     holder_inline: Vec<bool>,
-    owners: Vec<OnceCell<(usize, Option<usize>)>>,
+    owners: Vec<OnceCell<OwnerColumns>>,
     /// The tree node of each range, read in place (C2-W-140).
     nodes: &'a dyn NodeTree,
     /// The lookup indexes of this call, by site.
@@ -1010,7 +1018,7 @@ impl<'a> Records<'a> {
                 && range.kind == "list_item"
             {
                 return (range.start_line <= current + 1 && range.end_line > current)
-                    .then(|| self.owner(Some(at)).0);
+                    .then(|| self.owner(Some(at)).content);
             }
             holder = entry.up;
         }
@@ -1167,34 +1175,44 @@ impl<'a> Records<'a> {
         })
     }
 
-    /// The content and marker columns of the node at a holder's path.
-    fn owner(&self, holder: Option<u32>) -> (usize, Option<usize>) {
+    /// The content and marker columns and the start line of the node at a holder's path.
+    fn owner(&self, holder: Option<u32>) -> OwnerColumns {
         let slot = holder.map_or(0, |at| at as usize + 1);
         *self.owners[slot].get_or_init(|| self.owner_columns(holder))
     }
 
-    fn owner_columns(&self, holder: Option<u32>) -> (usize, Option<usize>) {
+    fn owner_columns(&self, holder: Option<u32>) -> OwnerColumns {
         let kind = self.holder_kind(holder);
         let Some(range) = self
             .holder_range(holder)
             .map(|at| &self.ranges[at as usize])
         else {
-            return (0, None);
+            return OwnerColumns {
+                content: 0,
+                marker: None,
+                start_line: 1,
+            };
         };
         let quotes = self.quotes_at(self.up(holder));
         let source = self.positions;
-        let marker = Some(column_of(source, range.start, quotes));
-        if matches!(kind, "block_quote" | "document") {
-            return (0, marker);
-        }
-        if !matches!(kind, "list_item" | "footnote" | "definition_description") {
-            return (column_of(source, range.start, quotes), marker);
-        }
+        // carve#7137: a footnote starts at its marker line; an attribute line above it does not count.
         let (start, first) = if kind == "footnote" {
             footnote_marker(source, range.start, range.start_line.saturating_sub(1))
         } else {
             (range.start, range.start_line.saturating_sub(1))
         };
+        let marker = Some(column_of(source, start, quotes));
+        let owner = |content| OwnerColumns {
+            content,
+            marker,
+            start_line: first + 1,
+        };
+        if matches!(kind, "block_quote" | "document") {
+            return owner(0);
+        }
+        if !matches!(kind, "list_item" | "footnote" | "definition_description") {
+            return owner(column_of(source, range.start, quotes));
+        }
         let marker_at = start - source.line_range(first).0;
         let suffix = source.line(first).get(marker_at..).unwrap_or("");
         let marker_len = match kind {
@@ -1220,7 +1238,7 @@ impl<'a> Records<'a> {
         while bytes.get(at).is_some_and(|b| matches!(b, b' ' | b'\t')) {
             at += 1;
         }
-        (column_of(source, at, quotes), marker)
+        owner(column_of(source, at, quotes))
     }
 
     fn lazy(&self, index: usize) -> bool {
@@ -1246,7 +1264,8 @@ impl<'a> Records<'a> {
                     "list_item" | "footnote" | "definition_description"
                 )
             }) {
-                return column_of(self.positions, line.body_start, carried) < self.owner(holder).0;
+                return column_of(self.positions, line.body_start, carried)
+                    < self.owner(holder).content;
             }
             holder = node.up;
         }
@@ -1701,8 +1720,9 @@ impl<'a> Records<'a> {
     fn owner_field(&self, holder: Option<u32>, name: F) -> Val<'a> {
         match name {
             F::Type => Val::Str(Cow::Borrowed(self.holder_kind(holder))),
-            F::ContentColumn => Val::num(self.owner(holder).0),
-            F::MarkerColumn => self.owner(holder).1.map_or(Val::Null, Val::num),
+            F::ContentColumn => Val::num(self.owner(holder).content),
+            F::MarkerColumn => self.owner(holder).marker.map_or(Val::Null, Val::num),
+            F::StartLine => Val::num(self.owner(holder).start_line),
             _ => Val::Null,
         }
     }

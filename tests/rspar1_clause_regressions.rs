@@ -87,7 +87,7 @@ fn c2_b_028_structural_openers_report_indent_in_each_owner() {
     for (source, offset, owner) in [
         (" > a", 1, "document"),
         (">  # h", 3, "block quote"),
-        ("::: note\n  # h\n:::", 11, "admonition"),
+        ("::: note\n  # h\n:::", 11, "its fenced container"),
     ] {
         let findings = findings(source, "block-opener-overindented");
         assert_eq!(findings.len(), 1, "{source:?}: {findings:?}");

@@ -91,6 +91,8 @@ pub(crate) struct CallOptions {
     pub renderers: Vec<String>,
     pub tabs_aria: bool,
     pub code_group_aria: bool,
+    /// `renderers["carve.smartQuotes"].standard`: the options of its standard renderer (C2-X-075).
+    pub smart_quotes: Option<super::extensions::SmartQuotesOptions>,
     /// `adapter` of the HTML importer (C2-M-102).
     pub adapter: super::ImportAdapter,
     /// `listTable` of the HTML importer (C2-M-112).
@@ -191,6 +193,11 @@ fn set(out: &mut CallOptions, name: &str, v: &Value) -> Result<(), Error> {
             out.renderers = names;
             out.tabs_aria = tabs_aria;
             out.code_group_aria = code_group_aria;
+            out.smart_quotes = v
+                .get("carve.smartQuotes")
+                .and_then(|r| r.get("standard"))
+                .map(smart_quotes_options)
+                .transpose()?;
             Ok(())
         }
         "labels" | "symbols" | "social" | "urlPolicy" | "includes" | "codeBlockRenderer" => {
@@ -546,7 +553,7 @@ fn standard_renderers(v: &Value) -> Result<(Vec<String>, bool, bool), Error> {
     let names: Vec<String> = map
         .iter()
         .map(|(name, r)| {
-            if r == "standard" {
+            if r == "standard" || (name == "carve.smartQuotes" && r["standard"].is_object()) {
                 Ok(name.clone())
             } else if matches!(name.as_str(), "carve.tabs" | "carve.codeGroup")
                 && r.pointer("/standard/mode").is_some()
@@ -575,6 +582,34 @@ fn standard_renderers(v: &Value) -> Result<(Vec<String>, bool, bool), Error> {
         v.pointer("/carve.tabs/standard/mode") == Some(&Value::String("aria".into())),
         v.pointer("/carve.codeGroup/standard/mode") == Some(&Value::String("aria".into())),
     ))
+}
+
+/// The `standard` object of a `carve.smartQuotes` renderer: `locale` and the four quote glyphs.
+fn smart_quotes_options(v: &Value) -> Result<super::extensions::SmartQuotesOptions, Error> {
+    let mut out = super::extensions::SmartQuotesOptions::default();
+    for (key, value) in v.as_object().into_iter().flatten() {
+        let slot = match key.as_str() {
+            "locale" => &mut out.locale,
+            "openDoubleQuote" => &mut out.open_double_quote,
+            "closeDoubleQuote" => &mut out.close_double_quote,
+            "openSingleQuote" => &mut out.open_single_quote,
+            "closeSingleQuote" => &mut out.close_single_quote,
+            _ => {
+                return Err(Error::option(
+                    "renderers",
+                    format!("carve.smartQuotes: unknown standard option {key}"),
+                ));
+            }
+        };
+        let Some(text) = value.as_str() else {
+            return Err(Error::option(
+                "renderers",
+                format!("carve.smartQuotes: {key} is not a string"),
+            ));
+        };
+        *slot = Some(text.to_string());
+    }
+    Ok(out)
 }
 
 /// C2-W-109: rule ids of `data/lint-rules.json` set to `on` or `off`, and

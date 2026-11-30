@@ -19,9 +19,10 @@ fn attributes_leave_the_content_column_at_the_marker() {
     let overindented = "block-opener-overindented";
     assert_eq!(found("{#id}\n[^f]: :: term\n", overindented), []);
     assert_eq!(found("{#id .c k=v}\n[^f]: | A | B |\n", overindented), []);
+    // carve#7090: a body line below the marker line is measured from the marker column plus two.
     assert_eq!(
         found("{#id}\n{.a}\n[^f]:   x\n     ::: d\n", overindented),
-        []
+        [(26, 29)]
     );
     assert_eq!(
         found("{#id}\n[^f]: x\n\n         ::: d\n", overindented),

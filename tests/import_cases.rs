@@ -40,7 +40,8 @@ const WITH_CARVE_CLAUSE: &[&str] = &[
     "CC-2244", "CC-2245", "CC-2250", "CC-2252", "CC-2253", "CC-2254", "CC-2255", "CC-2256",
     "CC-2257", "CC-2394", "CC-2433", "CC-2434", "CC-2435", "CC-2436", "CC-2439", "CC-2441",
     "CC-2443", "CC-2446", "CC-2449", "CC-2450", "CC-2451", "CC-2452", "CC-2453", "CC-2494",
-    "CC-2518", "CC-2520", "CC-2523", "CC-2524", "CC-2525", "CC-2526",
+    "CC-2518", "CC-2520", "CC-2523", "CC-2524", "CC-2525", "CC-2526", "CC-2558", "CC-2559",
+    "CC-2560", "CC-2600",
 ];
 
 fn load(name: &str) -> Value {
@@ -95,14 +96,21 @@ fn children(imported: &Imported) -> Value {
         .clone()
 }
 
-fn check_entry(
-    run: &mut Gate,
-    id: &str,
-    html: &str,
-    opts: Result<ImportOptions, Error>,
-    expected: &Value,
-) {
-    let result = opts.and_then(|opts| api::import_document(html, &opts));
+fn check_entry(run: &mut Gate, id: &str, html: &str, options_value: &Value, expected: &Value) {
+    let opts = options(options_value);
+    // C2-M-114: `maxNodes` takes the caller node budget path.
+    let budget = options_value["maxNodes"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok());
+    let result = opts.and_then(|opts| match budget {
+        Some(max) => api::Carve::default().import_document_with_node_budget(
+            html,
+            &opts,
+            &api::LossOptions::default(),
+            max,
+        ),
+        None => api::import_document(html, &opts),
+    });
     if let Some(want) = expected.get("refusal") {
         let name = want["error"].as_str().unwrap_or("");
         let got = result.as_ref().err().map(Error::spec_name);
@@ -163,7 +171,7 @@ fn c2_m_import_clause_cases() {
             with_carve.push(id.to_string());
         }
         let html = c["html"].as_str().unwrap_or("");
-        check_entry(&mut run, id, html, options(&c["options"]), &c["expected"]);
+        check_entry(&mut run, id, html, &c["options"], &c["expected"]);
     }
     println!("clause cases expecting carve source (not compared): {with_carve:?}");
     assert_eq!(with_carve, WITH_CARVE_CLAUSE);
@@ -184,7 +192,7 @@ fn c2_m_import_examples() {
             with_carve += 1;
         }
         let html = e["html"].as_str().unwrap_or("");
-        check_entry(&mut run, id, html, options(&e["options"]), &e["expected"]);
+        check_entry(&mut run, id, html, &e["options"], &e["expected"]);
     }
     println!("examples expecting carve source (not compared): {with_carve}");
     run.finish();

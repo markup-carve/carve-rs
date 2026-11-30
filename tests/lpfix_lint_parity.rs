@@ -241,8 +241,12 @@ fn empty_definition_after_quote_marker_is_reported() {
 
 #[test]
 fn opener_indent_uses_the_container_content_column_and_tab_stops() {
+    // carve#7090: a footnote body line is measured from its marker column plus two.
+    assert_eq!(
+        spans("[^n]: a\n\n      > q\n", "block-opener-overindented"),
+        vec![(15, 16)]
+    );
     for source in [
-        "[^n]: a\n\n      > q\n",
         ":: term\n:   > a\n",
         ":: term\n:  :: word\n",
         "[^n]: :::\n == H ##\n",

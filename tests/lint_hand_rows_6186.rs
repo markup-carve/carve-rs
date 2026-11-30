@@ -43,14 +43,18 @@ fn continuation_plus_behind_any_item_marker() {
 #[test]
 fn overindented_opener_names_kind_and_owner_in_words() {
     for (input, kind, owner) in [
-        (">  ::: x\n> :::\n", "div", "block quote"),
-        ("::: x\n  :: t\n  : d\n:::\n", "definition term", "div"),
+        (">  ::: x\n> :::\n", "div", "its block quote"),
+        (
+            "::: x\n  :: t\n  : d\n:::\n",
+            "definition term",
+            "its fenced container",
+        ),
         (
             "::: note\n   ```\n   c\n   ```\n:::\n",
             "code block",
-            "admonition",
+            "its fenced container",
         ),
-        (" | a |\n", "table", "document"),
+        (" | a |\n", "table", "the document"),
     ] {
         let found = found(input, "block-opener-overindented");
         assert_eq!(found.len(), 1, "{input:?}: {found:?}");
