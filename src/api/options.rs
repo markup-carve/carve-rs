@@ -101,6 +101,8 @@ pub(crate) struct CallOptions {
     pub max_nodes: Option<usize>,
     /// `maxDepth` of the HTML importer (carve-js#5846).
     pub max_depth: Option<usize>,
+    /// `preserveHeadingIds` of the Markdown and GFM importers (carve#7116).
+    pub preserve_heading_ids: Option<Vec<String>>,
 }
 
 /// Reads the options of a call from a JSON object, refusing an unknown
@@ -157,6 +159,10 @@ fn from_json_in(
             }
             continue;
         }
+        if call == "importDocument" && name == "preserveHeadingIds" {
+            out.preserve_heading_ids = Some(id_list(name, v)?);
+            continue;
+        }
         let Some(row) = option_rows().iter().find(|r| r["name"] == *name) else {
             return Err(Error::option(name, "unknown option"));
         };
@@ -174,6 +180,17 @@ fn from_json_in(
     out.write.render = out.options.clone();
     out.write.extensions.clone_from(&out.extensions);
     Ok(out)
+}
+
+fn id_list(name: &str, v: &Value) -> Result<Vec<String>, Error> {
+    v.as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .map(|item| item.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()
+        })
+        .ok_or_else(|| Error::option(name, "not a list of ids"))
 }
 
 fn read_by(row: &Value) -> Vec<&str> {

@@ -4,6 +4,7 @@ use super::{Entry, Error, Tree};
 use serde_json::Value;
 
 mod fragments;
+mod heading_ids;
 
 /// The editor that wrote the HTML, the option `adapter` (C2-M-102).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -183,6 +184,7 @@ pub fn try_migrate_markdown_for_directory(source: &str) -> Result<Imported, Erro
         ImportOptions::default(),
         &LossOptions::default(),
         false,
+        None,
     )
 }
 
@@ -548,7 +550,35 @@ impl super::Carve {
         opts: &ImportOptions,
         limits: &LossOptions,
     ) -> Result<Imported, Error> {
-        self.import_from_with(input, format, *opts, limits, true)
+        self.import_from_with(input, format, *opts, limits, true, None)
+    }
+
+    /// [`Carve::import_from`] of Markdown or GFM keeping the anchors of the
+    /// published page (carve#7116): `ids` holds one id per heading in
+    /// document order, and each id the renderer would not generate becomes
+    /// the heading's authored id.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Option`] for another format or an empty id or one with
+    /// whitespace; [`Error::ImportInput`] when `ids` does not hold one id per
+    /// heading; otherwise as [`Carve::import_from`].
+    pub fn import_from_with_heading_ids(
+        &self,
+        input: &str,
+        format: super::ImportFormat,
+        opts: &ImportOptions,
+        limits: &LossOptions,
+        ids: &[String],
+    ) -> Result<Imported, Error> {
+        if !matches!(
+            format,
+            super::ImportFormat::Markdown | super::ImportFormat::Gfm
+        ) {
+            return Err(Error::option("preserveHeadingIds", "Markdown or GFM only"));
+        }
+        heading_ids::check(ids)?;
+        self.import_from_with(input, format, *opts, limits, true, Some(ids))
     }
 
     fn import_from_with(
@@ -558,6 +588,7 @@ impl super::Carve {
         opts: ImportOptions,
         limits: &LossOptions,
         repair_local_fragments: bool,
+        published_ids: Option<&[String]>,
     ) -> Result<Imported, Error> {
         if format == super::ImportFormat::Html {
             return self.import_document_with(input, &opts, limits);
@@ -575,6 +606,9 @@ impl super::Carve {
         };
         let mut imported = run(&html, true, opts.adapter, false, ImportBudget::default(), edges)?;
         imported.tree = super::hub::finish(imported.tree, &sink);
+        if let Some(ids) = published_ids {
+            heading_ids::apply(&mut imported.tree, ids)?;
+        }
         if format == super::ImportFormat::Gfm {
             super::hub::resolve_abbreviations(&mut imported.tree);
         }

@@ -503,7 +503,9 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         max_nodes: opts.max_nodes,
         max_depth: opts.max_depth,
     };
-    let imported = if format == super::ImportFormat::Html {
+    let imported = if let Some(ids) = &opts.preserve_heading_ids {
+        host.import_from_with_heading_ids(input, format, &settings, &losses, ids)
+    } else if format == super::ImportFormat::Html {
         host.import_document_with_budget(input, &settings, &losses, budget)
     } else {
         host.import_from(input, format, &settings, &losses)
