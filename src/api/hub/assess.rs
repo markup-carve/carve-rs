@@ -31,6 +31,8 @@ pub(super) struct Lines<'s> {
     pub(super) base: usize,
     /// Offsets in the text where a recovery joined two lines.
     pub(super) joined: &'s [usize],
+    /// The shortest backtick fence a rewritten `$$` math block was given.
+    pub(super) math_fence: usize,
 }
 
 impl Lines<'_> {
@@ -178,8 +180,18 @@ fn checked(url: &str) -> Option<String> {
     (!denied(url)).then(|| url.to_owned())
 }
 
+fn code_kind(code: &comrak::nodes::NodeCodeBlock, math_fence: usize) -> &'static str {
+    if code.fence_char == b'`' && code.fence_length >= math_fence {
+        MATH_BLOCK
+    } else if code.fenced {
+        "codeFenced"
+    } else {
+        "codeIndented"
+    }
+}
+
 /// The micromark token of a comrak block node.
-fn block_kind(value: &NodeValue) -> Option<&'static str> {
+fn block_kind(value: &NodeValue, math_fence: usize) -> Option<&'static str> {
     Some(match value {
         NodeValue::Paragraph => "paragraph",
         NodeValue::Heading(h) if h.setext => "setextHeading",
@@ -189,8 +201,7 @@ fn block_kind(value: &NodeValue) -> Option<&'static str> {
             "listOrdered"
         }
         NodeValue::List(_) => "listUnordered",
-        NodeValue::CodeBlock(code) if code.fenced => "codeFenced",
-        NodeValue::CodeBlock(_) => "codeIndented",
+        NodeValue::CodeBlock(code) => code_kind(code, math_fence),
         NodeValue::ThematicBreak => "thematicBreak",
         NodeValue::HtmlBlock(_) => "htmlFlow",
         NodeValue::Table(_) => "table",
@@ -213,12 +224,16 @@ fn inline_kind(value: &NodeValue, text: &[u8], at: usize) -> Option<&'static str
     })
 }
 
+/// A `$$` block the hub rewrote as a fence, which micromark reads as text math in a paragraph.
+const MATH_BLOCK: &str = "mathBlock";
+
 /// The micromark token a comrak node stands for, and the destination it reads.
 fn kind_of(
     value: &NodeValue,
-    text: &[u8],
+    lines: &Lines<'_>,
     at: usize,
 ) -> Option<(&'static str, Option<Option<String>>)> {
+    let text = lines.text.as_bytes();
     Some(match value {
         NodeValue::FootnoteDefinition(_) => ("gfmFootnoteDefinition", None),
         NodeValue::FootnoteReference(note) => ("gfmFootnoteCall", Some(Some(note.name.clone()))),
@@ -232,7 +247,7 @@ fn kind_of(
             (kind, Some(checked(&link.url)))
         }
         _ => (
-            block_kind(value).or_else(|| inline_kind(value, text, at))?,
+            block_kind(value, lines.math_fence).or_else(|| inline_kind(value, text, at))?,
             None,
         ),
     })
@@ -273,19 +288,40 @@ pub(super) fn collect<'a>(
         if at >= text.len() {
             continue;
         }
-        let Some((kind, url)) = kind_of(&data.value, text, at) else {
+        let Some((kind, url)) = kind_of(&data.value, lines, at) else {
             continue;
         };
-        let mut entry = assessed(kind, lines.source_line(pos.start.line, pos.start.column));
+        let key = (pos.start.line, pos.start.column);
+        let line = lines.source_line(pos.start.line, pos.start.column);
+        let id = node_id(node);
+        if kind == MATH_BLOCK {
+            let paragraph = assessed("paragraph", line);
+            found.push(Found {
+                key,
+                id,
+                parent: None,
+                entry: paragraph,
+            });
+            let math = assessed("mathText", line);
+            found.push(Found {
+                key,
+                id: 0,
+                parent: Some(id),
+                entry: math,
+            });
+            continue;
+        }
+        let mut entry = assessed(kind, line);
         entry.url = url;
+        let parent = if kind == "paragraph" {
+            None
+        } else {
+            nearest_paragraph(node)
+        };
         found.push(Found {
-            key: (pos.start.line, pos.start.column),
-            id: node_id(node),
-            parent: if kind == "paragraph" {
-                None
-            } else {
-                nearest_paragraph(node)
-            },
+            key,
+            id,
+            parent,
             entry,
         });
     }

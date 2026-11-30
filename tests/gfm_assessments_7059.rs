@@ -183,3 +183,43 @@ fn assesses_unused_footnote_definitions() {
         ]
     );
 }
+
+#[test]
+fn an_allowed_loss_still_degrades_its_construct() {
+    let imported = Carve::new()
+        .import_from(
+            "````;\n````\n",
+            ImportFormat::Gfm,
+            &ImportOptions::default(),
+            &LossOptions {
+                allow_losses: vec!["field-unspellable".into()],
+                ..LossOptions::default()
+            },
+        )
+        .expect("import");
+    let found: Vec<_> = imported.diagnostics.iter().map(fields).collect();
+    assert_eq!(
+        found,
+        [owned(
+            "markdown-code-fenced",
+            1,
+            "degraded",
+            "warning",
+            "inferred"
+        )]
+    );
+}
+
+// carve-js with `math: true`: micromark reads a `$$` block as text math in a paragraph.
+#[test]
+fn assesses_a_math_block_as_text_math_in_a_paragraph() {
+    let (_, entries) = diagnostics("$$\nx\n$$\n");
+    let found: Vec<_> = entries.iter().map(fields).collect();
+    assert_eq!(
+        found,
+        [
+            owned("markdown-paragraph", 1, "preserved", "info", "exact"),
+            owned("markdown-math-text", 1, "preserved", "info", "exact"),
+        ]
+    );
+}

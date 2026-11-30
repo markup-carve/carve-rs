@@ -195,6 +195,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
                 .collect(),
             base,
             joined: &joined,
+            math_fence,
         };
         // micromark reads only YAML and TOML frontmatter.
         let frontmatter = sink.frontmatter.as_ref().and_then(|(f, _)| {

@@ -590,22 +590,21 @@ impl super::Carve {
             .unwrap_or_else(|| crate::write::JsonFacts::of_tree(&imported.tree));
         let (source, writer_diagnostics) =
             crate::write::write_value_with(&imported.tree, &settings, facts);
-        let allowed = |e: &Entry| limits.allow_losses.contains(&e.code);
+        let allowed =
+            |e: &Entry| e.channel == "render-loss" && limits.allow_losses.contains(&e.code);
         let mut diagnostics = imported.diagnostics;
-        diagnostics.retain(|e| !(e.channel == "render-loss" && allowed(e)));
-        diagnostics.extend(
-            writer_diagnostics
-                .into_iter()
-                .filter(|e| !(e.channel == "render-loss" && allowed(e))),
-        );
-        if !assessed.is_empty() {
-            // carve#7059: the construct assessments come first, the losses after them.
+        diagnostics.extend(writer_diagnostics);
+        // carve#7059: the construct assessments come first, the losses after them. An allowed
+        // loss still lowers the fidelity of its construct, as in carve-js.
+        let mut entries = if assessed.is_empty() {
+            Vec::new()
+        } else {
             let counts = |kind: &str| facts.nodes(kind).unwrap_or(0);
-            let mut entries =
-                super::hub::assess::finish(assessed, &diagnostics, &imported.tree, &counts);
-            entries.append(&mut diagnostics);
-            diagnostics = entries;
-        }
+            super::hub::assess::finish(assessed, &diagnostics, &imported.tree, &counts)
+        };
+        diagnostics.retain(|e| !allowed(e));
+        entries.append(&mut diagnostics);
+        let mut diagnostics = entries;
         let tree = Tree::trusted_imported(imported.tree).map_err(|e| Error::ImportInput {
             message: format!("the imported tree cannot be decoded: {e}"),
         })?;
@@ -658,6 +657,7 @@ fn trimmed_raw_spans(input: &str, lines: &[usize]) -> Vec<Entry> {
                 file: None,
                 foreign_type: Some("htmlText".into()),
                 included_by: Vec::new(),
+                assessment: None,
             }
         })
         .collect()
