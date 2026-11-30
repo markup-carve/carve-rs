@@ -899,8 +899,9 @@ impl<'s> Parser<'s> {
                         } else {
                             self.input.src[span_spec.clone()].into()
                         };
-                        // carve-rs: a backslash escape in a destination stands for its character, as in djot.js.
-                        let spec = if inline && spec.contains('\\') {
+                        // carve-rs: a backslash escape in a destination or an explicit reference label
+                        // stands for its character, as in djot.js.
+                        let spec = if spec.contains('\\') && (inline || !span_spec.is_empty()) {
                             unescape_destination(&spec).into()
                         } else {
                             spec
