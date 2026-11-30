@@ -46,7 +46,7 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
         let data = node.data.borrow();
         if matches!(
             data.value,
-            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_)
+            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) | NodeValue::Code(_)
         ) {
             code_lines.extend(data.sourcepos.start.line..=data.sourcepos.end.line);
         }
@@ -183,9 +183,27 @@ fn lazy_line(previous: &str, line: &str) -> bool {
     let text = line.trim_start();
     !previous.trim().is_empty()
         && !text.starts_with("[^")
-        && !text.starts_with(['#', '>', '`', '~', '|'])
+        && !text.starts_with('>')
+        && !interrupts_paragraph(text)
         && list_marker(text).is_none()
         && !matches!(text, "-" | "*" | "+")
+}
+
+/// An ATX heading or a code fence opener, the block starts that end a paragraph.
+fn interrupts_paragraph(text: &str) -> bool {
+    let hashes = text.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&hashes)
+        && text[hashes..]
+            .chars()
+            .next()
+            .is_none_or(char::is_whitespace)
+    {
+        return true;
+    }
+    ['`', '~'].into_iter().any(|fence| {
+        let run = text.chars().take_while(|&c| c == fence).count();
+        run >= 3 && (fence == '~' || !text[run..].contains('`'))
+    })
 }
 
 fn node_source<'a>(source: &'a str, starts: &[usize], pos: Sourcepos) -> Option<&'a str> {
@@ -351,9 +369,9 @@ fn definition_at(lines: &[&str], at: usize, literal_lines: &HashSet<usize>) -> O
     } else {
         (rest, end)
     };
-    let continuation = definition_source_line(lines, value_at + 1, literal_lines);
-    let (mut definition, titled_below) = definition_value(key, rest, continuation)?;
-    let last = value_at + usize::from(titled_below);
+    let following = title_lines(lines, value_at + 1, literal_lines);
+    let (mut definition, title_lines) = definition_value(key, rest, &following)?;
+    let last = value_at + title_lines;
     definition.source = std::iter::once(text)
         .chain(
             (at + 1..=last).filter_map(|line| definition_source_line(lines, line, literal_lines)),
@@ -361,6 +379,16 @@ fn definition_at(lines: &[&str], at: usize, literal_lines: &HashSet<usize>) -> O
         .collect::<Vec<_>>()
         .join("\n");
     Some(definition)
+}
+
+/// The lines a title may continue over: up to a blank line or a block start.
+fn title_lines<'a>(lines: &[&'a str], from: usize, literal_lines: &HashSet<usize>) -> Vec<&'a str> {
+    (from..)
+        .map_while(|line| definition_source_line(lines, line, literal_lines))
+        .take_while(|line| {
+            !line.is_empty() && list_marker(line).is_none() && !interrupts_paragraph(line)
+        })
+        .collect()
 }
 
 fn definition_label(
@@ -397,23 +425,25 @@ fn definition_source_line<'a>(
     lines.get(at).map(|line| source_content(line))
 }
 
-fn definition_value(
-    key: String,
-    rest: &str,
-    continuation: Option<&str>,
-) -> Option<(Definition, bool)> {
+/// The definition and how many lines below the destination line its title takes.
+fn definition_value(key: String, rest: &str, following: &[&str]) -> Option<(Definition, usize)> {
     let (href, tail) = if let Some(after) = rest.strip_prefix('<') {
         after.split_once('>')?
     } else {
         let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
         rest.split_at(end)
     };
-    let (tooltip, titled_below) = if let Some(tooltip) = title(tail.trim()) {
-        (Some(tooltip), false)
+    let (tooltip, title_lines) = if tail.trim().is_empty() {
+        // A title below that does not parse leaves the definition without one.
+        match following.split_first() {
+            Some((first, more)) => title(first, more).map_or((None, 0), |(t, n)| (Some(t), n + 1)),
+            None => (None, 0),
+        }
+    } else if tail.starts_with(char::is_whitespace) {
+        let (t, n) = title(tail.trim_start(), following)?;
+        (Some(t), n)
     } else {
-        let below = continuation.and_then(continuation_title);
-        let found = below.is_some();
-        (below, found)
+        return None;
     };
     Some((
         Definition {
@@ -422,7 +452,7 @@ fn definition_value(
             tooltip,
             source: String::new(),
         },
-        titled_below,
+        title_lines,
     ))
 }
 
@@ -442,20 +472,42 @@ fn list_marker(text: &str) -> Option<&str> {
     rest.strip_prefix([' ', '\t'])
 }
 
-fn title(text: &str) -> Option<String> {
-    let (open, close) = match text.chars().next()? {
+/// A link title that opens `first` and may continue over `more`, with only
+/// whitespace after its closer; also the number of `more` lines it takes.
+fn title(first: &str, more: &[&str]) -> Option<(String, usize)> {
+    let (open, close) = match first.chars().next()? {
         '"' => ('"', '"'),
         '\'' => ('\'', '\''),
         '(' => ('(', ')'),
         _ => return None,
     };
-    text.strip_prefix(open)
-        .and_then(|value| value.strip_suffix(close))
-        .map(decoded)
-}
-
-fn continuation_title(line: &str) -> Option<String> {
-    title(source_content(line))
+    let mut value = String::new();
+    let mut escaped = false;
+    for (index, line) in std::iter::once(&first[1..])
+        .chain(more.iter().copied())
+        .enumerate()
+    {
+        if index > 0 {
+            value.push('\n');
+        }
+        for (at, c) in line.char_indices() {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == close {
+                return line[at + 1..]
+                    .trim()
+                    .is_empty()
+                    .then(|| (decoded(&value), index));
+            } else if open == '(' && c == '(' {
+                return None;
+            }
+            value.push(c);
+        }
+        escaped = false;
+    }
+    None
 }
 
 pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence) {

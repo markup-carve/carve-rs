@@ -226,3 +226,41 @@ fn destination_with_a_space_stays_an_inline_link() {
         "[x](a%20b \"t\")\n"
     );
 }
+
+#[test]
+fn definition_scan_follows_commonmark_definition_syntax() {
+    assert_eq!(imported("`\n[r]: /u\n`\n"), "`[r]: /u`\n");
+    assert_eq!(imported("- a `x\n- [r]: /u` b\n"), "- a `x\n- [r]: /u` b\n");
+    assert_eq!(imported("[r]: /u (t) )\n"), "[r]: /u (t) )\n");
+    assert_eq!(
+        imported("- [r]: /u \"t\n- m\"\n"),
+        "- [r]: /u \\\"t\n- m\\\"\n"
+    );
+    let multiline = Carve::new()
+        .import_from(
+            "[y][r]\n\n[r]: /u \"t\nm\"\n",
+            ImportFormat::Gfm,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .unwrap();
+    assert!(
+        multiline
+            .diagnostics
+            .iter()
+            .any(|entry| entry.code == "structure-unspellable"),
+        "{:?}",
+        multiline.diagnostics
+    );
+}
+
+#[test]
+fn unused_note_keeps_lazy_lines_no_block_start_interrupts() {
+    assert_eq!(
+        imported("a `x\n[^a]: note\n` b\n"),
+        "a `x\n\n[^a]: note\n  ` b\n"
+    );
+    assert_eq!(imported("[^a]: note\n| t\n"), "[^a]: note\n  | t\n");
+    assert_eq!(imported("[^a]: note\n#tag\n"), "[^a]: note\n  \\#tag\n");
+    assert_eq!(imported("[^a]: note\n```x`\n"), "[^a]: note\n  ```x`\n");
+}
