@@ -976,7 +976,7 @@ fn inline_critic_comment(_m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 fn inline_caption_number(_m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(int(node, "n").map_or_else(|| "\\#".into(), |n| n.to_string()))
+    Ok(int(node, "n").map_or_else(|| "#".into(), |n| n.to_string()))
 }
 
 fn inline_citation_group(_m: &mut State<'_, '_>, node: &Value) -> R {
@@ -1418,10 +1418,11 @@ fn captioned(
         "markdown-caption-flattened",
         "Flattened a caption in Markdown",
     );
+    // CARVE-P11-025: the flattened caption starts a line, so it is protected like a paragraph line.
     Ok(format!(
         "{}{separator}{}\n\n",
         trim_end_line(&written),
-        caption_text(m, caption)?
+        protect_line(&caption_text(m, caption)?, true)
     ))
 }
 
