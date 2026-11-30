@@ -8,6 +8,7 @@ mod abbreviations;
 mod angles;
 pub(crate) mod assess;
 pub(super) mod djot_notes;
+mod djot_space;
 mod recovery;
 mod tildes;
 
@@ -59,6 +60,8 @@ pub(crate) struct Sink {
     pub(super) djot_notes: djot_notes::Notes,
     djot_numbers: HashMap<String, usize>,
     djot_break: Option<String>,
+    /// The marker of a space after a Djot comment (carve#7040).
+    djot_space: Option<String>,
     is_djot: bool,
     djot_placed: bool,
     /// Lines of the body before the first one comrak reads (the frontmatter).
@@ -111,6 +114,7 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
         ImportFormat::Djot => {
             sink.is_djot = input.contains("[^");
             sink.djot_placed = sink.is_djot && !single_terminal_djot_note(input);
+            sink.djot_space = djot_space::marker(input);
             Ok(djot_html(input, sink))
         }
     }
@@ -1744,6 +1748,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
         }
     }
     events = mark_trailing_breaks(events, input, sink);
+    djot_space::mark(&mut events, sink.djot_space.as_deref());
     render_djot_events(events, sink, has_section_carrier, has_image)
 }
 
@@ -2078,6 +2083,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         }
         if sink.is_djot {
             restore_djot_notes(children, sink);
+        }
+        if let Some(marker) = &sink.djot_space {
+            djot_space::restore(children, marker);
         }
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
