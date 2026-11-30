@@ -619,13 +619,28 @@ fn link_destination(m: &mut State<'_, '_>, href: &str, node: &Value) -> String {
     destination_text(&allowed)
 }
 
+/// The Markdown title of a link or image: its own, its definition's, or its
+/// `title` attribute, as 0.1 wrote it (carve#7144).
 fn tooltip(m: &State<'_, '_>, node: &Value) -> Option<String> {
-    sv(node, "tooltip").map(str::to_string).or_else(|| {
-        m.x.definitions
-            .get(sv(node, "key").unwrap_or(""))
-            .cloned()
-            .flatten()
-    })
+    sv(node, "tooltip")
+        .map(str::to_string)
+        .or_else(|| {
+            m.x.definitions
+                .get(sv(node, "key").unwrap_or(""))
+                .cloned()
+                .flatten()
+        })
+        .or_else(|| title_attribute(node).map(str::to_string))
+}
+
+fn title_attribute(node: &Value) -> Option<&str> {
+    node.get("attrs")?
+        .get("keyValues")?
+        .as_array()?
+        .iter()
+        .find(|pair| pair.get(0).and_then(Value::as_str) == Some("title"))?
+        .get(1)?
+        .as_str()
 }
 
 fn link(m: &mut State<'_, '_>, node: &Value) -> R {
