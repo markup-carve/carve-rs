@@ -2022,7 +2022,7 @@ impl<'a> Eval<'_, 'a> {
             (Some(_), Some(value)) => self.value(value),
             _ => Val::Null,
         };
-        let key = LookupKey::of(&value);
+        let key = self.key_of(&value);
         if lookup.all {
             let found: Vec<Val<'a>> = self
                 .records
@@ -2064,9 +2064,9 @@ impl<'a> Eval<'_, 'a> {
             .value
             .as_ref()
             .map_or(Val::Null, |value| self.value(value));
-        let key = LookupKey::of(&value);
+        let key = self.key_of(&value);
         let miss = self.value(&guard.miss);
-        if key == LookupKey::of(&miss) {
+        if key == self.key_of(&miss) {
             return None;
         }
         if !self.records.has_lookup(guard.site) {
@@ -2115,6 +2115,14 @@ impl<'a> Eval<'_, 'a> {
         }))
     }
 
+    /// A leaf id keys by its text, as `eq` compares it, so a lookup by `leaf_id` stays in one leaf.
+    fn key_of(&self, value: &Val<'a>) -> LookupKey {
+        match value {
+            Val::Id(id) => LookupKey::Str(self.records.id_text(*id).to_owned()),
+            _ => LookupKey::of(value),
+        }
+    }
+
     fn build_lookup(&mut self, lookup: &Lookup, key: Option<&Expr>, context: bool) -> LookupIndex {
         let spans = if context {
             self.spans.clone()
@@ -2133,7 +2141,7 @@ impl<'a> Eval<'_, 'a> {
             };
             index
                 .keys
-                .entry(LookupKey::of(&key))
+                .entry(self.key_of(&key))
                 .or_default()
                 .push((start, at));
         }
