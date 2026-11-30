@@ -34,8 +34,11 @@ use std::collections::HashMap;
 pub struct ExportOptions {
     /// Writes the glyph of smart punctuation (the default), or the characters as typed when false.
     pub smart_typography: bool,
-    /// The quote glyphs of a registered `carve.smartQuotes`, when supplied.
+    /// The quote glyphs of a registered `carve.smartQuotes`, when supplied:
+    /// open and close double, then open and close single quote.
     pub quote_glyphs: Option<[String; 4]>,
+    /// The apostrophe glyph while `quote_glyphs` is set; `’` when not given (C2-I-105).
+    pub apostrophe: Option<String>,
     /// Refuses with [`Error::Export`] instead of returning a result that lost something.
     pub strict_losses: bool,
     /// The schemes a link or an image may use; a denied destination is written empty and reported.
@@ -62,6 +65,7 @@ impl Default for ExportOptions {
         Self {
             smart_typography: true,
             quote_glyphs: None,
+            apostrophe: None,
             strict_losses: false,
             url_policy: UrlPolicy::default(),
             heading_shift: None,
@@ -75,6 +79,14 @@ impl Default for ExportOptions {
 }
 
 impl ExportOptions {
+    /// The quote glyphs with the apostrophe resolved.
+    pub(crate) fn glyphs(&self) -> Option<crate::resolve::plain::QuoteGlyphs> {
+        crate::resolve::plain::with_apostrophe(
+            self.quote_glyphs.as_ref(),
+            self.apostrophe.as_deref(),
+        )
+    }
+
     /// The export options of the render options a writer receives. The
     /// writer keeps every loss: the command line caps them after its allow list.
     #[must_use]
@@ -82,6 +94,7 @@ impl ExportOptions {
         Self {
             smart_typography: opts.smart_typography,
             quote_glyphs: None,
+            apostrophe: None,
             strict_losses: opts.strict_losses,
             url_policy: opts.url_policy.clone(),
             heading_shift: (opts.heading_shift != 0).then_some(opts.heading_shift),
@@ -349,9 +362,10 @@ pub fn export_with_report(
     };
     let mut expansion_diagnostics = Vec::new();
     let _snippets = crate::expand_tree(&mut doc, &resolve_opts, &arena, &mut expansion_diagnostics);
+    let glyphs = options.glyphs();
     let text_quotes = options
         .smart_typography
-        .then_some(options.quote_glyphs.as_ref())
+        .then_some(glyphs.as_ref())
         .flatten();
     let xref_text = crate::resolve::plain::with_text_quotes(text_quotes, || {
         let _ = crate::resolve::with_parse_ids(parse_ids, || {
@@ -360,7 +374,7 @@ pub fn export_with_report(
         crate::html::xref_targets_with_quotes(
             &doc,
             &resolve_opts,
-            options.quote_glyphs.as_ref(),
+            glyphs.as_ref(),
             options.smart_typography,
         )
         .into_iter()
@@ -373,7 +387,7 @@ pub fn export_with_report(
         profile::Text {
             xrefs: &xref_text,
             smart: options.smart_typography,
-            quotes: options.quote_glyphs.as_ref(),
+            quotes: glyphs.as_ref(),
         },
         &options.url_policy,
     );

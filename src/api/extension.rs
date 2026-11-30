@@ -550,6 +550,7 @@ pub(crate) struct Host<'a> {
     registry: &'a Registry,
     standard: super::standard::Standard,
     fields: &'a super::extensions::HostFields,
+    quotes: Option<crate::resolve::plain::QuoteGlyphs>,
     opts: &'a Options,
     failed: RefCell<Vec<String>>,
     /// Read from the resolved view on the first control id the render takes.
@@ -572,6 +573,7 @@ impl<'a> Host<'a> {
             registry,
             standard,
             fields,
+            quotes: fields.quote_glyphs(),
             opts,
             failed: RefCell::new(Vec::new()),
             ids: RefCell::new(None),
@@ -655,8 +657,8 @@ impl crate::html::ExtensionHook for Host<'_> {
         self.fields.semantic_keys
     }
 
-    fn quotes(&self) -> Option<&[String; 4]> {
-        self.fields.quotes.as_ref()
+    fn quotes(&self) -> Option<&crate::resolve::plain::QuoteGlyphs> {
+        self.quotes.as_ref()
     }
 
     fn render(&self, node: &Value, block: bool, depth: usize) -> Option<Result<String, ()>> {

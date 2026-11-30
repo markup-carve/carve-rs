@@ -2415,7 +2415,7 @@
        },
        {
         "type": "smart_punctuation",
-        "kind": "right_single_quote",
+        "kind": "apostrophe",
         "glyph": "’",
         "source": "'"
        },
@@ -100976,6 +100976,147 @@
      "endColumn": 10
     }
    ]
+  },
+  "from": []
+ },
+{
+  "id": "CC-2605",
+  "clauses": [
+   "C2-W-106",
+   "C2-B-025",
+   "C2-B-087"
+  ],
+  "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`. C2-B-087: The body of a footnote definition is the content on its marker line and the blocks indented past its marker. The marker line may start with any block, as the marker line of an item does (C2-B-057): `[^n]: > q` holds a quote.",
+  "summary": "quote on the marker line of a footnote with an attribute line above is not overindented",
+  "kind": "lint",
+  "input": "x[^f]\n\n{.c}\n[^f]: > x\n",
+  "options": {},
+  "expected": {
+   "diagnostics": [],
+   "notReported": [
+    "block-opener-overindented"
+   ]
+  },
+  "from": []
+ },
+{
+  "id": "CC-2606",
+  "clauses": [
+   "C2-W-106",
+   "C2-B-025",
+   "C2-B-087",
+   "C2-B-159"
+  ],
+  "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`. C2-B-159: A thematic break is a line that holds three or more `*` and nothing else but trailing spaces and tabs, at any indent.",
+  "summary": "thematic break on a body line of a footnote with an attribute line above stays overindented",
+  "kind": "lint",
+  "input": "x[^f]\n\n{.c}\n[^f]: n\n\n      ***\n",
+  "options": {},
+  "expected": {
+   "diagnostics": [
+    {
+     "code": "block-opener-overindented",
+     "line": 6,
+     "column": 7,
+     "channel": "lint",
+     "severity": "warning",
+     "endLine": 6,
+     "endColumn": 10
+    }
+   ]
+  },
+  "from": []
+ },
+ {
+  "id": "CC-2607",
+  "clauses": [
+   "C2-X-075",
+   "C2-I-105"
+  ],
+  "why": "C2-X-075: A locale gives the glyphs of the four quote kinds; the apostrophe (C2-I-105) is `’` in every locale, so that `de` writes `It’s ‚x‘`. C2-I-105: Both are the apostrophe, a node of the kind `apostrophe` with the glyph `’` (U+2019), which is no quote mark: a locale changes the glyphs of the quotes and not that of the apostrophe (C2-X-075).",
+  "summary": "the apostrophe stays ’ under the smart quotes locale de (carve#7152)",
+  "kind": "cli",
+  "files": {
+   "a.crv": {
+    "text": "It's \"q\" 'x'\n"
+   }
+  },
+  "args": [
+   "render",
+   "--smart-typography",
+   "--extensions",
+   "[\"carve.smartQuotes\"]",
+   "--extension-options",
+   "{\"carve.smartQuotes\":{\"locale\":\"de\"}}",
+   "a.crv"
+  ],
+  "options": {},
+  "expected": {
+   "status": 0,
+   "stdout": "<p>It’s „q“ ‚x‘</p>\n",
+   "stderrCategory": null
+  },
+  "from": []
+ },
+ {
+  "id": "CC-2608",
+  "clauses": [
+   "C2-X-075",
+   "C2-I-105"
+  ],
+  "why": "C2-X-075: A locale gives the glyphs of the four quote kinds; the apostrophe (C2-I-105) is `’` in every locale, so that `de` writes `It’s ‚x‘`. C2-I-105: Both are the apostrophe, a node of the kind `apostrophe` with the glyph `’` (U+2019), which is no quote mark: a locale changes the glyphs of the quotes and not that of the apostrophe (C2-X-075).",
+  "summary": "the apostrophe stays ’ under the smart quotes locale fr (carve#7152)",
+  "kind": "cli",
+  "files": {
+   "a.crv": {
+    "text": "It's \"q\" 'x'\n"
+   }
+  },
+  "args": [
+   "render",
+   "--smart-typography",
+   "--extensions",
+   "[\"carve.smartQuotes\"]",
+   "--extension-options",
+   "{\"carve.smartQuotes\":{\"locale\":\"fr\"}}",
+   "a.crv"
+  ],
+  "options": {},
+  "expected": {
+   "status": 0,
+   "stdout": "<p>It’s «&nbsp;q&nbsp;» ‹&nbsp;x&nbsp;›</p>\n",
+   "stderrCategory": null
+  },
+  "from": []
+ },
+ {
+  "id": "CC-2609",
+  "clauses": [
+   "C2-X-075",
+   "C2-I-105"
+  ],
+  "why": "C2-X-075: A locale gives the glyphs of the four quote kinds; the apostrophe (C2-I-105) is `’` in every locale, so that `de` writes `It’s ‚x‘`. C2-I-105: Both are the apostrophe, a node of the kind `apostrophe` with the glyph `’` (U+2019), which is no quote mark: a locale changes the glyphs of the quotes and not that of the apostrophe (C2-X-075).",
+  "summary": "the apostrophe stays ’ under the smart quotes locale ja (carve#7152)",
+  "kind": "cli",
+  "files": {
+   "a.crv": {
+    "text": "It's \"q\" 'x'\n"
+   }
+  },
+  "args": [
+   "render",
+   "--smart-typography",
+   "--extensions",
+   "[\"carve.smartQuotes\"]",
+   "--extension-options",
+   "{\"carve.smartQuotes\":{\"locale\":\"ja\"}}",
+   "a.crv"
+  ],
+  "options": {},
+  "expected": {
+   "status": 0,
+   "stdout": "<p>It’s 「q」 『x』</p>\n",
+   "stderrCategory": null
   },
   "from": []
  }

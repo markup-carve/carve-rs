@@ -1197,7 +1197,12 @@ impl<'a> Records<'a> {
         let source = self.positions;
         // carve#7137: a footnote starts at its marker line; an attribute line above it does not count.
         let (start, first) = if kind == "footnote" {
-            footnote_marker(source, range.start, range.start_line.saturating_sub(1))
+            footnote_marker(
+                source,
+                range.start,
+                range.end,
+                range.start_line.saturating_sub(1),
+            )
         } else {
             (range.start, range.start_line.saturating_sub(1))
         };
@@ -2694,23 +2699,20 @@ impl<'a> Records<'a> {
     }
 }
 
-/// The start of a footnote's marker and its line: its range starts at its attribute lines
-/// (C2-B-090), so the marker stands on the first line below them.
-fn footnote_marker(source: &Source<'_>, start: usize, line: usize) -> (usize, usize) {
+/// The start of a footnote's marker and its line (carve#7137): the first line of its range that
+/// opens with `[^` after indentation and quote marks; an attribute or comment line never does.
+fn footnote_marker(source: &Source<'_>, start: usize, end: usize, line: usize) -> (usize, usize) {
+    let text = source.text();
     let mut at = (start, line);
-    while source
-        .text()
-        .get(at.0..)
-        .is_some_and(|rest| rest.starts_with('{'))
-        && at.1 + 1 < source.line_count()
-    {
-        let (from, to) = source.line_range(at.1 + 1);
-        let Some(mark) = source.line(at.1 + 1).find(['[', '{']) else {
-            break;
-        };
-        at = ((from + mark).min(to), at.1 + 1);
+    while at.0 < end && at.1 < source.line_count() {
+        let rest = text.get(at.0..source.line_range(at.1).1).unwrap_or("");
+        let skip = rest.len() - rest.trim_start_matches(['\t', ' ', '>']).len();
+        if rest.get(skip..).is_some_and(|r| r.starts_with("[^")) {
+            return (at.0 + skip, at.1);
+        }
+        at = (source.line_range(at.1 + 1).0, at.1 + 1);
     }
-    at
+    (start, line)
 }
 
 /// The facts of an attribute part that its value and the later parts of its owner give.

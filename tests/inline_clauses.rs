@@ -559,8 +559,8 @@ fn c2_i_104_quotes() {
         p("\"a\" it's '90s"),
         concat!(
             "smart_punctuation(glyph=“ kind=left_double_quote source=\") \"a\" smart_punctuation(glyph=” ",
-            "kind=right_double_quote source=\") \" it\" smart_punctuation(glyph=’ kind=right_single_quote ",
-            "source=') \"s \" smart_punctuation(glyph=’ kind=right_single_quote source=') \"90s\"",
+            "kind=right_double_quote source=\") \" it\" smart_punctuation(glyph=’ kind=apostrophe ",
+            "source=') \"s \" smart_punctuation(glyph=’ kind=apostrophe source=') \"90s\"",
         )
     );
 }

@@ -55,7 +55,7 @@ pub(super) struct Text<'a> {
     pub xrefs: &'a HashMap<String, String>,
     pub smart: bool,
     /// The quote glyphs of a registered `carve.smartQuotes`, as the exporter writes them.
-    pub quotes: Option<&'a [String; 4]>,
+    pub quotes: Option<&'a crate::resolve::plain::QuoteGlyphs>,
 }
 
 /// What the profile pass gives an export: its losses and the keys of the

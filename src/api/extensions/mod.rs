@@ -247,6 +247,8 @@ pub struct HostFields {
     pub semantic_keys: Option<SemanticKeys>,
     /// Open and close double, then open and close single quote glyphs.
     pub quotes: Option<[String; 4]>,
+    /// The apostrophe glyph while `quotes` is set; `’` when not given (C2-I-105).
+    pub apostrophe: Option<String>,
 }
 
 impl HostFields {
@@ -260,7 +262,13 @@ impl HostFields {
         }
         if later.quotes.is_some() {
             self.quotes = later.quotes;
+            self.apostrophe = later.apostrophe;
         }
+    }
+
+    /// C2-X-075: the quote glyphs and the apostrophe the host writes.
+    pub(crate) fn quote_glyphs(&self) -> Option<crate::resolve::plain::QuoteGlyphs> {
+        crate::resolve::plain::with_apostrophe(self.quotes.as_ref(), self.apostrophe.as_deref())
     }
 }
 

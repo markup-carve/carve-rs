@@ -39,7 +39,7 @@ fn c2_t_010_standard_extension_cli_clause_cases() {
             })
             .cloned()
             .collect();
-    assert_eq!(cases.len(), 19);
+    assert_eq!(cases.len(), 22);
     let mut failures = Vec::new();
     for case in cases {
         let id = case["id"].as_str().unwrap();

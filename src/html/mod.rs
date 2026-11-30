@@ -125,7 +125,7 @@ pub(crate) trait ExtensionHook {
     }
 
     /// The quote glyphs of a registered `smartQuotes`.
-    fn quotes(&self) -> Option<&[String; 4]> {
+    fn quotes(&self) -> Option<&crate::resolve::plain::QuoteGlyphs> {
         None
     }
 }
@@ -845,7 +845,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
 pub(crate) fn xref_targets_with_quotes(
     doc: &Document<'_>,
     opts: &Options,
-    quotes: Option<&[String; 4]>,
+    quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
     smart: bool,
 ) -> HashMap<String, String> {
     let order = Order::build(doc);
@@ -860,7 +860,7 @@ pub(crate) fn xref_targets_with_quotes(
 fn target_texts(
     order: &Order<'_, '_>,
     opts: &Options,
-    quotes: Option<&[String; 4]>,
+    quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
     smart: bool,
 ) -> Vec<(String, String)> {
     let mut out = Vec::new();

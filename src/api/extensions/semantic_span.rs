@@ -28,6 +28,7 @@ pub fn semantic_span() -> Bundle {
         host: HostFields {
             semantic_keys: Some(SEMANTIC_SPAN_KEYS),
             quotes: None,
+            apostrophe: None,
         },
     }
 }

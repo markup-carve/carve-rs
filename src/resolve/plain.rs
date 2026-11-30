@@ -8,12 +8,12 @@ use std::collections::BTreeMap;
 
 thread_local! {
     // The quote glyphs plain text writes; a render or an export sets them while smart typography is on.
-    static TEXT_QUOTES: RefCell<Option<[String; 4]>> = const { RefCell::new(None) };
+    static TEXT_QUOTES: RefCell<Option<QuoteGlyphs>> = const { RefCell::new(None) };
 }
 
 /// Runs `run` with plain text writing the quotes as `quotes` (C2-H-143, C2-X-075).
-pub fn with_text_quotes<T>(quotes: Option<&[String; 4]>, run: impl FnOnce() -> T) -> T {
-    struct Restore(Option<[String; 4]>);
+pub fn with_text_quotes<T>(quotes: Option<&QuoteGlyphs>, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<QuoteGlyphs>);
     impl Drop for Restore {
         fn drop(&mut self) {
             let outer = self.0.take();
@@ -42,7 +42,7 @@ pub fn inline_text(nodes: &[Node], symbols: Symbols<'_>, out: &mut String) {
 pub fn inline_text_with_quotes(
     nodes: &[Node],
     symbols: Symbols<'_>,
-    quotes: Option<&[String; 4]>,
+    quotes: Option<&QuoteGlyphs>,
     out: &mut String,
 ) {
     inline_text_styled(nodes, symbols, quotes, true, out);
@@ -51,7 +51,7 @@ pub fn inline_text_with_quotes(
 fn inline_text_styled(
     nodes: &[Node],
     symbols: Symbols<'_>,
-    quotes: Option<&[String; 4]>,
+    quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
 ) {
@@ -60,11 +60,27 @@ fn inline_text_styled(
     }
 }
 
-/// The selected glyph of a smart quote; other punctuation retains its glyph.
+/// Open and close double, open and close single quote, then the apostrophe
+/// (C2-X-075, C2-I-105).
+pub type QuoteGlyphs = [String; 5];
+
+/// The four quote glyphs a host sets with its apostrophe, `’` when it gives
+/// none (C2-X-075, C2-I-105).
+#[must_use]
+pub fn with_apostrophe(
+    quotes: Option<&[String; 4]>,
+    apostrophe: Option<&str>,
+) -> Option<QuoteGlyphs> {
+    let [a, b, c, d] = quotes?.clone();
+    Some([a, b, c, d, apostrophe.unwrap_or("\u{2019}").to_string()])
+}
+
+/// The selected glyph of a smart quote or the apostrophe; other punctuation
+/// retains its glyph.
 pub fn quote_glyph<'a>(
     kind: SmartPunctuationKind,
     glyph: &'a str,
-    quotes: Option<&'a [String; 4]>,
+    quotes: Option<&'a QuoteGlyphs>,
 ) -> &'a str {
     let Some(quotes) = quotes else {
         return glyph;
@@ -74,6 +90,7 @@ pub fn quote_glyph<'a>(
         SmartPunctuationKind::RightDoubleQuote if glyph == "”" => 1,
         SmartPunctuationKind::LeftSingleQuote if glyph == "‘" => 2,
         SmartPunctuationKind::RightSingleQuote if glyph == "’" => 3,
+        SmartPunctuationKind::Apostrophe if glyph == "’" => 4,
         _ => return glyph,
     };
     quotes.get(at).map_or(glyph, String::as_str)
@@ -87,13 +104,13 @@ pub fn text_of(nodes: &[Node]) -> String {
 
 /// Plain text as the renderer writes it with a host's quote glyphs.
 #[must_use]
-pub fn text_of_with_quotes(nodes: &[Node], quotes: Option<&[String; 4]>) -> String {
+pub fn text_of_with_quotes(nodes: &[Node], quotes: Option<&QuoteGlyphs>) -> String {
     text_of_with_style(nodes, quotes, true)
 }
 
 /// Plain text with the renderer's smart typography setting and quote glyphs.
 #[must_use]
-pub fn text_of_with_style(nodes: &[Node], quotes: Option<&[String; 4]>, smart: bool) -> String {
+pub fn text_of_with_style(nodes: &[Node], quotes: Option<&QuoteGlyphs>, smart: bool) -> String {
     let mut s = String::new();
     inline_text_styled(nodes, Symbols::Nothing, quotes, smart, &mut s);
     s
@@ -113,7 +130,7 @@ pub fn text_of_degraded_block(nodes: &[Node], smart: bool) -> String {
 fn node_text(
     n: &Node,
     symbols: Symbols<'_>,
-    quotes: Option<&[String; 4]>,
+    quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
     depth: usize,
@@ -174,7 +191,7 @@ fn node_text(
 fn children_text(
     nodes: &[Node],
     symbols: Symbols<'_>,
-    quotes: Option<&[String; 4]>,
+    quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
     depth: usize,
@@ -189,7 +206,7 @@ fn children_text(
 fn leaf_text(
     n: &Node,
     symbols: Symbols<'_>,
-    quotes: Option<&[String; 4]>,
+    quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
     image_spelling: bool,
@@ -221,7 +238,7 @@ fn leaf_text(
 
 fn smart_text(
     s: &crate::ast::SmartPunctuation<'_>,
-    quotes: Option<&[String; 4]>,
+    quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
 ) {
@@ -237,7 +254,7 @@ fn smart_text(
 
 fn leaf_text_simple(
     n: &Node,
-    quotes: Option<&[String; 4]>,
+    quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
     image_spelling: bool,
