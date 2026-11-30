@@ -395,6 +395,27 @@ fn collect_destinations(value: &Value, out: &mut std::collections::HashMap<Strin
 /// it the build needs no more stack than the writer that runs on the caller anyway.
 const INLINE_DEPTH: usize = 64;
 
+/// [`import_document`] with default options and `edit` applied to the tree
+/// before the writer reads it.
+pub(crate) fn import_document_edited(
+    html: &str,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> Result<Imported, Error> {
+    let opts = ImportOptions::default();
+    let mut imported = run(
+        html,
+        opts.raw_html,
+        opts.adapter,
+        opts.list_table,
+        ImportBudget::default(),
+        crate::import::Edges::Html,
+        None,
+    )?;
+    edit(&mut imported.tree);
+    imported.facts = None;
+    super::Carve::default().finish_import(imported, opts, &LossOptions::default(), Vec::new())
+}
+
 fn run(
     html: &str,
     raw_html: bool,

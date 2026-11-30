@@ -2077,7 +2077,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
             attach_list_comments(children);
             super::gfm::restore(children, &sink.references);
         }
-        abbreviations::restore(children, &sink.abbreviations);
+        abbreviations::restore(children, &sink.abbreviations, &sink.references);
         fill_empty_items(children);
         if let Some(mark) = &sink.djot_break {
             drop_break_marks(children, mark);

@@ -40,6 +40,16 @@ struct Definition {
 }
 
 impl Evidence {
+    /// The sources of the allowed reference definitions, first of each label.
+    pub(super) fn definition_sources(&self) -> Vec<String> {
+        let policy = crate::options::UrlPolicy::default();
+        self.definitions
+            .iter()
+            .filter(|definition| crate::html::url::allowed(&definition.href, &policy))
+            .map(|definition| definition.source.clone())
+            .collect()
+    }
+
     /// Applies `back` to every text the scan took from the source.
     pub(super) fn read_back(&mut self, back: impl Fn(&str) -> Option<String>) {
         let apply = |text: &mut String| {
@@ -960,6 +970,109 @@ fn restore_unused_notes(children: &mut Vec<Value>, evidence: &Evidence) {
                 .is_some_and(|key| present.insert(key.to_lowercase()));
         if fresh {
             children.push(node.clone());
+        }
+    }
+}
+
+/// The reference forms of an abbreviation expansion re-read with the document's
+/// definitions (carve#7138). Strike markers change link text, so links match in
+/// order; 0.1 wrote image references and full links in full, other links collapsed.
+pub(super) fn restore_expansion_references(children: &mut [Value], source: &str) {
+    let arena = comrak::Arena::new();
+    let options = super::hub::markdown_options(source, true);
+    let root = comrak::parse_document(&arena, source, &options);
+    let evidence = collect(root, source);
+    let keys: HashMap<String, &str> = evidence
+        .definitions
+        .iter()
+        .map(|definition| (definition.key.to_lowercase(), definition.key.as_str()))
+        .collect();
+    let mut media = evidence.media.clone();
+    // The key is spelled as its definition writes it; a collapsed reference
+    // then spelled otherwise than its label needs the full form.
+    for entry in &mut media {
+        if let Some(key) = entry.key.as_mut()
+            && let Some(written) = keys.get(&key.to_lowercase())
+            && key != written
+        {
+            (*written).clone_into(key);
+            if entry.form == Some("collapsed") || entry.form == Some("shortcut") {
+                entry.form = Some("full");
+            }
+        }
+    }
+    let mut queues = MediaQueues::new();
+    for (index, entry) in media.iter_mut().enumerate() {
+        entry.form = entry.form.map(|form| {
+            if entry.kind == "image" || form == "full" {
+                "full"
+            } else {
+                "collapsed"
+            }
+        });
+        // An autolink keeps matching by its text.
+        let label = if entry.autolink {
+            entry.label.clone()
+        } else {
+            String::new()
+        };
+        queues
+            .entry((entry.kind.to_owned(), percent_decode(&entry.href), label))
+            .or_default()
+            .push_back(index);
+    }
+    for child in children.iter_mut() {
+        restore_ordered(child, &media, &mut queues);
+    }
+}
+
+fn restore_ordered(node: &mut Value, media: &[Media], queues: &mut MediaQueues) {
+    let kind = match node["type"].as_str() {
+        Some("link") => "link",
+        Some("image") => "image",
+        _ => "",
+    };
+    if !kind.is_empty() {
+        let href = percent_decode(
+            node[if kind == "link" { "href" } else { "src" }]
+                .as_str()
+                .unwrap_or(""),
+        );
+        let label = if kind == "link" {
+            text_of(&node["children"])
+        } else {
+            String::new()
+        };
+        let index = queues
+            .get_mut(&(kind.to_owned(), href.clone(), label.clone()))
+            .and_then(VecDeque::pop_front)
+            .or_else(|| {
+                queues
+                    .get_mut(&(kind.to_owned(), href, String::new()))
+                    .and_then(VecDeque::pop_front)
+            });
+        let entry = index.and_then(|index| media.get(index));
+        if let Some(entry) = entry.filter(|entry| entry.autolink) {
+            let authored = entry.href.clone();
+            *node = json!({"type":"autolink", "href":authored});
+            if label != authored {
+                node["text"] = label.into();
+            }
+            return;
+        }
+        if let Some(entry) = entry
+            && let (Some(key), Some(form)) = (&entry.key, entry.form)
+            && let Some(map) = node.as_object_mut()
+        {
+            map.insert("key".into(), key.clone().into());
+            map.insert("namespace".into(), "link".into());
+            map.insert("refForm".into(), form.into());
+            map.remove("tooltip");
+        }
+    }
+    if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children {
+            restore_ordered(child, media, queues);
         }
     }
 }

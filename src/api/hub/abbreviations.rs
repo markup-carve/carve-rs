@@ -38,10 +38,16 @@ struct Line<'v> {
     separator: Option<&'v Value>,
 }
 
-struct State {
+struct State<'r> {
     at: usize,
     deferred: Vec<Value>,
+    references: &'r super::super::gfm::Evidence,
+    /// The document's definition sources by label key, read on first use.
+    definitions: Option<Definitions>,
 }
+
+/// Definition sources by label key; `""` holds those whose label was not read.
+type Definitions = std::collections::HashMap<String, Vec<String>>;
 
 static TAG: Re = LazyLock::new(|| {
     Regex::new(
@@ -59,6 +65,8 @@ static OPEN_TAG: Re = LazyLock::new(|| {
     Regex::new(r#"<!--[\s\S]*?-->|<([A-Za-z][A-Za-z0-9:-]*)(?-u:\b)(?:[^<>"']|"[^"]*"|'[^']*')*>"#)
         .ok()
 });
+static BRACKETED_LABEL: Re = LazyLock::new(|| Regex::new(r"\[((?:\\[\s\S]|[^\\\[\]])*)\]").ok());
+static DEFINITION_LABEL: Re = LazyLock::new(|| Regex::new(r"^\[((?:\\[\s\S]|[^\\\[\]])*)\]:").ok());
 static TAG_NAME: Re = LazyLock::new(|| Regex::new(r"^</?([A-Za-z][A-Za-z0-9:-]*)(?-u:\b)").ok());
 
 fn html_tags(html: &str) -> impl Iterator<Item = regex::Captures<'_>> {
@@ -317,16 +325,66 @@ fn parsed_definitions(value: &str) -> Option<Vec<Value>> {
         .then(|| children.clone())
 }
 
-fn definitions_for_line(line: &Line<'_>, candidate: Option<&Candidate>) -> Option<Vec<Value>> {
+fn definitions_for_line(
+    line: &Line<'_>,
+    candidate: Option<&Candidate>,
+    state: &mut State<'_>,
+) -> Option<Vec<Value>> {
     let candidate = candidate.filter(|c| c.authored)?;
     if has_strong(&line.parts) {
         return None;
     }
-    if line.parts.len() > 1 {
-        parsed_definitions(&formatted_source(&candidate.raw, line))
-    } else {
-        parsed_definitions(&candidate.value)
+    if line.parts.len() <= 1 {
+        return parsed_definitions(&candidate.value);
     }
+    let definitions = state
+        .definitions
+        .get_or_insert_with(|| definitions_by_label(&state.references.definition_sources()));
+    parsed_definitions(&formatted_source(&candidate.raw, line, definitions))
+}
+
+/// A label as micromark identifies it: whitespace collapsed, case folded.
+fn label_key(label: &str) -> String {
+    label
+        .split([' ', '\t', '\n', '\r'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .to_uppercase()
+        .to_lowercase()
+}
+
+fn definitions_by_label(sources: &[String]) -> Definitions {
+    let mut found = Definitions::new();
+    for source in sources {
+        let key = DEFINITION_LABEL
+            .as_ref()
+            .and_then(|re| re.captures(source))
+            .and_then(|c| c.get(1))
+            .map_or_else(String::new, |label| label_key(label.as_str()));
+        found.entry(key).or_default().push(source.clone());
+    }
+    found
+}
+
+/// The document's definitions that the bracketed text of `source` can name,
+/// after it, so its reference links resolve as in the document (carve#7138).
+fn with_references(source: &str, definitions: &Definitions) -> Option<String> {
+    let mut used: Vec<&str> = Vec::new();
+    let labels = BRACKETED_LABEL
+        .as_ref()
+        .into_iter()
+        .flat_map(|re| re.captures_iter(source))
+        .filter_map(|c| c.get(1).map(|label| label_key(label.as_str())));
+    for key in labels.chain(std::iter::once(String::new())) {
+        for entry in definitions.get(&key).into_iter().flatten() {
+            if !used.contains(&entry.as_str()) {
+                used.push(entry);
+            }
+        }
+    }
+    (!used.is_empty()).then(|| format!("{source}\n\n{}\n", used.join("\n\n")))
 }
 
 fn paragraph_run(node: &Value, lines: &[&Line<'_>]) -> Value {
@@ -348,7 +406,7 @@ fn restored_paragraph(
     node: &Value,
     lines: &[Line<'_>],
     evidence: &Evidence,
-    state: &mut State,
+    state: &mut State<'_>,
     root: bool,
 ) -> Option<Vec<Value>> {
     let mut result = Vec::new();
@@ -357,7 +415,7 @@ fn restored_paragraph(
     let mut restored = false;
     for (i, line) in lines.iter().enumerate() {
         let candidate = evidence.lines.get(i).and_then(Option::as_ref);
-        let Some(definitions) = definitions_for_line(line, candidate) else {
+        let Some(definitions) = definitions_for_line(line, candidate, state) else {
             pending.push(line);
             continue;
         };
@@ -385,7 +443,7 @@ fn append_restored_paragraph(
     result: &mut Vec<Value>,
     node: &Value,
     evidence: &[Evidence],
-    state: &mut State,
+    state: &mut State<'_>,
     root: bool,
 ) -> bool {
     let (Some(lines), Some(next)) = (paragraph_lines(node), evidence.get(state.at)) else {
@@ -406,7 +464,7 @@ fn append_restored_branch(
     result: &mut Vec<Value>,
     node: Value,
     evidence: &[Evidence],
-    state: &mut State,
+    state: &mut State<'_>,
 ) {
     let mut node = node;
     let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) else {
@@ -424,7 +482,7 @@ fn append_restored_branch(
 fn restore_children(
     nodes: Vec<Value>,
     evidence: &[Evidence],
-    state: &mut State,
+    state: &mut State<'_>,
     root: bool,
 ) -> Vec<Value> {
     let mut result = Vec::with_capacity(nodes.len());
@@ -440,7 +498,11 @@ fn restore_children(
 }
 
 /// Turn authored definition lines of the imported tree into definitions.
-pub(crate) fn restore(children: &mut Vec<Value>, evidence: &[Evidence]) {
+pub(crate) fn restore(
+    children: &mut Vec<Value>,
+    evidence: &[Evidence],
+    references: &super::super::gfm::Evidence,
+) {
     if !evidence
         .iter()
         .any(|e| e.lines.iter().flatten().any(|c| c.authored))
@@ -450,6 +512,8 @@ pub(crate) fn restore(children: &mut Vec<Value>, evidence: &[Evidence]) {
     let mut state = State {
         at: 0,
         deferred: Vec::new(),
+        references,
+        definitions: None,
     };
     let taken = std::mem::take(children);
     *children = restore_children(taken, evidence, &mut state, true);
@@ -487,23 +551,33 @@ fn expansion_html(prefixed: &str) -> String {
 
 /// A formatted expansion follows the same GFM-to-HTML import path as
 /// ordinary inline content, keeping the released 0.1 spelling of strike.
-fn formatted_source(value: &str, line: &Line<'_>) -> String {
-    formatted_expansion(value).unwrap_or_else(|| raw_source(line))
+fn formatted_source(value: &str, line: &Line<'_>, definitions: &Definitions) -> String {
+    formatted_expansion(value, definitions).unwrap_or_else(|| raw_source(line))
 }
 
-fn formatted_expansion(value: &str) -> Option<String> {
+fn formatted_expansion(value: &str, definitions: &Definitions) -> Option<String> {
     let lead = DEFINITION_PREFIX.as_ref()?.find(value)?;
     let (head, expansion) = value.split_at(lead.end());
     let prefix = unique('\u{E200}', '\u{E201}', expansion) + " ";
-    let with_prefix = expansion_html(&format!("{prefix}{expansion}"));
+    let prefixed = format!("{prefix}{expansion}");
+    let referenced = with_references(&prefixed, definitions);
+    let with_prefix = expansion_html(referenced.as_deref().unwrap_or(&prefixed));
     let rendered = format!("<p>{}", with_prefix.strip_prefix(&format!("<p>{prefix}"))?);
     let marker = unique('\u{E000}', '\u{E001}', &rendered);
     let (html, markers) = raw_code_tags(&rendered, expansion, &prefix)?;
     let (html, markers) = raw_comments(html, markers);
     let html = strike_html(&html, &marker);
-    let imported =
-        super::super::import::import_document(&html, &super::super::ImportOptions::default())
-            .ok()?;
+    let imported = match &referenced {
+        Some(source) => super::super::import::import_document_edited(&html, |tree| {
+            if let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) {
+                super::super::gfm::restore_expansion_references(children, source);
+            }
+        }),
+        None => {
+            super::super::import::import_document(&html, &super::super::ImportOptions::default())
+        }
+    }
+    .ok()?;
     if !imported.diagnostics.is_empty() {
         return None;
     }
