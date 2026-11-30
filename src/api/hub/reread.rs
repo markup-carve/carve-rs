@@ -1,14 +1,14 @@
 //! Input rewrites that need comrak's first reading of the input. Each puts a
 //! key into the input; the second reading carries it, and [`Keys::settle`]
-//! turns it back into what cmark-gfm or the 0.1 importer gave.
+//! turns it back into what the 0.1 importer gave. The table pipe rewrite needs
+//! no reading and runs before the first one (`pipes`).
 
 use comrak::nodes::{AstNode, NodeValue, Sourcepos};
 
+pub(super) mod pipes;
 mod quote_cap;
 
 pub(super) struct Keys {
-    /// A table pipe after an even backslash run (carve#7101).
-    pipe: String,
     /// The escaped plus of an email in angle brackets (carve#7113).
     email: String,
 }
@@ -16,17 +16,15 @@ pub(super) struct Keys {
 impl Keys {
     pub(super) fn new(marker: &str) -> Self {
         Self {
-            pipe: format!("{marker}pipe"),
             email: format!("{marker}mail"),
         }
     }
 
     /// The input to read again, or `None` when the first reading stands.
     pub(super) fn rewrite<'a>(&self, input: &str, root: &'a AstNode<'a>) -> Option<String> {
-        let table = input.contains("\\\\|");
         let email = input.contains("\\+") && input.contains('<') && input.contains('@');
         let deep = quote_cap::may_reach(input);
-        if !table && !email && !deep {
+        if !email && !deep {
             return None;
         }
         let starts = line_starts(input);
@@ -34,8 +32,8 @@ impl Keys {
         if deep {
             quote_cap::edits(input, &starts, root, &mut edits);
         }
-        if table || email {
-            node_edits(input, &starts, root, (table, email), &mut edits);
+        if email {
+            email_nodes(input, &starts, root, &mut edits);
         }
         self.apply(input, edits)
     }
@@ -46,12 +44,11 @@ impl Keys {
         }
         edits.sort_unstable();
         edits.dedup();
-        let mut out = String::with_capacity(input.len() + edits.len() * self.pipe.len());
+        let mut out = String::with_capacity(input.len() + edits.len() * self.email.len());
         let mut at = 0;
         for (start, end, edit) in edits {
             out.push_str(input.get(at..start)?);
             out.push_str(match edit {
-                Edit::Pipe => &self.pipe,
                 Edit::Email => &self.email,
                 Edit::Drop => "",
                 Edit::Insert(text) => text,
@@ -70,27 +67,17 @@ impl Keys {
         root: &'a AstNode<'a>,
     ) {
         let starts = line_starts(input);
-        let escaped_pipe = format!("\\{}", self.pipe);
-        let pipe = |text: &str| text.replace(&escaped_pipe, "|").replace(&self.pipe, "|");
         let nodes: Vec<_> = root.descendants().collect();
         for node in nodes {
             let mut data = node.data.borrow_mut();
             let email = match &mut data.value {
                 NodeValue::Text(text) => {
-                    *text = pipe(text).replace(&self.email, "+").into();
-                    false
-                }
-                NodeValue::Code(code) => {
-                    code.literal = pipe(&code.literal);
-                    false
-                }
-                NodeValue::HtmlInline(html) => {
-                    *html = pipe(html);
+                    if text.contains(&self.email) {
+                        *text = text.replace(&self.email, "+").into();
+                    }
                     false
                 }
                 NodeValue::Link(link) | NodeValue::Image(link) => {
-                    link.url = pipe(&link.url);
-                    link.title = pipe(&link.title);
                     let email = link.url.contains(&self.email);
                     link.url = link.url.replace(&self.email, "+");
                     // An extended autolink already stands between literal brackets.
@@ -110,28 +97,22 @@ impl Keys {
     }
 }
 
-fn node_edits<'a>(
+fn email_nodes<'a>(
     input: &str,
     starts: &[usize],
     root: &'a AstNode<'a>,
-    (table, email): (bool, bool),
     edits: &mut Vec<(usize, usize, Edit)>,
 ) {
     for node in root.descendants() {
         let data = node.data.borrow();
-        match data.value {
-            NodeValue::TableRow(_) if table => pipe_edits(input, starts, data.sourcepos, edits),
-            NodeValue::Text(_) if email && !in_link(node) => {
-                email_edits(input, starts, data.sourcepos, edits);
-            }
-            _ => {}
+        if matches!(data.value, NodeValue::Text(_)) && !in_link(node) {
+            email_edits(input, starts, data.sourcepos, edits);
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Edit {
-    Pipe,
     Email,
     /// The backslash of an escaped `<` that opens such an email.
     Drop,
@@ -171,36 +152,6 @@ fn backslashes_before(bytes: &[u8], at: usize) -> usize {
     bytes
         .get(..at)
         .map_or(0, |b| b.iter().rev().take_while(|&&c| c == b'\\').count())
-}
-
-/// cmark-gfm drops one backslash before a table pipe at every run length,
-/// comrak only after an odd run. A pipe after an even run becomes the key,
-/// which splits no cell; a backslash and the key read back as the pipe, in
-/// literal content and in escaped content alike.
-fn pipe_edits(
-    input: &str,
-    starts: &[usize],
-    pos: Sourcepos,
-    edits: &mut Vec<(usize, usize, Edit)>,
-) {
-    let row = pos.start.line..=pos.end.line;
-    let bytes = input.as_bytes();
-    for line in row {
-        let (Some(&start), end) = (
-            starts.get(line - 1),
-            starts.get(line).copied().unwrap_or(bytes.len()),
-        ) else {
-            continue;
-        };
-        for at in start..end {
-            if bytes.get(at) == Some(&b'|') {
-                let run = backslashes_before(bytes, at);
-                if run >= 2 && run % 2 == 0 {
-                    edits.push((at, at + 1, Edit::Pipe));
-                }
-            }
-        }
-    }
 }
 
 /// The 0.1 importer kept `<a\+b@c.d>` as a link inside literal angle

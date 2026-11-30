@@ -180,14 +180,19 @@ fn read_document<'a>(
     options: &comrak::Options<'_>,
     marker: &str,
 ) -> (&'a comrak::nodes::AstNode<'a>, Option<String>) {
-    let root = comrak::parse_document(arena, input, options);
+    let pipes = reread::pipes::rewrite(input);
+    let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
+    let mut root = comrak::parse_document(arena, first, options);
     let keys = reread::Keys::new(marker);
-    let Some(text) = keys.rewrite(input, root) else {
-        return (root, None);
-    };
-    let root = comrak::parse_document(arena, &text, options);
-    keys.settle(arena, &text, root);
-    (root, Some(text))
+    let second = keys.rewrite(first, root);
+    if let Some(text) = &second {
+        root = comrak::parse_document(arena, text, options);
+        keys.settle(arena, text, root);
+    }
+    if let Some((_, key)) = &pipes {
+        reread::pipes::settle(root, *key);
+    }
+    (root, second.or_else(|| pipes.map(|(text, _)| text)))
 }
 
 /// A footnote reference in image text is the text the author wrote: the alt
