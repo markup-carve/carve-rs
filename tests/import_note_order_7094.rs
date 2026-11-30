@@ -74,6 +74,16 @@ fn neighboring_blocks_do_not_move_authored_definitions() {
 }
 
 #[test]
+fn section_carrier_counts_its_imported_children() {
+    let input = "{#h .c}\n# H\n\npara\n\n[^a]: note\n\nref[^a]\n";
+    let got = imported("djot", input);
+    assert_eq!(
+        got["source"],
+        "{#h}\n= H\n\npara\n\n[^a]: note\n\nref[^a]\n"
+    );
+}
+
+#[test]
 fn thousand_authored_note_positions_stay_before_their_references() {
     for n in 0..1000 {
         let body = match n % 5 {

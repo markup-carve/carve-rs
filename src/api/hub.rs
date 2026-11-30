@@ -1478,6 +1478,10 @@ fn record_djot_note_positions(events: &[crate::jotdown::Event<'_>], sink: &mut S
                 note_stack.pop();
             }
             Event::Start(Container::Document, _) | Event::End(Container::Document) => {}
+            // An authored section carrier is flattened by the HTML reader.
+            // Its heading and paragraphs become document children, so the
+            // wrapper itself consumes no position.
+            Event::Start(Container::Section { .. }, _) | Event::End(Container::Section { .. }) => {}
             Event::Start(Container::LinkDefinition { .. }, _) => {
                 flow_depth += 1;
             }
@@ -1494,19 +1498,28 @@ fn record_djot_note_positions(events: &[crate::jotdown::Event<'_>], sink: &mut S
                 blocks += 1;
             }
             Event::FootnoteReference(label) => {
-                if let Some(note) = note_stack.last() {
-                    note_refs
-                        .entry(note.to_string())
-                        .or_default()
-                        .push(label.to_string());
-                } else {
-                    main_refs.push(label.to_string());
-                }
+                record_djot_reference(label, &note_stack, &mut note_refs, &mut main_refs);
             }
             _ => {}
         }
     }
     number_djot_refs(main_refs, note_refs, &mut sink.djot_numbers);
+}
+
+fn record_djot_reference(
+    label: &str,
+    note_stack: &[String],
+    note_refs: &mut HashMap<String, Vec<String>>,
+    main_refs: &mut Vec<String>,
+) {
+    if let Some(note) = note_stack.last() {
+        note_refs
+            .entry(note.to_string())
+            .or_default()
+            .push(label.to_string());
+    } else {
+        main_refs.push(label.to_string());
+    }
 }
 
 fn number_djot_refs(
