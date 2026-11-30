@@ -410,3 +410,20 @@ fn exporter_diagnostics_keep_source_paths_after_a_dropped_sibling() {
         );
     }
 }
+
+#[test]
+fn degraded_line_block_is_one_paragraph() {
+    let tree = api::parse("::: |\na\nb\n:::\n", &Options::default()).unwrap();
+    let minimal = ExportOptions {
+        profile: Profile::Minimal,
+        ..ExportOptions::default()
+    };
+    assert_eq!(
+        export::to_plain_text(&tree, &minimal).unwrap().output,
+        "a b\n"
+    );
+    assert_eq!(
+        export::to_markdown(&tree, &minimal).unwrap().output,
+        "a b\n"
+    );
+}

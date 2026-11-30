@@ -403,6 +403,7 @@ impl Filter<'_> {
                     .join(" ")
             }
             "include" => crate::write::include_spelling(node),
+            "line_block" => self.block_text(children(node)),
             "table" => return self.degraded_table(node),
             "block_extension" => return self.degraded_extension(node),
             _ => {
