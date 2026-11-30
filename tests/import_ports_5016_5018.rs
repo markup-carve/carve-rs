@@ -80,3 +80,26 @@ fn task_boxes_win_over_reference_links() {
         ],
     );
 }
+
+/// carve-rs#5018, 0.1.14 `src/djot_migrate/attribute_list_tests.rs`.
+#[test]
+fn class_assignment_resets_classes_within_its_group() {
+    check(
+        ImportFormat::Djot,
+        &[
+            ("word{.a class=b .c}\n", "[word]{.b .c}\n"),
+            ("word{.a class=b .c class=d .e}\n", "[word]{.d .e}\n"),
+            ("word{.a title=x class=b .c}\n", "[word]{.b .c title=x}\n"),
+            ("word{.a\n.md:flex}\n", "[word]{.a class=\"md:flex\"}\n"),
+            ("word{.a\n.-dash}\n", "[word]{.a .-dash}\n"),
+            ("word{.a\n.md:flex class=b .c}\n", "[word]{.b .c}\n"),
+            (
+                "word{.a\nclass=b .md:flex}\n",
+                "[word]{.b class=\"md:flex\"}\n",
+            ),
+            ("word{class=a}{class=b}\n", "[word]{.a .b}\n"),
+            ("{.a class=b .c}\npara\n", "{.b .c}\npara\n"),
+            ("[w]{.a class=\"q r\" .c}\n", "[w]{.q .r .c}\n"),
+        ],
+    );
+}

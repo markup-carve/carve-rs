@@ -749,6 +749,8 @@ impl Validator {
 pub(crate) struct Parser<'s> {
     attrs: Attributes<'s>,
     state: State,
+    /// The first class element of the current `{...}` group in `attrs`.
+    group_class: Option<usize>,
 }
 
 impl<'s> Parser<'s> {
@@ -756,6 +758,7 @@ impl<'s> Parser<'s> {
         Self {
             attrs,
             state: State::Start,
+            group_class: None,
         }
     }
 
@@ -777,14 +780,13 @@ impl<'s> Parser<'s> {
                 let content = &input[pos_prev..pos];
                 pos_prev = pos;
                 match st {
-                    Class => self.attrs.push((AttributeKind::Class, content.into())),
+                    Start => self.group_class = None,
+                    Class => {
+                        self.group_class.get_or_insert(self.attrs.len());
+                        self.attrs.push((AttributeKind::Class, content.into()));
+                    }
                     Identifier => self.attrs.push((AttributeKind::Id, content.into())),
-                    Key => self.attrs.push((
-                        AttributeKind::Pair {
-                            key: content.into(),
-                        },
-                        "".into(),
-                    )),
+                    Key => self.key(content),
                     Value | ValueQuoted | ValueContinued => {
                         let last = self.attrs.len() - 1;
                         self.attrs.0[last].1.extend(value_part(st, content));
@@ -814,6 +816,20 @@ impl<'s> Parser<'s> {
         }
 
         Ok(input.len())
+    }
+
+    /// djot.js: `class=` replaces the classes set earlier in its own group.
+    fn key(&mut self, key: &'s str) {
+        if key == "class" {
+            if let Some(first) = self.group_class {
+                let later = self.attrs.0.split_off(first);
+                self.attrs
+                    .0
+                    .extend(later.into_iter().filter(|(k, _)| k.key() != Some("class")));
+            }
+            self.group_class = Some(self.attrs.len());
+        }
+        self.attrs.push((AttributeKind::Pair { key: key.into() }, "".into()));
     }
 
     pub(crate) fn finish(self) -> Attributes<'s> {
