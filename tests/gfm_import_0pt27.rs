@@ -198,6 +198,10 @@ fn a_quote_past_the_block_depth_cap_keeps_its_mark_as_text() {
             format!("{} x\ny\n", ">".repeat(201)),
             format!("{}x\n{}y\n", "> ".repeat(201), "> ".repeat(200)),
         ),
+        (
+            format!("- [ ] a\n  {} x\n", ">".repeat(199)),
+            format!("- [ ] a\n\n  {}x\n", "> ".repeat(199)),
+        ),
     ] {
         assert_eq!(gfm(&source), expected, "{source:?}");
     }
