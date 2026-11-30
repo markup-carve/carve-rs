@@ -2059,6 +2059,7 @@ pub(super) fn import_notes(synthetic: &str) -> Option<Value> {
         false,
         false,
         crate::import::Edges::Markdown,
+        None,
     )
     .ok()?;
     sink.references.notes.clear();

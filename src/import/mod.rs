@@ -16,7 +16,7 @@ mod template;
 use crate::api::{Entry, Range};
 use dom::{Dom, Id};
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// C2-A-171: the deepest foreign tree read; a list and its item take two
 /// levels per block level, and inline content nests below.
@@ -67,6 +67,8 @@ pub(crate) struct Cx {
     probe_reads: Option<(Id, Vec<Id>)>,
     /// C2-H-186: the `<li>` elements a bare run gave a paragraph.
     bare_items: HashSet<Id>,
+    /// C2-M-101: the `tabsGroup` and `codeGroup` labels the HTML was rendered with.
+    group_labels: [String; 2],
 }
 
 /// Which edge whitespace a block of the input drops.
@@ -129,6 +131,7 @@ impl Cx {
             probe_skip: None,
             probe_reads: None,
             bare_items: HashSet::new(),
+            group_labels: ["tabsGroup", "codeGroup"].map(|key| label(None, key)),
         }
     }
 
@@ -383,6 +386,21 @@ fn extra_slots(dom: &Dom, remaining: &[usize], id: Id) -> usize {
 }
 
 /// The tree half of an import, recursing once per level of `parsed`.
+/// The string a `labels` key gave the render: the caller's map, then the default.
+fn label(labels: Option<&BTreeMap<String, String>>, key: &str) -> String {
+    labels
+        .and_then(|map| map.get(key))
+        .map(String::as_str)
+        .or_else(|| {
+            crate::tables::DEFAULT_LABELS
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| *v)
+        })
+        .unwrap_or_default()
+        .to_string()
+}
+
 pub(crate) fn build(
     input: &str,
     parsed: Parsed,
@@ -390,12 +408,14 @@ pub(crate) fn build(
     note_pass: bool,
     list_table: bool,
     edges: Edges,
+    labels: Option<&BTreeMap<String, String>>,
 ) -> Result<Imported, Refused> {
     let Parsed { mut dom, full, .. } = parsed;
     if note_pass {
         adapter::note_pass(&mut dom);
     }
     let mut cx = Cx::new(dom, raw_html);
+    cx.group_labels = ["tabsGroup", "codeGroup"].map(|key| label(labels, key));
     cx.list_table = list_table;
     cx.markdown_edges = edges == Edges::Markdown;
     if !full {
