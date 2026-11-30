@@ -305,27 +305,32 @@ impl<'s> TreeParser<'s> {
             mut kind,
             span: mut span_start,
             mut line_count,
+            mut raw_line,
         }) = MeteredBlock::new(lines.iter().map(|sp| &self.src[sp.clone()]))
         {
             // carve-rs: a later line of an attribute block stands right of its brace in the source,
             // which inside a list item the stripped lines do not show (djot.js).
             if matches!(kind, Kind::AttributeLines { .. }) {
                 let brace = column(self.src, span_start.start + lines[0].start);
-                let inside = lines[1..line_count].iter().all(|l| {
+                let outside = lines[1..line_count].iter().position(|l| {
                     let at = l.start + self.src[l.clone()].len()
                         - self.src[l.clone()].trim_start_matches([' ', '\t']).len();
-                    column(self.src, at) > brace
+                    column(self.src, at) <= brace
                 });
-                if !inside {
+                if let Some(at) = outside {
                     kind = Kind::Paragraph;
                     span_start = span_start.start..span_start.start;
-                    line_count = 1 + lines[1..]
-                        .iter()
-                        .take_while(|l| kind.continues(&self.src[(*l).clone()]))
-                        .count();
+                    raw_line = Some(at + 1);
+                    line_count = Kind::paragraph_after(
+                        lines[1..].iter().map(|l| &self.src[l.clone()]),
+                        at + 1,
+                    );
                 }
             }
             let lines = &mut lines[..line_count];
+            if let Some(at) = raw_line {
+                lines[at].start = self.src[..lines[at].start].rfind('\n').map_or(0, |n| n + 1);
+            }
             let span_start = (span_start.start + lines[0].start)..(span_start.end + lines[0].start);
 
             // ignore trailing blanklines after tables if any
@@ -955,6 +960,8 @@ struct MeteredBlock<'s> {
     kind: Kind<'s>,
     span: std::ops::Range<usize>,
     line_count: usize,
+    /// The line an attribute block refused, which its paragraph reads from the source line start.
+    raw_line: Option<usize>,
 }
 
 impl<'s> MeteredBlock<'s> {
@@ -970,18 +977,31 @@ impl<'s> MeteredBlock<'s> {
             }
             let rest = lines.clone();
             let mut line_count = 1 + lines.take_while(|l| kind.continues(l)).count();
+            let mut raw_line = None;
             // carve-rs: an attribute block that does not end in `}` and a line end is a paragraph.
-            if let Kind::AttributeLines { state, .. } = kind {
-                if state != attr::State::Done {
+            if let Kind::AttributeLines {
+                state, dangling, ..
+            } = kind
+            {
+                let next_line = rest.clone().nth(line_count - 1).is_some();
+                // djot.js closes a block still open after a failure as attributes of nothing.
+                if state != attr::State::Done && !(dangling && !next_line) {
                     kind = Kind::Paragraph;
                     span = span.start..span.start;
-                    line_count = 1 + rest.take_while(|l| kind.continues(l)).count();
+                    // djot.js rereads a line the block refused (not one it failed on) from its start.
+                    if (state != attr::State::Invalid || dangling) && next_line {
+                        raw_line = Some(line_count);
+                        line_count = Kind::paragraph_after(rest, line_count);
+                    } else {
+                        line_count = 1 + rest.take_while(|l| kind.continues(l)).count();
+                    }
                 }
             }
             Self {
                 kind,
                 span,
                 line_count,
+                raw_line,
             }
         })
     }
@@ -1033,6 +1053,8 @@ enum Kind<'s> {
     AttributeLines {
         indent: usize,
         state: attr::State,
+        /// djot.js failed before the line end and keeps the block open until a line refuses it.
+        dangling: bool,
     },
 }
 
@@ -1072,7 +1094,8 @@ impl Lazy {
         };
         let open = self.para.is_some_and(|(d, path)| Self::reaches(depth, quotes, d, path));
         let attributes = matches!(kind, Kind::Atom(Attributes));
-        self.attributes = attributes && !open;
+        // djot.js has no lazy line for an unfinished attribute block either.
+        self.attributes = (attributes || matches!(kind, Kind::AttributeLines { .. })) && !open;
         self.para = if matches!(kind, Kind::Paragraph) {
             Some((depth, quotes))
         } else if attributes && open {
@@ -1146,7 +1169,14 @@ impl<'s> IdentifiedBlock<'s> {
                     // carve-rs: an unfinished block goes on over lines indented past it (djot.js).
                     let (state, _) = attr::resume(attr::State::Start, line);
                     (!matches!(state, attr::State::Done | attr::State::Invalid))
-                        .then_some((Kind::AttributeLines { indent, state }, indent..(indent + l)))
+                        .then_some((
+                            Kind::AttributeLines {
+                                indent,
+                                state,
+                                dangling: false,
+                            },
+                            indent..(indent + l),
+                        ))
                 }
             }
             '|' => {
@@ -1165,7 +1195,17 @@ impl<'s> IdentifiedBlock<'s> {
             '[' => chars.as_str().find(']').and_then(|l| {
                 if chars.as_str()[l + 1..].starts_with(':') {
                     let label = &chars.as_str()[0..l];
-                    let footnote = label.starts_with('^');
+                    let rest = &chars.as_str()[l + 2..];
+                    // djot.js: a note definition needs whitespace after `]:`, and a link
+                    // definition line holds at most one destination token.
+                    let footnote = label.starts_with('^')
+                        && rest
+                            .chars()
+                            .next()
+                            .is_none_or(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
+                    if !footnote && !Self::link_definition_line(label, rest) {
+                        return None;
+                    }
                     Some((
                         Kind::Definition {
                             indent,
@@ -1265,6 +1305,14 @@ impl<'s> IdentifiedBlock<'s> {
         })
     }
 
+    /// djot.js `\[([^\]\r\n]*)\]:[ \t]*([^ \t\r\n]*)[\r\n]`: the rest of the
+    /// opening line is one destination token at most.
+    fn link_definition_line(label: &str, rest: &str) -> bool {
+        let token = rest.trim_start_matches([' ', '\t']);
+        let end = token.find([' ', '\t', '\r', '\n']).unwrap_or(token.len());
+        !label.contains(['\r', '\n']) && matches!(token[end..].chars().next(), None | Some('\r' | '\n'))
+    }
+
     fn is_thematic_break(chars: std::str::Chars) -> bool {
         let mut n = 1;
         for c in chars {
@@ -1362,22 +1410,39 @@ impl<'s> IdentifiedBlock<'s> {
 }
 
 impl<'s> Kind<'s> {
+    /// The line count of a paragraph whose first `raw` lines are taken and whose line `raw`
+    /// joins whatever it holds; `rest` starts at line 1.
+    fn paragraph_after<I: Iterator<Item = &'s str>>(rest: I, raw: usize) -> usize {
+        let mut para = Kind::Paragraph;
+        raw + 1 + rest.skip(raw).take_while(|l| para.continues(l)).count()
+    }
+
     /// Determine if a line continues the block.
     fn continues(&mut self, line: &'s str) -> bool {
         match self {
-            Self::AttributeLines { indent, state } => {
+            Self::AttributeLines {
+                indent,
+                state,
+                dangling,
+            } => {
                 let ws = line.len() - line.trim_start_matches([' ', '\t']).len();
-                if matches!(state, attr::State::Done | attr::State::Invalid)
+                if *state == attr::State::Done
+                    || (*state == attr::State::Invalid && !*dangling)
                     || ws <= *indent
                     || line.trim_ascii().is_empty()
                 {
                     return false;
+                }
+                if *dangling {
+                    return true;
                 }
                 let (next, n) = attr::resume(*state, line);
                 // A block that ends before other text on its line is no attribute block.
                 *state = if next == attr::State::Done && !line[n..].trim_ascii().is_empty() {
                     attr::State::Invalid
                 } else {
+                    *dangling = next == attr::State::Invalid
+                        && (line.as_bytes()[n - 1] == b'\n' || !line[n..].trim_ascii().is_empty());
                     next
                 };
                 true

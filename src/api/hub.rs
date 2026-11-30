@@ -8,6 +8,7 @@ mod abbreviations;
 mod angles;
 pub(crate) mod assess;
 pub(super) mod djot_notes;
+mod djot_space;
 mod recovery;
 mod tildes;
 
@@ -59,6 +60,8 @@ pub(crate) struct Sink {
     pub(super) djot_notes: djot_notes::Notes,
     djot_numbers: HashMap<String, usize>,
     djot_break: Option<String>,
+    /// The marker of a space after a Djot comment (carve#7040).
+    djot_space: Option<String>,
     is_djot: bool,
     djot_placed: bool,
     /// Lines of the body before the first one comrak reads (the frontmatter).
@@ -111,6 +114,7 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
         ImportFormat::Djot => {
             sink.is_djot = input.contains("[^");
             sink.djot_placed = sink.is_djot && !single_terminal_djot_note(input);
+            sink.djot_space = djot_space::marker(input);
             Ok(djot_html(input, sink))
         }
     }
@@ -1653,6 +1657,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     // Per open section, whether its element is written.
     let mut wrapped: Vec<bool> = Vec::new();
     let mut has_section_carrier = false;
+    let mut note_depth = 0usize;
     let has_image = input.contains("![");
     let mut raw: Option<(String, String)> = None;
     let mut parser = crate::jotdown::Parser::new(input)
@@ -1712,6 +1717,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
                 }
             }
             // A heading outside a section carries the id jotdown generated; only an authored id is written.
+            // carve#7053: a note heading keeps the Djot id, which Carve would number after the body's.
             Event::Start(Container::Heading { level, id, .. }, mut attrs) => {
                 if let Some(open) = section.take() {
                     has_section_carrier |=
@@ -1719,7 +1725,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
                 }
                 let c = Container::Heading {
                     level,
-                    has_section: true,
+                    has_section: note_depth == 0,
                     id,
                 };
                 events.push(Event::Start(c, attrs));
@@ -1735,11 +1741,25 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
                 }
                 events.push(Event::Start(c, attrs));
             }
-            other => events.push(other),
+            other => {
+                note_depth = djot_note_depth(&other, note_depth);
+                events.push(other);
+            }
         }
     }
     events = mark_trailing_breaks(events, input, sink);
+    djot_space::mark(&mut events, sink.djot_space.as_deref());
     render_djot_events(events, sink, has_section_carrier, has_image)
+}
+
+/// The note nesting after `event`.
+fn djot_note_depth(event: &crate::jotdown::Event<'_>, depth: usize) -> usize {
+    use crate::jotdown::{Container, Event};
+    match event {
+        Event::Start(Container::Footnote { .. }, _) => depth + 1,
+        Event::End(Container::Footnote { .. }) => depth.saturating_sub(1),
+        _ => depth,
+    }
 }
 
 /// A single final definition already occupies the renderer's terminal note position.
@@ -2063,6 +2083,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         }
         if sink.is_djot {
             restore_djot_notes(children, sink);
+        }
+        if let Some(marker) = &sink.djot_space {
+            djot_space::restore(children, marker);
         }
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(

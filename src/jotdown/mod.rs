@@ -2321,7 +2321,8 @@ impl<'s> PrePass<'s> {
                         }
                     }
 
-                    used_ids.insert(id_auto.clone());
+                    // carve#7053: as djot.js, a heading with an authored id reserves that id, not its own.
+                    used_ids.insert(id_override.clone().unwrap_or_else(|| id_auto.clone()));
                     headings.push(Heading {
                         location: e.span.start as u32,
                         id_auto,
@@ -2870,10 +2871,11 @@ fn block_attributes<'s>(src: &'s str, lines: &[std::ops::Range<usize>]) -> Attri
     let mut attrs = Attributes::new();
     if lines.len() == 1 {
         attrs.parse(&src[lines[0].clone()]).expect("should be valid");
-    } else {
-        attrs
-            .parse_lines(lines.iter().map(|l| &src[l.clone()]))
-            .expect("should be valid");
+        return attrs;
     }
-    attrs
+    // A block djot.js closes after a failure carries no attribute.
+    match attrs.parse_lines(lines.iter().map(|l| &src[l.clone()])) {
+        Ok(()) => attrs,
+        Err(_) => Attributes::new(),
+    }
 }
