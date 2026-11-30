@@ -1223,15 +1223,15 @@ impl Cx {
     }
 
     /// The item's nodes without its box; after a labeled box, an
-    /// attribute-free `<div>` is the item body.
-    fn item_nodes(&self, id: Id, checkbox: Option<Id>, label: Option<Id>) -> Vec<Id> {
+    /// attribute-free `<div>` is the item body, returned too.
+    fn item_nodes(&self, id: Id, checkbox: Option<Id>, label: Option<Id>) -> (Vec<Id>, Option<Id>) {
         let mut nodes: Vec<Id> = self
             .kids(id)
             .into_iter()
             .filter(|&c| Some(c) != checkbox && Some(c) != label)
             .collect();
         if label.is_none() {
-            return nodes;
+            return (nodes, None);
         }
         if let Some(at) = nodes.iter().position(|&c| !self.dom.is_blank(c))
             && let Some(&div) = nodes.get(at)
@@ -1240,8 +1240,20 @@ impl Cx {
         {
             let body = self.kids(div);
             nodes.splice(at..=at, body);
+            return (nodes, Some(div));
         }
-        nodes
+        (nodes, None)
+    }
+
+    /// C2-M-012: whether the item's own children, beside `skip`, hold a run
+    /// read as a paragraph; a body `<div>` is no run of the item (C2-M-033).
+    fn own_run(&self, id: Id, skip: &[Option<Id>]) -> bool {
+        self.dom.children(id).iter().any(|&c| {
+            !skip.contains(&Some(c))
+                && !self.dom.is_blank(c)
+                && !self.is_raw(c)
+                && self.is_phrasing(c)
+        })
     }
 
     /// C2-M-032: the attributes a task item reads: its state and Tiptap's
@@ -1293,7 +1305,8 @@ impl Cx {
                 "Checkbox attributes outside task state dropped",
             );
         }
-        let nodes = self.item_nodes(id, checkbox, labeled.map(|(l, _)| l));
+        let label = labeled.map(|(l, _)| l);
+        let (nodes, body) = self.item_nodes(id, checkbox, label);
         if checkbox.is_some()
             && let Some(&lead) = nodes.first()
             && self.dom.is_text(lead)
@@ -1317,6 +1330,9 @@ impl Cx {
         };
         let task = checkbox.map(|c| self.task_mark(id, c));
         let children = self.flow_of(&nodes, id, Reader::Block);
+        if body.is_some() && !self.own_run(id, &[label, checkbox, body]) {
+            self.bare_items.remove(&id);
+        }
         let mut m = node("list_item");
         m.insert("children".into(), Value::Array(children));
         if let Some(t) = task {

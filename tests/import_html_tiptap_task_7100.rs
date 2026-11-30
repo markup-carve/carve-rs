@@ -118,3 +118,13 @@ fn list_spacing_around_a_labeled_box() {
     let loose = format!("<ul data-carve-loose>{items}");
     assert_eq!(tiptap(&loose), ("- [ ] a\n\n- [ ] b\n".into(), vec![]));
 }
+
+#[test]
+fn a_body_div_of_text_is_no_bare_run_for_data_carve_loose() {
+    let items = concat!(
+        r#"<li data-checked="true" data-type="taskItem"><label><input type="checkbox" checked></label><div>a</div></li>"#,
+        r#"<li data-checked="true" data-type="taskItem"><label><input type="checkbox" checked></label><div>a</div></li></ul>"#,
+    );
+    let loose = format!("<ul data-carve-loose>{items}");
+    assert_eq!(tiptap(&loose), ("- [x] a\n\n- [x] a\n".into(), vec![]));
+}
