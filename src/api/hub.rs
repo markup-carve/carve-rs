@@ -233,6 +233,7 @@ fn transform_markdown_nodes<'a>(
             NodeValue::BlockQuote if gfm && !escaped_alert(node, &source_lines) => {
                 alert(arena, node);
             }
+            NodeValue::TaskItem(task) => scope_task(arena, node, &task, &source_lines),
             _ => {}
         }
     }
@@ -315,6 +316,86 @@ fn trimmed_raw_span<'t>(sink: &mut Sink, text: &'t str, line: usize) -> std::bor
         out.push('\n');
     }
     out.into()
+}
+
+/// cmark-gfm's tasklist extension reads a box only off a line holding one
+/// container marker, with a space, `x` or `X` in the pair and a space or tab
+/// after it on that line (carve-php#2366, carve#7080); comrak reads more. Out of
+/// that reach the item keeps the pair as text.
+fn scope_task<'a>(
+    arena: &'a comrak::Arena<'a>,
+    item: comrak::nodes::Node<'a>,
+    task: &comrak::nodes::NodeTaskItem,
+    lines: &[&str],
+) {
+    use comrak::nodes::NodeValue;
+    let at = task.symbol_sourcepos.start;
+    let Some(line) = lines.get(at.line.saturating_sub(1)) else {
+        return;
+    };
+    let bytes = line.as_bytes();
+    let symbol = at.column.saturating_sub(1);
+    if symbol == 0 || bytes.get(symbol - 1) != Some(&b'[') || bytes.get(symbol + 1) != Some(&b']') {
+        return;
+    }
+    let in_reach = matches!(bytes.get(symbol), Some(b' ' | b'x' | b'X'))
+        && matches!(bytes.get(symbol + 2), Some(b' ' | b'\t'))
+        && line_markers(item, at.line) == 1;
+    if in_reach {
+        return;
+    }
+    let list = item
+        .parent()
+        .and_then(|parent| match &parent.data.borrow().value {
+            NodeValue::List(list) => Some(*list),
+            _ => None,
+        })
+        .unwrap_or_default();
+    item.data.borrow_mut().value = NodeValue::Item(list);
+    literal_pair(arena, item, line, symbol - 1, at.line);
+}
+
+/// The container markers on `line`: each item opened there and each quote around it.
+fn line_markers(item: comrak::nodes::Node<'_>, line: usize) -> usize {
+    use comrak::nodes::NodeValue;
+    item.ancestors()
+        .filter(|node| {
+            let data = node.data.borrow();
+            match data.value {
+                NodeValue::Item(_) | NodeValue::TaskItem(_) => data.sourcepos.start.line == line,
+                NodeValue::BlockQuote => true,
+                _ => false,
+            }
+        })
+        .count()
+}
+
+/// Puts the pair comrak consumed, with what followed it on its line, back in
+/// front of the item's first paragraph.
+fn literal_pair<'a>(
+    arena: &'a comrak::Arena<'a>,
+    item: comrak::nodes::Node<'a>,
+    line: &str,
+    open: usize,
+    line_no: usize,
+) {
+    use comrak::nodes::NodeValue;
+    let first = item
+        .first_child()
+        .filter(|child| matches!(child.data.borrow().value, NodeValue::Paragraph));
+    let end = first
+        .map(|p| p.data.borrow().sourcepos.start)
+        .filter(|start| start.line == line_no && start.column > open + 3)
+        .map_or(open + 3, |start| start.column - 1);
+    let text = line.get(open..end).unwrap_or("[ ]").to_owned();
+    let lead = arena.alloc(NodeValue::Text(text.into()).into());
+    if let Some(paragraph) = first {
+        paragraph.prepend(lead);
+    } else {
+        let paragraph = arena.alloc(NodeValue::Paragraph.into());
+        paragraph.append(lead);
+        item.prepend(paragraph);
+    }
 }
 
 fn escaped_alert(node: comrak::nodes::Node<'_>, lines: &[&str]) -> bool {

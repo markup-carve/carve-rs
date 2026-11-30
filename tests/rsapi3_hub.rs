@@ -171,7 +171,7 @@ fn empty_items_are_a_marker_and_a_comment() {
         ("markdown", "- a\n-\n", "- a\n- %%\n"),
         ("markdown", "1.\n2. b\n", ". %%\n. b\n"),
         ("markdown", "> -\n> - b\n", "> - %%\n> - b\n"),
-        ("gfm", "- [x]\n", "- [x] %%\n"),
+        ("gfm", "- [x]\n", "- [x]\n"),
         ("markdown", "- ![](data:x)\n", "- %%\n"),
     ];
     for (from, input, want) in cases {

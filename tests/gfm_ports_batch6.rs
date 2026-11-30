@@ -17,6 +17,12 @@ fn gfm(source: &str) -> String {
     import(source, false).unwrap().0
 }
 
+fn html(source: &str) -> String {
+    carve::render(&gfm(source), &carve::Options::default())
+}
+
+const BOX: &str = "<input type=\"checkbox\"";
+
 // Port of tests/a_raw_span_ending_a_line_in_whitespace_is_degraded.rs in Rust 0.1.14 (carve#7088).
 #[test]
 fn a_raw_span_ending_a_line_in_whitespace_is_trimmed_and_reported() {
@@ -53,5 +59,55 @@ fn a_raw_span_ending_a_line_in_whitespace_is_trimmed_and_reported() {
             format!("{lead}w{i} `<a title=\"t{i}\n{lead}u{i}\">`{{=html}}\n")
         );
         assert_eq!(trimmed(&input), [1]);
+    }
+}
+
+// Port of tests/a_task_box_is_read_only_where_the_extension_reaches.rs in Rust 0.1.14
+// (carve#7080, carve-rs#5020).
+#[test]
+fn a_task_box_is_read_only_where_the_extension_reaches() {
+    let text = |input: &str, source: &str, item: &str| {
+        assert_eq!(gfm(input), source, "{input:?}");
+        let out = html(input);
+        assert!(!out.contains(BOX), "{input:?}: {out}");
+        assert!(out.contains(item), "{input:?}: {out}");
+    };
+    text("> - [ ] foo\n", "> - \\[ ] foo\n", "<li>[ ] foo</li>");
+    text("> - [x] foo\n", "> - \\[x] foo\n", "<li>[x] foo</li>");
+    text("- - [ ] foo\n", "- - \\[ ] foo\n", "<li>[ ] foo</li>");
+    text("- - [x] foo\n", "- - \\[x] foo\n", "<li>[x] foo</li>");
+    text("> - a\n>   - [ ] foo\n", "> - a\n>   - \\[ ] foo\n", "<li>[ ] foo</li>");
+    text("1. - [ ] foo\n", ". - \\[ ] foo\n", "<li>[ ] foo</li>");
+    text("- [ ]\n", "- [ ]\n", "<li>[ ]</li>");
+    text("- [x]\n", "- [x]\n", "<li>[x]</li>");
+    text("- [ ]\n  foo\n", "- [ ]\n  foo\n", "<li>[ ]\nfoo</li>");
+    text("- [\t] foo\n", "- [\t] foo\n", "<li>[\t] foo</li>");
+    text("> - foo\n", "> - foo\n", "<li>foo</li>");
+    text("> - a [ ] b\n", "> - a [ ] b\n", "<li>a [ ] b</li>");
+    assert_eq!(html("- [ ]\n"), "<ul>\n  <li>[ ]</li>\n</ul>");
+    assert_eq!(
+        html("> - [ ] foo\n"),
+        "<blockquote>\n  <ul>\n    <li>[ ] foo</li>\n  </ul>\n</blockquote>"
+    );
+    for input in [
+        "- [ ] foo\n",
+        "   - [ ] foo\n",
+        "- a\n  - [ ] foo\n",
+        "- a\n  - b\n    - [ ] foo\n",
+        "- - a\n    - [ ] foo\n",
+        "1. a\n   - [ ] foo\n",
+    ] {
+        assert!(
+            html(input).contains(&format!("{BOX} disabled aria-label=\"foo\">")),
+            "{input:?}"
+        );
+    }
+    let leads = ["> - ", "> > - ", "- - ", "1. - ", "- - - ", "- > - ", "* + ", ">  - "];
+    for i in 0..500 {
+        let lead = leads[i % leads.len()];
+        let state = [" ", "x", "X"][i % 3];
+        assert!(!html(&format!("{lead}[{state}] w{i}\n")).contains(BOX));
+        let indent = " ".repeat(i % 4);
+        assert!(html(&format!("{indent}- [{state}] w{i}\n")).contains(BOX));
     }
 }
