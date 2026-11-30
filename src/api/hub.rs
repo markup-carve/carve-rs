@@ -10,6 +10,7 @@ pub(crate) mod assess;
 pub(super) mod djot_notes;
 mod djot_space;
 mod dollar_math;
+mod math_code;
 mod recovery;
 mod tildes;
 
@@ -1909,6 +1910,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         if sink.gfm {
             attach_list_comments(children);
             super::gfm::restore(children, &sink.references, sink.math == Math::On);
+        }
+        if sink.math == Math::On {
+            math_code::separate(children);
         }
         abbreviations::restore(children, &sink.abbreviations, &sink.references);
         fill_empty_items(children);
