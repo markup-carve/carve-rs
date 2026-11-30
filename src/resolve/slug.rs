@@ -129,6 +129,31 @@ impl Taken {
         self.set.contains(id)
     }
 
+    /// The id [`Taken::unique`] would give `base`, not reserved, with the
+    /// suffix search state that taking it leaves.
+    #[must_use]
+    pub fn peek(&self, base: &str) -> (String, Option<usize>) {
+        if !self.set.contains(base) {
+            return (base.to_string(), None);
+        }
+        let mut k = self.next.get(base).copied().unwrap_or(2);
+        loop {
+            let id = format!("{base}-{k}");
+            k += 1;
+            if !self.set.contains(&id) {
+                return (id, Some(k));
+            }
+        }
+    }
+
+    /// Takes an id [`Taken::peek`] gave for `base`.
+    pub fn take_peeked(&mut self, base: &str, id: &str, next: Option<usize>) {
+        self.reserve(id);
+        if let Some(k) = next {
+            self.next.insert(base.to_string(), k);
+        }
+    }
+
     /// The first free id of `base`, `base-2`, `base-3`, ..., reserved.
     pub fn unique(&mut self, base: &str) -> String {
         if self.reserve(base) {

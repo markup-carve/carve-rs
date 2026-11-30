@@ -1,7 +1,7 @@
 //! carve#7116: the published heading ids of a Markdown or GFM import, kept as
 //! authored ids (C2-H-022, C2-H-024), as the 0.1 `preserveHeadingIds` route did.
 
-use crate::api::{Error, Options, Tree};
+use crate::api::{Error, Tree};
 use serde_json::{Map, Value};
 
 /// Refuses a list with an empty id or one holding whitespace.
@@ -33,11 +33,14 @@ pub(super) fn apply(value: &mut Value, ids: &[String]) -> Result<(), Error> {
     if ids.is_empty() {
         return Ok(());
     }
-    let written = rendered_ids(value)?;
+    let generated = generated_ids(value, ids)?;
     let mut at = 0usize;
     visit_mut(value, &mut |heading| {
-        if let (Some(id), Some(current)) = (ids.get(at), written.get(at))
-            && current.as_deref() != Some(id.as_str())
+        // A heading the resolve does not number, such as one in an unused note, takes its published id as written.
+        if let Some(id) = ids.get(at)
+            && generated
+                .get(at)
+                .is_none_or(|g| g.as_deref() != Some(id.as_str()))
         {
             set_id(heading, id);
         }
@@ -46,31 +49,62 @@ pub(super) fn apply(value: &mut Value, ids: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-/// The id each heading renders with today: its authored id, else the
-/// generated one, in the order of [`collect`].
-fn rendered_ids(value: &Value) -> Result<Vec<Option<String>>, Error> {
-    let tree = Tree::trusted_imported(value.clone()).map_err(|e| Error::ImportInput {
+/// The generated id of each heading in the order of [`collect`], where the
+/// source written with the published ids applied so far keeps it
+/// (carve#7174). A heading that keeps another authored id gives it up
+/// first, as the 0.1 route did.
+fn generated_ids(value: &Value, ids: &[String]) -> Result<Vec<Option<String>>, Error> {
+    let mut copy = value.clone();
+    let mut at = 0usize;
+    visit_mut(&mut copy, &mut |heading| {
+        let authored = heading
+            .get("attrs")
+            .and_then(|a| a.get("id"))
+            .and_then(Value::as_str);
+        if let Some(id) = ids.get(at)
+            && authored.is_some_and(|a| a != id)
+        {
+            set_id(heading, id);
+        }
+        at += 1;
+    });
+    let tree = Tree::trusted_imported(copy).map_err(|e| Error::ImportInput {
         message: format!("the imported tree cannot be decoded: {e}"),
     })?;
     let arena = crate::Arena::new();
     let mut resolved = tree.document().in_arena(&arena);
-    crate::resolve::resolve(&mut resolved, &Options::default(), &arena);
+    let mut headings = Vec::new();
+    for node in &*resolved.children {
+        heading_addrs(node, &mut headings);
+    }
+    let published = headings
+        .iter()
+        .zip(ids)
+        .map(|(at, id)| (*at, id.clone()))
+        .collect();
+    crate::resolve::resolve_published_ids(&mut resolved, published, &arena);
     let mut out = Vec::new();
     for node in &*resolved.children {
-        heading_ids(node, &mut out);
+        generated(node, &mut out);
     }
     Ok(out)
 }
 
-fn heading_ids(node: &crate::ast::Node<'_>, out: &mut Vec<Option<String>>) {
+fn heading_addrs(node: &crate::ast::Node<'_>, out: &mut Vec<usize>) {
+    if matches!(node, crate::ast::Node::Heading(_)) {
+        out.push(crate::resolve::order::addr(node));
+    }
+    node.for_each_child(&mut |child| heading_addrs(child, out));
+}
+
+fn generated(node: &crate::ast::Node<'_>, out: &mut Vec<Option<String>>) {
     if let crate::ast::Node::Heading(heading) = node {
         let id = heading
-            .attrs
-            .and_then(|attrs| attrs.id)
-            .or(heading.generated_id);
+            .generated_id
+            .filter(|_| heading.attrs.and_then(|attrs| attrs.id).is_none());
         out.push(id.map(str::to_owned));
     }
-    node.for_each_child(&mut |child| heading_ids(child, out));
+    node.for_each_child(&mut |child| generated(child, out));
 }
 
 fn collect<'v>(value: &'v Value, out: &mut Vec<&'v Map<String, Value>>) {
