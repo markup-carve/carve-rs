@@ -207,7 +207,7 @@ fn markdown_writes_each_construct() {
         (":: t\n: d", "**t**\n\nd\n"),
         ("```=html\n<b>\n```", "&lt;b&gt;\n"),
         ("a\\\nb", "a\\\nb\n"),
-        ("snake_case and _x", "snake_case and \\_x\n"),
+        ("snake_case and _x", "snake_case and _x\n"),
         ("= H\n\nSee </#H>.", "# H\n\nSee [H](#h).\n"),
         ("- a\n\n%% #region x\n\n\n\n- b", "- a\n\n* b\n"),
         ("- a\n  - b", "- a\n  - b\n"),

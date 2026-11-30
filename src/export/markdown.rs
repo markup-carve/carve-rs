@@ -21,6 +21,9 @@ use std::sync::LazyLock;
 
 type R = Result<String, Error>;
 
+/// Underscore positions, in chars of the cleaned value, keyed by node.
+type Pairs = HashMap<*const Value, HashSet<usize>>;
+
 struct State<'x, 'v> {
     x: &'x mut Exporter<'v>,
     /// Heading slugs by the id the document gave each heading: GFM has no id
@@ -31,8 +34,8 @@ struct State<'x, 'v> {
     abbr_depth: usize,
     /// Above 0 while the children of an inline node are written.
     inline_level: usize,
-    /// Literal underscores in this inline sequence can pair across nodes.
-    escape_text_underscores: bool,
+    /// The literal underscores of each node that can pair across the inline list being written.
+    underscore_pairs: Option<Pairs>,
     /// The delimiter runs open around the inline being written.
     open: Vec<&'static str>,
     /// An inline HTML mark separates the current run from its enclosing run.
@@ -77,13 +80,153 @@ fn escape_attribute(text: &str) -> String {
     escape_html(text).replace('"', "&quot;")
 }
 
-/// A letter or a digit that one UTF-16 unit holds, as the reference engine reads its neighbors.
-fn is_word(c: Option<char>) -> bool {
-    c.is_some_and(|c| c.len_utf16() == 1 && crate::chars::is_word(c))
+/// The reference engine reads a neighbor as one UTF-16 unit: half of a surrogate pair is neither space nor punctuation.
+fn utf16_neighbor(c: Option<&char>) -> Option<char> {
+    c.map(|&c| if c.len_utf16() == 1 { c } else { 'a' })
 }
 
-fn underscore_needs_escape(lone: bool, before: Option<char>, after: Option<char>) -> bool {
-    !(lone || is_word(before) && is_word(after))
+/// Literal underscores need an escape only where a later underscore can close a GFM emphasis run.
+fn underscore_roles(value: &[char], at: usize) -> u8 {
+    let before = utf16_neighbor(at.checked_sub(1).and_then(|b| value.get(b)));
+    let after = utf16_neighbor(value.get(at + 1));
+    let left = flanks(before, after, true);
+    let right = flanks(before, after, false);
+    u8::from(left && (!right || before.is_some_and(is_punctuation)))
+        | u8::from(right && (!left || after.is_some_and(is_punctuation))) << 1
+}
+
+fn paired_underscores(value: &[char]) -> HashSet<usize> {
+    let mut open = Vec::new();
+    let mut close = Vec::new();
+    for (at, _) in value.iter().enumerate().filter(|(_, c)| **c == '_') {
+        let roles = underscore_roles(value, at);
+        if roles & 1 != 0 {
+            open.push(at);
+        }
+        if roles & 2 != 0 {
+            close.push(at);
+        }
+    }
+    let first_open = open.first().copied();
+    let last_close = close.last().copied();
+    open.into_iter()
+        .filter(|&at| last_close.is_some_and(|c| at < c))
+        .chain(
+            close
+                .into_iter()
+                .filter(|&at| first_open.is_some_and(|o| at > o)),
+        )
+        .collect()
+}
+
+/// The pairing of one value on its own, for text outside a list view.
+fn own_pairs(text: &str) -> HashSet<usize> {
+    if !text.contains('_') {
+        return HashSet::new();
+    }
+    paired_underscores(&clean(text).chars().collect::<Vec<_>>())
+}
+
+fn cleaned_len(text: &str) -> usize {
+    text.chars()
+        .filter(|&c| c != '\r' && !('\u{7f}'..='\u{9f}').contains(&c))
+        .count()
+}
+
+/// Whether any node of the view holds a literal underscore, so a list without one skips the view.
+fn has_literal_underscore(nodes: &[Value]) -> bool {
+    nodes.iter().any(|node| {
+        let has = |key: &str| sv(node, key).is_some_and(|v| v.contains('_'));
+        match ty(node) {
+            "text" | "literal_inline" => has("value"),
+            "mention" => sv(node, "label").map_or_else(|| has("target"), |l| l.contains('_')),
+            "tag" | "symbol" => has("name"),
+            "citation_group" => has("raw"),
+            _ => node
+                .get("children")
+                .and_then(Value::as_array)
+                .is_some_and(|kids| has_literal_underscore(kids)),
+        }
+    })
+}
+
+/// A view of literal text across flattened nodes, with each underscore mapped back to its node.
+fn inline_underscore_pairs(list: &[&Value]) -> Option<Pairs> {
+    fn visit<'n>(
+        nodes: impl Iterator<Item = &'n Value>,
+        view: &mut Vec<char>,
+        marks: &mut Vec<(*const Value, usize, usize)>,
+    ) {
+        for node in nodes {
+            if let Some(value) = inline_literal(node) {
+                for (local, c) in value.chars().enumerate() {
+                    if c == '_' {
+                        marks.push((std::ptr::from_ref(node), local, view.len() + local));
+                    }
+                }
+                view.extend(value.chars());
+                continue;
+            }
+            match ty(node) {
+                "soft_break" | "hard_break" => view.push('\n'),
+                // Escaped raw HTML is written bare: its underscores pair with literal ones but cannot take an escape.
+                "raw_inline" => {
+                    if sv(node, "format") == Some("html") {
+                        view.extend(escape_html(sv(node, "value").unwrap_or("")).chars());
+                    }
+                }
+                "comment" => {}
+                _ => match node.get("children").and_then(Value::as_array) {
+                    Some(kids) => visit(kids.iter(), view, marks),
+                    // A generated inline may end in punctuation. Treat its unknown edge as punctuation so literal marks cannot pair.
+                    None => view.push('~'),
+                },
+            }
+        }
+    }
+    if !list
+        .iter()
+        .any(|node| has_literal_underscore(std::slice::from_ref(*node)))
+    {
+        return None;
+    }
+    let mut view = Vec::new();
+    let mut marks = Vec::new();
+    visit(list.iter().copied(), &mut view, &mut marks);
+    if marks.is_empty() || view.iter().filter(|c| **c == '_').nth(1).is_none() {
+        return None;
+    }
+    let paired = paired_underscores(&view);
+    if paired.is_empty() {
+        return None;
+    }
+    let mut by_node = Pairs::new();
+    for (node, local, global) in marks {
+        if paired.contains(&global) {
+            by_node.entry(node).or_default().insert(local);
+        }
+    }
+    Some(by_node)
+}
+
+fn merged_underscore_pairs(parent: Option<&Pairs>, local: Pairs) -> Pairs {
+    let Some(parent) = parent else {
+        return local;
+    };
+    let mut merged = parent.clone();
+    for (node, positions) in local {
+        merged.entry(node).or_default().extend(positions);
+    }
+    merged
+}
+
+/// The paired underscores of a node: from the list view around it, else of its own text.
+fn pairs_of(m: &State<'_, '_>, node: &Value, text: &str) -> HashSet<usize> {
+    m.underscore_pairs
+        .as_ref()
+        .and_then(|pairs| pairs.get(&std::ptr::from_ref(node)))
+        .cloned()
+        .unwrap_or_else(|| own_pairs(text))
 }
 
 /// A compiled pattern; the patterns are fixed, so `None` never occurs.
@@ -104,15 +247,7 @@ static REFERENCE_OPENER: Re = LazyLock::new(|| {
 /// `[` is escaped only inside a link label, where an unbalanced one would
 /// take the label's closing bracket.
 fn escape_text(text: &str, label: bool) -> String {
-    escape_text_with_lone(
-        text,
-        label,
-        text.bytes().filter(|c| *c == b'_').count() == 1,
-    )
-}
-
-fn escape_text_with_lone(text: &str, label: bool, lone_underscore: bool) -> String {
-    escape_text_autolinks(text, label, lone_underscore, None)
+    escape_text_autolinks(text, label, &own_pairs(text), None)
 }
 
 /// Both GFM readers link an address whatever escape its `@` takes, so an
@@ -124,7 +259,7 @@ fn autolink_escape(ch: char, out: &mut String) {
 fn escape_text_autolinks(
     text: &str,
     label: bool,
-    lone_underscore: bool,
+    paired: &HashSet<usize>,
     autolinks: Option<&HashSet<usize>>,
 ) -> String {
     let value = clean(text);
@@ -136,12 +271,9 @@ fn escape_text_autolinks(
             out.push(ch);
             continue;
         }
-        let before = at.checked_sub(1).and_then(|b| chars.get(b)).map(|c| c.1);
         let after = chars.get(at + 1).map(|c| c.1);
         match ch {
-            '_' => {
-                out.extend(underscore_needs_escape(lone_underscore, before, after).then_some('\\'));
-            }
+            '_' if paired.contains(&at) => out.push('\\'),
             '\\' | '`' | '*' | '~' | ']' => out.push('\\'),
             '[' if label => out.push('\\'),
             '<' if after
@@ -374,12 +506,14 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     let autolink_root = enter_autolink_line(m, nodes);
     let inside = m.inline_level > 0;
     let list = flattened(m, nodes);
-    let prior_underscore_context = m.escape_text_underscores;
-    if m.inline_level == 0
-        && !(list.len() == 1 && list.first().is_some_and(|node| ty(node) == "text"))
-    {
-        m.escape_text_underscores |= has_paired_text_underscores(&list);
-    }
+    let prior_pairs = if list.len() > 1 {
+        inline_underscore_pairs(&list).map(|local| {
+            let merged = merged_underscore_pairs(m.underscore_pairs.as_ref(), local);
+            m.underscore_pairs.replace(merged)
+        })
+    } else {
+        None
+    };
     let mut out = String::new();
     m.inline_level += 1;
     let mut at = 0;
@@ -399,7 +533,9 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             Ok(w) => w,
             Err(e) => {
                 m.inline_level -= 1;
-                m.escape_text_underscores = prior_underscore_context;
+                if let Some(prior) = prior_pairs {
+                    m.underscore_pairs = prior;
+                }
                 leave_autolink_line(m, autolink_root);
                 return Err(e);
             }
@@ -418,7 +554,9 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
         at += 1;
     }
     m.inline_level -= 1;
-    m.escape_text_underscores = prior_underscore_context;
+    if let Some(prior) = prior_pairs {
+        m.underscore_pairs = prior;
+    }
     leave_autolink_line(m, autolink_root);
     m.x.leave();
     Ok(out)
@@ -429,6 +567,7 @@ fn write_text_run(m: &State<'_, '_>, list: &[&Value], at: &mut usize, out: &mut 
         return;
     };
     let mut escapes: Option<HashSet<usize>> = None;
+    let mut paired = HashSet::new();
     let joined = if list.get(*at + 1).is_some_and(|next| ty(next) == "text") {
         let mut joined = String::new();
         // The escapes of each node, shifted by the cleaned text before it in the run.
@@ -443,50 +582,27 @@ fn write_text_run(m: &State<'_, '_>, list: &[&Value], at: &mut usize, out: &mut 
                     .get_or_insert_with(HashSet::new)
                     .extend(set.iter().map(|p| p + offset));
             }
-            if m.autolinks.is_some() {
-                offset += clean(value).chars().count();
-            }
+            paired.extend(pairs_of(m, current, value).into_iter().map(|p| p + offset));
+            offset += cleaned_len(value);
             joined.push_str(value);
             *at += 1;
         }
         Some(joined)
     } else {
         escapes = autolinks_of(m, node).cloned();
+        paired = pairs_of(m, node, sv(node, "value").unwrap_or(""));
         *at += 1;
         None
     };
     let value = joined
         .as_deref()
         .unwrap_or_else(|| sv(node, "value").unwrap_or(""));
-    let lone = !m.escape_text_underscores && value.bytes().filter(|c| *c == b'_').count() == 1;
     out.push_str(&escape_text_autolinks(
         value,
         m.x.link_depth > 0,
-        lone,
+        &paired,
         escapes.as_ref(),
     ));
-}
-
-fn has_paired_text_underscores(nodes: &[&Value]) -> bool {
-    let mut pending = nodes.to_vec();
-    let mut found = 0;
-    while let Some(node) = pending.pop() {
-        if ty(node) == "text" {
-            for _ in sv(node, "value")
-                .unwrap_or("")
-                .bytes()
-                .filter(|c| *c == b'_')
-            {
-                found += 1;
-                if found == 2 {
-                    return true;
-                }
-            }
-        } else {
-            pending.extend(children(node));
-        }
-    }
-    false
 }
 
 /// Inlines of a slot other than `children`, which a title's unwrapping does not reach.
@@ -944,11 +1060,10 @@ const INLINES: &[(&str, InlineFn)] = &[
 
 fn inline_text(m: &mut State<'_, '_>, node: &Value) -> R {
     let value = sv(node, "value").unwrap_or("");
-    let lone = value.bytes().filter(|c| *c == b'_').count() == 1;
     Ok(escape_text_autolinks(
         value,
         m.x.link_depth > 0,
-        lone,
+        &pairs_of(m, node, value),
         autolinks_of(m, node),
     ))
 }
@@ -1032,8 +1147,7 @@ fn inline_literal_inline(m: &mut State<'_, '_>, node: &Value) -> R {
 
 /// Literal text outside link markup, with the autolink escapes of its node.
 fn escape_literal(m: &State<'_, '_>, node: &Value, text: &str) -> String {
-    let lone = text.bytes().filter(|c| *c == b'_').count() == 1;
-    escape_text_autolinks(text, false, lone, autolinks_of(m, node))
+    escape_text_autolinks(text, false, &pairs_of(m, node, text), autolinks_of(m, node))
 }
 
 fn inline_math(_m: &mut State<'_, '_>, node: &Value) -> R {
@@ -1152,8 +1266,12 @@ fn inline_raw_inline(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn inline_symbol(_m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(format!(":{}:", clean(sv(node, "name").unwrap_or(""))))
+fn inline_symbol(m: &mut State<'_, '_>, node: &Value) -> R {
+    Ok(escape_literal(
+        m,
+        node,
+        &format!(":{}:", sv(node, "name").unwrap_or("")),
+    ))
 }
 
 fn inline_mention(m: &mut State<'_, '_>, node: &Value) -> R {
@@ -2555,7 +2673,7 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         referenced,
         abbr_depth: 0,
         inline_level: 0,
-        escape_text_underscores: false,
+        underscore_pairs: None,
         open: Vec::new(),
         html_boundary: false,
         single_line: 0,
