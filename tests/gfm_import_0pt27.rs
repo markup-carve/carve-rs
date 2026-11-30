@@ -148,3 +148,29 @@ fn an_escaped_plus_email_keeps_its_link() {
         "<p>&lt;<a href=\"mailto:foo+@bar.example.com\">foo+@bar.example.com</a>&gt;</p>"
     );
 }
+
+/// carve-js 0.1.17 `test/image-alt-escapes.test.ts`, "keeps authored footnote text
+/// in an image scalar": the alt keeps the footnote-shaped text.
+#[test]
+fn image_alt_keeps_footnote_shaped_text() {
+    for (source, expected) in [
+        (
+            "![x [^a|b]][i]\n\n[i]: /i\n[^a|b]: Note.\n",
+            "![x [^a|b]](/i)\n",
+        ),
+        (
+            "![x [^n] y [^n]](/i)\n\n[^n]: Note.\n",
+            "![x [^n] y [^n]](/i)\n",
+        ),
+        (
+            "![x [^n]](/i) and text[^n]\n\n[^n]: Note.\n",
+            "![x [^n]](/i) and text[^n]\n\n[^n]: Note.\n",
+        ),
+    ] {
+        assert_eq!(gfm(source), expected, "{source:?}");
+    }
+    assert_eq!(
+        html(&gfm("![x [^a|b]][i]\n\n[i]: /i\n[^a|b]: Note.\n")),
+        "<img src=\"/i\" alt=\"x [^a|b]\">"
+    );
+}

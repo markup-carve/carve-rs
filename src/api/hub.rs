@@ -136,12 +136,17 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let mut tight = Vec::new();
     let mut loose = std::collections::HashSet::new();
     let mut destinations = Destinations::new(&sink.marker);
+    let read = reread.as_deref().unwrap_or(input);
+    let mut image_notes = std::collections::HashMap::new();
     let nodes: Vec<_> = root.descendants().collect();
     for node in nodes {
         let value = node.data.borrow().value.clone();
         let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
         match value {
             NodeValue::Link(_) | NodeValue::Image(_) => destinations.hold(node),
+            NodeValue::FootnoteReference(note) => {
+                image_note(&arena, node, &note.name, read, &mut image_notes);
+            }
             NodeValue::HtmlBlock(block) => {
                 let literal = placeholder(sink, "html", &block.literal) + "\n";
                 node.data.borrow_mut().value =
@@ -166,6 +171,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
             _ => {}
         }
     }
+    drop_image_notes(root, &image_notes);
     let mut out = String::new();
     comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
         message: e.to_string(),
@@ -176,6 +182,56 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         .map(|(list, tight)| tight && !loose.contains(&list))
         .collect();
     Ok(mark_tight(&out, &tight))
+}
+
+/// A footnote reference in image text is the text the author wrote: the alt
+/// keeps it, as the 0.1 importer kept the image scalar (carve#7052).
+fn image_note<'a>(
+    arena: &'a comrak::Arena<'a>,
+    node: &'a comrak::nodes::AstNode<'a>,
+    name: &str,
+    read: &str,
+    counts: &mut std::collections::HashMap<String, u32>,
+) {
+    use comrak::nodes::NodeValue;
+    let in_image = node
+        .ancestors()
+        .any(|n| matches!(n.data.borrow().value, NodeValue::Image(_)));
+    if !in_image {
+        return;
+    }
+    let pos = node.data.borrow().sourcepos;
+    let line = read.split('\n').nth(pos.start.line.saturating_sub(1));
+    let text = line
+        .filter(|_| pos.start.line == pos.end.line)
+        .and_then(|l| l.get(pos.start.column.saturating_sub(1)..pos.end.column))
+        .map_or_else(|| format!("[^{name}]"), str::to_string);
+    node.insert_before(arena.alloc(NodeValue::Text(text.into()).into()));
+    node.detach();
+    *counts.entry(name.to_string()).or_default() += 1;
+}
+
+/// cmark-gfm writes no note that nothing references.
+fn drop_image_notes<'a>(
+    root: &'a comrak::nodes::AstNode<'a>,
+    counts: &std::collections::HashMap<String, u32>,
+) {
+    use comrak::nodes::NodeValue;
+    if counts.is_empty() {
+        return;
+    }
+    let notes: Vec<_> = root.children().collect();
+    for note in notes {
+        let unreferenced = match &note.data.borrow().value {
+            NodeValue::FootnoteDefinition(def) => counts
+                .get(&def.name)
+                .is_some_and(|&n| n >= def.total_references),
+            _ => false,
+        };
+        if unreferenced {
+            note.detach();
+        }
+    }
 }
 
 /// The authored link and image destinations, held apart from comrak, whose
