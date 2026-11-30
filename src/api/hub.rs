@@ -270,9 +270,8 @@ impl Destinations {
         read: &str,
     ) -> Self {
         use comrak::nodes::NodeValue;
-        let mut notes = std::collections::HashMap::new();
-        let nodes: Vec<_> = root.descendants().collect();
-        for node in nodes {
+        let mut refs = Vec::new();
+        for node in root.descendants() {
             let note = match &node.data.borrow().value {
                 NodeValue::Link(_) | NodeValue::Image(_) => None,
                 NodeValue::FootnoteReference(note) => Some(note.name.clone()),
@@ -280,8 +279,13 @@ impl Destinations {
             };
             match note {
                 None => self.hold(node),
-                Some(name) => image_note(arena, node, &name, read, &mut notes),
+                Some(name) => refs.push((node, name)),
             }
+        }
+        // Moving the references would break the walk above.
+        let mut notes = std::collections::HashMap::new();
+        for (node, name) in refs {
+            image_note(arena, node, &name, read, &mut notes);
         }
         drop_image_notes(root, &notes);
         self
@@ -299,7 +303,12 @@ impl Destinations {
         };
         let value = authored_destination(&link.url, in_table);
         link.url = format!("{}{}z", self.key, self.values.len());
-        self.values.push(escape(&value));
+        let escaped = if value.contains(['&', '<', '>', '"']) {
+            escape(&value)
+        } else {
+            value
+        };
+        self.values.push(escaped);
     }
 
     /// The HTML with each key back to its destination.
@@ -308,25 +317,22 @@ impl Destinations {
             return html.to_string();
         }
         let mut out = String::with_capacity(html.len());
-        let mut rest = html;
-        while let Some(at) = rest.find(&self.key) {
-            out.push_str(&rest[..at]);
-            let tail = &rest[at + self.key.len()..];
+        let mut at = 0;
+        for (pos, _) in html.match_indices(self.key.as_str()) {
+            let tail = html.get(pos + self.key.len()..).unwrap_or_default();
             let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-            let value = tail[..digits]
-                .parse::<usize>()
-                .ok()
+            let value = tail
+                .get(..digits)
+                .and_then(|d| d.parse::<usize>().ok())
                 .filter(|_| tail.as_bytes().get(digits) == Some(&b'z'))
                 .and_then(|n| self.values.get(n));
-            if let Some(value) = value {
+            if let (Some(value), Some(before)) = (value, html.get(at..pos)) {
+                out.push_str(before);
                 out.push_str(value);
-                rest = &tail[digits + 1..];
-            } else {
-                out.push_str(&self.key);
-                rest = tail;
+                at = pos + self.key.len() + digits + 1;
             }
         }
-        out.push_str(rest);
+        out.push_str(html.get(at..).unwrap_or_default());
         out
     }
 }

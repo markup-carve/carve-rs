@@ -32,28 +32,30 @@ pub(in crate::api::hub) fn rewrite(input: &str) -> Option<(String, char)> {
 pub(in crate::api::hub) fn settle<'a>(root: &'a AstNode<'a>, key: char) {
     let escaped = format!("\\{key}");
     for node in root.descendants() {
-        let in_table = node
-            .ancestors()
-            .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell));
-        let back = |text: &mut String| {
-            if text.contains(key) {
-                let cell = if in_table {
-                    text.replace(&escaped, "|")
-                } else {
-                    text.clone()
-                };
-                *text = cell.replace(key, "|");
+        let mut in_table = None;
+        let mut back = |text: &mut String| {
+            if !text.contains(key) {
+                return;
             }
+            let cell = *in_table.get_or_insert_with(|| {
+                node.ancestors()
+                    .skip(1)
+                    .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell))
+            });
+            let unescaped = if cell {
+                text.replace(&escaped, "|")
+            } else {
+                std::mem::take(text)
+            };
+            *text = unescaped.replace(key, "|");
         };
-        restore(&mut node.data.borrow_mut().value, back);
+        restore(&mut node.data.borrow_mut().value, &mut back);
     }
 }
 
-fn restore(value: &mut NodeValue, mut back: impl FnMut(&mut String)) {
+fn restore(value: &mut NodeValue, back: &mut impl FnMut(&mut String)) {
     match value {
-        NodeValue::Text(text)
-            if text.contains(['\u{2016}', '\u{2051}', '\u{2E17}', '\u{203B}']) =>
-        {
+        NodeValue::Text(text) if text.contains(KEYS) => {
             let mut owned = text.to_string();
             back(&mut owned);
             *text = owned.into();
