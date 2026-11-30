@@ -1413,6 +1413,7 @@ impl Carve {
         if let Some(export_target) = crate::export::Target::from_name(target) {
             let mut export_options = crate::export::ExportOptions::from_render(&opts.render);
             export_options.quote_glyphs.clone_from(&self.host.quotes);
+            export_options.use_colors = opts.ansi_colors.unwrap_or(true);
             return crate::export::export_to(export_target, tree, &export_options);
         }
         writer.write(tree, &self.with_standard(opts))
