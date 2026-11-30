@@ -73,15 +73,11 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
     literal_lines.extend(code_lines);
     evidence.notes = note_definitions(source, &literal_lines);
     let mut seen = HashSet::new();
-    for (at, line) in lines.iter().enumerate() {
+    for at in 0..lines.len() {
         if literal_lines.contains(&(at + 1)) {
             continue;
         }
-        let continuation = lines
-            .get(at + 1)
-            .copied()
-            .filter(|_| !literal_lines.contains(&(at + 2)));
-        if let Some(definition) = definition_line(line, continuation) {
+        if let Some(definition) = definition_at(&lines, at, &literal_lines) {
             if seen.insert(definition.key.to_lowercase()) {
                 evidence.definitions.push(definition);
             }
@@ -200,7 +196,7 @@ fn reference_form(raw: &str) -> (Option<String>, Option<&'static str>) {
     } else {
         return (None, None);
     };
-    let key = crate::chars::fold_label(&unescape(key));
+    let key = spellable_key(&crate::chars::fold_label(&decoded(key)));
     if key.is_empty() {
         (None, None)
     } else {
@@ -240,6 +236,32 @@ fn is_alert_label(label: &str) -> bool {
     )
 }
 
+/// Backslash escapes, then character references, as an HTML text node reads them.
+fn decoded(value: &str) -> String {
+    let text = unescape(value);
+    if !text.contains('&') {
+        return text;
+    }
+    let dom =
+        crate::import::parse::fragment(&format!("<span>{}</span>", text.replace('<', "&lt;")));
+    dom.children(dom.root)
+        .iter()
+        .map(|&child| dom.plain(child))
+        .collect()
+}
+
+/// A Carve key is raw label text: the brackets and backslashes the unescaped label holds are escaped again.
+fn spellable_key(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    for c in key.chars() {
+        if matches!(c, '\\' | '[' | ']') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn unescape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
@@ -262,25 +284,71 @@ fn unescape(value: &str) -> String {
     out
 }
 
-fn definition_line(line: &str, continuation: Option<&str>) -> Option<Definition> {
-    let mut text = source_content(line);
+fn definition_at(lines: &[&str], at: usize, literal_lines: &HashSet<usize>) -> Option<Definition> {
+    let mut text = source_content(lines.get(at)?);
     while let Some(after) = list_marker(text) {
         text = after.trim_start();
     }
-    if !text.starts_with('[') {
+    if !text.starts_with('[') || text.starts_with("[^") {
         return None;
     }
-    if text.starts_with("[^") {
-        return None;
-    }
-    let close = closing_bracket(text)?;
-    let key = text.get(1..close)?;
-    let rest = text.get(close + 1..)?.strip_prefix(':')?;
+    let (candidate, end) = definition_label(lines, at, text, literal_lines)?;
+    let close = closing_bracket(&candidate)?;
+    let key = candidate.get(1..close)?;
+    let rest = candidate.get(close + 1..)?.strip_prefix(':')?.trim_start();
     if key.is_empty() {
         return None;
     }
-    let key = crate::chars::fold_label(&unescape(key));
-    let rest = rest.trim_start();
+    let key = spellable_key(&crate::chars::fold_label(&decoded(key)));
+    let (rest, value_at) = if rest.is_empty() {
+        let next = definition_source_line(lines, end + 1, literal_lines).unwrap_or("");
+        if next.is_empty() {
+            (rest, end)
+        } else {
+            (next.trim_start(), end + 1)
+        }
+    } else {
+        (rest, end)
+    };
+    let continuation = definition_source_line(lines, value_at + 1, literal_lines);
+    definition_value(key, rest, continuation)
+}
+
+fn definition_label(
+    lines: &[&str],
+    at: usize,
+    first: &str,
+    literal_lines: &HashSet<usize>,
+) -> Option<(String, usize)> {
+    let mut candidate = first.to_owned();
+    let mut end = at;
+    while closing_bracket(&candidate).is_none() {
+        if candidate.len() >= 1000 {
+            return None;
+        }
+        end += 1;
+        let next = definition_source_line(lines, end, literal_lines)?;
+        if next.is_empty() {
+            return None;
+        }
+        candidate.push(' ');
+        candidate.push_str(next);
+    }
+    Some((candidate, end))
+}
+
+fn definition_source_line<'a>(
+    lines: &[&'a str],
+    at: usize,
+    literal_lines: &HashSet<usize>,
+) -> Option<&'a str> {
+    if literal_lines.contains(&(at + 1)) {
+        return None;
+    }
+    lines.get(at).map(|line| source_content(line))
+}
+
+fn definition_value(key: String, rest: &str, continuation: Option<&str>) -> Option<Definition> {
     let (href, tail) = if let Some(after) = rest.strip_prefix('<') {
         after.split_once('>')?
     } else {
@@ -290,7 +358,7 @@ fn definition_line(line: &str, continuation: Option<&str>) -> Option<Definition>
     let tooltip = title(tail.trim()).or_else(|| continuation.and_then(continuation_title));
     Some(Definition {
         key,
-        href: unescape(href),
+        href: decoded(href),
         tooltip,
     })
 }
@@ -320,7 +388,7 @@ fn title(text: &str) -> Option<String> {
     };
     text.strip_prefix(open)
         .and_then(|value| value.strip_suffix(close))
-        .map(unescape)
+        .map(decoded)
 }
 
 fn continuation_title(line: &str) -> Option<String> {

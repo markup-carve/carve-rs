@@ -42,6 +42,45 @@ fn definition_continuation_title_and_literal_backslash_survive() {
 }
 
 #[test]
+fn multiline_label_and_destination_survive() {
+    assert_eq!(
+        imported("[x][foo bar]\n\n[foo\nbar]: /u\n"),
+        "[x][foo bar]\n\n[foo bar]: /u\n"
+    );
+    assert_eq!(imported("[x][r]\n\n[r]:\n /url\n"), "[x][r]\n\n[r]: /url\n");
+    assert_eq!(
+        imported("[x][r]\n\n[r]:\n\"t\"\n"),
+        "[x][r]\n\n[r]: \"t\"\n"
+    );
+}
+
+#[test]
+fn multiline_definition_family_500_variants() {
+    for i in 0..500 {
+        let key = format!("ref{i}");
+        let (input, expected) = match i % 4 {
+            0 => (
+                format!("[x][ref {i}]\n\n[ref\n{i}]: /u{i}\n"),
+                format!("[x][ref {i}]\n\n[ref {i}]: /u{i}\n"),
+            ),
+            1 => (
+                format!("[x][{key}]\n\n[{key}]:\n /u{i}\n"),
+                format!("[x][{key}]\n\n[{key}]: /u{i}\n"),
+            ),
+            2 => (
+                format!("[x][{key}]\n\n[{key}]: /u{i}\n  \"tip{i}\"\n"),
+                format!("[x][{key}]\n\n[{key}]: /u{i} \"tip{i}\"\n"),
+            ),
+            _ => (
+                format!("- [{key}]: /u{i}\n\n[x][{key}]\n"),
+                format!("- %%\n\n[x][{key}]\n\n[{key}]: /u{i}\n"),
+            ),
+        };
+        assert_eq!(imported(&input), expected, "{input:?}");
+    }
+}
+
+#[test]
 fn unused_definition_survives() {
     assert_eq!(imported("[a]: /u\n---\n"), "***\n\n[a]: /u\n");
 }
@@ -122,5 +161,33 @@ fn heading_fragment_fixup_preserves_reference_form() {
     assert_eq!(
         output,
         "= Install Steps\n\n[steps][go]\n\n[go]: #Install-Steps\n"
+    );
+}
+
+#[test]
+fn escaped_and_entity_labels_keep_a_spellable_key() {
+    assert_eq!(
+        imported("[x\\]y]: /u\n\n[x\\]y][]\n"),
+        "[x\\]y][]\n\n[x\\]y]: /u\n"
+    );
+    assert_eq!(
+        imported("[a\\*b]: /u\n\n[x][a\\*b]\n"),
+        "[x][a*b]\n\n[a*b]: /u\n"
+    );
+    assert_eq!(
+        imported("[a&#93;b]: /u\n\n[a&#93;b]\n"),
+        "[a\\]b]\n\n[a\\]b]: /u\n"
+    );
+    assert_eq!(
+        imported("[a&ouml;]: /u&amp;v \"t&amp;s\"\n\n[x][a&ouml;]\n"),
+        "[x][aö]\n\n[aö]: /u&v \"t&s\"\n"
+    );
+}
+
+#[test]
+fn indented_destination_on_the_next_line_survives() {
+    assert_eq!(
+        imported("[r][]\n\n[r]:\n   /a&amp;b\n"),
+        "[r][]\n\n[r]: /a&b\n"
     );
 }
