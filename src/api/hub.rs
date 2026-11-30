@@ -947,21 +947,56 @@ impl Destinations {
     /// Holds every link and image destination.
     fn held<'a>(mut self, root: &'a comrak::nodes::AstNode<'a>, read: &str) -> Self {
         use comrak::nodes::NodeValue;
-        let lines: Vec<&str> = read.split('\n').collect();
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(read.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        let at = |line: usize, column: usize| {
+            starts
+                .get(line.checked_sub(1)?)?
+                .checked_add(column.checked_sub(1)?)
+        };
         for node in root.descendants() {
             let pos = {
                 let data = node.data.borrow();
                 match data.value {
-                    NodeValue::Link(_) | NodeValue::Image(_) => data.sourcepos.start,
+                    NodeValue::Link(_) | NodeValue::Image(_) => data.sourcepos,
                     _ => continue,
                 }
             };
-            let opener = lines
-                .get(pos.line.saturating_sub(1))
-                .and_then(|l| l.as_bytes().get(pos.column.saturating_sub(1)));
-            self.hold(node, !matches!(opener, Some(b'[' | b'!')));
+            let cell = node.ancestors().find_map(|n| {
+                let data = n.data.borrow();
+                matches!(data.value, NodeValue::TableCell)
+                    .then(|| at(data.sourcepos.start.line, data.sourcepos.start.column))
+                    .flatten()
+            });
+            let at = |line: usize, column: usize| {
+                let logical = at(line, column)?;
+                Some(cell.map_or(logical, |c| angles::cell_offset(read, c, logical)))
+            };
+            let start = at(pos.start.line, pos.start.column);
+            let opener = start.and_then(|s| read.as_bytes().get(s));
+            let autolink = !matches!(opener, Some(b'[' | b'!'));
+            if !autolink {
+                if let Some((s, e)) = start.zip(at(pos.end.line, pos.end.column)) {
+                    Self::untrim(node, read, s, e);
+                }
+            }
+            self.hold(node, autolink);
         }
         self
+    }
+
+    fn untrim<'a>(node: &'a comrak::nodes::AstNode<'a>, read: &str, start: usize, end: usize) {
+        use comrak::nodes::NodeValue;
+        if !read.get(start..=end).is_some_and(|r| r.contains('<')) {
+            return;
+        }
+        let mut data = node.data.borrow_mut();
+        if let NodeValue::Link(link) | NodeValue::Image(link) = &mut data.value {
+            if let Some(url) = angles::untrimmed(read, start, end, &link.url) {
+                link.url = url;
+            }
+        }
     }
 
     /// Swaps the node's URL for a key that comrak writes unchanged.

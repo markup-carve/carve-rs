@@ -1,0 +1,56 @@
+//! 0.1 port regressions in GFM and Djot import. Expected values are carve-js
+//! main `importDocument` output.
+
+use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+
+fn import(source: &str, format: ImportFormat) -> String {
+    let carve = Carve::new();
+    let imported = carve
+        .import_from(
+            source,
+            format,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("the import succeeds");
+    carve
+        .write_with_diagnostics(&imported.tree, &WriteOptions::default())
+        .expect("the imported tree writes")
+        .output
+}
+
+fn check(format: ImportFormat, cases: &[(&str, &str)]) {
+    for (source, expected) in cases {
+        assert_eq!(import(source, format), *expected, "{source:?}");
+    }
+}
+
+/// carve-rs#5016, 0.1.14 `src/markdown_import/destination_encoding_tests.rs`.
+#[test]
+fn angle_destinations_keep_their_spaces() {
+    check(
+        ImportFormat::Gfm,
+        &[
+            ("[x](< >)\n", "[x](%20)\n"),
+            ("![y](< >)\n", "![y](%20)\n"),
+            ("[x](< >) ![y](< >)\n", "[x](%20) ![y](%20)\n"),
+            ("[x](<a b>)\n", "[x](a%20b)\n"),
+            ("[x](< a >)\n", "[x](%20a%20)\n"),
+            ("[x](<\t>)\n", "[x](%09)\n"),
+            ("[x](< > \"t\")\n", "[x](%20 \"t\")\n"),
+            ("[x](< >\n\"t\")\n", "[x](%20 \"t\")\n"),
+            ("[x](<&#32;\t>)\n", "[x](%20%09)\n"),
+            ("[x](<>)\n", "[x]()\n"),
+            ("> - [x](< >)\n", "> - [x](%20)\n"),
+            ("[![a](< >)](< b >)\n", "[![a](%20)](%20b%20)\n"),
+            (
+                "| h |\n|---|\n| [x](< \\| >) |\n",
+                "|= h |\n| [x](%20%7C%20) |\n",
+            ),
+            (
+                "| h |\n|---|\n| a \\| [x](< y >) |\n",
+                "|= h |\n| a \\| [x](%20y%20) |\n",
+            ),
+        ],
+    );
+}
