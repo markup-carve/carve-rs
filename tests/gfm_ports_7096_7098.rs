@@ -77,3 +77,10 @@ fn semantic_tag_family_1000_variants() {
         assert!(!output.contains("{=html}"), "{input:?}: {output:?}");
     }
 }
+
+#[test]
+fn comment_spanning_lines_stays_a_block_comment() {
+    assert_eq!(imported("<!--\nmulti\n-->\n"), "%%%\nmulti\n%%%\n");
+    assert_eq!(imported("<!-- one -->\n"), "%% one\n");
+    assert_eq!(imported("<!--\n  a\n  b\n-->\n"), "%%%\na\n  b\n%%%\n");
+}

@@ -1379,9 +1379,12 @@ fn gfm_comment(value: &str) -> Option<Value> {
     if inner.contains("<!--") || inner.contains("-->") {
         return None;
     }
-    let body = inner.trim();
-    let form = if body.contains('\n') { "block" } else { "line" };
-    Some(json!({"type": "comment", "form": form, "value": body}))
+    let form = if inner.contains('\n') {
+        "block"
+    } else {
+        "line"
+    };
+    Some(json!({"type": "comment", "form": form, "value": inner.trim()}))
 }
 
 fn attach_list_comments(nodes: &mut Vec<Value>) {
