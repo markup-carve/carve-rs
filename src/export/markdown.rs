@@ -1862,9 +1862,28 @@ fn rows_of(node: &Value) -> impl Iterator<Item = &Value> {
         .filter(|row| ty(row) != "comment")
 }
 
+/// A table without a header row: each column takes the alignment of its
+/// first cell that has one, as 0.1 wrote it (carve#7146).
+fn body_aligns(node: &Value) -> Vec<Option<&str>> {
+    let mut aligns: Vec<Option<&str>> = Vec::new();
+    for row in rows_of(node) {
+        for (at, cell) in children(row).iter().enumerate() {
+            if aligns.len() <= at {
+                aligns.resize(at + 1, None);
+            }
+            if let Some(slot @ None) = aligns.get_mut(at) {
+                *slot = sv(cell, "align");
+            }
+        }
+    }
+    aligns
+}
+
 /// The alignment row cell of a column.
-fn align_cell(column: Option<&Value>) -> &'static str {
-    let value = column.and_then(|c| sv(c, "align").or_else(|| sv(c, "resolvedAlign")));
+fn align_cell(column: Option<&Value>, fallback: Option<&str>) -> &'static str {
+    let value = column
+        .and_then(|c| sv(c, "align").or_else(|| sv(c, "resolvedAlign")))
+        .or(fallback);
     match value {
         Some("left") => ":---",
         Some("center") => ":---:",
@@ -1910,7 +1929,12 @@ fn table(m: &mut State<'_, '_>, node: &Value) -> R {
         padded.resize(width.max(cells.len()), "");
         format!("| {} |", padded.join(" | "))
     };
-    let align = |at: usize| align_cell(columns.get(at));
+    let fallback = if header.is_none() {
+        body_aligns(node)
+    } else {
+        Vec::new()
+    };
+    let align = |at: usize| align_cell(columns.get(at), fallback.get(at).copied().flatten());
     let mut out = format!(
         "{}\n| {} |\n",
         line(header.as_deref().unwrap_or(&[])),
