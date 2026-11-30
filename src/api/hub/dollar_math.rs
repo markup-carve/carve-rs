@@ -31,7 +31,7 @@ pub(super) fn formula(node: Node<'_>, text: &str, starts: &[usize]) -> Option<Fo
 }
 
 /// The byte range of `node` in its text.
-fn span(node: Node<'_>, starts: &[usize]) -> Option<(usize, usize)> {
+pub(super) fn span(node: Node<'_>, starts: &[usize]) -> Option<(usize, usize)> {
     let pos = node.data.borrow().sourcepos;
     let start = starts
         .get(pos.start.line.checked_sub(1)?)?
@@ -237,4 +237,270 @@ fn strip_line<'l>(mut line: &'l str, containers: &[Option<usize>]) -> &'l str {
         }
     }
     line
+}
+
+/// A dollar span the carve-js construct reads, as byte offsets in its paragraph text.
+pub(super) struct Found {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) formula: Formula,
+}
+
+/// A range of a math-off parse whose dollars no math opener sees, and the
+/// offset of the construct's opener: a link whose `[` a formula holds is no link.
+pub(super) struct Hidden {
+    opener: usize,
+    start: usize,
+    end: usize,
+}
+
+impl Hidden {
+    pub(super) fn start(&self) -> usize {
+        self.start
+    }
+}
+
+/// The dollar spans of a paragraph `text` in the carve-js construct order:
+/// an escape, a code span or a `hidden` range (autolink, raw HTML, link
+/// destination) that opens first hides its dollars; a math opener that comes
+/// first hides what its body holds.
+pub(super) fn scan(text: &str, hidden: &[Hidden]) -> Vec<Found> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let mut hidden = hidden.iter().peekable();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        while hidden.next_if(|range| range.start < at).is_some() {}
+        if let Some(range) = hidden.next_if(|range| range.start == at)
+            && !holds(&found, range.opener)
+        {
+            at = range.end.max(at + 1);
+            continue;
+        }
+        at = match byte {
+            b'\\' if bytes.get(at + 1).is_some_and(u8::is_ascii_punctuation) => at + 2,
+            b'`' => code_span_end(text, at).unwrap_or(at + run(bytes, at)),
+            b'$' => match attempt(text, at) {
+                Some(span) => {
+                    let end = span.end;
+                    found.push(span);
+                    end
+                }
+                None => at + 1,
+            },
+            _ => at + 1,
+        };
+    }
+    found
+}
+
+/// Whether a span of `found`, in source order, holds `at`.
+fn holds(found: &[Found], at: usize) -> bool {
+    let index = found.partition_point(|span| span.start <= at);
+    index
+        .checked_sub(1)
+        .and_then(|i| found.get(i))
+        .is_some_and(|span| at < span.end)
+}
+
+/// The dollar span that opens at `at`, as micromark tries it.
+fn attempt(text: &str, at: usize) -> Option<Found> {
+    let bytes = text.as_bytes();
+    let display = bytes.get(at + 1) == Some(&b'$');
+    let open = if display { at + 2 } else { at + 1 };
+    let first = text.get(open..)?.chars().next()?;
+    if first == '$' || (!display && first.is_whitespace()) {
+        return None;
+    }
+    let close = body_end(text, open)?;
+    let last = text.get(..close)?.chars().next_back();
+    if !display && last.is_some_and(char::is_whitespace) {
+        return None;
+    }
+    let end = if display {
+        (bytes.get(close + 1) == Some(&b'$')).then_some(close + 2)?
+    } else {
+        close + 1
+    };
+    let after = text.get(end..).and_then(|rest| rest.chars().next());
+    if !display && after.is_some_and(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let source = text.get(at..end)?;
+    let formula = read(source, text.get(open..close)?, display, after);
+    Some(Found {
+        start: at,
+        end,
+        formula,
+    })
+}
+
+/// The offset of the dollar that ends a body starting at `at`: code spans and escapes hide theirs.
+fn body_end(text: &str, mut at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    loop {
+        match *bytes.get(at)? {
+            b'$' => return Some(at),
+            b'\\' if bytes.get(at + 1).is_some_and(u8::is_ascii_punctuation) => at += 2,
+            b'`' => at = code_span_end(text, at).unwrap_or(at + run(bytes, at)),
+            _ => at += 1,
+        }
+    }
+}
+
+/// The ranges of a math-off paragraph parse whose dollars no math opener sees:
+/// autolinks and literal autolinks, raw HTML, footnote calls, and a link's
+/// destination or reference.
+pub(super) fn hidden(paragraph: Node<'_>, text: &str) -> Vec<Hidden> {
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    hidden_by(paragraph, text, |node| span(node, &starts))
+}
+
+/// [`hidden`] for nodes whose range in `text` `range` gives.
+pub(super) fn hidden_by<'a>(
+    leaf: Node<'a>,
+    text: &str,
+    range: impl Fn(Node<'a>) -> Option<(usize, usize)>,
+) -> Vec<Hidden> {
+    let mut ranges: Vec<Hidden> = leaf
+        .descendants()
+        .filter(|node| {
+            matches!(
+                node.data.borrow().value,
+                NodeValue::HtmlInline(_)
+                    | NodeValue::FootnoteReference(_)
+                    | NodeValue::Link(_)
+                    | NodeValue::Image(_)
+            )
+        })
+        .filter_map(|node| {
+            let (opener, end) = range(node)?;
+            let start = match &node.data.borrow().value {
+                NodeValue::HtmlInline(_) | NodeValue::FootnoteReference(_) => opener,
+                NodeValue::Link(_) if !text.get(opener..)?.starts_with('[') => opener,
+                NodeValue::Link(_) => label_end(text, opener + 1)?,
+                NodeValue::Image(_) => label_end(text, opener + 2)?,
+                _ => return None,
+            };
+            Some(Hidden { opener, start, end })
+        })
+        .collect();
+    ranges.sort_unstable_by_key(|range| range.start);
+    ranges
+}
+
+/// The `]` that closes a link label whose text starts at `at`.
+fn label_end(text: &str, mut at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    loop {
+        match *bytes.get(at)? {
+            b'\\' if bytes.get(at + 1).is_some_and(u8::is_ascii_punctuation) => at += 2,
+            b'`' => at = code_span_end(text, at).unwrap_or(at + run(bytes, at)),
+            b'[' => {
+                depth += 1;
+                at += 1;
+            }
+            b']' if depth == 0 => return Some(at),
+            b']' => {
+                depth -= 1;
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+}
+
+/// The inline text of a paragraph or heading as the inline reader sees it:
+/// container prefixes of its later lines removed, a heading's marks left out.
+pub(super) struct LeafText {
+    pub(super) text: String,
+    /// Per line: the document offset of its first byte, of its first kept
+    /// byte, and the offset of that byte in `text`.
+    lines: Vec<(usize, usize, usize)>,
+}
+
+impl LeafText {
+    pub(super) fn new(leaf: Node<'_>, document: &str, starts: &[usize]) -> Option<Self> {
+        let (start, end) = span(leaf, starts)?;
+        let raw = document.get(start..end.min(document.len()))?;
+        let (start, raw) = match &leaf.data.borrow().value {
+            NodeValue::Paragraph => (start, raw),
+            NodeValue::Heading(heading) if heading.setext => (start, raw.get(..raw.rfind('\n')?)?),
+            NodeValue::Heading(_) => {
+                let content = atx_content(raw);
+                let offset = content.as_ptr() as usize - raw.as_ptr() as usize;
+                (start + offset, content)
+            }
+            _ => return None,
+        };
+        let containers = containers(leaf);
+        let mut text = String::with_capacity(raw.len());
+        let mut lines = Vec::new();
+        let mut offset = start;
+        for (index, line) in raw.split('\n').enumerate() {
+            let kept = if index == 0 {
+                line
+            } else {
+                text.push('\n');
+                strip_line(line, &containers)
+            };
+            lines.push((offset, offset + line.len() - kept.len(), text.len()));
+            text.push_str(kept);
+            offset += line.len() + 1;
+        }
+        Some(Self { text, lines })
+    }
+
+    /// The offset in `text` of a document offset.
+    pub(super) fn to_text(&self, offset: usize) -> Option<usize> {
+        let line = self
+            .lines
+            .partition_point(|line| line.1 <= offset)
+            .checked_sub(1)?;
+        let &(_, from, at) = self.lines.get(line)?;
+        Some(at + offset.checked_sub(from)?)
+    }
+
+    /// The document offset of an offset in `text`.
+    pub(super) fn to_document(&self, offset: usize) -> Option<usize> {
+        let line = self
+            .lines
+            .partition_point(|line| line.2 <= offset)
+            .checked_sub(1)?;
+        let &(_, from, at) = self.lines.get(line)?;
+        Some(from + offset - at)
+    }
+
+    /// The container prefixes of the later lines, as document ranges.
+    pub(super) fn prefixes(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.lines
+            .iter()
+            .skip(1)
+            .map(|&(start, kept, _)| (start, kept))
+    }
+
+    /// The range of `node` in this text.
+    pub(super) fn range(&self, node: Node<'_>, starts: &[usize]) -> Option<(usize, usize)> {
+        let (start, end) = span(node, starts)?;
+        Some((self.to_text(start)?, self.to_text(end.checked_sub(1)?)? + 1))
+    }
+}
+
+/// The content of an ATX heading line: no opening marks, no closing sequence.
+fn atx_content(line: &str) -> &str {
+    let blank = |c: char| c == ' ' || c == '\t';
+    let content = line.trim_start_matches(blank).trim_start_matches('#');
+    let content = content.trim_start_matches(blank).trim_end_matches(blank);
+    let closed = content.trim_end_matches('#');
+    if closed.is_empty() {
+        return closed;
+    }
+    if closed.ends_with(blank) {
+        closed.trim_end_matches(blank)
+    } else {
+        content
+    }
 }

@@ -66,6 +66,11 @@ fn a_dollar_block_is_display_math_in_its_paragraph() {
         ("> $$\n> a\n>\n> b\n> $$\n", "> $$\n> a\n>\n> b\n> $$\n"),
         ("$$\na\n$$\n$$\nb\n$$\n", "$$`a`\n$$`b`\n"),
         ("- x\n  $$\n  a\n  $$\n- y\n", "- x\n  $$`a`\n- y\n"),
+        // carve-js pairs the last two dollars of a `$$$` run.
+        ("$$$\na\n$$\nb\n", "$$$`a`\nb\n"),
+        // The writer reports the role of these multi-line formulas (carve#7183).
+        ("$$ meta\na\n$$\n", "$$` meta\na`\n"),
+        ("  $$\n  a\n   b\n  $$\n", "$$`  a\n   b`\n"),
     ];
     for (source, expected) in cases {
         assert_eq!(carve(source), expected, "{source:?}");
