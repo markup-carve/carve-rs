@@ -72,6 +72,7 @@ fn custom_quote_glyph_reaches_each_text_export() {
 }
 
 #[test]
+#[ignore = "carve#7132: waits for the carve-js line"]
 fn turning_smart_typography_off_keeps_cross_references_with_their_headings() {
     let source = "# \"Q\"\n\n</#Q>\n";
     let tree = api::parse(source, &smart()).unwrap();

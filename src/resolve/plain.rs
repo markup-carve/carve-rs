@@ -212,10 +212,11 @@ fn leaf_text_simple(
         Node::Math(t) => out.push_str(t.value),
         Node::NonBreakingSpace(_) => out.push('\u{a0}'),
         Node::SoftBreak(_) | Node::HardBreak(_) => out.push(' '),
+        // Smart typography off keeps the glyph, as carve-js does, until carve#7132.
         Node::SmartPunctuation(s) => out.push_str(if smart {
             quote_glyph(s.kind, s.glyph, quotes)
         } else {
-            s.source
+            s.glyph
         }),
         Node::Image(i) => {
             if image_spelling {
