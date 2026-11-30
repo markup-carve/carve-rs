@@ -36,7 +36,7 @@ impl ImportFormat {
 /// that placeholder comments stand for.
 #[derive(Default)]
 pub(crate) struct Sink {
-    frontmatter: Option<(&'static str, String)>,
+    frontmatter: Option<(String, String)>,
     raw: Vec<(String, String)>,
     /// The placeholder prefix, made longer until the input does not hold it, so a
     /// comment of the input is never taken for a placeholder.
@@ -548,8 +548,10 @@ fn content_start(line: &str) -> usize {
 /// the text between the fences and the input after the closer. The hub reads
 /// it instead of comrak, which misses a closer on the opener's next line,
 /// blanks after the opener and CR line endings (carve-rs#4633). A bare fence
-/// claims the block only when its body has a mapping shape (carve#2799).
-fn split_frontmatter(input: &str) -> Option<(&'static str, String, &str)> {
+/// claims the block only when its body has a mapping shape (carve#2799); a
+/// typed `---` opener names its format and claims it whatever the body
+/// (C2-B-164, carve-rs#2388).
+fn split_frontmatter(input: &str) -> Option<(String, String, &str)> {
     fn line(text: &str) -> (&str, &str) {
         let end = text.find(['\r', '\n']).unwrap_or(text.len());
         let (line, rest) = text.split_at(end);
@@ -565,21 +567,28 @@ fn split_frontmatter(input: &str) -> Option<(&'static str, String, &str)> {
     };
     let start = input.strip_prefix('\u{feff}').unwrap_or(input);
     let (opener, mut rest) = line(start);
-    let (delimiter, format) = [("---", "yaml"), ("+++", "toml")]
-        .into_iter()
-        .find(|(d, _)| is_fence(opener, d))?;
+    let (delimiter, format, typed) = if is_fence(opener, "+++") {
+        ("+++", "toml".to_string(), false)
+    } else {
+        let typed = crate::block::shapes::typed_frontmatter_opener(opener);
+        (
+            "---",
+            crate::block::shapes::frontmatter_opener(opener)?,
+            typed,
+        )
+    };
     if opener.len() == start.len() {
         return None;
     }
     let mut value = String::new();
-    let mut mapping = None;
+    let mut mapping = typed.then_some(true);
     while !rest.is_empty() {
         let (l, after) = line(rest);
         if is_fence(l, delimiter) {
             return mapping.unwrap_or(false).then_some((format, value, after));
         }
         if mapping.is_none() {
-            mapping = mapping_shape_line(l, format);
+            mapping = mapping_shape_line(l, &format);
         }
         value.push_str(l);
         value.push('\n');
