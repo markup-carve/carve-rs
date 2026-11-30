@@ -2,7 +2,7 @@
 //! break of the content is a line feed in the string; the block that holds the
 //! content places the lines.
 
-use super::attrs::{BlockParts, brace_block, plain_block, quoted};
+use super::attrs::{BlockParts, brace_block, plain_block, quoted_ticks};
 use super::node::{N, attrs, children, has, id, s, text, ty};
 use super::state::{Writer, lose, trim_end};
 use crate::hash::AddrSet;
@@ -19,6 +19,8 @@ pub const IN_BRACKET: u32 = 16;
 pub const IN_FIGURE_GROUP: u32 = 32;
 /// C2-I-089: inside an inline footnote, where a caret pair opens nothing.
 pub const IN_NOTE: u32 = 64;
+/// C2-B-169: a cell of a row whose quoted titles pair a backtick across a cell pipe; each such backtick is escaped.
+pub const TICKED_CELL: u32 = 128;
 
 #[derive(Default)]
 struct BraceQuote {
@@ -552,7 +554,9 @@ fn lose_broken_title<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>) {
 }
 
 /// C2-W-073, C2-W-074: the link tail, or the label of a reference.
-pub fn target(node: V<'_>, href: &str, pipes: bool) -> String {
+pub fn target(node: V<'_>, href: &str, flags: u32) -> String {
+    let pipes = flags & IN_CELL != 0;
+    let ticks = flags & TICKED_CELL != 0;
     if let Some(key) = s(node, "key") {
         return reference_label(node, key, pipes);
     }
@@ -560,9 +564,9 @@ pub fn target(node: V<'_>, href: &str, pipes: bool) -> String {
     let title = s(node, "tooltip").map_or(String::new(), |t| {
         if t.contains(['\r', '\n']) {
             let t = t.replace("\r\n", " ").replace(['\r', '\n'], " ");
-            format!(" {}", quoted(&t, pipes))
+            format!(" {}", quoted_ticks(&t, pipes, ticks))
         } else {
-            format!(" {}", quoted(t, pipes))
+            format!(" {}", quoted_ticks(t, pipes, ticks))
         }
     });
     format!("({}{title})", destination(href, pipes))
@@ -789,11 +793,7 @@ fn link_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     let mut out = collapsed_content(w, node, content, flags);
     out.insert(0, '[');
     out.push(']');
-    out.push_str(&target(
-        node,
-        s(node, "href").unwrap_or(""),
-        flags & IN_CELL != 0,
-    ));
+    out.push_str(&target(node, s(node, "href").unwrap_or(""), flags));
     out
 }
 
@@ -985,7 +985,7 @@ fn image_node(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
     let alt = if pipes { escape_pipes(&alt) } else { alt };
     format!(
         "![{alt}]{}",
-        target(node, s(node, "src").unwrap_or(""), pipes)
+        target(node, s(node, "src").unwrap_or(""), flags)
     )
 }
 

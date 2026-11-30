@@ -30,12 +30,21 @@ fn is_unquoted(value: &str) -> bool {
 /// `value` in double quotes (C2-I-033): a quote takes a backslash, and so does
 /// a backslash before ASCII punctuation or the closing quote.
 pub fn quoted(value: &str, pipes: bool) -> String {
+    quoted_ticks(value, pipes, false)
+}
+
+/// [`quoted`], with every backtick escaped when `ticks` is set (C2-B-169, carve#7051).
+pub fn quoted_ticks(value: &str, pipes: bool, ticks: bool) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     let mut it = value.chars().peekable();
     while let Some(c) = it.next() {
         let next = it.peek().copied().unwrap_or('"');
-        if c == '"' || (c == '\\' && next.is_ascii_punctuation()) || (pipes && c == '|') {
+        if c == '"'
+            || (c == '\\' && next.is_ascii_punctuation())
+            || (pipes && c == '|')
+            || (ticks && c == '`')
+        {
             out.push('\\');
         }
         out.push(c);
