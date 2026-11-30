@@ -363,3 +363,20 @@ fn degraded_paths_carry_multi_digit_indexes() {
         .collect();
     assert_eq!(paths, ["/children/120/children/1"]);
 }
+
+#[test]
+fn breaks_in_degraded_inline_text_are_spaces() {
+    let minimal = ExportOptions {
+        profile: Profile::Minimal,
+        ..ExportOptions::default()
+    };
+    for source in ["[a\nb](https://x.org) c\n", "x [a\\\nb](https://x.org) c\n"] {
+        let tree = api::parse(source, &Options::default()).unwrap();
+        let plain = export::to_plain_text(&tree, &minimal).unwrap();
+        assert!(
+            plain.output.ends_with("a b c\n"),
+            "{source:?}: {:?}",
+            plain.output
+        );
+    }
+}

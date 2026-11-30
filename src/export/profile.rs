@@ -542,7 +542,7 @@ fn inline_leaf(node: &Value) -> Option<String> {
         ),
         "citation_group" => Some(sv(node, "raw").unwrap_or("").into()),
         "non_breaking_space" => Some("\u{a0}".into()),
-        "soft_break" | "hard_break" => Some("\n".into()),
+        "soft_break" | "hard_break" => Some(" ".into()),
         _ => None,
     }
 }
