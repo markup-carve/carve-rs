@@ -1365,6 +1365,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     // Per open section, whether its element is written.
     let mut wrapped: Vec<bool> = Vec::new();
     let mut has_section_carrier = false;
+    let has_image = input.contains("![");
     let mut raw: Option<(String, String)> = None;
     let mut parser = crate::jotdown::Parser::new(input)
         .into_offset_iter()
@@ -1449,40 +1450,98 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             other => events.push(other),
         }
     }
-    render_djot_events(events, sink, has_section_carrier)
+    render_djot_events(events, sink, has_section_carrier, has_image)
 }
 
 fn render_djot_events(
     events: Vec<crate::jotdown::Event<'_>>,
     sink: &mut Sink,
     has_section_carrier: bool,
+    has_image: bool,
 ) -> String {
     if sink.is_djot {
         if has_section_carrier {
-            record_djot_note_positions::<true>(&events, sink);
+            use crate::jotdown::{Container, Event};
+            let sections = events.iter().filter(|event| {
+                !matches!(
+                    event,
+                    Event::Start(Container::Section { .. }, _)
+                        | Event::End(Container::Section { .. })
+                )
+            });
+            if has_image {
+                record_djot_note_positions_with_images(sections, sink);
+            } else {
+                record_djot_note_positions(sections, sink);
+            }
+        } else if has_image {
+            record_djot_note_positions_with_images(events.iter(), sink);
         } else {
-            record_djot_note_positions::<false>(&events, sink);
+            record_djot_note_positions(events.iter(), sink);
         }
     }
     crate::jotdown::html::render_to_string_for_import(events.into_iter())
 }
 
+#[derive(Default)]
+struct DjotImageState {
+    depth: usize,
+    hidden: bool,
+    note_depth: usize,
+}
+
+impl DjotImageState {
+    fn keep(&mut self, event: &crate::jotdown::Event<'_>) -> bool {
+        use crate::jotdown::{Container, Event, SpanLinkType};
+        match event {
+            Event::Start(Container::Footnote { .. }, _) => self.note_depth += 1,
+            Event::End(Container::Footnote { .. }) => {
+                self.note_depth = self.note_depth.saturating_sub(1);
+            }
+            Event::Start(Container::Image(_, ty), _) => {
+                if self.depth == 0 {
+                    self.hidden = matches!(ty, SpanLinkType::Unresolved);
+                }
+                self.depth += 1;
+            }
+            Event::End(Container::Image(..)) => {
+                self.depth = self.depth.saturating_sub(1);
+                if self.depth == 0 {
+                    self.hidden = false;
+                }
+            }
+            Event::FootnoteReference(_) if self.hidden && self.note_depth == 0 => return false,
+            _ => {}
+        }
+        true
+    }
+}
+
+fn record_djot_note_positions_with_images<'e, 's>(
+    events: impl Iterator<Item = &'e crate::jotdown::Event<'s>>,
+    sink: &mut Sink,
+) where
+    's: 'e,
+{
+    let mut image = DjotImageState::default();
+    record_djot_note_positions(events.filter(|event| image.keep(event)), sink);
+}
+
 /// The HTML renderer emits notes in reference order, so retain only their
 /// authored position among blocks and the renderer's reference numbering.
-fn record_djot_note_positions<const SECTIONS: bool>(
-    events: &[crate::jotdown::Event<'_>],
+fn record_djot_note_positions<'e, 's>(
+    events: impl Iterator<Item = &'e crate::jotdown::Event<'s>>,
     sink: &mut Sink,
-) {
+) where
+    's: 'e,
+{
     use crate::jotdown::{Container, Event};
     let mut flow_depth = 0usize;
     let mut blocks = 0usize;
     let mut note_stack = Vec::new();
     let mut main_refs = Vec::new();
     let mut note_refs: HashMap<String, Vec<String>> = HashMap::new();
-    for event in events
-        .iter()
-        .filter(|event| keep_djot_position_event::<SECTIONS>(event))
-    {
+    for event in events {
         match event {
             Event::Start(Container::Footnote { label }, _) => {
                 sink.djot_positions.push((label.to_string(), blocks));
@@ -1506,11 +1565,18 @@ fn record_djot_note_positions<const SECTIONS: bool>(
             Event::End(_) => {
                 flow_depth = flow_depth.saturating_sub(1);
             }
-            Event::ThematicBreak(_) if flow_depth == 0 && note_stack.is_empty() => {
-                blocks += 1;
+            Event::ThematicBreak(_) => {
+                record_djot_break(&mut blocks, flow_depth, &note_stack);
             }
             Event::FootnoteReference(label) => {
-                record_djot_reference(label, &note_stack, &mut note_refs, &mut main_refs);
+                if let Some(note) = note_stack.last() {
+                    note_refs
+                        .entry(note.to_string())
+                        .or_default()
+                        .push(label.to_string());
+                } else {
+                    main_refs.push(label.to_string());
+                }
             }
             _ => {}
         }
@@ -1518,29 +1584,9 @@ fn record_djot_note_positions<const SECTIONS: bool>(
     number_djot_refs(main_refs, note_refs, &mut sink.djot_numbers);
 }
 
-/// Authored section carriers flatten into document children in HTML import.
-fn keep_djot_position_event<const SECTIONS: bool>(event: &crate::jotdown::Event<'_>) -> bool {
-    use crate::jotdown::{Container, Event};
-    !SECTIONS
-        || !matches!(
-            event,
-            Event::Start(Container::Section { .. }, _) | Event::End(Container::Section { .. })
-        )
-}
-
-fn record_djot_reference(
-    label: &str,
-    note_stack: &[String],
-    note_refs: &mut HashMap<String, Vec<String>>,
-    main_refs: &mut Vec<String>,
-) {
-    if let Some(note) = note_stack.last() {
-        note_refs
-            .entry(note.to_string())
-            .or_default()
-            .push(label.to_string());
-    } else {
-        main_refs.push(label.to_string());
+fn record_djot_break(blocks: &mut usize, flow_depth: usize, note_stack: &[String]) {
+    if flow_depth == 0 && note_stack.is_empty() {
+        *blocks += 1;
     }
 }
 

@@ -84,6 +84,42 @@ fn section_carrier_counts_its_imported_children() {
 }
 
 #[test]
+fn hidden_unresolved_image_reference_does_not_shift_note_positions() {
+    let input = "![x[^a]][missing]\n\n[^b]: B\n\nmid[^b]\n\n[^c]: C\n\nend[^c]\n";
+    let got = imported("djot", input);
+    assert_eq!(
+        got["source"],
+        "![]()\n\n[^b]: B\n\nmid[^b]\n\n[^c]: C\n\nend[^c]\n"
+    );
+}
+
+#[test]
+fn thousand_hidden_image_references_leave_authored_notes_in_place() {
+    for n in 0..1000 {
+        let before = if n % 2 == 0 {
+            format!("intro{n}\n\n")
+        } else {
+            String::new()
+        };
+        let body = match n % 3 {
+            0 => format!("B{n}"),
+            1 => format!("- item{n}"),
+            _ => format!("> quote{n}"),
+        };
+        let input = format!(
+            "{before}![x{n}[^ghost{n}]][missing{n}]\n\n[^b{n}]: {body}\n\nmid{n}[^b{n}]\n\n[^c{n}]: C{n}\n\nend{n}[^c{n}]\n"
+        );
+        let got = imported("djot", &input);
+        let source = got["source"].as_str().unwrap_or("");
+        let b = source.find(&format!("[^b{n}]:")).unwrap_or(usize::MAX);
+        let middle = source.find(&format!("mid{n}")).unwrap_or(0);
+        let c = source.find(&format!("[^c{n}]:")).unwrap_or(usize::MAX);
+        let end = source.find(&format!("end{n}")).unwrap_or(0);
+        assert!(b < middle && middle < c && c < end, "{input:?}: {got}");
+    }
+}
+
+#[test]
 fn thousand_section_carriers_keep_notes_after_their_children() {
     for n in 0..1000 {
         let marks = "#".repeat(n % 3 + 1);
