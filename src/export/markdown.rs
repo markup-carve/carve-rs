@@ -11,6 +11,7 @@ use super::common::{
     is_unresolved, key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
 };
 use super::list_table::{list_table_as_table, list_table_div_as_table};
+use super::markdown_autolinks::{Escapes, autolink_escapes};
 use crate::api::Error;
 use regex::Regex;
 use serde_json::Value;
@@ -41,6 +42,10 @@ struct State<'x, 'v> {
     unwrap_strong: usize,
     /// The host whose caption a figure-group panel writes after it.
     uncaptioned: Option<*const Value>,
+    /// Literal `:`, `.` and `@` that would open a GFM autolink, decided once
+    /// per outermost inline list (carve#7068).
+    autolinks: Option<Escapes>,
+    autolink_line: bool,
 }
 
 impl State<'_, '_> {
@@ -105,10 +110,30 @@ fn escape_text(text: &str, label: bool) -> String {
 }
 
 fn escape_text_with_lone(text: &str, label: bool, lone_underscore: bool) -> String {
+    escape_text_autolinks(text, label, lone_underscore, None)
+}
+
+/// Both GFM readers link an address whatever escape its `@` takes, so an
+/// empty comment splits it (0.1 section 8i E1).
+fn autolink_escape(ch: char, out: &mut String) {
+    out.push_str(if ch == '@' { "<!---->" } else { "\\" });
+}
+
+fn escape_text_autolinks(
+    text: &str,
+    label: bool,
+    lone_underscore: bool,
+    autolinks: Option<&HashSet<usize>>,
+) -> String {
     let value = clean(text);
     let chars: Vec<(usize, char)> = value.char_indices().collect();
     let mut out = String::with_capacity(value.len());
     for (at, &(byte, ch)) in chars.iter().enumerate() {
+        if autolinks.is_some_and(|set| set.contains(&at)) {
+            autolink_escape(ch, &mut out);
+            out.push(ch);
+            continue;
+        }
         let before = at.checked_sub(1).and_then(|b| chars.get(b)).map(|c| c.1);
         let after = chars.get(at + 1).map(|c| c.1);
         match ch {
@@ -284,8 +309,67 @@ fn flattened<'n>(m: &State<'_, '_>, nodes: &'n [Value]) -> Vec<&'n Value> {
     out
 }
 
+/// The literal text an inline emits without a Markdown or HTML boundary.
+fn inline_literal(node: &Value) -> Option<String> {
+    let text = |key: &str| clean(sv(node, key).unwrap_or(""));
+    match ty(node) {
+        "text" | "literal_inline" => Some(text("value")),
+        "mention" => Some(sv(node, "label").map_or_else(
+            || clean(&format!("@{}", sv(node, "target").unwrap_or(""))),
+            clean,
+        )),
+        "tag" => Some(clean(&format!("#{}", sv(node, "name").unwrap_or("")))),
+        "citation_group" => Some(text("raw")),
+        "symbol" => Some(format!(":{}:", text("name"))),
+        _ => None,
+    }
+}
+
+/// The inlines a span or an inline extension writes with no markup around
+/// them. An abbreviation counts too: the derived-text budget can refuse its
+/// `<abbr>`, and an escape too many reads the same while one too few makes a link.
+fn flattened_inlines(node: &Value) -> Option<&[Value]> {
+    match ty(node) {
+        "span" => Some(children(node)),
+        "inline_extension" => {
+            let dotted = sv(node, "name").is_some_and(|n| n.contains('.'));
+            match node.get("fallback").and_then(Value::as_array) {
+                Some(fallback) if dotted => Some(fallback),
+                _ => Some(children(node)),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The outermost inline list outside link text decides the autolink escapes
+/// for every list it writes.
+fn enter_autolink_line(m: &mut State<'_, '_>, nodes: &[Value]) -> bool {
+    if m.autolink_line || m.x.link_depth > 0 {
+        return false;
+    }
+    m.autolink_line = true;
+    m.autolinks = autolink_escapes(nodes, inline_literal, flattened_inlines);
+    true
+}
+
+fn leave_autolink_line(m: &mut State<'_, '_>, root: bool) {
+    if root {
+        m.autolink_line = false;
+        m.autolinks = None;
+    }
+}
+
+fn autolinks_of<'s>(m: &'s State<'_, '_>, node: &Value) -> Option<&'s HashSet<usize>> {
+    if m.x.link_depth > 0 {
+        return None;
+    }
+    m.autolinks.as_ref()?.get(&std::ptr::from_ref(node))
+}
+
 fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     m.x.enter()?;
+    let autolink_root = enter_autolink_line(m, nodes);
     let inside = m.inline_level > 0;
     let list = flattened(m, nodes);
     let prior_underscore_context = m.escape_text_underscores;
@@ -314,6 +398,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             Err(e) => {
                 m.inline_level -= 1;
                 m.escape_text_underscores = prior_underscore_context;
+                leave_autolink_line(m, autolink_root);
                 return Err(e);
             }
         };
@@ -325,6 +410,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     }
     m.inline_level -= 1;
     m.escape_text_underscores = prior_underscore_context;
+    leave_autolink_line(m, autolink_root);
     m.x.leave();
     Ok(out)
 }
@@ -333,17 +419,30 @@ fn write_text_run(m: &State<'_, '_>, list: &[&Value], at: &mut usize, out: &mut 
     let Some(&node) = list.get(*at) else {
         return;
     };
+    let mut escapes: Option<HashSet<usize>> = None;
     let joined = if list.get(*at + 1).is_some_and(|next| ty(next) == "text") {
         let mut joined = String::new();
+        // The escapes of each node, shifted by the cleaned text before it in the run.
+        let mut offset = 0;
         while let Some(&current) = list.get(*at) {
             if ty(current) != "text" {
                 break;
             }
-            joined.push_str(sv(current, "value").unwrap_or(""));
+            let value = sv(current, "value").unwrap_or("");
+            if let Some(set) = autolinks_of(m, current) {
+                escapes
+                    .get_or_insert_with(HashSet::new)
+                    .extend(set.iter().map(|p| p + offset));
+            }
+            if m.autolinks.is_some() {
+                offset += clean(value).chars().count();
+            }
+            joined.push_str(value);
             *at += 1;
         }
         Some(joined)
     } else {
+        escapes = autolinks_of(m, node).cloned();
         *at += 1;
         None
     };
@@ -351,7 +450,12 @@ fn write_text_run(m: &State<'_, '_>, list: &[&Value], at: &mut usize, out: &mut 
         .as_deref()
         .unwrap_or_else(|| sv(node, "value").unwrap_or(""));
     let lone = !m.escape_text_underscores && value.bytes().filter(|c| *c == b'_').count() == 1;
-    out.push_str(&escape_text_with_lone(value, m.x.link_depth > 0, lone));
+    out.push_str(&escape_text_autolinks(
+        value,
+        m.x.link_depth > 0,
+        lone,
+        escapes.as_ref(),
+    ));
 }
 
 fn has_paired_text_underscores(nodes: &[&Value]) -> bool {
@@ -757,9 +861,13 @@ const INLINES: &[(&str, InlineFn)] = &[
 ];
 
 fn inline_text(m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(escape_text(
-        sv(node, "value").unwrap_or(""),
+    let value = sv(node, "value").unwrap_or("");
+    let lone = value.bytes().filter(|c| *c == b'_').count() == 1;
+    Ok(escape_text_autolinks(
+        value,
         m.x.link_depth > 0,
+        lone,
+        autolinks_of(m, node),
     ))
 }
 
@@ -836,8 +944,14 @@ fn inline_code(_m: &mut State<'_, '_>, node: &Value) -> R {
     Ok(code_span(sv(node, "value").unwrap_or("")))
 }
 
-fn inline_literal_inline(_m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(escape_text(sv(node, "value").unwrap_or(""), false))
+fn inline_literal_inline(m: &mut State<'_, '_>, node: &Value) -> R {
+    Ok(escape_literal(m, node, sv(node, "value").unwrap_or("")))
+}
+
+/// Literal text outside link markup, with the autolink escapes of its node.
+fn escape_literal(m: &State<'_, '_>, node: &Value, text: &str) -> String {
+    let lone = text.bytes().filter(|c| *c == b'_').count() == 1;
+    escape_text_autolinks(text, false, lone, autolinks_of(m, node))
 }
 
 fn inline_math(_m: &mut State<'_, '_>, node: &Value) -> R {
@@ -1006,7 +1120,7 @@ fn social(
             )
         };
     match url {
-        None => escape_text(label, false),
+        None => escape_literal(m, node, label),
         Some(url) => format!(
             "[{}]({})",
             escape_text(label, true),
@@ -1036,8 +1150,8 @@ fn inline_caption_number(_m: &mut State<'_, '_>, node: &Value) -> R {
     Ok(int(node, "n").map_or_else(|| "#".into(), |n| n.to_string()))
 }
 
-fn inline_citation_group(_m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(escape_text(sv(node, "raw").unwrap_or(""), false))
+fn inline_citation_group(m: &mut State<'_, '_>, node: &Value) -> R {
+    Ok(escape_literal(m, node, sv(node, "raw").unwrap_or("")))
 }
 
 fn inline_smart_punctuation(m: &mut State<'_, '_>, node: &Value) -> R {
@@ -1420,7 +1534,7 @@ fn definition_list(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> R
             _ => {}
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 fn figure_group(m: &mut State<'_, '_>, node: &Value) -> R {
@@ -1485,7 +1599,7 @@ fn title_lines(m: &mut State<'_, '_>, node: &Value) -> R {
     if let Some(label) = sv(node, "groupLabel").filter(|l| !l.is_empty()) {
         out.push_str(&strong_line(&escape_text(label, false)));
     }
-    Ok(())
+    Ok(out)
 }
 
 fn caption_text(m: &mut State<'_, '_>, caption: &Value) -> R {
@@ -2339,6 +2453,8 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         single_line: 0,
         unwrap_strong: 0,
         uncaptioned: None,
+        autolinks: None,
+        autolink_line: false,
     };
     let written = format!(
         "{}{}",

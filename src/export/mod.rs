@@ -20,6 +20,7 @@
 mod common;
 mod list_table;
 mod markdown;
+mod markdown_autolinks;
 mod profile;
 mod terminal;
 mod text;
