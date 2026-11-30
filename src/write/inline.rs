@@ -1465,11 +1465,20 @@ fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut 
         V::Node(n) => n.attrs().is_none(),
         _ => attrs(node).is_none(),
     };
-    if no_attrs && s(node, "lang").is_none() {
-        if ty(node) == "span" {
-            out.push_str("{}");
+    if no_attrs {
+        match s(node, "lang") {
+            None => {
+                if ty(node) == "span" {
+                    out.push_str("{}");
+                }
+                return;
+            }
+            Some("") => {
+                out.push_str("{:}");
+                return;
+            }
+            _ => {}
         }
-        return;
     }
     // C2-W-076: the attribute block is glued to its host. C2-I-040: a span takes the block with no part.
     let block = brace_block(

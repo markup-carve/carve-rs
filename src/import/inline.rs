@@ -411,7 +411,13 @@ impl Cx {
                 out.push(item);
                 continue;
             }
-            if kept {
+            let reportable = item.get("attrs").is_some()
+                || item.get("dir").is_some()
+                || item
+                    .get("lang")
+                    .and_then(Value::as_str)
+                    .is_some_and(|lang| !lang.is_empty());
+            if reportable {
                 let tag = self.dom.tag_name(id);
                 self.report(
                     id,

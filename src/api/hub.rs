@@ -4,6 +4,8 @@
 //! the tight-list carrier, frontmatter, math, GitHub alerts and a Djot start
 //! of 0.
 
+mod abbreviations;
+
 use super::Error;
 use serde_json::{Value, json};
 
@@ -41,6 +43,7 @@ pub(crate) struct Sink {
     /// The placeholder prefix, made longer until the input does not hold it, so a
     /// comment of the input is never taken for a placeholder.
     marker: String,
+    abbreviations: Vec<abbreviations::Evidence>,
 }
 
 const PLACEHOLDER: &str = "carve-hub-raw-";
@@ -105,7 +108,6 @@ pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'stati
 
 /// Markdown (`CommonMark`) or GFM to HTML with comrak, the cmark-gfm port.
 fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Error> {
-    use comrak::nodes::{NodeHtmlBlock, NodeValue};
     let (input, options) = match split_frontmatter(input) {
         Some((format, value, rest)) => {
             sink.frontmatter = Some((format, value));
@@ -124,10 +126,32 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let comrak_display = matches!(flow, Flow::Comrak);
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, input, &options);
+    if gfm && input.contains("*[") {
+        sink.abbreviations = abbreviations::evidence(root, input);
+    }
+    let tight = rewrite_markdown_nodes(&arena, root, input, gfm, sink, math_fence, comrak_display);
+    let mut out = String::new();
+    comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
+        message: e.to_string(),
+    })?;
+    Ok(mark_tight(&out, &tight))
+}
+
+fn rewrite_markdown_nodes<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    input: &str,
+    gfm: bool,
+    sink: &mut Sink,
+    math_fence: usize,
+    comrak_display: bool,
+) -> Vec<bool> {
+    use comrak::nodes::{NodeHtmlBlock, NodeValue};
     let later_content = content_after_lines(input);
     let mut tight = Vec::new();
     let mut loose = std::collections::HashSet::new();
     let nodes: Vec<_> = root.descendants().collect();
+    let paired_abbrs = paired_abbreviation_tags(&nodes, gfm);
     for node in nodes {
         let value = node.data.borrow().value.clone();
         let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
@@ -138,9 +162,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
                     NodeValue::HtmlBlock(NodeHtmlBlock { literal, ..block });
             }
             NodeValue::HtmlInline(text) => {
-                let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(&text));
-                node.insert_before(html(span));
-                node.detach();
+                rewrite_inline_html(arena, node, &text, paired_abbrs.contains(&node_id(node)));
             }
             NodeValue::Math(math) => {
                 node.insert_before(html(math_span(&math, comrak_display)));
@@ -152,19 +174,87 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
                 display_math_code(node, &code, &later_content, &mut loose);
             }
             NodeValue::List(list) => tight.push((std::ptr::from_ref(node), list.tight)),
-            NodeValue::BlockQuote if gfm => alert(&arena, node),
+            NodeValue::BlockQuote if gfm => alert(arena, node),
             _ => {}
         }
     }
-    let mut out = String::new();
-    comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
-        message: e.to_string(),
-    })?;
-    let tight: Vec<bool> = tight
+    tight
         .into_iter()
         .map(|(list, tight)| tight && !loose.contains(&list))
-        .collect();
-    Ok(mark_tight(&out, &tight))
+        .collect()
+}
+
+fn rewrite_inline_html<'a>(
+    arena: &'a comrak::Arena<'a>,
+    node: comrak::nodes::Node<'a>,
+    text: &str,
+    paired_abbr: bool,
+) {
+    if paired_abbr {
+        return;
+    }
+    let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(text));
+    node.insert_before(arena.alloc(comrak::nodes::NodeValue::HtmlInline(span).into()));
+    node.detach();
+}
+
+fn node_id(node: comrak::nodes::Node<'_>) -> usize {
+    std::ptr::from_ref(node) as usize
+}
+
+fn paired_abbreviation_tags(
+    nodes: &[comrak::nodes::Node<'_>],
+    gfm: bool,
+) -> std::collections::HashSet<usize> {
+    use comrak::nodes::NodeValue;
+    let mut paired = std::collections::HashSet::new();
+    if !gfm {
+        return paired;
+    }
+    let mut opens: std::collections::HashMap<usize, Vec<usize>> = std::collections::HashMap::new();
+    for &node in nodes {
+        let value = node.data.borrow();
+        let NodeValue::HtmlInline(text) = &value.value else {
+            continue;
+        };
+        if !is_abbr_tag(text) {
+            continue;
+        }
+        let Some(parent) = node.parent() else {
+            continue;
+        };
+        let parent = node_id(parent);
+        if is_abbr_close(text) {
+            if let Some(open) = opens.get_mut(&parent).and_then(Vec::pop) {
+                paired.insert(open);
+                paired.insert(node_id(node));
+            }
+        } else if !text.trim_end().ends_with("/>") {
+            opens.entry(parent).or_default().push(node_id(node));
+        }
+    }
+    paired
+}
+
+fn is_abbr_tag(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    is_abbr_close(text)
+        || lower
+            .strip_prefix("<abbr")
+            .and_then(|tail| tail.chars().next())
+            .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c' | '>' | '/'))
+}
+
+fn is_abbr_close(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower
+        .strip_prefix("</abbr")
+        .and_then(|tail| tail.strip_suffix('>'))
+        .is_some_and(|space| {
+            space
+                .bytes()
+                .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
+        })
 }
 
 fn markdown_body_options(input: &str, gfm: bool) -> comrak::Options<'static> {
@@ -863,6 +953,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         if !sink.raw.is_empty() {
             restore(children, sink);
         }
+        abbreviations::restore(children, &sink.abbreviations);
         fill_empty_items(children);
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
@@ -872,6 +963,183 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         }
     }
     tree
+}
+
+/// A GFM abbreviation definition changes the reading of plain text in its
+/// imported Carve source. Use the parser's whole-word matcher before writing.
+pub(crate) fn resolve_abbreviations(tree: &mut Value) {
+    let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut definitions = std::collections::BTreeMap::new();
+    for child in children.iter() {
+        if child.get("type").and_then(Value::as_str) == Some("abbreviation_def") {
+            if let (Some(key), Some(expansion)) = (
+                child.get("key").and_then(Value::as_str),
+                child.get("expansion").and_then(Value::as_str),
+            ) {
+                definitions
+                    .entry(key.to_string())
+                    .or_insert_with(|| expansion.to_string());
+            }
+        }
+    }
+    if definitions.is_empty() {
+        return;
+    }
+    let definitions: Vec<(String, String)> = definitions.into_iter().collect();
+    resolve_abbreviation_children(children, &definitions, None, None, false);
+}
+
+fn resolve_abbreviation_children(
+    nodes: &mut Vec<Value>,
+    definitions: &[(String, String)],
+    before: Option<char>,
+    after: Option<char>,
+    inline_flow: bool,
+) {
+    let (befores, afters) = flow_contexts(nodes, before, after, inline_flow);
+    let mut output = Vec::with_capacity(nodes.len());
+    for (index, mut node) in nodes.drain(..).enumerate() {
+        let before = befores.get(index).copied().flatten();
+        let after = afters.get(index).copied().flatten();
+        if node.get("type").and_then(Value::as_str) == Some("text") {
+            let text = node.get("value").and_then(Value::as_str).unwrap_or("");
+            let hits = crate::inline::abbreviation_hits(text, before, after, definitions);
+            if hits.is_empty() {
+                output.push(node);
+                continue;
+            }
+            let mut from = 0;
+            for (start, end, term_index) in hits {
+                if start > from {
+                    output.push(
+                        json!({"type": "text", "value": text.get(from..start).unwrap_or("")}),
+                    );
+                }
+                let Some((key, expansion)) = definitions.get(term_index) else {
+                    continue;
+                };
+                output.push(json!({"type": "abbreviation", "key": key, "expansion": expansion, "namespace": "abbr"}));
+                from = end;
+            }
+            if from < text.len() {
+                output.push(json!({"type": "text", "value": text.get(from..).unwrap_or("")}));
+            }
+        } else {
+            if node.get("type").and_then(Value::as_str) == Some("abbreviation")
+                && (before.is_some_and(crate::chars::is_word)
+                    || after.is_some_and(crate::chars::is_word))
+            {
+                unspellable_abbreviation_as_span(&mut node);
+            }
+            let inline = inline_container(node.get("type").and_then(Value::as_str).unwrap_or(""));
+            if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+                resolve_abbreviation_children(children, definitions, before, after, inline);
+            }
+            output.push(node);
+        }
+    }
+    *nodes = output;
+}
+
+fn unspellable_abbreviation_as_span(node: &mut Value) {
+    let Some(m) = node.as_object_mut() else {
+        return;
+    };
+    let (Some(key), Some(expansion)) = (
+        m.get("key").and_then(Value::as_str).map(str::to_string),
+        m.get("expansion")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    ) else {
+        return;
+    };
+    m.insert("type".into(), "span".into());
+    m.remove("key");
+    m.remove("expansion");
+    m.remove("namespace");
+    m.insert("children".into(), json!([{"type": "text", "value": key}]));
+    let attrs = m
+        .entry("attrs")
+        .or_insert_with(|| json!({}))
+        .as_object_mut();
+    if let Some(attrs) = attrs {
+        let key_values = attrs
+            .entry("keyValues")
+            .or_insert_with(|| json!([]))
+            .as_array_mut();
+        if let Some(key_values) = key_values {
+            key_values.insert(0, json!(["abbr", expansion]));
+        }
+    }
+}
+
+fn inline_container(kind: &str) -> bool {
+    matches!(
+        kind,
+        "paragraph"
+            | "cell_paragraph"
+            | "heading"
+            | "caption"
+            | "definition_term"
+            | "line_block_line"
+    ) || crate::import::attrs::is_nesting_inline(kind)
+}
+
+fn flow_contexts(
+    nodes: &[Value],
+    before: Option<char>,
+    after: Option<char>,
+    inline: bool,
+) -> (Vec<Option<char>>, Vec<Option<char>>) {
+    let mut befores = vec![None; nodes.len()];
+    let mut afters = vec![None; nodes.len()];
+    if !inline {
+        return (befores, afters);
+    }
+    let mut prev = before;
+    for (slot, node) in befores.iter_mut().zip(nodes) {
+        *slot = prev;
+        prev = last_flow_char(node).or(prev);
+    }
+    let mut next = after;
+    for (slot, node) in afters.iter_mut().rev().zip(nodes.iter().rev()) {
+        *slot = next;
+        next = first_flow_char(node).or(next);
+    }
+    (befores, afters)
+}
+
+fn first_flow_char(node: &Value) -> Option<char> {
+    match node.get("type")?.as_str()? {
+        "text" => node.get("value")?.as_str()?.chars().next(),
+        "abbreviation" => node.get("key")?.as_str()?.chars().next(),
+        "code" | "image" | "math" | "raw_inline" | "literal_inline" | "symbol" | "mention"
+        | "tag" | "autolink" | "xref" | "footnote_ref" | "snippet_use" | "non_breaking_space"
+        | "smart_punctuation" | "comment" | "soft_break" | "hard_break" => Some(' '),
+        _ => node
+            .get("children")?
+            .as_array()?
+            .iter()
+            .find_map(first_flow_char),
+    }
+}
+
+fn last_flow_char(node: &Value) -> Option<char> {
+    match node.get("type")?.as_str()? {
+        "text" => node.get("value")?.as_str()?.chars().next_back(),
+        "abbreviation" => node.get("key")?.as_str()?.chars().next_back(),
+        "code" | "image" | "math" | "raw_inline" | "literal_inline" | "symbol" | "mention"
+        | "tag" | "autolink" | "xref" | "footnote_ref" | "snippet_use" | "non_breaking_space"
+        | "smart_punctuation" | "comment" | "soft_break" | "hard_break" => Some(' '),
+        _ => node
+            .get("children")?
+            .as_array()?
+            .iter()
+            .rev()
+            .find_map(last_flow_char),
+    }
 }
 
 /// An empty source item or description is a marker plus a comment, as a

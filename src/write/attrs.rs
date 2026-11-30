@@ -84,10 +84,28 @@ fn has_no_parts(node: V<'_>, extra: &BlockParts) -> bool {
         && s(node, "lang").is_none()
 }
 
+fn only_empty_language(node: V<'_>, extra: &BlockParts) -> bool {
+    extra.mark.is_empty()
+        && extra.keys.is_empty()
+        && extra.trailing_keys.is_empty()
+        && attrs(node).is_none()
+        && s(node, "lang") == Some("")
+}
+
+fn simple_block(node: V<'_>, extra: &BlockParts) -> Option<String> {
+    if only_empty_language(node, extra) {
+        Some("{:}".to_string())
+    } else if has_no_parts(node, extra) {
+        Some(String::new())
+    } else {
+        None
+    }
+}
+
 /// C2-W-048: the brace block of `node`, or the empty string when it has nothing to write.
 pub fn brace_block(node: V<'_>, extra: &BlockParts) -> String {
-    if has_no_parts(node, extra) {
-        return String::new();
+    if let Some(simple) = simple_block(node, extra) {
+        return simple;
     }
     let mut parts: Vec<String> = Vec::new();
     if !extra.mark.is_empty() {
