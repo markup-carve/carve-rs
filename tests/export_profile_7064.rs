@@ -330,3 +330,18 @@ fn comment_profile_writes_a_denied_link_as_its_text() {
             .any(|d| d.code == "destination-denied")
     );
 }
+
+#[test]
+fn extension_declarations_are_not_filtered_as_nodes() {
+    let tree = api::decode_tree(
+        r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a"}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#,
+    )
+    .unwrap();
+    let minimal = ExportOptions {
+        profile: Profile::Minimal,
+        ..ExportOptions::default()
+    };
+    let result = export::to_plain_text(&tree, &minimal).unwrap();
+    assert_eq!(result.output, "a\n");
+    assert!(result.diagnostics.is_empty());
+}

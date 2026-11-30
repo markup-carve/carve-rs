@@ -150,7 +150,10 @@ impl Filter<'_> {
                 .filter(|_| key == "children")
                 .map(|(site, file)| self.around.enter_site(*site, file));
             match value {
-                Value::Array(items) if items.first().is_some_and(Value::is_object) => {
+                // Only node lists: a declaration in `extensions` has no `type`.
+                Value::Array(items)
+                    if items.first().is_some_and(|item| item.get("type").is_some()) =>
+                {
                     let axis = parent.axis(key, items);
                     self.nodes(items, depth + usize::from(parent.container), axis);
                 }
