@@ -99,6 +99,8 @@ pub(crate) struct CallOptions {
     pub list_table: bool,
     /// `maxNodes` of the HTML importer (C2-M-114).
     pub max_nodes: Option<usize>,
+    /// `maxDepth` of the HTML importer (carve-js#5846).
+    pub max_depth: Option<usize>,
 }
 
 /// Reads the options of a call from a JSON object, refusing an unknown
@@ -142,12 +144,17 @@ fn from_json_in(
         return Err(Error::option("options", "the options are not an object"));
     };
     for (name, v) in map {
-        if call == "importDocument" && name == "maxNodes" {
-            out.max_nodes = Some(
+        if call == "importDocument" && matches!(name.as_str(), "maxNodes" | "maxDepth") {
+            let count = Some(
                 v.as_u64()
                     .and_then(|n| usize::try_from(n).ok())
                     .ok_or_else(|| Error::option(name, "the value is not a count"))?,
             );
+            if name == "maxNodes" {
+                out.max_nodes = count;
+            } else {
+                out.max_depth = count;
+            }
             continue;
         }
         let Some(row) = option_rows().iter().find(|r| r["name"] == *name) else {

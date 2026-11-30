@@ -197,7 +197,7 @@ assert_eq!(report.pointer_for("/children/1/children/1"), Some("/content/1/conten
 
 Content from a stock Tiptap editor saves too: `colspan` and `rowspan` become the Carve spans, leading header rows become the head, a block-level `image` is an image paragraph, and an image with no alt text saves as `![](src)`.
 
-HTML import clamps `colspan` to 1,000 before building a table. To bound a caller's import, use `Carve::import_document_with_node_budget(html, &options, &loss_options, max_nodes)`. Parsed HTML nodes and every table slot covered by spans count toward `max_nodes`; exceeding it returns `Error::ImportLimit` without a tree. The JSON `importDocument` call accepts `"maxNodes"` in `options` for HTML and reports `ImportLimitError` on overflow.
+HTML import clamps `colspan` to 1,000 before building a table. To bound a caller's import, use `Carve::import_document_with_node_budget(html, &options, &loss_options, max_nodes)`. Parsed HTML nodes and every table slot covered by spans count toward `max_nodes`; exceeding it returns `Error::ImportLimit` without a tree. The JSON `importDocument` call accepts `"maxNodes"` in `options` for HTML and reports `ImportLimitError` on overflow. `Carve::import_document_with_budget(html, &options, &loss_options, ImportBudget { max_nodes, max_depth })` also bounds nesting: an element of the body's top level stands at depth 1, `html`, `head` and `body` do not count, and text and comments are leaves. A deeper element returns `Error::ImportDepthLimit`. The JSON call reads `"maxDepth"` next to `"maxNodes"`, and its `ImportLimitError` names the budget in `limit` (`nodes` or `depth`). Both budgets run before the engine's own depth guard.
 
 ## Extensions (provisional)
 

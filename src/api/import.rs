@@ -149,6 +149,16 @@ impl Default for LossOptions {
     }
 }
 
+/// The caller budgets of an HTML import: `maxNodes` (C2-M-114) and
+/// `maxDepth` (carve-js#5846). An element of the body's top level stands at
+/// depth 1; `html`, `head` and `body` do not count, and text and comments are
+/// leaves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ImportBudget {
+    pub max_nodes: Option<usize>,
+    pub max_depth: Option<usize>,
+}
+
 /// The imported tree, its canonical Carve source, and the record of the
 /// importer followed by that of the writer (C2-M-001, C2-T-005).
 #[derive(Debug, Clone)]
@@ -387,7 +397,7 @@ fn run(
     raw_html: bool,
     adapter: ImportAdapter,
     list_table: bool,
-    max_nodes: Option<usize>,
+    budget: ImportBudget,
     edges: crate::import::Edges,
 ) -> Result<crate::import::Imported, Error> {
     let refused = |r: crate::import::Refused| Error::ImportInput { message: r.0 };
@@ -395,12 +405,15 @@ fn run(
     let failed = |_| Error::ImportInput {
         message: "the import failed".into(),
     };
-    let parsed = std::panic::catch_unwind(|| crate::import::parse_html(html))
-        .map_err(failed)?
-        .map_err(refused)?;
-    if max_nodes.is_some_and(|limit| !crate::import::within_node_budget(&parsed, limit)) {
-        return Err(Error::ImportLimit);
-    }
+    let parsed = std::panic::catch_unwind(|| crate::import::parse_dom(html)).map_err(failed)?;
+    // The caller's budgets run before the engine's depth guard (carve-js#5846).
+    crate::import::within_budget(&parsed, budget.max_nodes, budget.max_depth).map_err(|limit| {
+        match limit {
+            crate::import::Limit::Nodes => Error::ImportLimit,
+            crate::import::Limit::Depth => Error::ImportDepthLimit,
+        }
+    })?;
+    let parsed = crate::import::within_engine_depth(parsed).map_err(refused)?;
     // A shallow tree builds on the caller's stack: the thread costs a fresh
     // stack mapping per call. wasm32 targets have no threads at all.
     let inline = parsed.depth <= INLINE_DEPTH || cfg!(target_family = "wasm");
@@ -469,7 +482,7 @@ impl super::Carve {
             opts.raw_html,
             opts.adapter,
             opts.list_table,
-            None,
+            ImportBudget::default(),
             crate::import::Edges::Html,
         )?;
         self.finish_import(imported, *opts, limits, Vec::new())
@@ -489,12 +502,34 @@ impl super::Carve {
         limits: &LossOptions,
         max_nodes: usize,
     ) -> Result<Imported, Error> {
+        let budget = ImportBudget {
+            max_nodes: Some(max_nodes),
+            max_depth: None,
+        };
+        self.import_document_with_budget(html, opts, limits, budget)
+    }
+
+    /// Import HTML with the caller budgets `maxNodes` (C2-M-114) and
+    /// `maxDepth` (carve-js#5846). Both run before the engine's own limits.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ImportLimit`] when the node budget is exceeded,
+    /// [`Error::ImportDepthLimit`] when an element nests deeper than
+    /// `max_depth`, or as [`Carve::import_document_with`] otherwise.
+    pub fn import_document_with_budget(
+        &self,
+        html: &str,
+        opts: &ImportOptions,
+        limits: &LossOptions,
+        budget: ImportBudget,
+    ) -> Result<Imported, Error> {
         let imported = run(
             html,
             opts.raw_html,
             opts.adapter,
             opts.list_table,
-            Some(max_nodes),
+            budget,
             crate::import::Edges::Html,
         )?;
         self.finish_import(imported, *opts, limits, Vec::new())
@@ -538,7 +573,7 @@ impl super::Carve {
         } else {
             crate::import::Edges::Markdown
         };
-        let mut imported = run(&html, true, opts.adapter, false, None, edges)?;
+        let mut imported = run(&html, true, opts.adapter, false, ImportBudget::default(), edges)?;
         imported.tree = super::hub::finish(imported.tree, &sink);
         if format == super::ImportFormat::Gfm {
             super::hub::resolve_abbreviations(&mut imported.tree);

@@ -73,7 +73,7 @@ pub use extension::{
 };
 pub use hub::ImportFormat;
 pub use import::{
-    ImportAdapter, ImportOptions, Imported, LossOptions, import_document,
+    ImportAdapter, ImportBudget, ImportOptions, Imported, LossOptions, import_document,
     try_migrate_markdown_for_directory, try_migrate_markdown_for_directory_with_destinations,
 };
 pub use incremental::{

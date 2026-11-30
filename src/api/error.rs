@@ -30,6 +30,9 @@ pub enum Error {
     ImportInput { message: String },
     /// `ImportLimitError`: the caller's HTML node budget was exceeded.
     ImportLimit,
+    /// `ImportLimitError` with limit `depth`: an HTML element nested deeper
+    /// than the caller's `maxDepth` (carve-js#5846).
+    ImportDepthLimit,
     /// `CarvePatchError`: a patch that cannot be applied; `path` points into
     /// the patch, or into the tree the patch gave (C2-A-167).
     Patch { path: String, reason: String },
@@ -60,7 +63,7 @@ impl Error {
             Self::Layout { .. } => "CarveLayoutError",
             Self::Write { .. } => "CarveWriteError",
             Self::ImportInput { .. } => "ImportInputError",
-            Self::ImportLimit => "ImportLimitError",
+            Self::ImportLimit | Self::ImportDepthLimit => "ImportLimitError",
             Self::Patch { .. } => "CarvePatchError",
             Self::Export { .. } => "CarveExportError",
         }
@@ -75,7 +78,19 @@ impl Error {
             Self::Render { .. } | Self::Export { .. } => "render-loss",
             Self::Tree(_) | Self::Layout { .. } | Self::Patch { .. } => "ast-json-invalid",
             Self::Write { .. } => "writer-refused",
-            Self::ImportInput { .. } | Self::ImportLimit => "import-input-invalid",
+            Self::ImportInput { .. } | Self::ImportLimit | Self::ImportDepthLimit => {
+                "import-input-invalid"
+            }
+        }
+    }
+
+    /// The budget an `ImportLimitError` names: `nodes` or `depth`.
+    #[must_use]
+    pub const fn import_limit(&self) -> Option<&'static str> {
+        match self {
+            Self::ImportLimit => Some("nodes"),
+            Self::ImportDepthLimit => Some("depth"),
+            _ => None,
         }
     }
 
@@ -127,6 +142,7 @@ impl std::fmt::Display for Error {
             } => write!(f, "writer {target}: {message}"),
             Self::ImportInput { message } => write!(f, "{message}"),
             Self::ImportLimit => write!(f, "HTML import nodes limit exceeded"),
+            Self::ImportDepthLimit => write!(f, "HTML import depth limit exceeded"),
             Self::Export { diagnostics } => {
                 let codes: Vec<&str> = diagnostics.iter().map(|e| e.code.as_str()).collect();
                 let n = diagnostics.len();
