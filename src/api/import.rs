@@ -604,7 +604,14 @@ impl super::Carve {
         } else {
             crate::import::Edges::Markdown
         };
-        let mut imported = run(&html, true, opts.adapter, false, ImportBudget::default(), edges)?;
+        let mut imported = run(
+            &html,
+            true,
+            opts.adapter,
+            false,
+            ImportBudget::default(),
+            edges,
+        )?;
         imported.tree = super::hub::finish(imported.tree, &sink);
         if let Some(ids) = published_ids {
             heading_ids::apply(&mut imported.tree, ids)?;
@@ -613,20 +620,7 @@ impl super::Carve {
             super::hub::resolve_abbreviations(&mut imported.tree);
         }
         imported.facts = None;
-        // The library's own line breaks are no whitespace of the input, and a
-        // range would index the intermediate HTML.
-        imported
-            .diagnostics
-            .retain(|e| e.code != "import-whitespace-normalized");
-        for e in &mut imported.diagnostics {
-            if e.code.starts_with("import-") {
-                e.range = None;
-            }
-        }
-        if !sink.trimmed_raw_lines.is_empty() {
-            let rows = trimmed_raw_spans(input, &sink.trimmed_raw_lines);
-            imported.diagnostics.splice(0..0, rows);
-        }
+        hub_diagnostics(&mut imported.diagnostics, input, format, &sink);
         if repair_local_fragments && has_local_fragment {
             imported
                 .diagnostics
@@ -699,6 +693,30 @@ impl super::Carve {
             diagnostics,
             suppressed_diagnostics,
         })
+    }
+}
+
+/// The record of a hub import in terms of the foreign input.
+fn hub_diagnostics(
+    diagnostics: &mut Vec<Entry>,
+    input: &str,
+    format: super::ImportFormat,
+    sink: &super::hub::Sink,
+) {
+    // The library's own line breaks are no whitespace of the input, and a
+    // range would index the intermediate HTML.
+    diagnostics.retain(|e| e.code != "import-whitespace-normalized");
+    for e in diagnostics.iter_mut() {
+        if e.code.starts_with("import-") {
+            e.range = None;
+        }
+    }
+    if !sink.trimmed_raw_lines.is_empty() {
+        let rows = trimmed_raw_spans(input, &sink.trimmed_raw_lines);
+        diagnostics.splice(0..0, rows);
+    }
+    if format == super::ImportFormat::Djot {
+        diagnostics.extend(sink.djot_notes.losses(input));
     }
 }
 

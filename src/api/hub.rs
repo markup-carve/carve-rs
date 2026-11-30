@@ -7,6 +7,7 @@
 mod abbreviations;
 mod angles;
 pub(crate) mod assess;
+pub(super) mod djot_notes;
 mod recovery;
 mod tildes;
 
@@ -54,6 +55,8 @@ pub(crate) struct Sink {
     references: super::gfm::Evidence,
     abbreviations: Vec<abbreviations::Evidence>,
     djot_positions: Vec<(String, usize)>,
+    /// carve#7166: the definitions of the Djot input that carry attributes.
+    pub(super) djot_notes: djot_notes::Notes,
     djot_numbers: HashMap<String, usize>,
     djot_break: Option<String>,
     is_djot: bool,
@@ -1618,6 +1621,7 @@ fn alert<'a>(arena: &'a comrak::Arena<'a>, quote: comrak::nodes::Node<'a>) {
 
 /// Keep an unspellable empty Djot code event as its literal marker.
 fn next_djot_event<'s>(
+    notes: &mut djot_notes::Notes,
     parser: &mut std::iter::Peekable<
         impl Iterator<Item = (crate::jotdown::Event<'s>, std::ops::Range<usize>)>,
     >,
@@ -1625,6 +1629,7 @@ fn next_djot_event<'s>(
 ) -> Option<crate::jotdown::Event<'s>> {
     use crate::jotdown::{Container, Event};
     let (event, span) = parser.next()?;
+    notes.see(&event, &span, source);
     // An empty Djot code event cannot be spelled as a Carve code span. Keep
     // its source marker as text before the HTML importer drops empty code.
     if matches!(event, Event::Start(Container::Verbatim, _))
@@ -1653,7 +1658,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let mut parser = crate::jotdown::Parser::new(input)
         .into_offset_iter()
         .peekable();
-    while let Some(event) = next_djot_event(&mut parser, input) {
+    while let Some(event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
         if let Some((format, text)) = raw.as_mut() {
             match event {
                 Event::Str(s) => text.push_str(&s),
