@@ -176,17 +176,17 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
         .smart_typography
         .then_some(options.quote_glyphs.as_ref())
         .flatten();
-    let _ = crate::resolve::plain::with_text_quotes(text_quotes, || {
-        crate::resolve_tree_unflattened(&mut doc, &resolve_opts, &arena)
+    let xref_text = crate::resolve::plain::with_text_quotes(text_quotes, || {
+        let _ = crate::resolve_tree_unflattened(&mut doc, &resolve_opts, &arena);
+        crate::html::xref_targets_with_quotes(
+            &doc,
+            &resolve_opts,
+            options.quote_glyphs.as_ref(),
+            options.smart_typography,
+        )
+        .into_iter()
+        .collect()
     });
-    let xref_text = crate::html::xref_targets_with_quotes(
-        &doc,
-        &resolve_opts,
-        options.quote_glyphs.as_ref(),
-        options.smart_typography,
-    )
-    .into_iter()
-    .collect();
     let value = crate::api::writer::tree_value(&crate::to_json(&doc))?;
     let mut x = common::Exporter::new(target, &value, xref_text, options);
     if let Some(budget) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {
