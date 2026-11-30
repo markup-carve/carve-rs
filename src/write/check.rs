@@ -2028,6 +2028,81 @@ pub fn group_openers_before<'t>(
     scan_group_openers(w, &texts, only)
 }
 
+const MAX_CHAIN_PERIOD: usize = 4;
+
+/// The escapes that continue `steps` where they repeat with a period: each next escape sits at the offset of the
+/// escape one period back, in the text node a constant stride later that holds the same text.
+pub fn periodic_chain_openers<'t>(
+    w: &Writer<'t>,
+    group: Arr<'t>,
+    steps: &[(N<'t>, usize)],
+) -> Vec<(N<'t>, usize)> {
+    if steps.len() < 4 {
+        return Vec::new();
+    }
+    let mut pending: Vec<N<'t>> = group.iter().rev().collect();
+    let mut texts = Vec::new();
+    while let Some(node) = pending.pop() {
+        if ty(node) == "text" {
+            texts.push(node);
+        }
+        let mut slots = Vec::new();
+        super::node::for_each_slot(node, true, &mut |kids, _, _| slots.extend(kids.iter()));
+        pending.extend(slots.into_iter().rev());
+    }
+    let index: AddrMap<usize, usize> = texts.iter().enumerate().map(|(i, &n)| (id(n), i)).collect();
+    let Some(keyed) = steps
+        .iter()
+        .map(|&(node, at)| index.get(&id(node)).map(|&i| (i, at)))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Vec::new();
+    };
+    (1..=MAX_CHAIN_PERIOD)
+        .find_map(|period| chain_stride(&texts, &keyed, period).map(|stride| (period, stride)))
+        .map_or_else(Vec::new, |(period, stride)| {
+            extend_chain(w, &texts, keyed, period, stride)
+        })
+}
+
+/// The text node stride of `keyed` repeating with `period` over its last two periods, at least four steps.
+fn chain_stride(texts: &[N<'_>], keyed: &[(usize, usize)], period: usize) -> Option<usize> {
+    let window = (2 * period).max(4);
+    let tail = keyed.get(keyed.len().checked_sub(window)?..)?;
+    let (last, back) = (tail.last()?, tail.get(tail.len() - 1 - period)?);
+    let stride = last.0.checked_sub(back.0).filter(|&d| d > 0)?;
+    let same =
+        |a: usize, b: usize| texts.get(a).map(|&n| text(n)) == texts.get(b).map(|&n| text(n));
+    tail.iter()
+        .zip(tail.iter().skip(period))
+        .all(|(then, now)| now.1 == then.1 && now.0 == then.0 + stride && same(now.0, then.0))
+        .then_some(stride)
+}
+
+fn extend_chain<'t>(
+    w: &Writer<'t>,
+    texts: &[N<'t>],
+    mut keyed: Vec<(usize, usize)>,
+    period: usize,
+    stride: usize,
+) -> Vec<(N<'t>, usize)> {
+    let mut next = Vec::new();
+    while let Some(&(from, at)) = keyed.get(keyed.len() - period) {
+        let (Some(&node), Some(&analog)) = (texts.get(from + stride), texts.get(from)) else {
+            break;
+        };
+        if text(node) != text(analog) {
+            break;
+        }
+        keyed.push((from + stride, at));
+        // An escape the group already holds is no step of its own.
+        if !w.escapes_of(node).contains(&at) {
+            next.push((node, at));
+        }
+    }
+    next
+}
+
 fn scan_group_openers<'t>(w: &Writer<'t>, texts: &[N<'t>], only: Bracket<'t>) -> Vec<Bracket<'t>> {
     let mut openers = Vec::new();
     let mut depth = 0;
