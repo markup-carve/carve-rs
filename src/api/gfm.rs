@@ -85,7 +85,33 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
             }
         }
     }
+    drop_unspellable_definitions(&mut evidence);
     evidence
+}
+
+/// A destination with whitespace has no definition spelling; its references stay inline links.
+fn drop_unspellable_definitions(evidence: &mut Evidence) {
+    let mut dropped = HashSet::new();
+    evidence.definitions.retain(|definition| {
+        let keep = !definition.href.contains(char::is_whitespace);
+        if !keep {
+            dropped.insert(definition.key.to_lowercase());
+        }
+        keep
+    });
+    if dropped.is_empty() {
+        return;
+    }
+    for entry in &mut evidence.media {
+        if entry
+            .key
+            .as_ref()
+            .is_some_and(|key| dropped.contains(&key.to_lowercase()))
+        {
+            entry.key = None;
+            entry.form = None;
+        }
+    }
 }
 
 fn mark_literal_lines(text: &str, pos: Sourcepos, lines: &[&str], marked: &mut HashSet<usize>) {
