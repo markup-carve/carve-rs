@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use super::kit::{
     self, array, attrs_of, carve_of, clean, str_of, tree_fields, type_of, typed, with,
 };
+use super::legacy::{self, Spelled};
 use super::{
     Context, IgnoredAttribute, Mapping, MappingEntry, Position, ProseMirrorError,
     ProseMirrorOptions,
@@ -31,6 +32,11 @@ const READ: &[(&str, &[&str])] = &[
     ("carveAdmonition", &["kind"]),
     ("carveMath", &["value", "display"]),
     ("carveFootnoteRef", &["key"]),
+    ("mention", &["mentionSuggestionChar"]),
+    ("carveMention", &["mentionSuggestionChar"]),
+    ("carveTag", &["mentionSuggestionChar"]),
+    ("carveLiteral", &["content"]),
+    ("carveCommentInline", &["content", "block", "delimited"]),
 ];
 
 /// Values the kit's own extensions give every node or mark of a type, which
@@ -53,6 +59,7 @@ pub(super) struct Saver {
     mapping: Arc<Mapping>,
     pointers: BTreeMap<String, String>,
     ignored: Vec<IgnoredAttribute>,
+    spelled: Spelled,
 }
 
 fn invalid(message: String) -> ProseMirrorError {
@@ -65,6 +72,7 @@ impl Saver {
             mapping: Arc::new(options.mapping.clone()),
             pointers: BTreeMap::new(),
             ignored: Vec::new(),
+            spelled: Spelled::default(),
         }
     }
 
@@ -180,7 +188,7 @@ impl Saver {
 
     /// The attributes a node or mark reads: a declared mapping its own, a
     /// callback all of them.
-    fn reads(&self, ty: &str, attrs: &Node, path: &str) -> Vec<String> {
+    fn reads(&mut self, ty: &str, attrs: &Node, path: &str) -> Vec<String> {
         let is_mark = path
             .rsplit_once("/marks/")
             .is_some_and(|(_, tail)| !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()));
@@ -192,11 +200,15 @@ impl Saver {
         match host {
             Some(MappingEntry::Declared { attributes, .. }) => attributes.clone(),
             Some(MappingEntry::Callback { .. }) => attrs.keys().cloned().collect(),
-            None => READ
-                .iter()
-                .find(|(t, _)| *t == ty)
-                .map(|(_, r)| r.iter().map(|s| (*s).to_string()).collect())
-                .unwrap_or_default(),
+            None => {
+                let mut read: Vec<String> = READ
+                    .iter()
+                    .find(|(t, _)| *t == ty)
+                    .map(|(_, r)| r.iter().map(|s| (*s).to_string()).collect())
+                    .unwrap_or_default();
+                read.extend(self.spelled.carried(ty, attrs));
+                read
+            }
         }
     }
 
@@ -600,14 +612,22 @@ impl Saver {
     }
 
     fn cell(&mut self, pm: &Node, pointer: &str) -> Result<Node> {
-        let content = content(pm);
-        let single = content.iter().filter(|c| !is_placeholder(c)).count() == 1;
+        let content = cell_content(content(pm));
+        let single = content.iter().filter(|(_, c)| !is_placeholder(c)).count() == 1;
         let mut children = Vec::new();
-        for (at, child) in content.iter().enumerate() {
+        for (at, child) in &content {
             if is_placeholder(child) {
                 continue;
             }
-            let Some(mut node) = self.block(child, &format!("{pointer}/content/{at}"))? else {
+            let node = if child.contains_key(RUN) {
+                let mut p = typed("paragraph");
+                let inlines = self.inlines_at(&self::content(child), pointer, *at)?;
+                p.insert("children".into(), array(inlines));
+                Some(tag(p, pointer))
+            } else {
+                self.block(child, &format!("{pointer}/content/{at}"))?
+            };
+            let Some(mut node) = node else {
                 continue;
             };
             let inline = matches!(type_of(child).as_str(), "paragraph" | "image");
@@ -636,26 +656,12 @@ impl Saver {
     /// Rebuilds the nested inline containers from the marks of each leaf: a
     /// longer run opens outside a shorter one.
     fn inlines(&mut self, content: &[Node], base: &str) -> Result<Vec<Node>> {
-        let mut leaves = Vec::with_capacity(content.len());
-        for (at, pm) in content.iter().enumerate() {
-            let pointer = format!("{base}/content/{at}");
-            let mut marks = Vec::new();
-            let mut mark_pointers = Vec::new();
-            for (index, mark) in kit::nodes(pm.get("marks")).into_iter().enumerate() {
-                if type_of(&mark) != "code" {
-                    mark_pointers.push(format!("{pointer}/marks/{index}"));
-                    marks.push(mark);
-                }
-            }
-            let keys = marks.iter().map(mark_key).collect();
-            leaves.push(Leaf {
-                pm: pm.clone(),
-                pointer,
-                marks,
-                mark_pointers,
-                keys,
-            });
-        }
+        self.inlines_at(content, base, 0)
+    }
+
+    /// [`Self::inlines`] of content that starts at `offset` in the node at `base`.
+    fn inlines_at(&mut self, content: &[Node], base: &str, offset: usize) -> Result<Vec<Node>> {
+        let leaves = self.leaves(content, base, offset);
         let mut runs: Vec<BTreeMap<String, usize>> = vec![BTreeMap::new(); leaves.len()];
         for index in (0..leaves.len()).rev() {
             let next = runs.get(index + 1).cloned().unwrap_or_default();
@@ -698,7 +704,7 @@ impl Saver {
             let id = built.len();
             let node = match mapping.node(&type_of(&leaf.pm)) {
                 Some(host) => self.save_mapped(&leaf.pm, host, Position::Inline, &leaf.pointer)?,
-                None => leaf_node(&leaf.pm)?,
+                None => leaf_node(&leaf.pm, &mut self.spelled)?,
             };
             built.push(tag(node, &leaf.pointer));
             kids.entry(stack.last().map(|(_, id)| *id))
@@ -706,6 +712,34 @@ impl Saver {
                 .push(id);
         }
         Ok(assemble(&built, &kids, None))
+    }
+
+    /// Each inline node with its pointer and the marks that wrap it.
+    fn leaves(&self, content: &[Node], base: &str, offset: usize) -> Vec<Leaf> {
+        let mut leaves = Vec::with_capacity(content.len());
+        for (at, pm) in content.iter().enumerate() {
+            let pointer = format!("{base}/content/{}", at + offset);
+            if Spelled::is_nameless(pm) && self.mapping.node(&type_of(pm)).is_none() {
+                continue;
+            }
+            let mut marks = Vec::new();
+            let mut mark_pointers = Vec::new();
+            for (index, mark) in kit::nodes(pm.get("marks")).into_iter().enumerate() {
+                if type_of(&mark) != "code" {
+                    mark_pointers.push(format!("{pointer}/marks/{index}"));
+                    marks.push(mark);
+                }
+            }
+            let keys = marks.iter().map(mark_key).collect();
+            leaves.push(Leaf {
+                pm: pm.clone(),
+                pointer,
+                marks,
+                mark_pointers,
+                keys,
+            });
+        }
+        leaves
     }
 
     fn mark_node(&mut self, mark: &Node) -> Result<Node> {
@@ -819,6 +853,39 @@ struct Leaf {
 struct Fresh {
     order: usize,
     key: String,
+}
+
+/// Marks a paragraph made of the inline nodes a 0.1 cell held directly.
+const RUN: &str = "$run";
+
+/// The cell's children by content index. A run of inline nodes kept directly in a cell is one paragraph marked
+/// [`RUN`], at the index of its first node.
+fn cell_content(content: Vec<Node>) -> Vec<(usize, Node)> {
+    let mut out = Vec::new();
+    let mut run: Option<(usize, Vec<Value>)> = None;
+    for (at, child) in content.into_iter().enumerate() {
+        if legacy::is_inline_leaf(child.get("type").and_then(Value::as_str).unwrap_or("")) {
+            run.get_or_insert_with(|| (at, Vec::new()))
+                .1
+                .push(Value::Object(child));
+            continue;
+        }
+        if let Some((first, nodes)) = run.take() {
+            out.push((first, run_paragraph(nodes)));
+        }
+        out.push((at, child));
+    }
+    if let Some((first, nodes)) = run {
+        out.push((first, run_paragraph(nodes)));
+    }
+    out
+}
+
+fn run_paragraph(nodes: Vec<Value>) -> Node {
+    let mut p = typed("paragraph");
+    p.insert(RUN.into(), Value::Bool(true));
+    p.insert("content".into(), Value::Array(nodes));
+    p
 }
 
 fn content(pm: &Node) -> Vec<Node> {
@@ -1124,7 +1191,7 @@ fn assemble(
     out
 }
 
-fn leaf_node(pm: &Node) -> Result<Node> {
+fn leaf_node(pm: &Node, spelled: &mut Spelled) -> Result<Node> {
     let carve = carve_of(pm);
     let attrs = attrs_of(pm);
     let ty = type_of(pm);
@@ -1155,6 +1222,9 @@ fn leaf_node(pm: &Node) -> Result<Node> {
         }
         "carveInline" => kit::map(Some(&clean(&Value::Object(carve)))),
         _ => {
+            if let Some(node) = spelled.leaf(pm) {
+                return Ok(node);
+            }
             return Err(invalid(format!(
                 "ProseMirrorToCarve: no Carve node for the ProseMirror inline \"{ty}\""
             )));
