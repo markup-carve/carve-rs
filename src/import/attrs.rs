@@ -2,8 +2,8 @@
 //! mapping of C2-M-052.
 
 use super::dom::{Dom, Id};
+use super::value::{Map, Value};
 use super::{Code, Cx};
-use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -20,10 +20,11 @@ pub(crate) enum Treatment {
 fn table() -> &'static HashMap<String, Treatment> {
     static TABLE: OnceLock<HashMap<String, Treatment>> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let data: Value = serde_json::from_str(include_str!("../../spec-data/import-html.json"))
-            .unwrap_or_default();
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../spec-data/import-html.json"))
+                .unwrap_or_default();
         data.get("elements")
-            .and_then(Value::as_array)
+            .and_then(serde_json::Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(|row| {
@@ -272,7 +273,7 @@ pub(crate) struct Mapped {
 }
 
 impl Mapped {
-    pub fn apply(&self, m: &mut Map<String, Value>) {
+    pub fn apply(&self, m: &mut Map) {
         if let Some(a) = self.attrs.to_value() {
             m.insert("attrs".into(), a);
         }

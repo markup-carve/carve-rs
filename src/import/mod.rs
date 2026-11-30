@@ -12,11 +12,12 @@ mod notes;
 pub(crate) mod parse;
 mod snippets;
 mod template;
+pub(crate) mod value;
 
 use crate::api::{Entry, Range};
 use dom::{Dom, Id};
-use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use value::{Map, Value, arr, obj};
 
 /// C2-A-171: the deepest foreign tree read; a list and its item take two
 /// levels per block level, and inline content nests below.
@@ -470,18 +471,18 @@ fn document_of(cx: &Cx, children: Vec<Value>) -> Value {
     }
     doc.insert(
         "extensions".into(),
-        json!([
-            { "name": "carve.source", "version": "1", "required": false, "slots": [] },
-            { "name": "carve.style", "version": "1", "required": false, "slots": [] },
-        ]),
+        arr![
+            obj! { "name" => "carve.source", "version" => "1", "required" => false, "slots" => Vec::<Value>::new() },
+            obj! { "name" => "carve.style", "version" => "1", "required" => false, "slots" => Vec::<Value>::new() },
+        ],
     );
     doc.insert(
         "data".into(),
-        json!({ "carve.source": {
-            "format": "html",
-            "locator": { "part": "input" },
-            "importer": { "name": "carve-import", "version": "0.0.0" },
-        }}),
+        obj! { "carve.source" => obj! {
+            "format" => "html",
+            "locator" => obj! { "part" => "input" },
+            "importer" => obj! { "name" => "carve-import", "version" => "0.0.0" },
+        }},
     );
     Value::Object(doc)
 }

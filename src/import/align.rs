@@ -1,7 +1,7 @@
 //! C2-B-213 read backwards: a render writes on every cell the alignment it
 //! resolves from the cell, the head and the column.
 
-use serde_json::Value;
+use super::value::Value;
 use std::collections::BTreeMap;
 
 pub(crate) struct Placed {
@@ -68,10 +68,7 @@ pub(crate) fn grid_width(cells: &[Placed]) -> usize {
         .unwrap_or(0)
 }
 
-fn cell_mut(
-    table: &mut Value,
-    (g, r, c): (usize, usize, usize),
-) -> Option<&mut serde_json::Map<String, Value>> {
+fn cell_mut(table: &mut Value, (g, r, c): (usize, usize, usize)) -> Option<&mut super::value::Map> {
     table
         .get_mut("children")?
         .get_mut(g)?
@@ -159,7 +156,7 @@ fn give_columns(table: &mut Value, mut by_column: Vec<(usize, Vec<&Placed>)>, ax
         else {
             return;
         };
-        column.insert(axis.to_string(), value.into());
+        column.insert(axis.to_string().into(), value.into());
         for p in &entries {
             if let Some(cell) = cell_mut(table, p.at) {
                 cell.remove(axis);

@@ -250,10 +250,10 @@ pub(crate) type PlacedRow = (usize, usize, Vec<RowSlot>);
 
 /// The slots of each row of a JSON `table` with the marks of C2-W-145, by group and row index,
 /// and the pointers of the cells whose row span has no spelling.
-pub(crate) fn table_slots(table: &Value) -> (Vec<PlacedRow>, Vec<String>) {
+pub(crate) fn table_slots(table: V<'_>) -> (Vec<PlacedRow>, Vec<String>) {
     let mut out = Vec::new();
     let mut unspelled = Vec::new();
-    for (g, group) in groups(V::Json(table)) {
+    for (g, group) in groups(table) {
         let mut marks = GroupMarks::default();
         for (r, row) in rows(group) {
             let slots = match marks.row(row, &format!("/children/{g}/children/{r}"), &mut unspelled)

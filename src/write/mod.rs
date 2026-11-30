@@ -37,6 +37,7 @@ pub(crate) fn visible_attributes(node: &serde_json::Value) -> String {
 
 use crate::api::{Entry, Range};
 use crate::hash::{AddrMap, AddrSet};
+use crate::import::value::Value as Imp;
 use crate::view::{Arr, V};
 use check::{Check, Chunk, compare_blocks, escape_at, escape_openers, exhausted, extend_chains};
 use node::{N, children, has, id, span, text, ty};
@@ -793,7 +794,7 @@ impl JsonFacts {
                     .fold(2, |sum: usize, item| sum.saturating_add(self.visit(item)))
             }
             Value::Object(map) => {
-                self.read(map);
+                self.read(V::Json(value));
                 map.values()
                     .fold(2, |sum: usize, item| sum.saturating_add(self.visit(item)))
             }
@@ -804,7 +805,7 @@ impl JsonFacts {
     /// [`JsonFacts::of`] in one pass without recursion, `None` where a path of `doc` holds more than `limit`
     /// nodes of the kinds `nests` counts as nesting blocks or inlines.
     pub(crate) fn checked(
-        doc: &Value,
+        doc: &Imp,
         limit: usize,
         nests: impl Fn(&str) -> (bool, bool),
     ) -> Option<Self> {
@@ -812,19 +813,20 @@ impl JsonFacts {
         let mut pending = vec![(doc, 0usize, 0usize)];
         while let Some((value, blocks, inlines)) = pending.pop() {
             facts.estimate = facts.estimate.saturating_add(match value {
-                Value::String(s) => s.len().saturating_mul(2).saturating_add(2),
+                Imp::String(s) => s.len().saturating_mul(2).saturating_add(2),
                 _ => 2,
             });
             match value {
-                Value::Array(items) => {
+                Imp::Array(items) => {
                     if !facts.adjacent_plain_text {
-                        facts.adjacent_plain_text =
-                            items.windows(2).any(|pair| pair.iter().all(is_plain_text));
+                        facts.adjacent_plain_text = items
+                            .windows(2)
+                            .any(|pair| pair.iter().all(is_plain_imp_text));
                     }
                     pending.extend(items.iter().rev().map(|v| (v, blocks, inlines)));
                 }
-                Value::Object(map) => {
-                    let (block, inline) = nests(facts.read(map));
+                Imp::Object(map) => {
+                    let (block, inline) = nests(facts.read(V::Imp(value)));
                     let blocks = blocks + usize::from(block);
                     let inlines = inlines + usize::from(inline);
                     if blocks > limit || inlines > limit {
@@ -865,14 +867,9 @@ impl JsonFacts {
 
     /// The checks on one object, its type returned. Only the keys its type needs are looked up: each key
     /// compared is a read of its own allocation.
-    fn read<'v>(&mut self, map: &'v serde_json::Map<String, Value>) -> &'v str {
-        let field = |key: &str| map.iter().find(|(k, _)| k.as_str() == key).map(|(_, v)| v);
-        let kind = map
-            .iter()
-            .rev()
-            .find(|(k, _)| k.as_str() == "type")
-            .and_then(|(_, v)| v.as_str())
-            .unwrap_or("");
+    fn read<'v>(&mut self, node: V<'v>) -> &'v str {
+        let field = |key: &str| node.get(key);
+        let kind = node.ty().as_str().unwrap_or("");
         if let Some(n) = COUNTED
             .binary_search(&kind)
             .ok()
@@ -888,32 +885,31 @@ impl JsonFacts {
         if !self.attribute_lines {
             self.attribute_lines = attrs
                 .and_then(|a| a.get("keyValues"))
-                .and_then(Value::as_array)
+                .and_then(V::as_array)
                 .is_some_and(|pairs| {
-                    pairs.iter().any(|pair| {
-                        pair.get(1)
-                            .and_then(Value::as_str)
-                            .is_some_and(|v| v.contains('\n'))
-                    })
+                    pairs
+                        .iter()
+                        .any(|pair| pair.item(1).as_str().is_some_and(|v| v.contains('\n')))
                 });
         }
         match kind {
             "text" => {
-                if let Some(text) = field("value").and_then(Value::as_str) {
+                if let Some(text) = field("value").and_then(V::as_str) {
                     self.spaced_text |= text.ends_with([' ', '\t']);
                     self.mark_text |= text.bytes().any(pairs::is_asked_byte);
                 }
             }
             "table_cell" => {
-                let counted = |v: Option<&Value>| v.and_then(Value::as_i64).unwrap_or(1) > 1;
+                let counted = |v: Option<V<'_>>| v.and_then(V::as_i64).unwrap_or(1) > 1;
                 self.counts |= counted(field("colspan")) || counted(field("rowspan"));
                 self.span_marks |= field("span").is_some();
             }
             "link" => {
                 self.caret_link |= field("children")
-                    .and_then(|c| c.get(0))
+                    .and_then(V::as_array)
+                    .and_then(Arr::first)
                     .and_then(|t| t.get("value"))
-                    .and_then(Value::as_str)
+                    .and_then(V::as_str)
                     .is_some_and(|t| t.starts_with('^'));
             }
             _ => {}
@@ -1199,6 +1195,15 @@ fn is_plain_text(node: &Value) -> bool {
     })
 }
 
+/// [`is_plain_text`] of an import value.
+fn is_plain_imp_text(node: &Imp) -> bool {
+    node.as_object().is_some_and(|m| {
+        m.len() == 2
+            && m.get("type").and_then(Imp::as_str) == Some("text")
+            && m.get("value").and_then(Imp::as_str).is_some()
+    })
+}
+
 fn has_adjacent_plain_text(value: &Value) -> bool {
     match value {
         Value::Object(fields) => fields.values().any(has_adjacent_plain_text),
@@ -1267,6 +1272,24 @@ pub(crate) fn write_value_with(
     }
     written_losses.extend(losses);
     (source, in_document_order(V::Json(doc), written_losses))
+}
+
+/// [`write_value_with`] of the importer's tree, read in place. A tree that one of the rewrites
+/// before the write changes (text coalescing, attribute lines, trims) is written from its
+/// `serde_json` copy.
+pub(crate) fn write_imported(
+    doc: &Imp,
+    settings: &Settings,
+    facts: JsonFacts,
+) -> (String, Vec<Entry>) {
+    if facts.attribute_lines
+        || facts.adjacent_plain_text
+        || (facts.spaced_text && trim::has_trim_target(doc))
+    {
+        return write_value_with(&doc.to_json(), settings, facts);
+    }
+    let pool = Pool::new();
+    write_trimmed(V::Imp(doc), &pool, settings, None, Some(&facts))
 }
 
 /// [`write_value`] of a view; `pool` outlives the tree.
@@ -2516,6 +2539,8 @@ struct SavedGroup<'t> {
 fn node_ids(v: V<'_>, out: &mut Vec<usize>) {
     if let V::Json(value) = v {
         json_node_ids(value, out);
+    } else if let V::Imp(value) = v {
+        json_node_ids(value, out);
     } else if let V::Pos(_) | V::Attrs(_) | V::Marker(_) | V::Task(_) = v {
         // Only scalars and arrays of strings below.
         out.push(id(v));
@@ -2530,14 +2555,14 @@ fn node_ids(v: V<'_>, out: &mut Vec<usize>) {
 }
 
 /// [`node_ids`] of a JSON value, walked without the view.
-fn json_node_ids(value: &Value, out: &mut Vec<usize>) {
-    match value {
-        Value::Array(items) => items.iter().for_each(|item| json_node_ids(item, out)),
-        Value::Object(map) => {
-            out.push(id(V::Json(value)));
-            map.values().for_each(|item| json_node_ids(item, out));
+fn json_node_ids<J: crate::view::JsonTree>(value: &J, out: &mut Vec<usize>) {
+    if let Some(items) = value.items() {
+        for item in items {
+            json_node_ids(item, out);
         }
-        _ => {}
+    } else if let Some(entries) = value.entries() {
+        out.push(id(value.view()));
+        entries.for_each(|(_, item)| json_node_ids(item, out));
     }
 }
 
@@ -5565,7 +5590,7 @@ mod json_facts_tests {
             if let Some(html) = case.pointer("/expected/html").and_then(Value::as_str)
                 && let Ok(imported) = crate::import::import_html(html, false, true)
             {
-                out.push(imported.tree);
+                out.push(imported.tree.into_json());
             }
         }
         out
@@ -5602,7 +5627,8 @@ mod json_facts_tests {
                     f.estimate,
                 )
             };
-            let checked = JsonFacts::checked(tree, usize::MAX, |_| (false, false));
+            let imported = crate::import::value::Value::from(tree.clone());
+            let checked = JsonFacts::checked(&imported, usize::MAX, |_| (false, false));
             assert_eq!(checked.map(fields), Some(fields(facts)), "{tree}");
         }
     }
@@ -5628,8 +5654,9 @@ mod json_facts_tests {
             v
         };
         let quotes = |kind: &str| (kind == "block_quote", false);
-        assert!(JsonFacts::checked(&nested(3), 3, quotes).is_some());
-        assert!(JsonFacts::checked(&nested(4), 3, quotes).is_none());
+        let imported = |depth| crate::import::value::Value::from(nested(depth));
+        assert!(JsonFacts::checked(&imported(3), 3, quotes).is_some());
+        assert!(JsonFacts::checked(&imported(4), 3, quotes).is_none());
     }
 }
 

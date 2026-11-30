@@ -1763,7 +1763,7 @@ pub(super) fn import_notes(synthetic: &str, math: bool) -> Option<Value> {
     )
     .ok()?;
     sink.references.notes.clear();
-    Some(finish(imported.tree, &sink))
+    Some(finish(imported.tree.into_json(), &sink))
 }
 
 /// The tree of the HTML importer with the frontmatter in front and each raw

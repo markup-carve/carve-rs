@@ -4,7 +4,7 @@
 use super::Cx;
 use super::dom::Id;
 use super::notes::is_footnote_section;
-use serde_json::Value;
+use super::value::Value;
 
 fn without_pos(v: &mut Value) {
     match v {
@@ -20,8 +20,12 @@ fn without_pos(v: &mut Value) {
 
 /// The definitions of `ty` a template text holds, or `None` where it holds anything else.
 fn definitions(text: &str, ty: &str) -> Option<Vec<Value>> {
-    let tree: Value =
-        serde_json::from_str(&crate::tree_json(text, &crate::Options::default())).ok()?;
+    let tree: Value = serde_json::from_str::<serde_json::Value>(&crate::tree_json(
+        text,
+        &crate::Options::default(),
+    ))
+    .ok()?
+    .into();
     let mut out = Vec::new();
     for child in tree
         .get("children")

@@ -5,6 +5,7 @@
 
 use super::facts::Entry;
 use super::node::slot_paths;
+use crate::view::JsonTree;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -73,8 +74,8 @@ pub(super) fn has_spaced_text(value: &Value) -> bool {
 }
 
 /// Check the same line positions that `trim_list` can change before copying a tree.
-fn has_trim_target(node: &Value) -> bool {
-    let kind = ty(node);
+pub(super) fn has_trim_target<J: JsonTree>(node: &J) -> bool {
+    let kind = kind(node);
     let holder = LINE_HOLDERS.contains(&kind);
     slot_paths(kind).iter().any(|path| {
         let children = matches!(path.as_slice(), [only] if only == "children");
@@ -82,30 +83,34 @@ fn has_trim_target(node: &Value) -> bool {
     })
 }
 
-fn has_trim_target_path(value: &Value, parts: &[String], line_end: bool) -> bool {
+fn has_trim_target_path<J: JsonTree>(value: &J, parts: &[String], line_end: bool) -> bool {
     let Some((first, rest)) = parts.split_first() else {
-        if let Some(items) = value.as_array() {
+        if let Some(items) = value.items() {
             return items.iter().enumerate().any(|(i, item)| {
                 line_end_text(items, i, line_end).is_some()
-                    || (ty(item) != "text" && has_trim_target(item))
+                    || (kind(item) != "text" && has_trim_target(item))
             });
         }
-        return value.get("type").is_some() && ty(value) != "text" && has_trim_target(value);
+        return value.field("type").is_some() && kind(value) != "text" && has_trim_target(value);
     };
     if first == "*" {
-        return match value {
-            Value::Array(items) => items
+        if let Some(items) = value.items() {
+            return items
                 .iter()
-                .any(|item| has_trim_target_path(item, rest, line_end)),
-            Value::Object(map) => map
-                .values()
-                .any(|item| has_trim_target_path(item, rest, line_end)),
-            _ => false,
-        };
+                .any(|item| has_trim_target_path(item, rest, line_end));
+        }
+        return value.entries().is_some_and(|mut entries| {
+            entries.any(|(_, item)| has_trim_target_path(item, rest, line_end))
+        });
     }
     value
-        .get(first)
+        .field(first)
         .is_some_and(|inner| has_trim_target_path(inner, rest, line_end))
+}
+
+/// [`ty`] of either JSON form.
+fn kind<J: JsonTree>(v: &J) -> &str {
+    v.field("type").and_then(J::string).unwrap_or("")
 }
 
 fn ty(v: &Value) -> &str {
@@ -191,20 +196,20 @@ fn trim_path(v: &mut Value, parts: &[String], at: &str, line_end: bool, run: &mu
 }
 
 /// The text `items[i]` with its line-end spaces and tabs, or `None` where it ends no line or has none.
-fn line_end_text(items: &[Value], i: usize, line_end: bool) -> Option<usize> {
+fn line_end_text<J: JsonTree>(items: &[J], i: usize, line_end: bool) -> Option<usize> {
     let item = items.get(i)?;
     // The attribute block of a text follows it, so its spaces end no line; a field dropped with the node is a loss.
-    if ty(item) != "text"
+    if kind(item) != "text"
         || ["attrs", "data", "lang", "dir", "metadata"]
             .iter()
-            .any(|f| item.get(f).is_some())
+            .any(|f| item.field(f).is_some())
     {
         return None;
     }
     let ends = items
         .get(i + 1)
-        .map_or(line_end, |next| ty(next) == "soft_break");
-    let value = item.get("value").and_then(Value::as_str)?;
+        .map_or(line_end, |next| kind(next) == "soft_break");
+    let value = item.field("value").and_then(J::string)?;
     let kept = value.trim_end_matches([' ', '\t']).len();
     (ends && kept < value.len()).then_some(kept)
 }

@@ -85,6 +85,8 @@ fn group_nodes(group: Arr<'_>) -> Vec<N<'_>> {
     fn walk<'t>(v: V<'t>, out: &mut Vec<N<'t>>) {
         if let V::Json(value) = v {
             walk_json(value, out);
+        } else if let V::Imp(value) = v {
+            walk_json(value, out);
         } else if let V::Pos(_) | V::Attrs(_) | V::Marker(_) | V::Task(_) = v {
             out.push(v);
         } else if let Some(items) = v.as_array() {
@@ -96,14 +98,14 @@ fn group_nodes(group: Arr<'_>) -> Vec<N<'_>> {
             v.each(&mut |_, value| walk(value, out));
         }
     }
-    fn walk_json<'t>(value: &'t serde_json::Value, out: &mut Vec<N<'t>>) {
-        match value {
-            serde_json::Value::Array(items) => items.iter().for_each(|item| walk_json(item, out)),
-            serde_json::Value::Object(map) => {
-                out.push(V::Json(value));
-                map.values().for_each(|item| walk_json(item, out));
+    fn walk_json<'t, J: crate::view::JsonTree>(value: &'t J, out: &mut Vec<N<'t>>) {
+        if let Some(items) = value.items() {
+            for item in items {
+                walk_json(item, out);
             }
-            _ => {}
+        } else if let Some(entries) = value.entries() {
+            out.push(value.view());
+            entries.for_each(|(_, item)| walk_json(item, out));
         }
     }
     let mut out = Vec::new();

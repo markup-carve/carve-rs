@@ -8,8 +8,8 @@ use super::inline::{
     coalesce, footnote_key, node, paragraph, parent, soft_text, ty, with, with_role,
 };
 use super::notes::{has_footnote_marker, is_footnote_section};
+use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
-use serde_json::{Map, Value, json};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reader {
@@ -73,7 +73,7 @@ struct Titled {
 }
 
 impl Titled {
-    fn apply(&self, m: &mut Map<String, Value>) {
+    fn apply(&self, m: &mut Map) {
         if let Some(t) = &self.title {
             m.insert("title".into(), Value::Array(t.clone()));
         }
@@ -264,7 +264,7 @@ impl Cx {
         if !value.ends_with('\n') {
             value.push('\n');
         }
-        json!({ "type": "raw_block", "format": "html", "value": value })
+        obj! { "type" => "raw_block", "format" => "html", "value" => value }
     }
 
     fn treated_block(&mut self, id: Id) -> Option<Vec<Value>> {
@@ -404,7 +404,10 @@ impl Cx {
             m.insert("syntax".into(), l.into());
         }
         if let Some(t) = &title {
-            m.insert("title".into(), json!([{ "type": "text", "value": t }]));
+            m.insert(
+                "title".into(),
+                arr![obj! { "type" => "text", "value" => t }],
+            );
         }
         if let Some(l) = label {
             m.insert("groupLabel".into(), l.into());
@@ -711,9 +714,7 @@ impl Cx {
                 continue;
             }
             let children = self.block_children(item);
-            self.footnotes.push(json!({
-                "type": "footnote", "key": key, "namespace": "footnote", "children": children,
-            }));
+            self.footnotes.push(obj! { "type" => "footnote", "key" => key, "namespace" => "footnote", "children" => children });
         }
         self.notes_directive(id)
     }
@@ -735,7 +736,7 @@ impl Cx {
         }
         let mut m = node("directive");
         m.insert("kind".into(), "footnotes".into());
-        m.insert("children".into(), json!([]));
+        m.insert("children".into(), Value::Array(Vec::new()));
         if let Some(t) = &parts.title {
             m.insert("title".into(), Value::Array(t.clone()));
         }
@@ -917,7 +918,7 @@ impl Cx {
                 continue;
             }
             if !lines.is_empty() {
-                lines.push(json!({ "type": "line", "children": [] }));
+                lines.push(obj! { "type" => "line", "children" => Vec::<Value>::new() });
             }
             let kids = self.kids(stanza);
             let mut current = Vec::new();
@@ -933,7 +934,7 @@ impl Cx {
                 let last = kids.iter().skip(i + 1).all(|&k| self.html_blank(k));
                 // carve#6786: keep the break where the line cannot be written without it.
                 if last || needs_hard_break(&children) {
-                    children.push(json!({ "type": "hard_break" }));
+                    children.push(obj! { "type" => "hard_break" });
                 }
                 lines.push(parent("line", children));
                 if last {
@@ -991,7 +992,7 @@ impl Cx {
                     m.insert("value".into(), value.into());
                 }
             } else {
-                children.insert(0, json!({ "type": "text", "value": spaces }));
+                children.insert(0, obj! { "type" => "text", "value" => spaces });
             }
         }
         self.normalize_breaks(coalesce(children), host)
@@ -1002,11 +1003,11 @@ impl Cx {
         let carried = self.dom.attr(id, "data-marker").map(str::to_string);
         if !self.dom.is(id, "ol") {
             return match carried.as_deref() {
-                None => json!({ "kind": "bullet", "char": "-" }),
-                Some(c @ ("-" | "*")) => json!({ "kind": "bullet", "char": c }),
+                None => obj! { "kind" => "bullet", "char" => "-" },
+                Some(c @ ("-" | "*")) => obj! { "kind" => "bullet", "char" => c },
                 Some(_) => {
                     self.ignored_carrier(id, "data-marker", "the bullet is not a list marker");
-                    json!({ "kind": "bullet", "char": "-" })
+                    obj! { "kind" => "bullet", "char" => "-" }
                 }
             };
         }
@@ -1358,7 +1359,7 @@ impl Cx {
         let mut m = node("list_item");
         m.insert("children".into(), Value::Array(children));
         if let Some(t) = task {
-            m.insert("task".into(), json!({ "mark": t }));
+            m.insert("task".into(), obj! { "mark" => t });
         }
         own.apply(&mut m);
         Value::Object(m)
@@ -1399,7 +1400,7 @@ impl Cx {
             self.flow_of(&nodes, id, Reader::Block)
         };
         let caption_node = caption.map(|c| self.figure_caption(c));
-        let put_caption = |m: &mut Map<String, Value>| {
+        let put_caption = |m: &mut Map| {
             if let Some(c) = &caption_node {
                 m.insert("caption".into(), c.clone());
             }
@@ -1504,7 +1505,7 @@ impl Cx {
         };
         // C2-M-038, C2-A-091: a cell whose blocks were all dropped keeps one empty paragraph.
         if children.is_empty() {
-            children.push(json!({ "type": "cell_paragraph", "children": [] }));
+            children.push(obj! { "type" => "cell_paragraph", "children" => Vec::<Value>::new() });
             self.report(
                 id,
                 Code::StructureRepaired,
@@ -1568,7 +1569,7 @@ impl Cx {
     }
 
     /// C2-H-056 to C2-H-058, C2-M-040: the scope and the alignments.
-    fn cell_marks(&mut self, id: Id, m: &mut Map<String, Value>, in_head: bool) -> bool {
+    fn cell_marks(&mut self, id: Id, m: &mut Map, in_head: bool) -> bool {
         let scope = self.cell_value(id, "scope", SCOPES);
         let implied = self.dom.is(id, "th") && scope == Some(if in_head { "col" } else { "row" });
         if let Some(s) = scope.filter(|_| !implied) {
@@ -1792,10 +1793,16 @@ impl Cx {
             if cells.is_empty() || !cells.iter().all(|&c| self.dom.is(c, "th")) {
                 break;
             }
-            let values = row["children"].as_array_mut().into_iter().flatten();
+            let values = row
+                .get_mut("children")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten();
             for (&c, cell) in cells.iter().zip(values) {
-                if !self.dom.has(c, "scope") {
-                    cell["scope"] = "col".into();
+                if !self.dom.has(c, "scope")
+                    && let Some(map) = cell.as_object_mut()
+                {
+                    map.insert("scope".into(), "col".into());
                 }
             }
         }
@@ -1844,9 +1851,13 @@ impl Cx {
     fn table_columns(&mut self, width: usize, id: Id) -> Vec<Value> {
         let widths = self.column_widths(id);
         (0..width)
-            .map(|i| match widths.get(i).copied().flatten() {
-                Some(w) => json!({ "type": "table_column", "width": w }),
-                None => json!({ "type": "table_column" }),
+            .map(|i| {
+                let mut column = Map::new();
+                column.insert("type".into(), "table_column".into());
+                if let Some(w) = widths.get(i).copied().flatten() {
+                    column.insert("width".into(), w.into());
+                }
+                Value::Object(column)
             })
             .collect()
     }
@@ -2136,7 +2147,7 @@ fn flatten_breaks(children: &mut [Value]) -> bool {
     while let Some(child) = pending.pop() {
         match ty(child) {
             "soft_break" | "hard_break" => {
-                *child = json!({ "type": "text", "value": " " });
+                *child = obj! { "type" => "text", "value" => " " };
                 changed = true;
             }
             "ruby" => {
@@ -2237,12 +2248,14 @@ pub(crate) fn rebuilt_definitions(cx: &Cx, children: &[Value]) -> Vec<Value> {
 }
 
 fn resolve_probe(probe: &Value) -> Option<Value> {
-    let read = crate::reader::read_tree_value(probe.clone()).ok()?;
+    let read = crate::reader::read_tree_value(probe.to_json()).ok()?;
     let arena = crate::Arena::new();
     let mut doc = read.document().in_arena(&arena);
     crate::resolve::clear_results(&mut doc);
     crate::resolve::resolve(&mut doc, &crate::Options::default(), &arena);
-    serde_json::from_str(&crate::to_json(&doc)).ok()
+    serde_json::from_str::<serde_json::Value>(&crate::to_json(&doc))
+        .ok()
+        .map(Value::from)
 }
 
 pub(crate) fn flow(cx: &mut Cx, nodes: &[Id], host: Id, reader: Reader) -> Vec<Value> {

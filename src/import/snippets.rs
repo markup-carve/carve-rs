@@ -2,8 +2,8 @@
 //! back as snippet uses.
 
 use super::dom::Id;
+use super::value::{Value, obj};
 use super::{Code, Cx};
-use serde_json::{Value, json};
 
 struct Carrier {
     n: String,
@@ -96,7 +96,7 @@ impl Cx {
         }
         let c = self.accepted(id, false)?;
         Some(vec![
-            json!({"type": "snippet_use", "name": c.name, "mode": "inline"}),
+            obj! { "type" => "snippet_use", "name" => c.name, "mode" => "inline" },
         ])
     }
 
@@ -114,7 +114,7 @@ impl Cx {
         }
         let c = self.accepted(id, true)?;
         Some(vec![
-            json!({"type": "snippet_use", "name": c.name, "mode": "block"}),
+            obj! { "type" => "snippet_use", "name" => c.name, "mode" => "block" },
         ])
     }
 

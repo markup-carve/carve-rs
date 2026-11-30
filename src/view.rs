@@ -4,6 +4,7 @@
 //! it read from `serde_json::to_value` of the tree, without building that copy.
 
 use crate::ast::{Attrs, Document, Marker, Node, Pos, Task};
+use crate::import::value::Value as Imp;
 use serde_json::Value;
 
 /// `value[key]`. A node object holds a few keys, which a scan finds faster
@@ -83,12 +84,116 @@ pub(crate) enum V<'a> {
     Marker(&'a Marker<'a>),
     Task(&'a Task<'a>),
     Json(&'a Value),
+    /// The importer's tree, read as [`V::Json`] reads the same JSON (carve-rs#5011).
+    Imp(&'a Imp),
 }
 
 impl<'a> From<&'a Value> for V<'a> {
     fn from(value: &'a Value) -> Self {
         Self::Json(value)
     }
+}
+
+impl<'a> From<&'a Imp> for V<'a> {
+    fn from(value: &'a Imp) -> Self {
+        Self::Imp(value)
+    }
+}
+
+/// The read API the writer's fast paths take from a JSON value, the same for `serde_json` and the
+/// importer's tree, so each path reads both alike.
+pub(crate) trait JsonTree: Sized {
+    type Entries<'a>: Iterator<Item = (&'a str, &'a Self)>
+    where
+        Self: 'a;
+
+    fn field(&self, key: &str) -> Option<&Self>;
+    fn items(&self) -> Option<&[Self]>;
+    /// The entries of an object, in key order.
+    fn entries(&self) -> Option<Self::Entries<'_>>;
+    fn string(&self) -> Option<&str>;
+    fn boolean(&self) -> Option<bool>;
+    fn view(&self) -> V<'_>;
+    fn arr(items: &[Self]) -> Arr<'_>;
+}
+
+impl JsonTree for Value {
+    type Entries<'a> = std::iter::Map<
+        serde_json::map::Iter<'a>,
+        fn((&'a String, &'a Value)) -> (&'a str, &'a Value),
+    >;
+
+    fn field(&self, key: &str) -> Option<&Self> {
+        json_field(self, key)
+    }
+
+    fn items(&self) -> Option<&[Self]> {
+        self.as_array().map(Vec::as_slice)
+    }
+
+    fn entries(&self) -> Option<Self::Entries<'_>> {
+        let entry: for<'k> fn((&'k String, &'k Self)) -> (&'k str, &'k Self) =
+            |(k, v)| (k.as_str(), v);
+        self.as_object().map(|map| map.iter().map(entry))
+    }
+
+    fn string(&self) -> Option<&str> {
+        self.as_str()
+    }
+
+    fn boolean(&self) -> Option<bool> {
+        self.as_bool()
+    }
+
+    fn view(&self) -> V<'_> {
+        V::Json(self)
+    }
+
+    fn arr(items: &[Self]) -> Arr<'_> {
+        Arr::Json(items)
+    }
+}
+
+impl JsonTree for Imp {
+    type Entries<'a> = std::iter::Map<
+        std::slice::Iter<'a, (crate::import::value::Key, Imp)>,
+        fn(&'a (crate::import::value::Key, Imp)) -> (&'a str, &'a Imp),
+    >;
+
+    fn field(&self, key: &str) -> Option<&Self> {
+        imp_field(self, key)
+    }
+
+    fn items(&self) -> Option<&[Self]> {
+        self.as_array().map(Vec::as_slice)
+    }
+
+    fn entries(&self) -> Option<Self::Entries<'_>> {
+        let entry: fn(&(crate::import::value::Key, Self)) -> (&str, &Self) =
+            |(k, v)| (k.as_str(), v);
+        self.as_object().map(|map| map.entries().iter().map(entry))
+    }
+
+    fn string(&self) -> Option<&str> {
+        self.as_str()
+    }
+
+    fn boolean(&self) -> Option<bool> {
+        self.as_bool()
+    }
+
+    fn view(&self) -> V<'_> {
+        V::Imp(self)
+    }
+
+    fn arr(items: &[Self]) -> Arr<'_> {
+        Arr::Imp(items)
+    }
+}
+
+/// [`json_field`] of an import object.
+pub(crate) fn imp_field<'a>(value: &'a Imp, key: &str) -> Option<&'a Imp> {
+    value.as_object()?.get(key)
 }
 
 impl<'a> From<&V<'a>> for V<'a> {
@@ -104,6 +209,7 @@ impl<'a> V<'a> {
             Self::Doc(doc) => std::ptr::from_ref(doc).addr(),
             Self::Node(node) => std::ptr::from_ref(node).addr(),
             Self::Json(value) => std::ptr::from_ref(value).addr(),
+            Self::Imp(value) => std::ptr::from_ref(value).addr(),
             Self::Nodes(items) => items.as_ptr().addr(),
             Self::Pos(pos) => std::ptr::from_ref(pos).addr(),
             Self::Attrs(attrs) => std::ptr::from_ref(attrs).addr(),
@@ -136,6 +242,7 @@ impl<'a> V<'a> {
                 _ => node.view_get(key),
             },
             Self::Json(value) => json_field(value, key).map(Self::Json),
+            Self::Imp(value) => imp_field(value, key).map(Self::Imp),
             Self::Pos(pos) => pos_field(pos, key).map(|n| Self::Int(i64::from(n))),
             Self::Attrs(attrs) => match key {
                 "classes" => (!attrs.classes.is_empty()).then_some(Self::Strs(attrs.classes)),
@@ -162,6 +269,7 @@ impl<'a> V<'a> {
                 | Self::Node(_)
                 | Self::Nodes(_)
                 | Self::Json(Value::Object(_) | Value::Array(_))
+                | Self::Imp(Imp::Object(_) | Imp::Array(_))
         )
     }
 
@@ -279,6 +387,7 @@ impl<'a> V<'a> {
             Self::Pairs(pairs) => Some(Arr::Pairs(pairs)),
             Self::Pair(pair) => Some(Arr::Pair(pair)),
             Self::Json(Value::Array(items)) => Some(Arr::Json(items)),
+            Self::Imp(Imp::Array(items)) => Some(Arr::Imp(items)),
             _ => None,
         }
     }
@@ -287,6 +396,7 @@ impl<'a> V<'a> {
         match self {
             Self::Str(text) => Some(text),
             Self::Json(value) => value.as_str(),
+            Self::Imp(value) => value.as_str(),
             _ => None,
         }
     }
@@ -295,6 +405,7 @@ impl<'a> V<'a> {
         match self {
             Self::Int(n) => u64::try_from(n).ok(),
             Self::Json(value) => value.as_u64(),
+            Self::Imp(value) => value.as_u64(),
             _ => None,
         }
     }
@@ -303,6 +414,7 @@ impl<'a> V<'a> {
         match self {
             Self::Int(n) => Some(n),
             Self::Json(value) => value.as_i64(),
+            Self::Imp(value) => value.as_i64(),
             _ => None,
         }
     }
@@ -313,7 +425,7 @@ impl<'a> V<'a> {
             #[allow(clippy::cast_precision_loss)]
             Self::Int(n) => Some(n as f64),
             Self::Num(n) => Some(n),
-            Self::Json(Value::Number(n)) => n.as_f64(),
+            Self::Json(Value::Number(n)) | Self::Imp(Imp::Number(n)) => n.as_f64(),
             _ => None,
         }
     }
@@ -321,18 +433,24 @@ impl<'a> V<'a> {
     pub(crate) const fn is_number(self) -> bool {
         matches!(
             self,
-            Self::Int(_) | Self::Num(_) | Self::Json(Value::Number(_))
+            Self::Int(_) | Self::Num(_) | Self::Json(Value::Number(_)) | Self::Imp(Imp::Number(_))
         )
     }
 
     pub(crate) const fn is_null(self) -> bool {
-        matches!(self, Self::Null | Self::Json(Value::Null))
+        matches!(
+            self,
+            Self::Null | Self::Json(Value::Null) | Self::Imp(Imp::Null)
+        )
     }
 
     /// The JSON value the view reads, built.
     pub(crate) fn to_value(self) -> Value {
         if let Self::Json(json) = self {
             return json.clone();
+        }
+        if let Self::Imp(value) = self {
+            return value.to_json();
         }
         if let Some(items) = self.as_array() {
             return Value::Array(items.iter().map(Self::to_value).collect());
@@ -357,6 +475,7 @@ impl<'a> V<'a> {
         match self {
             Self::Bool(b) => Some(b),
             Self::Json(value) => value.as_bool(),
+            Self::Imp(value) => value.as_bool(),
             _ => None,
         }
     }
@@ -371,6 +490,7 @@ impl<'a> V<'a> {
                 | Self::Marker(_)
                 | Self::Task(_)
                 | Self::Json(Value::Object(_))
+                | Self::Imp(Imp::Object(_))
         )
     }
 
@@ -391,6 +511,11 @@ impl<'a> V<'a> {
             Self::Json(Value::Object(map)) => {
                 for (key, value) in map {
                     f(key, Self::Json(value));
+                }
+            }
+            Self::Imp(Imp::Object(map)) => {
+                for (key, value) in map.iter() {
+                    f(key.as_str(), Self::Imp(value));
                 }
             }
             _ => {
@@ -438,6 +563,7 @@ pub(crate) enum Arr<'a> {
     Pairs(&'a [(&'a str, &'a str)]),
     Pair(&'a (&'a str, &'a str)),
     Json(&'a [Value]),
+    Imp(&'a [Imp]),
 }
 
 impl<'a> Arr<'a> {
@@ -453,6 +579,7 @@ impl<'a> Arr<'a> {
             Self::Pairs(items) => items.len(),
             Self::Pair(_) => 2,
             Self::Json(items) => items.len(),
+            Self::Imp(items) => items.len(),
         }
     }
 
@@ -472,6 +599,7 @@ impl<'a> Arr<'a> {
                 _ => None,
             },
             Self::Json(items) => items.get(at).map(V::Json),
+            Self::Imp(items) => items.get(at).map(V::Imp),
         }
     }
 
@@ -497,6 +625,7 @@ impl<'a> Arr<'a> {
             Self::Segments(items) => Self::Segments(items.get(range)?),
             Self::Pairs(items) => Self::Pairs(items.get(range)?),
             Self::Json(items) => Self::Json(items.get(range)?),
+            Self::Imp(items) => Self::Imp(items.get(range)?),
             Self::Pair(_) => (range == (0..2)).then_some(self)?,
         })
     }
@@ -511,6 +640,7 @@ impl<'a> Arr<'a> {
         match node {
             V::Node(node) => Some(Self::Nodes(std::slice::from_ref(node))),
             V::Json(value) => Some(Self::Json(std::slice::from_ref(value))),
+            V::Imp(value) => Some(Self::Imp(std::slice::from_ref(value))),
             _ => None,
         }
     }
