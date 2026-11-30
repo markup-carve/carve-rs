@@ -36,6 +36,7 @@ struct Filter<'a> {
     /// The URL policy under `comment`, whose denied links are written as text.
     denied: Option<&'a UrlPolicy>,
     diagnostics: Vec<Entry>,
+    origins: Origins,
     /// The JSON pointer of the list or node being filtered.
     path: String,
     around: Around,
@@ -58,7 +59,13 @@ pub(super) struct Text<'a> {
 pub struct Applied {
     pub diagnostics: Vec<Entry>,
     pub live_notes: Option<HashSet<String>>,
+    pub origins: Origins,
 }
+
+/// The source index of each item of a list the pass changed, by the list's
+/// address, so a later loss keeps the path of the source tree. The lists sit
+/// in object maps, whose entries do not move when their node does.
+pub type Origins = HashMap<*const Vec<Value>, Vec<usize>>;
 
 /// Degrades, in place, every node of the export's own resolved copy that is
 /// outside `profile`.
@@ -72,6 +79,7 @@ pub fn apply(
     let none = || Applied {
         diagnostics: Vec::new(),
         live_notes: None,
+        origins: Origins::new(),
     };
     if profile == Profile::Full {
         return none();
@@ -87,6 +95,7 @@ pub fn apply(
         },
         denied: (profile == Profile::Comment).then_some(url_policy),
         diagnostics: Vec::new(),
+        origins: Origins::new(),
         path: String::new(),
         around: Around::default(),
         live: HashSet::new(),
@@ -98,6 +107,7 @@ pub fn apply(
     Applied {
         diagnostics: filter.diagnostics,
         live_notes,
+        origins: filter.origins,
     }
 }
 
@@ -212,14 +222,19 @@ impl Filter<'_> {
             return;
         }
         let mut out = Vec::with_capacity(items.len());
+        let mut origin = Vec::with_capacity(items.len());
         let mut changes = replaced.into_iter().peekable();
         for (index, node) in std::mem::take(items).into_iter().enumerate() {
-            match changes.next_if(|(at, _)| *at == index) {
-                Some((_, nodes)) => out.extend(nodes),
-                None => out.push(node),
+            if let Some((_, nodes)) = changes.next_if(|(at, _)| *at == index) {
+                origin.extend(std::iter::repeat_n(index, nodes.len()));
+                out.extend(nodes);
+            } else {
+                origin.push(index);
+                out.push(node);
             }
         }
         *items = out;
+        self.origins.insert(std::ptr::from_ref(items), origin);
     }
 
     /// What the filter does with one node of a list, from its type read once.

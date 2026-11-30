@@ -74,6 +74,8 @@ pub struct Exporter<'v> {
     pub profile: crate::options::Profile,
     /// Under a profile, the keys of the notes that are still written (C2-H-094).
     pub live_notes: Option<HashSet<String>>,
+    /// Under a profile, the source index of each item of a list it changed.
+    pub origins: super::profile::Origins,
 }
 
 impl<'v> Exporter<'v> {
@@ -111,6 +113,7 @@ impl<'v> Exporter<'v> {
             link_depth: 0,
             profile: options.profile,
             live_notes: None,
+            origins: super::profile::Origins::new(),
         }
     }
 
@@ -274,7 +277,7 @@ impl<'v> Exporter<'v> {
             return Vec::new();
         }
         let targets: Vec<_> = self.losses.iter().map(|loss| loss.node).collect();
-        let found = locations(self.document, &targets);
+        let found = locations(self.document, &targets, &self.origins);
         self.losses
             .iter()
             .map(|l| {
@@ -302,6 +305,7 @@ pub(super) type Place = (String, Option<String>, Vec<IncludedBy>);
 pub(super) fn locations(
     document: &Value,
     targets: &[*const Value],
+    origins: &super::profile::Origins,
 ) -> HashMap<*const Value, Place> {
     let wanted: HashSet<_> = targets.iter().copied().collect();
     let mut found = HashMap::new();
@@ -309,8 +313,11 @@ pub(super) fn locations(
         document,
         &mut String::new(),
         &mut Around::default(),
-        &wanted,
-        &mut found,
+        &mut Seek {
+            wanted: &wanted,
+            origins,
+            found: &mut found,
+        },
     );
     found
 }
@@ -363,19 +370,19 @@ impl Around {
     }
 }
 
-fn locate(
-    node: &Value,
-    pointer: &mut String,
-    around: &mut Around,
-    wanted: &HashSet<*const Value>,
-    found: &mut HashMap<*const Value, Place>,
-) {
-    if found.len() == wanted.len() {
+struct Seek<'a> {
+    wanted: &'a HashSet<*const Value>,
+    origins: &'a super::profile::Origins,
+    found: &'a mut HashMap<*const Value, Place>,
+}
+
+fn locate(node: &Value, pointer: &mut String, around: &mut Around, seek: &mut Seek<'_>) {
+    if seek.found.len() == seek.wanted.len() {
         return;
     }
     let address = std::ptr::from_ref(node);
-    if wanted.contains(&address) {
-        found.entry(address).or_insert_with(|| {
+    if seek.wanted.contains(&address) {
+        seek.found.entry(address).or_insert_with(|| {
             (
                 pointer.clone(),
                 around.files.last().cloned(),
@@ -385,11 +392,13 @@ fn locate(
     }
     let Some(map) = node.as_object() else {
         if let Some(items) = node.as_array() {
+            let origin = seek.origins.get(&std::ptr::from_ref(items));
             for (at, item) in items.iter().enumerate() {
+                let index = origin.and_then(|o| o.get(at)).copied().unwrap_or(at);
                 let len = pointer.len();
                 pointer.push('/');
-                pointer.push_str(&at.to_string());
-                locate(item, pointer, around, wanted, found);
+                pointer.push_str(&index.to_string());
+                locate(item, pointer, around, seek);
                 pointer.truncate(len);
             }
         }
@@ -408,10 +417,10 @@ fn locate(
         match read.filter(|_| key == "children") {
             Some(file) => {
                 let sited = around.enter(node, file);
-                locate(value, pointer, around, wanted, found);
+                locate(value, pointer, around, seek);
                 around.leave(sited);
             }
-            None => locate(value, pointer, around, wanted, found),
+            None => locate(value, pointer, around, seek),
         }
         pointer.truncate(len);
     }

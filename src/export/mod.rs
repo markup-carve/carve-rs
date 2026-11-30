@@ -213,6 +213,7 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
     let profile_diagnostics = applied.diagnostics;
     let mut x = common::Exporter::new(target, &value, xref_text, options);
     x.live_notes = applied.live_notes;
+    x.origins = applied.origins;
     if let Some(budget) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {
         x.derived_left = budget.left;
         x.derived_reported = budget.reported;
@@ -227,8 +228,8 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
         .iter()
         .map(crate::api::Entry::from)
         .collect();
-    diagnostics.extend(x.diagnostics());
     diagnostics.extend(profile_diagnostics);
+    diagnostics.extend(x.diagnostics());
     if options.strict_losses && !diagnostics.is_empty() {
         return Err(Error::Export { diagnostics });
     }

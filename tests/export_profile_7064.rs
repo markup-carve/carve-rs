@@ -380,3 +380,33 @@ fn breaks_in_degraded_inline_text_are_spaces() {
         );
     }
 }
+
+#[test]
+fn exporter_diagnostics_keep_source_paths_after_a_dropped_sibling() {
+    let tree = api::parse(
+        "[r]: https://a.org\n\n[x](javascript:foo)\n",
+        &Options::default(),
+    )
+    .unwrap();
+    let comment = ExportOptions {
+        profile: Profile::Comment,
+        ..ExportOptions::default()
+    };
+    for result in [
+        export::to_plain_text(&tree, &comment).unwrap(),
+        export::to_markdown(&tree, &comment).unwrap(),
+    ] {
+        let paths: Vec<_> = result
+            .diagnostics
+            .iter()
+            .map(|d| (d.code.as_str(), d.path.as_deref()))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ("profile-construct-degraded", Some("/children/0")),
+                ("destination-denied", Some("/children/1/children/0")),
+            ]
+        );
+    }
+}
