@@ -512,6 +512,47 @@ fn re_resolve_claimed(tree: &mut Tree, opts: &Options) -> Result<(), Error> {
     Ok(())
 }
 
+/// Give document transforms the same written quote glyphs as the HTML renderer.
+/// A transform may derive accessible text before the renderer sees the tree.
+fn render_quote_view(mut tree: Tree, quotes: &[String; 4]) -> Result<Tree, Error> {
+    fn visit(value: &mut Value, quotes: &[String; 4], depth: usize) {
+        if depth > crate::resolve::WALK_CAP {
+            return;
+        }
+        match value {
+            Value::Array(items) => {
+                for item in items {
+                    visit(item, quotes, depth + 1);
+                }
+            }
+            Value::Object(map) => {
+                if map.get("type").and_then(Value::as_str) == Some("smart_punctuation") {
+                    let kind = map
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .and_then(crate::ast::SmartPunctuationKind::from_name);
+                    let glyph = map.get("glyph").and_then(Value::as_str);
+                    if let (Some(kind), Some(glyph)) = (kind, glyph) {
+                        let written = crate::resolve::plain::quote_glyph(kind, glyph, Some(quotes));
+                        if written != glyph {
+                            map.insert("glyph".into(), Value::String(written.to_string()));
+                        }
+                    }
+                }
+                for child in map.values_mut() {
+                    visit(child, quotes, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut value = tree.value()?;
+    visit(&mut value, quotes, 0);
+    let mut view = Tree::trusted_view(value, tree.top.take())?;
+    view.sources = std::mem::take(&mut tree.sources);
+    Ok(view)
+}
+
 fn claim_opener(
     sources: &std::collections::HashMap<String, String>,
     input: Input<'_>,
@@ -996,11 +1037,32 @@ impl Carve {
         if self.plain() {
             return render_with_diagnostics(input, opts);
         }
+        crate::resolve::plain::with_text_quotes(self.text_quotes(opts), || {
+            self.render_extended(input, opts, refuse_loss)
+        })
+    }
+
+    /// C2-X-075: the quote glyphs the plain text of a render writes, only while smart typography is on.
+    fn text_quotes(&self, opts: &Options) -> Option<&[String; 4]> {
+        opts.smart_typography
+            .then_some(self.host.quotes.as_ref())
+            .flatten()
+    }
+
+    fn render_extended(
+        &self,
+        input: Input<'_>,
+        opts: &Options,
+        refuse_loss: bool,
+    ) -> Result<Rendered, Error> {
         check_length(input.len(), opts)?;
         if let Input::Text(text) = input
             && self.standard.is_empty()
             && opts.includes.is_none()
             && (!self.extensions.has_transforms() || self.extensions.owned_transforms_only())
+            && (self.host.quotes.is_none()
+                || !opts.smart_typography
+                || !self.extensions.has_transforms())
             && let Some(rendered) = self.render_text(text, opts, refuse_loss)
         {
             return rendered;
@@ -1179,6 +1241,17 @@ impl Carve {
         opts: &Options,
         refuse_loss: bool,
     ) -> Result<Rendered, Error> {
+        crate::resolve::plain::with_text_quotes(self.text_quotes(opts), || {
+            self.render_view_quoted(tree, opts, refuse_loss)
+        })
+    }
+
+    fn render_view_quoted(
+        &self,
+        tree: Tree,
+        opts: &Options,
+        refuse_loss: bool,
+    ) -> Result<Rendered, Error> {
         let mut tree = tree;
         let mut shifted = None;
         if opts.heading_shift != 0 {
@@ -1188,6 +1261,11 @@ impl Carve {
             });
             tree.json = std::sync::OnceLock::new();
             tree.canonical = true;
+        }
+        if opts.smart_typography && self.extensions.has_transforms() {
+            if let Some(quotes) = self.host.quotes.as_ref() {
+                tree = render_quote_view(tree, quotes)?;
+            }
         }
         let shift_override = crate::heading_shift::shifted_fact(
             shifted,
@@ -1332,6 +1410,11 @@ impl Carve {
                 ),
             ));
         };
+        if let Some(export_target) = crate::export::Target::from_name(target) {
+            let mut export_options = crate::export::ExportOptions::from_render(&opts.render);
+            export_options.quote_glyphs.clone_from(&self.host.quotes);
+            return crate::export::export_to(export_target, tree, &export_options);
+        }
         writer.write(tree, &self.with_standard(opts))
     }
 

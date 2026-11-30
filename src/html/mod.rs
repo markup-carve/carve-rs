@@ -78,6 +78,10 @@ pub(crate) fn render_body_parts<'a>(
 ) -> TreeParts {
     let mut r = Renderer::build(doc, opts, true, files);
     r.hook = hook;
+    if opts.smart_typography && hook.is_some_and(|h| h.quotes().is_some()) {
+        r.xref_text.clear();
+        r.targets();
+    }
     r.shift_override = shift_override;
     r.body_depth = body_depth;
     r.document();
@@ -301,8 +305,6 @@ pub(crate) struct Renderer<'r, 'a> {
     /// `roundtrip` or no expanded use); else the innermost use whose copy holds the open link.
     snippets: Option<Option<usize>>,
     in_abbr: usize,
-    /// The smart punctuation node being written is an apostrophe that locale quotes leave.
-    apostrophe: bool,
     /// Writing a line of a line block; `true` while its leading text is next (C2-H-043).
     verse: Option<bool>,
     level: usize,
@@ -416,7 +418,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
             in_link: 0,
             snippets: None,
             in_abbr: 0,
-            apostrophe: false,
             verse: None,
             level: 0,
             profile_depth: 0,
@@ -609,7 +610,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
         {
             return;
         }
-        for (id, text) in target_texts(&self.order, self.opts) {
+        let quotes = self
+            .opts
+            .smart_typography
+            .then(|| self.hook.and_then(|h| h.quotes()))
+            .flatten();
+        for (id, text) in target_texts(&self.order, self.opts, quotes, self.opts.smart_typography) {
             self.xref_text
                 .entry(id)
                 .or_insert_with(|| esc::text_str(&text));
@@ -835,17 +841,27 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
 /// The text of each cross-reference target of a resolved document, by id,
 /// unescaped (C2-H-095, C2-H-096); the first of an id wins.
-pub(crate) fn xref_targets(doc: &Document<'_>, opts: &Options) -> HashMap<String, String> {
+pub(crate) fn xref_targets_with_quotes(
+    doc: &Document<'_>,
+    opts: &Options,
+    quotes: Option<&[String; 4]>,
+    smart: bool,
+) -> HashMap<String, String> {
     let order = Order::build(doc);
     let mut texts = HashMap::new();
-    for (id, text) in target_texts(&order, opts) {
+    for (id, text) in target_texts(&order, opts, quotes, smart) {
         texts.entry(id).or_insert(text);
     }
     texts
 }
 
 /// The targets in document order, before the first-wins rule.
-fn target_texts(order: &Order<'_, '_>, opts: &Options) -> Vec<(String, String)> {
+fn target_texts(
+    order: &Order<'_, '_>,
+    opts: &Options,
+    quotes: Option<&[String; 4]>,
+    smart: bool,
+) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for v in &order.visits {
         if let Node::FigureGroup(group) = v.node {
@@ -853,7 +869,10 @@ fn target_texts(order: &Order<'_, '_>, opts: &Options) -> Vec<(String, String)> 
         }
         let (id, text) = match v.node {
             Node::Heading(h) => match heading_id(v.node) {
-                Some(id) => (id.to_string(), plain::text_of(h.children)),
+                Some(id) => (
+                    id.to_string(),
+                    plain::text_of_with_style(h.children, quotes, smart),
+                ),
                 None => continue,
             },
             n => {
