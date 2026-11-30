@@ -32,7 +32,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     return false;
                 }
                 let mut text = String::new();
-                inline_plain(node, &mut text, 0);
+                inline_plain(node, &mut text, 0, self.opts.smart_typography);
                 text.is_empty()
             })
     }
@@ -120,7 +120,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn degrade_captioned(&mut self, n: &'r Node<'a>, depth: usize) {
         self.profile_loss(n, true);
         let mut paras = Vec::new();
-        degraded_paragraphs(n, &mut paras, 0, self.src_of(n));
+        degraded_paragraphs(n, &mut paras, 0, self.src_of(n), self.opts.smart_typography);
         for p in paras.into_iter().filter(|p| !p.is_empty()) {
             self.line(depth, &format!("<p>{p}</p>"));
         }
@@ -130,7 +130,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn degraded_caption(&mut self, caption: &Node<'_>, depth: usize) {
         let mut paras = Vec::new();
         for block in caption.children().into_iter().flatten() {
-            degraded_paragraphs(block, &mut paras, 1, self.src_of(block));
+            degraded_paragraphs(
+                block,
+                &mut paras,
+                1,
+                self.src_of(block),
+                self.opts.smart_typography,
+            );
         }
         for p in paras.into_iter().filter(|p| !p.is_empty()) {
             self.line(depth, &format!("<p>{p}</p>"));
@@ -173,7 +179,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return None;
         }
         let mut paras = Vec::new();
-        degraded_paragraphs(n, &mut paras, 0, self.src_of(n));
+        degraded_paragraphs(n, &mut paras, 0, self.src_of(n), self.opts.smart_typography);
         paras.retain(|p| !p.is_empty());
         Some(paras)
     }
@@ -189,7 +195,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
         }
         let mut s = String::new();
-        inline_plain(n, &mut s, 0);
+        inline_plain(n, &mut s, 0, self.opts.smart_typography);
         esc::text(&s, out);
     }
 }
@@ -213,12 +219,13 @@ fn allows(row: &ProfileRow, ty: &str, block: bool) -> bool {
     allow.is_none_or(|a| a.contains(&ty))
 }
 
-/// The degraded text of an inline node (C2-H-165), unescaped.
-fn inline_plain(n: &Node, out: &mut String, depth: usize) {
+/// The degraded text of an inline node (C2-H-165), unescaped. Smart punctuation is its source with smart
+/// typography off (C2-H-078, C2-H-143).
+fn inline_plain(n: &Node, out: &mut String, depth: usize, smart: bool) {
     if depth > crate::resolve::WALK_CAP {
         return;
     }
-    if inline_plain_leaf(n, out) {
+    if inline_plain_leaf(n, out, smart) {
         return;
     }
     match n {
@@ -248,13 +255,13 @@ fn inline_plain(n: &Node, out: &mut String, depth: usize) {
         }
         other => {
             for c in other.children().into_iter().flatten() {
-                inline_plain(c, out, depth + 1);
+                inline_plain(c, out, depth + 1, smart);
             }
         }
     }
 }
 
-fn inline_plain_leaf(n: &Node, out: &mut String) -> bool {
+fn inline_plain_leaf(n: &Node, out: &mut String, smart: bool) -> bool {
     match n {
         Node::Text(t) => out.push_str(t.value),
         Node::Image(i) => {
@@ -264,7 +271,7 @@ fn inline_plain_leaf(n: &Node, out: &mut String) -> bool {
         }
         Node::NonBreakingSpace(_) => out.push('\u{a0}'),
         Node::HardBreak(_) | Node::SoftBreak(_) => out.push(' '),
-        Node::SmartPunctuation(s) => out.push_str(s.glyph),
+        Node::SmartPunctuation(s) => out.push_str(if smart { s.glyph } else { s.source }),
         Node::FootnoteRef(r) => {
             out.push_str("[^");
             out.push_str(r.key);
@@ -305,46 +312,58 @@ fn code_spelling(value: &str, out: &mut String) {
 }
 
 /// C2-H-165: inside a degraded block, childless code and math give their values.
-fn inlines_block_plain(nodes: &[Node]) -> String {
-    crate::resolve::plain::text_of_degraded_block(nodes)
+fn inlines_block_plain(nodes: &[Node], smart: bool) -> String {
+    crate::resolve::plain::text_of_degraded_block(nodes, smart)
 }
 
 /// The escaped paragraphs a degraded block gives.
-fn degraded_paragraphs(n: &Node, out: &mut Vec<String>, depth: usize, src: Option<SourceView<'_>>) {
+fn degraded_paragraphs(
+    n: &Node,
+    out: &mut Vec<String>,
+    depth: usize,
+    src: Option<SourceView<'_>>,
+    smart: bool,
+) {
     if depth > crate::resolve::WALK_CAP {
         return;
     }
-    degraded_body(n, out, depth, src);
+    degraded_body(n, out, depth, src, smart);
     if let Some(caption) = crate::resolve::order::caption_of(n) {
         for block in caption.children().into_iter().flatten() {
-            degraded_paragraphs(block, out, depth + 1, src);
+            degraded_paragraphs(block, out, depth + 1, src, smart);
         }
     }
 }
 
-fn degraded_body(n: &Node, out: &mut Vec<String>, depth: usize, src: Option<SourceView<'_>>) {
-    if let Some(text) = degraded_simple_text(n, src) {
+fn degraded_body(
+    n: &Node,
+    out: &mut Vec<String>,
+    depth: usize,
+    src: Option<SourceView<'_>>,
+    smart: bool,
+) {
+    if let Some(text) = degraded_simple_text(n, src, smart) {
         out.push(esc::text_str(&text));
         return;
     }
     let text = match n {
         Node::BlockQuote(q) => {
-            let inner = block_text(&*q.children, src);
+            let inner = block_text(&*q.children, src, smart);
             if inner.is_empty() {
                 return;
             }
             format!("> {inner}")
         }
         Node::FigureGroup(_) => {
-            degraded_figure(n, out, depth, src);
+            degraded_figure(n, out, depth, src, smart);
             return;
         }
         Node::Table(t) => {
-            out.push(table_text(t, src));
+            out.push(table_text(t, src, smart));
             return;
         }
         Node::DefinitionList(d) => {
-            degraded_definitions(d, out, depth, src);
+            degraded_definitions(d, out, depth, src, smart);
             return;
         }
         Node::Comment(_)
@@ -357,22 +376,28 @@ fn degraded_body(n: &Node, out: &mut Vec<String>, depth: usize, src: Option<Sour
         other => match other.children() {
             Some(c) if c.iter().any(is_block) => {
                 for b in c {
-                    degraded_paragraphs(b, out, depth + 1, src);
+                    degraded_paragraphs(b, out, depth + 1, src, smart);
                 }
                 return;
             }
-            Some(c) => inlines_block_plain(c),
+            Some(c) => inlines_block_plain(c, smart),
             None => String::new(),
         },
     };
     out.push(esc::text_str(&text));
 }
 
-fn degraded_figure(n: &Node, out: &mut Vec<String>, depth: usize, src: Option<SourceView<'_>>) {
+fn degraded_figure(
+    n: &Node,
+    out: &mut Vec<String>,
+    depth: usize,
+    src: Option<SourceView<'_>>,
+    smart: bool,
+) {
     n.children()
         .into_iter()
         .flatten()
-        .for_each(|b| degraded_paragraphs(b, out, depth + 1, src));
+        .for_each(|b| degraded_paragraphs(b, out, depth + 1, src, smart));
 }
 
 fn degraded_definitions(
@@ -380,32 +405,35 @@ fn degraded_definitions(
     out: &mut Vec<String>,
     depth: usize,
     src: Option<SourceView<'_>>,
+    smart: bool,
 ) {
     for c in d.children.iter() {
         match c {
-            Node::DefinitionTerm(t) => out.push(esc::text_str(&inlines_block_plain(&*t.children))),
+            Node::DefinitionTerm(t) => {
+                out.push(esc::text_str(&inlines_block_plain(&*t.children, smart)));
+            }
             Node::DefinitionDescription(x) => x
                 .children
                 .iter()
-                .for_each(|b| degraded_paragraphs(b, out, depth + 1, src)),
+                .for_each(|b| degraded_paragraphs(b, out, depth + 1, src, smart)),
             _ => {}
         }
     }
 }
 
-fn degraded_simple_text(n: &Node, src: Option<SourceView<'_>>) -> Option<String> {
+fn degraded_simple_text(n: &Node, src: Option<SourceView<'_>>, smart: bool) -> Option<String> {
     Some(match n {
         Node::Heading(h) => format!(
             "{} {}",
             "#".repeat(usize::try_from(h.level).unwrap_or(1)),
-            inlines_block_plain(&*h.children)
+            inlines_block_plain(&*h.children, smart)
         ),
         Node::List(l) => {
             let items: Vec<String> = l
                 .children
                 .iter()
                 .filter_map(|i| {
-                    let text = block_text(i.children().unwrap_or_default(), src);
+                    let text = block_text(i.children().unwrap_or_default(), src, smart);
                     (!text.is_empty()).then(|| format!("- {text}"))
                 })
                 .collect();
@@ -419,20 +447,20 @@ fn degraded_simple_text(n: &Node, src: Option<SourceView<'_>>) -> Option<String>
             let (_, _, children, title, _) = super::block::div_parts(n);
             let mut parts: Vec<String> = Vec::new();
             if let Some(t) = title {
-                parts.push(inlines_block_plain(t));
+                parts.push(inlines_block_plain(t, smart));
             }
-            parts.push(block_text(children, src));
+            parts.push(block_text(children, src, smart));
             parts.retain(|p| !p.is_empty());
             parts.join(" ")
         }
         Node::Include(i) => super::block::include_text(i),
-        Node::Paragraph(p) => inlines_block_plain(&*p.children),
+        Node::Paragraph(p) => inlines_block_plain(&*p.children, smart),
         // A line block is one leaf block in a degraded profile. Empty lines
         // contribute nothing; each remaining line keeps its leading spaces.
-        Node::LineBlock(lb) => block_text(lb.children, src),
+        Node::LineBlock(lb) => block_text(lb.children, src, smart),
         // Leaves of inline content: an inline node with children is no block here.
-        Node::CellParagraph(p) => inlines_block_plain(&*p.children),
-        Node::Line(l) => inlines_block_plain(&*l.children),
+        Node::CellParagraph(p) => inlines_block_plain(&*p.children, smart),
+        Node::Line(l) => inlines_block_plain(&*l.children, smart),
         _ => return None,
     })
 }
@@ -444,11 +472,11 @@ fn is_block(n: &Node) -> bool {
 }
 
 /// The blocks of a container joined by single spaces.
-fn block_text(children: &[Node], src: Option<SourceView<'_>>) -> String {
+fn block_text(children: &[Node], src: Option<SourceView<'_>>, smart: bool) -> String {
     let mut parts = Vec::new();
     for c in children {
         let mut p = Vec::new();
-        degraded_paragraphs(c, &mut p, 1, src);
+        degraded_paragraphs(c, &mut p, 1, src, smart);
         parts.extend(p);
     }
     parts.retain(|p| !p.is_empty());
@@ -462,7 +490,7 @@ fn block_text(children: &[Node], src: Option<SourceView<'_>>) -> String {
 }
 
 /// One line per row, cells joined by ` | `, a hard break between the rows.
-fn table_text(t: &crate::ast::Table, src: Option<SourceView<'_>>) -> String {
+fn table_text(t: &crate::ast::Table, src: Option<SourceView<'_>>, smart: bool) -> String {
     let mut rows = Vec::new();
     for (r, _) in crate::resolve::table::rows(t) {
         let cells: Vec<String> = r
@@ -470,7 +498,7 @@ fn table_text(t: &crate::ast::Table, src: Option<SourceView<'_>>) -> String {
             .into_iter()
             .flatten()
             .filter(|c| !matches!(c, Node::TableCell(cell) if cell.span.is_some()))
-            .map(|c| esc::text_str(&block_text(c.children().unwrap_or_default(), src)))
+            .map(|c| esc::text_str(&block_text(c.children().unwrap_or_default(), src, smart)))
             .collect();
         rows.push(cells.join(" | "));
     }

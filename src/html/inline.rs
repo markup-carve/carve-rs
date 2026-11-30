@@ -453,7 +453,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 site: Some((crate::resolve::order::addr(n), "/href".to_string())),
             });
             esc::text(
-                &crate::resolve::plain::text_of_degraded_block(&*l.children),
+                &crate::resolve::plain::text_of_degraded_block(&*l.children, true),
                 out,
             );
             return;

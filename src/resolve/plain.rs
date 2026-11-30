@@ -99,12 +99,13 @@ pub fn text_of_with_style(nodes: &[Node], quotes: Option<&[String; 4]>, smart: b
     s
 }
 
-/// C2-H-165: block degradation keeps an image's fallback spelling.
+/// C2-H-165: block degradation keeps an image's fallback spelling; with `smart` off smart punctuation is its
+/// source (C2-H-078).
 #[must_use]
-pub fn text_of_degraded_block(nodes: &[Node]) -> String {
+pub fn text_of_degraded_block(nodes: &[Node], smart: bool) -> String {
     let mut s = String::new();
     for n in nodes {
-        node_text(n, Symbols::Nothing, None, true, &mut s, 0, true);
+        node_text(n, Symbols::Nothing, None, smart, &mut s, 0, true);
     }
     s
 }
@@ -248,6 +249,8 @@ fn leaf_text_simple(
         Node::Math(t) => out.push_str(t.value),
         Node::NonBreakingSpace(_) => out.push('\u{a0}'),
         Node::SoftBreak(_) | Node::HardBreak(_) => out.push(' '),
+        // C2-H-165: degraded smart punctuation is its source with smart typography off (carve#7177).
+        Node::SmartPunctuation(s) if image_spelling && !smart => out.push_str(s.source),
         Node::SmartPunctuation(s) => smart_text(s, quotes, smart, out),
         Node::Image(i) => {
             if image_spelling {
