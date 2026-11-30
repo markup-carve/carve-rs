@@ -1367,7 +1367,7 @@ impl<'s> Kind<'s> {
                 if line_t.is_empty() {
                     *blankline = true;
                     true
-                } else if line_t.starts_with("^ ") {
+                } else if line_t.starts_with("^ ") || line_t.starts_with("^\t") {
                     *caption = true;
                     true
                 } else {

@@ -366,11 +366,7 @@ impl Cx {
         }
         Mapped {
             attrs: attrs_of(entries),
-            lang: self
-                .dom
-                .attr(id, "lang")
-                .filter(|l| !l.is_empty())
-                .map(str::to_string),
+            lang: self.dom.attr(id, "lang").map(str::to_string),
             dir: direction_of(self.dom.attr(id, "dir")).map(str::to_string),
         }
     }
