@@ -48,6 +48,19 @@ fn owned(
 }
 
 #[test]
+fn reports_an_autolink_assessment() {
+    let (_, entries) = diagnostics("<https://e.com/a\\b>");
+    let found: Vec<_> = entries.iter().map(fields).collect();
+    assert_eq!(
+        found,
+        [
+            owned("markdown-paragraph", 1, "preserved", "info", "exact"),
+            owned("markdown-autolink", 1, "normalized", "info", "exact"),
+        ]
+    );
+}
+
+#[test]
 fn reports_construct_assessments_on_their_channel() {
     let (_, entries) = diagnostics("[l](/u) *e*\n");
     let found: Vec<_> = entries.iter().map(fields).collect();
