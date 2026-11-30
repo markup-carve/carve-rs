@@ -323,7 +323,7 @@ fn cli_export_reports_source_losses_5021() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"[t]{data-carve-raw=html}\n")
+        .write_all(b"`x`{=latex}\n")
         .unwrap();
     let result = child.wait_with_output().unwrap();
     assert_eq!(result.status.code(), Some(1));
@@ -332,7 +332,7 @@ fn cli_export_reports_source_losses_5021() {
         serde_json::from_str(&std::fs::read_to_string(report).unwrap()).unwrap();
     assert_eq!(
         body["files"][0]["diagnostics"][0]["code"],
-        "markdown-attributes-dropped"
+        "raw-format-dropped"
     );
 }
 
@@ -562,10 +562,7 @@ fn check_structure_variants(i: usize, word: &str, include_opts: &Options) {
     let tree = api::parse(&source, &Options::default()).unwrap();
     let result = export::to_markdown(&tree, &ExportOptions::default()).unwrap();
     assert_eq!(result.output, format!("{word}\n"), "span text {i}");
-    assert_eq!(
-        result.diagnostics[0].code, "markdown-attributes-dropped",
-        "span attribute loss {i}"
-    );
+    assert!(result.diagnostics.is_empty(), "span attributes {i}");
 
     let source = format!("</#H>\n\n[^u{i}]: # H\n\n[^m]: # H\n\n{word}[^m]\n");
     assert!(md(&source).starts_with("[H](#h)\n"), "unused footnote {i}");
