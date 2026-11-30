@@ -236,6 +236,7 @@ pub(crate) fn import_html(
         note_pass,
         false,
         Edges::Html,
+        None,
     )
 }
 
