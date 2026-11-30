@@ -39,6 +39,12 @@ pub enum Error {
     /// `CarveExportError`: an export lost something under `strict_losses`;
     /// the losses with their positions.
     Export { diagnostics: Vec<super::Entry> },
+    /// `CarveExportError` past `maxLosses` (carve-js#5834): the losses the
+    /// cap keeps, and the count of the others.
+    ExportCapped {
+        diagnostics: Vec<super::Entry>,
+        suppressed_diagnostics: usize,
+    },
     /// The call is part of the 0.2 library but this engine does not offer
     /// it yet. Not a row of C2-T-040; the command line reports it as `usage`.
     Unsupported { call: &'static str },
@@ -65,7 +71,7 @@ impl Error {
             Self::ImportInput { .. } => "ImportInputError",
             Self::ImportLimit | Self::ImportDepthLimit => "ImportLimitError",
             Self::Patch { .. } => "CarvePatchError",
-            Self::Export { .. } => "CarveExportError",
+            Self::Export { .. } | Self::ExportCapped { .. } => "CarveExportError",
         }
     }
 
@@ -75,7 +81,7 @@ impl Error {
         match self {
             Self::Option { .. } | Self::Unsupported { .. } => "usage",
             Self::Input { .. } => "input-invalid",
-            Self::Render { .. } | Self::Export { .. } => "render-loss",
+            Self::Render { .. } | Self::Export { .. } | Self::ExportCapped { .. } => "render-loss",
             Self::Tree(_) | Self::Layout { .. } | Self::Patch { .. } => "ast-json-invalid",
             Self::Write { .. } => "writer-refused",
             Self::ImportInput { .. } | Self::ImportLimit | Self::ImportDepthLimit => {
@@ -118,7 +124,10 @@ impl Error {
     #[must_use]
     pub const fn status(&self) -> i32 {
         match self {
-            Self::Render { .. } | Self::Write { .. } | Self::Export { .. } => 1,
+            Self::Render { .. }
+            | Self::Write { .. }
+            | Self::Export { .. }
+            | Self::ExportCapped { .. } => 1,
             _ => 2,
         }
     }
@@ -143,12 +152,11 @@ impl std::fmt::Display for Error {
             Self::ImportInput { message } => write!(f, "{message}"),
             Self::ImportLimit => write!(f, "HTML import nodes limit exceeded"),
             Self::ImportDepthLimit => write!(f, "HTML import depth limit exceeded"),
-            Self::Export { diagnostics } => {
-                let codes: Vec<&str> = diagnostics.iter().map(|e| e.code.as_str()).collect();
-                let n = diagnostics.len();
-                let s = if n == 1 { "" } else { "s" };
-                write!(f, "the export lost {n} construct{s}: {}", codes.join(", "))
-            }
+            Self::Export { diagnostics } => export_lost(f, diagnostics, 0),
+            Self::ExportCapped {
+                diagnostics,
+                suppressed_diagnostics,
+            } => export_lost(f, diagnostics, *suppressed_diagnostics),
             Self::Unsupported { call } => {
                 write!(f, "{call} is not available in this engine yet")
             }
@@ -183,4 +191,20 @@ impl From<crate::RenderError> for Error {
             },
         }
     }
+}
+
+/// The message of `CarveExportError`: the total of the losses and the codes it keeps.
+fn export_lost(
+    f: &mut std::fmt::Formatter<'_>,
+    diagnostics: &[super::Entry],
+    suppressed: usize,
+) -> std::fmt::Result {
+    let n = diagnostics.len() + suppressed;
+    let s = if n == 1 { "" } else { "s" };
+    write!(f, "the export lost {n} construct{s}")?;
+    if diagnostics.is_empty() {
+        return Ok(());
+    }
+    let codes: Vec<&str> = diagnostics.iter().map(|e| e.code.as_str()).collect();
+    write!(f, ": {}", codes.join(", "))
 }

@@ -49,6 +49,9 @@ pub struct ExportOptions {
     pub social: Option<Social>,
     /// Markdown only: the resolvers of `social`, as in [`crate::options::Options`].
     pub social_resolvers: Option<SocialResolvers>,
+    /// The losses the record keeps, 100 by default; the rest are only
+    /// counted (C2-H-205, carve-js#5834). The output does not change.
+    pub max_losses: usize,
 }
 
 impl Default for ExportOptions {
@@ -63,12 +66,14 @@ impl Default for ExportOptions {
             use_colors: true,
             social: None,
             social_resolvers: None,
+            max_losses: crate::options::Options::default().max_losses,
         }
     }
 }
 
 impl ExportOptions {
-    /// The export options of the render options a writer receives.
+    /// The export options of the render options a writer receives. The
+    /// writer keeps every loss: the command line caps them after its allow list.
     #[must_use]
     pub fn from_render(opts: &crate::options::Options) -> Self {
         Self {
@@ -81,8 +86,18 @@ impl ExportOptions {
             use_colors: true,
             social: opts.social.clone(),
             social_resolvers: opts.social_resolvers.clone(),
+            max_losses: usize::MAX,
         }
     }
+}
+
+/// An export with its loss record: `diagnostics` keeps the first
+/// `max_losses` losses and `suppressed_diagnostics` counts the rest (C2-H-205).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exported {
+    pub output: String,
+    pub diagnostics: Vec<crate::api::Entry>,
+    pub suppressed_diagnostics: usize,
 }
 
 /// An export target.
@@ -201,6 +216,24 @@ fn check_options(target: Target, options: &ExportOptions) -> Result<(), Error> {
 ///
 /// As [`to_markdown`].
 pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result<Written, Error> {
+    let exported = export_with_report(target, tree, options)?;
+    Ok(Written {
+        output: exported.output,
+        diagnostics: exported.diagnostics,
+    })
+}
+
+/// [`export_to`] with the count of the losses past `max_losses`.
+///
+/// # Errors
+///
+/// As [`to_markdown`]; under `strict_losses` with losses past the cap,
+/// [`Error::ExportCapped`], which keeps the same first losses and the count.
+pub fn export_with_report(
+    target: Target,
+    tree: &Tree,
+    options: &ExportOptions,
+) -> Result<Exported, Error> {
     check_options(target, options)?;
     // The tree is resolved again on a copy, as a render does: a supplied tree's results are no input.
     let arena = crate::Arena::new();
@@ -256,13 +289,37 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
         .collect();
     diagnostics.extend(profile_diagnostics);
     diagnostics.extend(x.diagnostics());
-    if options.strict_losses && !diagnostics.is_empty() {
-        return Err(Error::Export { diagnostics });
+    let lost = !diagnostics.is_empty();
+    let suppressed_diagnostics = cap_losses(&mut diagnostics, options.max_losses);
+    if options.strict_losses && lost {
+        return Err(if suppressed_diagnostics == 0 {
+            Error::Export { diagnostics }
+        } else {
+            Error::ExportCapped {
+                diagnostics,
+                suppressed_diagnostics,
+            }
+        });
     }
-    Ok(Written {
+    Ok(Exported {
         output,
         diagnostics,
+        suppressed_diagnostics,
     })
+}
+
+/// C2-H-205: keeps the first `max` losses and returns how many it dropped.
+fn cap_losses(diagnostics: &mut Vec<crate::api::Entry>, max: usize) -> usize {
+    let mut kept = 0usize;
+    let before = diagnostics.len();
+    diagnostics.retain(|e| {
+        if e.channel != "render-loss" {
+            return true;
+        }
+        kept += 1;
+        kept <= max
+    });
+    before - diagnostics.len()
 }
 
 /// The writer of one export target, registered on [`crate::api::Writers`]
