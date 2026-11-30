@@ -250,7 +250,9 @@ fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
     let mut enabled = host.clone();
     enabled.standard.tabs_aria = opts.tabs_aria;
     for ext in &opts.extensions {
-        if ext == "carve.codeGroup" && opts.code_group_aria {
+        if let (true, Some(quotes)) = (ext == "carve.smartQuotes", &opts.smart_quotes) {
+            enabled.register(super::extensions::smart_quotes(quotes))?;
+        } else if ext == "carve.codeGroup" && opts.code_group_aria {
             enabled.register(super::extensions::code_group(
                 super::extensions::CodeGroupOptions {
                     mode: super::extensions::CodeGroupMode::Aria,
