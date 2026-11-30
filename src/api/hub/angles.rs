@@ -255,6 +255,21 @@ pub(super) fn apply(input: &str, edits: &[Edit]) -> Option<String> {
     Some(out)
 }
 
+/// The offsets in the edited text where each edit joined two lines.
+pub(super) fn joined(edits: &[Edit]) -> Vec<usize> {
+    let mut shift: isize = 0;
+    edits
+        .iter()
+        .map(|edit| {
+            let at = edit.start.saturating_add_signed(shift);
+            let len = isize::try_from(edit.replacement.len()).unwrap_or(0);
+            let gone = isize::try_from(edit.end - edit.start).unwrap_or(0);
+            shift += len - gone;
+            at
+        })
+        .collect()
+}
+
 /// The edits for 0.1 native angle destinations whose escaped line ending the parser rejects.
 pub(super) fn multiline_angles<'a>(input: &str, root: &'a AstNode<'a>) -> Vec<Edit> {
     if !input.contains("](") || !input.contains("\\\n") {

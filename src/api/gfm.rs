@@ -11,6 +11,9 @@ pub(super) struct Evidence {
     media: Vec<Media>,
     definitions: Vec<Definition>,
     pub(super) notes: Vec<(String, String)>,
+    /// Every definition the scan reads, duplicates included: its line, the column of
+    /// its `[`, and its decoded destination (carve#7059).
+    pub(super) assessed: Vec<(usize, usize, String)>,
 }
 
 #[derive(Clone)]
@@ -61,6 +64,9 @@ impl Evidence {
         for (key, source) in &mut self.notes {
             apply(key);
             apply(source);
+        }
+        for (_, _, href) in &mut self.assessed {
+            apply(href);
         }
     }
 }
@@ -117,7 +123,10 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
     let text_lines = literal_lines.clone();
     literal_lines.extend(&code_lines);
     evidence.notes = note_definitions(source, &literal_lines);
-    evidence.definitions = scan_definitions(&lines, &code_lines, &text_lines, &literal_lines);
+    let (definitions, assessed) =
+        scan_definitions(&lines, &code_lines, &text_lines, &literal_lines);
+    evidence.definitions = definitions;
+    evidence.assessed = assessed;
     drop_unspellable_definitions(&mut evidence);
     evidence
 }
@@ -128,8 +137,9 @@ fn scan_definitions(
     code_lines: &HashSet<usize>,
     text_lines: &HashSet<usize>,
     literal_lines: &HashSet<usize>,
-) -> Vec<Definition> {
+) -> (Vec<Definition>, Vec<(usize, usize, String)>) {
     let mut definitions = Vec::new();
+    let mut assessed = Vec::new();
     let mut seen = HashSet::new();
     let mut open = false;
     let mut at = 0;
@@ -153,12 +163,17 @@ fn scan_definitions(
             open = true;
             continue;
         };
+        assessed.push((
+            at,
+            raw.find('[').map_or(1, |c| c + 1),
+            definition.href.clone(),
+        ));
         at += definition.source.lines().count().saturating_sub(1);
         if seen.insert(definition.key.to_lowercase()) {
             definitions.push(definition);
         }
     }
-    definitions
+    (definitions, assessed)
 }
 
 fn quote_depth(line: &str) -> usize {
@@ -918,7 +933,7 @@ fn text_of(nodes: &Value) -> String {
     out
 }
 
-fn percent_decode(value: &str) -> String {
+pub(super) fn percent_decode(value: &str) -> String {
     let mut out = Vec::with_capacity(value.len());
     let bytes = value.as_bytes();
     let mut at = 0;

@@ -141,6 +141,8 @@ Every call returns `api::Error`. Its variants are the library errors of C2-T-040
 
 A record entry is `api::Entry` with the library fields of C2-T-020: `code`, `severity`, `channel`, `message`, and, where they apply, `path`, `range` (`start_offset` and `end_offset` in UTF-8 bytes), `file` and `foreign_type`. It serializes with the spec's camelCase names. Include entries past `include_diagnostics` (100) are held back and counted in `suppressed_diagnostics` (C2-T-024).
 
+A GFM import (`ImportFormat::Gfm`) adds one entry per Markdown construct on the `import-assessment` channel, ahead of its losses. Its code is `markdown-` plus the construct (`markdown-link`, `markdown-gfm-footnote-definition`), and `assessment` (`api::Assessment`) adds `sourceLine` (1-based line in the input), `fidelity` (`preserved`, `normalized`, `degraded` or `dropped`) and `confidence` (`exact`, or `inferred` when a loss of the import is laid on it). A kept construct has severity `info`; a degraded or dropped one `warning`. `carve import` leaves these entries out of its output, and `carve import --directory` puts them in `migration-report.json` without marking the file for review.
+
 ## Writers
 
 `api::Writer` is one interface for every output format that writes a resolved tree: a target name and `write(&Tree, &WriteOptions) -> Result<Written, Error>`. `Carve::new()` has the built-in writers `html`, `carve` and the exports `markdown`, `plain` and `ansi`. Register more with `Carve::register_writer`; a second writer for the same target, or a writer that takes one of the three export names, is refused. `Carve::write_to` refuses an unknown target with an `Error::Option` whose message lists the known targets.

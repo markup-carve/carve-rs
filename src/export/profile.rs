@@ -353,6 +353,7 @@ impl Filter<'_> {
             range,
             file: self.around.files.last().cloned(),
             foreign_type: None,
+            assessment: None,
             included_by: self.around.chain.clone(),
         });
     }

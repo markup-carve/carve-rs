@@ -1,0 +1,172 @@
+//! carve#7059: GFM import construct assessments, ported from
+//! carve-php 0.1.18 `tests/MarkdownImportDestinationDivergencesTest.php`, provider A2,
+//! as carve-js `import/test/gfm-01-port.test.ts` states them.
+
+use carve::api::{Carve, Entry, ImportFormat, ImportOptions, LossOptions};
+
+fn diagnostics(input: &str) -> (String, Vec<Entry>) {
+    let imported = Carve::new()
+        .import_from(
+            input,
+            ImportFormat::Gfm,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("import");
+    (imported.source, imported.diagnostics)
+}
+
+fn fields(entry: &Entry) -> (String, usize, String, String, String) {
+    let assessment = entry.assessment.as_ref().expect("assessment");
+    (
+        entry.code.clone(),
+        assessment.source_line,
+        assessment.fidelity.clone(),
+        entry.severity.clone(),
+        assessment.confidence.clone(),
+    )
+}
+
+fn with_code<'e>(entries: &'e [Entry], code: &str) -> Vec<&'e Entry> {
+    entries.iter().filter(|e| e.code == code).collect()
+}
+
+fn owned(
+    code: &str,
+    line: usize,
+    fidelity: &str,
+    severity: &str,
+    confidence: &str,
+) -> (String, usize, String, String, String) {
+    (
+        code.into(),
+        line,
+        fidelity.into(),
+        severity.into(),
+        confidence.into(),
+    )
+}
+
+#[test]
+fn reports_construct_assessments_on_their_channel() {
+    let (_, entries) = diagnostics("[l](/u) *e*\n");
+    let found: Vec<_> = entries.iter().map(fields).collect();
+    assert_eq!(
+        found,
+        [
+            owned("markdown-paragraph", 1, "preserved", "info", "exact"),
+            owned("markdown-link", 1, "preserved", "info", "exact"),
+            owned("markdown-emphasis", 1, "preserved", "info", "exact"),
+        ]
+    );
+    assert!(entries.iter().all(|e| e.channel == "import-assessment"));
+}
+
+#[test]
+fn drops_denied_reference_definitions() {
+    let (source, entries) = diagnostics("[x][r] [y][r]\n\n[r]: javascript:x");
+    assert_eq!(source, "x y\n");
+    let definitions: Vec<_> = with_code(&entries, "markdown-definition")
+        .into_iter()
+        .map(fields)
+        .collect();
+    assert_eq!(
+        definitions,
+        [owned(
+            "markdown-definition",
+            3,
+            "dropped",
+            "warning",
+            "exact"
+        )]
+    );
+    let (_, escaped) = diagnostics("[x][r]\n\n[r]: jav&#97;script:x");
+    let definitions: Vec<_> = with_code(&escaped, "markdown-definition")
+        .into_iter()
+        .map(fields)
+        .collect();
+    assert_eq!(
+        definitions,
+        [owned(
+            "markdown-definition",
+            3,
+            "dropped",
+            "warning",
+            "exact"
+        )]
+    );
+}
+
+#[test]
+fn degrades_constructs_the_writer_or_the_policy_lost() {
+    let (_, field_loss) = diagnostics("````;\n````\n");
+    let code = fields(with_code(&field_loss, "markdown-code-fenced")[0]);
+    assert_eq!(
+        code,
+        owned("markdown-code-fenced", 1, "degraded", "warning", "inferred")
+    );
+    let (_, nested) = diagnostics("![a *b*](x)");
+    let emphasis = fields(with_code(&nested, "markdown-emphasis")[0]);
+    assert_eq!(
+        emphasis,
+        owned("markdown-emphasis", 1, "degraded", "warning", "inferred")
+    );
+    let (_, denied_image) = diagnostics("![](data:x)");
+    let paragraph = fields(with_code(&denied_image, "markdown-paragraph")[0]);
+    assert_eq!(
+        paragraph,
+        owned("markdown-paragraph", 1, "degraded", "warning", "inferred")
+    );
+    let fidelity = |input: &str, code: &str| -> Vec<String> {
+        let (_, entries) = diagnostics(input);
+        with_code(&entries, code)
+            .into_iter()
+            .map(|e| fields(e).2)
+            .collect()
+    };
+    assert_eq!(
+        fidelity("![a](x)\n\ntext", "markdown-paragraph"),
+        ["preserved", "preserved"]
+    );
+    assert_eq!(
+        fidelity("![a](x)\n\n[b](javascript:x)", "markdown-paragraph"),
+        ["preserved", "degraded"]
+    );
+    let links = "[ok](https://e.com)\n\n[bad](javascript:x)";
+    assert_eq!(fidelity(links, "markdown-link"), ["preserved", "degraded"]);
+    assert_eq!(
+        fidelity(links, "markdown-paragraph"),
+        ["preserved", "degraded"]
+    );
+}
+
+#[test]
+fn maps_recovered_lines_and_alerts_to_their_source() {
+    let (_, lone_cr) = diagnostics("first\r[a](<a\\\nb>)");
+    assert_eq!(fields(with_code(&lone_cr, "markdown-link")[0]).1, 2);
+    let (_, alert) = diagnostics("> [!NOTE]\n> text\n");
+    let quote = fields(with_code(&alert, "markdown-block-quote")[0]);
+    assert_eq!(
+        quote,
+        owned("markdown-block-quote", 1, "preserved", "info", "exact")
+    );
+}
+
+#[test]
+fn assesses_unused_footnote_definitions() {
+    let (_, entries) = diagnostics("[^1]: [*e* l](/u)\n\n<div>\nx\n</div>\n");
+    let codes: Vec<_> = entries
+        .iter()
+        .map(|e| (e.code.as_str(), fields(e).1))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            ("markdown-gfm-footnote-definition", 1),
+            ("markdown-paragraph", 1),
+            ("markdown-link", 1),
+            ("markdown-emphasis", 1),
+            ("markdown-html-flow", 3),
+        ]
+    );
+}

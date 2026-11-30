@@ -209,8 +209,12 @@ fn released_strike_and_emphasis_spellings_import_without_diagnostics() {
             )
             .expect("GFM import");
         assert_eq!(imported.source, expected);
+        // carve#7059: construct assessments are no loss.
         assert!(
-            imported.diagnostics.is_empty(),
+            imported
+                .diagnostics
+                .iter()
+                .all(|entry| entry.channel == "import-assessment"),
             "{:?}",
             imported.diagnostics
         );

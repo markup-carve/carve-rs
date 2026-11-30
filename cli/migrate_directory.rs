@@ -774,6 +774,7 @@ fn migrate_markdown(
     }
     if diagnostics
         .iter()
+        .filter(|row| row["channel"] != "import-assessment")
         .any(|row| row["severity"] == "warning" || row["severity"] == "error")
     {
         state.review.push(source_name.to_string());

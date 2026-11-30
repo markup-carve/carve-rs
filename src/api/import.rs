@@ -472,7 +472,7 @@ impl super::Carve {
             None,
             crate::import::Edges::Html,
         )?;
-        self.finish_import(imported, *opts, limits)
+        self.finish_import(imported, *opts, limits, Vec::new())
     }
 
     /// Import HTML with a caller node budget (C2-M-114). Every parsed node and
@@ -497,7 +497,7 @@ impl super::Carve {
             Some(max_nodes),
             crate::import::Edges::Html,
         )?;
-        self.finish_import(imported, *opts, limits)
+        self.finish_import(imported, *opts, limits, Vec::new())
     }
 
     /// `importDocument` of Markdown, GFM, Djot or HTML (carve-js#5074): the
@@ -563,7 +563,8 @@ impl super::Carve {
                 .diagnostics
                 .extend(fragments::rewrite(self, &mut imported.tree));
         }
-        self.finish_import(imported, opts, limits)
+        let assessed = std::mem::take(&mut sink.assessments);
+        self.finish_import(imported, opts, limits, assessed)
     }
 
     fn finish_import(
@@ -571,6 +572,7 @@ impl super::Carve {
         imported: crate::import::Imported,
         opts: ImportOptions,
         limits: &LossOptions,
+        assessed: Vec<super::hub::assess::Assessed>,
     ) -> Result<Imported, Error> {
         // The importer already owns the checked JSON value. The writer reads it
         // directly; the public tree builds its wire form only when requested.
@@ -587,9 +589,6 @@ impl super::Carve {
             Some(facts) => crate::write::write_value_with(&imported.tree, &settings, facts),
             None => crate::write::write_value(&imported.tree, &settings),
         };
-        let tree = Tree::trusted_imported(imported.tree).map_err(|e| Error::ImportInput {
-            message: format!("the imported tree cannot be decoded: {e}"),
-        })?;
         let allowed = |e: &Entry| limits.allow_losses.contains(&e.code);
         let mut diagnostics = imported.diagnostics;
         diagnostics.retain(|e| !(e.channel == "render-loss" && allowed(e)));
@@ -598,6 +597,15 @@ impl super::Carve {
                 .into_iter()
                 .filter(|e| !(e.channel == "render-loss" && allowed(e))),
         );
+        if !assessed.is_empty() {
+            // carve#7059: the construct assessments come first, the losses after them.
+            let mut entries = super::hub::assess::finish(assessed, &diagnostics, &imported.tree);
+            entries.append(&mut diagnostics);
+            diagnostics = entries;
+        }
+        let tree = Tree::trusted_imported(imported.tree).map_err(|e| Error::ImportInput {
+            message: format!("the imported tree cannot be decoded: {e}"),
+        })?;
         if opts.strict_losses {
             let codes = losses(&diagnostics);
             if !codes.is_empty() {

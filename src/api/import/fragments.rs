@@ -326,6 +326,7 @@ fn rewrite_link(
         range: None,
         file: None,
         foreign_type: None,
+        assessment: None,
         included_by: Vec::new(),
     })
 }

@@ -6,6 +6,7 @@
 
 mod abbreviations;
 mod angles;
+pub(crate) mod assess;
 mod recovery;
 mod tildes;
 
@@ -61,6 +62,8 @@ pub(crate) struct Sink {
     body_line: usize,
     /// The 1-based input lines where a raw span lost line-end whitespace (carve#2804).
     pub(crate) trimmed_raw_lines: Vec<usize>,
+    /// The construct assessments of a GFM import (carve#7059).
+    pub(crate) assessments: Vec<assess::Assessed>,
 }
 
 const PLACEHOLDER: &str = "carve-hub-raw-";
@@ -130,6 +133,7 @@ pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'stati
 
 /// Markdown (`CommonMark`) or GFM to HTML with comrak, the cmark-gfm port.
 fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Error> {
+    let whole = input;
     let (input, options) = match split_frontmatter(input) {
         Some((format, value, rest)) => {
             sink.frontmatter = Some((format, value));
@@ -142,13 +146,20 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         }
         None => (input, markdown_body_options(input, gfm)),
     };
+    // The lines the frontmatter took, for the source lines of the assessments.
+    let base = whole
+        .get(..whole.len() - input.len())
+        .map_or(0, |head| lf_endings(head).matches('\n').count());
     let input = lf_endings(input);
     let recovered = if gfm {
         recovery::recover_destinations(&input, &options)
     } else {
         None
     };
-    let input = recovered.map_or(input, std::borrow::Cow::Owned);
+    let joined = recovered
+        .as_ref()
+        .map_or_else(Vec::new, |r| r.joined.clone());
+    let input = recovered.map_or(input, |r| std::borrow::Cow::Owned(r.text));
     let flow = math_flow(&input, &options);
     let (input, math_fence) = match &flow {
         Flow::Rewritten(text, floor) => (text.as_str(), *floor),
@@ -176,6 +187,29 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
             sink.references.read_back(|text| reread.read_back(text));
         }
     }
+    if gfm {
+        let lines = assess::Lines {
+            text: read,
+            starts: std::iter::once(0)
+                .chain(read.match_indices('\n').map(|(at, _)| at + 1))
+                .collect(),
+            base,
+            joined: &joined,
+        };
+        // micromark reads only YAML and TOML frontmatter.
+        let frontmatter = sink.frontmatter.as_ref().and_then(|(f, _)| {
+            ["yaml", "toml"]
+                .into_iter()
+                .find(|known| f.eq_ignore_ascii_case(known))
+        });
+        let called = called_notes(&arena, root, read, &options, &sink.references.notes);
+        sink.assessments = assess::collect(
+            called.unwrap_or(root),
+            &lines,
+            &sink.references.assessed,
+            frontmatter,
+        );
+    }
     let destinations = Destinations::new(&sink.marker).held(root, read);
     let tight = transform_markdown_nodes(&arena, root, read, gfm, sink, math_fence, comrak_display);
     let mut out = String::new();
@@ -184,6 +218,37 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     })?;
     let out = destinations.restore(&out);
     Ok(mark_tight(&out, &tight))
+}
+
+/// Comrak drops a footnote definition nobody calls; micromark keeps it. The
+/// assessments then read a copy that calls every unused note after the input.
+fn called_notes<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    input: &str,
+    options: &comrak::Options<'_>,
+    notes: &[(String, String)],
+) -> Option<comrak::nodes::Node<'a>> {
+    if notes.is_empty() {
+        return None;
+    }
+    let present: std::collections::HashSet<String> = root
+        .descendants()
+        .filter_map(|node| match &node.data.borrow().value {
+            comrak::nodes::NodeValue::FootnoteDefinition(note) => Some(note.name.to_lowercase()),
+            _ => None,
+        })
+        .collect();
+    let calls: Vec<String> = notes
+        .iter()
+        .filter(|(key, _)| !present.contains(&key.to_lowercase()))
+        .map(|(key, _)| format!("[^{key}]"))
+        .collect();
+    if calls.is_empty() {
+        return None;
+    }
+    let called = format!("{input}\n\n{}\n", calls.join(" "));
+    Some(comrak::parse_document(arena, &called, options))
 }
 
 fn transform_markdown_nodes<'a>(

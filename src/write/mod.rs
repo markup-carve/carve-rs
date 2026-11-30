@@ -1959,6 +1959,7 @@ fn loss_entry(code: &str, message: String, path: String, range: Option<Range>) -
         range,
         file: None,
         foreign_type: None,
+        assessment: None,
         included_by: Vec::new(),
     }
 }
