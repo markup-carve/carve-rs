@@ -1,7 +1,8 @@
 //! Djot import, 0.1 ports: carve#7034 (an escaped reference label matches its
 //! definition), carve#7033 (`![^a]` is a note reference after a literal `!`)
 //! and carve#7030 (an attribute block ending a container passes to the next
-//! block and takes no lazy line). Cites carve-php 0.1.18
+//! block and takes no lazy line). An emptied note stays as `[^n]: %%`, as
+//! carve-js writes it. Cites carve-php 0.1.18
 //! `DjotReferenceLayoutTest.php`, `DjotImageReferenceKeysTest.php` and
 //! `ADjotListWithAnInvisibleLeadStaysOneListTest.php`.
 
@@ -54,7 +55,7 @@ fn a_note_reference_after_a_bang_keeps_its_note() {
 #[test]
 fn a_list_item_with_an_invisible_lead_keeps_its_class_and_body() {
     let (source, html) = imported("- a\n\n- b\n\n- [^n]: {.c}\n  foo\n");
-    assert_eq!(source, "- a\n\n- b\n\n- {.c}\n  foo\n");
+    assert_eq!(source, "- a\n\n- b\n\n- {.c}\n  foo\n\n[^n]: %%\n");
     assert_eq!(
         html,
         "<ul>\n  <li><p>a</p></li>\n  <li><p>b</p></li>\n  <li><p class=\"c\">foo</p></li>\n</ul>"
@@ -63,10 +64,10 @@ fn a_list_item_with_an_invisible_lead_keeps_its_class_and_body() {
 
 #[test]
 fn attributes_ending_a_container_go_to_the_next_block() {
-    assert_eq!(imported("[^n]: {.c}\nfoo\n").0, "{.c}\nfoo\n");
+    assert_eq!(imported("[^n]: {.c}\nfoo\n").0, "[^n]: %%\n\n{.c}\nfoo\n");
     assert_eq!(imported("> {.c}\nfoo\n").0, ">\n\n{.c}\nfoo\n");
     assert_eq!(imported("- {.c}\n- foo\n").0, "- %%\n-{.c} foo\n");
-    assert_eq!(imported("[^n]: {.c}\n# h\n").0, "{.c}\n= h\n");
+    assert_eq!(imported("[^n]: {.c}\n# h\n").0, "[^n]: %%\n\n{.c}\n= h\n");
 }
 
 #[test]
@@ -82,6 +83,6 @@ fn nested_containers_follow_the_innermost_open_block() {
     assert_eq!(imported("> > a\n> > {.c}\nfoo\n").0, "> > a\n> > foo\n");
     assert_eq!(
         imported("- [^n]: a\n        {.c}\nfoo\n\nr[^n]\n").0,
-        "- %%\n\nr[^n]\n\n[^n]: a\n  foo\n"
+        "- %%\n\n[^n]: a\n  foo\n\nr[^n]\n"
     );
 }
