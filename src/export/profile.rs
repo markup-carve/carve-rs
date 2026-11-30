@@ -16,6 +16,8 @@ enum Step {
     Drop,
     /// Leaves the view with a report.
     Report,
+    /// Stays with a report: a comment writes nothing, and its neighbors stay as they are.
+    Flag,
     Degrade,
     /// Its lists are filtered.
     Walk,
@@ -202,6 +204,7 @@ impl Filter<'_> {
                 Step::Drop => replaced.push((index, Vec::new())),
                 Step::Walk => self.walk(node, parent, depth),
                 Step::Note => self.note_body(node, depth),
+                Step::Flag => self.report(node, block, depth),
                 Step::Report => {
                     self.report(node, block, depth);
                     replaced.push((index, Vec::new()));
@@ -247,6 +250,7 @@ impl Filter<'_> {
             return match (outside, kind) {
                 (false, _) => Step::Note,
                 (true, "abbreviation_def") => Step::Drop,
+                (true, "comment") => Step::Flag,
                 (true, _) => Step::Report,
             };
         }
@@ -380,10 +384,20 @@ impl Filter<'_> {
                 ),
                 self.text.inlines(children(node), true)
             ),
-            "block_quote" => format!("> {}", self.block_text(children(node))),
+            // A quote or list item whose blocks leave no text leaves none either.
+            "block_quote" => {
+                let text = self.block_text(children(node));
+                if text.is_empty() {
+                    text
+                } else {
+                    format!("> {text}")
+                }
+            }
             "list" => children(node)
                 .iter()
-                .map(|item| format!("- {}", self.block_text(children(item))))
+                .map(|item| self.block_text(children(item)))
+                .filter(|text| !text.is_empty())
+                .map(|text| format!("- {text}"))
                 .collect::<Vec<_>>()
                 .join(" "),
             "thematic_break" => "---".into(),

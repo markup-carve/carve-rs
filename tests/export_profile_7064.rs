@@ -427,3 +427,23 @@ fn degraded_line_block_is_one_paragraph() {
         "a b\n"
     );
 }
+
+#[test]
+fn degraded_quote_and_list_item_without_text_leave_nothing() {
+    let minimal = ExportOptions {
+        profile: Profile::Minimal,
+        ..ExportOptions::default()
+    };
+    for (source, plain) in [
+        ("> [^n]\n", "\n"),
+        ("x\n\n> [^n]\n\n[^n]: note\n", "x\n"),
+        ("> - a\n> - [^n]\n", "> - a\n"),
+    ] {
+        let tree = api::parse(source, &Options::default()).unwrap();
+        assert_eq!(
+            export::to_plain_text(&tree, &minimal).unwrap().output,
+            plain,
+            "{source:?}"
+        );
+    }
+}
