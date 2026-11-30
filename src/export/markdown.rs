@@ -308,7 +308,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             at += 1;
             continue;
         }
-        let written = match inline(m, node) {
+        let written = match inline_at(m, &list, at) {
             Ok(w) => w,
             Err(e) => {
                 m.inline_level -= 1;
@@ -318,6 +318,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
         };
         let before = out.chars().last();
         let safe = flanking_safe(node, written, before, || first_character(m, &list, at + 1));
+        let safe = adjacent_tilde_fallback(node, &out, safe);
         out.push_str(&safe);
         at += 1;
     }
@@ -383,6 +384,44 @@ fn slot_inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
 }
 
 /// The first character the inlines from `from` on would write.
+/// Two deletions with no emitted text between them would join their GFM tilde runs.
+fn inline_at(m: &mut State<'_, '_>, list: &[&Value], at: usize) -> R {
+    let Some(&node) = list.get(at) else {
+        return Ok(String::new());
+    };
+    if ty(node) == "delete" && adjacent_deletion(list, at) {
+        return element(m, "del", node, &["critic-delete"]);
+    }
+    inline(m, node)
+}
+
+fn writes_nothing(node: &Value) -> bool {
+    ty(node) == "comment" || (ty(node) == "text" && sv(node, "value").unwrap_or("").is_empty())
+}
+
+fn adjacent_deletion(list: &[&Value], at: usize) -> bool {
+    let is_delete = |node: Option<&&Value>| node.is_some_and(|n| ty(n) == "delete");
+    is_delete(list.iter().take(at).rev().find(|n| !writes_nothing(n)))
+        || is_delete(list.iter().skip(at + 1).find(|n| !writes_nothing(n)))
+}
+
+/// Two emitted tilde runs would join into one GFM delimiter run, even across a node that wrote nothing.
+fn adjacent_tilde_fallback(node: &Value, before: &str, written: String) -> String {
+    if !matches!(ty(node), "delete" | "strike")
+        || !before.ends_with("~~")
+        || !written.starts_with("~~")
+        || !written.ends_with("~~")
+        || written.len() <= 4
+    {
+        return written;
+    }
+    let core = written
+        .strip_prefix("~~")
+        .and_then(|w| w.strip_suffix("~~"))
+        .unwrap_or(&written);
+    flanking_fallback(node, core)
+}
+
 fn first_character(m: &State<'_, '_>, list: &[&Value], from: usize) -> Option<char> {
     for node in list.iter().skip(from) {
         match ty(node) {
@@ -460,10 +499,10 @@ fn flanking_safe(
     before: Option<char>,
     next: impl FnOnce() -> Option<char>,
 ) -> String {
-    let (delimiter, tag) = match ty(node) {
-        "emphasis" => ("*", "em"),
-        "strong" => ("**", "strong"),
-        "strike" => ("~~", "del"),
+    let delimiter = match ty(node) {
+        "emphasis" => "*",
+        "strong" => "**",
+        "strike" | "delete" => "~~",
         _ => return written,
     };
     if !written.starts_with(delimiter)
@@ -477,7 +516,16 @@ fn flanking_safe(
     if flanks(before, core.chars().next(), true) && flanks(core.chars().last(), after, false) {
         return written;
     }
-    format!("<{tag}>{core}</{tag}>")
+    flanking_fallback(node, core)
+}
+
+fn flanking_fallback(node: &Value, core: &str) -> String {
+    match ty(node) {
+        "delete" => format!("<del class=\"critic-delete\">{core}</del>"),
+        "emphasis" => format!("<em>{core}</em>"),
+        "strong" => format!("<strong>{core}</strong>"),
+        _ => format!("<del>{core}</del>"),
+    }
 }
 
 /// A code span whose fence is longer than any backtick run inside; a tab or
@@ -728,7 +776,20 @@ fn inline_insert(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 fn inline_delete(m: &mut State<'_, '_>, node: &Value) -> R {
-    delimited_node(m, node, "~~", "del")
+    if has_attributes(node) || m.open.contains(&"~~") {
+        return element(m, "del", node, &["critic-delete"]);
+    }
+    m.open.push("~~");
+    let body = inlines(m, children(node));
+    m.open.pop();
+    let body = body?;
+    if body.is_empty()
+        || body.starts_with(char::is_whitespace)
+        || body.ends_with(char::is_whitespace)
+    {
+        return Ok(format!("<del class=\"critic-delete\">{body}</del>"));
+    }
+    Ok(delimited(&body, "~~", "del"))
 }
 
 fn inline_small_caps(m: &mut State<'_, '_>, node: &Value) -> R {

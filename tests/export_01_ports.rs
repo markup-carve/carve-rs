@@ -139,6 +139,23 @@ fn deletion_uses_gfm_strike_7097() {
 }
 
 #[test]
+fn deletion_keeps_its_element_where_tildes_cannot_pair_7097() {
+    // Matches carve-js main (d46e504): runs that cannot flank or that touch another tilde run.
+    assert_eq!(
+        md("a{-!b-}c\n"),
+        "a<del class=\"critic-delete\">!b</del>c\n"
+    );
+    assert_eq!(
+        md("x{-b!-}y\n"),
+        "x<del class=\"critic-delete\">b!</del>y\n"
+    );
+    assert_eq!(
+        md("{-a-}{-b-}\n"),
+        "<del class=\"critic-delete\">a</del><del class=\"critic-delete\">b</del>\n"
+    );
+}
+
+#[test]
 fn tilde_fence_separates_a_tilde_language_7112() {
     // Port of carve-js 0.1.17 test/markdown-fence-info-backticks.test.ts.
     let tree = api::decode_tree(
