@@ -21,6 +21,8 @@ struct Media {
     key: Option<String>,
     form: Option<&'static str>,
     autolink: bool,
+    /// An inline `""`, `''` or `()` title, which Comrak's HTML drops (carve#7071).
+    empty_title: bool,
 }
 
 struct Definition {
@@ -93,6 +95,9 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
         let label = visible_label(node);
         let autolink = kind == "link" && spelled_as_autolink(raw, &label);
         let (key, form) = reference_form(raw);
+        let empty_title = form.is_none()
+            && (explicit_empty_title(raw, href)
+                || continued_title(source, &starts, data.sourcepos, raw, href));
         evidence.media.push(Media {
             kind,
             href: href.to_owned(),
@@ -100,6 +105,7 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
             key,
             form,
             autolink,
+            empty_title,
         });
     }
     let text_lines = literal_lines.clone();
@@ -361,6 +367,47 @@ fn visible_label(node: Node<'_>) -> String {
         }
     }
     out
+}
+
+/// An inline link or image source ending in an empty title: `""`, `''` or `()`
+/// after whitespace, or after a line break and its container prefixes.
+fn explicit_empty_title(raw: &str, href: &str) -> bool {
+    let Some(inner) = raw.strip_suffix(')') else {
+        return false;
+    };
+    let inner = inner.trim_end_matches([' ', '\t', '\n', '\r']);
+    let Some(before) = ["\"\"", "''", "()"]
+        .iter()
+        .find_map(|pair| inner.strip_suffix(pair))
+    else {
+        return false;
+    };
+    if inner.ends_with("()") && href.ends_with("()") {
+        return false;
+    }
+    let line = before.rsplit('\n').next().unwrap_or(before);
+    let separated = before.ends_with([' ', '\t', '\n']);
+    let prefix_only = before.contains('\n') && line.chars().all(|c| matches!(c, '>' | ' ' | '\t'));
+    separated || prefix_only
+}
+
+/// Comrak ends a link whose title is on the next line at its first line; the
+/// source then runs to a `)` of that next line.
+fn continued_title(source: &str, starts: &[usize], pos: Sourcepos, raw: &str, href: &str) -> bool {
+    if raw.ends_with(')') {
+        return false;
+    }
+    let start = starts
+        .get(pos.start.line.wrapping_sub(1))
+        .map(|line| line + pos.start.column.saturating_sub(1));
+    let (Some(start), Some(&next)) = (start, starts.get(pos.end.line)) else {
+        return false;
+    };
+    let line = source.get(next..).and_then(|rest| rest.split('\n').next());
+    line.into_iter()
+        .flat_map(|line| line.match_indices(')'))
+        .filter_map(|(close, _)| source.get(start..=next + close))
+        .any(|whole| explicit_empty_title(whole, href))
 }
 
 fn reference_form(raw: &str) -> (Option<String>, Option<&'static str>) {
@@ -756,6 +803,9 @@ fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues)
                     node["text"] = label.into();
                 }
                 return;
+            }
+            if entry.empty_title && node.get("tooltip").is_none() {
+                node["tooltip"] = "".into();
             }
             if let (Some(key), Some(form)) = (&entry.key, entry.form) {
                 if let Some(map) = node.as_object_mut() {

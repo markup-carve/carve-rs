@@ -130,3 +130,29 @@ fn a_markdown_line_keeps_a_trailing_form_feed() {
         assert_eq!(gfm(&format!("{lead}w{i}{ff}\n")), format!("{out}w{i}{ff}\n"));
     }
 }
+
+// Port of tests/a_markdown_link_with_an_empty_destination_is_its_text.rs in Rust 0.1.14 (carve#7071).
+#[test]
+fn an_explicit_empty_link_title_is_kept() {
+    assert_eq!(gfm("[q](<> \"\")\n"), "[q]( \"\")\n");
+    assert_eq!(gfm("> [a](/u\n>\"\")\n"), "> [a](/u \"\")\n");
+    assert_eq!(html("[q](<> \"\")\n"), "<p><a href=\"\" title=\"\">q</a></p>");
+    assert_eq!(
+        html("> [a](/u\n>\"\")\n"),
+        "<blockquote><p><a href=\"/u\" title=\"\">a</a></p></blockquote>"
+    );
+    assert_eq!(gfm("[a]( ())\n"), "[a](())\n");
+    assert_eq!(gfm("[a](/u)\n"), "[a](/u)\n");
+    for i in 0..500 {
+        let title = ["\"\"", "''", "()"][i % 3];
+        let image = if i % 2 == 0 { "!" } else { "" };
+        assert_eq!(
+            gfm(&format!("{image}[w{i}](/u{i} {title})\n")),
+            format!("{image}[w{i}](/u{i} \"\")\n")
+        );
+        assert_eq!(
+            gfm(&format!("> {image}[w{i}](/u{i}\n> {title})\n")),
+            format!("> {image}[w{i}](/u{i} \"\")\n")
+        );
+    }
+}
