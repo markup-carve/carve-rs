@@ -18,6 +18,7 @@
 #![allow(clippy::doc_markdown)]
 
 mod kit;
+mod legacy;
 mod render;
 mod to_tree;
 
