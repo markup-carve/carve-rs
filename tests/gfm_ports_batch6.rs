@@ -179,3 +179,44 @@ fn an_escaped_ampersand_in_a_destination_stays_literal() {
         );
     }
 }
+
+// Port of tests/TestCase/Converter/AMarkdownGithubAlertImportsAsAnAdmonitionTest.php in PHP 0.1.18 and
+// test/a-markdown-github-alert-imports-as-an-admonition.test.ts in JS 0.1.17 (carve#7027).
+#[test]
+fn a_github_alert_keeps_the_0_1_boundary() {
+    assert_eq!(gfm("> \\[!NOTE]\n> x\n"), "> [!NOTE]\n> x\n");
+    assert_eq!(html("> \\[!NOTE]\n> x\n"), "<blockquote><p>[!NOTE]\nx</p></blockquote>");
+    assert_eq!(gfm(">  [!NOTE]\n> x\n"), "::: note\nx\n:::\n");
+    assert_eq!(gfm("> [!NOTE] \n> x\n"), "::: note\nx\n:::\n");
+    assert_eq!(gfm("> [!NOTE]\t\n> x\n"), "::: note\nx\n:::\n");
+    assert_eq!(gfm("> [!TIP]  \n> x\n"), "> [!TIP]\\\n> x\n");
+    assert_eq!(html("> [!TIP]  \n> x\n"), "<blockquote><p>[!TIP]<br>\nx</p></blockquote>");
+    assert_eq!(gfm("> [!TIP]\t  \n> x\n"), "> [!TIP]\t\\\n> x\n");
+    assert_eq!(gfm("a\t  \nb\n"), "a\t\\\nb\n");
+    for (input, quote) in [
+        ("> [!NOTE]\n", "> [!NOTE]\n"),
+        (">\n> [!NOTE]\n> x\n", "> [!NOTE]\n> x\n"),
+        ("> > [!NOTE]\n> > x\n", "> > [!NOTE]\n> > x\n"),
+        ("- > [!NOTE]\n  > x\n", "- > [!NOTE]\n  > x\n"),
+    ] {
+        assert_eq!(gfm(input), quote, "{input:?}");
+    }
+    let kinds = [
+        ("NOTE", "note"),
+        ("TIP", "tip"),
+        ("IMPORTANT", "info"),
+        ("WARNING", "warning"),
+        ("CAUTION", "danger"),
+    ];
+    for i in 0..500 {
+        let (kind, mapped) = kinds[i % kinds.len()];
+        assert_eq!(
+            gfm(&format!(">  [!{kind}]\n> body{i}\n")),
+            format!("::: {mapped}\nbody{i}\n:::\n")
+        );
+        assert_eq!(
+            gfm(&format!("> [!{kind}]  \n> body{i}\n")),
+            format!("> [!{kind}]\\\n> body{i}\n")
+        );
+    }
+}
