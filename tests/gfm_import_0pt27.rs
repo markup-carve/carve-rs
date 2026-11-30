@@ -303,3 +303,30 @@ fn an_autolink_in_link_text_keeps_the_outer_link() {
         assert_eq!(gfm(source), expected, "{source:?}");
     }
 }
+
+/// A repeated note label keeps the first definition, as cmark-gfm, carve-js and
+/// 0.1.14 keep every block around it; comrak put the blocks between the two
+/// definitions into the notes section.
+#[test]
+fn a_repeated_note_label_keeps_every_block() {
+    for (source, expected) in [
+        (
+            "A[^n] one.\n\n[^n]: First.\n\nB[^n] two.\n\n[^n]: Second.\n\nTail paragraph.\n",
+            "A[^n] one.\n\nB[^n] two.\n\nTail paragraph.\n\n[^n]: First.\n",
+        ),
+        (
+            "a[^N] b[^n]\n\n[^n]: one\n\n[^N]: two\n\nend\n",
+            "a[^n] b[^n]\n\nend\n\n[^n]: one\n",
+        ),
+        (
+            "x[^n]\n\n[^n]: 1\n\nm\n\n[^n]: 2\n\nk\n\n[^n]: 3\n\nend\n",
+            "x[^n]\n\nm\n\nk\n\nend\n\n[^n]: 1\n",
+        ),
+        (
+            "x\n\n[^u]: one\n\n[^u]: two\n\ny\n",
+            "x\n\ny\n\n[^u]: one\n",
+        ),
+    ] {
+        assert_eq!(gfm(source), expected, "{source:?}");
+    }
+}

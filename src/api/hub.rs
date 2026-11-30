@@ -134,6 +134,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
     flatten_nested_links(root);
+    drop_repeated_notes(root);
     keep_image_notes(&arena, root, read);
     if gfm && read.contains("*[") {
         sink.abbreviations = abbreviations::evidence(root, read);
@@ -522,6 +523,67 @@ fn drop_image_notes<'a>(
         };
         if unreferenced {
             note.detach();
+        }
+    }
+}
+
+/// cmark-gfm keeps the first definition of a note label; comrak keeps the
+/// last and leaves the others in place with no reference, where the notes
+/// section would swallow every block after them.
+fn drop_repeated_notes<'a>(root: &'a comrak::nodes::AstNode<'a>) {
+    use comrak::nodes::NodeValue;
+    let mut first = std::collections::HashMap::new();
+    let mut kept = Vec::new();
+    for node in root.children() {
+        let NodeValue::FootnoteDefinition(def) = &node.data.borrow().value else {
+            continue;
+        };
+        let name = def.name.to_lowercase();
+        if def.total_references == 0 {
+            first.entry(name).or_insert(node);
+        } else {
+            kept.push((name, node));
+        }
+    }
+    if first.is_empty() {
+        return;
+    }
+    for (name, node) in kept {
+        if let Some(&authored) = first.get(&name) {
+            let label = match &authored.data.borrow().value {
+                NodeValue::FootnoteDefinition(def) => def.name.clone(),
+                _ => continue,
+            };
+            if let NodeValue::FootnoteDefinition(def) = &mut node.data.borrow_mut().value {
+                def.name.clone_from(&label);
+            }
+            rename_references(root, &name, &label);
+            for child in node.children().collect::<Vec<_>>() {
+                child.detach();
+            }
+            for child in authored.children().collect::<Vec<_>>() {
+                node.append(child);
+            }
+        }
+    }
+    for node in root.children().collect::<Vec<_>>() {
+        let stray = matches!(
+            &node.data.borrow().value,
+            NodeValue::FootnoteDefinition(def) if def.total_references == 0
+        );
+        if stray {
+            node.detach();
+        }
+    }
+}
+
+fn rename_references<'a>(root: &'a comrak::nodes::AstNode<'a>, folded: &str, label: &str) {
+    use comrak::nodes::NodeValue;
+    for node in root.descendants() {
+        if let NodeValue::FootnoteReference(note) = &mut node.data.borrow_mut().value {
+            if note.name.to_lowercase() == folded {
+                note.name = label.to_string();
+            }
         }
     }
 }
