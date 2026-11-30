@@ -1313,6 +1313,7 @@ fn abbreviation_node(w: &mut Writer<'_>, node: V<'_>) -> String {
 
 fn ruby_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     lose(w, node, None);
+    mark_lost_content(w, node);
     let mut out = String::new();
     for pair in super::node::list(node, "pairs").unwrap_or_else(Arr::empty) {
         let base = write_inlines(
@@ -1333,9 +1334,21 @@ fn ruby_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     out
 }
 
+/// C2-A-175: records the pair text of the lost `node`, which takes only bracket escapes (check.rs).
+fn mark_lost_content(w: &mut Writer<'_>, node: N<'_>) {
+    for child in written_inlines(node) {
+        if ty(child) == "text" {
+            w.lost_content.insert(id(child));
+        }
+    }
+}
+
 /// C2-A-175: a node with no spelling of its own is its children, or its fallback.
 fn children_only<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     lose(w, node, None);
+    if ty(node) == "small_caps" {
+        mark_lost_content(w, node);
+    }
     let kids = super::node::list(node, "fallback").unwrap_or_else(|| children(node));
     write_inlines(w, &refs(kids), flags)
 }

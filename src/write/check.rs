@@ -378,6 +378,10 @@ pub fn escape_at<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>, at: usize) 
     if !b.get(at).is_some_and(u8::is_ascii_punctuation) || is_escaped(w, c, node, at) {
         return false;
     }
+    // C2-A-175: text written for a lost node takes only the escapes of the bracket it stands in.
+    if w.lost_content.contains(&id(node)) && !matches!(b.get(at), Some(b'[' | b']')) {
+        return false;
+    }
     c.add_escape(node, at);
     mark(c, node, at, true);
     true
@@ -841,6 +845,28 @@ fn texts_below(node: V<'_>) -> Vec<V<'_>> {
             out.push(c);
         } else {
             out.extend(texts_below(c));
+        }
+    }
+    out
+}
+
+fn holds_ruby(node: V<'_>) -> bool {
+    children(node)
+        .iter()
+        .any(|c| ty(c) == "ruby" || holds_ruby(c))
+}
+
+/// `texts_below` with ruby pair text too, which only brackets reach (C2-A-175).
+fn written_texts_below(node: V<'_>) -> Vec<V<'_>> {
+    if ty(node) != "ruby" && !holds_ruby(node) {
+        return texts_below(node);
+    }
+    let mut out = Vec::new();
+    for c in written_inlines(node) {
+        if ty(c) == "text" {
+            out.push(c);
+        } else {
+            out.extend(written_texts_below(c));
         }
     }
     out
@@ -1560,7 +1586,11 @@ fn probe_key<'t>(
     }
     let mut pending: Vec<V<'_>> = expected.to_vec();
     while let Some(n) = pending.pop() {
-        pending.extend(children(n));
+        if ty(n) == "ruby" {
+            pending.extend(written_inlines(n));
+        } else {
+            pending.extend(children(n));
+        }
         if let Some(state) = node_state(w, c, n) {
             let nid = w.node_id(n);
             key.push(';');
@@ -2568,7 +2598,9 @@ fn escape_across_closer<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>],
     let Some(&e) = es.get(i) else { return false };
     // A span and a note close with a bracket as a link does (C2-W-088).
     let bracketed = matches!(ty(e), "span" | "inline_footnote") && has(e, "children");
-    if !(is_paired_mark(e) || bracketed) || !texts_below(e).iter().any(|t| opens_across(text(t))) {
+    if !(is_paired_mark(e) || bracketed)
+        || !written_texts_below(e).iter().any(|t| opens_across(text(t)))
+    {
         return false;
     }
     let note = ty(e) == "inline_footnote";
@@ -2598,7 +2630,7 @@ fn escape_across_closer<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>],
     let takes = Takes::Across {
         closer: id(closer),
         word: id(word),
-        own: texts_below(e).into_iter().map(id).collect(),
+        own: written_texts_below(e).into_iter().map(id).collect(),
         mark: closing_mark(ty(e)),
         note,
     };
@@ -4063,6 +4095,222 @@ fn resync_next_line<'t>(c: &mut Check<'t>, es: &[N<'t>], as_: Arr<'_>, at: &mut 
 }
 
 fn compare_inlines<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    written: &[N<'t>],
+    as_: Arr<'_>,
+    owner: N<'t>,
+) {
+    if !written.iter().any(|&n| has_no_spelling(w, n)) {
+        return compare_written(w, c, written, as_, owner);
+    }
+    let es = with_lost_content(w, written);
+    let before = c.losses.len();
+    compare_written(w, c, &es, as_, owner);
+    // C2-A-175: the lost node is reported already; what its content reads as is no loss of its own.
+    let mut at = before;
+    while at < c.losses.len() {
+        if c.losses
+            .get(at)
+            .is_some_and(|(n, _)| w.lost_content.contains(&id(*n)))
+        {
+            c.losses.remove(at);
+        } else {
+            at += 1;
+        }
+    }
+}
+
+/// C2-A-175: a lost ruby or small caps, which the writer writes as its content.
+pub fn has_no_spelling(w: &Writer<'_>, node: V<'_>) -> bool {
+    matches!(ty(node), "ruby" | "small_caps") && w.sp.lost.contains(&id(node))
+}
+
+/// `es` with each lost ruby or small caps replaced by its content in written order, nested ones too.
+fn with_lost_content<'t>(w: &mut Writer<'t>, es: &[N<'t>]) -> Vec<N<'t>> {
+    let mut out = Vec::new();
+    for &node in es {
+        if !has_no_spelling(w, node) {
+            out.push(node);
+            continue;
+        }
+        let content = lost_content(w, node);
+        out.extend(with_lost_content(w, &content));
+    }
+    out
+}
+
+fn lost_content<'t>(w: &mut Writer<'t>, node: N<'t>) -> Vec<N<'t>> {
+    if ty(node) != "ruby" {
+        return refs(children(node));
+    }
+    let mut out = Vec::new();
+    for pair in super::node::list(node, "pairs").unwrap_or_else(Arr::empty) {
+        out.extend(
+            super::node::list(pair, "base")
+                .unwrap_or_else(Arr::empty)
+                .iter(),
+        );
+        out.push(pair_mark(w, pair, "("));
+        out.extend(
+            super::node::list(pair, "annotation")
+                .unwrap_or_else(Arr::empty)
+                .iter(),
+        );
+        out.push(pair_mark(w, pair, ")"));
+    }
+    out
+}
+
+/// C2-A-175: `tree` with each lost ruby or small caps replaced by what its spelling reads as, or `None` where it
+/// holds none. Such a node never reads back as itself, so a trial is judged on the tree it can give.
+pub fn with_lost_content_read<'t>(w: &mut Writer<'t>, tree: N<'t>) -> Option<Value> {
+    let mut changed = false;
+    let out = read_lost(w, tree, &mut changed);
+    changed.then_some(out)
+}
+
+fn read_lost<'t>(w: &mut Writer<'t>, v: V<'t>, changed: &mut bool) -> Value {
+    if let Some(items) = v.as_array() {
+        let mut out: Vec<Value> = Vec::new();
+        for item in items {
+            if item.is_object() && has_no_spelling(w, item) {
+                *changed = true;
+                for read in read_alone(w, item) {
+                    push_merged(&mut out, read);
+                }
+            } else {
+                push_merged(&mut out, read_lost(w, item, changed));
+            }
+        }
+        return Value::Array(out);
+    }
+    if !v.is_object() {
+        return v.to_value();
+    }
+    let mut fields: Vec<(&'t str, V<'t>)> = Vec::new();
+    v.each(&mut |key, child| fields.push((key, child)));
+    let mut map = serde_json::Map::new();
+    for (key, child) in fields {
+        map.insert(key.to_string(), read_lost(w, child, changed));
+    }
+    Value::Object(map)
+}
+
+/// Adjacent plain text nodes as the parse gives them, one node.
+fn push_merged(out: &mut Vec<Value>, item: Value) {
+    if let Some(last) = out.last_mut()
+        && is_plain_text(last)
+        && is_plain_text(&item)
+    {
+        let joined = format!(
+            "{}{}",
+            last.get("value").and_then(Value::as_str).unwrap_or(""),
+            item.get("value").and_then(Value::as_str).unwrap_or("")
+        );
+        *last = serde_json::json!({"type": "text", "value": joined});
+        return;
+    }
+    out.push(item);
+}
+
+fn is_plain_text(item: &Value) -> bool {
+    item.as_object().is_some_and(|map| {
+        map.get("type").and_then(Value::as_str) == Some("text")
+            && map
+                .keys()
+                .all(|k| k == "type" || k == "value" || k == "pos")
+    })
+}
+
+const LEAD: &str = "a ";
+
+fn read_alone<'t>(w: &mut Writer<'t>, node: N<'t>) -> Vec<Value> {
+    // A leading word keeps a spelling that starts like a block opener inline; the space keeps it apart from it.
+    let chunk = Chunk::new(format!("{LEAD}{}\n", write_inlines(w, &[node], 0)));
+    let doc = chunk.parse(w);
+    let read = children(doc).first();
+    let mut inlines: Vec<Value> = match read {
+        Some(p) if ty(p) == "paragraph" => children(p).iter().map(V::to_value).collect(),
+        _ => Vec::new(),
+    };
+    let lead = inlines
+        .first()
+        .filter(|f| f.get("type").and_then(Value::as_str) == Some("text"))
+        .and_then(|f| f.get("value").and_then(Value::as_str))
+        .filter(|v| v.starts_with(LEAD))
+        .map(str::to_string);
+    let Some(value) = lead else {
+        return vec![node.to_value()];
+    };
+    if value == LEAD {
+        inlines.remove(0);
+    } else if let Some(Value::Object(first)) = inlines.first_mut() {
+        first.insert(
+            "value".into(),
+            Value::String(value[LEAD.len()..].to_string()),
+        );
+    }
+    inlines
+}
+
+/// C2-A-175: a ruby or small caps has no spelling, so its loss alone is no sign of a pass that failed, where the
+/// group reads back as its tree with each such node read as its content.
+pub fn only_unspelled_lost<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    source: String,
+    reported: usize,
+) -> bool {
+    let mut unspelled = AddrSet::default();
+    for block in group {
+        unspelled_below(w, block, &mut unspelled);
+    }
+    let losses = w.sp.losses.get(reported..).unwrap_or(&[]);
+    if !losses
+        .iter()
+        .all(|l| l.node.is_some_and(|n| unspelled.contains(&n)))
+    {
+        return false;
+    }
+    let chunk = Chunk::new(source);
+    let parsed = children(chunk.parse(w));
+    if parsed.len() != group.len() {
+        return false;
+    }
+    group
+        .iter()
+        .zip(parsed)
+        .all(|(e, a)| match with_lost_content_read(w, e) {
+            Some(read) => super::node::trees_equal(&read, a),
+            None => super::node::trees_equal(e, a),
+        })
+}
+
+fn unspelled_below(w: &Writer<'_>, v: V<'_>, out: &mut AddrSet<usize>) {
+    if let Some(items) = v.as_array() {
+        for item in items {
+            unspelled_below(w, item, out);
+        }
+        return;
+    }
+    if !v.is_object() {
+        return;
+    }
+    if has_no_spelling(w, v) {
+        out.insert(id(v));
+    }
+    v.each(&mut |_, child| unspelled_below(w, child, out));
+}
+
+/// The stand-in for a parenthesis of the ruby fallback, which takes no escape.
+fn pair_mark<'t>(w: &mut Writer<'t>, pair: N<'t>, mark: &str) -> N<'t> {
+    let node = w.stand_in(pair, "ruby", mark);
+    w.lost_content.insert(id(node));
+    node
+}
+
+fn compare_written<'t>(
     w: &mut Writer<'t>,
     c: &mut Check<'t>,
     es: &[N<'t>],
