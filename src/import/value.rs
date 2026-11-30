@@ -169,6 +169,10 @@ impl Map {
         Self(Vec::new())
     }
 
+    pub(crate) fn with_capacity(n: usize) -> Self {
+        Self(Vec::with_capacity(n))
+    }
+
     /// Room for one more entry: most nodes hold two or three keys, where `Vec` would start at four.
     fn grow(&mut self) {
         if self.0.len() == self.0.capacity() {
@@ -182,6 +186,11 @@ impl Map {
 
     /// Sets `key`, giving back the value it replaced.
     pub(crate) fn insert(&mut self, key: Key, value: Value) -> Option<Value> {
+        if self.0.last().is_none_or(|(last, _)| *last < key) {
+            self.grow();
+            self.0.push((key, value));
+            return None;
+        }
         match self.find(&key) {
             Ok(at) => self.0.get_mut(at).map(|(_, v)| std::mem::replace(v, value)),
             Err(at) => {
@@ -192,20 +201,29 @@ impl Map {
         }
     }
 
+    /// The index of `key`. A small map is scanned, as `view::json_field` scans a
+    /// `serde_json` object: an equality test rejects on length before comparing
+    /// bytes, where the binary search's ordering compares bytes at every step.
+    fn position(&self, key: &str) -> Option<usize> {
+        if self.0.len() > 16 {
+            return self.find(key).ok();
+        }
+        self.0.iter().position(|(k, _)| k.as_str() == key)
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<&Value> {
-        self.find(key)
-            .ok()
+        self.position(key)
             .and_then(|at| self.0.get(at))
             .map(|(_, v)| v)
     }
 
     pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
-        let at = self.find(key).ok()?;
+        let at = self.position(key)?;
         self.0.get_mut(at).map(|(_, v)| v)
     }
 
     pub(crate) fn remove(&mut self, key: &str) -> Option<Value> {
-        let at = self.find(key).ok()?;
+        let at = self.position(key)?;
         Some(self.0.remove(at).1)
     }
 
@@ -453,11 +471,14 @@ impl Value {
             Self::Array(items) => {
                 serde_json::Value::Array(items.into_iter().map(Self::into_json).collect())
             }
-            Self::Object(map) => serde_json::Value::Object(
-                map.into_iter()
-                    .map(|(k, v)| (k.as_str().to_string(), v.into_json()))
-                    .collect(),
-            ),
+            Self::Object(map) => {
+                // Sorted and unique already: inserts skip the sort and buffer of a collect.
+                let mut out = serde_json::Map::new();
+                for (k, v) in map {
+                    out.insert(k.0.into_owned(), v.into_json());
+                }
+                serde_json::Value::Object(out)
+            }
         }
     }
 }
@@ -618,7 +639,7 @@ impl std::fmt::Display for Value {
 /// An import object: `obj! { "type" => "text", "value" => s }`.
 macro_rules! obj {
     ($($key:literal => $value:expr),* $(,)?) => {{
-        let mut map = $crate::import::value::Map::new();
+        let mut map = $crate::import::value::Map::with_capacity(<[&str]>::len(&[$($key),*]));
         $( map.insert($crate::import::value::Key::from($key), $crate::import::value::Value::from($value)); )*
         $crate::import::value::Value::Object(map)
     }};
