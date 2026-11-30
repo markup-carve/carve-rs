@@ -31,6 +31,35 @@ struct Definition {
     source: String,
 }
 
+impl Evidence {
+    /// Applies `back` to every text the scan took from the source.
+    pub(super) fn read_back(&mut self, back: impl Fn(&str) -> Option<String>) {
+        let apply = |text: &mut String| {
+            if let Some(value) = back(text) {
+                *text = value;
+            }
+        };
+        for media in &mut self.media {
+            apply(&mut media.label);
+            if let Some(key) = media.key.as_mut() {
+                apply(key);
+            }
+        }
+        for definition in &mut self.definitions {
+            apply(&mut definition.key);
+            apply(&mut definition.href);
+            apply(&mut definition.source);
+            if let Some(tooltip) = definition.tooltip.as_mut() {
+                apply(tooltip);
+            }
+        }
+        for (key, source) in &mut self.notes {
+            apply(key);
+            apply(source);
+        }
+    }
+}
+
 pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
     let mut evidence = Evidence::default();
     let mut starts = vec![0];
@@ -61,12 +90,13 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
         let Some(raw) = node_source(source, &starts, data.sourcepos) else {
             continue;
         };
-        let autolink = kind == "link" && raw.starts_with('<') && raw.ends_with('>');
+        let label = visible_label(node);
+        let autolink = kind == "link" && spelled_as_autolink(raw, &label);
         let (key, form) = reference_form(raw);
         evidence.media.push(Media {
             kind,
             href: href.to_owned(),
-            label: visible_label(node),
+            label,
             key,
             form,
             autolink,
@@ -147,7 +177,7 @@ fn closes_block(content: &str) -> bool {
 fn drop_unspellable_definitions(evidence: &mut Evidence) {
     let mut dropped = HashSet::new();
     evidence.definitions.retain(|definition| {
-        let keep = !definition.href.contains(char::is_whitespace);
+        let keep = !definition.href.contains([' ', '\t', '\n', '\r']);
         if !keep {
             dropped.insert(definition.key.to_lowercase());
         }
@@ -307,6 +337,17 @@ fn node_source<'a>(source: &'a str, starts: &[usize], pos: Sourcepos) -> Option<
         .get(pos.end.line.checked_sub(1)?)?
         .checked_add(pos.end.column)?;
     source.get(start..end)
+}
+
+/// An angle autolink whose text reads back as written: no character reference,
+/// backslash or backtick, which Carve's autolink cannot spell (carve-js
+/// `spelledAsAutolink`).
+fn spelled_as_autolink(raw: &str, label: &str) -> bool {
+    raw.strip_prefix('<')
+        .and_then(|r| r.strip_suffix('>'))
+        .is_some_and(|inner| inner == label)
+        && !label.contains(['\\', '`'])
+        && !label.contains("](")
 }
 
 fn visible_label(node: Node<'_>) -> String {
@@ -541,7 +582,7 @@ fn definition_value(key: String, rest: &str, following: &[&str]) -> Option<(Defi
     Some((
         Definition {
             key,
-            href: decoded(href),
+            href: super::hub::authored_destination(&decoded(href), false),
             tooltip,
             source: String::new(),
         },

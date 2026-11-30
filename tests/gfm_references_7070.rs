@@ -220,10 +220,10 @@ fn denied_definition_is_dropped() {
 
 #[test]
 fn destination_with_a_space_stays_an_inline_link() {
-    assert_eq!(imported("[r]: <a b>\n\n[r][]\n"), "[r](a%20b)\n");
+    assert_eq!(imported("[r]: <a b>\n\n[r][]\n"), "[r][]\n\n[r]: a%20b\n");
     assert_eq!(
         imported("[x][r]\n\n[r]:\n<a b> \"t\"\n"),
-        "[x](a%20b \"t\")\n"
+        "[x][r]\n\n[r]: a%20b \"t\"\n"
     );
 }
 

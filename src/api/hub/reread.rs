@@ -1,0 +1,307 @@
+//! Input rewrites that need comrak's first reading of the input. Each puts a
+//! key into the input; the second reading carries it, and [`Keys::settle`]
+//! turns it back into what the 0.1 importer gave. The table pipe rewrite needs
+//! no reading and runs before the first one (`pipes`).
+
+use comrak::nodes::{AstNode, NodeValue, Sourcepos};
+
+pub(super) mod pipes;
+mod quote_cap;
+
+pub(super) struct Keys {
+    /// The escaped plus of an email literal (carve#7113).
+    email: String,
+    /// An escaped `.`, `-` or `_` inside that literal, in this order.
+    chars: [String; 3],
+}
+
+const ESCAPED: [u8; 3] = *b".-_";
+
+impl Keys {
+    pub(super) fn new(marker: &str) -> Self {
+        Self {
+            email: format!("{marker}mail"),
+            chars: ["dot", "dash", "low"].map(|name| format!("{marker}{name}")),
+        }
+    }
+
+    /// The input to read again, or `None` when the first reading stands.
+    pub(super) fn rewrite<'a>(&self, input: &str, root: &'a AstNode<'a>) -> Option<String> {
+        let email = input.contains("\\+") && input.contains('@');
+        let deep = quote_cap::may_reach(input);
+        if !email && !deep {
+            return None;
+        }
+        let starts = line_starts(input);
+        let mut edits = Vec::new();
+        if deep {
+            quote_cap::edits(input, &starts, root, &mut edits);
+        }
+        if email {
+            email_edits(input, &text_runs(&starts, root, input), &mut edits);
+        }
+        self.apply(input, edits)
+    }
+
+    fn apply(&self, input: &str, mut edits: Vec<(usize, usize, Edit)>) -> Option<String> {
+        if edits.is_empty() {
+            return None;
+        }
+        edits.sort_unstable();
+        edits.dedup();
+        let mut out = String::with_capacity(input.len() + edits.len() * self.email.len());
+        let mut at = 0;
+        for (start, end, edit) in edits {
+            out.push_str(input.get(at..start)?);
+            out.push_str(match edit {
+                Edit::Email => &self.email,
+                Edit::Char(n) => self.chars.get(n).map_or("", String::as_str),
+                Edit::Drop => "",
+                Edit::Insert(text) => text,
+            });
+            at = end;
+        }
+        out.push_str(input.get(at..)?);
+        Some(out)
+    }
+
+    /// The second reading with every key read back.
+    pub(super) fn settle<'a>(
+        &self,
+        arena: &'a comrak::Arena<'a>,
+        input: &str,
+        root: &'a AstNode<'a>,
+    ) {
+        let starts = line_starts(input);
+        let nodes: Vec<_> = root.descendants().collect();
+        for node in nodes {
+            let mut data = node.data.borrow_mut();
+            let email = match &mut data.value {
+                NodeValue::Text(text) => {
+                    if let Some(settled) = self.read_back(text) {
+                        *text = settled.into();
+                    }
+                    false
+                }
+                NodeValue::Link(link) | NodeValue::Image(link) => {
+                    let email = link.url.contains(&self.email);
+                    if let Some(settled) = self.read_back(&link.url) {
+                        link.url = settled;
+                    }
+                    // An extended autolink already stands between literal brackets.
+                    email
+                        && span(&starts, data.sourcepos, input.len())
+                            .is_some_and(|(at, _)| input.as_bytes().get(at) == Some(&b'<'))
+                }
+                _ => false,
+            };
+            drop(data);
+            if email {
+                let text = |t: &'static str| arena.alloc(NodeValue::Text(t.into()).into());
+                node.insert_before(text("<"));
+                node.insert_after(text(">"));
+            }
+        }
+    }
+}
+
+impl Keys {
+    /// `text` with every key turned back into its character.
+    pub(super) fn read_back(&self, text: &str) -> Option<String> {
+        if !text.contains(self.email.as_str()) && !self.chars.iter().any(|k| text.contains(k)) {
+            return None;
+        }
+        let mut out = text.replace(&self.email, "+");
+        for (key, ch) in self.chars.iter().zip(ESCAPED) {
+            out = out.replace(key, std::str::from_utf8(&[ch]).unwrap_or_default());
+        }
+        Some(out)
+    }
+}
+
+/// The byte ranges of text outside authored links, each run of adjacent text nodes
+/// joined, as cmark-gfm's email scan reads one text node.
+fn text_runs<'a>(starts: &[usize], root: &'a AstNode<'a>, input: &str) -> Vec<(usize, usize)> {
+    let len = input.len();
+    let authored = |n: &'a AstNode<'a>| {
+        let data = n.data.borrow();
+        matches!(data.value, NodeValue::Link(_) | NodeValue::Image(_))
+            && span(starts, data.sourcepos, len)
+                .is_none_or(|(at, _)| matches!(input.as_bytes().get(at), Some(b'[' | b'!')))
+    };
+    let mut spans: Vec<(usize, usize)> = root
+        .descendants()
+        .filter(|&node| {
+            matches!(node.data.borrow().value, NodeValue::Text(_))
+                && !node.ancestors().any(authored)
+        })
+        .filter_map(|node| span(starts, node.data.borrow().sourcepos, len))
+        // comrak starts a text node that opens with an escape after its backslash.
+        .map(|(start, end)| {
+            let escape =
+                start > 0 && !backslashes_before(input.as_bytes(), start).is_multiple_of(2);
+            (start - usize::from(escape), end)
+        })
+        .collect();
+    spans.sort_unstable();
+    let mut runs: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
+    for (start, end) in spans {
+        match runs.last_mut() {
+            Some(last) if last.1 == start => last.1 = end,
+            _ => runs.push((start, end)),
+        }
+    }
+    runs
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Edit {
+    Email,
+    /// An escaped character of an email literal, by its index in [`ESCAPED`].
+    Char(usize),
+    /// The backslash of an escaped `<` that opens such an email.
+    Drop,
+    /// Text put in front of a quote marker past the container cap (carve#7114).
+    Insert(&'static str),
+}
+
+fn line_starts(input: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    starts.extend(
+        input
+            .bytes()
+            .enumerate()
+            .filter(|&(_, b)| b == b'\n')
+            .map(|(at, _)| at + 1),
+    );
+    starts
+}
+
+/// The byte range of `pos`, end exclusive.
+fn span(starts: &[usize], pos: Sourcepos, len: usize) -> Option<(usize, usize)> {
+    let start = starts.get(pos.start.line.checked_sub(1)?)? + pos.start.column.checked_sub(1)?;
+    let end = starts.get(pos.end.line.checked_sub(1)?)? + pos.end.column;
+    (start < end).then_some((start, end.min(len)))
+}
+
+fn backslashes_before(bytes: &[u8], at: usize) -> usize {
+    bytes
+        .get(..at)
+        .map_or(0, |b| b.iter().rev().take_while(|&&c| c == b'\\').count())
+}
+
+/// The 0.1 importer, as carve-js reads it, linked every GFM email literal
+/// that holds an escaped plus, also inside literal angle brackets. Each escape
+/// of the literal becomes a key, so comrak reads the address as one autolink.
+fn email_edits(input: &str, runs: &[(usize, usize)], edits: &mut Vec<(usize, usize, Edit)>) {
+    let bytes = input.as_bytes();
+    for &(start, end) in runs {
+        let Some(run) = bytes.get(start..end) else {
+            continue;
+        };
+        let mut linked = 0;
+        for (at, _) in input
+            .get(start..end)
+            .unwrap_or_default()
+            .match_indices("\\+")
+        {
+            if at < linked || !backslashes_before(run, at).is_multiple_of(2) {
+                continue;
+            }
+            let Some((from, to)) = email_literal(run, at).filter(|&(from, _)| from >= linked)
+            else {
+                continue;
+            };
+            literal_edits(run, start, from, to, edits);
+            let bracketed =
+                from > 0 && run.get(from - 1) == Some(&b'<') && run.get(to) == Some(&b'>');
+            if bracketed && !backslashes_before(run, from - 1).is_multiple_of(2) {
+                edits.push((start + from - 2, start + from - 1, Edit::Drop));
+            }
+            linked = to;
+        }
+    }
+}
+
+/// A key for each escape of the literal `from..to` of `run`, which starts at
+/// `base` in the input.
+fn literal_edits(
+    run: &[u8],
+    base: usize,
+    from: usize,
+    to: usize,
+    edits: &mut Vec<(usize, usize, Edit)>,
+) {
+    let mut at = from;
+    while at + 1 < to {
+        let (Some(&b'\\'), Some(&next)) = (run.get(at), run.get(at + 1)) else {
+            at += 1;
+            continue;
+        };
+        if next == b'+' {
+            edits.push((base + at, base + at + 2, Edit::Email));
+        } else if let Some(n) = ESCAPED.iter().position(|&c| c == next) {
+            edits.push((base + at, base + at + 2, Edit::Char(n)));
+        }
+        at += 2;
+    }
+}
+
+fn atext(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"._+-".contains(&b)
+}
+
+/// The email literal around the escaped plus at `at` of a text run (carve-js
+/// `emailLiteral`).
+fn email_literal(run: &[u8], at: usize) -> Option<(usize, usize)> {
+    let start = local_start(run, at);
+    let end = local_end(run, at);
+    if run.get(end) != Some(&b'@') {
+        return None;
+    }
+    Some((start, domain_end(run, end + 1)?))
+}
+
+fn local_start(run: &[u8], at: usize) -> usize {
+    let mut start = at;
+    loop {
+        let escape = start >= 2
+            && run.get(start - 2) == Some(&b'\\')
+            && run.get(start - 1).is_some_and(|c| b"+._-".contains(c));
+        if escape {
+            start -= 2;
+        } else if start > 0 && run.get(start - 1).copied().is_some_and(atext) {
+            start -= 1;
+        } else {
+            return start;
+        }
+    }
+}
+
+fn local_end(run: &[u8], at: usize) -> usize {
+    let mut end = at;
+    loop {
+        match (run.get(end), run.get(end + 1)) {
+            (Some(b'\\'), Some(b'+')) => end += 2,
+            (Some(&c), _) if atext(c) => end += 1,
+            _ => return end,
+        }
+    }
+}
+
+/// Micromark's email domain: labels of alphanumerics, `-` and `_`, at least
+/// one inner dot, ending in a letter.
+fn domain_end(run: &[u8], from: usize) -> Option<usize> {
+    let mut stop = from;
+    let mut dot = false;
+    while let Some(&b) = run.get(stop) {
+        if b == b'.' && run.get(stop + 1).is_some_and(u8::is_ascii_alphanumeric) {
+            dot = true;
+        } else if !(b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+            break;
+        }
+        stop += 1;
+    }
+    let last = run.get(stop.checked_sub(1)?)?;
+    (dot && last.is_ascii_alphabetic()).then_some(stop)
+}

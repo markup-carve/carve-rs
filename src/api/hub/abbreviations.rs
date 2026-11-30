@@ -14,6 +14,19 @@ pub(crate) struct Evidence {
     lines: Vec<Option<Candidate>>,
 }
 
+impl Evidence {
+    /// Applies `back` to every text the scan took from the source.
+    pub(crate) fn read_back(&mut self, back: impl Fn(&str) -> Option<String>) {
+        for candidate in self.lines.iter_mut().flatten() {
+            for text in [&mut candidate.value, &mut candidate.raw] {
+                if let Some(value) = back(text) {
+                    *text = value;
+                }
+            }
+        }
+    }
+}
+
 struct Candidate {
     value: String,
     raw: String,

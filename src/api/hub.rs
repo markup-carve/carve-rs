@@ -7,6 +7,8 @@
 mod abbreviations;
 
 use super::Error;
+
+mod reread;
 use serde_json::{Value, json};
 
 /// The input formats of `importDocument` (C2-M-001, carve-js#5074).
@@ -38,7 +40,7 @@ impl ImportFormat {
 /// that placeholder comments stand for.
 #[derive(Default)]
 pub(crate) struct Sink {
-    frontmatter: Option<(&'static str, String)>,
+    frontmatter: Option<(String, String)>,
     raw: Vec<(String, String)>,
     /// The placeholder prefix, made longer until the input does not hold it, so a
     /// comment of the input is never taken for a placeholder.
@@ -128,19 +130,33 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     };
     let comrak_display = matches!(flow, Flow::Comrak);
     let arena = comrak::Arena::new();
-    let root = comrak::parse_document(&arena, input, &options);
-    if gfm && input.contains("*[") {
-        sink.abbreviations = abbreviations::evidence(root, input);
+    let reread = read_document(&arena, input, &options, &sink.marker);
+    let root = reread.root;
+    let read = reread.text.as_deref().unwrap_or(input);
+    flatten_nested_links(root);
+    drop_repeated_notes(root);
+    keep_image_notes(&arena, root, read);
+    if gfm && read.contains("*[") {
+        sink.abbreviations = abbreviations::evidence(root, read);
+        if reread.text.is_some() {
+            for evidence in &mut sink.abbreviations {
+                evidence.read_back(|text| reread.read_back(text));
+            }
+        }
     }
-    if gfm && (input.contains('[') || input.contains('<')) {
-        sink.references = super::gfm::collect(root, input);
+    if gfm && (read.contains('[') || read.contains('<')) {
+        sink.references = super::gfm::collect(root, read);
+        if reread.text.is_some() {
+            sink.references.read_back(|text| reread.read_back(text));
+        }
     }
-    let tight =
-        transform_markdown_nodes(&arena, root, input, gfm, sink, math_fence, comrak_display);
+    let destinations = Destinations::new(&sink.marker).held(root, read);
+    let tight = transform_markdown_nodes(&arena, root, read, gfm, sink, math_fence, comrak_display);
     let mut out = String::new();
     comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
         message: e.to_string(),
     })?;
+    let out = destinations.restore(&out);
     Ok(mark_tight(&out, &tight))
 }
 
@@ -413,6 +429,341 @@ fn is_abbr_close(text: &str) -> bool {
                 .bytes()
                 .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
         })
+}
+
+/// comrak's tree of `input`, and the rewritten text it read when
+/// [`reread::Keys`] or the pipe rewrite changed the input.
+struct Reread<'a> {
+    root: &'a comrak::nodes::AstNode<'a>,
+    text: Option<String>,
+    keys: reread::Keys,
+    pipe: Option<char>,
+}
+
+impl Reread<'_> {
+    /// `text` of the rewritten input with every key read back, for evidence
+    /// scanned from the source rather than the tree.
+    fn read_back(&self, text: &str) -> Option<String> {
+        let keyed = self.keys.read_back(text);
+        let pipe = self
+            .pipe
+            .filter(|&k| keyed.as_deref().unwrap_or(text).contains(k));
+        match (keyed, pipe) {
+            (keyed, Some(key)) => Some(keyed.as_deref().unwrap_or(text).replace(key, "|")),
+            (keyed, None) => keyed,
+        }
+    }
+}
+
+fn read_document<'a>(
+    arena: &'a comrak::Arena<'a>,
+    input: &str,
+    options: &comrak::Options<'_>,
+    marker: &str,
+) -> Reread<'a> {
+    let pipes = reread::pipes::rewrite(input);
+    let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
+    let mut root = comrak::parse_document(arena, first, options);
+    let keys = reread::Keys::new(marker);
+    let second = keys.rewrite(first, root);
+    if let Some(text) = &second {
+        root = comrak::parse_document(arena, text, options);
+        keys.settle(arena, text, root);
+    }
+    let pipe = pipes.as_ref().map(|&(_, key)| key);
+    if let Some(key) = pipe {
+        reread::pipes::settle(root, key);
+    }
+    Reread {
+        root,
+        text: second.or_else(|| pipes.map(|(text, _)| text)),
+        keys,
+        pipe,
+    }
+}
+
+/// A footnote reference in image text is the text the author wrote: the alt
+/// keeps it, as the 0.1 importer kept the image scalar (carve#7052).
+fn image_note<'a>(
+    arena: &'a comrak::Arena<'a>,
+    node: &'a comrak::nodes::AstNode<'a>,
+    name: &str,
+    read: &str,
+    counts: &mut std::collections::HashMap<String, u32>,
+) {
+    use comrak::nodes::NodeValue;
+    let in_image = node
+        .ancestors()
+        .any(|n| matches!(n.data.borrow().value, NodeValue::Image(_)));
+    if !in_image {
+        return;
+    }
+    let pos = node.data.borrow().sourcepos;
+    let line = read.split('\n').nth(pos.start.line.saturating_sub(1));
+    let text = line
+        .filter(|_| pos.start.line == pos.end.line)
+        .and_then(|l| l.get(pos.start.column.saturating_sub(1)..pos.end.column))
+        .map_or_else(|| format!("[^{name}]"), str::to_string);
+    node.insert_before(arena.alloc(NodeValue::Text(text.into()).into()));
+    node.detach();
+    *counts.entry(name.to_string()).or_default() += 1;
+}
+
+/// cmark-gfm writes no note that nothing references.
+fn drop_image_notes<'a>(
+    root: &'a comrak::nodes::AstNode<'a>,
+    counts: &std::collections::HashMap<String, u32>,
+) {
+    use comrak::nodes::NodeValue;
+    if counts.is_empty() {
+        return;
+    }
+    let notes: Vec<_> = root.children().collect();
+    for note in notes {
+        let unreferenced = match &note.data.borrow().value {
+            NodeValue::FootnoteDefinition(def) => counts
+                .get(&def.name)
+                .is_some_and(|&n| n >= def.total_references),
+            _ => false,
+        };
+        if unreferenced {
+            note.detach();
+        }
+    }
+}
+
+/// cmark-gfm keeps the first definition of a note label; comrak keeps the
+/// last and leaves the others in place with no reference, where the notes
+/// section would swallow every block after them.
+fn drop_repeated_notes<'a>(root: &'a comrak::nodes::AstNode<'a>) {
+    use comrak::nodes::NodeValue;
+    let mut first = std::collections::HashMap::new();
+    let mut kept = Vec::new();
+    for node in root.children() {
+        let NodeValue::FootnoteDefinition(def) = &node.data.borrow().value else {
+            continue;
+        };
+        let name = def.name.to_lowercase();
+        if def.total_references == 0 {
+            first.entry(name).or_insert(node);
+        } else {
+            kept.push((name, node));
+        }
+    }
+    if first.is_empty() {
+        return;
+    }
+    for (name, node) in kept {
+        if let Some(&authored) = first.get(&name) {
+            let label = match &authored.data.borrow().value {
+                NodeValue::FootnoteDefinition(def) => def.name.clone(),
+                _ => continue,
+            };
+            if let NodeValue::FootnoteDefinition(def) = &mut node.data.borrow_mut().value {
+                def.name.clone_from(&label);
+            }
+            rename_references(root, &name, &label);
+            for child in node.children().collect::<Vec<_>>() {
+                child.detach();
+            }
+            for child in authored.children().collect::<Vec<_>>() {
+                node.append(child);
+            }
+        }
+    }
+    for node in root.children().collect::<Vec<_>>() {
+        let stray = matches!(
+            &node.data.borrow().value,
+            NodeValue::FootnoteDefinition(def) if def.total_references == 0
+        );
+        if stray {
+            node.detach();
+        }
+    }
+}
+
+fn rename_references<'a>(root: &'a comrak::nodes::AstNode<'a>, folded: &str, label: &str) {
+    use comrak::nodes::NodeValue;
+    for node in root.descendants() {
+        if let NodeValue::FootnoteReference(note) = &mut node.data.borrow_mut().value {
+            if note.name.to_lowercase() == folded {
+                note.name = label.to_string();
+            }
+        }
+    }
+}
+
+/// GFM lets an autolink bind inside link text; the outer link keeps its
+/// destination and the inner one becomes its content (C2-I-071, carve#7039).
+fn flatten_nested_links<'a>(root: &'a comrak::nodes::AstNode<'a>) {
+    use comrak::nodes::NodeValue;
+    let is_media = |n: &'a comrak::nodes::AstNode<'a>| {
+        matches!(
+            n.data.borrow().value,
+            NodeValue::Link(_) | NodeValue::Image(_)
+        )
+    };
+    let nested: Vec<_> = root
+        .descendants()
+        .filter(|&n| {
+            matches!(n.data.borrow().value, NodeValue::Link(_))
+                && n.ancestors().skip(1).any(is_media)
+        })
+        .collect();
+    for link in nested {
+        for child in link.children().collect::<Vec<_>>() {
+            link.insert_before(child);
+        }
+        link.detach();
+    }
+}
+
+/// Keeps every footnote reference in image text as the text the author wrote.
+fn keep_image_notes<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: &'a comrak::nodes::AstNode<'a>,
+    read: &str,
+) {
+    use comrak::nodes::NodeValue;
+    let refs: Vec<_> = root
+        .descendants()
+        .filter_map(|node| match &node.data.borrow().value {
+            NodeValue::FootnoteReference(note) => Some((node, note.name.clone())),
+            _ => None,
+        })
+        .collect();
+    let mut notes = std::collections::HashMap::new();
+    for (node, name) in refs {
+        image_note(arena, node, &name, read, &mut notes);
+    }
+    drop_image_notes(root, &notes);
+}
+
+/// The authored link and image destinations, held apart from comrak, whose
+/// HTML writer percent-encodes every URL. The importer keeps a destination as
+/// written and encodes only what Carve cannot spell there (carve#7043, the 0.1
+/// `encode_markdown_destination`).
+struct Destinations {
+    key: String,
+    values: Vec<String>,
+}
+
+impl Destinations {
+    fn new(marker: &str) -> Self {
+        Self {
+            key: format!("{marker}dest"),
+            values: Vec::new(),
+        }
+    }
+
+    /// Holds every link and image destination.
+    fn held<'a>(mut self, root: &'a comrak::nodes::AstNode<'a>, read: &str) -> Self {
+        use comrak::nodes::NodeValue;
+        let lines: Vec<&str> = read.split('\n').collect();
+        for node in root.descendants() {
+            let pos = {
+                let data = node.data.borrow();
+                match data.value {
+                    NodeValue::Link(_) | NodeValue::Image(_) => data.sourcepos.start,
+                    _ => continue,
+                }
+            };
+            let opener = lines
+                .get(pos.line.saturating_sub(1))
+                .and_then(|l| l.as_bytes().get(pos.column.saturating_sub(1)));
+            self.hold(node, !matches!(opener, Some(b'[' | b'!')));
+        }
+        self
+    }
+
+    /// Swaps the node's URL for a key that comrak writes unchanged.
+    fn hold<'a>(&mut self, node: &'a comrak::nodes::AstNode<'a>, autolink: bool) {
+        use comrak::nodes::NodeValue;
+        let in_table = node
+            .ancestors()
+            .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell));
+        let mut data = node.data.borrow_mut();
+        let (NodeValue::Link(link) | NodeValue::Image(link)) = &mut data.value else {
+            return;
+        };
+        let value = if autolink {
+            autolink_destination(&link.url, in_table)
+        } else {
+            authored_destination(&link.url, in_table)
+        };
+        link.url = format!("{}{}z", self.key, self.values.len());
+        let escaped = if value.contains(['&', '<', '>', '"']) {
+            escape(&value)
+        } else {
+            value
+        };
+        self.values.push(escaped);
+    }
+
+    /// The HTML with each key back to its destination.
+    fn restore(&self, html: &str) -> String {
+        if self.values.is_empty() {
+            return html.to_string();
+        }
+        let mut out = String::with_capacity(html.len());
+        let mut at = 0;
+        for (pos, _) in html.match_indices(self.key.as_str()) {
+            let tail = html.get(pos + self.key.len()..).unwrap_or_default();
+            let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+            let value = tail
+                .get(..digits)
+                .and_then(|d| d.parse::<usize>().ok())
+                .filter(|_| tail.as_bytes().get(digits) == Some(&b'z'))
+                .and_then(|n| self.values.get(n));
+            if let (Some(value), Some(before)) = (value, html.get(at..pos)) {
+                out.push_str(before);
+                out.push_str(value);
+                at = pos + self.key.len() + digits + 1;
+            }
+        }
+        out.push_str(html.get(at..).unwrap_or_default());
+        out
+    }
+}
+
+/// An autolink's URL as carve-js writes it: a bracket after an even run of
+/// backslashes, a table pipe and a non-ASCII space are encoded.
+fn autolink_destination(url: &str, in_table: bool) -> String {
+    let mut out = String::with_capacity(url.len());
+    let mut slashes = 0;
+    for ch in url.chars() {
+        match ch {
+            '[' if slashes % 2 == 0 => out.push_str("%5B"),
+            ']' if slashes % 2 == 0 => out.push_str("%5D"),
+            '|' if in_table => out.push_str("%7C"),
+            c if c.is_whitespace() && !c.is_ascii() => percent_encode(&mut out, c),
+            c => out.push(c),
+        }
+        slashes = if ch == '\\' { slashes + 1 } else { 0 };
+    }
+    out
+}
+
+fn percent_encode(out: &mut String, ch: char) {
+    use std::fmt::Write as _;
+    let mut buffer = [0; 4];
+    for byte in ch.encode_utf8(&mut buffer).bytes() {
+        let _ = write!(out, "%{byte:02X}");
+    }
+}
+
+/// Spaces, tabs and control characters have no spelling in a destination; a
+/// pipe in a table cell stays encoded as before.
+pub(super) fn authored_destination(url: &str, in_table: bool) -> String {
+    let mut out = String::with_capacity(url.len());
+    for ch in url.chars() {
+        if ch == ' ' || ch.is_control() || (in_table && ch == '|') {
+            percent_encode(&mut out, ch);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 fn markdown_body_options(input: &str, gfm: bool) -> comrak::Options<'static> {
@@ -796,8 +1147,10 @@ fn content_start(line: &str) -> usize {
 /// the text between the fences and the input after the closer. The hub reads
 /// it instead of comrak, which misses a closer on the opener's next line,
 /// blanks after the opener and CR line endings (carve-rs#4633). A bare fence
-/// claims the block only when its body has a mapping shape (carve#2799).
-fn split_frontmatter(input: &str) -> Option<(&'static str, String, &str)> {
+/// claims the block only when its body has a mapping shape (carve#2799); a
+/// typed `---` opener names its format and claims it whatever the body
+/// (C2-B-164, carve-rs#2388).
+fn split_frontmatter(input: &str) -> Option<(String, String, &str)> {
     fn line(text: &str) -> (&str, &str) {
         let end = text.find(['\r', '\n']).unwrap_or(text.len());
         let (line, rest) = text.split_at(end);
@@ -813,21 +1166,28 @@ fn split_frontmatter(input: &str) -> Option<(&'static str, String, &str)> {
     };
     let start = input.strip_prefix('\u{feff}').unwrap_or(input);
     let (opener, mut rest) = line(start);
-    let (delimiter, format) = [("---", "yaml"), ("+++", "toml")]
-        .into_iter()
-        .find(|(d, _)| is_fence(opener, d))?;
+    let (delimiter, format, typed) = if is_fence(opener, "+++") {
+        ("+++", "toml".to_string(), false)
+    } else {
+        let typed = crate::block::shapes::typed_frontmatter_opener(opener);
+        (
+            "---",
+            crate::block::shapes::frontmatter_opener(opener)?,
+            typed,
+        )
+    };
     if opener.len() == start.len() {
         return None;
     }
     let mut value = String::new();
-    let mut mapping = None;
+    let mut mapping = typed.then_some(true);
     while !rest.is_empty() {
         let (l, after) = line(rest);
         if is_fence(l, delimiter) {
             return mapping.unwrap_or(false).then_some((format, value, after));
         }
         if mapping.is_none() {
-            mapping = mapping_shape_line(l, format);
+            mapping = mapping_shape_line(l, &format);
         }
         value.push_str(l);
         value.push('\n');
