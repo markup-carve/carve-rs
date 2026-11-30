@@ -4253,6 +4253,35 @@ fn report_consumed_attribute_line<'t>(
     from
 }
 
+/// C2-B-046: the parse read a task box at the start of an item that has none, and no escape inside the item undid
+/// it since `before` (changes, losses), so the opening bracket of its first text takes the backslash, whatever text
+/// follows the box. The box stands behind the marker, so it gives no kind (C2-W-088).
+fn escape_task_box<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    a: V<'_>,
+    (changes, losses): (usize, usize),
+) {
+    if ty(e) != "list_item" || has(e, "task") || !has(a, "task") {
+        return;
+    }
+    if c.changes() != changes || c.losses.len() <= losses {
+        return;
+    }
+    let lead = children(e)
+        .first()
+        .and_then(|block| children(block).first())
+        .filter(|t| ty(*t) == "text" && text(*t).starts_with('['));
+    if let Some(lead) = lead
+        && escape_at(w, c, lead, 0)
+    {
+        c.own_escapes.insert((id(lead), 0));
+        c.losses.truncate(losses);
+        c.misaligned = true;
+    }
+}
+
 fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
     if w.is_lost(e) || super::extension::source_core_equivalent(e, Some(a)) {
         return true;
@@ -4269,6 +4298,7 @@ fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
     if ty(e) == "table_cell" {
         c.flags |= IN_CELL;
     }
+    let (changes, losses) = (c.changes(), c.losses.len());
     let consumed = report_consumed_attribute_line(w, c, e, a);
     compare_fields(w, c, e, a);
     // A content that ended early in another block keeps nothing of this one from being compared.
@@ -4291,6 +4321,7 @@ fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
     } else if ty(e) != "include" {
         compare_blocks(w, c, children(e), children(a), e);
     }
+    escape_task_box(w, c, e, a, (changes, losses));
     compare_slots(w, c, e, a);
     c.span_marks = marks;
     c.flags = flags;
