@@ -119,20 +119,21 @@ fn scan_definitions(
     definitions
 }
 
+fn quote_depth(line: &str) -> usize {
+    line.trim_start()
+        .bytes()
+        .take_while(|b| matches!(b, b'>' | b' '))
+        .filter(|&b| b == b'>')
+        .count()
+}
+
 /// A line that cannot continue the paragraph above it: a new list item, a deeper
 /// quote, an ATX heading or a fence.
 fn starts_block(line: &str, previous: Option<&str>) -> bool {
-    let depth = |text: &str| {
-        text.trim_start()
-            .bytes()
-            .take_while(|b| matches!(b, b'>' | b' '))
-            .filter(|&b| b == b'>')
-            .count()
-    };
     let content = source_content(line);
     list_marker(content).is_some()
         || interrupts_paragraph(content)
-        || previous.is_some_and(|above| depth(line) > depth(above))
+        || previous.is_some_and(|above| quote_depth(line) > quote_depth(above))
 }
 
 /// A one-line block after which a definition may start: an ATX heading, a
@@ -193,42 +194,81 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
     let lines: Vec<_> = source.lines().collect();
     let mut notes = Vec::new();
     let mut at = 0;
-    while at < lines.len() {
-        if code_lines.contains(&(at + 1)) {
-            at += 1;
+    while let Some(&line) = lines.get(at) {
+        at += 1;
+        if code_lines.contains(&at) {
             continue;
         }
-        let Some(after) = lines
-            .get(at)
-            .and_then(|line| line.trim_start().strip_prefix("[^"))
+        let text = without_containers(line);
+        let Some((key, _)) = text
+            .strip_prefix("[^")
+            .and_then(|after| after.split_once("]:"))
         else {
-            at += 1;
-            continue;
-        };
-        let Some((key, _)) = after.split_once("]:") else {
-            at += 1;
             continue;
         };
         if key.is_empty() {
-            at += 1;
             continue;
         }
-        let start = at;
-        at += 1;
-        while lines.get(at).is_some_and(|line| {
-            line.trim().is_empty()
-                || line.starts_with("    ")
-                || line.starts_with('\t')
-                || lazy_line(lines.get(at - 1).copied().unwrap_or(""), line)
-        }) {
-            at += 1;
-        }
-        notes.push((
-            key.to_owned(),
-            lines.get(start..at).unwrap_or(&[]).join("\n"),
-        ));
+        let start = at - 1;
+        let body = if std::ptr::eq(text.as_ptr(), line.trim_start().as_ptr()) {
+            at = top_level_note_end(&lines, at);
+            lines.get(start..at).unwrap_or(&[]).join("\n")
+        } else {
+            let (body, end) = contained_note(&lines, start, text);
+            at = end;
+            body
+        };
+        notes.push((key.to_owned(), body));
     }
     notes
+}
+
+fn without_containers(line: &str) -> &str {
+    let mut text = source_content(line);
+    while let Some(after) = list_marker(text) {
+        text = source_content(after);
+    }
+    text
+}
+
+fn top_level_note_end(lines: &[&str], mut at: usize) -> usize {
+    while lines.get(at).is_some_and(|line| {
+        line.trim().is_empty()
+            || line.starts_with("    ")
+            || line.starts_with('\t')
+            || lazy_line(lines.get(at - 1).copied().unwrap_or(""), line)
+    }) {
+        at += 1;
+    }
+    at
+}
+
+/// A note inside a quote or list item, without its container prefixes: its
+/// paragraph runs over the lines that continue it.
+fn contained_note(lines: &[&str], start: usize, first: &str) -> (String, usize) {
+    let mut body = first.to_owned();
+    let mut previous = first;
+    let depth = lines.get(start).map_or(0, |line| {
+        let offset = (first.as_ptr() as usize).saturating_sub(line.as_ptr() as usize);
+        line.get(..offset)
+            .map_or(0, |prefix| prefix.matches('>').count())
+    });
+    let mut at = start + 1;
+    while let Some(&line) = lines.get(at) {
+        let content = source_content(line);
+        if content.is_empty()
+            || quote_depth(line) > depth
+            || list_marker(content).is_some()
+            || !lazy_line(previous, content)
+        {
+            break;
+        }
+        body.push('\n');
+        body.push_str(content);
+        previous = content;
+        at += 1;
+    }
+    (body, at)
 }
 
 /// A paragraph continuation line that no block start interrupts.

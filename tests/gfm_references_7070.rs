@@ -277,3 +277,18 @@ fn a_definition_shaped_line_inside_a_paragraph_stays_text() {
         "= h\n\n[y][r]\n\n[r]: /u\n"
     );
 }
+
+/// 0.1 `carve migrate --from markdown` lifts an unused note out of its
+/// container with its continuation lines.
+#[test]
+fn unused_note_inside_a_container_is_kept() {
+    assert_eq!(imported("> [^a]: note\n"), ">\n\n[^a]: note\n");
+    assert_eq!(
+        imported("> [^a]: note\n> more\n> > q\n"),
+        "> > q\n\n[^a]: note\n  more\n"
+    );
+    assert_eq!(
+        imported("- > [^a]: note\n  > more\n"),
+        "- >\n\n[^a]: note\n  more\n"
+    );
+}
