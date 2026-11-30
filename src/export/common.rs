@@ -76,6 +76,8 @@ pub struct Exporter<'v> {
     pub live_notes: Option<HashSet<String>>,
     /// Under a profile, the source index of each item of a list it changed.
     pub origins: super::profile::Origins,
+    pub social: Option<crate::options::Social>,
+    pub social_resolvers: Option<crate::options::SocialResolvers>,
 }
 
 impl<'v> Exporter<'v> {
@@ -114,6 +116,8 @@ impl<'v> Exporter<'v> {
             profile: options.profile,
             live_notes: None,
             origins: super::profile::Origins::new(),
+            social: options.social.clone(),
+            social_resolvers: options.social_resolvers.clone(),
         }
     }
 

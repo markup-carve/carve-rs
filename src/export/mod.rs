@@ -24,7 +24,7 @@ mod terminal;
 mod text;
 
 use crate::api::{Error, Tree, WriteOptions, Writer, Written};
-use crate::options::{Profile, UrlPolicy};
+use crate::options::{Profile, Social, SocialResolvers, UrlPolicy};
 
 /// The options every export reads.
 #[derive(Debug, Clone)]
@@ -44,6 +44,11 @@ pub struct ExportOptions {
     pub profile: Profile,
     /// ANSI only: keeps terminal layout without SGR color and style sequences when false.
     pub use_colors: bool,
+    /// Markdown only (C2-H-126): a mention or a tag `social` gives a URL for
+    /// is written as a link; plain text and ANSI refuse it.
+    pub social: Option<Social>,
+    /// Markdown only: the resolvers of `social`, as in [`crate::options::Options`].
+    pub social_resolvers: Option<SocialResolvers>,
 }
 
 impl Default for ExportOptions {
@@ -56,6 +61,8 @@ impl Default for ExportOptions {
             heading_shift: None,
             profile: Profile::Full,
             use_colors: true,
+            social: None,
+            social_resolvers: None,
         }
     }
 }
@@ -72,6 +79,8 @@ impl ExportOptions {
             heading_shift: (opts.heading_shift != 0).then_some(opts.heading_shift),
             profile: opts.profile,
             use_colors: true,
+            social: opts.social.clone(),
+            social_resolvers: opts.social_resolvers.clone(),
         }
     }
 }
@@ -152,12 +161,8 @@ pub fn to_ansi(tree: &Tree, options: &ExportOptions) -> Result<Written, Error> {
     export_to(Target::Ansi, tree, options)
 }
 
-/// The export of `tree` for `target`.
-///
-/// # Errors
-///
-/// As [`to_markdown`].
-pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result<Written, Error> {
+/// Refuses an option the target does not read, or a value out of range.
+fn check_options(target: Target, options: &ExportOptions) -> Result<(), Error> {
     if target != Target::Ansi && !options.use_colors {
         return Err(Error::option(
             "useColors",
@@ -170,6 +175,14 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
             format!("the {} export does not read it", target.name()),
         ));
     }
+    if target != Target::Markdown
+        && (options.social.is_some() || options.social_resolvers.is_some())
+    {
+        return Err(Error::option(
+            "social",
+            format!("the {} export does not read it", target.name()),
+        ));
+    }
     if options
         .heading_shift
         .is_some_and(|n| u64::from(n) > MAX_HEADING_SHIFT)
@@ -179,6 +192,16 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
             "the value is not a count from 0 to 5",
         ));
     }
+    Ok(())
+}
+
+/// The export of `tree` for `target`.
+///
+/// # Errors
+///
+/// As [`to_markdown`].
+pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result<Written, Error> {
+    check_options(target, options)?;
     // The tree is resolved again on a copy, as a render does: a supplied tree's results are no input.
     let arena = crate::Arena::new();
     let mut doc = tree.document().in_arena(&arena);
@@ -254,14 +277,16 @@ impl Writer for ExportWriter {
     }
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
-        export_to(
-            self.0,
-            tree,
-            &ExportOptions {
-                use_colors: opts.ansi_colors.unwrap_or(true),
-                ..ExportOptions::from_render(&opts.render)
-            },
-        )
+        let mut options = ExportOptions {
+            use_colors: opts.ansi_colors.unwrap_or(true),
+            ..ExportOptions::from_render(&opts.render)
+        };
+        // `social` is a render option the HTML render shares; only the Markdown export reads it.
+        if self.0 != Target::Markdown {
+            options.social = None;
+            options.social_resolvers = None;
+        }
+        export_to(self.0, tree, &options)
     }
 }
 

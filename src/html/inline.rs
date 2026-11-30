@@ -8,6 +8,8 @@ use crate::ast::{self, Attrs, ImageRefForm, LinkRefForm, Node};
 use crate::hash::AddrSet;
 use crate::options::Profile;
 use crate::resolve::order::addr;
+#[cfg(test)]
+use crate::social::encode_social_name;
 use crate::tables::PROFILES;
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -816,48 +818,19 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let _ = write!(out, "</{tag}>");
     }
 
-    /// C2-H-126: the URL of a resolver, which is final, or else of the
-    /// template of the pair; an empty URL is no URL.
+    /// C2-H-126: the URL `social` gives for the badge.
     fn social_url(&self, b: &Badge<'_>) -> Option<String> {
-        let mention = b.class == "mention";
-        let resolvers = self.opts.social_resolvers.as_ref();
-        let resolver = resolvers.and_then(|r| {
-            if mention {
-                r.resolve_mention.as_ref()
-            } else {
-                r.resolve_tag.as_ref()
-            }
-        });
-        let url = match resolver {
-            Some(resolver) => {
-                let request = crate::options::SocialRequest {
-                    kind: if mention {
-                        crate::options::SocialKind::Mention
-                    } else {
-                        crate::options::SocialKind::Tag
-                    },
-                    name: b.name,
-                    context: resolvers.and_then(|r| r.context.as_ref()),
-                };
-                // A resolver that panics gives no URL; the panic stays inside the render.
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (resolver.0)(&request)))
-                    .ok()
-                    .flatten()
-            }
-            None => self
-                .opts
-                .social
-                .as_ref()
-                .and_then(|s| {
-                    if mention {
-                        s.mention_url.as_deref()
-                    } else {
-                        s.tag_url.as_deref()
-                    }
-                })
-                .map(|t| t.replace("{name}", &encode_social_name(b.name))),
+        let kind = if b.class == "mention" {
+            crate::options::SocialKind::Mention
+        } else {
+            crate::options::SocialKind::Tag
         };
-        url.filter(|u| !u.is_empty())
+        crate::social::social_url(
+            self.opts.social.as_ref(),
+            self.opts.social_resolvers.as_ref(),
+            kind,
+            b.name,
+        )
     }
 
     /// C2-H-051, C2-H-053, C2-H-054.
@@ -924,19 +897,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.inlines(&*e.children, out);
         out.push_str("</span>");
     }
-}
-
-/// C2-H-126: the unescaped set of JavaScript's encodeURIComponent.
-fn encode_social_name(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for b in name.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(char::from(b));
-        } else {
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
 }
 
 fn lang_of<'a>(n: &Node<'a>) -> Option<&'a str> {

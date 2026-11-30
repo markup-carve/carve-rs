@@ -944,18 +944,59 @@ fn inline_symbol(_m: &mut State<'_, '_>, node: &Value) -> R {
     Ok(format!(":{}:", clean(sv(node, "name").unwrap_or(""))))
 }
 
-fn inline_mention(_m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(match sv(node, "label") {
-        Some(label) => escape_text(label, false),
-        None => escape_text(&format!("@{}", sv(node, "target").unwrap_or("")), false),
-    })
+fn inline_mention(m: &mut State<'_, '_>, node: &Value) -> R {
+    let target = sv(node, "target").unwrap_or("");
+    let label = sv(node, "label").map_or_else(|| format!("@{target}"), str::to_string);
+    Ok(social(
+        m,
+        node,
+        crate::options::SocialKind::Mention,
+        target,
+        &label,
+    ))
 }
 
-fn inline_tag(_m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(escape_text(
-        &format!("#{}", sv(node, "name").unwrap_or("")),
-        false,
+fn inline_tag(m: &mut State<'_, '_>, node: &Value) -> R {
+    let name = sv(node, "name").unwrap_or("");
+    Ok(social(
+        m,
+        node,
+        crate::options::SocialKind::Tag,
+        name,
+        &format!("#{name}"),
     ))
+}
+
+/// C2-H-126: a mention or a tag is a link where `social` gives a URL for
+/// it, as in the HTML render; inside a link or without links it stays text.
+fn social(
+    m: &mut State<'_, '_>,
+    node: &Value,
+    kind: crate::options::SocialKind,
+    name: &str,
+    label: &str,
+) -> String {
+    // C2-H-167: a profile without links keeps the text.
+    let social = m.x.social.is_some() || m.x.social_resolvers.is_some();
+    let url =
+        if !social || m.x.link_depth > 0 || !super::profile::admits_inline(m.x.profile, "link") {
+            None
+        } else {
+            crate::social::social_url(
+                m.x.social.as_ref(),
+                m.x.social_resolvers.as_ref(),
+                kind,
+                name,
+            )
+        };
+    match url {
+        None => escape_text(label, false),
+        Some(url) => format!(
+            "[{}]({})",
+            escape_text(label, true),
+            link_destination(m, &url, node)
+        ),
+    }
 }
 
 fn inline_inline_extension(m: &mut State<'_, '_>, node: &Value) -> R {
