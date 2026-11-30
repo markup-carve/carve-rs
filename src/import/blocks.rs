@@ -867,7 +867,7 @@ impl Cx {
 
     fn div_element(&mut self, id: Id) -> Value {
         let parts = self.titled(id);
-        let mapped = self.attrs(id, &[], true);
+        let mapped = without_generated_name(self.attrs(id, &[], true));
         let kind = mapped.attrs.classes.first().cloned();
         let children = self.flow_of(&parts.rest, id, Reader::Block);
         // C2-H-157: a directive that places nothing is a div with its kind as the first class.
@@ -1978,6 +1978,26 @@ fn normalize_div_label(value: &str) -> String {
         }
     }
     out.trim_matches(' ').to_string()
+}
+
+/// C2-M-101: an `aria-label` equal to the renderer's default `tabsGroup` or
+/// `codeGroup` label is generated, not authored.
+fn without_generated_name(mapped: Mapped) -> Mapped {
+    let generated = match mapped.attrs.classes.first().map(String::as_str) {
+        Some("tabs") => "Tabs",
+        Some("code-group") => "Code examples",
+        _ => return mapped,
+    };
+    let named = mapped
+        .attrs
+        .key_values
+        .iter()
+        .any(|(k, v)| k == "aria-label" && v == generated);
+    if named {
+        mapped.without_keys(&["aria-label"])
+    } else {
+        mapped
+    }
 }
 
 fn without_style(mut mapped: Mapped) -> Mapped {
