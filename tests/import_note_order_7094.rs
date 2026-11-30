@@ -84,6 +84,35 @@ fn section_carrier_counts_its_imported_children() {
 }
 
 #[test]
+fn thousand_section_carriers_keep_notes_after_their_children() {
+    for n in 0..1000 {
+        let marks = "#".repeat(n % 3 + 1);
+        let lead = match n % 5 {
+            0 => format!("para{n}"),
+            1 => format!("para{n}\n\nsecond{n}"),
+            2 => format!("> quote{n}"),
+            3 => format!("- item{n}"),
+            _ => format!("```\ncode{n}\n```"),
+        };
+        let input =
+            format!("{{#h{n} .c}}\n{marks} H{n}\n\n{lead}\n\n[^n{n}]: note{n}\n\nref{n}[^n{n}]\n");
+        let got = imported("djot", &input);
+        let source = got["source"].as_str().unwrap_or("");
+        let last_child = match n % 5 {
+            0 => format!("para{n}"),
+            1 => format!("second{n}"),
+            2 => format!("quote{n}"),
+            3 => format!("item{n}"),
+            _ => format!("code{n}"),
+        };
+        let lead_end = source.find(&last_child).unwrap_or(usize::MAX);
+        let note = source.find(&format!("[^n{n}]:")).unwrap_or(0);
+        let reference = source.find(&format!("ref{n}")).unwrap_or(0);
+        assert!(lead_end < note && note < reference, "{input:?}: {got}");
+    }
+}
+
+#[test]
 fn thousand_authored_note_positions_stay_before_their_references() {
     for n in 0..1000 {
         let body = match n % 5 {
