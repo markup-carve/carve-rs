@@ -83,8 +83,8 @@ fn image_is_a_boundary_for_adjacent_abbreviations() {
 }
 
 #[test]
-fn nonbreaking_space_in_definition_expansion_is_preserved() {
-    assert_eq!(gfm("*[A]: word\u{a0}\n"), "*[A]: word\u{a0}\n");
+fn trailing_nonbreaking_space_of_an_expansion_is_trimmed_as_in_carve_js() {
+    assert_eq!(gfm("*[A]: word\u{a0}\n"), "*[A]: word\n");
 }
 
 #[test]

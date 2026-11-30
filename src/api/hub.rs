@@ -4,6 +4,8 @@
 //! the tight-list carrier, frontmatter, math, GitHub alerts and a Djot start
 //! of 0.
 
+mod abbreviations;
+
 use super::Error;
 use serde_json::{Value, json};
 
@@ -41,6 +43,7 @@ pub(crate) struct Sink {
     /// The placeholder prefix, made longer until the input does not hold it, so a
     /// comment of the input is never taken for a placeholder.
     marker: String,
+    abbreviations: Vec<abbreviations::Evidence>,
 }
 
 const PLACEHOLDER: &str = "carve-hub-raw-";
@@ -123,6 +126,9 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let comrak_display = matches!(flow, Flow::Comrak);
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, input, &options);
+    if gfm && input.contains("*[") {
+        sink.abbreviations = abbreviations::evidence(root, input);
+    }
     let tight = rewrite_markdown_nodes(&arena, root, input, gfm, sink, math_fence, comrak_display);
     let mut out = String::new();
     comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
@@ -141,7 +147,6 @@ fn rewrite_markdown_nodes<'a>(
     comrak_display: bool,
 ) -> Vec<bool> {
     use comrak::nodes::{NodeHtmlBlock, NodeValue};
-    let lines = abbreviation_lines(input, gfm);
     let later_content = content_after_lines(input);
     let mut tight = Vec::new();
     let mut loose = std::collections::HashSet::new();
@@ -151,7 +156,6 @@ fn rewrite_markdown_nodes<'a>(
         let value = node.data.borrow().value.clone();
         let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
         match value {
-            NodeValue::Paragraph if gfm => mark_abbreviation_paragraph(arena, node, &lines),
             NodeValue::HtmlBlock(block) => {
                 let literal = placeholder(sink, "html", &block.literal) + "\n";
                 node.data.borrow_mut().value =
@@ -178,133 +182,6 @@ fn rewrite_markdown_nodes<'a>(
         .into_iter()
         .map(|(list, tight)| tight && !loose.contains(&list))
         .collect()
-}
-
-fn abbreviation_lines(input: &str, gfm: bool) -> Vec<&str> {
-    if gfm && input.contains("*[") {
-        input.lines().collect()
-    } else {
-        Vec::new()
-    }
-}
-
-fn mark_abbreviation_paragraph<'a>(
-    arena: &'a comrak::Arena<'a>,
-    node: comrak::nodes::Node<'a>,
-    lines: &[&str],
-) {
-    use comrak::nodes::{NodeHtmlBlock, NodeValue};
-    let Some((mut definitions, mut count, mut complete)) = abbreviation_paragraph(node, lines)
-    else {
-        return;
-    };
-    if let Some((normalized, used, all)) = code_wrapped_definition(node, lines, &definitions, count)
-    {
-        definitions = normalized;
-        count = used;
-        complete = all;
-    }
-    // A line break inside emphasis or a link is nested in Comrak's tree.
-    // A code span may hold a literal newline and expose no break at all.
-    if !complete && count_inline_breaks(node) < count {
-        return;
-    }
-    let block = NodeValue::HtmlBlock(NodeHtmlBlock {
-        literal: format!(
-            "<template data-carve-abbreviations>{}</template>\n",
-            escape(&definitions)
-        ),
-        ..NodeHtmlBlock::default()
-    });
-    if complete {
-        node.data.borrow_mut().value = block;
-        for child in node.children().collect::<Vec<_>>() {
-            child.detach();
-        }
-    } else {
-        node.insert_before(arena.alloc(block.into()));
-        let mut remaining = count;
-        strip_definition_prefix(node, &mut remaining);
-    }
-}
-
-fn code_wrapped_definition(
-    node: comrak::nodes::Node<'_>,
-    lines: &[&str],
-    definitions: &str,
-    count: usize,
-) -> Option<(String, usize, bool)> {
-    let pos = node.data.borrow().sourcepos;
-    let source = lines.get(pos.start.line.checked_sub(1)?..pos.end.line)?;
-    let (start_line, end_line) = crossing_code_span(node, pos.start.line, count)?;
-    let used = start_line.checked_sub(pos.start.line)? + 1;
-    let end = end_line.checked_sub(pos.start.line)? + 1;
-    let joined = source.get(used - 1..end)?.join(" ");
-    let last = abbreviation_definition(&joined)?;
-    let mut parts: Vec<&str> = definitions.split("\n\n").take(used - 1).collect();
-    parts.push(&last);
-    Some((parts.join("\n\n"), used, end == source.len()))
-}
-
-fn crossing_code_span(
-    node: comrak::nodes::Node<'_>,
-    first_line: usize,
-    count: usize,
-) -> Option<(usize, usize)> {
-    use comrak::nodes::NodeValue;
-    node.descendants()
-        .filter_map(|child| {
-            let data = child.data.borrow();
-            let pos = data.sourcepos;
-            (matches!(data.value, NodeValue::Code(_))
-                && pos.start.line >= first_line
-                && pos.start.line < first_line + count
-                && pos.end.line > pos.start.line)
-                .then_some((pos.start.line, pos.end.line))
-        })
-        .min_by_key(|(start, _)| *start)
-}
-
-fn count_inline_breaks(node: comrak::nodes::Node<'_>) -> usize {
-    use comrak::nodes::NodeValue;
-    node.descendants()
-        .filter(|child| {
-            matches!(
-                child.data.borrow().value,
-                NodeValue::SoftBreak | NodeValue::LineBreak
-            )
-        })
-        .count()
-}
-
-/// Remove a definition's source lines, retaining the inline tree after its
-/// final break even when that break is inside a styled or linked node.
-fn strip_definition_prefix(node: comrak::nodes::Node<'_>, remaining: &mut usize) -> bool {
-    use comrak::nodes::NodeValue;
-    for child in node.children().collect::<Vec<_>>() {
-        let line_end = matches!(
-            child.data.borrow().value,
-            NodeValue::SoftBreak | NodeValue::LineBreak
-        );
-        if line_end {
-            child.detach();
-            *remaining -= 1;
-            if *remaining == 0 {
-                return true;
-            }
-        } else if child.children().next().is_some() {
-            if strip_definition_prefix(child, remaining) {
-                if child.children().next().is_none() {
-                    child.detach();
-                }
-                return true;
-            }
-            child.detach();
-        } else {
-            child.detach();
-        }
-    }
-    false
 }
 
 fn rewrite_inline_html<'a>(
@@ -357,33 +234,6 @@ fn paired_abbreviation_tags(
         }
     }
     paired
-}
-
-fn abbreviation_paragraph(
-    node: comrak::nodes::Node<'_>,
-    lines: &[&str],
-) -> Option<(String, usize, bool)> {
-    if node.parent()?.parent().is_some() {
-        return None;
-    }
-    let pos = node.data.borrow().sourcepos;
-    let source = lines.get(pos.start.line.checked_sub(1)?..pos.end.line)?;
-    let mut definitions = Vec::with_capacity(source.len());
-    for line in source {
-        let Some(definition) = abbreviation_definition(line) else {
-            break;
-        };
-        definitions.push(definition);
-    }
-    (!definitions.is_empty()).then(|| {
-        let count = definitions.len();
-        (definitions.join("\n\n"), count, count == source.len())
-    })
-}
-
-fn abbreviation_definition(line: &str) -> Option<String> {
-    let (key, expansion) = crate::block::shapes::abbr_def(line)?;
-    Some(format!("*[{key}]: {expansion}"))
 }
 
 fn is_abbr_tag(text: &str) -> bool {
@@ -1103,6 +953,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         if !sink.raw.is_empty() {
             restore(children, sink);
         }
+        abbreviations::restore(children, &sink.abbreviations);
         fill_empty_items(children);
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
