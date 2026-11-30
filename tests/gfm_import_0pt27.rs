@@ -330,3 +330,23 @@ fn a_repeated_note_label_keeps_every_block() {
         assert_eq!(gfm(source), expected, "{source:?}");
     }
 }
+
+/// A rewrite key never reaches abbreviation definitions scanned from the source.
+#[test]
+fn an_abbreviation_definition_keeps_its_authored_text() {
+    for (source, expected) in [
+        (
+            r"*[A]: x\\|y
+
+A here
+",
+            r"*[A]: x\\|y
+
+A here
+",
+        ),
+        ("*[A]: x\\+y@b.co\n\nA here\n", "*[A]: x+y@b.co\n\nA here\n"),
+    ] {
+        assert_eq!(gfm(source), expected, "{source:?}");
+    }
+}

@@ -138,6 +138,11 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     keep_image_notes(&arena, root, read);
     if gfm && read.contains("*[") {
         sink.abbreviations = abbreviations::evidence(root, read);
+        if reread.text.is_some() {
+            for evidence in &mut sink.abbreviations {
+                evidence.read_back(|text| reread.read_back(text));
+            }
+        }
     }
     if gfm && (read.contains('[') || read.contains('<')) {
         sink.references = super::gfm::collect(root, read);
