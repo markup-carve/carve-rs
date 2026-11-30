@@ -52,6 +52,8 @@ struct Sink<'a> {
     replacing: Vec<usize>,
     /// The footnote keys a `footnote_ref` names.
     references: &'a HashSet<&'a str>,
+    /// The bare URLs of the source, sorted, read once by the platform rules (C2-W-109).
+    bare_urls: OnceCell<Vec<(usize, usize)>>,
 }
 
 impl Sink<'_> {
@@ -85,6 +87,10 @@ impl Sink<'_> {
         let mut finding = Diagnostic::nth(code, message, values, None, Some(pos));
         finding.path = Some(path.to_string());
         self.output.push(finding);
+    }
+
+    fn bare_urls(&self) -> &[(usize, usize)] {
+        self.bare_urls.get_or_init(|| bare_urls(self.source))
     }
 
     fn raw<'a>(&'a self, item: &Item<'_>) -> &'a str {
@@ -140,8 +146,9 @@ pub(super) fn scan(
 /// hand scanner, so adding a new node kind cannot silently bypass a hand-written rule.
 pub(super) fn needs_hand_node(kind: &str, raw: &str) -> bool {
     match kind {
-        "text" => !raw.is_ascii() || raw.bytes().any(|byte| matches!(byte, b'{' | b'#')),
-        "code" | "math" => !raw.is_ascii(),
+        "text" => !raw.is_ascii() || raw.bytes().any(|byte| matches!(byte, b'{' | b'#' | b'@')),
+        "code" => !raw.is_ascii() || raw.bytes().any(|byte| matches!(byte, b'#' | b'@')),
+        "math" => !raw.is_ascii(),
         "strike" => raw.contains("~>"),
         "link" => {
             // Both hand-only link labels, "here" and "read more", contain an r.
@@ -172,6 +179,7 @@ fn scan_tree(
         output,
         replacing: Vec::new(),
         references,
+        bare_urls: OnceCell::new(),
     };
     for item in &items {
         check_node(item, &mut sink);
@@ -204,7 +212,11 @@ fn check_node(item: &Item<'_>, sink: &mut Sink<'_>) {
 fn check_block_node(item: &Item<'_>, sink: &mut Sink<'_>) {
     match item.node.ty().as_str().unwrap_or("") {
         "link" => link(item, sink),
-        "code" | "math" => bidi(item, sink),
+        "code" => {
+            platform_tokens(item, sink);
+            bidi(item, sink);
+        }
+        "math" => bidi(item, sink),
         _ => {}
     }
 }
@@ -215,7 +227,7 @@ fn check_inline_node(item: &Item<'_>, sink: &mut Sink<'_>) {
         kind if braced::LEAVES.contains(&kind) => braced_openers(item, sink),
         "strike" => strike(item, sink),
         "comment" => comment(item, sink),
-        "mention" => mention(item, sink),
+        "mention" | "tag" => platform_tokens(item, sink),
         _ => {}
     }
 }
@@ -261,36 +273,154 @@ fn link(item: &Item<'_>, sink: &mut Sink<'_>) {
 }
 
 fn text_node(item: &Item<'_>, sink: &mut Sink<'_>) {
-    let value = sink.raw(item).to_string();
-    let Some((from, _)) = item.bounds else {
-        return;
-    };
-    text_platform_refs(item, sink, &value, from);
+    platform_tokens(item, sink);
     bidi(item, sink);
 }
 
-fn text_platform_refs(item: &Item<'_>, sink: &mut Sink<'_>, value: &str, from: usize) {
-    if sink.options.platforms.iter().any(|p| p == "github") && !unreferenced_footnote(item, sink) {
-        for (at, _) in value.match_indices('#') {
-            let digits = value
-                .get(at + 1..)
-                .unwrap_or("")
-                .bytes()
-                .take_while(u8::is_ascii_digit)
-                .count();
-            if digits > 0 {
-                let token = value.get(at..at + digits + 1).unwrap_or("");
-                sink.emit_range(
-                    "platform-issue-reference",
-                    from + at,
-                    from + at + token.len(),
-                    item.path(),
-                    &[("host", "GitHub"), ("text", token)],
-                    0,
-                );
-            }
+/// C2-W-109: the platform rules read the source a host scans, so a token's boundaries and a bare URL
+/// around it are read there, across the edges of the nodes the parse split it into.
+fn platform_tokens(item: &Item<'_>, sink: &mut Sink<'_>) {
+    if !sink.options.platforms.iter().any(|p| p == "github") || unreferenced_footnote(item, sink) {
+        return;
+    }
+    let Some((from, to)) = item.bounds else {
+        return;
+    };
+    let source = sink.source;
+    let Some(text) = source.get(from..to) else {
+        return;
+    };
+    let masked = if item.node.ty() == "code" {
+        code_destinations(text, from)
+    } else {
+        Vec::new()
+    };
+    let path = item.path().to_owned();
+    for (sigil, code) in [
+        (b'#', "platform-issue-reference"),
+        (b'@', "platform-mention-token"),
+    ] {
+        let mut found = text.bytes().position(|b| b == sigil);
+        while let Some(offset) = found {
+            let at = from + offset;
+            let end = token_end(source.as_bytes(), at, sigil);
+            let next = match end {
+                Some(end) if !within(sink.bare_urls(), at) && !within(&masked, at) => {
+                    let token = source.get(at..end).unwrap_or("");
+                    sink.emit_range(
+                        code,
+                        at,
+                        end,
+                        &path,
+                        &[("host", "GitHub"), ("text", token)],
+                        0,
+                    );
+                    end - from
+                }
+                _ => offset + 1,
+            };
+            found = text
+                .as_bytes()
+                .get(next..)
+                .and_then(|rest| rest.iter().position(|&b| b == sigil))
+                .map(|n| next + n);
         }
     }
+}
+
+const fn is_ascii_word(byte: Option<&u8>) -> bool {
+    matches!(byte, Some(b) if b.is_ascii_alphanumeric() || *b == b'_')
+}
+
+/// The end of the token whose sigil stands at `at`, or `None` where its left boundary or its shape
+/// rules it out.
+fn token_end(source: &[u8], at: usize, sigil: u8) -> Option<usize> {
+    let before = at.checked_sub(1).and_then(|n| source.get(n));
+    if is_ascii_word(before) || before.is_some_and(|b| *b == b'/' || *b == sigil) {
+        return None;
+    }
+    let mut end = at + 1;
+    if sigil == b'#' {
+        while source.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
+        let after = source.get(end);
+        return (end > at + 1
+            && !is_ascii_word(after)
+            && !matches!(after, Some(b'-' | b'#' | b'/')))
+        .then_some(end);
+    }
+    if matches!(before, Some(b'.' | b'-')) || !is_ascii_word(source.get(end)) {
+        return None;
+    }
+    loop {
+        while is_ascii_word(source.get(end)) || source.get(end) == Some(&b'-') {
+            end += 1;
+        }
+        if source.get(end) != Some(&b'.') || !is_ascii_word(source.get(end + 1)) {
+            return Some(end);
+        }
+        end += 1;
+    }
+}
+
+/// Whether `at` lies in one of the sorted, disjoint `spans`.
+fn within(spans: &[(usize, usize)], at: usize) -> bool {
+    let low = spans.partition_point(|&(_, end)| end <= at);
+    spans.get(low).is_some_and(|&(start, _)| start <= at)
+}
+
+/// A balanced `](...)` run inside a code span reads as a destination to a host, as 0.1 masked it.
+fn code_destinations(text: &str, offset: usize) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let Some(first) = text.find('[') else {
+        return out;
+    };
+    let mut closes = std::collections::HashMap::new();
+    let mut open = Vec::new();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        match byte {
+            b'\\' => at += 1,
+            b'(' => open.push(at),
+            b')' => {
+                if let Some(start) = open.pop() {
+                    closes.insert(start, at);
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    let mut from = first + 1;
+    while let Some(n) = text.get(from..).and_then(|rest| rest.find("](")) {
+        let at = from + n;
+        from = at + 1;
+        let Some(&close) = closes.get(&(at + 1)) else {
+            continue;
+        };
+        if at.checked_sub(1).and_then(|n| bytes.get(n)) == Some(&b'\\') {
+            continue;
+        }
+        out.push((offset + at + 2, offset + close));
+        from = close + 1;
+    }
+    out
+}
+
+/// The bare URLs of a source: a scheme, `://` and the rest up to white space (C2-W-109).
+fn bare_urls(source: &str) -> Vec<(usize, usize)> {
+    static BARE_URL: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?-u:\b)[a-zA-Z][a-zA-Z0-9+.-]*://\S+").ok()
+    });
+    let Some(pattern) = BARE_URL.as_ref().filter(|_| source.contains("://")) else {
+        return Vec::new();
+    };
+    pattern
+        .find_iter(source)
+        .map(|found| (found.start(), found.end()))
+        .collect()
 }
 
 fn bidi(item: &Item<'_>, sink: &mut Sink<'_>) {
@@ -350,19 +480,6 @@ fn strike(item: &Item<'_>, sink: &mut Sink<'_>) {
     }) {
         sink.emit("deprecated-substitution-arrow", item, &[], 0);
     }
-}
-
-fn mention(item: &Item<'_>, sink: &mut Sink<'_>) {
-    if unreferenced_footnote(item, sink) {
-        return;
-    }
-    let raw = sink.raw(item).to_string();
-    sink.emit(
-        "platform-mention-token",
-        item,
-        &[("host", "GitHub"), ("what", "a mention"), ("text", &raw)],
-        0,
-    );
 }
 
 fn comment(item: &Item<'_>, sink: &mut Sink<'_>) {

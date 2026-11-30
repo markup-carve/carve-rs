@@ -474,7 +474,7 @@ fn head_rows(rows: &[Row], marked: bool) -> usize {
         .count()
 }
 
-fn has_marks(rows: &[Row]) -> bool {
+pub(crate) fn has_marks(rows: &[Row]) -> bool {
     rows.iter()
         .any(|r| r.cells.iter().any(|c| c.span.is_some()))
 }

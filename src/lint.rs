@@ -196,10 +196,11 @@ pub fn lint(source: &str, opts: &LintOptions) -> Vec<Diagnostic> {
         }
         None => diagnostics,
     };
-    out.extend(diagnostics.into_iter().filter(|diagnostic| {
-        (diagnostic.code == "table-span-marker-blocked" && active_catalog(diagnostic.code, opts))
-            || !data_rules::modeled_ids().contains(diagnostic.code)
-    }));
+    out.extend(
+        diagnostics
+            .into_iter()
+            .filter(|diagnostic| !data_rules::modeled_ids().contains(diagnostic.code)),
+    );
     if includes {
         finish_includes(source, opts, &mut out, scanned, walk);
     }
@@ -436,8 +437,8 @@ struct Range<'a> {
     index: u32,
     /// The range of the item before it in the same `children` list.
     prev: Option<u32>,
-    /// A table row without `pos` that a continuation row joined, placed by its source layout entry
-    /// for the data rules (C2-W-150).
+    /// A table row or cell without `pos` that a continuation row joined, placed by its source layout
+    /// entry for the data rules (C2-W-150).
     joined: bool,
 }
 
@@ -445,6 +446,8 @@ struct Range<'a> {
 struct Holder {
     range: Option<u32>,
     up: Option<u32>,
+    /// The index of its node in the `children` list that holds it.
+    index: Option<u32>,
     /// The `title` list of its range's node: inline content whose leaf is that node, as carve-js reads it.
     title: bool,
 }
@@ -481,7 +484,7 @@ impl PartialEq<&str> for LazyPath<'_> {
     }
 }
 
-/// The tree nodes of the ranges, the rows of `joined_rows` after those of the walk, and the values
+/// The tree nodes of the ranges, the rows and cells of `joined_rows` after those of the walk, and the values
 /// the data rules have stepped into, by handle.
 struct TreeNodes<'v, 't> {
     values: &'v [V<'t>],
@@ -538,11 +541,9 @@ impl data_model::NodeTree for TreeNodes<'_, '_> {
     }
 }
 
-/// The span of each continuation row of a table, by group and row index.
-type RowSpans = HashMap<(usize, usize), (usize, usize)>;
-
-/// C2-W-150: a table row that a continuation row joined omits `pos` (C2-A-158) and still has a block
-/// record, placed where its source layout entry is.
+/// C2-W-150: a table row or cell that a continuation row joined omits `pos` (C2-A-158) and still has
+/// a block record, placed where its source layout entry is, as carve-js places every block without
+/// `pos` (carve#7117).
 fn joined_rows<'t>(
     source: &str,
     tree: V<'_>,
@@ -554,23 +555,15 @@ fn joined_rows<'t>(
     if rows.is_empty() {
         return;
     }
-    // Only a row with continuation lines of a table the layout walk reaches has a span.
+    // Only a block of a table the layout walk reaches has a span.
     let scanned = crate::api::layout::ScannedTables::new(source);
-    let mut spans: HashMap<usize, RowSpans> = HashMap::new();
+    let mut spans: HashMap<usize, HashMap<SpanKey, (usize, usize)>> = HashMap::new();
     for &(table, ..) in &rows {
         spans
             .entry(table)
             .or_insert_with(|| match (positions.all.get(table), values.get(table)) {
                 (Some(range), Some(&value)) if layout_reaches(tree, range.path.node) => {
-                    crate::api::layout::continuation_rows(
-                        source,
-                        &scanned,
-                        value,
-                        range.start,
-                        range.end,
-                    )
-                    .into_iter()
-                    .collect()
+                    layout_spans(source, &scanned, value, range)
                 }
                 _ => HashMap::new(),
             });
@@ -579,63 +572,58 @@ fn joined_rows<'t>(
     let line_of = |at: usize| breaks.partition_point(|&brk| brk < at) + 1;
     let mut index = JoinIndex::new(positions);
     for (table, group, row_at, row) in rows {
-        let Some(table_path) = positions
-            .all
-            .get(table)
-            .map(|range| range.path.as_str().to_owned())
+        let (Some(range), Some(table_spans)) = (positions.all.get(table), spans.get(&table)) else {
+            continue;
+        };
+        let group_path = format!("{}/children/{group}", range.path.as_str());
+        let (Some(&parent), Ok(at)) =
+            (index.groups.get(group_path.as_str()), u32::try_from(row_at))
         else {
             continue;
         };
-        let group_path = format!("{table_path}/children/{group}");
-        let path = format!("{group_path}/children/{row_at}");
-        let (Some(&(start, end)), Some(&parent), Ok(at), Ok(made)) = (
-            spans
-                .get(&table)
-                .and_then(|rows| rows.get(&(group, row_at))),
-            index.groups.get(group_path.as_str()),
-            u32::try_from(row_at),
-            u32::try_from(positions.all.len()),
-        ) else {
+        let place = Place {
+            path: format!("{group_path}/children/{row_at}"),
+            key: (group, row_at),
+            spans: table_spans,
+            line_of: &line_of,
+        };
+        let Some(holder) = index.row_holder(positions, &place, (parent, at), row, joined) else {
             continue;
         };
-        let prev = at
-            .checked_sub(1)
-            .and_then(|before| index.siblings.get(&(parent, before)).copied())
-            .and_then(|before| u32::try_from(before).ok());
-        let next = index.siblings.get(&(parent, at + 1)).copied();
-        let (node, holder) = index.cells.get(&(parent, at)).copied().unzip();
-        let node = node.flatten();
-        let text = OnceCell::new();
-        if node.is_none() {
-            let _ = text.set(path);
-        }
-        positions.all.push(Range {
-            start,
-            end,
-            path: LazyPath { node, text },
-            kind: "table_row",
-            start_line: line_of(start),
-            end_line: line_of(end.saturating_sub(1).max(start)),
-            has_attrs: false,
-            lifted_attrs: false,
-            footnote_key: None,
-            form_block: false,
-            image_line: false,
-            holder: Some(parent),
-            index: at,
-            prev,
-            joined: true,
-        });
-        index.siblings.insert((parent, at), made as usize);
-        joined.push(row);
-        if let Some(holder) = holder.and_then(|cells| positions.holders.get_mut(cells as usize)) {
-            holder.range = Some(made);
-        }
-        if let Some(next) = next.and_then(|after| positions.all.get_mut(after)) {
-            next.prev = Some(made);
-        }
+        index.place_cells(positions, &place, holder, row, joined);
     }
 }
+
+/// Where `joined_rows` places the blocks of one row: the row's path and its table's layout spans.
+struct Place<'p, L: Fn(usize) -> usize> {
+    path: String,
+    /// The indexes of the row's group and of the row in it.
+    key: (usize, usize),
+    spans: &'p HashMap<SpanKey, (usize, usize)>,
+    line_of: &'p L,
+}
+
+/// The start and end of each layout entry of a table, by group, row and (for a cell) column: its
+/// rows with continuation lines and its joined cells.
+fn layout_spans(
+    source: &str,
+    scanned: &crate::api::layout::ScannedTables,
+    table: V<'_>,
+    range: &Range<'_>,
+) -> HashMap<SpanKey, (usize, usize)> {
+    crate::api::layout::table_entries(source, scanned, table, range.start, range.end)
+        .into_iter()
+        .map(|entry| {
+            (
+                (entry.group, entry.row, entry.column),
+                (entry.start, entry.end),
+            )
+        })
+        .collect()
+}
+
+/// A layout entry of a table: its group, row and (for a cell) column.
+type SpanKey = (usize, usize, Option<usize>);
 
 /// Whether the layout walk (`api::layout`) reaches the node at `path`: it descends only through
 /// the `title`, `children` and `caption` slots of typed nodes, and not into an include's children.
@@ -690,27 +678,37 @@ fn memchr_lines(source: &str) -> Vec<usize> {
 }
 
 /// What `joined_rows` looks up, indexed once per call.
-struct JoinIndex<'a> {
+struct JoinIndex {
     /// The holder of the children of each table group, by the group's path.
     groups: HashMap<String, u32>,
     /// The range of each item of a `children` list, by holder and index.
     siblings: HashMap<(u32, u32), usize>,
-    /// For a row without a range: the path node of the row and the holder of its cells, read off a
-    /// cell of it that has a range, by the group's holder and the row's index.
-    cells: HashMap<(u32, u32), (Option<&'a walk::PathNode<'a>>, u32)>,
+    /// The holder of the children of a node without a range, by the holder above it and its index.
+    unranged: HashMap<(u32, u32), u32>,
+    /// The holder of the children of a range, by the range.
+    holder_of: HashMap<u32, u32>,
 }
 
-impl<'a> JoinIndex<'a> {
-    fn new(positions: &Ranges<'a>) -> Self {
-        let holder_of: HashMap<u32, u32> = positions
-            .holders
-            .iter()
-            .enumerate()
-            .filter_map(|(at, holder)| Some((holder.range?, u32::try_from(at).ok()?)))
-            .collect();
+impl JoinIndex {
+    fn new(positions: &Ranges<'_>) -> Self {
+        let mut holder_of = HashMap::new();
+        let mut unranged = HashMap::new();
+        for (at, holder) in positions.holders.iter().enumerate() {
+            let Ok(at) = u32::try_from(at) else {
+                break;
+            };
+            match (holder.range, holder.up, holder.index) {
+                (Some(range), ..) => {
+                    holder_of.insert(range, at);
+                }
+                (None, Some(up), Some(index)) => {
+                    unranged.insert((up, index), at);
+                }
+                _ => {}
+            }
+        }
         let mut groups = HashMap::new();
         let mut siblings = HashMap::new();
-        let mut cells = HashMap::new();
         for (at, range) in positions.all.iter().enumerate() {
             let Ok(own) = u32::try_from(at) else {
                 break;
@@ -723,31 +721,136 @@ impl<'a> JoinIndex<'a> {
             {
                 groups.insert(range.path.as_str().to_owned(), holder);
             }
-            let Some(cell_holder) = range.holder.filter(|_| range.kind == "table_cell") else {
-                continue;
-            };
-            let Some(row_holder) = positions.holders.get(cell_holder as usize) else {
-                continue;
-            };
-            let row = range.path.node.and_then(|node| node.previous?.previous);
-            if let (None, Some(group), Some(walk::Segment::Index(index))) = (
-                row_holder.range,
-                row_holder.up,
-                row.map(|node| node.segment),
-            ) && let Ok(index) = u32::try_from(index)
-            {
-                cells.entry((group, index)).or_insert((row, cell_holder));
-            }
         }
         Self {
             groups,
             siblings,
-            cells,
+            unranged,
+            holder_of,
         }
+    }
+
+    /// The holder of a row's cells; a row without `pos` gets its range first, where its layout
+    /// entry places it.
+    fn row_holder<'t, L: Fn(usize) -> usize>(
+        &mut self,
+        positions: &mut Ranges<'_>,
+        place: &Place<'_, L>,
+        (parent, at): (u32, u32),
+        row: V<'t>,
+        joined: &mut Vec<V<'t>>,
+    ) -> Option<u32> {
+        if row.pos().is_some() {
+            let range = self.siblings.get(&(parent, at))?;
+            return self.holder_of.get(&u32::try_from(*range).ok()?).copied();
+        }
+        let holder = self.unranged.get(&(parent, at)).copied();
+        if let Some(&span) = place.spans.get(&(place.key.0, place.key.1, None)) {
+            let made = self.place(
+                positions,
+                place.path.clone(),
+                "table_row",
+                span,
+                (parent, at),
+                place.line_of,
+            )?;
+            joined.push(row);
+            if let Some(entry) = holder.and_then(|at| positions.holders.get_mut(at as usize)) {
+                entry.range = Some(made);
+            }
+        }
+        holder
+    }
+
+    /// The ranges of the cells of a row that have no `pos` and a layout entry.
+    fn place_cells<'t, L: Fn(usize) -> usize>(
+        &mut self,
+        positions: &mut Ranges<'_>,
+        place: &Place<'_, L>,
+        holder: u32,
+        row: V<'t>,
+        joined: &mut Vec<V<'t>>,
+    ) {
+        let cells = row.at("children");
+        for (column, cell) in cells
+            .as_array()
+            .into_iter()
+            .flat_map(crate::view::Arr::iter)
+            .enumerate()
+        {
+            let (None, Some(&span), Ok(at)) = (
+                cell.pos(),
+                place.spans.get(&(place.key.0, place.key.1, Some(column))),
+                u32::try_from(column),
+            ) else {
+                continue;
+            };
+            let path = format!("{}/children/{column}", place.path);
+            let column = at;
+            let cell_holder = self.unranged.get(&(holder, column)).copied();
+            let Some(made) = self.place(
+                positions,
+                path,
+                "table_cell",
+                span,
+                (holder, column),
+                place.line_of,
+            ) else {
+                continue;
+            };
+            joined.push(cell);
+            if let Some(entry) = cell_holder.and_then(|at| positions.holders.get_mut(at as usize)) {
+                entry.range = Some(made);
+            }
+        }
+    }
+
+    /// Adds the range of a block without `pos` at `path`, item `at` of the children of `parent`, and
+    /// links it to its siblings; the new range's index.
+    fn place(
+        &mut self,
+        positions: &mut Ranges<'_>,
+        path: String,
+        kind: &'static str,
+        (start, end): (usize, usize),
+        (parent, at): (u32, u32),
+        line_of: &impl Fn(usize) -> usize,
+    ) -> Option<u32> {
+        let made = u32::try_from(positions.all.len()).ok()?;
+        let prev = at
+            .checked_sub(1)
+            .and_then(|before| self.siblings.get(&(parent, before)).copied())
+            .and_then(|before| u32::try_from(before).ok());
+        let next = self.siblings.get(&(parent, at + 1)).copied();
+        let text = OnceCell::new();
+        let _ = text.set(path);
+        positions.all.push(Range {
+            start,
+            end,
+            path: LazyPath { node: None, text },
+            kind,
+            start_line: line_of(start),
+            end_line: line_of(end.saturating_sub(1).max(start)),
+            has_attrs: false,
+            lifted_attrs: false,
+            footnote_key: None,
+            form_block: false,
+            image_line: false,
+            holder: Some(parent),
+            index: at,
+            prev,
+            joined: true,
+        });
+        self.siblings.insert((parent, at), made as usize);
+        if let Some(next) = next.and_then(|after| positions.all.get_mut(after)) {
+            next.prev = Some(made);
+        }
+        Some(made)
     }
 }
 
-/// The table rows without `pos`: the table's range, the group and row indexes, and the row.
+/// The table rows without `pos` or with a cell without one: the table's range, the group and row
+/// indexes, and the row.
 fn pos_less_rows<'t>(ranges: &[Range<'_>], values: &[V<'t>]) -> Vec<(usize, usize, usize, V<'t>)> {
     let mut rows = Vec::new();
     for (table, (range, value)) in ranges.iter().zip(values).enumerate() {
@@ -763,7 +866,13 @@ fn pos_less_rows<'t>(ranges: &[Range<'_>], values: &[V<'t>]) -> Vec<(usize, usiz
             let list = rows_of.at("children");
             let list = list.as_array().into_iter().flat_map(crate::view::Arr::iter);
             for (index, row) in list.enumerate() {
-                if row.ty() == "table_row" && row.pos().is_none() {
+                if row.ty() == "table_row"
+                    && (row.pos().is_none()
+                        || row
+                            .at("children")
+                            .as_array()
+                            .is_some_and(|cells| cells.iter().any(|cell| cell.pos().is_none())))
+                {
                     rows.push((table, group, index, row));
                 }
             }

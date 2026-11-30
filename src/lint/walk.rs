@@ -229,6 +229,7 @@ impl<'a> Visit<'a, '_> {
             self.walk.holders.push(Holder {
                 range: own,
                 up: entry.place.holder,
+                index: entry.place.index,
                 title,
             });
             u32::try_from(self.walk.holders.len() - 1).ok()

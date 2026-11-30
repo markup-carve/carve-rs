@@ -8,6 +8,7 @@ pub(super) use validate::validate;
 use super::{Error, Input, Tree};
 use crate::block::events::{Event, LeafKind};
 use crate::block::table::{Row, TableData};
+use crate::view::V;
 use serde_json::{Map, Value, json};
 
 pub(super) fn build(source: &str, tree: &Tree, input: Input<'_>) -> Result<Value, Error> {
@@ -195,46 +196,6 @@ impl ScannedTables {
             .take_while(|&&(first, _)| first < end)
             .find_map(fits)
     }
-}
-
-/// The span of each row with continuation lines of the table node that spans `start..end`, by its
-/// group and row index: the row entries [`entries`] gives that table, without building and walking
-/// the whole tree (carve#6489).
-pub(crate) fn continuation_rows(
-    source: &str,
-    tables: &ScannedTables,
-    table: crate::view::V<'_>,
-    start: usize,
-    end: usize,
-) -> Vec<((usize, usize), (usize, usize))> {
-    let mut spans = Vec::new();
-    let Some(data) = tables.find(start, end) else {
-        return spans;
-    };
-    let mut row_index = 0;
-    let groups = table.get("children").and_then(crate::view::V::as_array);
-    for (group_index, group) in groups
-        .into_iter()
-        .flat_map(crate::view::Arr::iter)
-        .enumerate()
-    {
-        let Some(rows) = group.get("children").and_then(crate::view::V::as_array) else {
-            continue;
-        };
-        for (index, node) in rows.iter().enumerate() {
-            if node.ty().as_str() != Some("table_row") {
-                continue;
-            }
-            let Some(row) = data.rows.get(row_index) else {
-                return spans;
-            };
-            row_index += 1;
-            if continuation_lines(source, row.start, row.end) > 0 {
-                spans.push(((group_index, index), (row.start, row.end)));
-            }
-        }
-    }
-    spans
 }
 
 fn tables(source: &str) -> Vec<(usize, TableData)> {
@@ -798,171 +759,243 @@ impl Walk<'_> {
     }
 
     fn table_rows(&mut self, table: &Value, path: &str, start: usize, end: usize) {
-        let Some(mut data) = self.tables.find(start, end).cloned() else {
-            return;
-        };
-        let groups = table
-            .get("children")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let kinds = group_rows(groups);
-        // C2-B-184: a fragment under a span mark is a piece of the cell that covers it.
-        crate::tree::table::join_span_pieces(&mut data.rows, &kinds);
-        let mut row_index = 0;
-        for (group_index, group) in groups.iter().enumerate() {
-            let Some(rows) = group.get("children").and_then(Value::as_array) else {
+        for entry in table_entries(self.source, &self.tables, V::Json(table), start, end) {
+            let row_path = format!("{path}/children/{}/children/{}", entry.group, entry.row);
+            let Some(column) = entry.column else {
+                self.nodes.push(json!({"path":row_path,"startByte":entry.start,"endByte":entry.end,"continuationLines":entry.lines}));
                 continue;
             };
-            for (index, node) in rows.iter().enumerate() {
-                if node.get("type").and_then(Value::as_str) != Some("table_row") {
-                    continue;
-                }
-                let Some(row) = data.rows.get(row_index) else {
-                    return;
-                };
-                row_index += 1;
-                let row_path = format!("{path}/children/{group_index}/children/{index}");
-                let lines = continuation_lines(self.source, row.start, row.end);
-                if lines > 0 {
-                    self.nodes.push(json!({"path":row_path,"startByte":row.start,"endByte":row.end,"continuationLines":lines}));
-                }
-                let Some(cells) = node.get("children").and_then(Value::as_array) else {
-                    continue;
-                };
-                for (column, cell) in cells.iter().enumerate() {
-                    let Some(origin) = row.cells.get(column) else {
-                        continue;
-                    };
-                    let cell_path = format!("{row_path}/children/{column}");
-                    self.table_cell(origin, &data.rows, row_index - 1, cell, &cell_path);
-                }
-            }
+            let cell_path = format!("{row_path}/children/{column}");
+            let wraps: Vec<Value> = entry
+                .wraps
+                .iter()
+                .map(|wrap| {
+                    let mut out = json!({"line":wrap.line,"path":format!("{cell_path}/children/0/children/{}", wrap.child),"offset":wrap.offset});
+                    if let Some(row) = wrap.row {
+                        out["row"] = row.into();
+                    }
+                    if let Some(col) = wrap.col {
+                        out["col"] = col.into();
+                    }
+                    out
+                })
+                .collect();
+            self.nodes.push(
+                json!({"path":cell_path,"startByte":entry.start,"endByte":entry.end,"wraps":wraps}),
+            );
         }
-    }
-
-    /// Each fragment of a joined cell that is not empty: its source range, line, row and
-    /// covered column.
-    fn cell_fragments(
-        &self,
-        origin: &crate::block::table::Cell,
-        rows: &[Row],
-        home: usize,
-    ) -> Vec<((usize, usize), usize, usize, usize)> {
-        let mut kept = Vec::new();
-        let mut at = home;
-        for (index, piece) in origin.pieces.iter().enumerate() {
-            // A piece moved in from a span mark can stand in a row below the cell's own.
-            if rows[at].start > piece.start {
-                at = home;
-            }
-            while at + 1 < rows.len() && rows[at].end < piece.start {
-                at += 1;
-            }
-            let text = self.source.get(piece.start..piece.end).unwrap_or("");
-            let trimmed = text.trim_start_matches([' ', '\t']);
-            let start = piece.start + text.len() - trimmed.len();
-            let end = start + trimmed.trim_end_matches([' ', '\t']).len();
-            if start == end {
-                continue;
-            }
-            let line = continuation_lines(self.source, rows[at].start, piece.start);
-            let col = origin.piece_cols.get(index).copied().unwrap_or(0);
-            kept.push(((start, end), line, at - home, col));
-        }
-        kept
-    }
-
-    fn table_cell(
-        &mut self,
-        origin: &crate::block::table::Cell,
-        rows: &[Row],
-        home: usize,
-        node: &Value,
-        path: &str,
-    ) {
-        if !origin.joined {
-            return;
-        }
-        if node
-            .pointer("/children/0/children")
-            .and_then(Value::as_array)
-            .is_none_or(Vec::is_empty)
-        {
-            return;
-        }
-        let spans_rows = node.get("rowspan").and_then(Value::as_u64).unwrap_or(1) > 1;
-        let spans_columns = node.get("colspan").and_then(Value::as_u64).unwrap_or(1) > 1;
-        let kept = self.cell_fragments(origin, rows, home);
-        let ranges: Vec<(usize, usize)> = kept.iter().map(|k| k.0).collect();
-        let kids: Vec<crate::view::V<'_>> = node
-            .pointer("/children/0/children")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().map(crate::view::V::Json).collect())
-            .unwrap_or_default();
-        let located = crate::write::locate_wraps(self.source, &ranges, &kids);
-        let mut wraps = Vec::new();
-        for (n, &(_, line, row, col)) in kept.iter().enumerate() {
-            if line == 0 {
-                continue;
-            }
-            // C2-L-021: a cell whose first fragment stands in a continuation row starts there,
-            // at its first inline whatever its type; a later one at its joining space (C2-L-020).
-            let Some((child, offset)) = (match n.checked_sub(1) {
-                None => Some((0, 0)),
-                Some(m) => located.get(m).copied().flatten(),
-            }) else {
-                continue;
-            };
-            let mut wrap = json!({"line":line,"path":format!("{path}/children/0/children/{child}"),"offset":offset});
-            // C2-L-020: a wrap in a cell that spans rows names the row of its fragment, and one in
-            // a cell over several columns its covered column, the cell's own being 0.
-            if spans_rows {
-                wrap["row"] = row.into();
-            }
-            if spans_columns {
-                wrap["col"] = col.into();
-            }
-            wraps.push(wrap);
-        }
-        if wraps.is_empty() {
-            return;
-        }
-        // C2-L-048: by line, those of one line by row, and those of one row by col.
-        if spans_rows || spans_columns {
-            wraps.sort_by_key(|w| (w["line"].as_u64(), w["row"].as_u64(), w["col"].as_u64()));
-        }
-        // C2-L-013: the range ends at the last piece in the source.
-        let last = origin
-            .pieces
-            .iter()
-            .map(|p| p.end)
-            .max()
-            .unwrap_or(origin.end);
-        let cell_end = self.source[last..line_end(self.source, last)]
-            .find('|')
-            .map_or(last, |n| last + n);
-        self.nodes.push(
-            json!({"path":path,"startByte":origin.start,"endByte":cell_end.max(origin.end),"wraps":wraps}),
-        );
     }
 }
 
+/// A wrap of a joined cell: the line of its fragment, the inline it starts at and the offset
+/// there, and for a cell that spans rows or columns the row and column of the fragment.
+pub(crate) struct Wrap {
+    line: usize,
+    child: usize,
+    offset: usize,
+    row: Option<usize>,
+    col: Option<usize>,
+}
+
+/// The layout entry of a table row with continuation lines (`column` is `None`) or of a joined
+/// cell, by the indexes of its group, row and column.
+pub(crate) struct TableEntry {
+    pub(crate) group: usize,
+    pub(crate) row: usize,
+    pub(crate) column: Option<usize>,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    lines: usize,
+    wraps: Vec<Wrap>,
+}
+
+/// The row and cell entries of the table node that spans `start..end`, read off the scanned table
+/// without building the whole layout (carve#6489).
+pub(crate) fn table_entries(
+    source: &str,
+    tables: &ScannedTables,
+    table: V<'_>,
+    start: usize,
+    end: usize,
+) -> Vec<TableEntry> {
+    let mut out = Vec::new();
+    let Some(found) = tables.find(start, end) else {
+        return out;
+    };
+    let groups = table
+        .at("children")
+        .as_array()
+        .unwrap_or(crate::view::Arr::empty());
+    let kinds = group_rows(groups);
+    let mut data = std::borrow::Cow::Borrowed(found);
+    // C2-B-184: a fragment under a span mark is a piece of the cell that covers it.
+    if crate::tree::table::has_marks(&data.rows) {
+        crate::tree::table::join_span_pieces(&mut data.to_mut().rows, &kinds);
+    }
+    let rows = &data.rows;
+    let mut row_index = 0;
+    for (group_index, group) in groups.iter().enumerate() {
+        let Some(nodes) = group.at("children").as_array() else {
+            continue;
+        };
+        for (index, node) in nodes.iter().enumerate() {
+            if node.ty().as_str() != Some("table_row") {
+                continue;
+            }
+            let Some(row) = rows.get(row_index) else {
+                return out;
+            };
+            row_index += 1;
+            let lines = continuation_lines(source, row.start, row.end);
+            if lines > 0 {
+                out.push(TableEntry {
+                    group: group_index,
+                    row: index,
+                    column: None,
+                    start: row.start,
+                    end: row.end,
+                    lines,
+                    wraps: Vec::new(),
+                });
+            }
+            let cells = node
+                .at("children")
+                .as_array()
+                .unwrap_or(crate::view::Arr::empty());
+            for (column, cell) in cells.iter().enumerate() {
+                let Some(origin) = row.cells.get(column) else {
+                    continue;
+                };
+                if let Some((start, end, wraps)) =
+                    cell_entry(source, origin, rows, row_index - 1, cell)
+                {
+                    out.push(TableEntry {
+                        group: group_index,
+                        row: index,
+                        column: Some(column),
+                        start,
+                        end,
+                        lines: 0,
+                        wraps,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Each fragment of a joined cell that is not empty: its source range, line, row and covered
+/// column.
+fn cell_fragments(
+    source: &str,
+    origin: &crate::block::table::Cell,
+    rows: &[Row],
+    home: usize,
+) -> Vec<((usize, usize), usize, usize, usize)> {
+    let mut kept = Vec::new();
+    let mut at = home;
+    for (index, piece) in origin.pieces.iter().enumerate() {
+        // A piece moved in from a span mark can stand in a row below the cell's own.
+        if rows[at].start > piece.start {
+            at = home;
+        }
+        while at + 1 < rows.len() && rows[at].end < piece.start {
+            at += 1;
+        }
+        let text = source.get(piece.start..piece.end).unwrap_or("");
+        let trimmed = text.trim_start_matches([' ', '\t']);
+        let start = piece.start + text.len() - trimmed.len();
+        let end = start + trimmed.trim_end_matches([' ', '\t']).len();
+        if start == end {
+            continue;
+        }
+        let line = continuation_lines(source, rows[at].start, piece.start);
+        let col = origin.piece_cols.get(index).copied().unwrap_or(0);
+        kept.push(((start, end), line, at - home, col));
+    }
+    kept
+}
+
+/// The range and wraps of a joined cell's entry; `None` for a cell with no wrap.
+fn cell_entry(
+    source: &str,
+    origin: &crate::block::table::Cell,
+    rows: &[Row],
+    home: usize,
+    node: V<'_>,
+) -> Option<(usize, usize, Vec<Wrap>)> {
+    if !origin.joined {
+        return None;
+    }
+    let kids = node.at("children").item(0).at("children").as_array()?;
+    if kids.is_empty() {
+        return None;
+    }
+    let spans_rows = node.at("rowspan").as_u64().unwrap_or(1) > 1;
+    let spans_columns = node.at("colspan").as_u64().unwrap_or(1) > 1;
+    let kept = cell_fragments(source, origin, rows, home);
+    let ranges: Vec<(usize, usize)> = kept.iter().map(|k| k.0).collect();
+    let kids: Vec<V<'_>> = kids.iter().collect();
+    let located = crate::write::locate_wraps(source, &ranges, &kids);
+    let mut wraps = Vec::new();
+    for (n, &(_, line, row, col)) in kept.iter().enumerate() {
+        if line == 0 {
+            continue;
+        }
+        // C2-L-021: a cell whose first fragment stands in a continuation row starts there, at its
+        // first inline whatever its type; a later one at its joining space (C2-L-020).
+        let Some((child, offset)) = (match n.checked_sub(1) {
+            None => Some((0, 0)),
+            Some(m) => located.get(m).copied().flatten(),
+        }) else {
+            continue;
+        };
+        // C2-L-020: a wrap in a cell that spans rows names the row of its fragment, and one in a
+        // cell over several columns its covered column, the cell's own being 0.
+        wraps.push(Wrap {
+            line,
+            child,
+            offset,
+            row: spans_rows.then_some(row),
+            col: spans_columns.then_some(col),
+        });
+    }
+    if wraps.is_empty() {
+        return None;
+    }
+    // C2-L-048: by line, those of one line by row, and those of one row by col.
+    if spans_rows || spans_columns {
+        wraps.sort_by_key(|w| (w.line, w.row, w.col));
+    }
+    // C2-L-013: the range ends at the last piece in the source.
+    let last = origin
+        .pieces
+        .iter()
+        .map(|p| p.end)
+        .max()
+        .unwrap_or(origin.end);
+    let cell_end = source[last..line_end(source, last)]
+        .find('|')
+        .map_or(last, |n| last + n);
+    Some((origin.start, cell_end.max(origin.end), wraps))
+}
+
 /// The kind (0 head, 1 body, 2 foot) and row count of each group of a table node.
-fn group_rows(groups: &[Value]) -> Vec<(u8, usize)> {
+fn group_rows(groups: crate::view::Arr<'_>) -> Vec<(u8, usize)> {
     groups
         .iter()
         .filter_map(|group| {
-            let kind = match group.get("type").and_then(Value::as_str)? {
+            let kind = match group.ty().as_str()? {
                 "table_head" => 0,
                 "table_body" => 1,
                 "table_foot" => 2,
                 _ => return None,
             };
-            let rows = group.get("children").and_then(Value::as_array)?;
+            let rows = group.at("children").as_array()?;
             let count = rows
                 .iter()
-                .filter(|row| row.get("type").and_then(Value::as_str) == Some("table_row"))
+                .filter(|row| row.ty().as_str() == Some("table_row"))
                 .count();
             Some((kind, count))
         })

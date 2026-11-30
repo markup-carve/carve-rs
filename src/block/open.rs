@@ -213,41 +213,11 @@ impl Parser<'_> {
                     end,
                     ..
                 }) = &mut self.leaf
+                    && let Some(row) = data.rows.last_mut()
                 {
-                    let first_of_group = data.rows.len() == 1
-                        || data.rows.windows(2).last().is_some_and(|pair| {
-                            pair.first()
-                                .and_then(|row| row.cells.first())
-                                .is_some_and(|cell| cell.header)
-                                != pair
-                                    .last()
-                                    .and_then(|row| row.cells.first())
-                                    .is_some_and(|cell| cell.header)
-                        });
-                    if let Some(row) = data.rows.last_mut() {
-                        // C2-B-175 adds cells past the written row. A span mark in
-                        // one of those fragments has no positioned cell for the
-                        // lint model to visit, but is still authored cell text.
-                        if first_of_group {
-                            for &(start, end) in frags.iter().skip(row.cells.len()) {
-                                if text
-                                    .get(start..end)
-                                    .is_some_and(|fragment| fragment.trim() == "^")
-                                {
-                                    self.findings.push(super::Finding {
-                                        code: "table-span-marker-blocked",
-                                        message: 2,
-                                        start,
-                                        end,
-                                        values: Vec::new(),
-                                    });
-                                }
-                            }
-                        }
-                        table::join_continuation(row, text, &frags);
-                        row.end = (k.offset() + k.rest().len()).max(row.end);
-                        *end = row.end.max(*end);
-                    }
+                    table::join_continuation(row, text, &frags);
+                    row.end = (k.offset() + k.rest().len()).max(row.end);
+                    *end = row.end.max(*end);
                 }
                 return true;
             }
