@@ -62,7 +62,7 @@ impl ImportAdapter {
 
 /// The options of [`import_document`] (C2-M-066, C2-M-082). The input format
 /// is HTML; the JSON boundary names it with `from: "html"`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // independent import options
 pub struct ImportOptions {
     /// Keeps comments and raw elements as raw nodes (C2-M-065, C2-M-066).
@@ -75,12 +75,16 @@ pub struct ImportOptions {
     pub list_table: bool,
     /// Reads dollar math with the 0.1 rules (carve#7155). Markdown and GFM only.
     pub math: bool,
+    /// The `labels` map the HTML was rendered with (C2-M-101): a tabs or
+    /// code-group name the render generated from one is not imported as an
+    /// authored name. Keys as for the render option (C2-H-125). HTML only.
+    pub labels: BTreeMap<String, String>,
 }
 
 impl ImportOptions {
     /// Reads the options object of the JSON boundary: `from` is required and
     /// names a format of [`super::ImportFormat`]; `rawHtml` and
-    /// `strictLosses` are booleans.
+    /// `strictLosses` are booleans; `labels` maps label keys to text.
     ///
     /// # Errors
     ///
@@ -109,6 +113,7 @@ impl ImportOptions {
                     };
                     *out.switch(name) = b;
                 }
+                "labels" => out.labels = labels_from_json(v)?,
                 "adapter" => {
                     out.adapter = v
                         .as_str()
@@ -124,6 +129,14 @@ impl ImportOptions {
         Ok(out)
     }
 
+    /// C2-H-125: every key of `labels` is a label key of the render option.
+    fn check_labels(&self) -> Result<(), Error> {
+        match self.labels.keys().find(|k| !is_label_key(k)) {
+            Some(k) => Err(Error::option("labels", format!("unknown label key {k}"))),
+            None => Ok(()),
+        }
+    }
+
     fn switch(&mut self, name: &str) -> &mut bool {
         match name {
             "rawHtml" => &mut self.raw_html,
@@ -134,9 +147,28 @@ impl ImportOptions {
     }
 }
 
+fn is_label_key(key: &str) -> bool {
+    crate::tables::DEFAULT_LABELS.iter().any(|(k, _)| *k == key)
+}
+
+fn labels_from_json(v: &Value) -> Result<BTreeMap<String, String>, Error> {
+    let Some(map) = v.as_object() else {
+        return Err(Error::option("labels", "not an object"));
+    };
+    map.iter()
+        .map(|(k, text)| {
+            if !is_label_key(k) {
+                return Err(Error::option("labels", format!("unknown label key {k}")));
+            }
+            text.as_str()
+                .map(|t| (k.clone(), t.to_owned()))
+                .ok_or_else(|| Error::option("labels", format!("{k} is not a string")))
+        })
+        .collect()
+}
+
 /// `allowLosses` and `maxLosses` as the importer reads them (C2-H-204,
-/// C2-H-205). Apart from [`ImportOptions`], which stays `Copy`: a list of
-/// codes read at run time has no `Copy` form.
+/// C2-H-205).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LossOptions {
     /// Loss codes left out of the record; they count for neither
@@ -186,7 +218,7 @@ pub fn try_migrate_markdown_for_directory(source: &str) -> Result<Imported, Erro
     super::Carve::new().import_from_with(
         source,
         super::ImportFormat::Gfm,
-        ImportOptions::default(),
+        &ImportOptions::default(),
         &LossOptions::default(),
         false,
         None,
@@ -423,7 +455,7 @@ pub(crate) fn import_document_edited(
         diagnostics: imported.diagnostics,
         facts: None,
     };
-    super::Carve::default().finish_import(built, opts, &LossOptions::default(), Vec::new())
+    super::Carve::default().finish_import(built, &opts, &LossOptions::default(), Vec::new())
 }
 
 fn run(
@@ -513,7 +545,7 @@ impl super::Carve {
         opts: &ImportOptions,
         limits: &LossOptions,
     ) -> Result<Imported, Error> {
-        self.import_html(html, *opts, limits, ImportBudget::default(), None)
+        self.import_html(html, opts, limits, ImportBudget::default())
     }
 
     /// Import HTML with a caller node budget (C2-M-114). Every parsed node and
@@ -552,20 +584,17 @@ impl super::Carve {
         limits: &LossOptions,
         budget: ImportBudget,
     ) -> Result<Imported, Error> {
-        self.import_html(html, *opts, limits, budget, None)
+        self.import_html(html, opts, limits, budget)
     }
 
-    /// [`Carve::import_document_with_budget`] with the `labels` map the HTML
-    /// was rendered with (C2-H-125). The JSON boundary reads `labels` for
-    /// `importDocument`; [`ImportOptions`] has no field for it.
-    pub(crate) fn import_html(
+    fn import_html(
         &self,
         html: &str,
-        opts: ImportOptions,
+        opts: &ImportOptions,
         limits: &LossOptions,
         budget: ImportBudget,
-        labels: Option<&BTreeMap<String, String>>,
     ) -> Result<Imported, Error> {
+        opts.check_labels()?;
         let imported = run(
             html,
             opts.raw_html,
@@ -573,7 +602,7 @@ impl super::Carve {
             opts.list_table,
             budget,
             crate::import::Edges::Html,
-            labels,
+            Some(&opts.labels),
         )?;
         let built = Built {
             diagnostics: imported.diagnostics,
@@ -596,7 +625,7 @@ impl super::Carve {
         opts: &ImportOptions,
         limits: &LossOptions,
     ) -> Result<Imported, Error> {
-        self.import_from_with(input, format, *opts, limits, true, None)
+        self.import_from_with(input, format, opts, limits, true, None)
     }
 
     /// [`Carve::import_from`] of Markdown or GFM keeping the anchors of the
@@ -624,14 +653,14 @@ impl super::Carve {
             return Err(Error::option("preserveHeadingIds", "Markdown or GFM only"));
         }
         heading_ids::check(ids)?;
-        self.import_from_with(input, format, *opts, limits, true, Some(ids))
+        self.import_from_with(input, format, opts, limits, true, Some(ids))
     }
 
     fn import_from_with(
         &self,
         input: &str,
         format: super::ImportFormat,
-        opts: ImportOptions,
+        opts: &ImportOptions,
         limits: &LossOptions,
         repair_local_fragments: bool,
         published_ids: Option<&[String]>,
@@ -644,7 +673,7 @@ impl super::Carve {
             return Err(Error::option("math", "Markdown or GFM only"));
         }
         if format == super::ImportFormat::Html {
-            return self.import_document_with(input, &opts, limits);
+            return self.import_document_with(input, opts, limits);
         }
         if opts.list_table {
             return Err(Error::option("listTable", "HTML only"));
@@ -691,7 +720,7 @@ impl super::Carve {
     fn finish_import(
         &self,
         imported: Built,
-        opts: ImportOptions,
+        opts: &ImportOptions,
         limits: &LossOptions,
         assessed: Vec<super::hub::assess::Assessed>,
     ) -> Result<Imported, Error> {

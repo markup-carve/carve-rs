@@ -22,6 +22,7 @@ which the published crate does not carry.
 
 ### Fixes
 
+- `ImportOptions::labels` restores the 0.1.14 `HtmlImportOptions::labels` map: an HTML import drops a tabs or code-group name generated from a translated label. `ImportOptions` is no longer `Copy` (#5059).
 - `broken-fragment-link` accepts the `name` of a rendered `a` element as a fragment target, as the rule row says; `[a](#n1) [b](/x){name=n1}` no longer warns (#4977).
 - `to_html` renders a loose bullet list, such as a blank line before a nested list, on its fast path instead of the full parser; a blank before a nested list had made 0.1.14 about 1.7x slower than 0.1.13 on such documents (markup-carve/carve#6026).
 

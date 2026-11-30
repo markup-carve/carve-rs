@@ -1450,6 +1450,7 @@ fn import_file(
             .unwrap_or_default(),
         list_table: bool_value(args, "list-table", false),
         math: bool_value(args, "math", false),
+        ..ImportOptions::default()
     };
     let every = LossOptions {
         allow_losses: Vec::new(),

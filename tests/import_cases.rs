@@ -63,6 +63,7 @@ fn options(v: &Value) -> Result<ImportOptions, Error> {
             .unwrap_or_default(),
         list_table: v["listTable"].as_bool().unwrap_or(false),
         math: v["math"].as_bool().unwrap_or(false),
+        ..ImportOptions::default()
     })
 }
 
