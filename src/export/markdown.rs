@@ -35,6 +35,8 @@ struct State<'x, 'v> {
     escape_text_underscores: bool,
     /// The delimiter runs open around the inline being written.
     open: Vec<&'static str>,
+    /// An inline HTML mark separates the current run from its enclosing run.
+    html_boundary: bool,
     /// Inside a table cell or a heading, which hold one line: a hard break is
     /// `<br>` and a soft break a space.
     single_line: usize,
@@ -402,8 +404,15 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
                 return Err(e);
             }
         };
+        let written = if mark_delimiter(node).is_some() {
+            seam_safe(node, written, &out, &list, at)
+        } else {
+            written
+        };
         let before = out.chars().last();
-        let safe = flanking_safe(node, written, before, || first_character(m, &list, at + 1));
+        let safe = flanking_safe(node, written, before, || {
+            first_character(m, &list, at + 1, node)
+        });
         let safe = adjacent_tilde_fallback(node, &out, safe);
         out.push_str(&safe);
         at += 1;
@@ -527,15 +536,74 @@ fn adjacent_tilde_fallback(node: &Value, before: &str, written: String) -> Strin
     flanking_fallback(node, core)
 }
 
-fn first_character(m: &State<'_, '_>, list: &[&Value], from: usize) -> Option<char> {
-    for node in list.iter().skip(from) {
-        match ty(node) {
-            "comment" => {}
-            "text" if sv(node, "value").unwrap_or("").is_empty() => {}
-            _ => return leading_character(m, node),
+/// The first character the inlines from `from` on would write; `previous` is the inline before them.
+fn first_character(
+    m: &State<'_, '_>,
+    list: &[&Value],
+    from: usize,
+    previous: &Value,
+) -> Option<char> {
+    let node = list.iter().skip(from).find(|n| !writes_nothing(n))?;
+    // The right of two adjacent marks on one delimiter character takes its HTML element where the run fails (`seam_safe`).
+    if mark_delimiter(node).is_some() && shares_run(node, Some(previous)) {
+        return Some('<');
+    }
+    leading_character(m, node)
+}
+
+/// The delimiter run of each mark the export can write with one.
+fn mark_delimiter(node: &Value) -> Option<&'static str> {
+    match ty(node) {
+        "emphasis" => Some("*"),
+        "strong" => Some("**"),
+        "strike" | "delete" => Some("~~"),
+        _ => None,
+    }
+}
+
+/// Whether `node` and `previous` are marks whose delimiters are made of one character.
+fn shares_run(node: &Value, previous: Option<&Value>) -> bool {
+    let first = |n: &Value| mark_delimiter(n).and_then(|d| d.chars().next());
+    previous.is_some_and(|p| first(p).is_some() && first(p) == first(node))
+}
+
+/// carve#2045: touching delimiter runs of one character read as one run. The right of two adjacent marks takes its
+/// HTML element, unless they are an emphasis and a strong whose joined run can both close the left and open the right.
+fn seam_safe(node: &Value, written: String, out: &str, list: &[&Value], at: usize) -> String {
+    let previous = list
+        .iter()
+        .take(at)
+        .rev()
+        .find(|n| !writes_nothing(n))
+        .copied();
+    let (Some(previous), Some(delimiter)) = (previous, mark_delimiter(node)) else {
+        return written;
+    };
+    if !shares_run(node, Some(previous)) {
+        return written;
+    }
+    let closing = mark_delimiter(previous).unwrap_or(delimiter);
+    if !written.starts_with(delimiter) || !out.ends_with(closing) {
+        return written;
+    }
+    let core = written.trim_end_matches(char::is_whitespace);
+    let trail = &written[core.len()..];
+    if !core.ends_with(delimiter) || core.len() <= delimiter.len() * 2 {
+        return written;
+    }
+    let inner = &core[delimiter.len()..core.len() - delimiter.len()];
+    if closing != delimiter {
+        let before = out[..out.len() - closing.len()].chars().next_back();
+        if joined_run_flanks(before, inner.chars().next()) {
+            return written;
         }
     }
-    None
+    format!("{}{trail}", flanking_fallback(node, inner))
+}
+
+/// A run joined from `*` and `**` (the rule of 3 lets it split) works only where it can both open and close.
+fn joined_run_flanks(before: Option<char>, after: Option<char>) -> bool {
+    flanks(before, after, true) && flanks(before, after, false)
 }
 
 fn leading_character(m: &State<'_, '_>, node: &Value) -> Option<char> {
@@ -565,11 +633,25 @@ fn element(m: &mut State<'_, '_>, tag: &str, node: &Value, base: &[&str]) -> R {
     ))
 }
 
+/// An HTML mark separates its children's Markdown runs from enclosing runs.
+fn html_mark(m: &mut State<'_, '_>, tag: &str, node: &Value) -> R {
+    let boundary = std::mem::replace(&mut m.html_boundary, true);
+    let out = element(m, tag, node, &[]);
+    m.html_boundary = boundary;
+    out
+}
+
 /// A delimiter run inside a run of the same delimiter would close the outer
 /// one, so it takes the HTML element.
 fn delimited_node(m: &mut State<'_, '_>, node: &Value, delimiter: &'static str, tag: &str) -> R {
-    if has_attributes(node) || m.open.contains(&delimiter) {
-        return element(m, tag, node, &[]);
+    // Adjacent star runs can pair in a different order from the source marks (carve#7048).
+    let clashes = if matches!(delimiter, "*" | "**") {
+        m.open.contains(&"*") || (m.open.contains(&"**") && !(delimiter == "*" && m.html_boundary))
+    } else {
+        m.open.contains(&delimiter)
+    };
+    if has_attributes(node) || clashes {
+        return html_mark(m, tag, node);
     }
     m.open.push(delimiter);
     let inner = inlines(m, children(node));
@@ -1947,6 +2029,8 @@ fn cell_text(m: &mut State<'_, '_>, cell: &Value) -> R {
         for child in children(cell) {
             if ty(child) == "cell_paragraph" {
                 parts.push(inlines(m, children(child))?);
+            } else if ty(child) == "code_block" {
+                parts.push(cell_code_text(child));
             } else {
                 let written = blocks(m, std::slice::from_ref(child))?;
                 let mut folded = String::new();
@@ -1968,6 +2052,29 @@ fn cell_text(m: &mut State<'_, '_>, cell: &Value) -> R {
         Ok(parts.join(" "))
     })?;
     Ok(escape_pipes(trim_line(&text.replace(['\r', '\n'], " "))))
+}
+
+/// A cell holds one line of inline content, so a code block gives its text without the fence (carve-js#5814).
+fn cell_code_text(node: &Value) -> String {
+    let value = sv(node, "value").unwrap_or("");
+    let mut content = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                chars.next_if_eq(&'\n');
+                content.push(' ');
+            }
+            '\n' => content.push(' '),
+            _ => content.push(c),
+        }
+    }
+    let written = if content.contains(['\\', '`', '*', '~', '[', ']', '_', '<', '&']) {
+        escape_text(&content, false)
+    } else {
+        clean(&content)
+    };
+    trim_line(&written).to_owned()
 }
 
 /// GFM splits a row on every `|` that no backslash escapes, code spans included.
@@ -2450,6 +2557,7 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         inline_level: 0,
         escape_text_underscores: false,
         open: Vec::new(),
+        html_boundary: false,
         single_line: 0,
         unwrap_strong: 0,
         uncaptioned: None,

@@ -151,6 +151,8 @@ pub struct Writer<'t> {
     pub indented: crate::hash::AddrMap<usize, bool>,
     /// C2-B-137: the comment lines reported because the open container above reads them in.
     pub read_comments: crate::hash::AddrSet<usize>,
+    /// C2-W-123: the colon containers written without their closer, which a comment line ends with their last fence.
+    pub open_colons: crate::hash::AddrSet<usize>,
     /// C2-W-088: whether a round escapes every opener of a reported kind, or the reported openers only.
     pub kind_escapes: bool,
     /// A bracket kind reported in this group's kind pass; its potential openers survive pruning.
@@ -304,6 +306,7 @@ impl<'t> Writer<'t> {
             below_list: crate::hash::AddrMap::default(),
             indented: crate::hash::AddrMap::default(),
             read_comments: crate::hash::AddrSet::default(),
+            open_colons: crate::hash::AddrSet::default(),
             kind_escapes: true,
             bracket_kind_reported: false,
             reported_openers: HashSet::new(),

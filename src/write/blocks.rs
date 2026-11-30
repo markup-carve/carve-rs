@@ -690,7 +690,9 @@ fn fenced<'t>(
     if w.lines.len() == mark && blank_when_empty {
         emit(w, prefix, "");
     }
-    emit(w, prefix, &run);
+    if !w.open_colons.contains(&id(node)) {
+        emit(w, prefix, &run);
+    }
 }
 
 fn block_quote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
@@ -1143,14 +1145,37 @@ fn is_open_container(w: &Writer<'_>, node: V<'_>) -> bool {
     OPEN_CONTAINERS.contains(&ty(node)) && !is_fenced(w, node)
 }
 
-fn last_fence<'t>(w: &Writer<'_>, node: N<'t>) -> Option<N<'t>> {
+/// The fence that ends the open container `node`, with the colon containers between them in `colons`. A colon
+/// container counts only below an open container, whose unowned comment line ends its fence (C2-W-123).
+fn last_fence<'t>(
+    w: &Writer<'_>,
+    node: N<'t>,
+    mut colons: Option<&mut Vec<usize>>,
+) -> Option<N<'t>> {
     let mut at = node;
-    while is_open_container(w, at) {
+    loop {
+        let open = is_open_container(w, at);
+        if !open && (id(at) == id(node) || !is_open_colon(w, at)) {
+            break;
+        }
+        if !open && let Some(colons) = colons.as_deref_mut() {
+            colons.push(id(at));
+        }
         at = children(at).last()?;
+    }
+    // A caption line stands below the closer, so the fence is not the last line.
+    if caption(at).is_some() {
+        return None;
     }
     (matches!(ty(at), "code_block" | "raw_block")
         || (ty(at) == "comment" && s(at, "form") == Some("block")))
     .then_some(at)
+}
+
+fn is_open_colon(w: &Writer<'_>, node: V<'_>) -> bool {
+    caption(node).is_none()
+        && (matches!(ty(node), "div" | "admonition" | "line_block")
+            || (ty(node) == "block_quote" && is_fenced(w, node)))
 }
 
 fn is_comment_line(node: Option<V<'_>>) -> bool {
@@ -1185,7 +1210,7 @@ fn blank_lines_before_comment(w: &mut Writer<'_>, before: V<'_>, node: V<'_>) ->
         return 1;
     }
     if is_comment_line(Some(node)) && is_open_container(w, before) {
-        if last_fence(w, before).is_some() {
+        if last_fence(w, before, None).is_some() {
             return 0;
         }
         lose(w, node, None);
@@ -1377,7 +1402,7 @@ fn top_predecessors(w: &Writer<'_>, nodes: Arr<'_>) -> Vec<Option<usize>> {
             && !is_region_marker(node)
             && last
                 .and_then(|i| nodes.get(i))
-                .is_some_and(|l| is_open_container(w, l) && last_fence(w, l).is_none());
+                .is_some_and(|l| is_open_container(w, l) && last_fence(w, l, None).is_none());
         if !passed {
             last = Some(at);
         }
@@ -1463,8 +1488,10 @@ fn mark_fence_before_comment(w: &mut Writer<'_>, node: V<'_>, next: Option<V<'_>
     if !is_comment_line(next) || next.is_some_and(is_region_marker) || !is_open_container(w, node) {
         return;
     }
-    if let Some(fence) = last_fence(w, node) {
+    let mut colons = Vec::new();
+    if let Some(fence) = last_fence(w, node, Some(&mut colons)) {
         w.forms.insert(id(fence), 1);
+        w.open_colons.extend(colons);
     }
 }
 
