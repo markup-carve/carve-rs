@@ -253,6 +253,15 @@ fn kind_of(
     })
 }
 
+/// The source offset of the table cell around an inline node.
+fn cell_start<'a>(node: &'a AstNode<'a>, lines: &Lines<'_>) -> Option<usize> {
+    node.ancestors().skip(1).find_map(|n| {
+        let data = n.data.borrow();
+        matches!(data.value, NodeValue::TableCell)
+            .then(|| lines.offset(data.sourcepos.start.line, data.sourcepos.start.column))
+    })
+}
+
 struct Found {
     key: (usize, usize),
     id: usize,
@@ -284,7 +293,16 @@ pub(super) fn collect<'a>(
     for node in root.descendants() {
         let data = node.data.borrow();
         let pos = data.sourcepos;
-        let at = lines.offset(pos.start.line, pos.start.column);
+        let at = cell_start(node, lines).map_or_else(
+            || lines.offset(pos.start.line, pos.start.column),
+            |cell| {
+                super::angles::cell_offset(
+                    lines.text,
+                    cell,
+                    lines.offset(pos.start.line, pos.start.column),
+                )
+            },
+        );
         if at >= text.len() {
             continue;
         }

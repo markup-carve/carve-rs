@@ -196,6 +196,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     flatten_nested_links(root);
     drop_repeated_notes(root);
     keep_image_notes(&arena, root, read);
+    reference_tasks(&arena, root, read, gfm);
     if gfm && read.contains("*[") {
         sink.abbreviations = abbreviations::evidence(root, read);
         if reread.text.is_some() {
@@ -324,7 +325,6 @@ fn rewrite_gfm_node<'a>(
     match value {
         NodeValue::BlockQuote if alert_eligible(node, source_lines) => alert(arena, node),
         NodeValue::TaskItem(task) => scope_task(arena, node, task, source_lines),
-        NodeValue::Item(_) => reference_task(arena, node, source_lines),
         NodeValue::LineBreak => tabbed_break(arena, node, source_lines),
         _ => {}
     }
@@ -435,6 +435,30 @@ fn scope_task<'a>(
         .unwrap_or_default();
     item.data.borrow_mut().value = NodeValue::Item(list);
     literal_pair(arena, item, line, symbol - 1, at.line);
+}
+
+/// Runs before the assessments and the reference evidence, which read the box.
+fn reference_tasks<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    read: &str,
+    gfm: bool,
+) {
+    use comrak::nodes::NodeValue;
+    if !gfm || !read.contains('[') {
+        return;
+    }
+    let items: Vec<_> = root
+        .descendants()
+        .filter(|n| matches!(n.data.borrow().value, NodeValue::Item(_)))
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    let lines: Vec<&str> = read.lines().collect();
+    for item in items {
+        reference_task(arena, item, &lines);
+    }
 }
 
 /// cmark-gfm reads the box before inlines, so a `[x]` that also names a link

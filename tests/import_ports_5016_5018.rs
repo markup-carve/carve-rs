@@ -103,3 +103,52 @@ fn class_assignment_resets_classes_within_its_group() {
         ],
     );
 }
+
+fn assessments(source: &str) -> Vec<String> {
+    Carve::new()
+        .import_from(
+            source,
+            ImportFormat::Gfm,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("the import succeeds")
+        .diagnostics
+        .iter()
+        .filter_map(|e| {
+            let a = e.assessment.as_ref()?;
+            Some(format!("{}@{}:{}", e.code, a.source_line, a.fidelity))
+        })
+        .collect()
+}
+
+/// The assessments read the task box and the cell link as carve-js does.
+#[test]
+fn assessments_follow_the_rewritten_tree() {
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "- [x] done\n\n[x]: /u\n",
+            &[
+                "markdown-list-unordered@1:preserved",
+                "markdown-paragraph@1:preserved",
+                "markdown-definition@3:normalized",
+            ],
+        ),
+        (
+            "> - [x] d\n\n[x]: /u\n",
+            &[
+                "markdown-block-quote@1:preserved",
+                "markdown-list-unordered@1:preserved",
+                "markdown-paragraph@1:preserved",
+                "markdown-definition@3:normalized",
+            ],
+        ),
+        (
+            "| h |\n|---|\n| a \\| [x](< y >) |\n",
+            &["markdown-table@1:preserved", "markdown-link@3:preserved"],
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(assessments(source), *expected, "{source:?}");
+    }
+}
