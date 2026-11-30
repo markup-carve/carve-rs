@@ -9,6 +9,7 @@ mod angles;
 pub(crate) mod assess;
 pub(super) mod djot_notes;
 mod djot_space;
+mod djot_unresolved;
 mod dollar_math;
 mod math_code;
 mod math_pairing;
@@ -1486,6 +1487,19 @@ fn next_djot_event<'s>(
     Some(event)
 }
 
+/// The jotdown events with offsets, unresolved references rewritten (carve-js#5909).
+fn djot_events(
+    input: &str,
+) -> Box<dyn Iterator<Item = (crate::jotdown::Event<'_>, std::ops::Range<usize>)> + '_> {
+    let offsets = crate::jotdown::Parser::new(input).into_offset_iter();
+    if !input.contains("][") {
+        return Box::new(offsets);
+    }
+    let mut events: Vec<_> = offsets.collect();
+    djot_unresolved::rewrite(&mut events, input);
+    Box::new(events.into_iter())
+}
+
 /// Djot to HTML with jotdown; raw content of every format is carried as in
 /// Markdown, a start of 0 is kept (C2-B-041), and generated ids are
 /// left out.
@@ -1501,9 +1515,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let mut note_depth = 0usize;
     let has_image = input.contains("![");
     let mut raw: Option<(String, String)> = None;
-    let mut parser = crate::jotdown::Parser::new(input)
-        .into_offset_iter()
-        .peekable();
+    let mut parser = djot_events(input).peekable();
     while let Some(event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
         if let Some((format, text)) = raw.as_mut() {
             match event {
