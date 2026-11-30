@@ -11,6 +11,7 @@ pub(super) mod djot_notes;
 mod djot_space;
 mod dollar_math;
 mod math_code;
+mod math_pairing;
 mod recovery;
 mod tildes;
 
@@ -855,6 +856,12 @@ fn read_document<'a>(
     let second = keys.rewrite(first, root);
     if let Some(text) = &second {
         root = comrak::parse_document(arena, text, options);
+    }
+    let current = second.as_deref().unwrap_or(first);
+    if let Some(tree) = math_pairing::reread(arena, root, current, options) {
+        root = tree;
+    }
+    if let Some(text) = &second {
         keys.settle(arena, text, root);
     }
     let pipe = pipes.as_ref().map(|&(_, key)| key);
