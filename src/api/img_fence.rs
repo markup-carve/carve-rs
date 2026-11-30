@@ -230,18 +230,11 @@ fn write_element(dom: &Dom, id: Id, root: bool, depth: usize, out: &mut String) 
     let Kind::Element { name, html, attrs } = &dom.node(id).kind else {
         return Some(());
     };
-    if *html || !ELEMENTS.contains(&&**name) {
+    if *html || !ELEMENTS.contains(&&**name) || (!root && foreign_namespace(attrs)) {
         return Some(());
     }
     let _ = write!(out, "<{name}");
-    if root {
-        out.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
-    }
-    for (key, value) in attrs {
-        if safe_attribute(key, value) {
-            let _ = write!(out, " {key}=\"{}\"", escape(value));
-        }
-    }
+    write_attributes(attrs, root, out);
     let children = dom.children(id);
     let mut inner = String::new();
     for &child in children {
@@ -259,6 +252,19 @@ fn write_element(dom: &Dom, id: Id, root: bool, depth: usize, out: &mut String) 
     Some(())
 }
 
+fn write_attributes(attrs: &[(String, String)], root: bool, out: &mut String) {
+    if root {
+        out.push_str(" xmlns=\"http://www.w3.org/2000/svg\"");
+    }
+    for (key, value) in attrs {
+        if safe_attribute(key, value) {
+            let _ = write!(out, " {key}=\"{}\"", escape(value));
+        } else if !root && default_namespace(key) && writable_namespace(value) {
+            let _ = write!(out, " xmlns=\"{}\"", escape(value));
+        }
+    }
+}
+
 fn safe_attribute(key: &str, value: &str) -> bool {
     (ATTRIBUTES.contains(&key) || (key == "xmlns:xlink" && safe_namespace_value(value)))
         && safe_value(value)
@@ -266,7 +272,25 @@ fn safe_attribute(key: &str, value: &str) -> bool {
 
 /// C2-X-059: namespace declarations cannot contain XML whitespace or U+00A0.
 fn safe_namespace_value(value: &str) -> bool {
-    !value.is_empty() && !value.contains([' ', '\t', '\n', '\r', '\u{a0}'])
+    !value.is_empty() && writable_namespace(value)
+}
+
+/// C2-X-059: a child `xmlns` holding whitespace is not written and changes nothing.
+fn writable_namespace(value: &str) -> bool {
+    !value.contains([' ', '\t', '\n', '\r', '\u{a0}'])
+}
+
+/// The parser keeps a foreign `xmlns` attribute under an empty prefix.
+fn default_namespace(key: &str) -> bool {
+    matches!(key, "xmlns" | ":xmlns")
+}
+
+/// C2-X-059: a child whose written `xmlns` is not the SVG namespace is foreign content,
+/// removed with its descendants (carve#6867).
+fn foreign_namespace(attrs: &[(String, String)]) -> bool {
+    attrs.iter().any(|(key, value)| {
+        default_namespace(key) && writable_namespace(value) && value != "http://www.w3.org/2000/svg"
+    })
 }
 
 /// XML well-formedness of the tags: every element closed in order, attribute
