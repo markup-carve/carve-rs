@@ -8,7 +8,7 @@
 
 use super::common::{
     Exporter, children, flag, footnote_definitions, int, is_skipped_break, is_unresolved,
-    key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
+    gfm_heading_text, key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
 };
 use super::list_table::{list_table_as_table, list_table_div_as_table};
 use crate::api::Error;
@@ -2005,11 +2005,9 @@ const SLUG_CONTAINERS: [&str; 9] = [
 /// GFM's slug of the text of a heading: lower case, punctuation dropped, spaces as hyphens.
 fn gfm_slug(x: &Exporter<'_>, heading: &Value) -> String {
     static DROP: Re = LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}\p{Pc} -]").ok());
-    let slug = crate::resolve::slug::slug(
-        &plain_inline_text(x, children(heading)),
-        crate::options::HeadingIds::KeepCase,
-    );
-    let lower = slug.to_lowercase();
+    use unicode_normalization::UnicodeNormalization as _;
+    let text: String = gfm_heading_text(x, children(heading)).nfc().collect();
+    let lower = text.trim_matches([' ', '\t', '\n']).to_lowercase();
     match DROP.as_ref() {
         Some(r) => r.replace_all(&lower, "").replace(' ', "-"),
         None => lower.replace(' ', "-"),

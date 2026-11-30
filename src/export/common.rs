@@ -558,24 +558,45 @@ pub fn each_node<'v>(root: &'v Value, visit: &mut impl FnMut(&'v Value)) {
 /// The text of inline content with no styling, for a measure or a slug.
 pub fn plain_inline_text(x: &Exporter<'_>, nodes: &[Value]) -> String {
     let mut out = String::new();
-    plain_into(x, nodes, &mut out);
+    plain_into(x, nodes, false, &mut out);
     out
 }
 
-fn plain_into(x: &Exporter<'_>, nodes: &[Value], out: &mut String) {
+/// The text GFM slugs for a heading: `<br>` adds none, a no-break space and
+/// an emoji shortcode are dropped, as 0.1 slugged them (carve#7143).
+pub fn gfm_heading_text(x: &Exporter<'_>, nodes: &[Value]) -> String {
+    let mut out = String::new();
+    plain_into(x, nodes, true, &mut out);
+    out
+}
+
+fn gfm_heading_atom(node: &Value) -> Option<&'static str> {
+    match ty(node) {
+        "hard_break" | "symbol" => Some(""),
+        "non_breaking_space" => Some("\u{a0}"),
+        _ => None,
+    }
+}
+
+fn plain_into(x: &Exporter<'_>, nodes: &[Value], gfm: bool, out: &mut String) {
     for node in nodes {
+        if let Some(text) = gfm.then(|| gfm_heading_atom(node)).flatten() {
+            out.push_str(text);
+            continue;
+        }
         if let Some(text) = plain_atom(x, node).or_else(|| plain_reference(x, node)) {
             out.push_str(&text);
             continue;
         }
         match ty(node) {
             "comment" | "raw_inline" => {}
+            // A ruby base takes the plain text of every target, as in carve-js.
             "ruby" => {
                 for pair in list(node, "pairs") {
-                    plain_into(x, list(pair, "base"), out);
+                    plain_into(x, list(pair, "base"), false, out);
                 }
             }
-            _ => plain_into(x, children(node), out),
+            _ => plain_into(x, children(node), gfm, out),
         }
     }
 }
