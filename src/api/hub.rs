@@ -5,6 +5,8 @@
 //! of 0.
 
 mod abbreviations;
+mod angles;
+mod recovery;
 
 use super::Error;
 
@@ -133,6 +135,12 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         None => (input, markdown_body_options(input, gfm)),
     };
     let input = lf_endings(input);
+    let recovered = if gfm {
+        recovery::recover_destinations(&input, &options)
+    } else {
+        None
+    };
+    let input = recovered.map_or(input, std::borrow::Cow::Owned);
     let flow = math_flow(&input, &options);
     let (input, math_fence) = match &flow {
         Flow::Rewritten(text, floor) => (text.as_str(), *floor),
@@ -252,6 +260,10 @@ fn rewrite_source_node<'a>(
                 ..block.clone()
             });
         }
+        NodeValue::HtmlInline(_) if in_image(node) => {
+            // GFM: an image description is its plain string, without raw HTML (carve-js#5815).
+            node.detach();
+        }
         NodeValue::HtmlInline(text) => {
             if !semantic.contains(&node_id(node)) {
                 let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(text));
@@ -266,6 +278,12 @@ fn rewrite_source_node<'a>(
         _ => return false,
     }
     true
+}
+
+fn in_image(node: comrak::nodes::Node<'_>) -> bool {
+    node.ancestors()
+        .skip(1)
+        .any(|a| matches!(a.data.borrow().value, comrak::nodes::NodeValue::Image(_)))
 }
 
 fn escaped_alert(node: comrak::nodes::Node<'_>, lines: &[&str]) -> bool {

@@ -2,11 +2,12 @@
 //! a pipe table, with the continuation rows the sidecar records, or a delimited table.
 
 use super::attrs::{BlockParts, brace_block, longest_bare_run, plain_block};
-use super::inline::{IN_CELL, line_comment_text, write_inlines};
+use super::inline::{IN_CELL, TICKED_CELL, line_comment_text, write_inlines};
 use super::node::{N, children, has, id, list, s, text, ty};
 use super::state::{Writer, emit, lose, lose_key};
 use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WIDE};
 use crate::ast::Node as AstNode;
+use crate::block::table::separators;
 use crate::view::{Arr, V};
 
 /// A plain pipe table whose emitted rows are their own read-back certificate.
@@ -612,6 +613,63 @@ fn written_cell<'t>(
     }
 }
 
+fn written_cells<'t>(
+    w: &mut Writer<'t>,
+    row: N<'t>,
+    flags: u32,
+    head: bool,
+    bare: bool,
+) -> Vec<WrittenCell> {
+    children(row)
+        .iter()
+        .map(|c| written_cell(w, row, c, flags, head, bare))
+        .collect()
+}
+
+fn line_count(w: &Writer<'_>, row: N<'_>, cells: &[WrittenCell]) -> usize {
+    let mut below = w.fact(row).and_then(|f| f.continuation_lines).unwrap_or(0);
+    for c in cells {
+        below = c.places.iter().fold(below, |b, &(line, _)| b.max(line));
+    }
+    usize::try_from(below).unwrap_or(0) + 1
+}
+
+fn row_lines(cells: &[WrittenCell], count: usize) -> Vec<Vec<String>> {
+    let mut lines = Vec::with_capacity(count);
+    lines.push(
+        cells
+            .iter()
+            .map(|c| segment(&c.prefix, &c.first))
+            .collect::<Vec<_>>(),
+    );
+    if count > 1 {
+        lines.resize(count, vec![" ".to_string(); cells.len()]);
+    }
+    for (column, cell) in cells.iter().enumerate() {
+        for (at, &(line, col)) in cell.places.iter().enumerate() {
+            let line = usize::try_from(line).unwrap_or(0);
+            // C2-W-067: the covered columns of a wide cell are the span cells written behind it.
+            let column = column + usize::try_from(col).unwrap_or(0);
+            if let Some(slot) = lines.get_mut(line).and_then(|l| l.get_mut(column)) {
+                *slot = segment("", cell.extra.get(at).map_or("", String::as_str));
+            }
+        }
+    }
+    lines
+}
+
+/// C2-B-169: a backtick of a quoted title can pair with one in a later cell, so a written line splits otherwise.
+fn splits_otherwise(cells: &[WrittenCell], count: usize) -> bool {
+    let ticked = cells
+        .iter()
+        .any(|c| c.first.contains('`') || c.extra.iter().any(|e| e.contains('`')));
+    ticked
+        && row_lines(cells, count).iter().any(|line| {
+            let joined = format!("|{}|", line.join("|"));
+            joined.contains('`') && separators(&joined).len() != line.len() + 1
+        })
+}
+
 fn written_row<'t>(
     w: &mut Writer<'t>,
     row: N<'t>,
@@ -619,15 +677,12 @@ fn written_row<'t>(
     head: bool,
     bare: bool,
 ) -> WrittenRow {
-    let cells: Vec<WrittenCell> = children(row)
-        .iter()
-        .map(|c| written_cell(w, row, c, flags, head, bare))
-        .collect();
-    let mut below = w.fact(row).and_then(|f| f.continuation_lines).unwrap_or(0);
-    for c in &cells {
-        below = c.places.iter().fold(below, |b, &(line, _)| b.max(line));
+    let mut cells = written_cells(w, row, flags, head, bare);
+    let mut count = line_count(w, row, &cells);
+    if splits_otherwise(&cells, count) {
+        cells = written_cells(w, row, flags | TICKED_CELL, head, bare);
+        count = line_count(w, row, &cells);
     }
-    let count = usize::try_from(below).unwrap_or(0) + 1;
     let attribute = plain_block(row);
     if count == 1 && !w.align_tables {
         let size = cells
@@ -657,28 +712,8 @@ fn written_row<'t>(
             direct: Some(body),
         };
     }
-    let mut lines = Vec::with_capacity(count);
-    lines.push(
-        cells
-            .iter()
-            .map(|c| segment(&c.prefix, &c.first))
-            .collect::<Vec<_>>(),
-    );
-    if count > 1 {
-        lines.resize(count, vec![" ".to_string(); cells.len()]);
-    }
-    for (column, cell) in cells.iter().enumerate() {
-        for (at, &(line, col)) in cell.places.iter().enumerate() {
-            let line = usize::try_from(line).unwrap_or(0);
-            // C2-W-067: the covered columns of a wide cell are the span cells written behind it.
-            let column = column + usize::try_from(col).unwrap_or(0);
-            if let Some(slot) = lines.get_mut(line).and_then(|l| l.get_mut(column)) {
-                *slot = segment("", cell.extra.get(at).map_or("", String::as_str));
-            }
-        }
-    }
     WrittenRow {
-        lines,
+        lines: row_lines(&cells, count),
         attribute,
         direct: None,
     }
