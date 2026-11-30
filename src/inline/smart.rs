@@ -3,7 +3,7 @@
 //! `smart-punctuation.json`.
 
 use super::delim::Ctx;
-use crate::chars::is_flank_space;
+use crate::chars::{is_flank_space, is_word};
 use crate::tables;
 
 /// What stands before the current position for the quote rules.
@@ -11,7 +11,8 @@ use crate::tables;
 pub enum Prev {
     /// The start of the content or of a node's content (C2-I-104).
     Start,
-    /// The end of a closed inline node, which counts as a word character.
+    /// The end of a closed inline node: it closes a quote as a word character
+    /// does, but makes no apostrophe (C2-I-105).
     Word,
     Char(char),
 }
@@ -178,8 +179,13 @@ impl Smart {
     fn quote(&mut self, ctx: &Ctx<'_>, p: usize, q: char) -> &'static str {
         let next = ctx.after(p + 1);
         let single = q == '\'';
-        if single && next.is_some_and(|n| n.is_ascii_digit()) {
-            return "right_single_quote";
+        // C2-I-105: the apostrophe stands before an ASCII digit or between two
+        // word characters; a closed node before it is no word character.
+        if single
+            && (next.is_some_and(|n| n.is_ascii_digit())
+                || matches!(self.prev, Prev::Char(c) if is_word(c)) && next.is_some_and(is_word))
+        {
+            return "apostrophe";
         }
         let open = self.quote_opens();
         if !single {

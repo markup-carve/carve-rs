@@ -82,7 +82,7 @@ fn semantic_span_makes_lint_report_the_added_keys_outside_a_span() {
 fn smart_quotes_write_the_locale_quotes_and_apostrophes() {
     assert_eq!(
         quotes("\"Hi\" it's 'x'", &locale("de")),
-        "<p>„Hi“ it‘s ‚x‘</p>"
+        "<p>„Hi“ it’s ‚x‘</p>"
     );
     let off = Options {
         smart_typography: false,

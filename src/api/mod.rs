@@ -549,6 +549,8 @@ pub struct Carve {
     standard: standard::Standard,
     matchers: extensions::Matchers,
     host: extensions::HostFields,
+    /// `host`'s quote glyphs with the apostrophe resolved.
+    quote_glyphs: Option<crate::resolve::plain::QuoteGlyphs>,
     /// Each extension `enable_standard` registered, with the name that brought it.
     brought: Vec<(String, String)>,
 }
@@ -565,8 +567,11 @@ fn re_resolve_claimed(tree: &mut Tree, opts: &Options) -> Result<(), Error> {
 
 /// Give document transforms the same written quote glyphs as the HTML renderer.
 /// A transform may derive accessible text before the renderer sees the tree.
-fn render_quote_view(mut tree: Tree, quotes: &[String; 4]) -> Result<Tree, Error> {
-    fn visit(value: &mut Value, quotes: &[String; 4], depth: usize) {
+fn render_quote_view(
+    mut tree: Tree,
+    quotes: &crate::resolve::plain::QuoteGlyphs,
+) -> Result<Tree, Error> {
+    fn visit(value: &mut Value, quotes: &crate::resolve::plain::QuoteGlyphs, depth: usize) {
         if depth > crate::resolve::WALK_CAP {
             return;
         }
@@ -817,6 +822,7 @@ impl Carve {
             next.matchers.push(m);
         }
         next.host.merge(bundle.host);
+        next.quote_glyphs = next.host.quote_glyphs();
         *self = next;
         Ok(())
     }
@@ -1095,9 +1101,9 @@ impl Carve {
     }
 
     /// C2-X-075: the quote glyphs the plain text of a render writes, only while smart typography is on.
-    fn text_quotes(&self, opts: &Options) -> Option<&[String; 4]> {
+    fn text_quotes(&self, opts: &Options) -> Option<&crate::resolve::plain::QuoteGlyphs> {
         opts.smart_typography
-            .then_some(self.host.quotes.as_ref())
+            .then_some(self.quote_glyphs.as_ref())
             .flatten()
     }
 
@@ -1315,7 +1321,7 @@ impl Carve {
             tree.canonical = true;
         }
         if opts.smart_typography && self.extensions.has_transforms() {
-            if let Some(quotes) = self.host.quotes.as_ref() {
+            if let Some(quotes) = self.quote_glyphs.as_ref() {
                 tree = render_quote_view(tree, quotes)?;
             }
         }
@@ -1465,6 +1471,7 @@ impl Carve {
         if let Some(export_target) = crate::export::Target::from_name(target) {
             let mut export_options = crate::export::ExportOptions::from_render(&opts.render);
             export_options.quote_glyphs.clone_from(&self.host.quotes);
+            export_options.apostrophe.clone_from(&self.host.apostrophe);
             export_options.use_colors = opts.ansi_colors.unwrap_or(true);
             return crate::export::export_to(export_target, tree, &export_options);
         }

@@ -102,6 +102,7 @@ pub fn smart_quotes(options: &SmartQuotesOptions) -> Bundle {
                 pick(&options.open_single_quote, 2),
                 pick(&options.close_single_quote, 3),
             ]),
+            apostrophe: options.close_single_quote.clone(),
         },
     }
 }

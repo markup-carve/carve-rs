@@ -59,7 +59,7 @@ pub struct Exporter<'v> {
     /// The tooltip of each top-level link reference definition, first of each key.
     pub definitions: HashMap<String, Option<String>>,
     pub smart_typography: bool,
-    pub quote_glyphs: Option<[String; 4]>,
+    pub quote_glyphs: Option<crate::resolve::plain::QuoteGlyphs>,
     pub url_policy: UrlPolicy,
     pub heading_shift: u8,
     pub shift_reported: bool,
@@ -103,7 +103,7 @@ impl<'v> Exporter<'v> {
             xref_text,
             definitions,
             smart_typography: options.smart_typography,
-            quote_glyphs: options.quote_glyphs.clone(),
+            quote_glyphs: options.glyphs(),
             url_policy: options.url_policy.clone(),
             heading_shift: options.heading_shift.unwrap_or(0),
             shift_reported: false,
