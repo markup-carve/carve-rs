@@ -7,8 +7,8 @@
 #![allow(clippy::unnecessary_wraps)]
 
 use super::common::{
-    Exporter, children, flag, footnote_definitions, int, is_skipped_break, is_unresolved,
-    gfm_heading_text, key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
+    Exporter, children, flag, footnote_definitions, gfm_heading_text, int, is_skipped_break,
+    is_unresolved, key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
 };
 use super::list_table::{list_table_as_table, list_table_div_as_table};
 use crate::api::Error;
@@ -1122,33 +1122,126 @@ fn paragraph_text(text: &str) -> String {
         .join("\n")
 }
 
-/// The blocks of a container. Two lists in a row keep apart only where their
-/// markers differ, so the second of two lists with the same bullet or
-/// delimiter takes the other one.
+/// The Markdown written so far for a run of blocks, and the marker of the
+/// list it ends with.
+#[derive(Default)]
+struct BlockRun {
+    out: String,
+    previous: Option<&'static str>,
+}
+
+/// The blocks of a container.
 fn blocks(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
+    let mut run = BlockRun::default();
+    write_blocks(m, &mut run, nodes)?;
+    Ok(run.out)
+}
+
+/// Two lists in a row keep apart only where their markers differ, so the
+/// second of two lists with the same bullet or delimiter takes the other one.
+/// A flattened container writes its blocks into the same run, so a list
+/// after it compares with the last block it wrote (carve#7147).
+fn write_blocks(m: &mut State<'_, '_>, run: &mut BlockRun, nodes: &[Value]) -> Result<(), Error> {
     m.x.enter()?;
-    let mut out = String::new();
-    let mut previous: Option<&'static str> = None;
     for node in nodes {
-        if ty(node) != "list" {
-            let written = block(m, node, None)?;
-            if !written.is_empty() {
-                previous = None;
-            }
-            out.push_str(&written);
-            continue;
-        }
+        write_block(m, run, node)?;
+    }
+    m.x.leave();
+    Ok(())
+}
+
+fn write_block(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<(), Error> {
+    if is_flattened(node) {
+        attributes_loss(m, node);
+        return flatten(m, run, node);
+    }
+    if ty(node) == "list" {
         let mark = list_mark(node);
-        let used = if previous == Some(mark) {
+        let used = if run.previous == Some(mark) {
             alternate_mark(mark)
         } else {
             mark
         };
-        out.push_str(&block(m, node, Some(used))?);
-        previous = Some(used);
+        run.out.push_str(&block(m, node, Some(used))?);
+        run.previous = Some(used);
+        return Ok(());
     }
-    m.x.leave();
-    Ok(out)
+    write_text(run, &block(m, node, None)?);
+    Ok(())
+}
+
+fn write_text(run: &mut BlockRun, written: &str) {
+    if written.is_empty() {
+        return;
+    }
+    run.out.push_str(written);
+    run.previous = None;
+}
+
+/// The containers Markdown has no form for: their title lines and blocks
+/// join the blocks around them.
+fn is_flattened(node: &Value) -> bool {
+    matches!(
+        ty(node),
+        "section"
+            | "admonition"
+            | "directive"
+            | "div"
+            | "definition_list"
+            | "include"
+            | "block_extension"
+    )
+}
+
+fn flatten(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<(), Error> {
+    match ty(node) {
+        "admonition" | "directive" => titled(m, run, node),
+        "div" => {
+            if let Some(converted) = list_table_div_as_table(node) {
+                let label = sv(node, "groupLabel")
+                    .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
+                write_text(run, &format!("{label}{}", table(m, &converted)?));
+                return Ok(());
+            }
+            m.x.loss(
+                node,
+                "markdown-container-flattened",
+                "Flattened a container in Markdown",
+            );
+            titled(m, run, node)
+        }
+        "definition_list" => definition_list(m, run, node),
+        "include" if node.get("children").is_none() => {
+            let caption = m.caption(node);
+            let line = m.x.unexpanded_include(node);
+            let written = format!("{}\n\n", paragraph_text(&escape_text(&line, false)));
+            write_text(run, &captioned(m, node, written, caption, "\n")?);
+            Ok(())
+        }
+        "block_extension" => {
+            if let Some(converted) = list_table_as_table(node) {
+                let label = node
+                    .pointer("/props/label")
+                    .and_then(Value::as_str)
+                    .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
+                write_text(run, &format!("{label}{}", table(m, &converted)?));
+                return Ok(());
+            }
+            let fallback = list(node, "fallback");
+            let nodes = if fallback.is_empty() {
+                children(node)
+            } else {
+                fallback
+            };
+            write_blocks(m, run, nodes)
+        }
+        _ => write_blocks(m, run, children(node)),
+    }
+}
+
+fn titled(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<(), Error> {
+    write_text(run, &title_lines(m, node)?);
+    write_blocks(m, run, children(node))
 }
 
 fn list_mark(node: &Value) -> &'static str {
@@ -1191,13 +1284,23 @@ const ATTRIBUTE_BLOCKS: [&str; 12] = [
     "figure_group",
 ];
 
-fn block(m: &mut State<'_, '_>, node: &Value, mark: Option<&'static str>) -> R {
+fn attributes_loss(m: &mut State<'_, '_>, node: &Value) {
     if ATTRIBUTE_BLOCKS.contains(&ty(node)) && has_attributes(node) {
         m.x.loss(
             node,
             "markdown-attributes-dropped",
             "Dropped block attributes in Markdown",
         );
+    }
+}
+
+fn block(m: &mut State<'_, '_>, node: &Value, mark: Option<&'static str>) -> R {
+    attributes_loss(m, node);
+    if is_flattened(node) {
+        // A flattened container written on its own, outside a run of its siblings.
+        let mut run = BlockRun::default();
+        flatten(m, &mut run, node)?;
+        return Ok(run.out);
     }
     match ty(node) {
         "list" => list_block(m, node, mark.unwrap_or_else(|| list_mark(node))),
@@ -1211,29 +1314,18 @@ fn block(m: &mut State<'_, '_>, node: &Value, mark: Option<&'static str>) -> R {
 type BlockFn = fn(m: &mut State<'_, '_>, node: &Value) -> R;
 
 const BLOCKS: &[(&str, BlockFn)] = &[
-    ("section", block_section),
     ("heading", block_heading),
     ("paragraph", block_paragraph),
     ("code_block", block_code_block),
     ("block_quote", block_block_quote),
     ("thematic_break", block_thematic_break),
     ("table", block_table),
-    ("admonition", block_admonition),
-    ("directive", block_admonition),
-    ("div", block_div),
     ("line_block", block_line_block),
-    ("definition_list", block_definition_list),
     ("figure_group", block_figure_group),
-    ("include", block_include),
-    ("block_extension", block_block_extension),
     ("raw_block", block_raw_block),
     ("abbreviation_def", block_abbreviation_def),
     ("link_reference_definition", block_link_reference_definition),
 ];
-
-fn block_section(m: &mut State<'_, '_>, node: &Value) -> R {
-    blocks(m, children(node))
-}
 
 fn block_heading(m: &mut State<'_, '_>, node: &Value) -> R {
     heading(m, node)
@@ -1265,71 +1357,12 @@ fn block_table(m: &mut State<'_, '_>, node: &Value) -> R {
     table(m, node)
 }
 
-fn block_admonition(m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok(format!(
-        "{}{}",
-        title_lines(m, node)?,
-        blocks(m, children(node))?
-    ))
-}
-
-fn block_div(m: &mut State<'_, '_>, node: &Value) -> R {
-    if let Some(converted) = list_table_div_as_table(node) {
-        let label = sv(node, "groupLabel")
-            .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
-        return Ok(format!("{label}{}", table(m, &converted)?));
-    }
-    m.x.loss(
-        node,
-        "markdown-container-flattened",
-        "Flattened a container in Markdown",
-    );
-    Ok(format!(
-        "{}{}",
-        title_lines(m, node)?,
-        blocks(m, children(node))?
-    ))
-}
-
 fn block_line_block(m: &mut State<'_, '_>, node: &Value) -> R {
     line_block(m, node)
 }
 
-fn block_definition_list(m: &mut State<'_, '_>, node: &Value) -> R {
-    definition_list(m, node)
-}
-
 fn block_figure_group(m: &mut State<'_, '_>, node: &Value) -> R {
     figure_group(m, node)
-}
-
-fn block_include(m: &mut State<'_, '_>, node: &Value) -> R {
-    let caption = m.caption(node);
-    if node.get("children").is_none() {
-        let line = m.x.unexpanded_include(node);
-        let written = format!("{}\n\n", paragraph_text(&escape_text(&line, false)));
-        return captioned(m, node, written, caption, "\n");
-    }
-    blocks(m, children(node))
-}
-
-fn block_block_extension(m: &mut State<'_, '_>, node: &Value) -> R {
-    if let Some(converted) = list_table_as_table(node) {
-        let label = node
-            .pointer("/props/label")
-            .and_then(Value::as_str)
-            .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
-        return Ok(format!("{label}{}", table(m, &converted)?));
-    }
-    let fallback = list(node, "fallback");
-    blocks(
-        m,
-        if fallback.is_empty() {
-            children(node)
-        } else {
-            fallback
-        },
-    )
 }
 
 fn block_raw_block(m: &mut State<'_, '_>, node: &Value) -> R {
@@ -1379,12 +1412,11 @@ fn line_block(m: &mut State<'_, '_>, node: &Value) -> R {
     })
 }
 
-fn definition_list(m: &mut State<'_, '_>, node: &Value) -> R {
-    let mut out = String::new();
+fn definition_list(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<(), Error> {
     for child in children(node) {
         match ty(child) {
-            "definition_term" => out.push_str(&strong_line(&inlines(m, children(child))?)),
-            "definition_description" => out.push_str(&blocks(m, children(child))?),
+            "definition_term" => write_text(run, &strong_line(&inlines(m, children(child))?)),
+            "definition_description" => write_blocks(m, run, children(child))?,
             _ => {}
         }
     }
@@ -1453,7 +1485,7 @@ fn title_lines(m: &mut State<'_, '_>, node: &Value) -> R {
     if let Some(label) = sv(node, "groupLabel").filter(|l| !l.is_empty()) {
         out.push_str(&strong_line(&escape_text(label, false)));
     }
-    Ok(out)
+    Ok(())
 }
 
 fn caption_text(m: &mut State<'_, '_>, caption: &Value) -> R {
@@ -1768,8 +1800,11 @@ fn item_content(m: &mut State<'_, '_>, nodes: &[Value], tight: bool) -> R {
     let mut out = String::new();
     let mut above: Option<&str> = None;
     let mut above_written = String::new();
+    let mut run = BlockRun::default();
     for child in nodes {
-        let mut written = block(m, child, None)?;
+        run.out.clear();
+        write_block(m, &mut run, child)?;
+        let mut written = std::mem::take(&mut run.out);
         if written.is_empty() {
             continue;
         }
