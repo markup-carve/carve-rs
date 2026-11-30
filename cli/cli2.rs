@@ -597,6 +597,7 @@ fn set_loss_options(args: &Args, options: &mut Options) -> Result<(), i32> {
                 .unwrap()
                 .iter()
                 .any(|rule| rule["id"] == code && rule["channel"] == "render-loss")
+                && !carve::export::EXPORT_LOSS_CODES.contains(&code)
             {
                 return Err(usage(format!(
                     "{code} is no code of the render-loss channel"
@@ -1525,42 +1526,51 @@ fn render_file(
     include_reports: &mut Vec<Value>,
 ) -> Result<i32, i32> {
     let host = &standard.host;
-    let (rendered, tree) = render_input(args, path, bytes, standard, opts)?;
+    let mut full_losses = opts.clone();
+    full_losses.max_losses = usize::MAX;
+    full_losses.strict_losses = false;
+    let (rendered, tree) = render_input(args, path, bytes, standard, &full_losses)?;
     let parsed_tree = tree_if_needed(args, bytes, host, opts, tree.as_ref())?;
-    let resolved_tree = tree.as_ref().or(parsed_tree.as_ref());
-    let strict_entry = bool_value(args, "strict", false) && !rendered.diagnostics.is_empty();
-    let retained: Vec<Entry> = rendered
-        .diagnostics
-        .into_iter()
-        .filter(|e| e.channel == "render-loss")
-        .collect();
+    let resolved_tree = tree.as_ref().or(parsed_tree.as_ref().map(|p| &p.tree));
     let target = str_value(args, "to").filter(|s| *s != "html");
     let write = |target: &str| {
+        let mut writer_render = opts.clone();
+        writer_render.strict_losses = false;
         host.write_to(
             target,
             resolved_tree.unwrap(),
             &WriteOptions {
-                render: opts.clone(),
+                render: writer_render,
                 ansi_colors: value(args, "color").and_then(Value::as_bool),
                 ..Default::default()
             },
         )
         .map_err(api_fail)
     };
+    let written = target.map(write).transpose()?;
+    let (retained, suppressed, lost) =
+        render_losses(written.as_ref(), &rendered, parsed_tree.as_ref(), opts);
+    let strict_entry = bool_value(args, "strict", false)
+        && (lost
+            || rendered
+                .diagnostics
+                .iter()
+                .chain(written.iter().flat_map(|out| &out.diagnostics))
+                .any(|e| e.channel != "render-loss"));
     let strict_losses = bool_value(args, "strict-losses", false);
     if str_value(args, "report-losses").is_some() {
         loss_reports.push(loss_report(
             path,
             &retained,
             bytes,
-            rendered.suppressed_diagnostics,
+            suppressed,
             opts.includes.as_ref(),
         ));
     }
     if str_value(args, "report-includes").is_some() {
         include_reports.push(include_report(path, resolved_tree.unwrap()));
     }
-    let strict = strict_losses && !retained.is_empty();
+    let strict = strict_losses && lost;
     if strict {
         eprintln!(
             "carve[render-loss]: {}: {} render losses under --strict-losses",
@@ -1572,13 +1582,56 @@ fn render_file(
     if strict {
         return Ok(1);
     }
-    if let Some(target) = target {
-        let out = write(target)?;
+    if let Some(out) = written {
         product(args, &out.output)?;
     } else {
         product(args, &format!("{}\n", rendered.html))?;
     }
     Ok(i32::from(strict_entry))
+}
+
+fn render_losses(
+    written: Option<&api::Written>,
+    rendered: &api::Rendered,
+    parsed: Option<&api::Parsed>,
+    opts: &Options,
+) -> (Vec<Entry>, usize, bool) {
+    let is_reportable_loss =
+        |e: &&Entry| e.channel == "render-loss" && !opts.allow_losses.contains(&e.code);
+    let all: Vec<Entry> = if written.is_none() {
+        rendered
+            .diagnostics
+            .iter()
+            .filter(is_reportable_loss)
+            .cloned()
+            .collect()
+    } else {
+        parsed
+            .into_iter()
+            .flat_map(|source| &source.diagnostics)
+            .chain(written.iter().flat_map(|out| &out.diagnostics))
+            .filter(is_reportable_loss)
+            .cloned()
+            .collect()
+    };
+    let source_suppressed = if written.is_some() {
+        parsed.map_or(0, |source| source.suppressed_diagnostics)
+    } else {
+        rendered.suppressed_diagnostics
+    };
+    let suppressed = source_suppressed + all.len().saturating_sub(opts.max_losses);
+    let lost = !all.is_empty();
+    let retained = all
+        .into_iter()
+        .take(opts.max_losses)
+        .map(|mut entry| {
+            if opts.strict_losses {
+                entry.severity = "error".into();
+            }
+            entry
+        })
+        .collect();
+    (retained, suppressed, lost)
 }
 fn render_input(
     args: &Args,
@@ -1609,11 +1662,13 @@ fn tree_if_needed(
     host: &Carve,
     opts: &Options,
     existing: Option<&api::Tree>,
-) -> Result<Option<api::Tree>, i32> {
+) -> Result<Option<api::Parsed>, i32> {
     let needs_tree = str_value(args, "report-includes").is_some()
         || str_value(args, "to").is_some_and(|target| target != "html");
     if needs_tree && existing.is_none() {
-        Ok(Some(host.parse(bytes, opts).map_err(api_fail)?))
+        Ok(Some(
+            host.parse_with_diagnostics(bytes, opts).map_err(api_fail)?,
+        ))
     } else {
         Ok(None)
     }

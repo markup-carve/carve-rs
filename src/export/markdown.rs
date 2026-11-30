@@ -7,8 +7,8 @@
 #![allow(clippy::unnecessary_wraps)]
 
 use super::common::{
-    Exporter, children, each_node, flag, footnote_definitions, int, is_skipped_break,
-    is_unresolved, key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
+    Exporter, children, flag, footnote_definitions, int, is_skipped_break, is_unresolved,
+    key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
 };
 use crate::api::Error;
 use regex::Regex;
@@ -29,6 +29,8 @@ struct State<'x, 'v> {
     abbr_depth: usize,
     /// Above 0 while the children of an inline node are written.
     inline_level: usize,
+    /// Literal underscores in this inline sequence can pair across nodes.
+    escape_text_underscores: bool,
     /// The delimiter runs open around the inline being written.
     open: Vec<&'static str>,
     /// Inside a table cell or a heading, which hold one line: a hard break is
@@ -72,6 +74,10 @@ fn is_word(c: Option<char>) -> bool {
     c.is_some_and(|c| c.len_utf16() == 1 && crate::chars::is_word(c))
 }
 
+fn underscore_needs_escape(lone: bool, before: Option<char>, after: Option<char>) -> bool {
+    !(lone || is_word(before) && is_word(after))
+}
+
 /// A compiled pattern; the patterns are fixed, so `None` never occurs.
 type Re = LazyLock<Option<Regex>>;
 
@@ -90,6 +96,14 @@ static REFERENCE_OPENER: Re = LazyLock::new(|| {
 /// `[` is escaped only inside a link label, where an unbalanced one would
 /// take the label's closing bracket.
 fn escape_text(text: &str, label: bool) -> String {
+    escape_text_with_lone(
+        text,
+        label,
+        text.bytes().filter(|c| *c == b'_').count() == 1,
+    )
+}
+
+fn escape_text_with_lone(text: &str, label: bool, lone_underscore: bool) -> String {
     let value = clean(text);
     let chars: Vec<(usize, char)> = value.char_indices().collect();
     let mut out = String::with_capacity(value.len());
@@ -98,9 +112,7 @@ fn escape_text(text: &str, label: bool) -> String {
         let after = chars.get(at + 1).map(|c| c.1);
         match ch {
             '_' => {
-                if !(is_word(before) && is_word(after)) {
-                    out.push('\\');
-                }
+                out.extend(underscore_needs_escape(lone_underscore, before, after).then_some('\\'));
             }
             '\\' | '`' | '*' | '~' | ']' => out.push('\\'),
             '[' if label => out.push('\\'),
@@ -243,8 +255,10 @@ fn delimited(inner: &str, delimiter: &str, tag: &str) -> String {
         };
     }
     // A final hard break after a closing delimiter would end the paragraph and read as a backslash.
-    if core.ends_with('\\') && trail.starts_with('\n') {
-        return format!("{lead}<{tag}>{core}</{tag}>{trail}");
+    let trailing_backslashes = core.len() - core.trim_end_matches('\\').len();
+    if trailing_backslashes % 2 == 1 && trail.starts_with('\n') {
+        let body = core.strip_suffix('\\').unwrap_or(core);
+        return format!("{lead}{delimiter}{body}<br>{delimiter}{}", &trail[1..]);
     }
     format!("{lead}{delimiter}{core}{delimiter}{trail}")
 }
@@ -273,26 +287,92 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     m.x.enter()?;
     let inside = m.inline_level > 0;
     let list = flattened(m, nodes);
+    let prior_underscore_context = m.escape_text_underscores;
+    if m.inline_level == 0
+        && !(list.len() == 1 && list.first().is_some_and(|node| ty(node) == "text"))
+    {
+        m.escape_text_underscores |= has_paired_text_underscores(&list);
+    }
     let mut out = String::new();
     m.inline_level += 1;
-    for (at, node) in list.iter().enumerate() {
-        if matches!(ty(node), "soft_break" | "hard_break") && is_skipped_break(&list, at, inside) {
+    let mut at = 0;
+    while at < list.len() {
+        let Some(&node) = list.get(at) else {
+            break;
+        };
+        if ty(node) == "text" {
+            write_text_run(m, &list, &mut at, &mut out);
             continue;
         }
-        let written = match inline(m, node) {
+        if matches!(ty(node), "soft_break" | "hard_break") && is_skipped_break(&list, at, inside) {
+            at += 1;
+            continue;
+        }
+        let written = match inline_at(m, &list, at) {
             Ok(w) => w,
             Err(e) => {
                 m.inline_level -= 1;
+                m.escape_text_underscores = prior_underscore_context;
                 return Err(e);
             }
         };
         let before = out.chars().last();
         let safe = flanking_safe(node, written, before, || first_character(m, &list, at + 1));
+        let safe = adjacent_tilde_fallback(node, &out, safe);
         out.push_str(&safe);
+        at += 1;
     }
     m.inline_level -= 1;
+    m.escape_text_underscores = prior_underscore_context;
     m.x.leave();
     Ok(out)
+}
+
+fn write_text_run(m: &State<'_, '_>, list: &[&Value], at: &mut usize, out: &mut String) {
+    let Some(&node) = list.get(*at) else {
+        return;
+    };
+    let joined = if list.get(*at + 1).is_some_and(|next| ty(next) == "text") {
+        let mut joined = String::new();
+        while let Some(&current) = list.get(*at) {
+            if ty(current) != "text" {
+                break;
+            }
+            joined.push_str(sv(current, "value").unwrap_or(""));
+            *at += 1;
+        }
+        Some(joined)
+    } else {
+        *at += 1;
+        None
+    };
+    let value = joined
+        .as_deref()
+        .unwrap_or_else(|| sv(node, "value").unwrap_or(""));
+    let lone = !m.escape_text_underscores && value.bytes().filter(|c| *c == b'_').count() == 1;
+    out.push_str(&escape_text_with_lone(value, m.x.link_depth > 0, lone));
+}
+
+fn has_paired_text_underscores(nodes: &[&Value]) -> bool {
+    let mut pending = nodes.to_vec();
+    let mut found = 0;
+    while let Some(node) = pending.pop() {
+        if ty(node) == "text" {
+            for _ in sv(node, "value")
+                .unwrap_or("")
+                .bytes()
+                .filter(|c| *c == b'_')
+            {
+                found += 1;
+                if found == 2 {
+                    return true;
+                }
+            }
+        } else {
+            pending.extend(children(node));
+        }
+    }
+    false
 }
 
 /// Inlines of a slot other than `children`, which a title's unwrapping does not reach.
@@ -304,6 +384,44 @@ fn slot_inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
 }
 
 /// The first character the inlines from `from` on would write.
+/// Two deletions with no emitted text between them would join their GFM tilde runs.
+fn inline_at(m: &mut State<'_, '_>, list: &[&Value], at: usize) -> R {
+    let Some(&node) = list.get(at) else {
+        return Ok(String::new());
+    };
+    if ty(node) == "delete" && adjacent_deletion(list, at) {
+        return element(m, "del", node, &["critic-delete"]);
+    }
+    inline(m, node)
+}
+
+fn writes_nothing(node: &Value) -> bool {
+    ty(node) == "comment" || (ty(node) == "text" && sv(node, "value").unwrap_or("").is_empty())
+}
+
+fn adjacent_deletion(list: &[&Value], at: usize) -> bool {
+    let is_delete = |node: Option<&&Value>| node.is_some_and(|n| ty(n) == "delete");
+    is_delete(list.iter().take(at).rev().find(|n| !writes_nothing(n)))
+        || is_delete(list.iter().skip(at + 1).find(|n| !writes_nothing(n)))
+}
+
+/// Two emitted tilde runs would join into one GFM delimiter run, even across a node that wrote nothing.
+fn adjacent_tilde_fallback(node: &Value, before: &str, written: String) -> String {
+    if !matches!(ty(node), "delete" | "strike")
+        || !before.ends_with("~~")
+        || !written.starts_with("~~")
+        || !written.ends_with("~~")
+        || written.len() <= 4
+    {
+        return written;
+    }
+    let core = written
+        .strip_prefix("~~")
+        .and_then(|w| w.strip_suffix("~~"))
+        .unwrap_or(&written);
+    flanking_fallback(node, core)
+}
+
 fn first_character(m: &State<'_, '_>, list: &[&Value], from: usize) -> Option<char> {
     for node in list.iter().skip(from) {
         match ty(node) {
@@ -356,6 +474,10 @@ fn delimited_node(m: &mut State<'_, '_>, node: &Value, delimiter: &'static str, 
 
 fn is_punctuation(c: char) -> bool {
     static P: Re = LazyLock::new(|| Regex::new(r"^[\p{P}\p{S}]$").ok());
+    // In ASCII, `\p{P}` and `\p{S}` together are exactly the ASCII punctuation.
+    if c.is_ascii() {
+        return c.is_ascii_punctuation();
+    }
     hit(&P, c.encode_utf8(&mut [0; 4]))
 }
 
@@ -381,10 +503,10 @@ fn flanking_safe(
     before: Option<char>,
     next: impl FnOnce() -> Option<char>,
 ) -> String {
-    let (delimiter, tag) = match ty(node) {
-        "emphasis" => ("*", "em"),
-        "strong" => ("**", "strong"),
-        "strike" => ("~~", "del"),
+    let delimiter = match ty(node) {
+        "emphasis" => "*",
+        "strong" => "**",
+        "strike" | "delete" => "~~",
         _ => return written,
     };
     if !written.starts_with(delimiter)
@@ -398,7 +520,16 @@ fn flanking_safe(
     if flanks(before, core.chars().next(), true) && flanks(core.chars().last(), after, false) {
         return written;
     }
-    format!("<{tag}>{core}</{tag}>")
+    flanking_fallback(node, core)
+}
+
+fn flanking_fallback(node: &Value, core: &str) -> String {
+    match ty(node) {
+        "delete" => format!("<del class=\"critic-delete\">{core}</del>"),
+        "emphasis" => format!("<em>{core}</em>"),
+        "strong" => format!("<strong>{core}</strong>"),
+        _ => format!("<del>{core}</del>"),
+    }
 }
 
 /// A code span whose fence is longer than any backtick run inside; a tab or
@@ -649,7 +780,20 @@ fn inline_insert(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 fn inline_delete(m: &mut State<'_, '_>, node: &Value) -> R {
-    element(m, "del", node, &["critic-delete"])
+    if has_attributes(node) || m.open.contains(&"~~") {
+        return element(m, "del", node, &["critic-delete"]);
+    }
+    m.open.push("~~");
+    let body = inlines(m, children(node));
+    m.open.pop();
+    let body = body?;
+    if body.is_empty()
+        || body.starts_with(char::is_whitespace)
+        || body.ends_with(char::is_whitespace)
+    {
+        return Ok(format!("<del class=\"critic-delete\">{body}</del>"));
+    }
+    Ok(delimited(&body, "~~", "del"))
 }
 
 fn inline_small_caps(m: &mut State<'_, '_>, node: &Value) -> R {
@@ -717,10 +861,13 @@ fn inline_xref(m: &mut State<'_, '_>, node: &Value) -> R {
     Ok({
         let (text, resolved) = m.x.xref_text(node);
         if !resolved {
-            return Ok(format!(
-                "</#{}>",
-                escape_html(sv(node, "key").unwrap_or(""))
-            ));
+            let key = sv(node, "key").unwrap_or("");
+            let key = if m.x.link_depth > 0 {
+                key.replace(']', "\\]")
+            } else {
+                key.to_string()
+            };
+            return Ok(format!("</#{}>", escape_html(&key)));
         }
         let href = sv(node, "href").unwrap_or("");
         let slug = m.slugs.get(&safe_decode(href.get(1..).unwrap_or("")));
@@ -898,6 +1045,11 @@ fn hard_break_end(text: &str) -> String {
 }
 
 fn paragraph_text(text: &str) -> String {
+    let terminal = text.strip_suffix('\n').and_then(|line| {
+        let count = line.len() - line.trim_end_matches('\\').len();
+        (count % 2 == 1).then(|| format!("{}<br>", line.strip_suffix('\\').unwrap_or(line)))
+    });
+    let text = terminal.as_deref().unwrap_or(text);
     let lines: Vec<String> = text
         .split('\n')
         .enumerate()
@@ -1096,8 +1248,7 @@ fn block_include(m: &mut State<'_, '_>, node: &Value) -> R {
         let written = format!("{}\n\n", paragraph_text(&escape_text(&line, false)));
         return captioned(m, node, written, caption, "\n");
     }
-    let written = blocks(m, children(node))?;
-    captioned(m, node, written, caption, "\n\n")
+    blocks(m, children(node))
 }
 
 fn block_block_extension(m: &mut State<'_, '_>, node: &Value) -> R {
@@ -1147,7 +1298,10 @@ fn line_block(m: &mut State<'_, '_>, node: &Value) -> R {
             Some((end, rest)) if ty(end) == "hard_break" => rest,
             _ => kids,
         };
-        lines.push(paragraph_text(&inlines(m, kids)?));
+        let written = inlines(m, kids)?;
+        let indent = written.bytes().take_while(|c| *c == b' ').count();
+        let preserved = format!("{}{}", "\u{a0}".repeat(indent), &written[indent..]);
+        lines.push(paragraph_text(&preserved));
     }
     Ok(if lines.is_empty() {
         String::new()
@@ -1415,7 +1569,12 @@ fn code_block(m: &mut State<'_, '_>, node: &Value) -> String {
     } else {
         format!("{content}\n")
     };
-    format!("{delimiter}{info}\n{body}{delimiter}\n\n")
+    let separator = if info.starts_with(delimiter.chars().next().unwrap_or('`')) {
+        " "
+    } else {
+        ""
+    };
+    format!("{delimiter}{separator}{info}\n{body}{delimiter}\n\n")
 }
 
 fn quote(inner: &str) -> String {
@@ -1550,7 +1709,10 @@ fn item_content(m: &mut State<'_, '_>, nodes: &[Value], tight: bool) -> R {
         {
             written = "***\n\n".into();
         }
-        if tight && out.ends_with("\n\n") && separator_can_go(&written, above, &above_written) {
+        if (tight || ty(child) == "heading")
+            && out.ends_with("\n\n")
+            && separator_can_go(&written, above, &above_written)
+        {
             out.pop();
         }
         out.push_str(&written);
@@ -1760,15 +1922,34 @@ fn gfm_slug(x: &Exporter<'_>, heading: &Value) -> String {
     }
 }
 
+fn holds_slug_heading(nodes: &[Value]) -> bool {
+    nodes.iter().any(|child| {
+        ty(child) == "heading"
+            || (SLUG_CONTAINERS.contains(&ty(child)) && holds_slug_heading(children(child)))
+    })
+}
+
 /// The GFM slug of each heading with an id, in document order, with GFM's numbering of repeats.
-fn heading_slugs(x: &Exporter<'_>, document: &Value) -> HashMap<String, String> {
+fn heading_slugs(
+    x: &Exporter<'_>,
+    document: &Value,
+    referenced_footnotes: &HashSet<&str>,
+) -> HashMap<String, String> {
     fn visit(
         x: &Exporter<'_>,
         nodes: &[Value],
+        referenced_footnotes: &HashSet<&str>,
+        seen_footnotes: &mut HashSet<String>,
         slugs: &mut HashMap<String, String>,
         counts: &mut HashMap<String, usize>,
     ) {
         for child in nodes {
+            if ty(child) == "footnote"
+                && (!referenced_footnotes.contains(sv(child, "key").unwrap_or(""))
+                    || !seen_footnotes.insert(sv(child, "key").unwrap_or("").to_string()))
+            {
+                continue;
+            }
             if ty(child) == "heading" {
                 let id = child
                     .get("attrs")
@@ -1790,28 +1971,204 @@ fn heading_slugs(x: &Exporter<'_>, document: &Value) -> HashMap<String, String> 
                     );
                 }
             } else if SLUG_CONTAINERS.contains(&ty(child)) {
-                visit(x, children(child), slugs, counts);
+                visit(
+                    x,
+                    children(child),
+                    referenced_footnotes,
+                    seen_footnotes,
+                    slugs,
+                    counts,
+                );
             }
         }
     }
     let mut slugs = HashMap::new();
-    visit(x, children(document), &mut slugs, &mut HashMap::new());
+    visit(
+        x,
+        children(document),
+        referenced_footnotes,
+        &mut HashSet::new(),
+        &mut slugs,
+        &mut HashMap::new(),
+    );
     slugs
 }
 
-fn collapse_blank_lines(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut run = 0;
-    for c in text.chars() {
-        if c == '\n' {
-            run += 1;
-            if run > 2 {
+/// Each node of the tree, with the footnote definition it sits in (none at the top level).
+fn each_owned_node<'v>(root: &'v Value, visit: &mut impl FnMut(&'v Value, Option<&'v Value>)) {
+    let mut pending: Vec<(&Value, Option<&Value>)> = vec![(root, None)];
+    while let Some((node, owner)) = pending.pop() {
+        if node.get("type").is_some() {
+            visit(node, owner);
+        }
+        let inner = if ty(node) == "footnote" {
+            Some(node)
+        } else {
+            owner
+        };
+        let Some(map) = node.as_object() else {
+            continue;
+        };
+        for (key, value) in map {
+            if key == "pos" || key == "attrs" {
                 continue;
             }
-        } else {
-            run = 0;
+            match value {
+                Value::Array(items) => {
+                    pending.extend(items.iter().filter(|i| i.is_object()).map(|i| (i, inner)));
+                }
+                Value::Object(_) => pending.push((value, inner)),
+                _ => {}
+            }
         }
-        out.push(c);
+    }
+}
+
+/// Only footnotes reached from visible content take part in heading numbering.
+/// `refs` holds each footnote reference with the definition it sits in.
+fn visible_footnotes<'v>(
+    document: &'v Value,
+    live: Option<&HashSet<String>>,
+    refs: &[(Option<&'v Value>, &'v str)],
+) -> HashSet<&'v str> {
+    let definitions: HashMap<&str, &Value> = footnote_definitions(document, live)
+        .into_iter()
+        .map(|def| (sv(def, "key").unwrap_or(""), def))
+        .collect();
+    if definitions.is_empty() {
+        return HashSet::new();
+    }
+    let mut found = HashSet::new();
+    let mut pending = Vec::new();
+    let mut inside: HashMap<*const Value, Vec<&str>> = HashMap::new();
+    for &(owner, key) in refs {
+        match owner {
+            None => {
+                if found.insert(key) {
+                    pending.push(key);
+                }
+            }
+            Some(owner) => inside
+                .entry(std::ptr::from_ref(owner))
+                .or_default()
+                .push(key),
+        }
+    }
+    while let Some(key) = pending.pop() {
+        let Some(&definition) = definitions.get(key) else {
+            continue;
+        };
+        for &key in inside
+            .get(&std::ptr::from_ref(definition))
+            .into_iter()
+            .flatten()
+        {
+            if found.insert(key) {
+                pending.push(key);
+            }
+        }
+    }
+    found
+}
+
+/// The byte length of a list marker and the blanks after it (`[-+*]` or one
+/// to nine digits and `.` or `)`, then at least one space or tab).
+fn fence_list_prefix(content: &str) -> Option<usize> {
+    let bytes = content.as_bytes();
+    let marker = match bytes.first()? {
+        b'-' | b'+' | b'*' => 1,
+        _ => {
+            let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
+            if !(1..=9).contains(&digits) || !matches!(bytes.get(digits), Some(b'.' | b')')) {
+                return None;
+            }
+            digits + 1
+        }
+    };
+    let blanks = bytes
+        .iter()
+        .skip(marker)
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count();
+    (blanks > 0).then_some(marker + blanks)
+}
+
+fn advance_column(mut column: usize, prefix: &str) -> usize {
+    for byte in prefix.bytes() {
+        column = if byte == b'\t' {
+            (column / 4 + 1) * 4
+        } else {
+            column + 1
+        };
+    }
+    column
+}
+
+fn fence_line(line: &str, allow_list: bool) -> Option<(char, usize, bool, usize, usize)> {
+    let mut content = line;
+    let mut quotes = 0;
+    let mut column = 0;
+    loop {
+        let trimmed = content.trim_start_matches([' ', '\t']);
+        column = advance_column(column, &content[..content.len() - trimmed.len()]);
+        content = trimmed;
+        if let Some(rest) = content.strip_prefix('>') {
+            quotes += 1;
+            column += 1;
+            content = rest;
+        } else if allow_list && let Some(end) = fence_list_prefix(content) {
+            column = advance_column(column, &content[..end]);
+            content = &content[end..];
+        } else {
+            break;
+        }
+    }
+    let marker = content.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let count = content.chars().take_while(|c| *c == marker).count();
+    (count >= 3).then(|| {
+        (
+            marker,
+            count,
+            content[count..].trim().is_empty(),
+            quotes,
+            column,
+        )
+    })
+}
+
+fn collapse_blank_lines(text: &str) -> String {
+    if !text.contains("\n\n\n") {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut run = 0;
+    let mut open: Option<(char, usize, usize, usize)> = None;
+    for line in text.split_inclusive('\n') {
+        let candidate = line.trim_end_matches('\n');
+        if let Some((marker, width, quotes, max_column)) = open {
+            if let Some((found, count, empty_tail, depth, column)) = fence_line(candidate, false)
+                && found == marker
+                && count >= width
+                && empty_tail
+                && depth == quotes
+                && column <= max_column
+            {
+                open = None;
+            }
+        } else if let Some((marker, width, _, quotes, column)) = fence_line(candidate, true) {
+            open = Some((marker, width, quotes, column + 3));
+        }
+        for c in line.chars() {
+            if c == '\n' {
+                run += 1;
+                if run > 2 && open.is_none() {
+                    continue;
+                }
+            } else {
+                run = 0;
+            }
+            out.push(c);
+        }
     }
     out
 }
@@ -1821,10 +2178,14 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
     let document = x.document;
     let mut footnotes = HashSet::new();
     let mut referenced = HashSet::new();
-    each_node(document, &mut |node| match ty(node) {
+    let mut notes_hold_headings = false;
+    let mut note_refs = Vec::new();
+    each_owned_node(document, &mut |node, owner| match ty(node) {
         "footnote" => {
             footnotes.insert(sv(node, "key").unwrap_or(""));
+            notes_hold_headings = notes_hold_headings || holds_slug_heading(children(node));
         }
+        "footnote_ref" => note_refs.push((owner, sv(node, "key").unwrap_or(""))),
         "link" | "image" => {
             if let Some(key) = sv(node, "key").filter(|_| !is_unresolved(node)) {
                 referenced.insert(key);
@@ -1832,7 +2193,13 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         }
         _ => {}
     });
-    let slugs = heading_slugs(x, document);
+    // Only a footnote with a heading can shift the slug numbering.
+    let referenced_footnotes = if notes_hold_headings {
+        visible_footnotes(document, x.live_notes.as_ref(), &note_refs)
+    } else {
+        HashSet::new()
+    };
+    let slugs = heading_slugs(x, document, &referenced_footnotes);
     let mut m = State {
         x,
         slugs,
@@ -1840,6 +2207,7 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         referenced,
         abbr_depth: 0,
         inline_level: 0,
+        escape_text_underscores: false,
         open: Vec::new(),
         single_line: 0,
         unwrap_strong: 0,

@@ -434,8 +434,7 @@ fn block_include(s: &mut State<'_, '_>, node: &Value) -> R {
         let host = format!("{}\n\n", s.clean(&line));
         return captioned(s, host, caption, false);
     }
-    let host = blocks(s, children(node))?;
-    captioned(s, host, caption, false)
+    blocks(s, children(node))
 }
 
 fn block_block_extension(s: &mut State<'_, '_>, node: &Value) -> R {
@@ -838,7 +837,10 @@ fn note_ref(s: &mut State<'_, '_>, node: &Value) -> R {
     let key = s.clean(raw);
     // An unresolved reference stays as typed and unstyled: the construct did not form.
     if node.get("number").is_none() && !s.footnotes.contains(raw) {
-        return Ok(format!("[^{key}]"));
+        return Ok(format!(
+            "[^{key}]{}",
+            crate::write::visible_attributes(node)
+        ));
     }
     Ok(s.style(&format!("[{key}]"), &format!("{FG_CYAN}{BOLD}")))
 }

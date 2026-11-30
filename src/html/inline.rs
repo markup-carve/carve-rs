@@ -463,7 +463,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let def = l.key.and_then(|k| self.links.get(k)).copied();
         let merged = merge_def(def.and_then(|d| d.attrs), l.attrs);
         let merged = merged.as_ref().map(Merged::attrs);
-        let mut el = El::new(merged.as_ref(), l.lang).with_dir(l.dir);
+        let mut el = El::new(merged.as_ref(), l.lang.or(def.and_then(|d| d.lang))).with_dir(l.dir);
         let file = self.file_of(l.pos.as_ref());
         el.structural.push((
             "href",

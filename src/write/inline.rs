@@ -1458,8 +1458,12 @@ fn own_misc<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
 }
 
 fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
-    if !own_into(w, node, flags, out) {
+    let spelled = own_into(w, node, flags, out);
+    if !spelled {
         out.push_str(&children_only(w, node, flags));
+    }
+    if !spelled || matches!(ty(node), "ruby" | "citation_group") {
+        return;
     }
     let no_attrs = match node {
         V::Node(n) => n.attrs().is_none(),
