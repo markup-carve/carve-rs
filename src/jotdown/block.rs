@@ -1165,7 +1165,17 @@ impl<'s> IdentifiedBlock<'s> {
             '[' => chars.as_str().find(']').and_then(|l| {
                 if chars.as_str()[l + 1..].starts_with(':') {
                     let label = &chars.as_str()[0..l];
-                    let footnote = label.starts_with('^');
+                    let rest = &chars.as_str()[l + 2..];
+                    // djot.js: a note definition needs whitespace after `]:`, and a link
+                    // definition line holds at most one destination token.
+                    let footnote = label.starts_with('^')
+                        && rest
+                            .chars()
+                            .next()
+                            .is_none_or(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
+                    if !footnote && !Self::link_definition_line(label, rest) {
+                        return None;
+                    }
                     Some((
                         Kind::Definition {
                             indent,
@@ -1263,6 +1273,14 @@ impl<'s> IdentifiedBlock<'s> {
             kind: Kind::Paragraph,
             span: indent..indent,
         })
+    }
+
+    /// djot.js `\[([^\]\r\n]*)\]:[ \t]*([^ \t\r\n]*)[\r\n]`: the rest of the
+    /// opening line is one destination token at most.
+    fn link_definition_line(label: &str, rest: &str) -> bool {
+        let token = rest.trim_start_matches([' ', '\t']);
+        let end = token.find([' ', '\t', '\r', '\n']).unwrap_or(token.len());
+        !label.contains(['\r', '\n']) && matches!(token[end..].chars().next(), None | Some('\r' | '\n'))
     }
 
     fn is_thematic_break(chars: std::str::Chars) -> bool {
