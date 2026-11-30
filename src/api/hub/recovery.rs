@@ -14,8 +14,17 @@ pub(super) struct Candidate {
     pub(super) line_start: usize,
 }
 
+/// The recovered input, and the offsets in it where an angle edit joined two lines.
+pub(super) struct Recovered {
+    pub(super) text: String,
+    pub(super) joined: Vec<usize>,
+}
+
 /// `input` with the recovered destinations spelled so comrak reads them, or `None`.
-pub(super) fn recover_destinations(input: &str, options: &comrak::Options<'_>) -> Option<String> {
+pub(super) fn recover_destinations(
+    input: &str,
+    options: &comrak::Options<'_>,
+) -> Option<Recovered> {
     let maybe_native = native_candidate(input.as_bytes());
     let maybe_angle = input.contains("](") && input.contains("\\\n");
     if !maybe_native && !maybe_angle {
@@ -28,7 +37,7 @@ pub(super) fn recover_destinations(input: &str, options: &comrak::Options<'_>) -
     } else {
         None
     };
-    let first = angled.as_deref().unwrap_or(input);
+    let first = angled.as_ref().map_or(input, |r| r.text.as_str());
     if !native_candidate(first.as_bytes()) {
         return angled;
     }
@@ -38,14 +47,23 @@ pub(super) fn recover_destinations(input: &str, options: &comrak::Options<'_>) -
     } else {
         root
     };
-    native_destinations(first, root).or(angled)
+    let Some((text, inserted)) = native_destinations(first, root) else {
+        return angled;
+    };
+    let joined = angled.map_or_else(Vec::new, |a| {
+        a.joined
+            .iter()
+            .map(|&at| at + inserted.partition_point(|&i| i < at))
+            .collect()
+    });
+    Some(Recovered { text, joined })
 }
 
 fn recover_angles<'a>(
     input: &str,
     root: &'a AstNode<'a>,
     options: &comrak::Options<'_>,
-) -> Option<String> {
+) -> Option<Recovered> {
     let edits = angles::multiline_angles(input, root);
     if edits.is_empty() {
         return None;
@@ -55,17 +73,21 @@ fn recover_angles<'a>(
     let parsed = comrak::parse_document(&arena, &edited, options);
     let all = edits.len();
     let kept = angles::keep_parsed(edits, parsed, &edited);
-    if kept.len() == all {
-        Some(edited)
-    } else if kept.is_empty() {
-        None
-    } else {
-        angles::apply(input, &kept)
+    if kept.is_empty() {
+        return None;
     }
+    let joined = angles::joined(&kept);
+    let text = if kept.len() == all {
+        edited
+    } else {
+        angles::apply(input, &kept)?
+    };
+    Some(Recovered { text, joined })
 }
 
-/// `input` with a backslash before each unmatched opener before a title, or `None`.
-fn native_destinations<'a>(input: &str, root: &'a AstNode<'a>) -> Option<String> {
+/// `input` with a backslash before each unmatched opener before a title, and the
+/// offsets in `input` that took one, or `None`.
+fn native_destinations<'a>(input: &str, root: &'a AstNode<'a>) -> Option<(String, Vec<usize>)> {
     let b = input.as_bytes();
     let mut insert = Vec::new();
     let mut scanned_end = 0;
@@ -86,13 +108,13 @@ fn native_destinations<'a>(input: &str, root: &'a AstNode<'a>) -> Option<String>
     insert.dedup();
     let mut out = String::with_capacity(input.len() + insert.len());
     let mut start = 0;
-    for at in insert {
+    for &at in &insert {
         out.push_str(input.get(start..at)?);
         out.push('\\');
         start = at;
     }
     out.push_str(input.get(start..)?);
-    Some(out)
+    Some((out, insert))
 }
 
 /// Whether any `](` in the text, read as a candidate, would recover an opener. Exclusions and

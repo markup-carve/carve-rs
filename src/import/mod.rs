@@ -173,6 +173,7 @@ impl Cx {
             }),
             file: None,
             foreign_type: Some(foreign),
+            assessment: None,
             included_by: Vec::new(),
         });
     }

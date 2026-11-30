@@ -17,9 +17,9 @@ pub struct Range {
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub code: String,
-    /// `hint`, `warning` or `error`.
+    /// `hint`, `warning` or `error`; `info` for an import assessment.
     pub severity: String,
-    /// `parse`, `render-loss` or `lint`.
+    /// `parse`, `render-loss`, `lint` or `import-assessment`.
     pub channel: String,
     pub message: String,
     /// An RFC 6901 pointer into the tree, where the entry is about a node.
@@ -36,6 +36,21 @@ pub struct Entry {
     /// The include chain of an entry with `file`, outermost first (C2-N-087).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub included_by: Vec<IncludedBy>,
+    /// The fields of a GFM import assessment (carve#7059).
+    #[serde(flatten)]
+    pub assessment: Option<Assessment>,
+}
+
+/// How a GFM import kept one source construct (carve#7059, as 0.1 carve#2792).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Assessment {
+    /// The 1-based line of the construct in the input.
+    pub source_line: usize,
+    /// `preserved`, `normalized`, `degraded` or `dropped`.
+    pub fidelity: String,
+    /// `exact` or `inferred`.
+    pub confidence: String,
 }
 
 /// One include directive of `includedBy` (C2-T-020).
@@ -61,6 +76,7 @@ impl From<&Diagnostic> for Entry {
             }),
             file: d.file.clone(),
             foreign_type: None,
+            assessment: None,
             included_by: d
                 .included_by
                 .iter()

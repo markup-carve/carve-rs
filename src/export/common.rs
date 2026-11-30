@@ -293,6 +293,7 @@ impl<'v> Exporter<'v> {
                     range,
                     file: place.and_then(|p| p.1.clone()),
                     foreign_type: None,
+                    assessment: None,
                     included_by: place.map(|p| p.2.clone()).unwrap_or_default(),
                 }
             })

@@ -1188,6 +1188,7 @@ fn entry(code: &str, message: &str) -> Entry {
         range: None,
         file: None,
         foreign_type: None,
+        assessment: None,
         included_by: Vec::new(),
     }
 }

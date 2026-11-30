@@ -1456,6 +1456,7 @@ fn import_file(
     let (mut shown, losses): (Vec<Entry>, Vec<Entry>) = imported
         .diagnostics
         .into_iter()
+        .filter(|e| e.channel != "import-assessment")
         .filter(|e| !(e.channel == "render-loss" && opts.allow_losses.contains(&e.code)))
         .partition(|e| e.channel != "render-loss");
     let writer_loss = losses.iter().any(|e| {

@@ -1,0 +1,639 @@
+//! The construct assessments of a GFM import (carve#7059, as 0.1 carve#2792):
+//! one record per source construct with its line, fidelity, severity and
+//! confidence, next to the loss diagnostics. Port of carve-js
+//! `hub-constructs.ts`; the construct names are micromark's token types,
+//! mapped here from comrak's nodes.
+
+use crate::api::record::{Assessment, Entry};
+use comrak::nodes::{AstNode, NodeValue};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+
+/// One assessment while the import runs.
+pub(crate) struct Assessed {
+    kind: &'static str,
+    line: usize,
+    /// The index of the paragraph assessment around an inline construct.
+    parent: Option<usize>,
+    /// The destination a link, image, autolink or footnote call reads; `None` when denied.
+    url: Option<Option<String>>,
+    fidelity: &'static str,
+    severity: &'static str,
+    confidence: &'static str,
+    message: String,
+}
+
+/// The comrak line and column of a construct, and how to map them to the input.
+pub(super) struct Lines<'s> {
+    pub(super) text: &'s str,
+    pub(super) starts: Vec<usize>,
+    /// Lines before the text that comrak read (a frontmatter block).
+    pub(super) base: usize,
+    /// Offsets in the text where a recovery joined two lines.
+    pub(super) joined: &'s [usize],
+    /// The shortest backtick fence a rewritten `$$` math block was given.
+    pub(super) math_fence: usize,
+}
+
+impl Lines<'_> {
+    fn offset(&self, line: usize, column: usize) -> usize {
+        self.starts
+            .get(line.saturating_sub(1))
+            .map_or(self.text.len(), |s| s + column.saturating_sub(1))
+    }
+
+    fn source_line(&self, line: usize, column: usize) -> usize {
+        let at = self.offset(line, column);
+        line + self.base + self.joined.partition_point(|&j| j < at)
+    }
+}
+
+/// The carve-js node each micromark token imports as (`MARKDOWN_NODES`).
+const NODES: [(&str, &str); 27] = [
+    ("atxHeading", "heading"),
+    ("setextHeading", "heading"),
+    ("blockQuote", "block_quote"),
+    ("listOrdered", "list"),
+    ("listUnordered", "list"),
+    ("codeFenced", "code_block"),
+    ("codeIndented", "code_block"),
+    ("thematicBreak", "thematic_break"),
+    ("htmlFlow", "raw_block"),
+    ("table", "table"),
+    ("mathFlow", "math"),
+    ("mathText", "math"),
+    ("gfmFootnoteDefinition", "footnote"),
+    ("yaml", "frontmatter"),
+    ("toml", "frontmatter"),
+    ("strong", "strong"),
+    ("emphasis", "emphasis"),
+    ("strikethrough", "delete"),
+    ("codeText", "code"),
+    ("link", "link"),
+    ("autolink", "link"),
+    ("literalAutolink", "link"),
+    ("image", "image"),
+    ("hardBreakEscape", "hard_break"),
+    ("hardBreakTrailing", "hard_break"),
+    ("htmlText", "raw_inline"),
+    ("gfmFootnoteCall", "footnote_ref"),
+];
+
+/// The HTML elements a node is read from (`NODE_ELEMENTS`).
+const ELEMENTS: [(&str, &[&str]); 16] = [
+    ("admonition", &["blockquote", "aside"]),
+    ("heading", &["h1", "h2", "h3", "h4", "h5", "h6"]),
+    ("block_quote", &["blockquote"]),
+    ("list", &["ul", "ol", "li", "input"]),
+    ("code_block", &["pre"]),
+    ("thematic_break", &["hr"]),
+    ("table", &["table", "thead", "tbody", "tr", "th", "td"]),
+    ("footnote", &["section"]),
+    ("strong", &["strong"]),
+    ("emphasis", &["em"]),
+    ("delete", &["del"]),
+    ("code", &["code"]),
+    ("link", &["a"]),
+    ("image", &["img"]),
+    ("hard_break", &["br"]),
+    ("footnote_ref", &["a", "sup"]),
+];
+
+fn node_of(kind: &str) -> Option<&'static str> {
+    NODES
+        .iter()
+        .find(|(token, _)| *token == kind)
+        .map(|&(_, node)| node)
+}
+
+fn elements(node: &str) -> &'static [&'static str] {
+    ELEMENTS
+        .iter()
+        .find(|(name, _)| *name == node)
+        .map_or(&[], |&(_, found)| found)
+}
+
+/// Constructs that keep their node unless a finding names it (`DIRECT_ASSESSMENTS`).
+fn direct(kind: &str) -> bool {
+    matches!(
+        kind,
+        "paragraph"
+            | "strong"
+            | "emphasis"
+            | "strikethrough"
+            | "codeText"
+            | "link"
+            | "autolink"
+            | "literalAutolink"
+            | "hardBreakEscape"
+            | "hardBreakTrailing"
+            | "definition"
+    )
+}
+
+fn code(kind: &str) -> String {
+    let mut out = String::from("markdown-");
+    for c in kind.chars() {
+        if c.is_ascii_uppercase() {
+            out.push('-');
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn assessed(kind: &'static str, line: usize) -> Assessed {
+    let (fidelity, message) = match kind {
+        "paragraph" => (
+            "preserved",
+            "paragraph assessed during GFM import".to_owned(),
+        ),
+        "definition" => (
+            "normalized",
+            "definition assessed during GFM import".to_owned(),
+        ),
+        "autolink" | "literalAutolink" => {
+            ("normalized", format!("{kind} assessed during GFM import"))
+        }
+        _ => ("preserved", format!("{kind} assessed during GFM import")),
+    };
+    Assessed {
+        kind,
+        line,
+        parent: None,
+        url: None,
+        fidelity,
+        severity: "info",
+        confidence: "exact",
+        message,
+    }
+}
+
+fn denied(url: &str) -> bool {
+    static POLICY: std::sync::OnceLock<crate::options::UrlPolicy> = std::sync::OnceLock::new();
+    !crate::html::url::allowed(url, POLICY.get_or_init(Default::default))
+}
+
+fn checked(url: &str) -> Option<String> {
+    (!denied(url)).then(|| url.to_owned())
+}
+
+fn code_kind(code: &comrak::nodes::NodeCodeBlock, math_fence: usize) -> &'static str {
+    if code.fence_char == b'`' && code.fence_length >= math_fence {
+        MATH_BLOCK
+    } else if code.fenced {
+        "codeFenced"
+    } else {
+        "codeIndented"
+    }
+}
+
+/// The micromark token of a comrak block node.
+fn block_kind(value: &NodeValue, math_fence: usize) -> Option<&'static str> {
+    Some(match value {
+        NodeValue::Paragraph => "paragraph",
+        NodeValue::Heading(h) if h.setext => "setextHeading",
+        NodeValue::Heading(_) => "atxHeading",
+        NodeValue::BlockQuote => "blockQuote",
+        NodeValue::List(list) if list.list_type == comrak::nodes::ListType::Ordered => {
+            "listOrdered"
+        }
+        NodeValue::List(_) => "listUnordered",
+        NodeValue::CodeBlock(code) => code_kind(code, math_fence),
+        NodeValue::ThematicBreak => "thematicBreak",
+        NodeValue::HtmlBlock(_) => "htmlFlow",
+        NodeValue::Table(_) => "table",
+        _ => return None,
+    })
+}
+
+/// The micromark token of a comrak inline node with no destination.
+fn inline_kind(value: &NodeValue, text: &[u8], at: usize) -> Option<&'static str> {
+    Some(match value {
+        NodeValue::Strong => "strong",
+        NodeValue::Emph => "emphasis",
+        NodeValue::Strikethrough => "strikethrough",
+        NodeValue::Code(_) => "codeText",
+        NodeValue::HtmlInline(_) => "htmlText",
+        NodeValue::Math(_) => "mathText",
+        NodeValue::LineBreak if text.get(at) == Some(&b'\\') => "hardBreakEscape",
+        NodeValue::LineBreak => "hardBreakTrailing",
+        _ => return None,
+    })
+}
+
+/// A `$$` block the hub rewrote as a fence, which micromark reads as text math in a paragraph.
+const MATH_BLOCK: &str = "mathBlock";
+
+/// The micromark token a comrak node stands for, and the destination it reads.
+fn kind_of(
+    value: &NodeValue,
+    lines: &Lines<'_>,
+    at: usize,
+) -> Option<(&'static str, Option<Option<String>>)> {
+    let text = lines.text.as_bytes();
+    Some(match value {
+        NodeValue::FootnoteDefinition(_) => ("gfmFootnoteDefinition", None),
+        NodeValue::FootnoteReference(note) => ("gfmFootnoteCall", Some(Some(note.name.clone()))),
+        NodeValue::Image(link) => ("image", Some(checked(&link.url))),
+        NodeValue::Link(link) => {
+            let kind = match text.get(at) {
+                Some(b'<') => "autolink",
+                Some(b'[') => "link",
+                _ => "literalAutolink",
+            };
+            (kind, Some(checked(&link.url)))
+        }
+        _ => (
+            block_kind(value, lines.math_fence).or_else(|| inline_kind(value, text, at))?,
+            None,
+        ),
+    })
+}
+
+struct Found {
+    key: (usize, usize),
+    id: usize,
+    parent: Option<usize>,
+    entry: Assessed,
+}
+
+fn node_id(node: &AstNode<'_>) -> usize {
+    std::ptr::from_ref(node) as usize
+}
+
+fn nearest_paragraph<'a>(node: &'a AstNode<'a>) -> Option<usize> {
+    node.ancestors()
+        .skip(1)
+        .find(|a| matches!(a.data.borrow().value, NodeValue::Paragraph))
+        .map(node_id)
+}
+
+/// The assessments of one comrak tree, in input order. `definitions` holds each
+/// reference definition's line, column and decoded destination.
+pub(super) fn collect<'a>(
+    root: &'a AstNode<'a>,
+    lines: &Lines<'_>,
+    definitions: &[(usize, usize, String)],
+    frontmatter: Option<&'static str>,
+) -> Vec<Assessed> {
+    let text = lines.text.as_bytes();
+    let mut found: Vec<Found> = Vec::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        let pos = data.sourcepos;
+        let at = lines.offset(pos.start.line, pos.start.column);
+        if at >= text.len() {
+            continue;
+        }
+        let Some((kind, url)) = kind_of(&data.value, lines, at) else {
+            continue;
+        };
+        let key = (pos.start.line, pos.start.column);
+        let line = lines.source_line(pos.start.line, pos.start.column);
+        let id = node_id(node);
+        if kind == MATH_BLOCK {
+            let paragraph = assessed("paragraph", line);
+            found.push(Found {
+                key,
+                id,
+                parent: None,
+                entry: paragraph,
+            });
+            let math = assessed("mathText", line);
+            found.push(Found {
+                key,
+                id: 0,
+                parent: Some(id),
+                entry: math,
+            });
+            continue;
+        }
+        let mut entry = assessed(kind, line);
+        entry.url = url;
+        let parent = if kind == "paragraph" {
+            None
+        } else {
+            nearest_paragraph(node)
+        };
+        found.push(Found {
+            key,
+            id,
+            parent,
+            entry,
+        });
+    }
+    for (line, column, href) in definitions {
+        let mut entry = assessed("definition", lines.source_line(*line, *column));
+        if denied(href) {
+            entry.severity = "warning";
+            entry.fidelity = "dropped";
+            "Denied URL scheme in reference definition".clone_into(&mut entry.message);
+        }
+        found.push(Found {
+            key: (*line, *column),
+            id: 0,
+            parent: None,
+            entry,
+        });
+    }
+    // comrak moves footnote definitions to the end; micromark reads the input in order.
+    if !found.is_sorted_by_key(|f| f.key) {
+        found.sort_by_key(|f| f.key);
+    }
+    let index: HashMap<usize, usize> = found
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.entry.kind == "paragraph")
+        .map(|(i, f)| (f.id, i))
+        .collect();
+    let lead = usize::from(frontmatter.is_some());
+    let mut out: Vec<Assessed> = frontmatter.map(|f| assessed(f, 1)).into_iter().collect();
+    for f in found {
+        let mut entry = f.entry;
+        entry.parent = f.parent.and_then(|p| index.get(&p)).map(|i| i + lead);
+        out.push(entry);
+    }
+    out
+}
+
+const WRITER_LOSSES: [&str; 3] = [
+    "writer-refused",
+    "structure-unspellable",
+    "field-unspellable",
+];
+
+fn node_type_at_path<'v>(tree: &'v Value, path: &str) -> Option<&'v str> {
+    let mut value = tree;
+    let mut kind = None;
+    for segment in path.split('/').skip(1) {
+        if let Some(t) = value.get("type").and_then(Value::as_str) {
+            kind = Some(t);
+        }
+        let segment = segment.replace("~1", "/").replace("~0", "~");
+        let next = match value {
+            Value::Array(items) => segment.parse::<usize>().ok().and_then(|i| items.get(i)),
+            Value::Object(map) => map.get(&segment),
+            _ => None,
+        };
+        let Some(next) = next else { break };
+        value = next;
+    }
+    if let Some(t) = value.get("type").and_then(Value::as_str) {
+        kind = Some(t);
+    }
+    kind.filter(|&t| t != "document")
+}
+
+const fn nested(value: &Value) -> bool {
+    matches!(value, Value::Array(_) | Value::Object(_))
+}
+
+fn each_node<'v>(tree: &'v Value, mut f: impl FnMut(&'v Value)) {
+    let mut pending = vec![tree];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(items) => pending.extend(items.iter().filter(|v| nested(v))),
+            Value::Object(map) => {
+                if map.get("type").is_some_and(Value::is_string) {
+                    f(value);
+                }
+                pending.extend(
+                    map.iter()
+                        .filter(|(k, v)| k.as_str() != "data" && nested(v))
+                        .map(|(_, v)| v),
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
+fn group(node: &str) -> &str {
+    if node == "block_quote" || node == "div" {
+        "admonition-host"
+    } else {
+        node
+    }
+}
+
+fn group_count(count: &dyn Fn(&str) -> usize, group: &str) -> usize {
+    if group == "admonition-host" {
+        count("block_quote") + count("div") + count("admonition")
+    } else {
+        count(group)
+    }
+}
+
+/// `count` gives the tree's number of nodes of a type.
+fn unverified_nodes(assessed: &[Assessed], count: &dyn Fn(&str) -> usize) -> HashSet<&'static str> {
+    if assessed.iter().all(|a| direct(a.kind)) {
+        return HashSet::new();
+    }
+    let mut expected: HashMap<&str, usize> = HashMap::new();
+    for node in assessed.iter().filter_map(|a| node_of(a.kind)) {
+        *expected.entry(group(node)).or_insert(0) += 1;
+    }
+    let failures: HashSet<&str> = expected
+        .into_iter()
+        .filter(|&(g, n)| group_count(count, g) != n)
+        .map(|(g, _)| g)
+        .collect();
+    assessed
+        .iter()
+        .filter_map(|a| node_of(a.kind))
+        .filter(|node| failures.contains(group(node)))
+        .collect()
+}
+
+fn decoded(url: &str) -> String {
+    crate::api::gfm::percent_decode(url)
+}
+
+fn destination_key(node: &str, url: &str) -> (String, String) {
+    (node.to_owned(), decoded(url))
+}
+
+fn tree_destinations(tree: &Value) -> HashMap<(String, String), usize> {
+    let mut counts = HashMap::new();
+    each_node(tree, |node| {
+        let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+        let field = match kind {
+            "link" | "autolink" => "href",
+            "image" => "src",
+            "footnote_ref" => "key",
+            _ => return,
+        };
+        if let Some(url) = node.get(field).and_then(Value::as_str) {
+            let node = if kind == "autolink" { "link" } else { kind };
+            *counts.entry(destination_key(node, url)).or_insert(0) += 1;
+        }
+    });
+    counts
+}
+
+/// The assessments whose own destination the tree still holds as often as the input wrote it.
+fn verified_destinations(assessed: &[Assessed], tree: &Value) -> HashSet<usize> {
+    let mut expected: HashMap<(String, String), usize> = HashMap::new();
+    let keyed: Vec<Option<(String, String)>> = assessed
+        .iter()
+        .map(|a| match (&a.url, node_of(a.kind)) {
+            (Some(Some(url)), Some(node)) => Some(destination_key(node, url)),
+            _ => None,
+        })
+        .collect();
+    for key in keyed.iter().flatten() {
+        *expected.entry(key.clone()).or_insert(0) += 1;
+    }
+    let actual = tree_destinations(tree);
+    keyed
+        .iter()
+        .enumerate()
+        .filter_map(|(i, key)| {
+            let key = key.as_ref()?;
+            (actual.get(key).copied().unwrap_or(0) >= expected.get(key).copied().unwrap_or(0))
+                .then_some(i)
+        })
+        .collect()
+}
+
+struct Context<'d> {
+    flagged: HashSet<&'d str>,
+    writer_nodes: HashSet<&'d str>,
+    writer_unknown: bool,
+    unverified: HashSet<&'static str>,
+    verified: HashSet<usize>,
+    other_findings: HashSet<&'d str>,
+    denied_check: bool,
+}
+
+fn context<'d>(
+    assessed: &[Assessed],
+    diagnostics: &'d [Entry],
+    tree: &'d Value,
+    count: &dyn Fn(&str) -> usize,
+) -> Context<'d> {
+    let foreign = |e: &'d Entry| e.foreign_type.as_deref();
+    let mut writer_nodes = HashSet::new();
+    let mut writer_unknown = false;
+    for e in diagnostics
+        .iter()
+        .filter(|e| WRITER_LOSSES.contains(&e.code.as_str()))
+    {
+        match e.path.as_deref().and_then(|p| node_type_at_path(tree, p)) {
+            Some(t) => {
+                writer_nodes.insert(t);
+            }
+            None => writer_unknown = true,
+        }
+    }
+    let denied_check = diagnostics
+        .iter()
+        .any(|e| e.code == "import-destination-denied");
+    Context {
+        flagged: diagnostics.iter().filter_map(foreign).collect(),
+        writer_nodes,
+        writer_unknown,
+        unverified: unverified_nodes(assessed, count),
+        verified: if denied_check {
+            verified_destinations(assessed, tree)
+        } else {
+            HashSet::new()
+        },
+        other_findings: diagnostics
+            .iter()
+            .filter(|e| e.code != "import-destination-denied")
+            .filter_map(foreign)
+            .collect(),
+        denied_check,
+    }
+}
+
+fn degrade(entry: &mut Assessed, message: String) {
+    entry.severity = "warning";
+    entry.fidelity = "degraded";
+    entry.confidence = "inferred";
+    entry.message = message;
+}
+
+fn finish_one(index: usize, entry: &mut Assessed, cx: &Context<'_>) {
+    let node = if entry.kind == "paragraph" {
+        Some("paragraph")
+    } else {
+        node_of(entry.kind)
+    };
+    let element = match node {
+        Some("link" | "footnote_ref") => Some("a"),
+        Some("image") => Some("img"),
+        _ => None,
+    };
+    let direct_verified =
+        cx.verified.contains(&index) && element.is_some_and(|e| !cx.other_findings.contains(e));
+    let direct_denied = cx.denied_check && matches!(entry.url, Some(None));
+    let node = node.unwrap_or("");
+    let element_flagged = !direct_verified && elements(node).iter().any(|e| cx.flagged.contains(e));
+    let verified = direct_verified || !cx.unverified.contains(node);
+    let writer_clean = !cx.writer_unknown && !cx.writer_nodes.contains(node);
+    if !direct_denied && verified && writer_clean && !element_flagged {
+        return;
+    }
+    degrade(
+        entry,
+        format!("{} could not be verified during GFM import", entry.kind),
+    );
+}
+
+/// The finished assessments as diagnostics entries, given the import's other entries, its tree,
+/// and the tree's count of each node type (read in the writer's walk of it).
+pub(crate) fn finish(
+    mut assessed: Vec<Assessed>,
+    diagnostics: &[Entry],
+    tree: &Value,
+    count: &dyn Fn(&str) -> usize,
+) -> Vec<Entry> {
+    let quick = diagnostics.is_empty() && assessed.iter().all(|a| direct(a.kind));
+    if !quick {
+        let cx = context(&assessed, diagnostics, tree, count);
+        for index in 0..assessed.len() {
+            let Some(entry) = assessed.get_mut(index) else {
+                continue;
+            };
+            if entry.kind == "definition" {
+                continue;
+            }
+            finish_one(index, entry, &cx);
+            let lost = matches!(entry.fidelity, "degraded" | "dropped");
+            if let (true, Some(parent)) = (lost, entry.parent) {
+                if let Some(p) = assessed.get_mut(parent) {
+                    degrade(
+                        p,
+                        "paragraph contains a construct that could not be verified during GFM import"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+    }
+    assessed.into_iter().map(entry).collect()
+}
+
+fn entry(a: Assessed) -> Entry {
+    Entry {
+        code: code(a.kind),
+        severity: a.severity.to_owned(),
+        channel: "import-assessment".to_owned(),
+        message: a.message,
+        path: None,
+        range: None,
+        file: None,
+        foreign_type: Some(a.kind.to_owned()),
+        included_by: Vec::new(),
+        assessment: Some(Assessment {
+            source_line: a.line,
+            fidelity: a.fidelity.to_owned(),
+            confidence: a.confidence.to_owned(),
+        }),
+    }
+}

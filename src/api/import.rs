@@ -472,7 +472,7 @@ impl super::Carve {
             None,
             crate::import::Edges::Html,
         )?;
-        self.finish_import(imported, *opts, limits)
+        self.finish_import(imported, *opts, limits, Vec::new())
     }
 
     /// Import HTML with a caller node budget (C2-M-114). Every parsed node and
@@ -497,7 +497,7 @@ impl super::Carve {
             Some(max_nodes),
             crate::import::Edges::Html,
         )?;
-        self.finish_import(imported, *opts, limits)
+        self.finish_import(imported, *opts, limits, Vec::new())
     }
 
     /// `importDocument` of Markdown, GFM, Djot or HTML (carve-js#5074): the
@@ -563,7 +563,8 @@ impl super::Carve {
                 .diagnostics
                 .extend(fragments::rewrite(self, &mut imported.tree));
         }
-        self.finish_import(imported, opts, limits)
+        let assessed = std::mem::take(&mut sink.assessments);
+        self.finish_import(imported, opts, limits, assessed)
     }
 
     fn finish_import(
@@ -571,6 +572,7 @@ impl super::Carve {
         imported: crate::import::Imported,
         opts: ImportOptions,
         limits: &LossOptions,
+        assessed: Vec<super::hub::assess::Assessed>,
     ) -> Result<Imported, Error> {
         // The importer already owns the checked JSON value. The writer reads it
         // directly; the public tree builds its wire form only when requested.
@@ -583,21 +585,29 @@ impl super::Carve {
                 .collect(),
             ..crate::write::Settings::default()
         };
-        let (source, writer_diagnostics) = match imported.facts {
-            Some(facts) => crate::write::write_value_with(&imported.tree, &settings, facts),
-            None => crate::write::write_value(&imported.tree, &settings),
+        let facts = imported
+            .facts
+            .unwrap_or_else(|| crate::write::JsonFacts::of_tree(&imported.tree));
+        let (source, writer_diagnostics) =
+            crate::write::write_value_with(&imported.tree, &settings, facts);
+        let allowed =
+            |e: &Entry| e.channel == "render-loss" && limits.allow_losses.contains(&e.code);
+        let mut diagnostics = imported.diagnostics;
+        diagnostics.extend(writer_diagnostics);
+        // carve#7059: the construct assessments come first, the losses after them. An allowed
+        // loss still lowers the fidelity of its construct, as in carve-js.
+        let mut entries = if assessed.is_empty() {
+            Vec::new()
+        } else {
+            let counts = |kind: &str| facts.nodes(kind).unwrap_or(0);
+            super::hub::assess::finish(assessed, &diagnostics, &imported.tree, &counts)
         };
+        diagnostics.retain(|e| !allowed(e));
+        entries.append(&mut diagnostics);
+        let mut diagnostics = entries;
         let tree = Tree::trusted_imported(imported.tree).map_err(|e| Error::ImportInput {
             message: format!("the imported tree cannot be decoded: {e}"),
         })?;
-        let allowed = |e: &Entry| limits.allow_losses.contains(&e.code);
-        let mut diagnostics = imported.diagnostics;
-        diagnostics.retain(|e| !(e.channel == "render-loss" && allowed(e)));
-        diagnostics.extend(
-            writer_diagnostics
-                .into_iter()
-                .filter(|e| !(e.channel == "render-loss" && allowed(e))),
-        );
         if opts.strict_losses {
             let codes = losses(&diagnostics);
             if !codes.is_empty() {
@@ -647,6 +657,7 @@ fn trimmed_raw_spans(input: &str, lines: &[usize]) -> Vec<Entry> {
                 file: None,
                 foreign_type: Some("htmlText".into()),
                 included_by: Vec::new(),
+                assessment: None,
             }
         })
         .collect()
