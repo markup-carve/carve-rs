@@ -661,6 +661,9 @@ impl<'s> TreeParser<'s> {
                         0
                     }
                 }
+                Kind::ListItem { ty: Task(..), indent, .. } => {
+                    whitespace.min(indent.saturating_add(2))
+                }
                 Kind::ListItem { .. } | Kind::Definition { .. } => whitespace.min(outer_len),
                 Kind::Fenced { indent, .. } => whitespace.min(*indent),
                 _ => panic!("non-container {k:?}"),
