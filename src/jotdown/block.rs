@@ -828,7 +828,10 @@ impl<'s> TreeParser<'s> {
                     }
                 } else {
                     match kind {
-                        lex::Kind::Sym(lex::Symbol::Pipe) => {
+                        // carve-rs: djot.js reads any `|` right after a backslash as cell text.
+                        lex::Kind::Sym(lex::Symbol::Pipe)
+                            if self.src.as_bytes()[pos - 1] != b'\\' =>
+                        {
                             let span = self.trim(cell_start..pos);
                             let cell = &self.src[span.clone()];
                             let separator_cell = match cell.len() {
