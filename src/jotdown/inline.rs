@@ -574,7 +574,10 @@ impl<'s> Parser<'s> {
         self.input.span = start_attr..state.end_attr;
         self.input.lexer = lex::Lexer::new(&self.input.src.as_bytes()[state.end_attr..line_end]);
 
-        if attrs.is_empty() {
+        if attrs
+            .iter()
+            .all(|(kind, _)| matches!(kind, attr::AttributeKind::Comment))
+        {
             if let AttributesElementType::Container { e_placeholder } = state.elem_ty {
                 // carve-rs: a valid empty block (`{}`, a comment) still makes the span (djot.js).
                 self.close_span(e_placeholder);

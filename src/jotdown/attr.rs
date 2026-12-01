@@ -67,6 +67,48 @@ impl<'s> AttributeValue<'s> {
         self.extend_raw(s);
     }
 
+    /// djot.js collapses runs of spaces and line endings within each value slice.
+    fn extend_value(&mut self, s: &'s str) {
+        if !s.as_bytes().windows(2).any(|pair| pair == b"  ")
+            && !s.bytes().any(|c| matches!(c, b'\r' | b'\n'))
+        {
+            if self.raw.ends_with(' ') {
+                self.extend_raw(s);
+            } else {
+                self.extend(s);
+            }
+            return;
+        }
+        let mut normalized = String::with_capacity(s.len());
+        let mut in_space = false;
+        for c in s.chars() {
+            if matches!(c, ' ' | '\r' | '\n') {
+                if !in_space {
+                    normalized.push(' ');
+                }
+                in_space = true;
+            } else {
+                normalized.push(c);
+                in_space = false;
+            }
+        }
+        if !self.raw.is_empty() && !self.raw.ends_with(' ') && !normalized.starts_with(' ') {
+            normalized.insert(0, ' ');
+        }
+        if self.raw.ends_with(' ') && normalized.starts_with(' ') {
+            normalized.remove(0);
+        }
+        self.extend_raw_owned(normalized);
+    }
+
+    fn extend_raw_owned(&mut self, s: String) {
+        match &mut self.raw {
+            CowStr::Borrowed(prev) if prev.is_empty() => self.raw = s.into(),
+            CowStr::Borrowed(prev) => self.raw = format!("{prev}{s}").into(),
+            CowStr::Owned(prev) => prev.push_str(&s),
+        }
+    }
+
     fn extend_raw(&mut self, s: &'s str) {
         match &mut self.raw {
             CowStr::Borrowed(prev) => {
@@ -127,7 +169,7 @@ impl<'s> Iterator for AttributeValueParts<'s> {
                     self.ahead = &self.ahead[i + 2..];
                     return Some(next);
                 }
-                Some(c) if c.is_ascii_punctuation() => {
+                Some(c) if djot_value_escape(*c) => {
                     let next = &self.ahead[..i];
                     self.ahead = &self.ahead[i + 1..];
                     return Some(next);
@@ -138,6 +180,17 @@ impl<'s> Iterator for AttributeValueParts<'s> {
 
         (!self.ahead.is_empty()).then(|| std::mem::take(&mut self.ahead))
     }
+}
+
+/// Punctuation that djot.js resolves after a backslash in an attribute value.
+fn djot_value_escape(c: u8) -> bool {
+    matches!(
+        c,
+        b'.' | b',' | b'\\' | b'/' | b'#' | b'!' | b'$' | b'%' | b'^' | b'&'
+            | b'*' | b';' | b':' | b'{' | b'}' | b'=' | b'-' | b'_'
+            | b'`' | b'~' | b'+' | b'[' | b']' | b'(' | b')' | b'\'' | b'"'
+            | b'?' | b'|'
+    )
 }
 
 /// The kind of an element within an attribute set.
@@ -788,7 +841,12 @@ impl<'s> Parser<'s> {
                     Key => self.key(content),
                     Value | ValueQuoted | ValueContinued => {
                         let last = self.attrs.len() - 1;
-                        self.attrs.0[last].1.extend(value_part(st, content));
+                        let part = value_part(st, content);
+                        if matches!(st, ValueQuoted | ValueContinued) {
+                            self.attrs.0[last].1.extend_value(part);
+                        } else {
+                            self.attrs.0[last].1.extend(part);
+                        }
                     }
                     Comment | CommentNewline => {
                         let last = self.attrs.len() - 1;
@@ -895,10 +953,10 @@ impl State {
             CommentFirst | Comment | CommentNewline => Comment,
             ClassFirst if is_name(c) => Class,
             ClassFirst => Invalid,
-            IdentifierFirst if is_name(c) => Identifier,
+            IdentifierFirst if is_id_char(c) => Identifier,
             IdentifierFirst => Invalid,
             s @ (Class | Value) if is_name(c) => s,
-            Identifier if is_name(c) => Identifier,
+            Identifier if is_id_char(c) => Identifier,
             Class | Identifier | Value if c.is_ascii_whitespace() => Whitespace,
             Class | Identifier | Value if c == b'}' => Done,
             Class | Identifier | Value => Invalid,
@@ -946,4 +1004,15 @@ fn value_part(state: State, content: &str) -> &str {
 
 pub(crate) fn is_name(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b':' | b'_' | b'-')
+}
+
+/// djot.js accepts punctuation in shorthand ids except its delimiter characters.
+fn is_id_char(c: u8) -> bool {
+    !c.is_ascii_whitespace()
+        && !matches!(
+            c,
+            b']' | b'[' | b'~' | b'!' | b'@' | b'#' | b'$' | b'%' | b'^' | b'&'
+                | b'*' | b'(' | b')' | b'{' | b'}' | b'`' | b',' | b'.' | b'<'
+                | b'>' | b'\\' | b'|' | b'=' | b'+' | b'/' | b'?'
+        )
 }
