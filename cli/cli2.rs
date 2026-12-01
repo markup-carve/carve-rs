@@ -5,7 +5,7 @@ use carve::api::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 
 const IMPORT_FROM_VALUES: &[&str] = &["html", "markdown", "gfm", "djot"];
@@ -1724,7 +1724,35 @@ fn help(command: &str) -> String {
     out
 }
 
+fn top_level_help() -> &'static str {
+    concat!(
+        "Usage: carve COMMAND [FLAG...] [FILE...]\n\n",
+        "Commands:\n",
+        "  render       Render Carve to HTML or another format\n",
+        "  ast          Print the document tree\n",
+        "  fmt          Format Carve source\n",
+        "  diagnostics  Report document diagnostics\n",
+        "  import       Import another format to Carve\n",
+        "  migrate-ast  Migrate an older document tree\n",
+        "  lint         Check Carve source\n",
+        "  fix          Apply lint fixes\n",
+        "  flatten      Expand includes\n",
+        "  region       Report a named region's lines\n",
+        "  call         Call the JSON API\n\n",
+        "Use carve COMMAND --help for command flags.\n",
+    )
+}
+
+fn top_level_help_requested(arguments: &[String]) -> bool {
+    matches!(arguments, [arg] if arg == "--help" || arg == "-h")
+        || arguments.is_empty() && std::io::stdin().is_terminal()
+}
+
 pub fn run(arguments: &[String]) -> i32 {
+    if top_level_help_requested(arguments) {
+        print!("{}", top_level_help());
+        return 0;
+    }
     let args = match parse(arguments) {
         Ok(a) => a,
         Err(e) => return usage(e),

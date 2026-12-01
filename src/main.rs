@@ -36,7 +36,7 @@ fn main() {
         std::process::exit(lint_cli::run(&arguments[1..]));
     }
     if arguments.first().map(String::as_str) == Some("call") {
-        std::process::exit(call());
+        std::process::exit(call_command(&arguments));
     }
     let mut opts = carve::Options::default();
     let mut entry = Entry::default();
@@ -83,6 +83,14 @@ fn main() {
     let mut stdout = std::io::stdout();
     let _ = stdout.write_all(out.as_bytes());
     let _ = stdout.write_all(b"\n");
+}
+
+fn call_command(arguments: &[String]) -> i32 {
+    if matches!(arguments, [_, flag] if flag == "--help" || flag == "-h") {
+        println!("Usage: carve call\nRead one JSON API request from standard input.");
+        return 0;
+    }
+    call()
 }
 
 /// `render --to TARGET`: the tree written by the writer of TARGET.
