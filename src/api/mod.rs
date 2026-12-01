@@ -1512,6 +1512,7 @@ impl Carve {
             source: valid.then(|| input.text().to_string()),
             link_keys: None,
             fallback_source: None,
+            text_at: false,
         };
         if valid && let Some(written) = format_arena(&host, input, opts, &settings)? {
             return Ok(written);

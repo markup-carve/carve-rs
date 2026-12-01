@@ -75,7 +75,13 @@ pub struct Settings {
     pub link_keys: Option<LinkKeys>,
     /// C2-W-088, C2-W-127: the source only the authored-block fallback reads, where `source` is withheld.
     pub fallback_source: Option<String>,
+    /// The paths of the record carry the offset of a lost text value behind [`TEXT_AT`], for
+    /// [`Coalesced::remap`]; only the write of joined texts asks for it and takes it out.
+    pub text_at: bool,
 }
+
+/// Separates the offset of a lost text value from its path while joined texts are mapped back.
+const TEXT_AT: char = '\u{0}';
 
 impl Settings {
     /// The facts of a sidecar JSON value (C2-L-009).
@@ -1054,15 +1060,27 @@ struct Coalesced {
 }
 
 impl Coalesced {
+    /// The path in the tree as supplied. A lost text value with its offset behind [`TEXT_AT`] is
+    /// reported at the joined text that holds that offset.
     fn remap(&self, path: &str) -> String {
+        let (path, at) = path
+            .split_once(TEXT_AT)
+            .map_or((path, None), |(p, at)| (p, at.parse::<usize>().ok()));
         let mut original = String::new();
         let mut result = String::new();
-        for step in path.split('/').skip(1) {
+        let steps: Vec<&str> = path.split('/').skip(1).collect();
+        for (n, step) in steps.iter().enumerate() {
             let old = self.kept.get(&original).and_then(|indices| {
                 step.parse::<usize>()
                     .ok()
                     .and_then(|index| indices.get(index))
             });
+            let old = match (old, at) {
+                (Some(&first), Some(at)) if n + 2 == steps.len() => {
+                    Some(self.piece_at(&original, first, at))
+                }
+                (old, _) => old.copied(),
+            };
             original.push('/');
             if let Some(index) = old {
                 original.push_str(&index.to_string());
@@ -1077,6 +1095,19 @@ impl Coalesced {
             }
         }
         result
+    }
+
+    /// The index in `parent` of the joined text that holds offset `at` of the run that starts at `first`.
+    fn piece_at(&self, parent: &str, first: usize, at: usize) -> usize {
+        let mut index = first;
+        while self
+            .offsets
+            .get(&format!("{parent}/{}", index + 1))
+            .is_some_and(|start| *start <= at)
+        {
+            index += 1;
+        }
+        index
     }
 
     fn forward(&self, path: &str) -> String {
@@ -1260,6 +1291,63 @@ pub fn write_value(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
     write_value_with(doc, settings, JsonFacts::of(doc))
 }
 
+/// C2-W-117: each original text value with a line break loses that field, even
+/// when its joined run has just one loss entry during the write.
+fn joined_line_break_losses(doc: &Value, joined: &Coalesced, losses: &[Entry]) -> Vec<Entry> {
+    let fields: std::collections::HashMap<&str, &Entry> = losses
+        .iter()
+        .filter(|entry| entry.code == "field-unspellable")
+        .filter_map(|entry| {
+            let path = entry.path.as_deref()?;
+            Some((path.split_once(TEXT_AT).map_or(path, |(p, _)| p), entry))
+        })
+        .collect();
+    if fields.is_empty() {
+        return Vec::new();
+    }
+    let mut additional = Vec::new();
+    for path in joined.offsets.keys() {
+        let Some(value) = doc
+            .pointer(path)
+            .and_then(|n| n.get("value"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        if !value.contains('\n') {
+            continue;
+        }
+        let field = format!("{path}/value");
+        let coalesced_field = joined.forward(&field);
+        if let Some(loss) = fields.get(coalesced_field.as_str()) {
+            let mut entry = (*loss).clone();
+            entry.path = Some(field);
+            additional.push(entry);
+        }
+    }
+    additional
+}
+
+fn append_new_losses(losses: &mut Vec<Entry>, additional: Vec<Entry>) {
+    if additional.is_empty() {
+        return;
+    }
+    let mut seen: HashSet<String> = losses
+        .iter()
+        .filter(|entry| entry.code == "field-unspellable")
+        .filter_map(|entry| entry.path.clone())
+        .collect();
+    for entry in additional {
+        if entry
+            .path
+            .as_ref()
+            .is_some_and(|path| seen.insert(path.clone()))
+        {
+            losses.push(entry);
+        }
+    }
+}
+
 /// [`write_value`] with the [`JsonFacts`] of `doc`.
 pub(crate) fn write_value_with(
     doc: &Value,
@@ -1278,6 +1366,7 @@ pub(crate) fn write_value_with(
     let coalesced = Coalesced { kept, offsets };
     replace_attribute_lines(&mut normalized, "", &mut losses);
     let mut moved = settings.clone();
+    moved.text_at = true;
     if let Some(layout) = &mut moved.layout {
         for entry in layout {
             entry.path = coalesced.forward(&entry.path);
@@ -1292,21 +1381,17 @@ pub(crate) fn write_value_with(
         }
     }
     let (source, mut written_losses) = write_view(V::Json(&normalized), &pool, &moved);
+    let later_text_losses = joined_line_break_losses(doc, &coalesced, &written_losses);
     for entry in &mut written_losses {
         if let Some(path) = &entry.path {
             entry.path = Some(coalesced.remap(path));
         }
     }
+    append_new_losses(&mut written_losses, later_text_losses);
     for entry in &mut losses {
         if let Some(path) = &entry.path {
             entry.path = Some(coalesced.remap(path));
         }
-    }
-    if written_losses.is_empty() {
-        return (source, losses);
-    }
-    if losses.is_empty() {
-        return (source, written_losses);
     }
     written_losses.extend(losses);
     (source, in_document_order(V::Json(doc), written_losses))
@@ -1554,7 +1639,11 @@ fn write_tree_once<'t>(
     w.report_behind = report;
     let written = write_document(&mut w, doc);
     let source = controls::keep_above(&w, written, settings.source.as_deref());
-    (source, located(doc, &w), (verbatim, w.work_chars))
+    (
+        source,
+        located(doc, &w, settings.text_at),
+        (verbatim, w.work_chars),
+    )
 }
 
 /// Past this many references a group whose verbatim texts do not read back together keeps the rest from the tree.
@@ -1939,7 +2028,7 @@ const UNKNOWN_ALT: &str =
 const UNKNOWN_SRC: &str = "Carve source cannot spell an image without a destination; the image is written with an empty one";
 
 /// C2-W-158: the record in document order of its paths. Entries at one place keep the order they were found in.
-fn located(doc: V<'_>, w: &Writer<'_>) -> Vec<Entry> {
+fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
     let mut wanted: AddrSet<usize> = w.sp.losses.iter().filter_map(|l| l.node).collect();
     wanted.extend(w.unknown_alts.iter().copied());
     wanted.extend(w.unknown_srcs.iter().copied());
@@ -1951,6 +2040,7 @@ fn located(doc: V<'_>, w: &Writer<'_>) -> Vec<Entry> {
         message: message.into(),
         node: Some(n),
         step: None,
+        at: None,
     };
     let alt_losses: Vec<state::Loss> = unknown
         .map(|&n| image_loss("image-alt-unknown", UNKNOWN_ALT, n))
@@ -1977,8 +2067,11 @@ fn located(doc: V<'_>, w: &Writer<'_>) -> Vec<Entry> {
         .map(|l| {
             let place = l.node.and_then(|n| found.get(&n));
             keys.push(place.map(|(_, rank)| (*rank, usize::from(l.step.is_some()))));
-            let path =
+            let mut path =
                 place.map(|(p, _)| p.clone()).unwrap_or_default() + l.step.as_deref().unwrap_or("");
+            if let Some(at) = l.at.filter(|_| text_at) {
+                path = format!("{path}{TEXT_AT}{at}");
+            }
             let range = place
                 .and(l.node)
                 .and_then(|n| nodes.get(&n).copied())
@@ -3391,6 +3484,7 @@ fn refuse_repair(w: &mut Writer<'_>, node: V<'_>) {
         message: "the writer could not complete its repair for this block".into(),
         node: Some(id(node)),
         step: None,
+        at: None,
     });
 }
 
@@ -4691,7 +4785,8 @@ fn apply_changes(w: &mut Writer<'_>, c: &Check<'_>) -> bool {
         refuse_leaf_lines(w, *n, 0);
     }
     for (n, field) in &c.losses {
-        lose(w, n, field.as_deref());
+        let at = c.value_at.get(&id(n)).copied();
+        state::lose_at(w, n, field.as_deref(), at);
     }
     false
 }
