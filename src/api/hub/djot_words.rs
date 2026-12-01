@@ -413,11 +413,9 @@ fn repair_word_children<'s>(children: &mut Vec<Node<'s>>, context: Context<'_>) 
     *children = out;
 }
 
-/// A run piece: a plain `Str` at `index` in `out`, or an emphasis read from source, which joins the word only whole.
+/// A plain text piece before an attributed word.
 struct RunPiece {
     index: usize,
-    len: usize,
-    emphasis: bool,
 }
 
 /// `current`, an attributed word, takes its 0.1.17 word: a suffix of the run before it plus its own text, cut at the word start.
@@ -434,15 +432,12 @@ fn repair_word<'s>(out: &mut Vec<Node<'s>>, current: &mut Node<'s>, context: Con
     let begin = if own < chars.len() {
         own
     } else {
-        word_begin(&chars, run_length, &escapes, context.link_text)
-            .min(run_length)
-            .max(after_emphasis(&run))
+        word_begin(&chars, run_length, &escapes, context.link_text).min(run_length)
     };
     match begin.cmp(&run_length) {
         std::cmp::Ordering::Greater => split_attributed_text(out, current, begin - run_length),
         std::cmp::Ordering::Less => {
-            let taken = run_length - whole_emphasis(&run, begin);
-            take_run_suffix(out, &mut run, taken, current);
+            take_run_suffix(out, &mut run, run_length - begin, current);
         }
         std::cmp::Ordering::Equal => {}
     }
@@ -463,29 +458,18 @@ fn word_chars(
         if is_escape(node) {
             continue;
         }
-        let (text, escaped, emphasis) = if let Some(source) = emphasis_source(node, context.input) {
-            let (text, escaped) = unescape(&source);
-            (text, escaped, true)
-        } else if let Node::Leaf((Event::Str(text), span)) = node {
+        let (text, escaped) = if let Node::Leaf((Event::Str(text), span)) = node {
             let escaped = if escaped_at(context.input, span.start) {
                 vec![0]
             } else {
                 Vec::new()
             };
-            (text.chars().collect(), escaped, false)
+            (text.chars().collect::<Vec<_>>(), escaped)
         } else {
             break;
         };
         first = at;
-        pieces.push((
-            RunPiece {
-                index: at,
-                len: text.len(),
-                emphasis,
-            },
-            text,
-            escaped,
-        ));
+        pieces.push((RunPiece { index: at }, text, escaped));
     }
     pieces.reverse();
     let mut chars: Vec<char> = Vec::new();
@@ -516,61 +500,6 @@ fn word_chars(
     (run, chars, escapes)
 }
 
-/// The emphasis as written, delimiters included.
-fn emphasis_source(node: &Node<'_>, input: &str) -> Option<String> {
-    if !emphasis(node) {
-        return None;
-    }
-    let Node::Branch { start, end, .. } = node else {
-        return None;
-    };
-    input.get(start.1.start..end.1.end).map(str::to_string)
-}
-
-/// The characters of `source` with each escape removed, and the index of each escaped character.
-fn unescape(source: &str) -> (Vec<char>, Vec<usize>) {
-    let chars: Vec<char> = source.chars().collect();
-    let mut text = Vec::with_capacity(chars.len());
-    let mut escaped = Vec::new();
-    let mut at = 0;
-    while at < chars.len() {
-        if at_char(&chars, at) == '\\' && chars.get(at + 1).is_some_and(char::is_ascii_punctuation)
-        {
-            escaped.push(text.len());
-            at += 1;
-        }
-        text.push(at_char(&chars, at));
-        at += 1;
-    }
-    (text, escaped)
-}
-
-/// A word start inside an emphasis moves past it: 0.1.17 breaks the emphasis there, the tree keeps it.
-fn whole_emphasis(run: &[RunPiece], begin: usize) -> usize {
-    let mut at = 0;
-    for piece in run {
-        let end = at + piece.len;
-        if piece.emphasis && begin > at && begin < end {
-            return end;
-        }
-        at = end;
-    }
-    begin
-}
-
-/// Where the run's last emphasis ends, 0 without one.
-fn after_emphasis(run: &[RunPiece]) -> usize {
-    let mut at = 0;
-    let mut end = 0;
-    for piece in run {
-        at += piece.len;
-        if piece.emphasis {
-            end = at;
-        }
-    }
-    end
-}
-
 fn take_run_suffix<'s>(
     out: &mut Vec<Node<'s>>,
     run: &mut Vec<RunPiece>,
@@ -586,11 +515,6 @@ fn take_run_suffix<'s>(
         // Escapes after the piece go with the word; they render nothing.
         while out.len() > piece.index + 1 {
             word.extend(out.pop());
-        }
-        if piece.emphasis {
-            taken = taken.saturating_sub(piece.len);
-            word.extend(out.pop());
-            continue;
         }
         let Some(Node::Leaf((Event::Str(text), span))) = out.last_mut() else {
             break;
