@@ -1501,7 +1501,7 @@ impl<'s> Kind<'s> {
                         lazy.step(&line[next.span.end..]);
                         true
                     }
-                    Self::Paragraph if lazy.allows() => {
+                    Self::Paragraph if lazy.allows() && !table_candidate(line) => {
                         lazy.step(line);
                         true
                     }
@@ -1539,7 +1539,10 @@ impl<'s> Kind<'s> {
                     *last_blankline = matches!(next, Self::Atom(Blankline));
                     return true;
                 }
-                let para = !*last_blankline && lazy.allows() && matches!(next, Self::Paragraph);
+                let para = !*last_blankline
+                    && lazy.allows()
+                    && matches!(next, Self::Paragraph)
+                    && !table_candidate(line);
                 lazy.step(line);
                 *last_blankline = matches!(next, Self::Atom(Blankline));
                 let inside = *last_blankline || whitespace > *indent || para;
@@ -1674,6 +1677,13 @@ fn marked_code_fence(line: &str) -> Option<(u8, usize)> {
             _ => return None,
         }
     }
+}
+
+/// A pipe-delimited line opens a Djot table attempt, even if an escaped
+/// closing pipe later makes it paragraph text. It cannot continue a list lazily.
+fn table_candidate(line: &str) -> bool {
+    let trimmed = line.trim_ascii();
+    trimmed.starts_with('|') && trimmed.ends_with('|')
 }
 
 fn closes_row(line: &str) -> bool {
