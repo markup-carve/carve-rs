@@ -1720,12 +1720,7 @@ fn verbatim_settles<'t>(
     first: bool,
     cache: GroupReads<'_>,
 ) -> bool {
-    if group.len() != 1
-        || group.first().is_none_or(|node| ty(node) != "paragraph")
-        || !w.tree_refs
-        || w.lines.is_empty()
-        || verbatim_references(w, group).is_empty()
-    {
+    if !w.tree_refs || w.lines.is_empty() || verbatim_references(w, group).is_empty() {
         return false;
     }
     let saved = SavedGroup::new(w, group);
@@ -1915,18 +1910,39 @@ fn authored_content(w: &Writer<'_>, leaf: N<'_>) -> Option<String> {
     let mut text = String::new();
     let mut at = from;
     for &b in &breaks {
-        let (head, next, start, end) = break_parts(b, &decode)?;
-        if start < at {
-            return None;
-        }
-        text.push_str(&without_prefixes(&decode(at, start)?, &prefix));
-        text.push_str(&head);
-        text.push('\n');
-        prefix = next;
-        at = end;
+        append_authored_break(b, to, &mut at, &mut prefix, &mut text, &decode)?;
     }
     text.push_str(&without_prefixes(&decode(at, to)?, &prefix));
     (!ends_line_in_lone_cr(&text)).then_some(text)
+}
+
+/// Adds a line break's authored spelling, including a terminal hard break with no LF (C2-W-079).
+fn append_authored_break(
+    b: N<'_>,
+    to: usize,
+    at: &mut usize,
+    prefix: &mut String,
+    text: &mut String,
+    decode: &impl Fn(usize, usize) -> Option<String>,
+) -> Option<()> {
+    let (start, end) = span(b)?;
+    if start < *at {
+        return None;
+    }
+    let spelled = decode(start, end)?;
+    if !spelled.contains('\n') && end != to {
+        return None;
+    }
+    text.push_str(&without_prefixes(&decode(*at, start)?, prefix));
+    if let Some((head, next)) = spelled.split_once('\n') {
+        text.push_str(head.trim_end_matches([' ', '\t', '\r']));
+        text.push('\n');
+        *prefix = next.to_string();
+    } else {
+        text.push_str(&spelled);
+    }
+    *at = end;
+    Some(())
 }
 
 /// The soft and hard breaks below `nodes`, in document order.
@@ -2408,12 +2424,31 @@ fn reset_lines(w: &mut Writer<'_>) {
 
 /// C2-W-075: a pass settles the group where it reports no loss, or only the loss of a node with no spelling
 /// whose content reads back (C2-A-175).
-fn pass_settled<'t>(w: &mut Writer<'t>, group: Arr<'t>, first: bool, reported: usize) -> bool {
+fn pass_settled<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    first: bool,
+    reported: usize,
+    reads: GroupReads<'_>,
+) -> bool {
     if w.sp.losses.len() == reported {
         return true;
     }
     let source = group_source(w, first);
-    check::only_unspelled_lost(w, group, source, reported)
+    if check::only_unspelled_lost(w, group, source, reported) {
+        return true;
+    }
+    // C2-W-075: a key difference in the temporary form is no loss if verbatim references read back.
+    // A missing node still sends the group to the reported-opener rounds (carve#7199).
+    only_keys_lost(w, reported) && verbatim_settles(w, group, first && !w.blank_first, reads)
+}
+
+fn only_keys_lost(w: &Writer<'_>, reported: usize) -> bool {
+    w.sp.losses.get(reported..).is_some_and(|losses| {
+        losses
+            .iter()
+            .all(|loss| loss.step.as_deref() == Some("/key"))
+    })
 }
 
 fn group_source(w: &Writer<'_>, first: bool) -> String {
@@ -2447,6 +2482,7 @@ fn repair_group<'t>(
     let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
     let saved = SavedGroup::new(w, group);
     w.kind_failed = false;
+    w.kind_keys_only = false;
     w.take_asked();
     w.seeded = false;
     let work = (w.work_chars, w.parses);
@@ -2454,15 +2490,11 @@ fn repair_group<'t>(
     let kind_work = (w.work_chars - work.0, w.parses - work.1);
     // These rounds read none of the switches the closer and trial rounds turn on.
     let switch_free = w.take_asked() == (false, false) && !w.seeded;
-    if (!w.kind_failed && pass_settled(w, group, first, reported)) || !w.kind_escapes {
+    if (!w.kind_failed && pass_settled(w, group, first, reported, reads)) || !w.kind_escapes {
         return end;
     }
     let written = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
-    if w.kind_failed
-        && w.sp.losses.len() == reported
-        && w.last_repair_rounds == 1
-        && verbatim_settles(w, written, first, reads)
-    {
+    if kind_round_verbatim_settles(w, written, first, reported, reads) {
         w.kind_failed = false;
         return end;
     }
@@ -2499,7 +2531,7 @@ fn repair_group<'t>(
     let work = (w.work_chars, w.parses);
     let end = repair_rounds(w, doc, (from, first, reported), reads);
     w.kind_escapes = true;
-    if pass_settled(w, group, first, reported) {
+    if pass_settled(w, group, first, reported, reads) {
         return end;
     }
     let settled = Settled::new(w, group, reported, end, work);
@@ -2512,6 +2544,25 @@ fn repair_group<'t>(
         closer_work,
         settled,
     )
+}
+
+/// C2-W-075: a later kind round with only key differences may settle through verbatim references.
+/// The earlier one-round shortcut remains limited to one paragraph (carve#7199).
+fn kind_round_verbatim_settles<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    first: bool,
+    reported: usize,
+    reads: GroupReads<'_>,
+) -> bool {
+    if !w.kind_failed || w.sp.losses.len() != reported {
+        return false;
+    }
+    let later_keys = w.kind_keys_only && w.last_repair_rounds > 1;
+    let one_paragraph = w.last_repair_rounds == 1
+        && group.len() == 1
+        && group.first().is_some_and(|node| ty(node) == "paragraph");
+    (later_keys || one_paragraph) && verbatim_settles(w, group, first, reads)
 }
 
 /// C2-W-005: the closer rounds, `Ok` with the end of the group where they keep every node, or else `Err` with
@@ -2529,7 +2580,7 @@ fn closer_rounds<'t>(
     let end = repair_rounds(w, doc, (from, first, reported), reads);
     w.closer_kinds = false;
     let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
-    if !w.kind_failed && pass_settled(w, group, first, reported) {
+    if !w.kind_failed && pass_settled(w, group, first, reported, reads) {
         return Ok(end);
     }
     Err((w.take_asked() == (false, false)).then(|| (w.work_chars - work.0, w.parses - work.1)))
@@ -2571,7 +2622,7 @@ fn trial_rounds<'t>(
         let end = repair_rounds(w, doc, (from, first, reported), reads);
         w.whole_trials = false;
         w.kind_escapes = true;
-        if !w.kind_failed && pass_settled(w, group, first, reported) {
+        if !w.kind_failed && pass_settled(w, group, first, reported, reads) {
             return end;
         }
         w.kind_failed = false;
@@ -4065,6 +4116,10 @@ fn settle_changes<'t>(
         // C2-W-088: a node the kind rounds leave unread sends the group to the
         // rounds of the reported openers only.
         if !c.losses.is_empty() && c.changes() == 0 && !w.sp.escapes.is_empty() {
+            w.kind_keys_only = c
+                .losses
+                .iter()
+                .all(|(_, field)| field.as_deref() == Some("key"));
             w.kind_failed = true;
             return false;
         }
