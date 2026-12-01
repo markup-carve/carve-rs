@@ -394,7 +394,13 @@ impl Cx {
                 "Code element attributes other than language dropped",
             );
         }
-        let mut value = self.dom.plain(code.unwrap_or(id));
+        let mut value = String::new();
+        for child in self.dom.children(id).to_vec() {
+            let text = self.code_value(child);
+            if code.is_none() || code == Some(child) {
+                value.push_str(&text);
+            }
+        }
         if !value.is_empty() && !value.ends_with('\n') {
             value.push('\n');
         }

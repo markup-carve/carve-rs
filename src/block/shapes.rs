@@ -581,10 +581,14 @@ pub fn div_opener(c: &Cursor<'_>) -> Option<(usize, DivInfo)> {
     }
     let b = rest.as_bytes();
     let sp = b.iter().take_while(|&&x| x == b' ').count();
-    if sp == 0 {
+    let i = sp;
+    if sp == 0
+        && !b
+            .first()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    {
         return None;
     }
-    let i = sp;
     let name_len = b.get(i..).map_or(0, |r| {
         r.iter()
             .take_while(|&&x| x.is_ascii_alphanumeric() || x == b'_' || x == b'-')

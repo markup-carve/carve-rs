@@ -924,7 +924,6 @@ impl TocRenderer {
         let list = indent_html(&list, depth + 1);
         let attrs = cx.attributes(node);
         if self.placed {
-            let body = cx.render_blocks(slot("body").unwrap_or(&Value::Null))?;
             let mut name = toc_nav_name(node, cx);
             let title = slot("title").and_then(Value::as_array);
             let mut head = String::new();
@@ -966,6 +965,12 @@ impl TocRenderer {
                 (false, true) => format!("<nav{attrs}{name}>\n{head}{lead}</nav>"),
                 _ => format!("<nav{attrs}{name}>\n{head}{list}\n{lead}</nav>"),
             };
+            let nav = if list.is_empty() || cx.charge_toc(nav.len()) {
+                nav
+            } else {
+                format!("<nav{attrs}{name}></nav>")
+            };
+            let body = cx.render_blocks(slot("body").unwrap_or(&Value::Null))?;
             return Ok(if body.is_empty() {
                 nav
             } else {
