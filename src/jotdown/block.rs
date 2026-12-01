@@ -1271,7 +1271,9 @@ impl<'s> IdentifiedBlock<'s> {
                 let spec =
                     &line_t[fence_length..].trim_start_matches(|c: char| c.is_ascii_whitespace());
                 let valid_spec = if f == ':' {
-                    spec.bytes().all(attr::is_name)
+                    spec
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
                 } else {
                     !spec.bytes().any(|c| c.is_ascii_whitespace())
                         && !spec.bytes().any(|c| c == b'`')
