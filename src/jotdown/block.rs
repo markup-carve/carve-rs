@@ -1113,7 +1113,7 @@ impl Lazy {
     }
 
     fn allows(self) -> bool {
-        !self.attributes
+        self.para.is_some() && !self.attributes
     }
 }
 
