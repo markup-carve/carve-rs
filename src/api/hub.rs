@@ -1097,10 +1097,10 @@ fn drop_repeated_notes<'a>(root: &'a comrak::nodes::AstNode<'a>) {
 fn rename_references<'a>(root: &'a comrak::nodes::AstNode<'a>, folded: &str, label: &str) {
     use comrak::nodes::NodeValue;
     for node in root.descendants() {
-        if let NodeValue::FootnoteReference(note) = &mut node.data.borrow_mut().value {
-            if note.name.to_lowercase() == folded {
-                note.name = label.to_string();
-            }
+        if let NodeValue::FootnoteReference(note) = &mut node.data.borrow_mut().value
+            && note.name.to_lowercase() == folded
+        {
+            note.name = label.to_string();
         }
     }
 }
@@ -1287,10 +1287,8 @@ impl Destinations {
             let end = at(pos.end.line, pos.end.column);
             let opener = start.and_then(|s| read.as_bytes().get(s));
             let autolink = !matches!(opener, Some(b'[' | b'!'));
-            if !autolink {
-                if let Some((s, e)) = start.zip(end) {
-                    Self::untrim(node, read, s, e);
-                }
+            if !autolink && let Some((s, e)) = start.zip(end) {
+                Self::untrim(node, read, s, e);
             }
             let raw = start.zip(end).and_then(|(s, e)| read.get(s..=e));
             let reference = numeric_marker.is_some()
@@ -1312,10 +1310,10 @@ impl Destinations {
             return;
         }
         let mut data = node.data.borrow_mut();
-        if let NodeValue::Link(link) | NodeValue::Image(link) = &mut data.value {
-            if let Some(url) = angles::untrimmed(read, start, end, &link.url) {
-                link.url = url;
-            }
+        if let NodeValue::Link(link) | NodeValue::Image(link) = &mut data.value
+            && let Some(url) = angles::untrimmed(read, start, end, &link.url)
+        {
+            link.url = url;
         }
     }
 
@@ -2594,15 +2592,15 @@ pub(crate) fn resolve_abbreviations(tree: &mut Value) {
     };
     let mut definitions = std::collections::BTreeMap::new();
     for child in children.iter() {
-        if child.get("type").and_then(Value::as_str) == Some("abbreviation_def") {
-            if let (Some(key), Some(expansion)) = (
+        if child.get("type").and_then(Value::as_str) == Some("abbreviation_def")
+            && let (Some(key), Some(expansion)) = (
                 child.get("key").and_then(Value::as_str),
                 child.get("expansion").and_then(Value::as_str),
-            ) {
-                definitions
-                    .entry(key.to_string())
-                    .or_insert_with(|| expansion.to_string());
-            }
+            )
+        {
+            definitions
+                .entry(key.to_string())
+                .or_insert_with(|| expansion.to_string());
         }
     }
     if definitions.is_empty() {
@@ -2905,11 +2903,13 @@ fn restore(nodes: &mut [Value], sink: &Sink) {
             })
             .and_then(|i| sink.raw.get(i));
         if let (Some((format, value)), Some(map)) = (kept, node.as_object_mut()) {
-            if sink.gfm && block && format == "html" {
-                if let Some(comment) = gfm_comment(value) {
-                    *node = comment;
-                    continue;
-                }
+            if sink.gfm
+                && block
+                && format == "html"
+                && let Some(comment) = gfm_comment(value)
+            {
+                *node = comment;
+                continue;
             }
             let value = if inline {
                 value.strip_suffix('\n').unwrap_or(value).to_string()
@@ -2966,10 +2966,9 @@ fn attach_list_comments(nodes: &mut Vec<Value>) {
                 .and_then(|node| node.get_mut("children"))
                 .and_then(Value::as_array_mut)
                 .and_then(|v| v.last_mut())
+                && let Some(children) = item.get_mut("children").and_then(Value::as_array_mut)
             {
-                if let Some(children) = item.get_mut("children").and_then(Value::as_array_mut) {
-                    children.push(comment);
-                }
+                children.push(comment);
             }
         } else {
             at += 1;

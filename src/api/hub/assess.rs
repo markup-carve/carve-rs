@@ -612,14 +612,14 @@ pub(crate) fn finish(
             }
             finish_one(index, entry, &cx);
             let lost = matches!(entry.fidelity, "degraded" | "dropped");
-            if let (true, Some(parent)) = (lost, entry.parent) {
-                if let Some(p) = assessed.get_mut(parent) {
-                    degrade(
-                        p,
-                        "paragraph contains a construct that could not be verified during GFM import"
-                            .to_owned(),
-                    );
-                }
+            if let (true, Some(parent)) = (lost, entry.parent)
+                && let Some(p) = assessed.get_mut(parent)
+            {
+                degrade(
+                    p,
+                    "paragraph contains a construct that could not be verified during GFM import"
+                        .to_owned(),
+                );
             }
         }
     }

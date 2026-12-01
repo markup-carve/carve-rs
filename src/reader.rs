@@ -1243,10 +1243,11 @@ fn header_ids(root: &Value) -> HashSet<String> {
     while let Some(value) = pending.pop() {
         match value {
             Value::Object(map) => {
-                if value["type"] == "table_cell" && value["header"] == true {
-                    if let Some(id) = field(value, "/attrs/id").as_str() {
-                        ids.insert(id.to_string());
-                    }
+                if value["type"] == "table_cell"
+                    && value["header"] == true
+                    && let Some(id) = field(value, "/attrs/id").as_str()
+                {
+                    ids.insert(id.to_string());
                 }
                 pending.extend(map.values());
             }

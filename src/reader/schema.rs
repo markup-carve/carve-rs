@@ -142,10 +142,9 @@ fn check_alternative(
 ) -> Result<(), Failure> {
     if name != "allOf"
         && let Some(kind) = value["type"].as_str()
+        && let Some(branch) = typed_branch(branches, kind)
     {
-        if let Some(branch) = typed_branch(branches, kind) {
-            return check(value, branch, root, path, regexes);
-        }
+        return check(value, branch, root, path, regexes);
     }
     if name != "allOf"
         && let Some(branch) = constant_branch(branches, value)
@@ -231,10 +230,10 @@ fn check_conditionals(
     path: &str,
     regexes: &mut HashMap<String, Regex>,
 ) -> Result<(), Failure> {
-    if let Some(negated) = rule.get("not") {
-        if check(value, negated, root, path, regexes).is_ok() {
-            return Err(fail(path, "forbidden value"));
-        }
+    if let Some(negated) = rule.get("not")
+        && check(value, negated, root, path, regexes).is_ok()
+    {
+        return Err(fail(path, "forbidden value"));
     }
     if let Some(condition) = rule.get("if") {
         if check(value, condition, root, path, regexes).is_ok() {

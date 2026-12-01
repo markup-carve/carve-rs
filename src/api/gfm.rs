@@ -901,10 +901,10 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence, math: bool
         }
         let mut value = obj! {"type" => "link_reference_definition", "namespace" => "link",
         "key" => &definition.key, "href" => &definition.href};
-        if let Some(tooltip) = &definition.tooltip {
-            if let Some(map) = value.as_object_mut() {
-                map.insert("tooltip".into(), tooltip.clone().into());
-            }
+        if let Some(tooltip) = &definition.tooltip
+            && let Some(map) = value.as_object_mut()
+        {
+            map.insert("tooltip".into(), tooltip.clone().into());
         }
         children.push(value);
     }
@@ -1284,17 +1284,16 @@ pub(super) fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut at = 0;
     while let Some(&byte) = bytes.get(at) {
-        if byte == b'%' {
-            if let (Some(a), Some(b)) = (
+        if byte == b'%'
+            && let (Some(a), Some(b)) = (
                 bytes.get(at + 1).and_then(|b| (*b as char).to_digit(16)),
                 bytes.get(at + 2).and_then(|b| (*b as char).to_digit(16)),
-            ) {
-                if let Ok(decoded) = u8::try_from(a * 16 + b) {
-                    out.push(decoded);
-                    at += 3;
-                    continue;
-                }
-            }
+            )
+            && let Ok(decoded) = u8::try_from(a * 16 + b)
+        {
+            out.push(decoded);
+            at += 3;
+            continue;
         }
         out.push(byte);
         at += 1;

@@ -329,17 +329,17 @@ fn heading_ids<'a>(
     let mut taken = slug::Taken::default();
     // C2-N-072: an include's own id is no anchor and is not reserved.
     for n in all.iter().filter(|n| !matches!(n, Node::Include(_))) {
-        if let Some(id) = n.attrs().and_then(|a| a.id) {
-            if !taken.reserve(id) {
-                // C2-A-039, C2-N-058: the later occurrence is the duplicate.
-                let at = n.pos().map_or(0, |p| std::ptr::from_ref(p).addr());
-                dups.push((
-                    id.to_string(),
-                    n.pos().copied(),
-                    at,
-                    matches!(n, Node::Frontmatter(_)),
-                ));
-            }
+        if let Some(id) = n.attrs().and_then(|a| a.id)
+            && !taken.reserve(id)
+        {
+            // C2-A-039, C2-N-058: the later occurrence is the duplicate.
+            let at = n.pos().map_or(0, |p| std::ptr::from_ref(p).addr());
+            dups.push((
+                id.to_string(),
+                n.pos().copied(),
+                at,
+                matches!(n, Node::Frontmatter(_)),
+            ));
         }
     }
     let mut ids = AddrMap::default();
@@ -411,10 +411,10 @@ fn caption_numbers(
             let n = next(&mut counts, &label);
             res.insert(addr(mark), Res::Number(n));
             out.insert(addr(v.node));
-        } else if let Node::Math(m) = v.node {
-            if let (true, Some(prefix), false) = (m.display, &m.number_prefix, v.in_marked_figure) {
-                res.insert(addr(v.node), Res::Number(next(&mut counts, prefix)));
-            }
+        } else if let Node::Math(m) = v.node
+            && let (true, Some(prefix), false) = (m.display, &m.number_prefix, v.in_marked_figure)
+        {
+            res.insert(addr(v.node), Res::Number(next(&mut counts, prefix)));
         }
     }
     out
@@ -526,10 +526,12 @@ fn lookups<'a>(
             if needs.targets {
                 targets.entry(nfc(id)).or_insert(*id);
             }
-        } else if needs.targets && owners.contains(&a) && !matches!(v.node, Node::Include(_)) {
-            if let Some(id) = v.node.attrs().and_then(|x| x.id) {
-                targets.entry(nfc(id)).or_insert(id);
-            }
+        } else if needs.targets
+            && owners.contains(&a)
+            && !matches!(v.node, Node::Include(_))
+            && let Some(id) = v.node.attrs().and_then(|x| x.id)
+        {
+            targets.entry(nfc(id)).or_insert(id);
         }
     }
     (heading_ids, heading_by_text, targets)
@@ -596,10 +598,10 @@ impl<'a> Index<'a, '_> {
                 let Some(key) = l.key else { return };
                 if let Some((href, tooltip)) = self.link(n, key) {
                     res.insert(a, Res::LinkRef(href, tooltip));
-                } else if !matches!(l.ref_form, Some(crate::ast::LinkRefForm::Shortcut)) {
-                    if let Some(id) = self.heading_target(key, arena) {
-                        res.insert(a, Res::Href(arena.str(&format!("#{id}"))));
-                    }
+                } else if !matches!(l.ref_form, Some(crate::ast::LinkRefForm::Shortcut))
+                    && let Some(id) = self.heading_target(key, arena)
+                {
+                    res.insert(a, Res::Href(arena.str(&format!("#{id}"))));
                 }
             }
             Node::Image(i) if i.namespace == Some("link") => {

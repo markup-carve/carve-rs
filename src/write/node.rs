@@ -256,10 +256,11 @@ fn slots_table() -> &'static TypeMap<TypeSlots> {
 fn visit_value<'t>(v: V<'t>, step: &str, f: &mut dyn FnMut(Arr<'t>, &str, bool)) {
     if let Some(items) = v.as_array() {
         f(items, step, false);
-    } else if v.is_object() && v.get("type").is_some() {
-        if let Some(one) = Arr::one(v) {
-            f(one, step, true);
-        }
+    } else if v.is_object()
+        && v.get("type").is_some()
+        && let Some(one) = Arr::one(v)
+    {
+        f(one, step, true);
     }
 }
 
@@ -318,10 +319,11 @@ pub fn for_each_slot<'t>(n: V<'t>, source_order: bool, f: &mut dyn FnMut(Arr<'t>
     let Some(slots) = slots_table().get(ty(n)) else {
         return;
     };
-    if source_order && slots.title {
-        if let Some(t) = n.get("title") {
-            visit_value(t, "title", f);
-        }
+    if source_order
+        && slots.title
+        && let Some(t) = n.get("title")
+    {
+        visit_value(t, "title", f);
     }
     for p in &slots.paths {
         if source_order && slots.title && is_step(p, "title") {

@@ -139,10 +139,10 @@ fn boundary_refusal(case: &Value, input: &str, out: &mut Vec<String>) {
 fn written(expected: &Value, result: &Result<Written, Error>, out: &mut Vec<String>) {
     match result {
         Ok(w) => {
-            if let Some(carve) = expected["carve"].as_str() {
-                if w.output != carve {
-                    out.push(format!("--- expected\n{carve}--- got\n{}", w.output));
-                }
+            if let Some(carve) = expected["carve"].as_str()
+                && w.output != carve
+            {
+                out.push(format!("--- expected\n{carve}--- got\n{}", w.output));
             }
             record(expected, &w.diagnostics, out);
         }
@@ -294,10 +294,10 @@ fn writer_examples() {
             &carve.format_with_diagnostics(input, &options(&e["options"])),
             &mut problems,
         );
-        if let Some(carve) = e["expected"]["carve"].as_str() {
-            if bare_tree(carve) != bare_tree(input) {
-                problems.push("the expected source does not read back as the input".into());
-            }
+        if let Some(carve) = e["expected"]["carve"].as_str()
+            && bare_tree(carve) != bare_tree(input)
+        {
+            problems.push("the expected source does not read back as the input".into());
         }
         gate.problems(id, &problems);
     }

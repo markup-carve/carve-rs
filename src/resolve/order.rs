@@ -366,14 +366,13 @@ pub fn mark_of<'r, 'a>(caption: &'r Node<'a>) -> Option<(&'r Node<'a>, &'r [Node
         return None;
     };
     for p in c.children.iter() {
-        if let Node::Paragraph(p) = p {
-            if let Some(i) = p
+        if let Node::Paragraph(p) = p
+            && let Some(i) = p
                 .children
                 .iter()
                 .position(|x| matches!(x, Node::CaptionNumber(_)))
-            {
-                return Some((p.children.get(i)?, p.children.get(..i)?));
-            }
+        {
+            return Some((p.children.get(i)?, p.children.get(..i)?));
         }
     }
     None

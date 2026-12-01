@@ -673,10 +673,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
             let Some(count) = counts.get_mut(num.saturating_sub(1)) else {
                 continue;
             };
-            if *count == 0 {
-                if let Some(slot) = self.note_ids.get_mut(num - 1) {
-                    *slot = allocated_id(taken, format!("fn{num}"), collisions);
-                }
+            if *count == 0
+                && let Some(slot) = self.note_ids.get_mut(num - 1)
+            {
+                *slot = allocated_id(taken, format!("fn{num}"), collisions);
             }
             *count += 1;
             let base = if *count == 1 {
@@ -782,31 +782,31 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 i += self.snippet_run(children.get(i..).unwrap_or(&[]), stack.len());
                 continue;
             }
-            if let Node::Heading(h) = c {
-                if self.profile_allows(c, true) {
-                    while stack.last().is_some_and(|l| *l >= h.level) {
-                        stack.pop();
-                        self.line(stack.len(), "</section>");
-                    }
-                    let mut el = El {
-                        id: heading_id(c).map(std::borrow::Cow::Borrowed),
-                        ..El::default()
-                    };
-                    self.id_carriers(c, &mut el);
-                    let f = self.filter();
-                    self.line_with(stack.len(), |_, out| {
-                        out.push_str("<section");
-                        el.write_into(f, out);
-                        out.push('>');
-                        true
-                    });
-                    stack.push(h.level);
-                    self.level += 1;
-                    self.heading(c, stack.len(), false);
-                    self.level -= 1;
-                    i += 1;
-                    continue;
+            if let Node::Heading(h) = c
+                && self.profile_allows(c, true)
+            {
+                while stack.last().is_some_and(|l| *l >= h.level) {
+                    stack.pop();
+                    self.line(stack.len(), "</section>");
                 }
+                let mut el = El {
+                    id: heading_id(c).map(std::borrow::Cow::Borrowed),
+                    ..El::default()
+                };
+                self.id_carriers(c, &mut el);
+                let f = self.filter();
+                self.line_with(stack.len(), |_, out| {
+                    out.push_str("<section");
+                    el.write_into(f, out);
+                    out.push('>');
+                    true
+                });
+                stack.push(h.level);
+                self.level += 1;
+                self.heading(c, stack.len(), false);
+                self.level -= 1;
+                i += 1;
+                continue;
             }
             self.block(c, stack.len());
             i += 1;
@@ -1049,17 +1049,16 @@ fn reserve_ids(nodes: &[Node], taken: &mut slug::Taken, depth: usize) {
         return;
     }
     for n in nodes {
-        if let Some(id) = n.attrs().and_then(|a| a.id) {
-            if id.starts_with("fn") || id.starts_with("adm-") {
-                taken.reserve(id);
-            }
+        if let Some(id) = n.attrs().and_then(|a| a.id)
+            && (id.starts_with("fn") || id.starts_with("adm-"))
+        {
+            taken.reserve(id);
         }
-        if let Node::Heading(h) = n {
-            if let Some(id) = &h.generated_id {
-                if id.starts_with("fn") || id.starts_with("adm-") {
-                    taken.reserve(id);
-                }
-            }
+        if let Node::Heading(h) = n
+            && let Some(id) = &h.generated_id
+            && (id.starts_with("fn") || id.starts_with("adm-"))
+        {
+            taken.reserve(id);
         }
         for c in crate::resolve::order::slots(n) {
             reserve_ids(std::slice::from_ref(c), taken, depth + 1);

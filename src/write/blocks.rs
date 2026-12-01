@@ -363,10 +363,10 @@ fn include_option(name: &str, value: V<'_>, spelling: Option<&str>) -> String {
     if value.as_bool() == Some(true) {
         return format!("@{name}");
     }
-    if let Some(sp) = spelling {
-        if decoded_spelling(name, sp) == Some(value.to_value()) {
-            return format!("@{name}:{sp}");
-        }
+    if let Some(sp) = spelling
+        && decoded_spelling(name, sp) == Some(value.to_value())
+    {
+        return format!("@{name}:{sp}");
     }
     if let Some(items) = value.as_array() {
         let names: Vec<String> = items

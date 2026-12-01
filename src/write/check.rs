@@ -3558,15 +3558,15 @@ fn parse_ends_in_text<'t>(
         return false;
     }
     let prev = at.i.checked_sub(1).and_then(|p| es.get(p)).copied();
-    if at.vi == 0 {
-        if let (Some(p), Some(t)) = (prev, cur) {
-            if starts_with_closer(p, Some(t)) && repairs_inside(c, p) {
-                // The node read on into this text; its own repair ends it.
-                return false;
-            }
-            if starts_with_closer(p, Some(t)) && escape_at(w, c, t, 0) {
-                return false;
-            }
+    if at.vi == 0
+        && let (Some(p), Some(t)) = (prev, cur)
+    {
+        if starts_with_closer(p, Some(t)) && repairs_inside(c, p) {
+            // The node read on into this text; its own repair ends it.
+            return false;
+        }
+        if starts_with_closer(p, Some(t)) && escape_at(w, c, t, 0) {
+            return false;
         }
     }
     if at.vi == 0 && at.i > 0 && is_break(prev) {
@@ -3951,10 +3951,10 @@ fn reads_neighbor<'t>(
     {
         return false;
     }
-    if let Some(n) = next {
-        if move_sigil_escape(w, c, n) || escape_comparison(w, c, n) || escape_at(w, c, n, 0) {
-            return true;
-        }
+    if let Some(n) = next
+        && (move_sigil_escape(w, c, n) || escape_comparison(w, c, n) || escape_at(w, c, n, 0))
+    {
+        return true;
     }
     let before = i.checked_sub(1).and_then(|p| text_at(es, p));
     before.is_some_and(|b| escape_at(w, c, b, text(b).len().saturating_sub(1)))
@@ -4959,11 +4959,10 @@ fn read_starts(
                 *first_div_line =
                     Some(first_div_line.map_or(line - offset, |first| first.min(line - offset)));
             }
-            if ty(block) == "paragraph" {
-                if let (Ok(l), Ok(cc)) = (usize::try_from(line - offset), usize::try_from(col - 1))
-                {
-                    paragraphs.insert(l * PLACE_COLUMNS + cc);
-                }
+            if ty(block) == "paragraph"
+                && let (Ok(l), Ok(cc)) = (usize::try_from(line - offset), usize::try_from(col - 1))
+            {
+                paragraphs.insert(l * PLACE_COLUMNS + cc);
             }
         }
         if !is_inline_parent(block) {
@@ -5052,10 +5051,10 @@ fn escape_nested_openers<'t>(
         } else if line.get(at..).is_some_and(|r| r.starts_with("--")) {
             at += 1;
         }
-        if let Some((n, k)) = run_offset(nodes, from, at) {
-            if escape_at(w, c, n, k) {
-                c.own_escapes.insert((id(n), k));
-            }
+        if let Some((n, k)) = run_offset(nodes, from, at)
+            && escape_at(w, c, n, k)
+        {
+            c.own_escapes.insert((id(n), k));
         }
     }
 }

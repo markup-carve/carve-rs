@@ -1321,10 +1321,11 @@ impl Carve {
             tree.json = std::sync::OnceLock::new();
             tree.canonical = true;
         }
-        if opts.smart_typography && self.extensions.has_transforms() {
-            if let Some(quotes) = self.quote_glyphs.as_ref() {
-                tree = render_quote_view(tree, quotes)?;
-            }
+        if opts.smart_typography
+            && self.extensions.has_transforms()
+            && let Some(quotes) = self.quote_glyphs.as_ref()
+        {
+            tree = render_quote_view(tree, quotes)?;
         }
         let shift_override = crate::heading_shift::shifted_fact(
             shifted,

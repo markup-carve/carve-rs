@@ -275,13 +275,13 @@ fn parse_cell(text: &str, start: usize, end: usize) -> Cell {
         cell.header = true;
         i += 1;
     }
-    if text.as_bytes().get(i) == Some(&b'{') {
-        if let Some((block, mark, valign, after)) = cell_brace(text, i, end) {
-            cell.attrs = block;
-            cell.align = mark;
-            cell.valign = valign;
-            i = after;
-        }
+    if text.as_bytes().get(i) == Some(&b'{')
+        && let Some((block, mark, valign, after)) = cell_brace(text, i, end)
+    {
+        cell.attrs = block;
+        cell.align = mark;
+        cell.valign = valign;
+        i = after;
     }
     let (a, z) = trim(text, i, end);
     match text.get(a..z) {

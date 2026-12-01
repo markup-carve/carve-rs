@@ -721,10 +721,10 @@ impl<'a> Scanner<'_, '_, 'a> {
             b'#' if self.editorial() => true,
             m if tables::BRACED_MARKS.as_bytes().contains(&m) => {
                 let tok = self.push(i, i + 2, K::Delim(Delim::BracedOpen(char::from(m))));
-                if !self.depth_open(char::from(m), i) {
-                    if let Some(token) = self.toks.get_mut(tok) {
-                        token.make_text(true);
-                    }
+                if !self.depth_open(char::from(m), i)
+                    && let Some(token) = self.toks.get_mut(tok)
+                {
+                    token.make_text(true);
                 }
                 true
             }
@@ -1389,10 +1389,10 @@ impl<'a> Scanner<'_, '_, 'a> {
             return false;
         }
         let tok = self.push(i, i + 1, K::Delim(Delim::Bare(char::from(c))));
-        if !self.depth_bare(i, char::from(c)) {
-            if let Some(token) = self.toks.get_mut(tok) {
-                token.make_text(true);
-            }
+        if !self.depth_bare(i, char::from(c))
+            && let Some(token) = self.toks.get_mut(tok)
+        {
+            token.make_text(true);
         }
         true
     }
@@ -1551,11 +1551,11 @@ impl<'a> Scanner<'_, '_, 'a> {
     /// C2-I-026: a comment to the right has not entered `comments` yet.
     fn depth_after(&self, mut i: usize) -> Option<char> {
         loop {
-            if let Some(body) = self.t.get(i..)?.strip_prefix("{%") {
-                if let Some(end) = body.find("%}") {
-                    i += end + 4;
-                    continue;
-                }
+            if let Some(body) = self.t.get(i..)?.strip_prefix("{%")
+                && let Some(end) = body.find("%}")
+            {
+                i += end + 4;
+                continue;
             }
             return super::delim::Ctx {
                 t: self.t,

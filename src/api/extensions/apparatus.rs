@@ -72,10 +72,10 @@ pub(super) fn view_ids(view: &Value) -> HashSet<String> {
         if let Some(id) = node.pointer("/attrs/id").and_then(Value::as_str) {
             ids.insert(id.to_string());
         }
-        if ty(node) == "heading" {
-            if let Some(id) = node.get("generatedId").and_then(Value::as_str) {
-                ids.insert(id.to_string());
-            }
+        if ty(node) == "heading"
+            && let Some(id) = node.get("generatedId").and_then(Value::as_str)
+        {
+            ids.insert(id.to_string());
         }
         true
     });
@@ -136,12 +136,12 @@ pub(super) fn core_nodes(nodes: &[Value]) -> Vec<Value> {
         if let Some(body) = copy.get_mut("children").and_then(Value::as_array_mut) {
             *body = core_nodes(body);
         }
-        if let Some(slots) = copy.get_mut("slots") {
-            if let Some(map) = slots.as_object_mut() {
-                for part in map.values_mut() {
-                    if let Some(list) = part.as_array_mut() {
-                        *list = core_nodes(list);
-                    }
+        if let Some(slots) = copy.get_mut("slots")
+            && let Some(map) = slots.as_object_mut()
+        {
+            for part in map.values_mut() {
+                if let Some(list) = part.as_array_mut() {
+                    *list = core_nodes(list);
                 }
             }
         }
@@ -153,10 +153,10 @@ pub(super) fn core_nodes(nodes: &[Value]) -> Vec<Value> {
 pub(super) fn claim_directive(name: &str, authored: &Value, body: &[Value]) -> Value {
     let mut node = json!({"type": "block_extension", "name": name, "version": "1",
         "children": [], "slots": {"body": body}, "fallback": core_nodes(std::slice::from_ref(authored))});
-    if let Some(pos) = authored.get("pos") {
-        if let Some(map) = node.as_object_mut() {
-            map.insert("pos".into(), pos.clone());
-        }
+    if let Some(pos) = authored.get("pos")
+        && let Some(map) = node.as_object_mut()
+    {
+        map.insert("pos".into(), pos.clone());
     }
     node
 }

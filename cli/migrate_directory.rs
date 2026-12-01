@@ -422,23 +422,20 @@ fn check_value(
             // A reference use writes its definition's destination, so only the definition reports it.
             let reference_use =
                 kind != Some("link_reference_definition") && object.get("key").is_some();
-            if let Some(key) = key {
-                if let Some(destination) = object
+            if let Some(key) = key
+                && let Some(destination) = object
                     .get(key)
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
-                {
-                    if let Some((href, check, _)) =
-                        inspect_link(destination, source, outputs, ids, aliases)
-                    {
-                        if href != destination {
-                            object.insert(key.to_owned(), Value::String(href));
-                            *changed = true;
-                        }
-                        if !reference_use {
-                            links.push(check);
-                        }
-                    }
+                && let Some((href, check, _)) =
+                    inspect_link(destination, source, outputs, ids, aliases)
+            {
+                if href != destination {
+                    object.insert(key.to_owned(), Value::String(href));
+                    *changed = true;
+                }
+                if !reference_use {
+                    links.push(check);
                 }
             }
             for (key, child) in object.iter_mut() {
@@ -468,19 +465,18 @@ fn check_raw_html(
         object.get("type").and_then(Value::as_str),
         Some("raw_inline" | "raw_block")
     ) && object.get("format").and_then(Value::as_str) == Some("html")
+        && let Some(content) = object.get("content").and_then(Value::as_str)
     {
-        if let Some(content) = object.get("content").and_then(Value::as_str) {
-            for (destination, manual) in html_urls(content) {
-                if manual {
-                    links.push(json!({"target":destination,"status":"unresolved","reason":"raw HTML srcset needs manual review"}));
-                } else if let Some((_, mut check, _)) =
-                    inspect_link(&destination, source, outputs, ids, aliases)
-                {
-                    if check["status"] == "rewritten" {
-                        check = json!({"target":destination,"status":"unresolved","reason":"raw HTML link needs manual rewrite"});
-                    }
-                    links.push(check);
+        for (destination, manual) in html_urls(content) {
+            if manual {
+                links.push(json!({"target":destination,"status":"unresolved","reason":"raw HTML srcset needs manual review"}));
+            } else if let Some((_, mut check, _)) =
+                inspect_link(&destination, source, outputs, ids, aliases)
+            {
+                if check["status"] == "rewritten" {
+                    check = json!({"target":destination,"status":"unresolved","reason":"raw HTML link needs manual rewrite"});
                 }
+                links.push(check);
             }
         }
     }

@@ -3678,10 +3678,10 @@ fn first_key(ids: &mut AddrMap<usize, usize>, first: FirstKey<'_>) -> RepairKey 
 fn remember(h: &mut History, key: RepairKey) {
     h.recent.push_back(key.clone());
     h.seen.insert(key);
-    if h.recent.len() > 16 {
-        if let Some(old) = h.recent.pop_front() {
-            h.seen.remove(&old);
-        }
+    if h.recent.len() > 16
+        && let Some(old) = h.recent.pop_front()
+    {
+        h.seen.remove(&old);
     }
 }
 
@@ -3739,10 +3739,8 @@ fn repeated_repair_in<'g>(
             }
         }
     };
-    if refuse {
-        if let Some(host) = group.first() {
-            refuse_repair(w, host);
-        }
+    if refuse && let Some(host) = group.first() {
+        refuse_repair(w, host);
     }
     refuse
 }
@@ -4851,10 +4849,10 @@ fn apply_changes(w: &mut Writer<'_>, c: &Check<'_>) -> bool {
         return true;
     }
     for (n, at) in &c.retracted {
-        if let Some(list) = w.sp.escapes.get_mut(&id(n)) {
-            if let Some(p) = list.iter().position(|x| x == at) {
-                list.remove(p);
-            }
+        if let Some(list) = w.sp.escapes.get_mut(&id(n))
+            && let Some(p) = list.iter().position(|x| x == at)
+        {
+            list.remove(p);
         }
     }
     for (n, at) in &c.escapes {

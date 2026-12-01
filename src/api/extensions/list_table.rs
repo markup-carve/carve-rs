@@ -83,10 +83,10 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
         "slots": {"rows": [list], "caption": title},
         "fallback": body,
     });
-    if let Some(label) = claim.node.get("groupLabel") {
-        if let Some(map) = node.as_object_mut() {
-            map.insert("props".into(), json!({ "label": label }));
-        }
+    if let Some(label) = claim.node.get("groupLabel")
+        && let Some(map) = node.as_object_mut()
+    {
+        map.insert("props".into(), json!({ "label": label }));
     }
     Some(node)
 }
@@ -124,10 +124,11 @@ fn js_number(value: &str) -> Option<f64> {
         return Some(0.0);
     }
     for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
-        if let (Some(head), Some(digits)) = (t.get(..2), t.get(2..)) {
-            if !digits.is_empty() && head.eq_ignore_ascii_case(prefix) {
-                return u64::from_str_radix(digits, radix).ok().map(|n| n as f64);
-            }
+        if let (Some(head), Some(digits)) = (t.get(..2), t.get(2..))
+            && !digits.is_empty()
+            && head.eq_ignore_ascii_case(prefix)
+        {
+            return u64::from_str_radix(digits, radix).ok().map(|n| n as f64);
         }
     }
     if t.bytes()
@@ -444,10 +445,10 @@ fn columns(attrs: Option<&Value>, count: usize) -> String {
 /// A cell with one paragraph writes its inlines; any other body its blocks.
 fn cell_content(item: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
     let blocks = children(item);
-    if let [para] = blocks {
-        if is(Some(para), "paragraph") {
-            return cx.render_inlines(para.get("children").unwrap_or(&json!([])));
-        }
+    if let [para] = blocks
+        && is(Some(para), "paragraph")
+    {
+        return cx.render_inlines(para.get("children").unwrap_or(&json!([])));
     }
     Ok(blocks
         .iter()

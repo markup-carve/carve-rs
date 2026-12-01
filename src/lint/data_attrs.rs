@@ -417,10 +417,10 @@ impl Blocks {
         }
         let mut at = self.unread(from);
         while at < end {
-            if byte(b, at) == b'{' {
-                if let Some(stop) = read_block(source, at, b.len(), &mut Extent) {
-                    self.ending.entry(stop).or_default().push(at);
-                }
+            if byte(b, at) == b'{'
+                && let Some(stop) = read_block(source, at, b.len(), &mut Extent)
+            {
+                self.ending.entry(stop).or_default().push(at);
             }
             if let Some(slot) = self.unread.get_mut(at) {
                 *slot = at + 1;
@@ -459,10 +459,10 @@ fn inline_parts(source: &str, node: &Node<'_, '_>, blocks: &mut Blocks, out: &mu
             }
         }
     }
-    if let Some(from) = leftmost {
-        if read_run(source, from, node.end, false, out) != node.end {
-            out.truncate(first);
-        }
+    if let Some(from) = leftmost
+        && read_run(source, from, node.end, false, out) != node.end
+    {
+        out.truncate(first);
     }
 }
 

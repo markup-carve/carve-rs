@@ -354,18 +354,19 @@ impl Walk<'_> {
                 frame,
             );
         }
-        if matches!(ty, "link" | "image") && node.get("key").is_some() {
-            if let (Some(start), Some(end)) = (start, end) {
-                self.raw_ref(
-                    ty,
-                    path,
-                    start,
-                    end,
-                    byte_start.unwrap_or(start),
-                    byte_end.unwrap_or(end),
-                    frame.quotes,
-                );
-            }
+        if matches!(ty, "link" | "image")
+            && node.get("key").is_some()
+            && let (Some(start), Some(end)) = (start, end)
+        {
+            self.raw_ref(
+                ty,
+                path,
+                start,
+                end,
+                byte_start.unwrap_or(start),
+                byte_end.unwrap_or(end),
+                frame.quotes,
+            );
         }
         if ty == "table"
             && let (Some(start), Some(end)) = (start, end)
@@ -621,23 +622,23 @@ impl Walk<'_> {
     fn table_facts(&self, node: &Value, start: usize, end: usize, entry: &mut Map<String, Value>) {
         let source = self.source;
         let open = opener(source, start, end);
-        if let Some(open) = open.filter(|&at| source[at..].starts_with("```")) {
-            if source[start..open].contains("header-rows=") {
-                let head = node
-                    .get("children")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter(|group| group.get("type").and_then(Value::as_str) == Some("table_head"))
-                    .map(|group| {
-                        group
-                            .get("children")
-                            .and_then(Value::as_array)
-                            .map_or(0, Vec::len)
-                    })
-                    .sum::<usize>();
-                entry.insert("headerRows".into(), head.into());
-            }
+        if let Some(open) = open.filter(|&at| source[at..].starts_with("```"))
+            && source[start..open].contains("header-rows=")
+        {
+            let head = node
+                .get("children")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|group| group.get("type").and_then(Value::as_str) == Some("table_head"))
+                .map(|group| {
+                    group
+                        .get("children")
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len)
+                })
+                .sum::<usize>();
+            entry.insert("headerRows".into(), head.into());
         }
         entry.insert("sourceFormat".into(), source_format(source, open).into());
     }

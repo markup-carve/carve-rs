@@ -501,10 +501,10 @@ fn figure(node: &mut Fields, old: &Fields) {
     // The slot walk has migrated `shortCaption` already; carve-js reads the
     // unmigrated one from `old`.
     let short = node.remove("shortCaption");
-    if let (Some(short @ Value::Array(_)), true) = (short, old.get("shortCaption").is_some()) {
-        if let Some(Value::Object(caption)) = node.get_mut("caption") {
-            caption.insert("short".into(), short);
-        }
+    if let (Some(short @ Value::Array(_)), true) = (short, old.get("shortCaption").is_some())
+        && let Some(Value::Object(caption)) = node.get_mut("caption")
+    {
+        caption.insert("short".into(), short);
     }
 }
 

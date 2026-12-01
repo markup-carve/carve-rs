@@ -159,14 +159,14 @@ fn freeze_xrefs(doc: &mut Value) {
 
 /// Records the title of the first heading with an id.
 fn heading_title(node: &Map<String, Value>, by_id: &mut BTreeMap<String, Vec<Value>>) {
-    if node.get("type").and_then(Value::as_str) == Some("heading") {
-        if let Some(id) = heading_id(node) {
-            by_id.entry(id).or_insert_with(|| {
-                node.get("children")
-                    .and_then(Value::as_array)
-                    .map_or_else(Vec::new, |nodes| derived(nodes))
-            });
-        }
+    if node.get("type").and_then(Value::as_str) == Some("heading")
+        && let Some(id) = heading_id(node)
+    {
+        by_id.entry(id).or_insert_with(|| {
+            node.get("children")
+                .and_then(Value::as_array)
+                .map_or_else(Vec::new, |nodes| derived(nodes))
+        });
     }
 }
 
@@ -312,10 +312,8 @@ impl DocumentTransform for HeadingPermalinks {
                 if self.0.lowercase_ids && !has_explicit_id {
                     id = id.to_lowercase();
                 }
-                if !has_explicit_id {
-                    if let Some(a) = attrs(node) {
-                        a.insert("id".into(), id.clone().into());
-                    }
+                if !has_explicit_id && let Some(a) = attrs(node) {
+                    a.insert("id".into(), id.clone().into());
                 }
                 let mut keys = vec![json!(["aria-label", self.0.aria_label])];
                 if self.0.copy_to_clipboard {
@@ -721,13 +719,13 @@ impl DocumentTransform for TableOfContents {
             let mut node = json!({"type":"block_extension","name":"carve.toc","version":"1",
                 "children":[],"attrs":{"classes":[self.0.css_class]},"slots":{"list":[list.clone()]},
                 "fallback":[list]});
-            if self.0.collapsible {
-                if let Some(map) = node.as_object_mut() {
-                    map.insert(
-                        "props".into(),
-                        json!({"collapsible":true,"summary":self.0.summary,"open":self.0.open}),
-                    );
-                }
+            if self.0.collapsible
+                && let Some(map) = node.as_object_mut()
+            {
+                map.insert(
+                    "props".into(),
+                    json!({"collapsible":true,"summary":self.0.summary,"open":self.0.open}),
+                );
             }
             if let Some(children) = doc.get_mut("children").and_then(Value::as_array_mut) {
                 if matches!(self.0.position, Position::Top) {
@@ -982,10 +980,9 @@ impl DocumentTransform for HeadingReference {
                     }
                 } else if node.get("type").and_then(Value::as_str)
                     == Some("link_reference_definition")
+                    && let Some(key) = node.get("key").and_then(Value::as_str)
                 {
-                    if let Some(key) = node.get("key").and_then(Value::as_str) {
-                        definitions.push(key.trim().to_lowercase());
-                    }
+                    definitions.push(key.trim().to_lowercase());
                 }
             });
             visit(doc, &mut |node| {
@@ -1199,10 +1196,10 @@ fn link_allowed(href: &str, opts: &LinkPolicyOptions) -> bool {
     if clean.starts_with('#') || (!clean.contains(':') && !prefix.starts_with("//")) {
         return opts.allow_internal;
     }
-    if let Some(colon) = clean.find(':') {
-        if clean[..colon].contains(['/', '?', '#']) {
-            return opts.allow_internal;
-        }
+    if let Some(colon) = clean.find(':')
+        && clean[..colon].contains(['/', '?', '#'])
+    {
+        return opts.allow_internal;
     }
     let (scheme, rest) = if let Some(rest) = prefix.strip_prefix("//") {
         ("http", rest)

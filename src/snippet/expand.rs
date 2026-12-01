@@ -897,10 +897,10 @@ pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
                     }
                 }),
             };
-            if carried.carrier.is_some() || carried.mark.is_some() || carried.scope.is_some() {
-                if let Ok(v) = serde_json::to_value(n) {
-                    kept.nodes.push((place.to_vec(), v, carried));
-                }
+            if (carried.carrier.is_some() || carried.mark.is_some() || carried.scope.is_some())
+                && let Ok(v) = serde_json::to_value(n)
+            {
+                kept.nodes.push((place.to_vec(), v, carried));
             }
         });
         kept

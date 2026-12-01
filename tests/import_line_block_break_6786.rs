@@ -45,13 +45,17 @@ fn hard_break_kept_where_the_line_needs_it() {
         (
             "<p>a <br>\nb</p>",
             "::: |\na \\\nb\n:::\n",
-            lines(&[line(&[text("a "), hard()]), line(&[b.clone()])]),
+            lines(&[line(&[text("a "), hard()]), line(std::slice::from_ref(&b))]),
         ),
         // CC-2168
         (
             "<p>a<br>\n<br>\nb</p>",
             "::: |\na\n\\\nb\n:::\n",
-            lines(&[line(&[text("a")]), line(&[hard()]), line(&[b.clone()])]),
+            lines(&[
+                line(&[text("a")]),
+                line(&[hard()]),
+                line(std::slice::from_ref(&b)),
+            ]),
         ),
         // CC-2169
         (
@@ -64,20 +68,23 @@ fn hard_break_kept_where_the_line_needs_it() {
                     text(" "),
                     hard(),
                 ]),
-                line(&[b.clone()]),
+                line(std::slice::from_ref(&b)),
             ]),
         ),
         // CC-2170
         (
             "<p>a&nbsp;&nbsp;&nbsp;<br>\nb</p>",
             "::: |\na   \\\nb\n:::\n",
-            lines(&[line(&[text("a   "), hard()]), line(&[b.clone()])]),
+            lines(&[
+                line(&[text("a   "), hard()]),
+                line(std::slice::from_ref(&b)),
+            ]),
         ),
         // CC-2171: the ordinary line of row 18 still drops it.
         (
             "<p>a<br>\nb</p>",
             "::: |\na\nb\n:::\n",
-            lines(&[line(&[text("a")]), line(&[b.clone()])]),
+            lines(&[line(&[text("a")]), line(std::slice::from_ref(&b))]),
         ),
     ];
     for (html, carve, tree) in cases {

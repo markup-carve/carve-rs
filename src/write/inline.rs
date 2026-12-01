@@ -657,13 +657,12 @@ fn escape_leading_caret(w: &mut Writer<'_>, kids: Arr<'_>, flags: u32) {
     if flags & IN_NOTE != 0 {
         return;
     }
-    if let Some(first) = kids.first() {
-        if ty(first) == "text"
-            && text(first).starts_with('^')
-            && w.escapes_of(first).first() != Some(&0)
-        {
-            w.add_escape(first, 0);
-        }
+    if let Some(first) = kids.first()
+        && ty(first) == "text"
+        && text(first).starts_with('^')
+        && w.escapes_of(first).first() != Some(&0)
+    {
+        w.add_escape(first, 0);
     }
 }
 
@@ -1824,10 +1823,10 @@ fn span_closing_bracket(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>) 
     if !opens {
         return;
     }
-    if let Some(closing) = text(node).find(']') {
-        if !w.escapes_of(node).contains(&closing) {
-            w.add_escape(node, closing);
-        }
+    if let Some(closing) = text(node).find(']')
+        && !w.escapes_of(node).contains(&closing)
+    {
+        w.add_escape(node, closing);
     }
 }
 
@@ -1848,15 +1847,15 @@ fn double_last_backslash<'t>(
     if w.escapes_of(node).last() == Some(&last) {
         return;
     }
-    if let Some(&after) = nodes.get(next) {
-        if !matches!(ty(after), "soft_break" | "hard_break") {
-            let end = part_end(w, nodes, next);
-            let mut spelled = String::new();
-            write_part_into(w, nodes, (next, end), flags, &mut spelled);
-            let first = spelled.bytes().next();
-            if first.is_some_and(|c| c != b' ' && !c.is_ascii_punctuation()) {
-                return;
-            }
+    if let Some(&after) = nodes.get(next)
+        && !matches!(ty(after), "soft_break" | "hard_break")
+    {
+        let end = part_end(w, nodes, next);
+        let mut spelled = String::new();
+        write_part_into(w, nodes, (next, end), flags, &mut spelled);
+        let first = spelled.bytes().next();
+        if first.is_some_and(|c| c != b' ' && !c.is_ascii_punctuation()) {
+            return;
         }
     }
     w.sp.escapes.entry(id(node)).or_default().push(last);

@@ -279,20 +279,20 @@ fn markdown_destinations(source: &str) -> Vec<(String, String)> {
             _ => continue,
         };
         referenced.insert(destination.to_owned());
-        if let Some(raw) = node_source(source, &starts, data.sourcepos) {
-            if let Some(authored) = inline_destination(raw, destination) {
-                result.push((destination.to_owned(), authored));
-            }
+        if let Some(raw) = node_source(source, &starts, data.sourcepos)
+            && let Some(authored) = inline_destination(raw, destination)
+        {
+            result.push((destination.to_owned(), authored));
         }
     }
     for (line_number, line) in lines.iter().enumerate() {
         if code_lines.get(line_number + 1) == Some(&true) {
             continue;
         }
-        if let Some((decoded, authored)) = reference_destination(line) {
-            if referenced.contains(&decoded) {
-                result.push((decoded, authored));
-            }
+        if let Some((decoded, authored)) = reference_destination(line)
+            && referenced.contains(&decoded)
+        {
+            result.push((decoded, authored));
         }
     }
     result

@@ -1003,10 +1003,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 .push(("title", Some(crate::resolve::plain::text_of(t).into())));
             el.authored_wins = &["title"];
         }
-        if self.opts.roundtrip {
-            if let Some(l) = &c.group_label {
-                el.carriers.push(("data-carve-label", Some((*l).into())));
-            }
+        if self.opts.roundtrip
+            && let Some(l) = &c.group_label
+        {
+            el.carriers.push(("data-carve-label", Some((*l).into())));
         }
         let class = c
             .syntax
@@ -1120,20 +1120,20 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 self.level -= 1;
                 continue;
             }
-            if let Node::Table(_) = c {
-                if self.profile_allows(c, true) {
-                    self.level += 1;
-                    let mut panel = self.el(None, None, c);
-                    panel.base.push("carve-figure-panel".into());
-                    self.line(
-                        depth + 1,
-                        &format!("<figure{}>", panel.write(self.filter())),
-                    );
-                    self.table(c, depth + 2, false);
-                    self.line(depth + 1, "</figure>");
-                    self.level -= 1;
-                    continue;
-                }
+            if let Node::Table(_) = c
+                && self.profile_allows(c, true)
+            {
+                self.level += 1;
+                let mut panel = self.el(None, None, c);
+                panel.base.push("carve-figure-panel".into());
+                self.line(
+                    depth + 1,
+                    &format!("<figure{}>", panel.write(self.filter())),
+                );
+                self.table(c, depth + 2, false);
+                self.line(depth + 1, "</figure>");
+                self.level -= 1;
+                continue;
             }
             self.block(c, depth + 1);
         }

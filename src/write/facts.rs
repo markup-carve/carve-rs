@@ -478,10 +478,10 @@ fn rows(table: V<'_>, src: &str, first_row: Option<usize>, path: &str, out: &mut
         let l = table_source_line(line, column, lines.is_empty());
         if l.starts_with('|') {
             lines.push((l, Vec::new()));
-        } else if l.starts_with('+') {
-            if let Some(last) = lines.last_mut() {
-                last.1.push(l);
-            }
+        } else if l.starts_with('+')
+            && let Some(last) = lines.last_mut()
+        {
+            last.1.push(l);
         }
     }
     let mut rows = Vec::new();
@@ -789,18 +789,18 @@ fn child_ranges(
             let start = to_content(a, false)?;
             Some((start, to_content(b, true)?))
         });
-        if let (Some(t), Some(f), Some((start, _))) = (open_text.take(), from, range) {
-            if let Some(r) = ranges.get_mut(t) {
-                *r = Some((f, start));
-            }
+        if let (Some(t), Some(f), Some((start, _))) = (open_text.take(), from, range)
+            && let Some(r) = ranges.get_mut(t)
+        {
+            *r = Some((f, start));
         }
         from = range.map(|r| r.1);
         ranges.push(range);
     }
-    if let (Some(t), Some(f)) = (open_text, from) {
-        if let Some(r) = ranges.get_mut(t) {
-            *r = Some((f, content.len()));
-        }
+    if let (Some(t), Some(f)) = (open_text, from)
+        && let Some(r) = ranges.get_mut(t)
+    {
+        *r = Some((f, content.len()));
     }
     ranges
 }
