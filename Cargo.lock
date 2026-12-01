@@ -37,6 +37,8 @@ dependencies = [
  "bumpalo",
  "caseless",
  "comrak",
+ "entities",
+ "finl_unicode",
  "flate2",
  "html5ever",
  "libc",

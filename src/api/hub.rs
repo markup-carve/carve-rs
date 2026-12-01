@@ -9,6 +9,7 @@ mod admonition_carriers;
 mod angles;
 pub(crate) mod assess;
 mod backticks;
+mod control_url;
 mod djot_frontmatter;
 pub(super) mod djot_notes;
 mod djot_space;
@@ -210,9 +211,10 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let input = recovered.map_or(input, |r| std::borrow::Cow::Owned(r.text));
     let input = input.as_ref();
     let arena = comrak::Arena::new();
-    let reread = read_document(&arena, input, &options, &sink.marker);
+    let reread = read_document(&arena, input, &options, &sink.marker, gfm);
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
+    control_url::recover_gfm(&arena, root, read, gfm);
     let shields = mapped_shields(input, read, &shields);
     title_positions::restore(root, read);
     flatten_nested_links(root);
@@ -868,6 +870,7 @@ fn read_document<'a>(
     input: &str,
     options: &comrak::Options<'_>,
     marker: &str,
+    gfm: bool,
 ) -> Reread<'a> {
     let pipes = reread::pipes::rewrite(input);
     let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
@@ -900,7 +903,14 @@ fn read_document<'a>(
         root = comrak::parse_document(arena, text, options);
     }
     let current = second.as_deref().unwrap_or(first);
-    if let Some(tree) = math_pairing::reread(arena, root, current, options) {
+    let mask = gfm
+        .then(|| control_url::mask_split_urls(current, root))
+        .flatten();
+    let parsed = mask.as_ref().map_or(current, control_url::Mask::text);
+    if mask.is_some() {
+        root = comrak::parse_document(arena, parsed, options);
+    }
+    if let Some(tree) = math_pairing::reread(arena, root, parsed, options) {
         root = tree;
     }
     if let Some(text) = &second {
@@ -909,6 +919,9 @@ fn read_document<'a>(
     let pipe = pipes.as_ref().map(|&(_, key)| key);
     if let Some(key) = pipe {
         reread::pipes::settle(root, key);
+    }
+    if let Some(mask) = mask {
+        mask.restore(root);
     }
     Reread {
         root,
@@ -1207,7 +1220,9 @@ fn autolink_destination(url: &str, in_table: bool) -> String {
             '[' if slashes % 2 == 0 => out.push_str("%5B"),
             ']' if slashes % 2 == 0 => out.push_str("%5D"),
             '|' if in_table => out.push_str("%7C"),
-            c if c.is_whitespace() && !c.is_ascii() => percent_encode(&mut out, c),
+            c if c.is_ascii_control() || (c.is_whitespace() && !c.is_ascii()) => {
+                percent_encode(&mut out, c);
+            }
             c => out.push(c),
         }
         slashes = if ch == '\\' { slashes + 1 } else { 0 };
