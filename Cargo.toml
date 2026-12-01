@@ -47,6 +47,9 @@ aho-corasick = "1"
 typed-arena = "2"
 unicode-normalization = "0.1"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [build-dependencies]
 serde_json = "1"
 
