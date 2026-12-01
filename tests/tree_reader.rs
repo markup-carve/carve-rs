@@ -42,7 +42,7 @@ fn c2_a_044_public_decoder_and_writer_see_the_replacement() {
     let written = carve::api::Carve::default()
         .write(
             &carve::api::decode_tree(xref).expect("xref tree"),
-            &Default::default(),
+            &carve::api::WriteOptions::default(),
         )
         .expect("writes");
     assert_eq!(written, "</#a\u{fffd}b>\n");
