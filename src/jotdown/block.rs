@@ -661,6 +661,9 @@ impl<'s> TreeParser<'s> {
                         0
                     }
                 }
+                Kind::ListItem { ty: Task(..), indent, .. } => {
+                    whitespace.min(indent.saturating_add(2))
+                }
                 Kind::ListItem { .. } | Kind::Definition { .. } => whitespace.min(outer_len),
                 Kind::Fenced { indent, .. } => whitespace.min(*indent),
                 _ => panic!("non-container {k:?}"),
@@ -1270,38 +1273,40 @@ impl<'s> IdentifiedBlock<'s> {
             '-' | '*' if Self::is_thematic_break(chars.clone()) => {
                 Some((Kind::Atom(ThematicBreak), indent..(indent + lt)))
             }
-            b @ ('-' | '*' | '+') => chars
-                .next()
-                .is_none_or(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
-                .then(|| {
-                let task_list = chars.next() == Some('[')
-                    && matches!(chars.next(), Some('x' | 'X' | ' '))
-                    && chars.next() == Some(']')
-                    && chars.next().is_none_or(|c| c.is_ascii_whitespace());
-                if task_list {
-                    (
-                        Kind::ListItem {
-                            indent,
-                            ty: Task(b as u8),
-                            last_blankline: false,
-                            lazy: Lazy::default(),
-                            code_fence: None,
-                        },
-                        indent..(indent + 5),
-                    )
-                } else {
-                    (
-                        Kind::ListItem {
-                            indent,
-                            ty: Unordered(b as u8),
-                            last_blankline: false,
-                            lazy: Lazy::default(),
-                            code_fence: None,
-                        },
-                        indent..(indent + 1),
-                    )
-                }
-            }),
+            b @ ('-' | '*' | '+') => {
+                let separator = chars.next();
+                separator
+                    .is_none_or(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
+                    .then(|| {
+                        let task_list = separator == Some(' ') && chars.next() == Some('[')
+                            && matches!(chars.next(), Some('x' | 'X' | ' '))
+                            && chars.next() == Some(']')
+                            && chars.next().is_none_or(|c| c.is_ascii_whitespace());
+                        if task_list {
+                            (
+                                Kind::ListItem {
+                                    indent,
+                                    ty: Task(b as u8),
+                                    last_blankline: false,
+                                    lazy: Lazy::default(),
+                                    code_fence: None,
+                                },
+                                indent..(indent + 5),
+                            )
+                        } else {
+                            (
+                                Kind::ListItem {
+                                    indent,
+                                    ty: Unordered(b as u8),
+                                    last_blankline: false,
+                                    lazy: Lazy::default(),
+                                    code_fence: None,
+                                },
+                                indent..(indent + 1),
+                            )
+                        }
+                    })
+            },
             ':' if chars.clone().next().is_none_or(|c| c.is_ascii_whitespace()) => Some((
                 Kind::ListItem {
                     indent,
