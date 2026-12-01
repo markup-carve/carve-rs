@@ -58,31 +58,83 @@ fn simple_headings(doc: N<'_>, source: &str, w: &Writer<'_>) -> Option<Headings>
     Some(found)
 }
 
-fn written_headings(doc: N<'_>) -> Headings {
-    let mut found = Headings::new();
-    let mut pending = vec![doc];
-    while let Some(node) = pending.pop() {
-        if ty(node) == "heading" {
-            let key: String = fold_label(&node::plain_text(children(node)))
-                .nfc()
-                .collect();
-            if !key.is_empty() {
-                // A heading with no ID still wins its label and resolves to no target.
-                let id = node
-                    .get("attrs")
-                    .and_then(|attrs| attrs.get("id"))
-                    .and_then(V::as_str)
-                    .or_else(|| s(node, "generatedId"));
-                found
-                    .entry(key)
-                    .or_insert_with(|| id.map(|id| format!("#{id}")));
-            }
+struct HeadingWalk<'t> {
+    found: Headings,
+    definitions: HashMap<String, N<'t>>,
+    notes: Vec<N<'t>>,
+    seen: HashSet<usize>,
+}
+
+impl<'t> HeadingWalk<'t> {
+    fn queue(&mut self, note: Option<N<'t>>) {
+        if let Some(note) = note
+            && self.seen.insert(id(note))
+        {
+            self.notes.push(note);
         }
-        node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter().rev());
-        });
     }
-    found
+
+    fn scan(&mut self, root: N<'t>) {
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            match ty(node) {
+                "footnote" | "snippet_definition" => continue,
+                "footnote_ref" => {
+                    self.queue(s(node, "key").and_then(|key| self.definitions.get(key).copied()));
+                    continue;
+                }
+                "inline_footnote" => {
+                    self.queue(Some(node));
+                    continue;
+                }
+                "heading" => {
+                    let key: String = fold_label(&node::plain_text(children(node)))
+                        .nfc()
+                        .collect();
+                    if !key.is_empty() {
+                        // A heading with no ID still wins its label and resolves to no target.
+                        let heading_id = node
+                            .get("attrs")
+                            .and_then(|attrs| attrs.get("id"))
+                            .and_then(V::as_str)
+                            .or_else(|| s(node, "generatedId"));
+                        self.found.entry(key).or_insert_with(|| {
+                            heading_id.map(|heading_id| format!("#{heading_id}"))
+                        });
+                    }
+                }
+                _ => {}
+            }
+            node::for_each_slot(node, true, &mut |slot, _, _| {
+                pending.extend(slot.iter().rev());
+            });
+        }
+    }
+}
+
+fn written_headings(doc: N<'_>) -> Headings {
+    let mut walk = HeadingWalk {
+        found: Headings::new(),
+        definitions: HashMap::new(),
+        notes: Vec::new(),
+        seen: HashSet::new(),
+    };
+    for child in children(doc) {
+        if ty(child) == "footnote"
+            && let Some(key) = s(child, "key")
+        {
+            walk.definitions.entry(key.to_string()).or_insert(child);
+        }
+    }
+    walk.scan(doc);
+    let mut at = 0;
+    while let Some(note) = walk.notes.get(at).copied() {
+        at += 1;
+        for child in children(note) {
+            walk.scan(child);
+        }
+    }
+    walk.found
 }
 
 fn heading_key(key: &str, arena: &crate::Arena) -> String {
