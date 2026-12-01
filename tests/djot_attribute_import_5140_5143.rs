@@ -1,0 +1,30 @@
+use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+
+fn imported(source: &str) -> String {
+    let carve = Carve::new();
+    let tree = carve
+        .import_from(
+            source,
+            ImportFormat::Djot,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .unwrap()
+        .tree;
+    carve
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap()
+        .output
+}
+
+#[test]
+fn punctuation_in_shorthand_ids_reaches_each_host() {
+    for (source, expected) in [
+        ("word{#a;b}\n", "[word]{id=\"a;b\"}\n"),
+        ("[word]{#a;b}\n", "[word]{id=\"a;b\"}\n"),
+        ("*word*{#a;b}\n", "*word*{id=\"a;b\"}\n"),
+        ("[word](url){#a;b}\n", "[word](url){id=\"a;b\"}\n"),
+    ] {
+        assert_eq!(imported(source), expected, "{source:?}");
+    }
+}

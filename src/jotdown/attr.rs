@@ -895,10 +895,10 @@ impl State {
             CommentFirst | Comment | CommentNewline => Comment,
             ClassFirst if is_name(c) => Class,
             ClassFirst => Invalid,
-            IdentifierFirst if is_name(c) => Identifier,
+            IdentifierFirst if is_id_char(c) => Identifier,
             IdentifierFirst => Invalid,
             s @ (Class | Value) if is_name(c) => s,
-            Identifier if is_name(c) => Identifier,
+            Identifier if is_id_char(c) => Identifier,
             Class | Identifier | Value if c.is_ascii_whitespace() => Whitespace,
             Class | Identifier | Value if c == b'}' => Done,
             Class | Identifier | Value => Invalid,
@@ -946,4 +946,15 @@ fn value_part(state: State, content: &str) -> &str {
 
 pub(crate) fn is_name(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b':' | b'_' | b'-')
+}
+
+/// djot.js accepts punctuation in shorthand ids except its delimiter characters.
+fn is_id_char(c: u8) -> bool {
+    !c.is_ascii_whitespace()
+        && !matches!(
+            c,
+            b']' | b'[' | b'~' | b'!' | b'@' | b'#' | b'$' | b'%' | b'^' | b'&'
+                | b'*' | b'(' | b')' | b'{' | b'}' | b'`' | b',' | b'.' | b'<'
+                | b'>' | b'\\' | b'|' | b'=' | b'+' | b'/' | b'?'
+        )
 }
