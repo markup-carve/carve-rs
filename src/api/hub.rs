@@ -240,8 +240,14 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
             }
         }
     }
-    if gfm && (read.contains('[') || read.contains('<')) {
-        sink.references = super::gfm::collect(root, read, &shields);
+    // `CommonMark` has no notes, so only a definition, an autolink or an empty title changes what the scan restores.
+    let scan = if gfm {
+        read.contains('[')
+    } else {
+        read.contains("]:") || read.contains("\"\"") || read.contains("''") || read.contains("()")
+    };
+    if scan || read.contains('<') {
+        sink.references = super::gfm::collect(root, read, &shields, gfm);
         if reread.text.is_some() {
             sink.references.read_back(|text| reread.read_back(text));
         }
@@ -2553,8 +2559,8 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         }
         if sink.gfm {
             attach_list_comments(children);
-            super::gfm::restore(children, &sink.references, sink.math == Math::On);
         }
+        super::gfm::restore(children, &sink.references, sink.math == Math::On);
         if sink.math == Math::On {
             math_code::separate(children);
         }

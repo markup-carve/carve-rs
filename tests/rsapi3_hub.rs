@@ -166,7 +166,12 @@ fn codes(from: &str, source: &str) -> Vec<String> {
 #[test]
 fn empty_items_are_a_marker_and_a_comment() {
     let cases = [
-        ("markdown", "- [r]: https://e\n\n\n  a\n", "- %%\n\na\n"),
+        // carve#7258: the definition keeps its CommonMark form.
+        (
+            "markdown",
+            "- [r]: https://e\n\n\n  a\n",
+            "- %%\n\na\n\n[r]: https://e\n",
+        ),
         ("markdown", "-\n\na\n", "- %%\n\na\n"),
         ("markdown", "- a\n-\n", "- a\n- %%\n"),
         ("markdown", "1.\n2. b\n", ". %%\n. b\n"),

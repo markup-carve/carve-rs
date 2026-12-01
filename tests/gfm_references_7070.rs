@@ -244,8 +244,19 @@ fn definition_scan_follows_commonmark_definition_syntax() {
             &LossOptions::default(),
         )
         .unwrap();
+    // C2-W-056: a definition title spans one line, so the reference stays inline,
+    // as carve-js writes it (carve#7258).
     assert!(
         multiline
+            .diagnostics
+            .iter()
+            .any(|entry| entry.code == "field-unspellable"
+                && entry.path.as_deref() == Some("/children/0/children/0/tooltip")),
+        "{:?}",
+        multiline.diagnostics
+    );
+    assert!(
+        !multiline
             .diagnostics
             .iter()
             .any(|entry| entry.code == "structure-unspellable"),

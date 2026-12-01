@@ -103,7 +103,8 @@ impl Evidence {
     }
 }
 
-pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize]) -> Evidence {
+/// `gfm` false reads `CommonMark`, which has no notes.
+pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize], gfm: bool) -> Evidence {
     let mut evidence = Evidence::default();
     let mut starts = vec![0];
     for (at, byte) in source.bytes().enumerate() {
@@ -155,13 +156,15 @@ pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize]) -> Eviden
     }
     let text_lines = literal_lines.clone();
     literal_lines.extend(&code_lines);
-    evidence.notes = note_definitions(source, &literal_lines);
+    if gfm {
+        evidence.notes = note_definitions(source, &literal_lines);
+    }
     let (definitions, assessed) =
-        scan_definitions(&lines, &code_lines, &text_lines, &literal_lines);
+        scan_definitions(&lines, &code_lines, &text_lines, &literal_lines, gfm);
     evidence.definitions = definitions;
     evidence.assessed = assessed;
     resolve_reference_keys(&mut evidence);
-    drop_unspellable_definitions(&mut evidence);
+    drop_unspellable_definitions(&mut evidence, gfm);
     evidence
 }
 
@@ -188,6 +191,7 @@ fn scan_definitions(
     code_lines: &HashSet<usize>,
     text_lines: &HashSet<usize>,
     literal_lines: &HashSet<usize>,
+    gfm: bool,
 ) -> (Vec<Definition>, Vec<(usize, usize, String)>) {
     let mut definitions = Vec::new();
     let mut assessed = Vec::new();
@@ -210,7 +214,7 @@ fn scan_definitions(
             open = true;
             continue;
         }
-        let Some(definition) = definition_at(lines, at - 1, literal_lines) else {
+        let Some(definition) = definition_at(lines, at - 1, literal_lines, gfm) else {
             open = true;
             continue;
         };
@@ -252,10 +256,17 @@ fn closes_block(content: &str) -> bool {
 }
 
 /// A destination with whitespace has no definition spelling; its references stay inline links.
-fn drop_unspellable_definitions(evidence: &mut Evidence) {
+fn drop_unspellable_definitions(evidence: &mut Evidence, gfm: bool) {
     let mut dropped = HashSet::new();
     evidence.definitions.retain(|definition| {
-        let keep = !definition.href.contains([' ', '\t', '\n', '\r']);
+        // C2-W-056: a title spans one line. A `CommonMark` `[^x]:` definition would
+        // read back as a Carve note. References to either stay inline.
+        let keep = !definition.href.contains([' ', '\t', '\n', '\r'])
+            && !definition
+                .tooltip
+                .as_ref()
+                .is_some_and(|tooltip| tooltip.contains(['\n', '\r']))
+            && (gfm || !definition.key.starts_with('^'));
         if !keep {
             dropped.insert(definition.key.to_lowercase());
         }
@@ -667,12 +678,18 @@ fn unescape(value: &str) -> String {
     out
 }
 
-fn definition_at(lines: &[&str], at: usize, literal_lines: &HashSet<usize>) -> Option<Definition> {
+fn definition_at(
+    lines: &[&str],
+    at: usize,
+    literal_lines: &HashSet<usize>,
+    gfm: bool,
+) -> Option<Definition> {
     let mut text = source_content(lines.get(at)?);
     while let Some(after) = list_marker(text) {
         text = after.trim_start();
     }
-    if !text.starts_with('[') || text.starts_with("[^") {
+    // A GFM `[^x]:` line is a note; in `CommonMark` it is a definition.
+    if !text.starts_with('[') || (gfm && text.starts_with("[^")) {
         return None;
     }
     let (candidate, end) = definition_label(lines, at, text, literal_lines)?;
@@ -1039,7 +1056,7 @@ pub(super) fn restore_expansion_references(children: &mut [Value], source: &str)
     let arena = comrak::Arena::new();
     let options = super::hub::markdown_options(source, true);
     let root = comrak::parse_document(&arena, source, &options);
-    let evidence = collect(root, source, &[]);
+    let evidence = collect(root, source, &[], true);
     let keys: HashMap<String, &str> = evidence
         .definitions
         .iter()
