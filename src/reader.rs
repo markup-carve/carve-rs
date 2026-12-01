@@ -60,6 +60,11 @@ impl ReadTree {
     pub fn into_document(self) -> owned::Document {
         self.document
     }
+
+    /// The owned AST and the wire form after the reader's NUL replacement.
+    pub(crate) fn into_parts(self) -> (owned::Document, Value) {
+        (self.document, self.wire)
+    }
 }
 
 fn reader(path: &str, reason: &str) -> TreeError {

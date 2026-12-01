@@ -332,8 +332,15 @@ impl Tree {
     /// Reads JSON text; a bare tree keeps the text as its wire form, an
     /// envelope keeps its `document` with the envelope's declarations lifted.
     fn read(json: &str, top: Option<String>) -> Result<Self, Error> {
-        let read = crate::reader::read_tree_json(json)?;
-        let (bare, canonical) = match crate::api::deep_json(json) {
+        let (document, wire) = crate::reader::read_tree_json(json)?.into_parts();
+        // C2-A-044: a NUL escape keeps the replaced wire form, not the input text.
+        let nul = json.contains("\\u0000");
+        let value = if nul {
+            Ok(wire)
+        } else {
+            crate::api::deep_json(json)
+        };
+        let (bare, canonical) = match value {
             Ok(Value::Object(mut envelope)) if envelope.contains_key("document") => (
                 envelope
                     .remove("document")
@@ -346,10 +353,11 @@ impl Tree {
                     }),
                 true,
             ),
+            Ok(value) if nul => (crate::tree_number::to_string(&value), false),
             _ => (json.trim().to_string(), false),
         };
         Ok(Self {
-            document: read.into_document().into(),
+            document: document.into(),
             json: bare.into(),
             canonical,
             top,
