@@ -193,6 +193,9 @@ pub struct Tree {
     /// The `headingIds` value this engine's parse resolved the tree with,
     /// which its generated ids carry; a decoded tree has none (carve#7175).
     heading_ids: Option<crate::options::HeadingIds>,
+    /// The UTF-8 length of the JSON text a decoded tree was read from: its
+    /// claimed source length cannot scale a render budget past it (C2-H-201).
+    json_source_len: Option<usize>,
 }
 
 /// The owned AST, or the importer's JSON value decoded on first use: an
@@ -308,12 +311,18 @@ impl Tree {
             top,
             sources,
             heading_ids: Some(heading_ids),
+            json_source_len: None,
         }
     }
 
     /// The `headingIds` value the engine's own parse resolved this tree with.
     pub(crate) const fn resolved_heading_ids(&self) -> Option<crate::options::HeadingIds> {
         self.heading_ids
+    }
+
+    /// See [`Tree::json_source_len`](Tree).
+    pub(crate) const fn json_source_len(&self) -> Option<usize> {
+        self.json_source_len
     }
 
     /// The id of the top-level document, which [`include_dependencies`]
@@ -332,8 +341,15 @@ impl Tree {
     /// Reads JSON text; a bare tree keeps the text as its wire form, an
     /// envelope keeps its `document` with the envelope's declarations lifted.
     fn read(json: &str, top: Option<String>) -> Result<Self, Error> {
-        let read = crate::reader::read_tree_json(json)?;
-        let (bare, canonical) = match crate::api::deep_json(json) {
+        let (document, wire) = crate::reader::read_tree_json(json)?.into_parts();
+        // C2-A-044: a NUL escape keeps the replaced wire form, not the input text.
+        let nul = json.contains("\\u0000");
+        let value = if nul {
+            Ok(wire)
+        } else {
+            crate::api::deep_json(json)
+        };
+        let (bare, canonical) = match value {
             Ok(Value::Object(mut envelope)) if envelope.contains_key("document") => (
                 envelope
                     .remove("document")
@@ -346,15 +362,17 @@ impl Tree {
                     }),
                 true,
             ),
+            Ok(value) if nul => (crate::tree_number::to_string(&value), false),
             _ => (json.trim().to_string(), false),
         };
         Ok(Self {
-            document: read.into_document().into(),
+            document: document.into(),
             json: bare.into(),
             canonical,
             top,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: Some(json.len()),
         })
     }
 
@@ -402,6 +420,7 @@ impl Tree {
             top: None,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: None,
         }
     }
 
@@ -427,6 +446,7 @@ impl Tree {
             top,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: None,
         })
     }
 
@@ -446,6 +466,7 @@ impl Tree {
             top,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: None,
         })
     }
 
@@ -459,6 +480,7 @@ impl Tree {
             top,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: None,
         }
     }
 
@@ -472,6 +494,7 @@ impl Tree {
             top,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: None,
         }
     }
 }

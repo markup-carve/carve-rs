@@ -4,7 +4,7 @@
 
 use super::{
     CrossrefStyle, HeadingNumbersOptions, count_heading, freeze_heading_link, heading_link_targets,
-    heading_title, nest, number_xrefs_json, place_toc, rewrite, title_xref_key, visit, visit_read,
+    heading_title, nest, number_xrefs_json, rewrite, title_xref_key, visit, visit_read,
 };
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Attrs, Node};
@@ -448,8 +448,33 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles) {
     });
 }
 
+type Entry = (u8, String, Vec<Node>);
+
+const PLACEMENT_BUDGET_BYTES: usize = 1_000_000;
+const PLACEMENT_BUDGET_FACTOR: usize = 8;
+/// What `declare` adds to the carve-js view before it measures it.
+const PLACEMENT_DECLARATION: &str = r#"{"name":"carve.tocPlacement","version":"1","required":false,"slots":["title","body","list"]}"#;
+
+/// One window's list, shared by every placement of that window, and what
+/// writing it once costs (carve#7241).
+struct Plan {
+    list: Option<Node>,
+    list_json: Option<Value>,
+    cost: usize,
+    entries: usize,
+}
+
+/// The placements of one document: every placement draws on one output budget.
+struct Placer<'e> {
+    entries: &'e [Entry],
+    repeated: bool,
+    plans: HashMap<(u8, u8), Plan>,
+    left: usize,
+    open_levels: Vec<u8>,
+}
+
 pub(super) fn place_tocs(doc: &mut owned::Document) {
-    let entries: Vec<(u8, String, Vec<Node>)> = doc
+    let entries: Vec<Entry> = doc
         .children
         .iter()
         .filter_map(|node| {
@@ -460,60 +485,339 @@ pub(super) fn place_tocs(doc: &mut owned::Document) {
             Some((level, heading_id(h)?, derived(&h.children)))
         })
         .collect();
-    let mut json_entries = None;
-    let mut entries_json = || {
-        json_entries
-            .get_or_insert_with(|| {
-                entries
-                    .iter()
-                    .map(|(level, id, title)| (*level, id.clone(), to_json(title)))
-                    .collect::<Vec<_>>()
-            })
-            .clone()
+    let directives: usize = doc.children.iter().map(count_tocs).sum();
+    if directives == 0 {
+        return;
+    }
+    let mut placer = Placer {
+        entries: &entries,
+        repeated: directives > 1,
+        plans: HashMap::new(),
+        left: placement_budget(doc, directives),
+        open_levels: Vec::new(),
     };
-    walk(&mut doc.children, false, &mut |at| match at {
-        At::Node(node) => {
-            if !matches!(&*node, Node::Directive(d) if d.kind == DirectiveKind::Toc) {
-                return true;
-            }
-            if let Node::Directive(d) = &mut *node
-                && !needs_json(&d.children)
-                && !d.title.as_deref().is_some_and(needs_json)
-            {
-                *node = placed(d, &entries);
-                return false;
-            }
-            let entries = entries_json();
-            if let Ok(mut value) = serde_json::to_value(&*node) {
-                // The JSON walk also places a toc directive inside the new slots.
-                visit(&mut value, &mut |n| place_toc(n, &entries));
-                if let Ok(next) = serde_json::from_value(value) {
-                    *node = next;
-                }
-            }
-            false
-        }
-        At::Slots(slots) => {
-            let entries = entries_json();
-            visit(slots, &mut |n| place_toc(n, &entries));
-            true
-        }
-    });
+    for node in &mut doc.children {
+        placer.node(node, 1);
+    }
 }
 
-/// Whether a toc directive body needs the JSON walk: it holds another toc
-/// directive or extension slots that the walk would enter.
-fn needs_json(nodes: &[Node]) -> bool {
-    nodes.iter().any(|node| {
-        matches!(node, Node::Directive(d) if d.kind == DirectiveKind::Toc)
-            || matches!(node, Node::BlockExtension(e) if e.slots.is_some())
-            || matches!(node, Node::InlineExtension(e) if e.slots.is_some())
-            || {
-                let mut found = false;
-                node.for_each_child(&mut |c| found = found || needs_json(std::slice::from_ref(c)));
-                found
+/// carve-js bounds repeated placements by the smaller of the claimed source
+/// length and the view's JSON, since a supplied tree may claim any length.
+fn placement_budget(doc: &owned::Document, directives: usize) -> usize {
+    let source = usize::try_from(doc.src_byte_length.unwrap_or(0)).unwrap_or(0);
+    // Below this the floor wins whatever the view measures.
+    let bytes = if directives == 1
+        || source.saturating_mul(PLACEMENT_BUDGET_FACTOR) <= PLACEMENT_BUDGET_BYTES
+    {
+        source
+    } else {
+        source.min(declared_view_length(doc))
+    };
+    PLACEMENT_BUDGET_BYTES.max(PLACEMENT_BUDGET_FACTOR.saturating_mul(bytes))
+}
+
+fn declared_view_length(doc: &owned::Document) -> usize {
+    let length = serde_json::to_vec(doc).map_or(usize::MAX, |json| json.len());
+    match &doc.extensions {
+        None => length + r#","extensions":[]"#.len() + PLACEMENT_DECLARATION.len(),
+        Some(Value::Array(list)) if list.is_empty() => length + PLACEMENT_DECLARATION.len(),
+        Some(Value::Array(list))
+            if !list
+                .iter()
+                .any(|e| e.get("name").and_then(Value::as_str) == Some("carve.tocPlacement")) =>
+        {
+            length + 1 + PLACEMENT_DECLARATION.len()
+        }
+        Some(_) => length,
+    }
+}
+
+fn is_toc(node: &Node) -> bool {
+    matches!(node, Node::Directive(d) if d.kind == DirectiveKind::Toc)
+}
+
+/// The toc directives below `node`, slots included, fallbacks not.
+fn count_tocs(node: &Node) -> usize {
+    let mut count = usize::from(is_toc(node));
+    match node {
+        Node::BlockExtension(e) => {
+            count += e.children.iter().map(count_tocs).sum::<usize>();
+            count += e.slots.as_ref().map_or(0, count_json_tocs);
+        }
+        Node::InlineExtension(e) => {
+            count += e.children.iter().map(count_tocs).sum::<usize>();
+            count += e.slots.as_ref().map_or(0, count_json_tocs);
+        }
+        _ => node.for_each_child(&mut |child| count += count_tocs(child)),
+    }
+    count
+}
+
+fn count_json_tocs(value: &Value) -> usize {
+    match value {
+        Value::Array(items) => items.iter().map(count_json_tocs).sum(),
+        Value::Object(map) => {
+            let toc = map.get("type").and_then(Value::as_str) == Some("directive")
+                && map.get("kind").and_then(Value::as_str) == Some("toc");
+            usize::from(toc)
+                + map
+                    .iter()
+                    .filter(|(key, _)| !is_not_children(key))
+                    .map(|(_, child)| count_json_tocs(child))
+                    .sum::<usize>()
+        }
+        _ => 0,
+    }
+}
+
+/// The keys carve-js `rewriteTree` does not enter, with `fallback`.
+fn is_not_children(key: &str) -> bool {
+    matches!(
+        key,
+        "pos"
+            | "segments"
+            | "attrs"
+            | "data"
+            | "metadata"
+            | "source"
+            | "payload"
+            | "props"
+            | "fallback"
+    )
+}
+
+impl Placer<'_> {
+    /// Places the toc directives at and below `node`; `ancestors` counts the
+    /// nodes above it, the document included.
+    fn node(&mut self, node: &mut Node, ancestors: usize) {
+        if ancestors == 1
+            && let Node::Heading(h) = &*node
+        {
+            let level = u8::try_from(h.level).unwrap_or(0);
+            while self.open_levels.last().is_some_and(|open| *open >= level) {
+                self.open_levels.pop();
             }
-    })
+            self.open_levels.push(level);
+        }
+        if let Node::Directive(d) = node
+            && d.kind == DirectiveKind::Toc
+        {
+            // The authored body renders before this nav: nested placements first, then this one.
+            let fallback_body = d.children.clone();
+            for child in &mut d.children {
+                self.node(child, ancestors + 1);
+            }
+            let depth = self.open_levels.len() + ancestors - 1;
+            *node = self.placed(d, depth, fallback_body);
+            return;
+        }
+        let slots = match node {
+            Node::BlockExtension(e) => {
+                for child in &mut e.children {
+                    self.node(child, ancestors + 1);
+                }
+                e.slots.as_mut()
+            }
+            Node::InlineExtension(e) => {
+                for child in &mut e.children {
+                    self.node(child, ancestors + 1);
+                }
+                e.slots.as_mut()
+            }
+            _ => {
+                node.for_each_child_mut(&mut |child| self.node(child, ancestors + 1));
+                None
+            }
+        };
+        if let Some(Value::Object(slots)) = slots {
+            for slot in slots.values_mut() {
+                self.slot(slot, ancestors + 1);
+            }
+        }
+    }
+
+    /// Extension slots stay JSON; a slot node holding a toc directive takes
+    /// the typed walk.
+    fn slot(&mut self, slot: &mut Value, ancestors: usize) {
+        let Value::Array(items) = slot else {
+            return;
+        };
+        for item in items {
+            if count_json_tocs(item) == 0 {
+                continue;
+            }
+            if let Ok(mut node) = serde_json::from_value::<Node>(item.clone()) {
+                self.node(&mut node, ancestors);
+                if let Ok(value) = serde_json::to_value(&node) {
+                    *item = value;
+                }
+            }
+        }
+    }
+
+    fn plan(&mut self, low: u8, high: u8) -> &Plan {
+        let (entries, repeated) = (self.entries, self.repeated);
+        self.plans.entry((low, high)).or_insert_with(|| {
+            let selected: Vec<_> = entries
+                .iter()
+                .filter(|(level, _, _)| *level >= low && *level <= high)
+                .collect();
+            let list = list(&selected);
+            let list_json = list.as_ref().and_then(|l| serde_json::to_value(l).ok());
+            let cost = match (&list_json, repeated) {
+                (Some(json), true) => simple_list_cost(&selected, low).unwrap_or_else(|| {
+                    json_length(&strip_positions(json.clone())).saturating_mul(6) + 512
+                }),
+                _ => 0,
+            };
+            Plan {
+                list,
+                list_json,
+                cost,
+                entries: selected.len(),
+            }
+        })
+    }
+
+    /// A `toc` directive as the placed table of contents, charging its list to the budget.
+    fn placed(&mut self, d: &mut owned::Directive, depth: usize, fallback_body: Vec<Node>) -> Node {
+        let authored = if d.attrs.is_none() && d.title.is_none() && d.group_label.is_none() {
+            0
+        } else {
+            json_length(&json!([d.attrs, d.title, d.group_label])).saturating_mul(6)
+        };
+        let mut attrs = d.attrs.take().map(|a| *a).unwrap_or_default();
+        let (low, high) = window(&attrs);
+        let left = self.left;
+        let plan = self.plan(low, high);
+        let cost = plan.cost + 2 * depth * plan.entries + authored;
+        let included = plan.list.is_some() && cost <= left;
+        let (list, list_json) = if included {
+            (plan.list.clone(), plan.list_json.clone())
+        } else {
+            (None, None)
+        };
+        if included {
+            self.left -= cost;
+        }
+        attrs.classes.retain(|c| c != "toc");
+        attrs.classes.insert(0, "toc".into());
+        attrs
+            .key_values
+            .retain(|(k, _)| !matches!(k.as_str(), "from" | "to" | "depth"));
+        let title = d.title.take().unwrap_or_default();
+        let body = std::mem::take(&mut d.children);
+        let mut slots = Map::new();
+        slots.insert("title".into(), Value::Array(to_json(&title)));
+        slots.insert("body".into(), Value::Array(to_json(&body)));
+        slots.insert("list".into(), Value::Array(list_json.into_iter().collect()));
+        let mut fallback = Vec::new();
+        if !title.is_empty() {
+            fallback.push(Node::Paragraph(Box::new(owned::Paragraph {
+                children: vec![Node::Strong(Box::new(owned::Strong {
+                    children: title,
+                    ..Default::default()
+                }))],
+                ..Default::default()
+            })));
+        }
+        fallback.extend(fallback_body);
+        fallback.extend(list);
+        Node::BlockExtension(Box::new(owned::BlockExtension {
+            name: "carve.tocPlacement".into(),
+            version: "1".into(),
+            attrs: Some(Box::new(attrs)),
+            slots: Some(Value::Object(slots)),
+            fallback,
+            props: d
+                .group_label
+                .take()
+                .map(|label| json!({"label": label.as_str()})),
+            ..Default::default()
+        }))
+    }
+}
+
+/// The headings window of `{depth=N}` or `{from=X to=Y}`.
+fn window(attrs: &Attrs) -> (u8, u8) {
+    let value = |key: &str| {
+        attrs
+            .key_values
+            .iter()
+            .find(|(k, _)| k == key)
+            .and_then(|(_, v)| v.parse::<u8>().ok())
+            .map(|n| n.clamp(1, 6))
+    };
+    if value("from").is_some() || value("to").is_some() {
+        let a = value("from").unwrap_or(1);
+        let b = value("to").unwrap_or(6);
+        (a.min(b), a.max(b))
+    } else {
+        (1, value("depth").unwrap_or(6))
+    }
+}
+
+/// The written bytes of a list of safe ids and plain safe text: link and item
+/// tags, a line break and indentation per entry, a nested list's open and close.
+fn simple_list_cost(selected: &[&Entry], low: u8) -> Option<usize> {
+    let mut cost = 64;
+    let mut previous = 0;
+    for (level, id, title) in selected {
+        if !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return None;
+        }
+        let mut text = 0;
+        for inline in title {
+            text += safe_text_len(inline)?;
+        }
+        cost += id.len() + text + 42 + 2 * usize::from(level.saturating_sub(low));
+        if previous != 0 && *level > previous {
+            cost += 30;
+        }
+        previous = *level;
+    }
+    Some(cost)
+}
+
+/// The length of a plain text node of letters, digits, spaces and `_`.
+fn safe_text_len(inline: &Node) -> Option<usize> {
+    let Node::Text(t) = inline else {
+        return None;
+    };
+    let plain = t.attrs.is_none()
+        && t.data.is_none()
+        && t.dir.is_none()
+        && t.lang.is_none()
+        && t.metadata.is_none();
+    let safe = t
+        .value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b' ' || b == b'_');
+    (plain && safe).then(|| t.value.len())
+}
+
+/// The JSON without positions: they do not render in the list.
+fn strip_positions(mut value: Value) -> Value {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            Value::Object(map) => {
+                map.remove("pos");
+                map.remove("segments");
+                map.values_mut().for_each(strip);
+            }
+            _ => {}
+        }
+    }
+    strip(&mut value);
+    value
+}
+
+fn json_length(value: &Value) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |json| json.len())
 }
 
 /// [`super::list_node`] of owned entries, unordered.
@@ -553,71 +857,4 @@ fn list(entries: &[&(u8, String, Vec<Node>)]) -> Option<Node> {
             }
         },
     )
-}
-
-/// [`place_toc`] on an owned directive whose body needs no JSON walk.
-fn placed(d: &mut owned::Directive, entries: &[(u8, String, Vec<Node>)]) -> Node {
-    let mut attrs = d.attrs.take().map(|a| *a).unwrap_or_default();
-    let value = |key: &str| {
-        attrs
-            .key_values
-            .iter()
-            .find(|(k, _)| k == key)
-            .and_then(|(_, v)| v.parse::<u8>().ok())
-            .map(|n| n.clamp(1, 6))
-    };
-    let (low, high) = if value("from").is_some() || value("to").is_some() {
-        let a = value("from").unwrap_or(1);
-        let b = value("to").unwrap_or(6);
-        (a.min(b), a.max(b))
-    } else {
-        (1, value("depth").unwrap_or(6))
-    };
-    let selected: Vec<_> = entries
-        .iter()
-        .filter(|(level, _, _)| *level >= low && *level <= high)
-        .collect();
-    let list = list(&selected);
-    attrs.classes.retain(|c| c != "toc");
-    attrs.classes.insert(0, "toc".into());
-    attrs
-        .key_values
-        .retain(|(k, _)| !matches!(k.as_str(), "from" | "to" | "depth"));
-    let title = d.title.take().unwrap_or_default();
-    let body = std::mem::take(&mut d.children);
-    let mut slots = Map::new();
-    slots.insert("title".into(), Value::Array(to_json(&title)));
-    slots.insert("body".into(), Value::Array(to_json(&body)));
-    slots.insert(
-        "list".into(),
-        Value::Array(
-            list.iter()
-                .filter_map(|l| serde_json::to_value(l).ok())
-                .collect(),
-        ),
-    );
-    let mut fallback = Vec::new();
-    if !title.is_empty() {
-        fallback.push(Node::Paragraph(Box::new(owned::Paragraph {
-            children: vec![Node::Strong(Box::new(owned::Strong {
-                children: title,
-                ..Default::default()
-            }))],
-            ..Default::default()
-        })));
-    }
-    fallback.extend(body);
-    fallback.extend(list);
-    Node::BlockExtension(Box::new(owned::BlockExtension {
-        name: "carve.tocPlacement".into(),
-        version: "1".into(),
-        attrs: Some(Box::new(attrs)),
-        slots: Some(Value::Object(slots)),
-        fallback,
-        props: d
-            .group_label
-            .take()
-            .map(|label| json!({"label": label.as_str()})),
-        ..Default::default()
-    }))
 }

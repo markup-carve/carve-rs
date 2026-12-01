@@ -413,27 +413,31 @@ fn check_value(
     match value {
         Value::Object(object) => {
             check_raw_html(object, source, outputs, ids, aliases, links);
-            let key = match object.get("type").and_then(Value::as_str) {
-                Some("link") => Some("href"),
+            let kind = object.get("type").and_then(Value::as_str);
+            let key = match kind {
+                Some("link" | "link_reference_definition") => Some("href"),
                 Some("image") => Some("src"),
                 _ => None,
             };
+            // A reference use writes its definition's destination, so only the definition reports it.
+            let reference_use =
+                kind != Some("link_reference_definition") && object.get("key").is_some();
             if let Some(key) = key {
                 if let Some(destination) = object
                     .get(key)
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                 {
-                    if let Some((href, mut check, _)) =
+                    if let Some((href, check, _)) =
                         inspect_link(destination, source, outputs, ids, aliases)
                     {
-                        if href != destination && object.get("ref").is_some() {
-                            check = json!({"target":destination,"status":"unresolved","reason":"reference link needs manual rewrite"});
-                        } else if href != destination {
+                        if href != destination {
                             object.insert(key.to_owned(), Value::String(href));
                             *changed = true;
                         }
-                        links.push(check);
+                        if !reference_use {
+                            links.push(check);
+                        }
                     }
                 }
             }

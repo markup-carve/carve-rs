@@ -167,6 +167,17 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
     }
 }
 
+/// `CommonMark` has no notes, so only a definition, an autolink or an empty title
+/// changes what the reference scan restores there.
+fn wants_reference_scan(read: &str, gfm: bool) -> bool {
+    let scan = if gfm {
+        read.contains('[')
+    } else {
+        read.contains("]:") || read.contains("\"\"") || read.contains("''") || read.contains("()")
+    };
+    scan || read.contains('<')
+}
+
 pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'static> {
     let mut o = comrak::Options::default();
     // comrak skips a leading U+FEFF before its frontmatter scan (carve#6447).
@@ -240,8 +251,8 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
             }
         }
     }
-    if gfm && (read.contains('[') || read.contains('<')) {
-        sink.references = super::gfm::collect(root, read, &shields);
+    if wants_reference_scan(read, gfm) {
+        sink.references = super::gfm::collect(root, read, &shields, gfm);
         if reread.text.is_some() {
             sink.references.read_back(|text| reread.read_back(text));
         }
@@ -2553,8 +2564,8 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         }
         if sink.gfm {
             attach_list_comments(children);
-            super::gfm::restore(children, &sink.references, sink.math == Math::On);
         }
+        super::gfm::restore(children, &sink.references, sink.math == Math::On);
         if sink.math == Math::On {
             math_code::separate(children);
         }

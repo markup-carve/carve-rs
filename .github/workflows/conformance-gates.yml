@@ -1,0 +1,24 @@
+name: Conformance gates
+
+# The carve conformance ratchet and frozen sweep corpus (markup-carve/carve, .github/workflows/engine-gates.yml):
+# a pull request fails when a readiness case that passes on main stops passing, or when a frozen sweep case stops
+# matching. Main pushes store the main replay for pull requests; the schedule replays the full sweep corpus.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write # the per-PR delta comment
+
+jobs:
+  gates:
+    uses: markup-carve/carve/.github/workflows/engine-gates.yml@main
+    with:
+      engine: rs

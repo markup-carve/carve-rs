@@ -401,6 +401,10 @@ pub fn export_with_report(
     let mut x = common::Exporter::new(target, &value, xref_text, options);
     x.live_notes = applied.live_notes;
     x.origins = applied.origins;
+    if tree.json_source_len().is_some() {
+        x.derived_limit = common::derived_budget(&value, tree.json_source_len());
+        x.derived_left = x.derived_limit;
+    }
     if let Some(budget) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {
         x.derived_left = budget.left;
         x.derived_reported = budget.reported;

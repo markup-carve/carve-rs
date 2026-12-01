@@ -2,7 +2,7 @@
 //! a code span or a link that opens first hides its dollars, a formula that
 //! opens first hides the backticks and brackets of its body, and a `$$$` run
 //! opens at its last two dollars. Expected sources are carve-js main, GFM
-//! then Markdown; they differ only in how an autolink is written.
+//! then Markdown.
 
 use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
 
@@ -54,7 +54,7 @@ fn dollars_pair_in_the_carve_js_construct_order() {
         (
             "<http://a$b> $c$\n",
             "<http://a$b> $`c`\n",
-            "[http://a$b](http://a$b) $`c`\n",
+            "<http://a$b> $`c`\n",
         ),
         (
             "Title $x `y$\n===\n",

@@ -36,9 +36,10 @@ const ELEMENTS: &[&str] = &[
     "clipPath",
 ];
 
+/// The attribute allowlist of carve-js `svg-sanitize.ts`, compared in lower case;
+/// `aria-*` and `data-*` attributes are also kept (carve-rs#5176).
 const ATTRIBUTES: &[&str] = &[
-    "id",
-    "class",
+    "d",
     "x",
     "y",
     "x1",
@@ -52,37 +53,81 @@ const ATTRIBUTES: &[&str] = &[
     "ry",
     "width",
     "height",
-    "d",
+    "viewbox",
     "points",
-    "viewBox",
-    "preserveAspectRatio",
     "transform",
-    "version",
+    "pathlength",
     "fill",
     "fill-opacity",
     "fill-rule",
     "stroke",
     "stroke-width",
-    "stroke-opacity",
     "stroke-linecap",
     "stroke-linejoin",
+    "stroke-miterlimit",
     "stroke-dasharray",
     "stroke-dashoffset",
-    "stroke-miterlimit",
+    "stroke-opacity",
     "opacity",
+    "color",
+    "offset",
+    "stop-color",
+    "stop-opacity",
+    "gradientunits",
+    "gradienttransform",
+    "spreadmethod",
+    "patternunits",
+    "patterntransform",
+    "patterncontentunits",
+    "clippathunits",
+    "maskunits",
+    "maskcontentunits",
+    "markerwidth",
+    "markerheight",
+    "markerunits",
+    "orient",
+    "refx",
+    "refy",
+    "preserveaspectratio",
     "font-family",
     "font-size",
     "font-weight",
     "font-style",
     "text-anchor",
     "dominant-baseline",
-    "offset",
-    "stop-color",
-    "stop-opacity",
-    "gradientUnits",
-    "gradientTransform",
+    "letter-spacing",
+    "word-spacing",
     "clip-path",
     "clip-rule",
+    "mask",
+    "marker-start",
+    "marker-mid",
+    "marker-end",
+    "stddeviation",
+    "in",
+    "in2",
+    "result",
+    "mode",
+    "operator",
+    "values",
+    "type",
+    "flood-color",
+    "flood-opacity",
+    "attributename",
+    "begin",
+    "dur",
+    "from",
+    "to",
+    "repeatcount",
+    "keytimes",
+    "keysplines",
+    "calcmode",
+    "additive",
+    "accumulate",
+    "class",
+    "id",
+    "role",
+    "version",
 ];
 
 /// C2-X-010, C2-X-059: claims each `code_block` of an enabled language.
@@ -266,7 +311,11 @@ fn write_attributes(attrs: &[(String, String)], root: bool, out: &mut String) {
 }
 
 fn safe_attribute(key: &str, value: &str) -> bool {
-    (ATTRIBUTES.contains(&key) || (key == "xmlns:xlink" && safe_namespace_value(value)))
+    let lower = key.to_ascii_lowercase();
+    (ATTRIBUTES.contains(&lower.as_str())
+        || lower.starts_with("aria-")
+        || lower.starts_with("data-")
+        || (key == "xmlns:xlink" && safe_namespace_value(value)))
         && safe_value(value)
 }
 
