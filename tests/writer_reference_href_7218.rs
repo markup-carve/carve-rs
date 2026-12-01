@@ -1,6 +1,6 @@
 //! carve#7218: a supplied keyed link's href must agree with the source that reads back.
 
-use carve::api::{self, Carve, WriteOptions};
+use carve::api::{self, Carve, Options, WriteOptions};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -31,6 +31,32 @@ fn definition(href: &str, key: &str) -> Value {
 
 fn document(children: &[Value]) -> Value {
     json!({"type":"document", "astVersion":"2.0", "srcByteLength":0, "children":children})
+}
+
+fn first_link(value: &mut Value) -> Option<&mut Value> {
+    if value.get("type").and_then(Value::as_str) == Some("link") {
+        return Some(value);
+    }
+    if let Some(children) = value.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children {
+            if let Some(link) = first_link(child) {
+                return Some(link);
+            }
+        }
+    }
+    None
+}
+
+fn parsed(source: &str) -> Value {
+    let writer = Carve::new();
+    let tree = writer.parse(source, &Options::default()).unwrap();
+    serde_json::from_str(&api::encode_tree(&tree)).unwrap()
+}
+
+fn written_with_href(source: &str, href: &str) -> (String, Vec<(String, String)>, bool) {
+    let mut tree = parsed(source);
+    first_link(&mut tree).unwrap()["href"] = json!(href);
+    written(&tree)
 }
 
 #[test]
@@ -155,4 +181,154 @@ fn cli_refuses_without_writing_source() {
         String::from_utf8(output.stderr).unwrap(),
         "carve[writer-refused]: writer carve: the source cannot be returned without its loss report: field-unspellable at /children/0/children/0/href\n"
     );
+}
+
+#[test]
+fn unused_footnote_heading_does_not_supply_a_target() {
+    let source = "[t][Hidden]\n\n[^n]: {#h}\n  = Hidden\n";
+    let (output, losses, refused) = written_with_href(source, "#h");
+    assert_eq!(output, source);
+    assert_eq!(
+        losses,
+        [(
+            "field-unspellable".into(),
+            "/children/0/children/0/href".into()
+        )]
+    );
+    assert!(refused);
+}
+
+#[test]
+fn body_headings_precede_used_note_headings() {
+    let source = "[t][Hidden] [^n]\n\n[^n]: {#note}\n  = Hidden\n\n{#body}\n= Hidden\n";
+    let (_, losses, refused) = written_with_href(source, "#body");
+    assert!(losses.is_empty());
+    assert!(!refused);
+    let (_, losses, refused) = written_with_href(source, "#note");
+    assert_eq!(
+        losses,
+        [(
+            "field-unspellable".into(),
+            "/children/0/children/0/href".into()
+        )]
+    );
+    assert!(refused);
+}
+
+#[test]
+fn nested_reached_note_heading_is_visible() {
+    let active = "[t][Hidden] [^outer]\n\n[^outer]: [^inner]\n[^inner]: {#h}\n  = Hidden\n";
+    let (_, losses, refused) = written_with_href(active, "#h");
+    assert!(losses.is_empty());
+    assert!(!refused);
+    let inactive = "[t][Hidden]\n\n[^outer]: [^inner]\n[^inner]: {#h}\n  = Hidden\n";
+    let (_, losses, refused) = written_with_href(inactive, "#h");
+    assert_eq!(
+        losses,
+        [(
+            "field-unspellable".into(),
+            "/children/0/children/0/href".into()
+        )]
+    );
+    assert!(refused);
+}
+
+#[test]
+fn quote_body_note_precedes_its_caption_note_for_a_heading_reference() {
+    let source =
+        "[t][Hidden]\n\n> x [^b]\n^ cap [^a]\n\n[^a]: {#a}\n  = Hidden\n\n[^b]: {#b}\n  = Hidden\n";
+    let mut tree = parsed(source);
+    assert_eq!(first_link(&mut tree).unwrap()["href"], "#b");
+    let (output, losses, refused) = written(&tree);
+    assert_eq!(output, source);
+    assert!(losses.is_empty());
+    assert!(!refused);
+
+    let (_, losses, refused) = written_with_href(source, "#a");
+    assert_eq!(
+        losses,
+        [(
+            "field-unspellable".into(),
+            "/children/0/children/0/href".into()
+        )]
+    );
+    assert!(refused);
+}
+
+#[test]
+fn thousand_body_and_caption_note_mixes_match_readback() {
+    for variant in 0..1000 {
+        let label = format!("Hidden{variant}");
+        let body = if (variant / 4) % 2 == 0 { "b" } else { "a" };
+        let caption = if body == "b" { "a" } else { "b" };
+        let host = match variant % 4 {
+            0 => format!("> x [^{body}]\n^ cap [^{caption}]"),
+            1 => format!("> x [^{body}]\n> y [^{body}]\n^ cap [^{caption}]"),
+            2 => format!("| x [^{body}] |\n^ cap [^{caption}]"),
+            _ => format!("| x [^{body}] |\n| y [^{body}] |\n^ cap [^{caption}]"),
+        };
+        let source = format!(
+            "[t][{label}]\n\n{host}\n\n[^a]: {{#a}}\n  = {label}\n[^b]: {{#b}}\n  = {label}\n"
+        );
+        let href = if variant % 5 == 0 { caption } else { body };
+        let href = format!("#{href}");
+        let (output, losses, refused) = written_with_href(&source, &href);
+        if std::env::var_os("CARVE_7218_SLOT_PARITY").is_some() {
+            println!(
+                "{}",
+                serde_json::to_string(&(output.as_str(), &losses)).unwrap()
+            );
+        }
+        let mut reread = parsed(&output);
+        let readback = first_link(&mut reread)
+            .and_then(|link| link.get("href"))
+            .and_then(Value::as_str);
+        assert_eq!(
+            losses
+                .iter()
+                .any(|(code, path)| code == "field-unspellable" && path.ends_with("/href")),
+            Some(href.as_str()) != readback,
+            "variant {variant}: {source:?}"
+        );
+        assert_eq!(refused, !losses.is_empty(), "variant {variant}");
+    }
+}
+
+#[test]
+fn thousand_heading_and_note_variants_report_readback_href_loss() {
+    for variant in 0..1000 {
+        let label = format!("Hidden{}", (variant / 10) % 20);
+        let note_id = format!("note{}", variant % 10);
+        let body = format!("{{#body}}\n= {label}\n");
+        let source = match variant / 200 {
+            0 => format!("[t][{label}]\n\n[^n]: {{#{note_id}}}\n  = {label}\n"),
+            1 => format!("[t][{label}] [^n]\n\n[^n]: {{#{note_id}}}\n  = {label}\n"),
+            2 => format!("[t][{label}]\n\n[^n]: {{#{note_id}}}\n  = {label}\n\n{body}"),
+            3 => format!("[t][{label}] [^n]\n\n[^n]: {{#{note_id}}}\n  = {label}\n\n{body}"),
+            _ => format!("> [t][{label}]\n\n[^n]: {{#{note_id}}}\n  = {label}\n"),
+        };
+        let href = if variant % 2 == 0 {
+            format!("#{note_id}")
+        } else {
+            "#other".into()
+        };
+        let (output, losses, _) = written_with_href(&source, &href);
+        if std::env::var_os("CARVE_7218_PARITY").is_some() {
+            println!(
+                "{}",
+                serde_json::to_string(&(output.as_str(), &losses)).unwrap()
+            );
+        }
+        let mut reread = parsed(&output);
+        let readback = first_link(&mut reread)
+            .and_then(|link| link.get("href"))
+            .and_then(Value::as_str);
+        assert_eq!(
+            losses
+                .iter()
+                .any(|(code, path)| code == "field-unspellable" && path.ends_with("/href")),
+            Some(href.as_str()) != readback,
+            "variant {variant}: {source:?}"
+        );
+    }
 }
