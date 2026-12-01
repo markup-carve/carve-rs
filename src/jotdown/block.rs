@@ -665,6 +665,16 @@ impl<'s> TreeParser<'s> {
         outer_len: usize,
         lines: &mut [std::ops::Range<usize>],
     ) {
+        // carve-rs: djot.js measures a marker's width in UTF-16 units, not bytes (a note label).
+        let marker = self
+            .src
+            .get(lines[0].start.saturating_sub(outer_len)..lines[0].start)
+            .unwrap_or_default();
+        let outer_width = if marker.is_ascii() {
+            outer_len
+        } else {
+            marker.encode_utf16().count()
+        };
         // update spans, remove indentation / container prefix
         lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
@@ -687,7 +697,7 @@ impl<'s> TreeParser<'s> {
                 Kind::ListItem { ty: Task(..), indent, .. } => {
                     whitespace.min(indent.saturating_add(2))
                 }
-                Kind::ListItem { .. } | Kind::Definition { .. } => whitespace.min(outer_len),
+                Kind::ListItem { .. } | Kind::Definition { .. } => whitespace.min(outer_width),
                 Kind::Fenced { indent, .. } => whitespace.min(*indent),
                 _ => panic!("non-container {k:?}"),
             };
