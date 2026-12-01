@@ -2518,6 +2518,11 @@ impl<'s> Parser<'s> {
     ///     ],
     /// ));
     /// ```
+    /// The text of each heading, formatting stripped and whitespace folded.
+    pub(crate) fn heading_texts(&self) -> Vec<String> {
+        self.pre_pass.headings.iter().map(|h| h.text.clone()).collect()
+    }
+
     #[must_use]
     pub fn into_offset_iter(self) -> OffsetIter<'s> {
         OffsetIter { parser: self }

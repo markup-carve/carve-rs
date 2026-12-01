@@ -1785,18 +1785,28 @@ fn djot_events<'a>(
     input: &'a str,
     losses: Option<&'a std::cell::RefCell<Vec<bool>>>,
 ) -> Box<dyn Iterator<Item = (crate::jotdown::Event<'a>, std::ops::Range<usize>)> + 'a> {
-    let offsets = crate::jotdown::Parser::new(input).into_offset_iter();
+    let parser = crate::jotdown::Parser::new(input);
     let unresolved = input.contains("][");
+    let headings = if unresolved {
+        parser.heading_texts()
+    } else {
+        Vec::new()
+    };
+    let offsets = parser.into_offset_iter();
     if !djot_words::may_repair(input) {
         return if unresolved {
-            Box::new(djot_unresolved::Stream::new(offsets, input, losses))
+            Box::new(djot_unresolved::Stream::new(
+                offsets, input, losses, headings,
+            ))
         } else {
             Box::new(offsets)
         };
     }
     let events = djot_words::repair(offsets.collect(), input).into_iter();
     if unresolved {
-        Box::new(djot_unresolved::Stream::new(events, input, losses))
+        Box::new(djot_unresolved::Stream::new(
+            events, input, losses, headings,
+        ))
     } else {
         Box::new(events)
     }
