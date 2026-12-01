@@ -22,6 +22,8 @@ struct Media {
     href: String,
     label: String,
     key: Option<String>,
+    /// Definition key before escapes needed to spell brackets in Carve.
+    plain_key: Option<String>,
     form: Option<&'static str>,
     autolink: bool,
     /// An inline `""`, `''` or `()` title, which Comrak's HTML drops (carve#7071).
@@ -60,6 +62,9 @@ impl Evidence {
         for media in &mut self.media {
             apply(&mut media.label);
             if let Some(key) = media.key.as_mut() {
+                apply(key);
+            }
+            if let Some(key) = media.plain_key.as_mut() {
                 apply(key);
             }
         }
@@ -122,6 +127,7 @@ pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize]) -> Eviden
             href: href.to_owned(),
             label,
             key,
+            plain_key: None,
             form,
             autolink,
             empty_title,
@@ -137,8 +143,26 @@ pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize]) -> Eviden
         scan_definitions(&lines, &code_lines, &text_lines, &literal_lines);
     evidence.definitions = definitions;
     evidence.assessed = assessed;
+    resolve_reference_keys(&mut evidence);
     drop_unspellable_definitions(&mut evidence);
     evidence
+}
+
+/// GFM resolves labels without case; Carve references use the definition's exact key.
+fn resolve_reference_keys(evidence: &mut Evidence) {
+    let mut keys = HashMap::new();
+    for definition in &evidence.definitions {
+        keys.entry(note_fold(&unescape(&definition.key)))
+            .or_insert(definition.key.as_str());
+    }
+    for entry in &mut evidence.media {
+        if let Some(key) = entry.key.as_mut()
+            && let Some(&written) = keys.get(&note_fold(&unescape(key)))
+        {
+            entry.plain_key = Some(unescape(written));
+            written.clone_into(key);
+        }
+    }
 }
 
 /// Definitions start only where no paragraph is open.
@@ -1125,6 +1149,7 @@ fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues)
             }
             restore_authored(node, entry, kind);
             if let (Some(key), Some(form)) = (&entry.key, entry.form) {
+                let form = spelled_form(node, entry, kind, form);
                 if let Some(map) = node.as_object_mut() {
                     map.insert("key".into(), key.clone().into());
                     map.insert("namespace".into(), "link".into());
@@ -1138,6 +1163,31 @@ fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues)
         for child in children {
             restore_node(child, media, queues);
         }
+    }
+}
+
+/// A shortcut or collapsed reference needs the full form when its visible text
+/// no longer names the definition key (C2-I-079, carve#7150).
+fn spelled_form(node: &Value, entry: &Media, kind: &str, form: &'static str) -> &'static str {
+    if form == "full" {
+        return form;
+    }
+    let Some(key) = &entry.plain_key else {
+        return form;
+    };
+    let text = if kind == "image" {
+        node["alt"].as_str()
+    } else {
+        match node["children"].as_array().map(Vec::as_slice) {
+            Some([]) => return form,
+            Some([child]) if child["type"] == "text" => child["value"].as_str(),
+            _ => None,
+        }
+    };
+    if text.is_some_and(|text| crate::chars::fold_label(text) == *key) {
+        form
+    } else {
+        "full"
     }
 }
 
