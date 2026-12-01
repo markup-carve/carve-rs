@@ -896,6 +896,7 @@ fn read(document: &Value, envelope: Option<&Value>) -> Result<Tree, Error> {
         top: None,
         sources: std::collections::HashMap::new(),
         heading_ids: None,
+        json_source_len: None,
     })
 }
 
