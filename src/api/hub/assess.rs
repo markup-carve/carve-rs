@@ -23,6 +23,16 @@ pub(crate) struct Assessed {
     message: String,
 }
 
+impl Assessed {
+    pub(super) fn read_back(&mut self, back: impl Fn(&str) -> Option<String>) {
+        if let Some(Some(url)) = &mut self.url
+            && let Some(restored) = back(url)
+        {
+            *url = restored;
+        }
+    }
+}
+
 /// The comrak line and column of a construct, and how to map them to the input.
 pub(super) struct Lines<'s> {
     pub(super) text: &'s str,

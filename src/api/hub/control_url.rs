@@ -566,7 +566,7 @@ fn entity_decoded_len(raw: &str, decoded: &str) -> Option<(usize, usize)> {
         return None;
     }
     let codepoint = u32::from_str_radix(digits, radix).ok()?;
-    let ch = if codepoint == 0 || (0xD800..=0xE000).contains(&codepoint) {
+    let ch = if codepoint == 0 || (0xD800..=0xDFFF).contains(&codepoint) {
         '\u{FFFD}'
     } else {
         char::from_u32(codepoint).unwrap_or('\u{FFFD}')

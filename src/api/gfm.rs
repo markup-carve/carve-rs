@@ -84,6 +84,23 @@ impl Evidence {
             apply(href);
         }
     }
+
+    /// Corrects a decoded destination after the numeric-reference workaround.
+    pub(super) fn restore_decoded_hrefs(&mut self, back: impl Fn(&str) -> Option<String>) {
+        for media in &mut self.media {
+            if let Some(value) = back(&media.href) {
+                media.href = value;
+            }
+            if let Some((href, title)) = media.authored.as_mut() {
+                if let Some(value) = back(href) {
+                    *href = value;
+                }
+                if let Some(value) = back(title) {
+                    *title = value;
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize]) -> Evidence {
@@ -534,7 +551,7 @@ fn reference_form(raw: &str) -> (Option<String>, Option<&'static str>) {
     }
 }
 
-fn reference_form_at(
+pub(super) fn reference_form_at(
     raw: &str,
     pos: Sourcepos,
     starts: &[usize],
