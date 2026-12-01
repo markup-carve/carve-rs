@@ -86,6 +86,7 @@ impl Writer for CarveWriter {
             source: None,
             link_keys: None,
             fallback_source: None,
+            text_at: false,
         }
         .with_layout(opts.layout.as_ref());
         // C2-W-127: `normalize` writes as if there were no sidecar, but the authored-block fallback of C2-W-088 still

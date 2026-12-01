@@ -137,6 +137,8 @@ pub struct Check<'t> {
     pub respelled: AddrSet<usize>,
     pub misaligned: bool,
     pub losses: Vec<(N<'t>, Option<String>)>,
+    /// For a text in `losses`: the offset in its value of the first character that does not read back.
+    pub value_at: AddrMap<usize, usize>,
     pub flags: u32,
     pub span_marks: bool,
     pub owner: Option<N<'t>>,
@@ -511,12 +513,23 @@ fn last_text(node: Option<V<'_>>) -> Option<V<'_>> {
 }
 
 fn ends_line_with_cr(value: &str, at: usize) -> bool {
+    value.as_bytes().get(past_blanks(value, at)) == Some(&b'\r')
+}
+
+fn past_blanks(value: &str, at: usize) -> usize {
     let b = value.as_bytes();
     let mut k = at;
     while matches!(b.get(k), Some(b' ' | b'\t')) {
         k += 1;
     }
-    b.get(k) == Some(&b'\r')
+    k
+}
+
+/// C2-W-117: the value of text `e` does not read back from offset `at` on. A run of texts the writer joined
+/// is reported at the text that holds that offset.
+fn lose_value<'t>(c: &mut Check<'t>, e: N<'t>, at: usize) {
+    c.value_at.entry(id(e)).or_insert(at);
+    c.losses.push((e, Some("value".into())));
 }
 
 const JOINING: &[u8] = b"\\!^$`";
@@ -2898,7 +2911,7 @@ fn escape_opener<'t>(
             ));
         }
     } else if !escape_at(w, c, e, start) {
-        c.losses.push((e, Some("value".into())));
+        lose_value(c, e, start);
     }
 }
 
@@ -3372,7 +3385,7 @@ fn ended_early<'t>(w: &Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize, ow
         None
     };
     if let Some(l) = line.filter(|l| ty(l) == "text" && ends_line_with_cr(text(l), 0)) {
-        c.losses.push((l, Some("value".into())));
+        lose_value(c, l, past_blanks(text(l), 0));
         return;
     }
     let prev = i.checked_sub(1).and_then(|p| es.get(p)).copied();
@@ -3416,7 +3429,7 @@ fn match_characters<'t>(
         // C2-W-124, C2-W-091: the parse drops the blanks that start a line. They are the loss of the text, and the
         // comparison goes on behind them, so that a construct there is reported in the same round.
         if is_blank(value.get(at.vi + k)) && at_line_start(e, es, at.i, at.vi + k, owner) {
-            c.losses.push((e, Some("value".into())));
+            lose_value(c, e, at.vi + k);
             at.vi += k;
             at.aj += k;
             while is_blank(value.get(at.vi)) {
@@ -3425,7 +3438,7 @@ fn match_characters<'t>(
             return match_characters(w, c, e, a, at, es, owner);
         }
         if !escape_at(w, c, e, at.vi + k) {
-            c.losses.push((e, Some("value".into())));
+            lose_value(c, e, at.vi + k);
         }
         return false;
     }
@@ -3486,7 +3499,7 @@ fn parse_ends_in_text<'t>(
     }
     let cur = es.get(at.i).copied();
     if let Some(t) = cur.filter(|t| ty(t) == "text" && ends_line_with_cr(text(t), at.vi)) {
-        c.losses.push((t, Some("value".into())));
+        lose_value(c, t, past_blanks(text(t), at.vi));
         return false;
     }
     let prev = at.i.checked_sub(1).and_then(|p| es.get(p)).copied();
@@ -4507,7 +4520,7 @@ fn missing_block<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) {
         None
     };
     if let Some(f) = first.filter(|f| ty(f) == "text" && ends_line_with_cr(text(f), 0)) {
-        c.losses.push((f, Some("value".into())));
+        lose_value(c, f, past_blanks(text(f), 0));
         return;
     }
     if matches!(ty(e), "paragraph" | "line") && !children(e).is_empty() {

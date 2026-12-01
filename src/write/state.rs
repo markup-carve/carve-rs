@@ -56,6 +56,8 @@ pub struct Loss {
     pub message: String,
     pub node: Option<usize>,
     pub step: Option<String>,
+    /// For the value of a text: the offset of its first character that does not read back.
+    pub at: Option<usize>,
 }
 
 /// A div matcher of an enabled extension (C2-X-008).
@@ -518,11 +520,22 @@ pub fn lose_key<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>, index: usize, ke
         message: format!("Carve source cannot spell key {key} in the attrs of a {} node beside the table fields that write it", ty(node)),
         node: Some(id(node)),
         step: Some(format!("/attrs/keyValues/{index}")),
+        at: None,
     });
 }
 
 /// C2-W-011, C2-W-117: records that `node`, or its field `field`, could not be written. One entry per node.
 pub fn lose<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>, field: Option<&str>) {
+    lose_at(w, node, field, None);
+}
+
+/// [`lose`], with the offset in the value of a text of its first character that does not read back.
+pub fn lose_at<'v>(
+    w: &mut Writer<'_>,
+    node: impl Into<V<'v>>,
+    field: Option<&str>,
+    at: Option<usize>,
+) {
     let node: V<'v> = node.into();
     if !w.sp.lost.insert(id(node)) {
         return;
@@ -555,5 +568,6 @@ pub fn lose<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>, field: Option<&str>)
         message,
         node: Some(id(node)),
         step,
+        at,
     });
 }
