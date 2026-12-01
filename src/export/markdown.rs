@@ -321,11 +321,18 @@ fn escape_text_autolinks(
     out
 }
 
+/// A title keeps a literal entity-looking run, which a reader would decode (carve#7248).
 fn escape_title(title: &str) -> String {
+    let value = clean(title);
     let mut out = String::new();
-    for c in clean(title).chars() {
-        if c == '\\' || c == '"' {
-            out.push('\\');
+    for (byte, c) in value.char_indices() {
+        match c {
+            '\\' | '"' => out.push('\\'),
+            '&' if hit(&AMP_REFERENCE, &value[byte..]) => {
+                out.push_str("&amp;");
+                continue;
+            }
+            _ => {}
         }
         out.push(c);
     }
