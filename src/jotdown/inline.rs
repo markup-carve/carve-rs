@@ -222,6 +222,8 @@ pub struct Parser<'s> {
     leaf_start: Option<usize>,
     /// carve-rs: the open parentheses inside each open link destination, by its opener.
     destination_parens: Vec<(usize, usize)>,
+    /// End of a rejected attribute run whose inner brace must stay literal.
+    rejected_attribute_until: usize,
     /// Buffer queue for next events. Events are buffered until no modifications due to future
     /// characters are needed.
     events: std::collections::VecDeque<Event<'s>>,
@@ -254,6 +256,7 @@ impl<'s> Parser<'s> {
             openers: Vec::new(),
             opener_classes: Default::default(),
             destination_parens: Vec::new(),
+            rejected_attribute_until: 0,
             leaf_start: None,
             events: std::collections::VecDeque::new(),
             verbatim: None,
@@ -274,6 +277,7 @@ impl<'s> Parser<'s> {
         self.openers.clear();
         self.opener_classes.iter_mut().for_each(Vec::clear);
         self.destination_parens.clear();
+        self.rejected_attribute_until = 0;
         self.leaf_start = None;
         debug_assert!(self.attributes.is_none());
         debug_assert!(self.verbatim.is_none());
@@ -294,6 +298,24 @@ impl<'s> Parser<'s> {
         self.input.reset_span();
 
         if let Some(first) = self.input.eat() {
+            if self.input.span.start < self.rejected_attribute_until
+                && matches!(first.kind, lex::Kind::Open(Delimiter::BraceQuote1 | Delimiter::BraceQuote2))
+            {
+                let brace = self.input.span.start;
+                self.push_sp(EventKind::Str, brace..brace + 1);
+                self.input.span.start = brace + 1;
+                let quote = lex::Token {
+                    kind: lex::Kind::Sym(if matches!(first.kind, lex::Kind::Open(Delimiter::BraceQuote1)) {
+                        Symbol::Quote1
+                    } else {
+                        Symbol::Quote2
+                    }),
+                    len: 1,
+                };
+                return self.parse_container(&quote)
+                    .or_else(|| self.parse_atom(&quote))
+                    .unwrap_or_else(|| self.push(EventKind::Str));
+            }
             self.parse_verbatim(&first)
                 .or_else(|| self.parse_attributes(&first))
                 .or_else(|| self.parse_autolink(&first))
@@ -514,6 +536,9 @@ impl<'s> Parser<'s> {
         }
 
         if start_attr == state.end_attr {
+            self.rejected_attribute_until = self.input.src[start_attr..line_end]
+                .find('}')
+                .map_or(line_end, |n| start_attr + n + 1);
             return None;
         }
         // carve-rs: attributes over several lines at the start of a paragraph are a block attribute the
