@@ -1581,7 +1581,13 @@ fn flatten(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<()
             if let Some(converted) = list_table_div_as_table(node) {
                 let label = sv(node, "groupLabel")
                     .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
-                write_text(run, &format!("{label}{}", table(m, &converted)?));
+                write_text(
+                    run,
+                    &format!(
+                        "{label}{}",
+                        table_with_sources(m, &converted.table, &converted.span_sources)?
+                    ),
+                );
                 return Ok(());
             }
             m.x.loss(
@@ -1605,7 +1611,13 @@ fn flatten(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<()
                     .pointer("/props/label")
                     .and_then(Value::as_str)
                     .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
-                write_text(run, &format!("{label}{}", table(m, &converted)?));
+                write_text(
+                    run,
+                    &format!(
+                        "{label}{}",
+                        table_with_sources(m, &converted.table, &converted.span_sources)?
+                    ),
+                );
                 return Ok(());
             }
             let fallback = list(node, "fallback");
@@ -2283,12 +2295,23 @@ fn escape_pipes(cell: &str) -> String {
     out
 }
 
-fn table_cells(m: &mut State<'_, '_>, row: &Value, is_header: bool) -> Result<Vec<String>, Error> {
+fn table_cells(
+    m: &mut State<'_, '_>,
+    row: &Value,
+    is_header: bool,
+    span_sources: &[Option<&Value>],
+) -> Result<Vec<String>, Error> {
     let mut cells = Vec::new();
-    for cell in children(row) {
-        if int(cell, "colspan").unwrap_or(1) > 1 || int(cell, "rowspan").unwrap_or(1) > 1 {
+    for (column, cell) in children(row).iter().enumerate() {
+        let source = cell
+            .get("span")
+            .and_then(|_| span_sources.get(column).copied().flatten());
+        if source.is_some()
+            || int(cell, "colspan").unwrap_or(1) > 1
+            || int(cell, "rowspan").unwrap_or(1) > 1
+        {
             m.x.loss(
-                cell,
+                source.unwrap_or(cell),
                 "table-span-flattened",
                 "Flattened a spanned table cell while rendering markdown",
             );
@@ -2349,26 +2372,39 @@ fn align_cell(column: Option<&Value>, fallback: Option<&str>) -> &'static str {
 }
 
 fn table(m: &mut State<'_, '_>, node: &Value) -> R {
+    table_with_sources(m, node, &[])
+}
+
+fn table_with_sources(
+    m: &mut State<'_, '_>,
+    node: &Value,
+    span_sources: &[Vec<Option<&Value>>],
+) -> R {
     let mut header: Option<Vec<String>> = None;
     let mut rows: Vec<Vec<String>> = Vec::new();
     {
-        for row in rows_of(node) {
+        for (index, row) in rows_of(node).enumerate() {
             let cells_of = children(row);
             let is_header = !cells_of.is_empty()
                 && cells_of
                     .iter()
                     .all(|c| flag(c, "header") || c.get("span").is_some());
-            let cells = table_cells(m, row, is_header)?;
+            if is_header && (header.is_some() || !rows.is_empty()) {
+                m.x.loss(
+                    row,
+                    "table-header-row-demoted",
+                    "Wrote a header row as an ordinary row in Markdown",
+                );
+            }
+            let cells = table_cells(
+                m,
+                row,
+                is_header,
+                span_sources.get(index).map_or(&[], Vec::as_slice),
+            )?;
             if is_header && header.is_none() && rows.is_empty() {
                 header = Some(cells);
             } else {
-                if is_header {
-                    m.x.loss(
-                        row,
-                        "table-header-row-demoted",
-                        "Wrote a header row as an ordinary row in Markdown",
-                    );
-                }
                 rows.push(cells);
             }
         }
