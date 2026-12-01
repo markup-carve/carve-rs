@@ -207,6 +207,7 @@ struct AttributesState {
 #[derive(Clone)]
 enum AttributesElementType {
     Container { e_placeholder: usize },
+    Autolink { enter_index: usize },
     Word,
 }
 
@@ -560,7 +561,7 @@ impl<'s> Parser<'s> {
             self.store_attributes.push(attrs);
             let attr_event = Event {
                 kind: EventKind::Attributes {
-                    container: matches!(state.elem_ty, AttributesElementType::Container { .. }),
+                    container: matches!(state.elem_ty, AttributesElementType::Container { .. } | AttributesElementType::Autolink { .. }),
                     attrs: attr_index,
                 },
                 span: self.input.span.clone(),
@@ -573,6 +574,11 @@ impl<'s> Parser<'s> {
                         self.events[e_placeholder].kind,
                         EventKind::Attributes { .. }
                     ));
+                    let last = self.events.len() - 1;
+                    self.events[last].span.end = self.input.span.end;
+                }
+                AttributesElementType::Autolink { enter_index } => {
+                    self.events.insert(enter_index, attr_event);
                     let last = self.events.len() - 1;
                     self.events[last].span.end = self.input.span.end;
                 }
@@ -613,11 +619,18 @@ impl<'s> Parser<'s> {
                 self.input.lexer.skip_ahead(len + 1);
                 let span_url = self.input.span.end..(self.input.span.end + len);
                 let url = &self.input.src[span_url.clone()];
+                let enter_index = self.events.len();
                 self.push(EventKind::Enter(Autolink(url)));
                 self.input.span = span_url;
                 self.push(EventKind::Str);
                 self.input.span = self.input.span.end..(self.input.span.end + 1);
-                return Some(self.push(EventKind::Exit(Autolink(url))));
+                self.push(EventKind::Exit(Autolink(url)));
+                if self.input.peek().is_some_and(|t| matches!(t.kind, lex::Kind::Open(Delimiter::Brace))) {
+                    return self
+                        .ahead_attributes(AttributesElementType::Autolink { enter_index }, false)
+                        .or(Some(Continue));
+                }
+                return Some(Continue);
             }
         }
         None
