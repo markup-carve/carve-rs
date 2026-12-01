@@ -44,9 +44,8 @@ pub(crate) struct Cx {
     /// C2-M-112: tables whose cells hold blocks become list tables.
     list_table: bool,
     /// Markdown and GFM through the hub: a block's edges keep U+000C (carve#7076).
-    markdown_edges: bool,
     /// A source format through the hub: an empty term holds an empty line comment (carve#7156).
-    comment_empty_terms: bool,
+    edges: Edges,
     diagnostics: Vec<Entry>,
     root_lang: Option<String>,
     root_dir: Option<String>,
@@ -120,8 +119,7 @@ impl Cx {
             dom,
             raw_html,
             list_table: false,
-            markdown_edges: false,
-            comment_empty_terms: false,
+            edges: Edges::Html,
             diagnostics: Vec::new(),
             root_lang: None,
             root_dir: None,
@@ -425,8 +423,7 @@ pub(crate) fn build(
     let mut cx = Cx::new(dom, raw_html);
     cx.group_labels = ["tabsGroup", "codeGroup"].map(|key| label(labels, key));
     cx.list_table = list_table;
-    cx.markdown_edges = edges == Edges::Markdown;
-    cx.comment_empty_terms = edges != Edges::Html;
+    cx.edges = edges;
     if !full {
         fragment_body(input, &mut cx);
     }

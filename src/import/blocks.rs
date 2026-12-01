@@ -1917,7 +1917,7 @@ impl Cx {
             match self.dom.tag(child) {
                 Some("dt") => {
                     let mut children = self.inline_children(child);
-                    if children.is_empty() && self.comment_empty_terms {
+                    if children.is_empty() && self.edges != super::Edges::Html {
                         children
                             .push(obj! { "type" => "comment", "form" => "line", "value" => "" });
                     }
