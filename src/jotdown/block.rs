@@ -1571,7 +1571,7 @@ impl<'s> Kind<'s> {
                 let blankline = line
                     .trim_matches(|c: char| c.is_ascii_whitespace())
                     .is_empty();
-                line.starts_with(' ') && !blankline
+                line.starts_with(' ') && !blankline && IdentifiedBlock::link_definition_line("", line)
             }
             Self::Fenced {
                 fence_length,
