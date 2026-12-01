@@ -19,8 +19,21 @@ struct Entry {
     to: Option<String>,
 }
 
+fn checked_args() -> Vec<String> {
+    // `args()` panics on non-UTF-8 paths before any command can report a usage error.
+    let mut arguments = Vec::new();
+    for argument in std::env::args_os().skip(1) {
+        let Ok(argument) = argument.into_string() else {
+            eprintln!("carve[usage]: path is not valid UTF-8");
+            std::process::exit(2);
+        };
+        arguments.push(argument);
+    }
+    arguments
+}
+
 fn main() {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments = checked_args();
     if arguments.first().map(String::as_str) == Some("region") {
         std::process::exit(cli2::region_command(&arguments[1..]));
     }
@@ -40,7 +53,7 @@ fn main() {
     }
     let mut opts = carve::Options::default();
     let mut entry = Entry::default();
-    let Some(tree) = parse_args(&mut opts, &mut entry) else {
+    let Some(tree) = parse_args(arguments, &mut opts, &mut entry) else {
         return;
     };
     let bytes = if let Some(f) = &entry.file {
@@ -155,9 +168,8 @@ fn includes(entry: &Entry, opts: &mut carve::Options) {
     opts.includes = Some(inc);
 }
 
-fn parse_args(opts: &mut carve::Options, entry: &mut Entry) -> Option<bool> {
+fn parse_args(mut args: Vec<String>, opts: &mut carve::Options, entry: &mut Entry) -> Option<bool> {
     let mut tree = false;
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("render") {
         args.remove(0);
     }
