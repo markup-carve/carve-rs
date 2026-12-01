@@ -184,7 +184,16 @@ fn inline_underscore_pairs(list: &[&Value]) -> Option<Pairs> {
                 }
                 "comment" => {}
                 _ => match node.get("children").and_then(Value::as_array) {
-                    Some(kids) => visit(kids.iter(), view, marks),
+                    Some(kids) => {
+                        let flattened = flattened_inlines(node).is_some();
+                        if !flattened {
+                            view.push('~');
+                        }
+                        visit(kids.iter(), view, marks);
+                        if !flattened {
+                            view.push('~');
+                        }
+                    }
                     // A generated inline may end in punctuation. Treat its unknown edge as punctuation so literal marks cannot pair.
                     None => view.push('~'),
                 },
@@ -2306,15 +2315,7 @@ fn cell_code_text(node: &Value) -> String {
 /// GFM splits a row on every `|` that no backslash escapes, code spans included.
 fn escape_pipes(cell: &str) -> String {
     let mut out = String::with_capacity(cell.len());
-    let mut chars = cell.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\\'
-            && let Some(next) = chars.next()
-        {
-            out.push(ch);
-            out.push(next);
-            continue;
-        }
+    for ch in cell.chars() {
         if ch == '|' {
             out.push_str("\\|");
         } else {
