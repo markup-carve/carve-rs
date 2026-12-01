@@ -466,35 +466,62 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let el = self.el(q.attrs, q.lang, n);
         let open = format!("<blockquote{}>", el.write(self.filter()));
         self.report_suppressed(children);
-        let vis = self.shown(children);
-        // C2-H-165 with C2-H-006: a block a profile degrades is a paragraph.
-        if let [only] = vis.as_slice()
-            && crate::resolve::order::caption_of(only).is_none()
-        {
-            if let Some([p]) = self.degraded(only).as_deref() {
-                self.profile_loss(only, true);
-                self.line(depth, &format!("{open}<p>{p}</p></blockquote>"));
+        let mut vis = self.shown(children);
+        // C2-H-054: a raw block of another format writes nothing, so it is no visible child.
+        vis.retain(|c| !self.dropped_raw(c));
+        if let [only] = vis.as_slice() {
+            // Dropped raw blocks still report `raw-format-dropped`, in source order.
+            let at = children.iter().position(|c| std::ptr::eq(c, *only));
+            let (head, tail) = children.split_at(at.unwrap_or(children.len()));
+            let saved = (self.losses.len(), self.raw_losses.len());
+            self.drop_raws(head, depth);
+            if let Some(line) = self.compact_quote(&open, only) {
+                self.drop_raws(tail, depth);
+                self.line(depth, &line);
                 return;
             }
-        }
-        if let [only @ Node::Paragraph(p)] = vis.as_slice() {
-            // A display math paragraph is a paragraph here; a bare image is not.
-            if crate::resolve::order::caption_of(only).is_none() && !self.bare_image(p) {
-                if let Some(s) = self.paragraph(only, false) {
-                    self.line(depth, &format!("{open}{s}</blockquote>"));
-                    return;
-                }
-            }
-        }
-        if let [Node::Include(i)] = vis.as_slice()
-            && i.caption.is_none()
-        {
-            self.losses.push("include-unresolved");
-            let text = esc::text_str(&include_text(i));
-            self.line(depth, &format!("{open}<p>{text}</p></blockquote>"));
-            return;
+            self.losses.truncate(saved.0);
+            self.raw_losses.truncate(saved.1);
         }
         self.container(&open, "</blockquote>", Vec::new(), children, depth);
+    }
+
+    /// True for a raw block this render drops without output (C2-H-054).
+    fn dropped_raw(&self, n: &Node) -> bool {
+        matches!(n, Node::RawBlock(r) if r.format != "html") && self.profile_allows(n, true)
+    }
+
+    fn drop_raws(&mut self, nodes: &'r [Node<'a>], depth: usize) {
+        for c in nodes {
+            // Not `block`: that would flush queued long descriptions before the quote line.
+            if self.dropped_raw(c) {
+                self.raw_block(c, depth);
+            }
+        }
+    }
+
+    /// The one-line form of a quote whose only visible child is `only` (C2-H-006).
+    fn compact_quote(&mut self, open: &str, only: &'r Node<'a>) -> Option<String> {
+        if crate::resolve::order::caption_of(only).is_some() {
+            return None;
+        }
+        // C2-H-165 with C2-H-006: a block a profile degrades is a paragraph.
+        if let Some([p]) = self.degraded(only).as_deref() {
+            self.profile_loss(only, true);
+            return Some(format!("{open}<p>{p}</p></blockquote>"));
+        }
+        match only {
+            // A display math paragraph is a paragraph here; a bare image is not.
+            Node::Paragraph(p) if !self.bare_image(p) => self
+                .paragraph(only, false)
+                .map(|s| format!("{open}{s}</blockquote>")),
+            Node::Include(i) if i.caption.is_none() => {
+                self.losses.push("include-unresolved");
+                let text = esc::text_str(&include_text(i));
+                Some(format!("{open}<p>{text}</p></blockquote>"))
+            }
+            _ => None,
+        }
     }
 
     /// C2-H-029 to C2-H-037.

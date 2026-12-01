@@ -278,7 +278,7 @@ pub fn render_tree_with_diagnostics(
     let mut expanded = Vec::new();
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut expanded);
     let files = resolve_tree(&mut doc, opts, &arena);
-    let (html, losses, derived, extension_nodes, destinations, profiles) =
+    let (html, losses, derived, extension_nodes, destinations, profiles, raws) =
         html::render_tree_parts(&doc, opts, files.as_ref(), None, None);
     let losses = unallowed(losses, opts);
     let lost = !losses.is_empty();
@@ -291,6 +291,7 @@ pub fn render_tree_with_diagnostics(
             extension_nodes: &extension_nodes,
             destinations: &destinations,
             profiles: &profiles,
+            raws: &raws,
         },
         opts,
         None,
@@ -381,7 +382,7 @@ pub(crate) fn render_arena_hooked<'a>(
     hook: &dyn html::ExtensionHook,
     shift_override: Option<&heading_shift::Found>,
 ) -> Rendered {
-    let (html, losses, derived, extension_nodes, destinations, profiles) =
+    let (html, losses, derived, extension_nodes, destinations, profiles, raws) =
         html::render_tree_parts(doc, opts, files, Some(hook), shift_override.cloned());
     let mut diagnostics = tree_loss_diagnostics(
         doc,
@@ -391,6 +392,7 @@ pub(crate) fn render_arena_hooked<'a>(
             extension_nodes: &extension_nodes,
             destinations: &destinations,
             profiles: &profiles,
+            raws: &raws,
         },
         opts,
         shift_override,
@@ -603,6 +605,7 @@ struct TreeLossRecords<'r> {
     extension_nodes: &'r [(usize, String)],
     destinations: &'r [html::DestinationLoss],
     profiles: &'r [html::ProfileLoss],
+    raws: &'r [html::RawLoss],
 }
 
 fn tree_loss_diagnostics(
@@ -630,6 +633,7 @@ fn tree_loss_diagnostics(
     let mut extensions = extension_nodes.iter();
     let mut destinations = destination_losses.iter();
     let mut profiles = records.profiles.iter();
+    let mut raws = records.raws.iter();
     let profile_name = opts.profile.name();
     losses
         .into_iter()
@@ -644,11 +648,22 @@ fn tree_loss_diagnostics(
             } else {
                 None
             };
+            let destination = (code == "destination-denied")
+                .then(|| destinations.next())
+                .flatten();
+            let raw = (code == "raw-format-dropped")
+                .then(|| raws.next())
+                .flatten();
+            let (raw_variant, raw_values) =
+                loss_message(code, raw, destination, None, None, opts, None);
             let values = match (name, profile, code) {
                 (Some((_, name)), _, _) => vec![("name", name.as_str())],
                 (None, Some(p), _) => vec![("profile", profile_name), ("construct", p.construct)],
                 (None, None, heading_shift::ABOVE_6) => vec![("shift", shift.as_str())],
-                (None, None, _) => Vec::new(),
+                (None, None, _) => raw_values
+                    .iter()
+                    .map(|(key, value)| (*key, value.as_str()))
+                    .collect(),
             };
             let pos = (code == heading_shift::ABOVE_6)
                 .then(|| {
@@ -659,7 +674,7 @@ fn tree_loss_diagnostics(
                 .flatten()
                 .and_then(|(pos, _)| pos)
                 .or_else(|| profile.and_then(|p| p.pos));
-            let variant = usize::from(profile.is_some_and(|p| p.nesting));
+            let variant = usize::from(profile.is_some_and(|p| p.nesting)).max(raw_variant);
             let file = profile.and_then(|p| p.file.as_deref());
             let mut finding = diagnostic::Diagnostic::nth(code, variant, &values, file, pos);
             if code == heading_shift::ABOVE_6 {
@@ -667,12 +682,13 @@ fn tree_loss_diagnostics(
             }
             finding.path = match code {
                 "extension-fallback-rendered" => name.and_then(|(target, _)| node_path(*target)),
-                "destination-denied" => destinations
-                    .next()
-                    .and_then(|loss| loss.site.as_ref())
-                    .and_then(|(target, field)| {
-                        node_path(*target).map(|path| format!("{path}{field}"))
-                    }),
+                "destination-denied" => {
+                    destination
+                        .and_then(|loss| loss.site.as_ref())
+                        .and_then(|(target, field)| {
+                            node_path(*target).map(|path| format!("{path}{field}"))
+                        })
+                }
                 "derived-text-budget" => derived.and_then(node_path),
                 _ => None,
             };
