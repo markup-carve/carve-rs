@@ -1517,25 +1517,7 @@ impl<'s> Kind<'s> {
                 nested_raw,
                 ..
             } => {
-                if let Kind::Fenced {
-                    kind: k,
-                    fence_length: l,
-                    spec,
-                    ..
-                } = IdentifiedBlock::new(line).kind
-                {
-                    if let Some((c, nested_l)) = nested_raw {
-                        if FenceKind::CodeBlock(*c) == k && l >= *nested_l && spec.is_empty() {
-                            *nested_raw = None;
-                        }
-                    } else if k == *kind {
-                        *has_closing_fence = l >= *fence_length && spec.is_empty();
-                    } else if *kind == FenceKind::Div {
-                        if let FenceKind::CodeBlock(c) = k {
-                            *nested_raw = Some((c, l));
-                        }
-                    }
-                }
+                fence_line(line, *fence_length, *kind, has_closing_fence, nested_raw);
                 true
             }
             Self::Table { caption, blankline } => {
@@ -1561,6 +1543,62 @@ fn column(src: &str, at: usize) -> usize {
 
 /// carve-rs: whether the row `line` ends in a `|` outside a code span; an unclosed span takes the
 /// rest of the line (djot.js), so the line is then no row.
+/// One line inside a fenced block: a matching fence closes it, and in a div a
+/// nested code block keeps its lines from doing so.
+fn fence_line(
+    line: &str,
+    fence_length: usize,
+    kind: FenceKind,
+    closing: &mut bool,
+    nested: &mut Option<(u8, usize)>,
+) {
+    let Kind::Fenced {
+        kind: k,
+        fence_length: l,
+        spec,
+        ..
+    } = IdentifiedBlock::new(line).kind
+    else {
+        if kind == FenceKind::Div && nested.is_none() {
+            *nested = marked_code_fence(line);
+        }
+        return;
+    };
+    if let Some((c, nested_l)) = *nested {
+        if FenceKind::CodeBlock(c) == k && l >= nested_l && spec.is_empty() {
+            *nested = None;
+        }
+    } else if k == kind {
+        *closing = l >= fence_length && spec.is_empty();
+    } else if let (FenceKind::Div, FenceKind::CodeBlock(c)) = (kind, k) {
+        *nested = Some((c, l));
+    }
+}
+
+/// A code fence opened behind list item or note markers, as in `- ````.
+fn marked_code_fence(line: &str) -> Option<(u8, usize)> {
+    let mut rest = line;
+    let mut marked = false;
+    loop {
+        let block = IdentifiedBlock::new(rest);
+        match block.kind {
+            Kind::ListItem { .. }
+            | Kind::Definition {
+                footnote: true, ..
+            } => {
+                marked = true;
+                rest = &rest[block.span.end..];
+            }
+            Kind::Fenced {
+                kind: FenceKind::CodeBlock(c),
+                fence_length,
+                ..
+            } if marked => return Some((c, fence_length)),
+            _ => return None,
+        }
+    }
+}
+
 fn closes_row(line: &str) -> bool {
     if !line.ends_with('|') || line.ends_with("\\|") {
         return false;
