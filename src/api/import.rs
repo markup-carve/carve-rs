@@ -531,12 +531,12 @@ impl super::Carve {
         self.import_document_with(html, opts, &LossOptions::default())
     }
 
-    /// [`Carve::import_document`] with `allowLosses` and `maxLosses`
+    /// [`Carve::import_document`](super::Carve::import_document) with `allowLosses` and `maxLosses`
     /// (C2-H-204, C2-H-205).
     ///
     /// # Errors
     ///
-    /// As [`Carve::import_document`]; an allowed loss fails no strict import.
+    /// As [`Carve::import_document`](super::Carve::import_document); an allowed loss fails no strict import.
     pub fn import_document_with(
         &self,
         html: &str,
@@ -552,7 +552,7 @@ impl super::Carve {
     /// # Errors
     ///
     /// [`Error::ImportLimit`] when the budget is exceeded, or as
-    /// [`Carve::import_document_with`] otherwise.
+    /// [`Carve::import_document_with`](super::Carve::import_document_with) otherwise.
     pub fn import_document_with_node_budget(
         &self,
         html: &str,
@@ -574,7 +574,7 @@ impl super::Carve {
     ///
     /// [`Error::ImportLimit`] when the node budget is exceeded,
     /// [`Error::ImportDepthLimit`] when an element nests deeper than
-    /// `max_depth`, or as [`Carve::import_document_with`] otherwise.
+    /// `max_depth`, or as [`Carve::import_document_with`](super::Carve::import_document_with) otherwise.
     pub fn import_document_with_budget(
         &self,
         html: &str,
@@ -615,7 +615,7 @@ impl super::Carve {
     ///
     /// # Errors
     ///
-    /// As [`Carve::import_document_with`].
+    /// As [`Carve::import_document_with`](super::Carve::import_document_with).
     pub fn import_from(
         &self,
         input: &str,
@@ -626,7 +626,7 @@ impl super::Carve {
         self.import_from_with(input, format, opts, limits, true, None)
     }
 
-    /// [`Carve::import_from`] of Markdown or GFM keeping the anchors of the
+    /// [`Carve::import_from`](super::Carve::import_from) of Markdown or GFM keeping the anchors of the
     /// published page (carve#7116): `ids` holds one id per heading in
     /// document order, and each id the renderer would not generate becomes
     /// the heading's authored id.
@@ -635,7 +635,7 @@ impl super::Carve {
     ///
     /// [`Error::Option`] for another format or an empty id or one with
     /// whitespace; [`Error::ImportInput`] when `ids` does not hold one id per
-    /// heading; otherwise as [`Carve::import_from`].
+    /// heading; otherwise as [`Carve::import_from`](super::Carve::import_from).
     pub fn import_from_with_heading_ids(
         &self,
         input: &str,

@@ -1,6 +1,6 @@
 # carve-rs
 
-The Rust engine of the [Carve](https://markup-carve.github.io/carve/) markup language, version 0.2: parse, resolve, render HTML, format, lint and import. The crate is published as `carve-lang` and imported as `carve`; it also builds the `carve` command.
+The Rust engine of the [Carve](https://markup-carve.github.io/carve/0.2/) markup language, version 0.2: parse, resolve, render HTML, format, lint, import and export. The crate is published as `carve-lang` and imported as `carve`; it also builds the `carve` command.
 
 Carve 0.2 requires Rust 1.88 or newer.
 
@@ -131,8 +131,10 @@ Every call returns `api::Error`. Its variants are the library errors of C2-T-040
 | `Tree` | `CarveTreeError` | `ast-json-invalid` | 2 |
 | `Write` | `CarveWriteError` | `writer-refused` | 1 |
 | `ImportInput` | `ImportInputError` | `import-input-invalid` | 2 |
+| `ImportLimit`, `ImportDepthLimit` | `ImportLimitError` | `import-input-invalid` | 2 |
 | `Patch` | `CarvePatchError` | `ast-json-invalid` | 2 |
-| `Export` | `CarveExportError` | `render-loss` | 1 |
+| `Export`, `ExportCapped` | `CarveExportError` | `render-loss` | 1 |
+| `Layout` | `CarveLayoutError` | `ast-json-invalid` | 2 |
 | `Unsupported` | `CarveOptionError` | `usage` | 2 |
 
 `Patch { path, reason }` refuses an `apply_patch`: `path` points into the patch (`/0/op`), or into the tree the patch gave. Its row is not in C2-T-040 yet; on the JSON boundary the error object also carries `path` and `reason`.
@@ -314,6 +316,25 @@ The response is `{"ok": RESULT}` or an error with the row of C2-T-040:
 ```json
 {"error": {"name": "CarveOptionError", "category": "usage", "status": 2, "message": "option nope: unknown option", "path": "/nope"}}
 ```
+
+## Command line
+
+`cargo install carve-lang` installs the `carve` command. A file argument of `-`, or none, reads standard input. `carve <command> --help` lists the flags of a command.
+
+| Command | Does |
+|---|---|
+| `carve render` (also with no command) | writes HTML, or with `--to markdown\|plain\|ansi` an export; `--from-ast` reads a JSON tree |
+| `carve fmt` | writes canonical Carve source; `--check`, `--diff`, `--write` |
+| `carve lint`, `carve fix` | the lint catalog; `fix` (or `lint --fix`) applies the fixes |
+| `carve diagnostics` | the parse diagnostics, and with `--includes` the include diagnostics; `--json` for JSON |
+| `carve ast` | the tree as JSON; `--envelope`, `--positions` |
+| `carve import --from html\|markdown\|gfm\|djot` | converts a document to Carve; `--directory` converts a Markdown folder |
+| `carve migrate-ast` | reads a 0.1 tree and writes a 2.0 tree |
+| `carve flatten` | writes the source with includes expanded |
+| `carve region [--code] NAME [file]` | prints the lines of an include region as JSON |
+| `carve call` | one request of the JSON boundary on standard input (see below) |
+
+The 0.1 rewrite command `carve upgrade` is part of carve-js, not of this crate.
 
 ## Standard extensions on the command line
 

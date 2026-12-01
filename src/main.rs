@@ -1,5 +1,5 @@
-//! `carve`: reads Carve source on stdin, writes HTML, or the tree with `--tree`,
-//! or another output format with `render --to markdown|plain|ansi|carve`.
+//! `carve`: the command line of the 0.2 engine. `cli/cli2.rs` runs every
+//! command except `region` and the JSON `call` and `--batch` entries below.
 
 use std::io::{Read, Write};
 
