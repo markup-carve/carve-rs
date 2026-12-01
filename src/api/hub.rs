@@ -1634,7 +1634,71 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     }
     events = mark_trailing_breaks(events, input, sink);
     djot_space::mark(&mut events, sink.djot_space.as_deref());
+    encode_djot_destinations(&mut events);
     render_djot_events(events, sink, has_section_carrier, has_image)
+}
+
+/// Match carve-js#5875: Djot destinations are encoded before its HTML bridge renders them.
+fn encode_djot_destinations(events: &mut [crate::jotdown::Event<'_>]) {
+    use crate::jotdown::{Container, Event, LinkType, SpanLinkType};
+    for event in events {
+        match event {
+            Event::Start(Container::Link(dst, kind), _)
+            | Event::End(Container::Link(dst, kind))
+                if !matches!(kind, LinkType::Span(SpanLinkType::Unresolved)) =>
+            {
+                encode_djot_destination(dst);
+            }
+            Event::Start(Container::Image(dst, kind), _)
+            | Event::End(Container::Image(dst, kind))
+                if *kind != SpanLinkType::Unresolved =>
+            {
+                encode_djot_destination(dst);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// JavaScript's `\s` plus the quote, angle marks and backtick of the 0.1 Djot importer.
+fn djot_destination_unspellable(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0009}'..='\u{000D}'
+            | ' '
+            | '"'
+            | '<'
+            | '>'
+            | '`'
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+    )
+}
+
+fn encode_djot_destination(destination: &mut std::borrow::Cow<'_, str>) {
+    use std::fmt::Write as _;
+    if !destination.chars().any(djot_destination_unspellable) {
+        return;
+    }
+    let mut encoded = String::with_capacity(destination.len());
+    for ch in destination.chars() {
+        if djot_destination_unspellable(ch) {
+            let mut utf8 = [0; 4];
+            for byte in ch.encode_utf8(&mut utf8).bytes() {
+                let _ = write!(encoded, "%{byte:02X}");
+            }
+        } else {
+            encoded.push(ch);
+        }
+    }
+    *destination = std::borrow::Cow::Owned(encoded);
 }
 
 /// The note nesting after `event`.
