@@ -1949,6 +1949,76 @@ impl Cx {
         out
     }
 
+    /// Locate the leading descriptions after permitted div groups were flattened.
+    fn leading_descriptions(
+        &self,
+        nodes: &[Id],
+        count: usize,
+        found: &mut Vec<Id>,
+        in_group: bool,
+    ) {
+        for &child in nodes {
+            if found.len() == count {
+                return;
+            }
+            match self.dom.tag(child) {
+                Some("dd") => found.push(child),
+                Some("div") if !in_group => {
+                    self.leading_descriptions(self.dom.children(child), count, found, true);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// An orphan has no native description-list entry. Its body precedes the remaining list.
+    fn repair_leading_descriptions(&mut self, id: Id, children: Vec<Value>) -> Vec<Value> {
+        let first_term = children
+            .iter()
+            .position(|entry| ty(entry) == "definition_term");
+        let count = first_term.unwrap_or(children.len());
+        let mut origins = Vec::with_capacity(count);
+        self.leading_descriptions(self.dom.children(id), count, &mut origins, false);
+
+        let mut blocks = Vec::new();
+        let mut remaining = Vec::new();
+        for (index, mut entry) in children.into_iter().enumerate() {
+            if index >= count {
+                remaining.push(entry);
+                continue;
+            }
+            self.report(
+                origins.get(index).copied().unwrap_or(id),
+                Code::StructureRepaired,
+                "Leading description without a term unwrapped",
+            );
+            if ty(&entry) != "definition_description" {
+                continue;
+            }
+            let Some(mapped) = entry.as_object_mut() else {
+                continue;
+            };
+            if mapped.contains_key("attrs")
+                || mapped.contains_key("lang")
+                || mapped.contains_key("dir")
+            {
+                mapped.insert("type".into(), "div".into());
+                blocks.push(entry);
+            } else if let Some(Value::Array(body)) = mapped.remove("children") {
+                blocks.extend(body);
+            }
+        }
+        if first_term.is_some() {
+            blocks.push(parent("definition_list", remaining));
+        }
+        let mapped = self.plain_attrs(id);
+        if mapped.attrs.is_empty() && mapped.lang.is_none() && mapped.dir.is_none() {
+            blocks
+        } else {
+            vec![with("div", blocks, &mapped)]
+        }
+    }
+
     /// C2-M-036, C2-M-070: a description list with no entry is dropped.
     fn definition_list(&mut self, id: Id) -> Vec<Value> {
         let kids = self.kids(id);
@@ -1960,6 +2030,12 @@ impl Cx {
                 "Description list with no entry dropped",
             );
             return Vec::new();
+        }
+        if children
+            .first()
+            .is_some_and(|entry| ty(entry) == "definition_description")
+        {
+            return self.repair_leading_descriptions(id, children);
         }
         let mapped = self.plain_attrs(id);
         vec![with("definition_list", children, &mapped)]
