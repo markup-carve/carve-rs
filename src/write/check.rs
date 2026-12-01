@@ -615,7 +615,40 @@ fn escape_before<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usi
         .and_then(|p| es.get(p))
         .and_then(|n| last_text(Some(*n)));
     let Some(&e) = es.get(i) else { return false };
-    escape_end(w, c, before, true) || escape_name_sigil(w, c, before, e)
+    escape_end(w, c, before, true)
+        || escape_name_sigil(w, c, before, e)
+        || escape_before_extension(w, c, es, i)
+}
+
+/// C2-I-129: a literal colon before an extension, braced comments skipped, takes the backslash so the extension forms.
+fn escape_before_extension<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    i: usize,
+) -> bool {
+    let Some(&e) = es.get(i) else { return false };
+    let flags = c.flags;
+    if ty(e) != "inline_extension" || !write_inlines(w, &[e], flags).starts_with(':') {
+        return false;
+    }
+    let mut at = i;
+    while at > 0
+        && es
+            .get(at - 1)
+            .is_some_and(|&n| ty(n) == "comment" && s(n, "form") == Some("braced"))
+    {
+        at -= 1;
+    }
+    let Some(t) = at
+        .checked_sub(1)
+        .and_then(|p| es.get(p))
+        .and_then(|n| last_text(Some(*n)))
+    else {
+        return false;
+    };
+    let value = text(t);
+    value.ends_with(':') && escape_at(w, c, t, value.len() - 1)
 }
 
 fn is_extension_name_char(b: u8) -> bool {
@@ -634,6 +667,10 @@ fn escape_name_sigil<'t>(
         return false;
     }
     let b = text(t).as_bytes();
+    // C2-I-094: a name ending with `-` or `_` forms no extension.
+    if matches!(b.last(), Some(b'-' | b'_')) {
+        return false;
+    }
     let mut start = b.len();
     while start > 0 && b.get(start - 1).is_some_and(|&x| is_extension_name_char(x)) {
         start -= 1;
@@ -644,7 +681,11 @@ fn escape_name_sigil<'t>(
     {
         start += 1;
     }
-    start < b.len() && start > 0 && b.get(start - 1) == Some(&b':') && escape_at(w, c, t, start - 1)
+    start < b.len()
+        && start > 0
+        && b.get(start - 1) == Some(&b':')
+        && (start < 2 || b.get(start - 2) != Some(&b':'))
+        && escape_at(w, c, t, start - 1)
 }
 
 fn escape_content_start<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> bool {

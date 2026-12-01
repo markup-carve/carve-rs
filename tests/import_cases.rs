@@ -16,6 +16,19 @@ const HELD: &[(&str, &str)] = &[
     // C2-H-204: `allowLosses` of the importer needs a list on `ImportOptions`,
     // a `Copy` type whose shape this round keeps.
     ("CC-1260", "imported"),
+    // carve#7236: raw content inside code is dropped and reported; its port lane makes these pass.
+    ("CC-2660", "children"),
+    ("CC-2660", "diagnostic:import-element-dropped"),
+    ("CC-2661", "children"),
+    ("CC-2661", "diagnostic:import-element-dropped"),
+    ("CC-2662", "children"),
+    ("CC-2662", "diagnostic:import-element-dropped"),
+    ("CC-2663", "children"),
+    ("CC-2663", "diagnostic:import-element-dropped"),
+    ("CC-2664", "children"),
+    ("CC-2664", "diagnostic:import-element-dropped"),
+    ("CC-2665", "diagnostic:import-element-dropped"),
+    ("CC-2666", "diagnostic:import-element-dropped"),
 ];
 
 /// `(entry id, checked field)` of the import examples held.
@@ -42,7 +55,10 @@ const WITH_CARVE_CLAUSE: &[&str] = &[
     "CC-2443", "CC-2446", "CC-2449", "CC-2450", "CC-2451", "CC-2452", "CC-2453", "CC-2494",
     "CC-2518", "CC-2520", "CC-2523", "CC-2524", "CC-2525", "CC-2526", "CC-2558", "CC-2559",
     "CC-2560", "CC-2600", "CC-2610", "CC-2611", "CC-2612", "CC-2613", "CC-2614", "CC-2615",
-    "CC-2616",
+    "CC-2616", "CC-2638", "CC-2639", "CC-2641", "CC-2642", "CC-2643", "CC-2644", "CC-2645",
+    "CC-2646", "CC-2648", "CC-2649", "CC-2660", "CC-2661", "CC-2662", "CC-2663", "CC-2664",
+    "CC-2665", "CC-2666", "CC-2667", "CC-2668", "CC-2679", "CC-2680", "CC-2681", "CC-2682",
+    "CC-2676",
 ];
 
 fn load(name: &str) -> Value {

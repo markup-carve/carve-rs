@@ -248,7 +248,8 @@ pub fn extension(t: &str, i: usize) -> Option<usize> {
     while b.get(j).copied().is_some_and(name_char) {
         j += 1;
     }
-    (b.get(j) == Some(&b'[')).then_some(j)
+    // C2-I-094: the name does not end with `-` or `_`.
+    (b.get(j) == Some(&b'[') && !matches!(b.get(j - 1), Some(b'-' | b'_'))).then_some(j)
 }
 
 /// A link tail (C2-I-066 to C2-I-069).

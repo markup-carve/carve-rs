@@ -581,7 +581,12 @@ pub fn div_opener(c: &Cursor<'_>) -> Option<(usize, DivInfo)> {
     }
     let b = rest.as_bytes();
     let sp = b.iter().take_while(|&&x| x == b' ').count();
-    if sp == 0 {
+    // C2-B-119: a name may stand glued to the run; any other glued character makes the line text.
+    if sp == 0
+        && !b
+            .first()
+            .is_some_and(|&x| x.is_ascii_alphanumeric() || x == b'_' || x == b'-')
+    {
         return None;
     }
     let i = sp;

@@ -963,11 +963,35 @@ impl<'a> Scanner<'_, '_, 'a> {
             );
             return true;
         }
-        if let Some(br) = atoms::extension(self.t, i) {
+        if let Some(br) = atoms::extension(self.t, i).filter(|_| !self.behind_bare_colon(i)) {
             let name = self.t.get(i + 1..br).unwrap_or("").to_string();
             return self.push_bracket(i, br + 1, BKind::Ext(name));
         }
         false
+    }
+
+    /// C2-I-129: no inline extension directly behind a colon, braced comments
+    /// skipped, unless that colon is escaped.
+    fn behind_bare_colon(&self, i: usize) -> bool {
+        if self.char_before(i) != Some(':') {
+            return false;
+        }
+        let mut j = i;
+        while let Some(&(s, e)) = self
+            .comments
+            .get(self.comments.partition_point(|&(_, e)| e < j))
+        {
+            if e != j {
+                break;
+            }
+            j = s;
+        }
+        !self
+            .toks
+            .iter()
+            .rev()
+            .take_while(|t| t.v1 >= j)
+            .any(|t| t.v1 == j && t.v0 + 2 == j && matches!(t.k, K::Text { plain: false, .. }))
     }
 
     fn open_bracket(&mut self) -> bool {
@@ -1115,7 +1139,17 @@ impl<'a> Scanner<'_, '_, 'a> {
                 true
             }
             BKind::Ext(name) => {
-                self.form(&top, i, i + 1, Kind::Extension(name), None);
+                // C2-I-040: as a span, the extension takes its glued run, the empty block included.
+                let mut end = i + 1;
+                let mut attrs: Option<crate::attr::AttrBlock> = None;
+                while let Some((next, e)) = self.attr_block(end) {
+                    match attrs.as_mut() {
+                        Some(block) => block.merge(next),
+                        None => attrs = Some(next),
+                    }
+                    end = e;
+                }
+                self.form(&top, i, end, Kind::Extension(name), attrs);
                 true
             }
             BKind::Plain | BKind::Image { .. } => {
