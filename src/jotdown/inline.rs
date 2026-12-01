@@ -170,7 +170,16 @@ impl<'s> Input<'s> {
                     !end && !c.is_ascii_whitespace()
                 })
                 .count();
-            (len > 0 && end).then(|| {
+            let format_start = self.span.end + 2;
+            let valid_format = self
+                .src
+                .get(format_start..format_start + len)
+                .is_some_and(|format| {
+                    format
+                        .chars()
+                        .all(|c| c == '\u{85}' || !(c.is_whitespace() || c == '\u{feff}'))
+                });
+            (len > 0 && end && valid_format).then(|| {
                 let tok = self.eat();
                 debug_assert_eq!(
                     tok,
