@@ -1916,7 +1916,11 @@ impl Cx {
         for &child in nodes {
             match self.dom.tag(child) {
                 Some("dt") => {
-                    let children = self.inline_children(child);
+                    let mut children = self.inline_children(child);
+                    if children.is_empty() && self.comment_empty_terms {
+                        children
+                            .push(obj! { "type" => "comment", "form" => "line", "value" => "" });
+                    }
                     let mapped = self.plain_attrs(child);
                     let term = with("definition_term", children, &mapped);
                     out.extend(self.with_content(term, child));

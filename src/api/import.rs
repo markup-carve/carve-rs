@@ -680,7 +680,7 @@ impl super::Carve {
         let html = super::hub::to_html(input, format, &mut sink)?;
         let has_local_fragment = format == super::ImportFormat::Gfm && html.contains("href=\"#");
         let edges = if format == super::ImportFormat::Djot {
-            crate::import::Edges::Html
+            crate::import::Edges::Djot
         } else {
             crate::import::Edges::Markdown
         };
