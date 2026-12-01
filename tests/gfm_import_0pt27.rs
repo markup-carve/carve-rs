@@ -39,16 +39,71 @@ fn a_typed_frontmatter_opener_is_frontmatter() {
             "---json\n{\"a\": 1}\n---\n\nBody.\n",
             "---json\n{\"a\": 1}\n---\n\nBody.\n",
         ),
-        (
-            "---neon\n- one\n---\n\nBody.\n",
-            "---neon\n- one\n---\n\nBody.\n",
-        ),
         ("---toml\n---\n\nBody.\n", "---toml\n---\n\nBody.\n"),
         ("---yaml\nFoo\n---  \n\nBody.\n", "---\nFoo\n---\n\nBody.\n"),
     ] {
         let imported = gfm(source);
         assert_eq!(imported, expected, "{source:?}");
         assert_eq!(html(&imported), "<p>Body.</p>", "{source:?}");
+    }
+}
+
+/// carve#7197: GFM and Markdown import share the 0.1 supported-name list.
+/// The former ---neon assertion was a lag row against the JS import oracle.
+#[test]
+fn unsupported_typed_frontmatter_names_stay_markdown() {
+    let host = Carve::new();
+    for format in [ImportFormat::Gfm, ImportFormat::Markdown] {
+        for opener in ["---1", "---a", "--- a", "---JSON", "---ini", "---yaml2"] {
+            let source = format!("{opener}\n\n---\n");
+            let imported = host
+                .import_from(
+                    &source,
+                    format,
+                    &ImportOptions::default(),
+                    &LossOptions::default(),
+                )
+                .unwrap();
+            if opener == "---1" {
+                assert_eq!(imported.source, "-\\--1\n\n***\n", "{format:?}");
+            }
+            assert_eq!(html(&imported.source), format!("<p>{opener}</p>\n<hr>"));
+        }
+        let source = "---neon\n- one\n---\n\nBody.\n";
+        let imported = host
+            .import_from(
+                source,
+                format,
+                &ImportOptions::default(),
+                &LossOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(imported.source, "-\\--neon\n\n- one\n\n***\n\nBody.\n");
+    }
+}
+
+#[test]
+fn supported_typed_frontmatter_names_use_the_markdown_extension_assessment() {
+    for name in ["yaml", "toml", "json"] {
+        for gap in ["", " "] {
+            let source = format!("---{gap}{name}\nk: v\n---\n");
+            let imported = Carve::new()
+                .import_from(
+                    &source,
+                    ImportFormat::Gfm,
+                    &ImportOptions::default(),
+                    &LossOptions::default(),
+                )
+                .unwrap();
+            assert_eq!(html(&imported.source), "", "{source:?}");
+            assert!(
+                imported
+                    .diagnostics
+                    .iter()
+                    .any(|entry| entry.code == "markdown-yaml"),
+                "{source:?}"
+            );
+        }
     }
 }
 
