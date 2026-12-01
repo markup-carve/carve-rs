@@ -1,6 +1,6 @@
 # Migrating from carve-lang 0.1.14
 
-This page lists the public API of the last 0.1 release, carve-lang 0.1.14, that the [README migration table](../README.md#migrating-from-01) does not name, and what a 0.1 user moves to. The README table covers the calls the bindings use; this page covers the rest of the 0.1 crate root. The full 0.1 reference stays on [docs.rs](https://docs.rs/carve-lang/0.1.14/carve/).
+This page lists the public API of the last 0.1 release, carve-lang 0.1.14, that the [README migration table](../README.md#migrating-from-01) does not name, and what a 0.1 user moves to. The README table covers the calls the bindings use; this page covers the rest of the 0.1 crate root. [Results that change in 0.2](#results-that-change-in-02) lists the 0.1.14 outputs that 0.2 changes on purpose. The full 0.1 reference stays on [docs.rs](https://docs.rs/carve-lang/0.1.14/carve/).
 
 Read the CHANGELOG's mentions of the `carve2` crate as release history: `carve2` never shipped. A 0.1 user moves from carve-lang 0.1.14 straight to carve-lang 0.2, whose library is `carve::api`.
 
@@ -87,3 +87,90 @@ The flags below were in the 0.1 `carve` command and have no row in [`spec/0.2/UP
 | `--profile-base-host` | gone from the command line; library hosts set `LinkPolicyOptions::base_host` on `api::extensions::link_policy` |
 | `--stamp`, `--stamp-block` (fmt), `--stamp-info`, `--stamp-check` | gone: version stamps belong to the 0.1 upgrade flow |
 | `carve migrate` | `carve import --from html\|markdown\|gfm\|djot`; a Markdown folder is `carve import --from gfm --directory SOURCE --output TARGET` |
+
+## Results that change in 0.2
+
+The 0.1.14 test suite pins outputs that 0.2 changes on purpose. Each entry gives the input, the 0.1.14 result, the 0.2 result of the `carve` command on this crate, and the clause or data row that decides it. In the inputs and outputs, `\n` is a line break and `\t` a tab, as in a Rust string literal. Where [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md) has a row for the same shape, the entry names it.
+
+### HTML import (`carve import --from html`, `api::import_document`)
+
+- An authored `style` stays. `<blockquote style="color:red">x</blockquote>` imported as `> x` in 0.1.14; 0.2 writes `{style=color:red}\n> x\n`. A style value with a URL is kept in source too: `{style=background:url(https://e.x/a.png)}` renders as `<blockquote style="">`, blanked at render (C2-M-055, C2-H-162).
+- A trailing `footer` in a quote is a quoted div. `<blockquote><p>To be</p><footer>Hamlet</footer></blockquote>` imported as two quoted paragraphs; 0.2 writes `> To be\n>\n> :::\n> Hamlet\n> :::\n` and reports `import-element-mapped` (the `footer` row of `spec/0.2/data/import-html.json`, C2-M-056, C2-M-060).
+- `samp` is a span. `<p><samp>out</samp></p>` imported as `[out]{samp}`; 0.2 writes `[out]{}` and reports `import-element-mapped` (the `samp` row of the same file, C2-M-056, C2-M-057). U-425 covers the source side of `samp`.
+- An empty code label keeps one space before its bracket. `<pre data-carve-label=""><code>x\n</code></pre>` wrote the fence with `[]` glued to it; 0.2 writes `` ``` []\nx\n```\n `` (C2-W-040).
+- A soft break stays a line break. `<p>a  b\n c</p>` imported as `a b c\n`; 0.2 writes `a  b\nc\n` and reports `import-whitespace-normalized` (C2-M-015, C2-W-151).
+- `data-task-state` takes only a valid state. For `<li data-task-state="X"><input type="checkbox" checked disabled> a</li>` 0.1.14 kept the attribute; 0.2 drops it with `import-attribute-dropped` and writes `- [x] a`. A `%` value is dropped the same way and an unchecked box writes `- [ ] odd`. `data-task-state="x"` on an unchecked box wrote an open task with the attribute; 0.2 writes `- [x] a` (C2-M-032).
+- A comment that leaves a table cell unspellable refuses the import. `<table><tr><td><p>a</p>\n\n<!-- note\n|x\n --></td></tr></table>` imported as `| a |\n`; 0.2 reports `structure-unspellable` for the cell and `carve import` exits 1 with `writer-refused` (C2-M-038, C2-W-117).
+
+### Markdown, GFM and Djot import
+
+- GFM bullets are written as `-`. `* one\n* two\n` imported unchanged; 0.2 writes `- one\n- two\n` (C2-A-054).
+- Two GFM lists split by a bullet change, `* x\n+ y\n`, imported as `* x\n\n- y\n`; 0.2 uses `-` for both and writes three blank lines between them, `- x\n\n\n\n- y\n` (C2-W-028).
+- A GFM table that interrupts an item's paragraph gets a blank line before it. `- paragraph\n  a|b\n  -|-\n  c|d\n- x\n` imported as `- paragraph\n  |= a |= b |\n  | c | d |\n- x\n`; 0.2 writes `- paragraph\n\n  |= a |= b |\n  | c | d |\n- x\n`, still a tight list (C2-B-019, C2-W-030).
+- Decoded line-ending entities stay line breaks. Markdown `foo&#10;&#10;bar`, `a&#13;# b` and `a&NewLine;- b` rendered as `<p>foo  bar</p>`, `<p>a # b</p>` and `<p>a - b</p>`; 0.2 imports `foo\nbar`, `a\n# b` and `a\n- b`, each one paragraph (C2-M-001, C2-H-203).
+- Leading whitespace of a continuation line is dropped. GFM `x\n&#32;second\n` imported as `x\n second\n`; 0.2 writes `x\nsecond\n`, and `carve fmt` turns native `x\n second\n` into the same (the "Lines and columns" rule of `spec/0.2/syntax-blocks.md`).
+- Task-shaped pairs outside GFM are escaped. `- [-] foo`, `- [_] foo`, `- [!] foo`, `- [>] foo`, `- [?] foo` and `- [/] foo` imported unescaped; 0.2 writes `- \[-] foo` and so on, so the pair stays text under the task marks of C2-B-046.
+- A Djot task note keeps its text as the item text. `[^1]: + [x]\ntext\n\nt[^1]\n` imported as `[^1]: - [x] {empty}\n\ntext\n\nt[^1]`; 0.2 writes `[^1]: - [x] text\n\nt[^1]\n` (C2-W-024, C2-W-055).
+- An unclosed quoted Djot fence gets its closer. `> ```\n> code\n\n- a\n\n  - b\n` imported the fence without a closer; 0.2 writes `> ```\n> code\n> ```\n\n- a\n  - b\n` (C2-W-033).
+- A Djot `^` with no space after it needs no escape. `| a |\n^cap\n` imported with `\^cap`; 0.2 writes `^cap`, which stays a paragraph because a caption marker needs a space (C2-B-146).
+
+### Parsing and HTML
+
+- A code block's info-string title goes to `<pre>`, its block attributes to `<figure>`. For `{title="attr"}\n```php "hdr"\nx\n```\n^ cap\n` 0.1.14 wrote no `<pre title>`; 0.2 writes `<figure title="attr">` and `<pre title="hdr">` (C2-H-048, C2-H-063).
+- Whitespace before a line comment is dropped: `a\t %% c\n` rendered `<p>a\t</p>`, 0.2 renders `<p>a</p>` (C2-I-002).
+- An attribute line above an abbreviation definition belongs to the definition. `{#i}\n*[A]: b\n\ne\n` rendered `<p id="i">e</p>`; 0.2 renders `<p>e</p>` (C2-B-091, C2-B-095). U-244 covers the footnote-definition shape.
+- An attribute line above a reference definition reaches the links that use it. `{.a}\n[ex]: /u {.b}\n\n[E][ex] and text\n` rendered `<p class="a"><a href="/u" class="b">E</a> and text</p>`; 0.2 renders `<p><a href="/u" class="a b">E</a> and text</p>` (C2-B-091).
+- An attribute line before a braced comment ends at the blank line. `{#a}\n{% c %}\n\np\n` rendered `<p id="a">p</p>`; 0.2 renders `<p>p</p>` (C2-B-092).
+- A braced comment between list items splits the list. `- a\n\n{% c %}\n\n- b\n` was one loose list; 0.2 renders two tight lists (C2-I-025, C2-B-025).
+- No break beside a comment line. `{% c %}\nx\n` rendered `<p>\nx</p>`; 0.2 renders `<p>x</p>`. `{% c %}\` with a trailing backslash rendered `<p><br>\n</p>`; 0.2 renders nothing (C2-H-019, C2-H-069).
+- A refused brace run in a quote is a braced comment. In `> a\n> {% c\n> { d\n> { e\n> f %}\n> # h\nlazy\n`, 0.1.14 rendered `# h` as a heading and `lazy` outside the quote; 0.2 renders `<blockquote><p>a\n# h\nlazy</p></blockquote>` (C2-I-025, C2-B-024).
+- A caption below a description's image attaches without the old column test. `:: t\n: ![a](x.png)\n ^ cap\n` rendered `^ cap` as text; 0.2 renders a `<figure>` with `<figcaption>cap</figcaption>` in the `<dd>` (C2-B-146, C2-B-147).
+- Definitions nest in no container. In `[^f]: outer\n\n  [^g]: mid\n\n  [r]: /url\n    TAILWORD\n\nx[^f] [^g] [t][r]\n`, 0.1.14 registered `[^g]` and `[r]`; 0.2 renders only the note `fn1`, with `[^g]: mid` and `[r]: /url\nTAILWORD` as paragraphs in it and `[^g]` and `[t][r]` as text (C2-B-081). U-038 shows the same rule for quotes and items.
+- A quote mark continues an open paragraph. `> a\n> > ```\nc\n` opened a nested quote with an empty code block and a top-level `c`; 0.2 renders one quote paragraph `a\n&gt; ```\nc`. In `> a\n> > ```\n> ```\ny\n` the second line is paragraph text too, and the third opens a fence in the outer quote (C2-B-024).
+- Lazy lines after a caret line. `^ p\n- x\n  > q\n` was a paragraph and a quote; 0.2 renders one paragraph `<p>^ p\n- x\n&gt; q</p>` (C2-B-024). `- ^ c\n 1. x\n` was two sibling lists; 0.2 nests the ordered list in the bullet item (C2-B-015, C2-B-025).
+- Lazy lines in a description. `:: t\n: d\n\n   {.c\n  }\n- s\n` ended with a list; 0.2 keeps `{.c\n}\n- s` as a paragraph of the description. `:: t\n: d\n   {.c}\npara\n` ended the description before `para`; 0.2 renders `<dd>d\n{.c}\npara</dd>` (C2-B-024).
+- A marker between two list columns joins the deeper list. `- a\n  - x\n - s\n` gave an outer sibling `s`; 0.2 nests `x` and `s` as siblings (C2-B-055).
+- A closer owned by the opener's quote and item closes the fence. `> - a\n>     - child\n>     ```\n>       ```\nafter\n` rendered a code block holding two spaces and three backticks; 0.2 renders the block empty (C2-B-109).
+- A comment-only line below an item's column closes the item. `- a\n\n  ```\n%% c\n  ```\n` kept the fence in the item; 0.2 closes the item and its fence at `%% c`, and the indented fence line opens a top-level code block (C2-B-026, C2-B-137, C2-B-111). U-021 covers the tight-list part.
+- A comment opener in a line block hides the line. `::: |\n    %%%\n:::\n` rendered `<p>&nbsp;&nbsp;&nbsp;&nbsp;%%%</p>` in the line block; 0.2 renders the line block empty (C2-B-123).
+- The pair scan of a slash after a tab. `a /x\t/y/ b` rendered one emphasis span holding `x\t/y`; 0.2 renders `/x\t` as text and `<em>y</em>` (C2-I-047 to C2-I-051).
+- With `--source-lines`, a div stamps the line its attribute line starts on. `{.box}\n:::\nPara\n:::\n` gave the `<div>` `data-source-line="2"`; 0.2 gives `1`, and the paragraph keeps `3` (C2-H-016). U-287 and U-288 cover other source-line changes.
+- The static fallback of a diagram fence has no diagram class. With `carve.fencedRender.mermaid`, `--mode static` and no build renderer, ```` ``` mermaid\ngraph TD; A --> B\n``` ```` rendered `<pre class="mermaid"><code class="language-mermaid">`; 0.2 renders `<pre><code class="language-mermaid">` and reports `extension-fallback-rendered` (C2-X-061).
+
+### The formatter (`carve fmt`, `Carve::format`)
+
+- A literal-text span takes the shortest delimiter its value lacks: ```` !```a``b``` ```` stayed as written; 0.2 writes ``` !`a``b` ``` (C2-W-077).
+- A div names its first class in the opener: `{.line-block}\n:::\na\nb\n:::\n` stayed as written; 0.2 writes `::: line-block\na\nb\n:::\n` (C2-W-039).
+- Text escapes are repaired from the tree: `Literal \-\- and \.\.\. and \" must stay escaped.` stayed as written; 0.2 writes `Literal -\- and \... and \" must stay escaped\.` with the same HTML (C2-W-088).
+- A blank line before a list in a note or description stays. `x[^n]\n\n[^n]: e\n\n  - a\n` became `x[^n]\n\n[^n]: e\n  - a\n` and `:: t\n: e\n\n  - a\n` became `:: t\n: e\n  - a\n`; 0.2 keeps both inputs unchanged (C2-W-024, C2-W-030, C2-W-055, C2-W-060).
+- A header mark is written only on a header cell: `|a|= <|\n` became `| a |= < |`; 0.2 writes `| a | < |` (C2-W-062, C2-W-063).
+- `lang` stays a key: `[x]{lang=fr}` became `[x]{:fr}` and `[x]{lang=""}` became `[x]{:}`; 0.2 writes `[x]{lang=fr}` and `[x]{lang}`. Only the language field of `:tag` is written as the shorthand (C2-I-029, C2-A-037, C2-W-048). U-240 and U-192 cover the `:tag` spellings themselves.
+- A comment fence is stripped by its opener's indent. In `- head\n\n    %%%\n    a\n%%%\n    %%%\n    b\n    %%%\n\n  tail\n` the comment values were `"  a"` and `"  b"`; in 0.2 they are `"a"` and `"b"`, and `fmt` writes the fences at the item's column (C2-B-029).
+- Comment spacing follows C2-W-059 and the innermost open container owns a standalone comment (C2-B-138). Each of these stayed unchanged in 0.2, where 0.1.14 changed it:
+  - `> a\n> %% b\n` (0.1.14 added a blank quoted line before the comment),
+  - `- a\n\n  ```\n  x\n  ```\n  %% n\n  %% t\n- b\n` (0.1.14 added a blank before the comments and before `- b`),
+  - `%% a\n%% b\n` (0.1.14 added a blank between them),
+  - `> a\n> %% b\n>\n> %% c\n` (0.1.14 added a blank quoted line after `a`).
+
+  `- a\n  %% n\n\n  %% t\n- b\n` became `- a\n\n  %% n\n  %% t\n\n- b\n`; 0.2 keeps the blank between the comments and writes `- a\n  %% n\n\n  %% t\n\n- b\n`. `- - s\n  %% note\n  ```\n  y\n  ```\n- next\n` stayed as written; 0.2 writes the comment at the inner item's column and a blank before the fence, `- - s\n    %% note\n\n  ```\n  y\n  ```\n- next\n`.
+- A delimited comment: `a {%\nA b\n%} c\n` became `a {%\nA b\n %} c\n`; 0.2 writes one space after `{%` before the line break, `a {% \nA b\n %} c\n`. An empty comment, `a {%  %} b`, is written `a {%%} b` (C2-W-059).
+- Supplied trees (`fmt --from-ast`, `Carve::format` on a decoded tree):
+  - A code value that starts with a line break, `` {"type":"code","value":"\n`"} `` between the texts `before` and `after`, was refused as unspellable; 0.2 writes ``` before ``\n` `` after ``` (C2-W-077).
+  - A line comment value that ends in a space, such as text `"x "` before a comment `"y "`, was written `x %% y`; 0.2 reports `field-unspellable` and returns no source (C2-W-117, C2-W-134).
+  - Text `x_` before the tag `#tag` was refused; 0.2 writes `x_#tag y`, which reads back as the same tree, because `_` is not a letter or number (C2-I-090).
+
+### Markdown export (`render --to markdown`, `export::to_markdown`)
+
+These inputs are the 0.2 sources that the upgrade rows give for the 0.1.14 test inputs.
+
+- A thematic break in a nested list: `- - text\n\n  ***\n- c\n` (U-018) exported as `- - text\n  ---\n\n- c\n`, which GFM reads back as a loose list; 0.2 writes `- - text\n\n  ---\n- c\n`.
+- Two quotes in an item (U-014): `- x\n\n  > q\n\n  > r\n` exported as one quote, `- x\n  > q\n  > r\n`; 0.2 writes `- x\n  > q\n\n  > r\n`, two quotes on GFM import.
+- A body row before the header row: `|{>} R1 |\n|= H2 |\n| D |\n` (U-162) exported with the header moved up, `| H2 |\n| --- |\n| R1 |\n| D |\n`; 0.2 keeps the row order behind an empty GFM header, `|  |\n| ---: |\n| R1 |\n| H2 |\n| D |\n`, and reports `table-header-row-demoted`. The HTML of the Carve source is the same in both versions.
+
+### Trees and positions
+
+- Smart punctuation nodes: the typed run is `source`, not `value`, and every node carries `glyph`, including `en_dash` (`–`) and `ellipsis` (`…`) (C2-A-098). `carve migrate-ast` converts a 1.x tree.
+- A nested list on a tab-led line starts at its marker. In `- a\n\t- b\n\tc\n` the nested list and item started at line 2, column 1, offset 4; in 0.2 at column 2, offset 5 (C2-A-148).
+- A list in a description starts at its marker, not at the description's content column. In `:: t\n:  [^f]: note\n\n    - nested\ntail\n` the list started at line 4, column 4, offset 23; in 0.2 at column 5, offset 24. The end stays at offset 37 (C2-A-148).
+- A supplied tree with an invalid attribute key is refused. A paragraph with the keys `bad name`, `=breakout` and `data-ok` rendered `<p data-ok="1">x</p>`; `render --from-ast` refuses it with `ast-json-invalid` at `/children/0/attrs/keyValues/0/0` (C2-A-035, C2-A-188).
+- A supplied tree deeper than 200 block or inline levels is refused before any writer runs: `carve[ast-json-invalid]: reader at : tree nesting exceeds 200 levels`, for every `--to` target. 0.1.14 rendered 448-deep trees in its non-HTML writers and 201-deep trees as HTML (C2-A-171).

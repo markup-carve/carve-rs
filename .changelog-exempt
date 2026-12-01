@@ -72,3 +72,8 @@
 4253: regression after 0.1.13; carve-rs 0.1.13 renders every reproduction in the PR body as the fix does.
 4269: the quadratic erased-line restore came from #3830 in the same unreleased window; output unchanged.
 4271: fixes regressions against 0.1.13 found by the full-corpus verdict (carve#5961); 0.1.13 renders the fixed rows.
+4309: a 0.1 engine change that main replaced with the 0.2 engine in #4348; it ships on the 0.1 branch, whose CHANGELOG carries it.
+4316: a 0.1 engine change that main replaced with the 0.2 engine in #4348; it ships on the 0.1 branch.
+4318: toolchain lint fixes in the 0.1 engine that #4348 replaced; no behavior moved.
+5014: functions split under the complexity cap and the lizard pin moved; no behavior moved.
+5069: a build fix between #5066 and #5068 inside the same unreleased window; both carry the entries.

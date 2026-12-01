@@ -1,19 +1,26 @@
-//! Carve 0.2 engine, stage 1: parse (source to tree), resolve and render HTML,
-//! built from the 0.2 specification.
+//! The Rust engine of the Carve 0.2 markup language: parse, resolve, render
+//! HTML, format, lint, import (HTML, Markdown, GFM, Djot) and export
+//! (Markdown, plain text, ANSI). The crate is published as `carve-lang` and
+//! imported as `carve`.
 //!
-//! The tree has two faces. [`parse_in`] and [`parse_resolved_in`] build it in
-//! an [`Arena`]: nodes and child lists live in the arena, and text that is a
-//! slice of the input borrows the input, so the tree lives as long as both.
-//! This is the fast path, and [`render`] takes it. [`parse`] and
-//! [`parse_resolved`] return an owned copy ([`ast::owned`]) for callers that
-//! keep trees or deserialize them; `in_arena` and `owned` convert between the
-//! two. Both serialize to the same JSON.
-//!
-//! The public, stable library is the module [`api`]: the calls of
-//! `tooling.md`, typed errors, option validation, the writer registry and the
-//! JSON boundary for bindings. Every other module and item of the crate root
+//! The public library is the module [`api`]: the calls of `tooling.md`,
+//! typed errors, option validation, the writer registry, the extension host
+//! and the JSON boundary for bindings. [`export`] holds the Markdown,
+//! plain-text and ANSI writers. Every other module and item of the crate root
 //! is an engine internal that the engine's own tests reach; it is hidden from
 //! the documentation and may change without notice.
+//!
+//! ```
+//! use carve::api::{self, Options};
+//!
+//! let html = api::render("Hello *world*", &Options::default())?;
+//! assert_eq!(html, "<p>Hello <strong>world</strong></p>");
+//! # Ok::<(), carve::api::Error>(())
+//! ```
+//!
+//! Upgrading from carve-lang 0.1: the README maps the 0.1 calls, and
+//! `docs/migrating-from-0.1.md` in the repository maps the rest of the 0.1
+//! crate root and lists the results that change.
 #![forbid(unsafe_code)]
 #![warn(clippy::pedantic)]
 // No panics on any input: the quality bar of the stage, enforced.
