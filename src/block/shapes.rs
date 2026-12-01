@@ -525,11 +525,12 @@ pub fn title_and_label(
     let sp = b
         .get(i..)
         .map_or(0, |r| r.iter().take_while(|&&x| x == b' ').count());
-    if (sp > 0 || (allow_glued_first && title.is_none())) && b.get(i + sp) == Some(&b'[') {
-        if let Some(close) = s.get(i + sp + 1..).and_then(|r| r.find(']')) {
-            *label = s.get(i + sp + 1..i + sp + 1 + close).map(String::from);
-            i += sp + close + 2;
-        }
+    if (sp > 0 || (allow_glued_first && title.is_none()))
+        && b.get(i + sp) == Some(&b'[')
+        && let Some(close) = s.get(i + sp + 1..).and_then(|r| r.find(']'))
+    {
+        *label = s.get(i + sp + 1..i + sp + 1 + close).map(String::from);
+        i += sp + close + 2;
     }
     i
 }
@@ -670,13 +671,12 @@ fn row_tail(tail: &str) -> Option<(Option<AttrBlock>, Option<usize>)> {
     } else {
         None
     };
-    if let Some(at) = brace_at {
-        if let Some((block, end)) = parse_glued(tail, at) {
-            if !block.empty {
-                attrs = Some(block);
-                i = end;
-            }
-        }
+    if let Some(at) = brace_at
+        && let Some((block, end)) = parse_glued(tail, at)
+        && !block.empty
+    {
+        attrs = Some(block);
+        i = end;
     }
     let rest = tail.get(i..)?;
     let trimmed = rest.trim_start_matches([' ', '\t']);

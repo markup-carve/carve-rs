@@ -237,12 +237,10 @@ impl Parser<'_> {
                 break;
             }
             let m = k.col - qbase;
-            if first {
-                if let Some(next) = self.sibling(&k, m, blanks, e) {
-                    cur = next;
-                    first = false;
-                    continue;
-                }
+            if first && let Some(next) = self.sibling(&k, m, blanks, e) {
+                cur = next;
+                first = false;
+                continue;
             }
             let Some((next, base)) = self.open_container(&k, m, first) else {
                 self.open_leaf(&k, m, e, first);
@@ -305,20 +303,19 @@ impl Parser<'_> {
         if let Some(Kind::Item { .. }) = self.stack.last().map(|c| &c.kind) {
             self.pop_container();
         }
-        if let Some(c) = self.stack.last_mut() {
-            if let Kind::List {
+        if let Some(c) = self.stack.last_mut()
+            && let Kind::List {
                 loose, items, col, ..
             } = &mut c.kind
-            {
-                // C2-B-062, C2-B-065: a blank line between two items.
-                if blanks > 0 && *items > 0 {
-                    *loose = true;
-                }
-                *items += 1;
-                // Gap G-021: a sibling left of the list's column (C2-B-030)
-                // moves the column to its marker.
-                *col = (*col).min(m);
+        {
+            // C2-B-062, C2-B-065: a blank line between two items.
+            if blanks > 0 && *items > 0 {
+                *loose = true;
             }
+            *items += 1;
+            // Gap G-021: a sibling left of the list's column (C2-B-030)
+            // moves the column to its marker.
+            *col = (*col).min(m);
         }
         self.push_item(k, m, mk)
     }
@@ -478,19 +475,20 @@ impl Parser<'_> {
             let e = k.base + k.text.len();
             return Some((self.desc_entry(k, m, true, pos, ccol, e), None));
         }
-        if self.stack.len() == 1 && k.col == 0 {
-            if let Some((label, content)) = shapes::footnote_def(k.rest()) {
-                let (start, attrs) = self.take_pending(k.offset(), None);
-                let mut c = *k;
-                c.bump_n(content);
-                self.push_container(
-                    Kind::Footnote { content_col: c.col },
-                    ContainerKind::Footnote { label },
-                    start,
-                    attrs,
-                );
-                return Some((c, None));
-            }
+        if self.stack.len() == 1
+            && k.col == 0
+            && let Some((label, content)) = shapes::footnote_def(k.rest())
+        {
+            let (start, attrs) = self.take_pending(k.offset(), None);
+            let mut c = *k;
+            c.bump_n(content);
+            self.push_container(
+                Kind::Footnote { content_col: c.col },
+                ContainerKind::Footnote { label },
+                start,
+                attrs,
+            );
+            return Some((c, None));
         }
         None
     }
@@ -948,10 +946,10 @@ fn list_interrupts(f: &Frame, m: usize, mk: &ListMarker) -> bool {
     if f.lists().any(|c| c == m) {
         return true;
     }
-    if let Some(inner) = f.lists().next_back() {
-        if m < inner {
-            return true;
-        }
+    if let Some(inner) = f.lists().next_back()
+        && m < inner
+    {
+        return true;
     }
     if f.desc_lists().any(|c| c == m) {
         // C2-B-022: without a list to close, a description stays lazy.
@@ -1179,10 +1177,10 @@ impl<'s> AltScan<'s> {
 
     /// C2-I-087: a footnote reference is one atom outside a note; else `[` opens.
     fn bracket_open(&mut self, i: usize) -> usize {
-        if self.notes == 0 {
-            if let Some(end) = self.footnote_ref_end(i) {
-                return end;
-            }
+        if self.notes == 0
+            && let Some(end) = self.footnote_ref_end(i)
+        {
+            return end;
         }
         self.open.push(Some(i + 1));
         i + 1
@@ -1191,11 +1189,11 @@ impl<'s> AltScan<'s> {
     /// C2-I-043: a braced mark that opens or closes a span at `i`, else one byte.
     fn braced_step(&mut self, i: usize) -> usize {
         let b = self.s.as_bytes();
-        if b.get(i) == Some(&b'{') {
-            if let Some(mark) = braced_open_mark(b, i) {
-                self.braced.push(mark);
-                return i + 2;
-            }
+        if b.get(i) == Some(&b'{')
+            && let Some(mark) = braced_open_mark(b, i)
+        {
+            self.braced.push(mark);
+            return i + 2;
         }
         if self
             .braced
@@ -1242,10 +1240,11 @@ impl<'s> AltScan<'s> {
     /// C2-I-076, C2-I-077: the `]` ending a label that starts at `from`, or
     /// `None` when a line comment or the end of the line comes first.
     fn label_close(&mut self, from: usize) -> Option<usize> {
-        if let Some((at, stop, closed)) = self.label_memo {
-            if at <= from && from <= stop {
-                return closed.then_some(stop);
-            }
+        if let Some((at, stop, closed)) = self.label_memo
+            && at <= from
+            && from <= stop
+        {
+            return closed.then_some(stop);
         }
         let b = self.s.as_bytes();
         let mut j = from;
@@ -1341,10 +1340,10 @@ fn paren_matches(s: &str) -> Vec<Paren> {
                 }
             }
             b' ' | b'\t' => {
-                if c == b' ' {
-                    if let Some(slot) = stack.last().and_then(|&o| out.get_mut(o)) {
-                        *slot = Paren::Space(i);
-                    }
+                if c == b' '
+                    && let Some(slot) = stack.last().and_then(|&o| out.get_mut(o))
+                {
+                    *slot = Paren::Space(i);
                 }
                 stack.clear();
             }

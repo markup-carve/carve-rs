@@ -329,8 +329,29 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
             continue;
         }
         let start = at - 1;
+        let mut nested = Vec::new();
         let body = if std::ptr::eq(text.as_ptr(), line.trim_start().as_ptr()) {
             at = top_level_note_end(&lines, at);
+            // A definition indented into this note is a note of its own.
+            let inner: Vec<&str> = lines
+                .get(start + 1..at)
+                .unwrap_or(&[])
+                .iter()
+                .map(|line| {
+                    line.strip_prefix("    ")
+                        .or_else(|| line.strip_prefix('\t'))
+                        .unwrap_or(line)
+                })
+                .collect();
+            // A line indented again is code in the note, not a definition.
+            let code: HashSet<usize> = (1..=inner.len())
+                .filter(|&n| {
+                    inner
+                        .get(n - 1)
+                        .is_some_and(|line| line.starts_with("    ") || line.starts_with('\t'))
+                })
+                .collect();
+            nested = note_definitions(&inner.join("\n"), &code);
             lines.get(start..at).unwrap_or(&[]).join("\n")
         } else {
             let (body, end) = contained_note(&lines, start, text);
@@ -338,6 +359,7 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
             body
         };
         notes.push((key.to_owned(), body));
+        notes.append(&mut nested);
     }
     notes
 }
@@ -879,10 +901,10 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence, math: bool
         }
         let mut value = obj! {"type" => "link_reference_definition", "namespace" => "link",
         "key" => &definition.key, "href" => &definition.href};
-        if let Some(tooltip) = &definition.tooltip {
-            if let Some(map) = value.as_object_mut() {
-                map.insert("tooltip".into(), tooltip.clone().into());
-            }
+        if let Some(tooltip) = &definition.tooltip
+            && let Some(map) = value.as_object_mut()
+        {
+            map.insert("tooltip".into(), tooltip.clone().into());
         }
         children.push(value);
     }
@@ -1262,17 +1284,16 @@ pub(super) fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut at = 0;
     while let Some(&byte) = bytes.get(at) {
-        if byte == b'%' {
-            if let (Some(a), Some(b)) = (
+        if byte == b'%'
+            && let (Some(a), Some(b)) = (
                 bytes.get(at + 1).and_then(|b| (*b as char).to_digit(16)),
                 bytes.get(at + 2).and_then(|b| (*b as char).to_digit(16)),
-            ) {
-                if let Ok(decoded) = u8::try_from(a * 16 + b) {
-                    out.push(decoded);
-                    at += 3;
-                    continue;
-                }
-            }
+            )
+            && let Ok(decoded) = u8::try_from(a * 16 + b)
+        {
+            out.push(decoded);
+            at += 3;
+            continue;
         }
         out.push(byte);
         at += 1;

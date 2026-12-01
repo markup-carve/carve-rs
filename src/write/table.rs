@@ -1005,10 +1005,10 @@ fn table_format(w: &Writer<'_>, table: V<'_>) -> String {
     let Some((rows, needs_delimited)) = delimited_shape(table) else {
         return "pipe".into();
     };
-    if let Some(f) = w.fact(table).and_then(|f| f.source_format.as_deref()) {
-        if f == "csv" || f == "tsv" {
-            return f.into();
-        }
+    if let Some(f) = w.fact(table).and_then(|f| f.source_format.as_deref())
+        && (f == "csv" || f == "tsv")
+    {
+        return f.into();
     }
     if rows == 0 || needs_delimited {
         "csv"
@@ -1051,10 +1051,11 @@ fn delimited_body(table: V<'_>, separator: &str) -> Vec<String> {
         .take_while(|g| ty(g) != "comment")
         .find_map(|g| children(g).last())
         .is_some_and(|r| ty(r) == "table_row" && children(r).len() == 1);
-    if body.last().is_some_and(String::is_empty) && one_cell {
-        if let Some(last) = body.last_mut() {
-            *last = "\"\"".into();
-        }
+    if body.last().is_some_and(String::is_empty)
+        && one_cell
+        && let Some(last) = body.last_mut()
+    {
+        *last = "\"\"".into();
     }
     body
 }

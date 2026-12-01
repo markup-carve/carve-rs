@@ -209,7 +209,7 @@ fn block_kind(value: &NodeValue, math_fence: usize) -> Option<&'static str> {
         }
         NodeValue::List(_) => "listUnordered",
         NodeValue::CodeBlock(code) => code_kind(code, math_fence),
-        NodeValue::ThematicBreak => "thematicBreak",
+        NodeValue::ThematicBreak(_) => "thematicBreak",
         NodeValue::HtmlBlock(_) => "htmlFlow",
         NodeValue::Table(_) => "table",
         _ => return None,
@@ -219,9 +219,9 @@ fn block_kind(value: &NodeValue, math_fence: usize) -> Option<&'static str> {
 /// The micromark token of a comrak inline node with no destination.
 fn inline_kind(value: &NodeValue, text: &[u8], at: usize) -> Option<&'static str> {
     Some(match value {
-        NodeValue::Strong => "strong",
-        NodeValue::Emph => "emphasis",
-        NodeValue::Strikethrough => "strikethrough",
+        NodeValue::Strong(_) => "strong",
+        NodeValue::Emph(_) => "emphasis",
+        NodeValue::Strikethrough(_) => "strikethrough",
         NodeValue::Code(_) => "codeText",
         NodeValue::HtmlInline(_) => "htmlText",
         NodeValue::Math(_) => "mathText",
@@ -260,15 +260,6 @@ fn kind_of(
     })
 }
 
-/// The source offset of the table cell around an inline node.
-fn cell_start<'a>(node: &'a AstNode<'a>, lines: &Lines<'_>) -> Option<usize> {
-    node.ancestors().skip(1).find_map(|n| {
-        let data = n.data.borrow();
-        matches!(data.value, NodeValue::TableCell)
-            .then(|| lines.offset(data.sourcepos.start.line, data.sourcepos.start.column))
-    })
-}
-
 struct Found {
     key: (usize, usize),
     id: usize,
@@ -300,16 +291,7 @@ pub(super) fn collect<'a>(
     for node in root.descendants() {
         let data = node.data.borrow();
         let pos = data.sourcepos;
-        let at = cell_start(node, lines).map_or_else(
-            || lines.offset(pos.start.line, pos.start.column),
-            |cell| {
-                super::angles::cell_offset(
-                    lines.text,
-                    cell,
-                    lines.offset(pos.start.line, pos.start.column),
-                )
-            },
-        );
+        let at = lines.offset(pos.start.line, pos.start.column);
         if at >= text.len() {
             continue;
         }
@@ -630,14 +612,14 @@ pub(crate) fn finish(
             }
             finish_one(index, entry, &cx);
             let lost = matches!(entry.fidelity, "degraded" | "dropped");
-            if let (true, Some(parent)) = (lost, entry.parent) {
-                if let Some(p) = assessed.get_mut(parent) {
-                    degrade(
-                        p,
-                        "paragraph contains a construct that could not be verified during GFM import"
-                            .to_owned(),
-                    );
-                }
+            if let (true, Some(parent)) = (lost, entry.parent)
+                && let Some(p) = assessed.get_mut(parent)
+            {
+                degrade(
+                    p,
+                    "paragraph contains a construct that could not be verified during GFM import"
+                        .to_owned(),
+                );
             }
         }
     }

@@ -219,10 +219,10 @@ fn positions(tree: &Value, types: &[&str], out: &mut Vec<Value>) {
     match tree {
         Value::Object(m) => {
             let ty = m.get("type").and_then(Value::as_str).unwrap_or("");
-            if let Some(pos) = m.get("pos").filter(|p| p.get("file").is_some()) {
-                if types.contains(&ty) {
-                    out.push(json!({ "type": ty, "pos": pos }));
-                }
+            if let Some(pos) = m.get("pos").filter(|p| p.get("file").is_some())
+                && types.contains(&ty)
+            {
+                out.push(json!({ "type": ty, "pos": pos }));
             }
             for (k, c) in m {
                 if k != "pos" {

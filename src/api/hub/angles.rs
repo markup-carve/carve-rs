@@ -96,19 +96,3 @@ fn title_close(b: &[u8], mut at: usize, closer: u8) -> Option<usize> {
         }
     }
 }
-
-/// The source offset of `logical`, an offset comrak reports inside a table
-/// cell that starts at `cell`: comrak reads each `\|` there as one byte.
-pub(super) fn cell_offset(text: &str, cell: usize, logical: usize) -> usize {
-    let b = text.as_bytes();
-    let (mut raw, mut at) = (cell, cell);
-    while at < logical {
-        raw += if b.get(raw) == Some(&b'\\') && b.get(raw + 1) == Some(&b'|') {
-            2
-        } else {
-            1
-        };
-        at += 1;
-    }
-    raw
-}

@@ -332,10 +332,11 @@ fn validate_format_output(parsed: &Args) -> Result<(), String> {
 fn validate_output_report(parsed: &Args) -> Result<(), String> {
     if let Some(out) = str_value(parsed, "output") {
         for report in ["report-includes", "report-losses"] {
-            if let Some(path) = str_value(parsed, report) {
-                if path != "-" && absolute(out) == absolute(path) {
-                    return Err("output and report cannot share a path".into());
-                }
+            if let Some(path) = str_value(parsed, report)
+                && path != "-"
+                && absolute(out) == absolute(path)
+            {
+                return Err("output and report cannot share a path".into());
             }
         }
     }
@@ -387,10 +388,11 @@ fn validate_report_pair(parsed: &Args) -> Result<(), String> {
     if let (Some(a), Some(b)) = (
         str_value(parsed, "report-includes"),
         str_value(parsed, "report-losses"),
-    ) {
-        if a != "-" && b != "-" && absolute(a) == absolute(b) {
-            return Err("two reports cannot write the same path".into());
-        }
+    ) && a != "-"
+        && b != "-"
+        && absolute(a) == absolute(b)
+    {
+        return Err("two reports cannot write the same path".into());
     }
     Ok(())
 }
@@ -1868,20 +1870,19 @@ fn finish_run_output(
 ) -> i32 {
     if bool_value(args, "json", false)
         && matches!(args.command.as_str(), "lint" | "fix" | "diagnostics")
+        && let Err(code) = output(&format!("{}\n", json!({"files":diagnostics})))
     {
-        if let Err(code) = output(&format!("{}\n", json!({"files":diagnostics}))) {
-            return code;
-        }
+        return code;
     }
-    if let Some(path) = str_value(args, "report-losses") {
-        if let Err(code) = report(path, losses) {
-            return code;
-        }
+    if let Some(path) = str_value(args, "report-losses")
+        && let Err(code) = report(path, losses)
+    {
+        return code;
     }
-    if let Some(path) = str_value(args, "report-includes") {
-        if let Err(code) = report(path, includes) {
-            return code;
-        }
+    if let Some(path) = str_value(args, "report-includes")
+        && let Err(code) = report(path, includes)
+    {
+        return code;
     }
     status
 }
@@ -2056,24 +2057,24 @@ fn collect_fix_candidates(
         let Some(slice) = source.get(range.start_offset..range.end_offset) else {
             continue;
         };
-        if let Some(replacement) = fix_fragment(&entry.code, slice) {
-            if replacement != slice {
-                if !order.contains(&entry.code) {
-                    order.push(entry.code.clone());
-                }
-                let start = if entry.code == "heading-closing-hashes"
-                    && range.start_offset > 0
-                    && source.as_bytes()[range.start_offset - 1] == b' '
-                {
-                    range.start_offset - 1
-                } else {
-                    range.start_offset
-                };
-                candidates
-                    .entry((start, range.end_offset))
-                    .or_default()
-                    .push((entry.code, replacement));
+        if let Some(replacement) = fix_fragment(&entry.code, slice)
+            && replacement != slice
+        {
+            if !order.contains(&entry.code) {
+                order.push(entry.code.clone());
             }
+            let start = if entry.code == "heading-closing-hashes"
+                && range.start_offset > 0
+                && source.as_bytes()[range.start_offset - 1] == b' '
+            {
+                range.start_offset - 1
+            } else {
+                range.start_offset
+            };
+            candidates
+                .entry((start, range.end_offset))
+                .or_default()
+                .push((entry.code, replacement));
         }
     }
     Ok((candidates, order))

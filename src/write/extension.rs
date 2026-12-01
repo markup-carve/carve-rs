@@ -172,16 +172,14 @@ pub fn apply_claims(doc: &mut Value, extensions: &[String], source: &str, outer:
     let used = doc
         .get_mut("children")
         .is_some_and(|kids| claim_tree(kids, source, &keys));
-    if used {
-        if let Some(m) = doc.as_object_mut() {
-            m.insert(
+    if used && let Some(m) = doc.as_object_mut() {
+        m.insert(
                 "extensions".into(),
                 serde_json::json!([
                     {"name": "carve.tab", "version": "1", "required": false, "slots": ["title", "body"]},
                     {"name": "carve.tabs", "version": "1", "required": false, "slots": ["tabs"]},
                 ]),
             );
-        }
     }
 }
 

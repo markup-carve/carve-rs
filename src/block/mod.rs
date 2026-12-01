@@ -803,17 +803,17 @@ impl<'a> Parser<'a> {
             return self.line_block_line(walk, e);
         }
         let k = walk.cur.after_blanks();
-        if let Leaf::CommentBlock { len, .. } = open.leaf {
-            if shapes::bare_run(&k, b'%') >= len {
-                if let Some(leaf) = &mut self.leaf {
-                    leaf.end = e;
-                    flush_held(&mut leaf.leaf);
-                }
-                self.fence_closes = true;
-                self.close_leaf();
-                self.fence_closes = false;
-                return true;
+        if let Leaf::CommentBlock { len, .. } = open.leaf
+            && shapes::bare_run(&k, b'%') >= len
+        {
+            if let Some(leaf) = &mut self.leaf {
+                leaf.end = e;
+                flush_held(&mut leaf.leaf);
             }
+            self.fence_closes = true;
+            self.close_leaf();
+            self.fence_closes = false;
+            return true;
         }
         if open.depth > walk.matched || walk.matched < self.stack.len() {
             // C2-B-111: the container ends, and the fence with it.
@@ -1052,12 +1052,11 @@ impl<'a> Parser<'a> {
             end: tend,
             ..
         }) = &mut self.leaf
+            && let Some(row) = data.rows.last_mut()
         {
-            if let Some(row) = data.rows.last_mut() {
-                row.comments.push((start, end, value));
-                *tend = end;
-                return true;
-            }
+            row.comments.push((start, end, value));
+            *tend = end;
+            return true;
         }
         let _ = e;
         self.push_leaf_event(
@@ -1094,10 +1093,10 @@ impl<'a> Parser<'a> {
     /// container (C2-B-091, C2-B-092).
     fn settle_pending(&mut self, walk: &Walk<'a>) {
         let Some(p) = &self.pending else { return };
-        if walk.matched < p.depth {
-            if let Some(p) = self.pending.take() {
-                self.pending_to_paragraph(&p);
-            }
+        if walk.matched < p.depth
+            && let Some(p) = self.pending.take()
+        {
+            self.pending_to_paragraph(&p);
         }
     }
 

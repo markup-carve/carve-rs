@@ -602,10 +602,10 @@ fn move_joined_marks(rows: &mut [Row], spans: &Grid<Resolved>) {
             .get_mut(origin.row)
             .and_then(|r| r.cells.get_mut(origin.col))
         {
-            if !cell.pieces.is_empty() {
-                if let Some(first) = pieces.first_mut() {
-                    first.join = Join::Cell;
-                }
+            if !cell.pieces.is_empty()
+                && let Some(first) = pieces.first_mut()
+            {
+                first.join = Join::Cell;
             }
             let col = c.saturating_sub(origin.col);
             if col > 0 || !cell.piece_cols.is_empty() {

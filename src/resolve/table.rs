@@ -160,10 +160,10 @@ pub fn resolved_aligns(
 ) -> Vec<Option<TableColumnResolvedAlign>> {
     let mut out: Vec<Option<TableColumnResolvedAlign>> = vec![None; t.columns.len()];
     for p in placed.iter().filter(|p| p.head && !p.mark) {
-        if let (Node::TableCell(x), Some(slot)) = (p.node, out.get_mut(p.col)) {
-            if let Some(a) = x.align {
-                *slot = Some(convert(a));
-            }
+        if let (Node::TableCell(x), Some(slot)) = (p.node, out.get_mut(p.col))
+            && let Some(a) = x.align
+        {
+            *slot = Some(convert(a));
         }
     }
     for (slot, col) in out.iter_mut().zip(t.columns.iter()) {
@@ -197,15 +197,15 @@ pub fn resolved_valigns(
 ) -> Vec<Option<TableColumnResolvedValign>> {
     let mut out = vec![None; t.columns.len()];
     for p in placed.iter().filter(|p| p.head && !p.mark) {
-        if let (Node::TableCell(cell), Some(slot)) = (p.node, out.get_mut(p.col)) {
-            if let Some(valign) = cell.valign {
-                *slot = Some(match valign {
-                    TableCellValign::Top => TableColumnResolvedValign::Top,
-                    TableCellValign::Middle => TableColumnResolvedValign::Middle,
-                    TableCellValign::Bottom => TableColumnResolvedValign::Bottom,
-                    TableCellValign::Baseline => TableColumnResolvedValign::Baseline,
-                });
-            }
+        if let (Node::TableCell(cell), Some(slot)) = (p.node, out.get_mut(p.col))
+            && let Some(valign) = cell.valign
+        {
+            *slot = Some(match valign {
+                TableCellValign::Top => TableColumnResolvedValign::Top,
+                TableCellValign::Middle => TableColumnResolvedValign::Middle,
+                TableCellValign::Bottom => TableColumnResolvedValign::Bottom,
+                TableCellValign::Baseline => TableColumnResolvedValign::Baseline,
+            });
         }
     }
     for (slot, col) in out.iter_mut().zip(t.columns.iter()) {

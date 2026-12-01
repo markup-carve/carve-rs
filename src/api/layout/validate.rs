@@ -276,17 +276,17 @@ pub(crate) fn validate(value: &Value) -> Result<(), Error> {
     for (index, node) in nodes.iter().enumerate() {
         let path = format!("/nodes/{index}");
         let name = entry(node, &path, length)?;
-        if let Some(previous) = previous.as_deref() {
-            if !document_order(previous, &name).is_lt() {
-                return Err(fail(
-                    format!("{path}/path"),
-                    if previous == name {
-                        "is a duplicate path"
-                    } else {
-                        "is not in document order"
-                    },
-                ));
-            }
+        if let Some(previous) = previous.as_deref()
+            && !document_order(previous, &name).is_lt()
+        {
+            return Err(fail(
+                format!("{path}/path"),
+                if previous == name {
+                    "is a duplicate path"
+                } else {
+                    "is not in document order"
+                },
+            ));
         }
         previous = Some(name);
     }

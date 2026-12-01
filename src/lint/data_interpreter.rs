@@ -1441,7 +1441,9 @@ impl Facts<'_> {
 pub(super) fn held_literals(expr: &Expr, out: &mut Vec<(bool, &'static str)>) {
     match expr {
         Expr::All(items) | Expr::Any(items) => {
-            items.iter().for_each(|item| held_literals(item, out));
+            for item in items {
+                held_literals(item, out);
+            }
         }
         Expr::Not(item) => held_literals(item, out),
         Expr::Contains(args) => {

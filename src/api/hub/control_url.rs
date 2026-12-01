@@ -81,7 +81,7 @@ pub(super) fn mask_split_urls<'a>(input: &str, root: &'a AstNode<'a>) -> Option<
     let mut positions = Vec::new();
     for (node, in_label) in text_nodes_with_labels(root, input, &starts) {
         let pos = node.data.borrow().sourcepos;
-        let Some((start, end, _)) = source_range(input, &starts, node, pos) else {
+        let Some((start, end, _)) = source_range(input, &starts, pos) else {
             continue;
         };
         if !input.get(start..=end).is_some_and(candidate_input) {
@@ -186,7 +186,7 @@ fn recover<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, input: &str)
         if !candidate_input(&text) {
             continue;
         }
-        let raw = source_text(input, &starts, node, pos);
+        let raw = source_text(input, &starts, pos);
         let in_table = node
             .ancestors()
             .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell));
@@ -213,7 +213,7 @@ fn unwrap_escaped_host_links<'a>(
         .collect();
     for node in links {
         let pos = node.data.borrow().sourcepos;
-        let Some((raw, _)) = source_text(input, starts, node, pos) else {
+        let Some((raw, _)) = source_text(input, starts, pos) else {
             continue;
         };
         let candidate = raw.strip_prefix('<').unwrap_or(raw);
@@ -281,40 +281,14 @@ fn byte_at(starts: &[usize], line: usize, column: usize) -> Option<usize> {
         .checked_add(column.checked_sub(1)?)
 }
 
-fn source_text<'a, 'n>(
-    input: &'a str,
-    starts: &[usize],
-    node: &'n AstNode<'n>,
-    pos: Sourcepos,
-) -> Option<(&'a str, bool)> {
-    let (start, end, leading_escape) = source_range(input, starts, node, pos)?;
+fn source_text<'a>(input: &'a str, starts: &[usize], pos: Sourcepos) -> Option<(&'a str, bool)> {
+    let (start, end, leading_escape) = source_range(input, starts, pos)?;
     Some((input.get(start..end.checked_add(1)?)?, leading_escape))
 }
 
-fn source_range<'n>(
-    input: &str,
-    starts: &[usize],
-    node: &'n AstNode<'n>,
-    pos: Sourcepos,
-) -> Option<(usize, usize, bool)> {
+fn source_range(input: &str, starts: &[usize], pos: Sourcepos) -> Option<(usize, usize, bool)> {
     let mut start = byte_at(starts, pos.start.line, pos.start.column)?;
-    let mut end = byte_at(starts, pos.end.line, pos.end.column)?;
-    let cell = node.ancestors().find_map(|n| {
-        let data = n.data.borrow();
-        matches!(data.value, NodeValue::TableCell)
-            .then(|| {
-                byte_at(
-                    starts,
-                    data.sourcepos.start.line,
-                    data.sourcepos.start.column,
-                )
-            })
-            .flatten()
-    });
-    if let Some(cell) = cell {
-        start = super::angles::cell_offset(input, cell, start);
-        end = super::angles::cell_offset(input, cell, end);
-    }
+    let end = byte_at(starts, pos.end.line, pos.end.column)?;
     let leading_escape = escaped(input, start);
     if leading_escape {
         start = start.checked_sub(1)?;
@@ -344,8 +318,8 @@ fn text_nodes_with_labels<'a>(
                 continue;
             };
             nodes.push((node, depth > 0));
-            let authored = source_text(input, starts, node, data.sourcepos)
-                .map_or(text.as_ref(), |(raw, _)| raw);
+            let authored =
+                source_text(input, starts, data.sourcepos).map_or(text.as_ref(), |(raw, _)| raw);
             advance_label_depth(authored, &mut depth);
         }
     }
@@ -682,10 +656,7 @@ fn replace<'a>(
         };
         let value = match part {
             Part::Text(text, _) => NodeValue::Text(text.to_owned().into()),
-            Part::Url(url, _) => NodeValue::Link(Box::new(NodeLink {
-                url: url.to_owned(),
-                title: String::new(),
-            })),
+            Part::Url(url, _) => NodeValue::Link(Box::new(NodeLink::new(url, String::new()))),
         };
         let text = match part {
             Part::Text(text, _) | Part::Url(text, _) => text,

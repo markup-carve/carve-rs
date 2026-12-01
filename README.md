@@ -2,7 +2,7 @@
 
 The Rust engine of the [Carve](https://markup-carve.github.io/carve/0.2/) markup language, version 0.2: parse, resolve, render HTML, format, lint, import and export. The crate is published as `carve-lang` and imported as `carve`; it also builds the `carve` command.
 
-Carve 0.2 requires Rust 1.88 or newer.
+Carve 0.2 requires Rust 1.89 or newer.
 
 Its public library is the module `carve::api`. The rest of the crate is engine internals: those modules are hidden from rustdoc and may change in any commit.
 

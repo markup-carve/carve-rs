@@ -715,10 +715,10 @@ impl UsedIds {
                     {
                         self.ids.insert(id.to_string());
                     }
-                    if map.get("type").is_some_and(|ty| ty == "heading") {
-                        if let Some(id) = map.get("generatedId").and_then(Value::as_str) {
-                            self.ids.insert(id.to_string());
-                        }
+                    if map.get("type").is_some_and(|ty| ty == "heading")
+                        && let Some(id) = map.get("generatedId").and_then(Value::as_str)
+                    {
+                        self.ids.insert(id.to_string());
                     }
                     pending.extend(map.values());
                 }

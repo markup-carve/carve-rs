@@ -24,6 +24,7 @@ mod numeric_refs;
 mod recovery;
 mod tildes;
 mod title_positions;
+mod www_hosts;
 
 use super::Error;
 
@@ -237,6 +238,9 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
     control_url::recover_gfm(&arena, root, read, gfm);
+    if gfm {
+        www_hosts::link(&arena, root, read);
+    }
     let shields = mapped_shields(input, read, &shields);
     title_positions::restore(root, read);
     flatten_nested_links(root);
@@ -420,21 +424,20 @@ fn rewrite_source_node<'a>(
     semantic: &std::collections::HashSet<usize>,
     source_lines: &[&str],
 ) -> bool {
-    use comrak::nodes::{NodeHtmlBlock, NodeValue};
+    use comrak::nodes::{NodeThematicBreak, NodeValue};
     let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
     match value {
         NodeValue::Paragraph if sink.gfm && orphan_thematic(node, source_lines) => {
             for child in node.children().collect::<Vec<_>>() {
                 child.detach();
             }
-            node.data.borrow_mut().value = NodeValue::ThematicBreak;
+            node.data.borrow_mut().value = NodeValue::ThematicBreak(NodeThematicBreak::default());
         }
         NodeValue::HtmlBlock(block) => {
             let literal = placeholder(sink, "html", &block.literal) + "\n";
-            node.data.borrow_mut().value = NodeValue::HtmlBlock(NodeHtmlBlock {
-                literal,
-                ..block.clone()
-            });
+            let mut block = block.clone();
+            block.literal = literal;
+            node.data.borrow_mut().value = NodeValue::HtmlBlock(block);
         }
         NodeValue::HtmlInline(_) if in_image(node) => {
             // GFM: an image description is its plain string, without raw HTML (carve-js#5815).
@@ -511,7 +514,7 @@ fn scope_task<'a>(
     let list = item
         .parent()
         .and_then(|parent| match &parent.data.borrow().value {
-            NodeValue::List(list) => Some(*list),
+            NodeValue::List(list) => Some(list.clone()),
             _ => None,
         })
         .unwrap_or_default();
@@ -605,10 +608,9 @@ fn box_task<'a>(
     let mut symbol_sourcepos = pos;
     symbol_sourcepos.start.column += 1;
     symbol_sourcepos.end.column = symbol_sourcepos.start.column;
-    item.data.borrow_mut().value = NodeValue::TaskItem(NodeTaskItem {
-        symbol: (symbol != b' ').then_some(char::from(symbol)),
-        symbol_sourcepos,
-    });
+    let mut task = NodeTaskItem::new((symbol != b' ').then_some(char::from(symbol)));
+    task.symbol_sourcepos = symbol_sourcepos;
+    item.data.borrow_mut().value = NodeValue::TaskItem(task);
     if let Some(parent) = item.parent()
         && let NodeValue::List(list) = &mut parent.data.borrow_mut().value
     {
@@ -922,6 +924,12 @@ fn read_document<'a>(
     marker: &str,
     gfm: bool,
 ) -> Reread<'a> {
+    let isolate = options
+        .extension
+        .autolink
+        .then(|| reread::isolate::rewrite(input))
+        .flatten();
+    let input = isolate.as_ref().map_or(input, |(text, _)| text.as_str());
     let pipes = reread::pipes::rewrite(input);
     let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
     let mut root = comrak::parse_document(arena, first, options);
@@ -973,9 +981,14 @@ fn read_document<'a>(
     if let Some(mask) = mask {
         mask.restore(root);
     }
+    let mut text = second.or(tilde).or_else(|| pipes.map(|(text, _)| text));
+    if let Some((_, key)) = isolate {
+        reread::isolate::settle(root, key);
+        text = text.map(|text| reread::isolate::restored(&text, key));
+    }
     Reread {
         root,
-        text: second.or(tilde).or_else(|| pipes.map(|(text, _)| text)),
+        text,
         keys,
         pipe,
     }
@@ -1084,10 +1097,10 @@ fn drop_repeated_notes<'a>(root: &'a comrak::nodes::AstNode<'a>) {
 fn rename_references<'a>(root: &'a comrak::nodes::AstNode<'a>, folded: &str, label: &str) {
     use comrak::nodes::NodeValue;
     for node in root.descendants() {
-        if let NodeValue::FootnoteReference(note) = &mut node.data.borrow_mut().value {
-            if note.name.to_lowercase() == folded {
-                note.name = label.to_string();
-            }
+        if let NodeValue::FootnoteReference(note) = &mut node.data.borrow_mut().value
+            && note.name.to_lowercase() == folded
+        {
+            note.name = label.to_string();
         }
     }
 }
@@ -1270,24 +1283,12 @@ impl Destinations {
                     _ => continue,
                 }
             };
-            let cell = node.ancestors().find_map(|n| {
-                let data = n.data.borrow();
-                matches!(data.value, NodeValue::TableCell)
-                    .then(|| at(data.sourcepos.start.line, data.sourcepos.start.column))
-                    .flatten()
-            });
-            let at = |line: usize, column: usize| {
-                let logical = at(line, column)?;
-                Some(cell.map_or(logical, |c| angles::cell_offset(read, c, logical)))
-            };
             let start = at(pos.start.line, pos.start.column);
             let end = at(pos.end.line, pos.end.column);
             let opener = start.and_then(|s| read.as_bytes().get(s));
             let autolink = !matches!(opener, Some(b'[' | b'!'));
-            if !autolink {
-                if let Some((s, e)) = start.zip(end) {
-                    Self::untrim(node, read, s, e);
-                }
+            if !autolink && let Some((s, e)) = start.zip(end) {
+                Self::untrim(node, read, s, e);
             }
             let raw = start.zip(end).and_then(|(s, e)| read.get(s..=e));
             let reference = numeric_marker.is_some()
@@ -1309,10 +1310,10 @@ impl Destinations {
             return;
         }
         let mut data = node.data.borrow_mut();
-        if let NodeValue::Link(link) | NodeValue::Image(link) = &mut data.value {
-            if let Some(url) = angles::untrimmed(read, start, end, &link.url) {
-                link.url = url;
-            }
+        if let NodeValue::Link(link) | NodeValue::Image(link) = &mut data.value
+            && let Some(url) = angles::untrimmed(read, start, end, &link.url)
+        {
+            link.url = url;
         }
     }
 
@@ -1693,15 +1694,8 @@ fn alert<'a>(arena: &'a comrak::Arena<'a>, quote: comrak::nodes::Node<'a>) {
         }
         Some(_) => return,
     }
-    let block = |literal: String| {
-        arena.alloc(
-            NodeValue::HtmlBlock(NodeHtmlBlock {
-                literal,
-                ..NodeHtmlBlock::default()
-            })
-            .into(),
-        )
-    };
+    let block =
+        |literal: String| arena.alloc(NodeValue::HtmlBlock(NodeHtmlBlock::new(literal)).into());
     quote.insert_before(block(format!("<aside class=\"admonition {kind}\">\n")));
     let children: Vec<_> = quote.children().collect();
     for child in children {
@@ -2598,15 +2592,15 @@ pub(crate) fn resolve_abbreviations(tree: &mut Value) {
     };
     let mut definitions = std::collections::BTreeMap::new();
     for child in children.iter() {
-        if child.get("type").and_then(Value::as_str) == Some("abbreviation_def") {
-            if let (Some(key), Some(expansion)) = (
+        if child.get("type").and_then(Value::as_str) == Some("abbreviation_def")
+            && let (Some(key), Some(expansion)) = (
                 child.get("key").and_then(Value::as_str),
                 child.get("expansion").and_then(Value::as_str),
-            ) {
-                definitions
-                    .entry(key.to_string())
-                    .or_insert_with(|| expansion.to_string());
-            }
+            )
+        {
+            definitions
+                .entry(key.to_string())
+                .or_insert_with(|| expansion.to_string());
         }
     }
     if definitions.is_empty() {
@@ -2909,11 +2903,13 @@ fn restore(nodes: &mut [Value], sink: &Sink) {
             })
             .and_then(|i| sink.raw.get(i));
         if let (Some((format, value)), Some(map)) = (kept, node.as_object_mut()) {
-            if sink.gfm && block && format == "html" {
-                if let Some(comment) = gfm_comment(value) {
-                    *node = comment;
-                    continue;
-                }
+            if sink.gfm
+                && block
+                && format == "html"
+                && let Some(comment) = gfm_comment(value)
+            {
+                *node = comment;
+                continue;
             }
             let value = if inline {
                 value.strip_suffix('\n').unwrap_or(value).to_string()
@@ -2970,10 +2966,9 @@ fn attach_list_comments(nodes: &mut Vec<Value>) {
                 .and_then(|node| node.get_mut("children"))
                 .and_then(Value::as_array_mut)
                 .and_then(|v| v.last_mut())
+                && let Some(children) = item.get_mut("children").and_then(Value::as_array_mut)
             {
-                if let Some(children) = item.get_mut("children").and_then(Value::as_array_mut) {
-                    children.push(comment);
-                }
+                children.push(comment);
             }
         } else {
             at += 1;

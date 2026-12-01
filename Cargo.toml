@@ -4,7 +4,7 @@
 name = "carve-lang"
 version = "0.1.14"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "Rust parser, HTML renderer and tooling for the Carve markup language."
 license = "MIT"
 repository = "https://github.com/markup-carve/carve-rs"
@@ -31,7 +31,7 @@ bumpalo = "3"
 caseless = "0.2.2"
 # Markdown and GFM (cmark-gfm port) for the import hub (carve-js#5074); Djot is the
 # vendored jotdown in src/jotdown.
-comrak = { version = "=0.55.0", default-features = false }
+comrak = { version = "=1.2.0", default-features = false }
 entities = "1"
 finl_unicode = { version = "1.5", features = ["categories"] }
 # The two move together: markup5ever_rcdom is cut against this exact html5ever.

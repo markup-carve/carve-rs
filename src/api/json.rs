@@ -705,10 +705,10 @@ fn migrate_call(req: &Value) -> Result<Value, Error> {
         "diagnostics": entries(&migrated.diagnostics),
         "layout": migrated.layout,
     });
-    if let Some(envelope) = migrated.envelope {
-        if let Some(m) = out.as_object_mut() {
-            m.insert("envelope".into(), super::writer::tree_value(&envelope)?);
-        }
+    if let Some(envelope) = migrated.envelope
+        && let Some(m) = out.as_object_mut()
+    {
+        m.insert("envelope".into(), super::writer::tree_value(&envelope)?);
     }
     Ok(out)
 }
