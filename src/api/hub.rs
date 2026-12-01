@@ -1568,7 +1568,7 @@ fn djot_events(
 /// Markdown, a start of 0 is kept (C2-B-041), and generated ids are
 /// left out.
 fn djot_html(input: &str, sink: &mut Sink) -> String {
-    use crate::jotdown::{Attributes, Container, Event, ListKind};
+    use crate::jotdown::{Attributes, Container, Event};
     let terminated = djot_terminated(input);
     let input = terminated.as_ref();
     let mut events = Vec::new();
@@ -1649,14 +1649,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
                 events.push(Event::Start(c, attrs));
             }
             Event::Start(c @ Container::List { kind, tight }, mut attrs) => {
-                if tight {
-                    attrs.extend(
-                        Attributes::try_from(r#"{data-carve-tight=""}"#).unwrap_or_default(),
-                    );
-                }
-                if matches!(kind, ListKind::Ordered { start: 0, .. }) {
-                    attrs.extend(Attributes::try_from("{start=0}").unwrap_or_default());
-                }
+                mark_djot_list(kind, tight, &mut attrs);
                 events.push(Event::Start(c, attrs));
             }
             other => {
@@ -1669,6 +1662,25 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     djot_space::mark(&mut events, sink.djot_space.as_deref());
     encode_djot_destinations(&mut events);
     render_djot_events(events, sink, has_section_carrier, has_image)
+}
+
+fn mark_djot_list(
+    kind: crate::jotdown::ListKind,
+    tight: bool,
+    attrs: &mut crate::jotdown::Attributes<'_>,
+) {
+    use crate::jotdown::{Attributes, ListKind, OrderedListStyle};
+    if tight {
+        attrs.extend(Attributes::try_from(r#"{data-carve-tight=""}"#).unwrap_or_default());
+    }
+    if let ListKind::Ordered { start, style, .. } = kind {
+        if start == 0 {
+            attrs.extend(Attributes::try_from("{start=0}").unwrap_or_default());
+        }
+        if matches!(style, OrderedListStyle::Paren) {
+            attrs.extend(Attributes::try_from(r#"{data-delim=")"}"#).unwrap_or_default());
+        }
+    }
 }
 
 /// Correct jotdown's email-shaped autolinks with an explicit URI scheme at the HTML bridge.
