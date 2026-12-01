@@ -1580,7 +1580,8 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let has_image = input.contains("![");
     let mut raw: Option<(String, String)> = None;
     let mut parser = djot_events(input).peekable();
-    while let Some(event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
+    while let Some(mut event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
+        correct_djot_email(&mut event);
         if let Some((format, text)) = raw.as_mut() {
             match event {
                 Event::Str(s) => text.push_str(&s),
@@ -1668,6 +1669,36 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     djot_space::mark(&mut events, sink.djot_space.as_deref());
     encode_djot_destinations(&mut events);
     render_djot_events(events, sink, has_section_carrier, has_image)
+}
+
+/// Correct jotdown's email-shaped autolinks with an explicit URI scheme at the HTML bridge.
+fn correct_djot_email(event: &mut crate::jotdown::Event<'_>) {
+    use crate::jotdown::{Attributes, Container, Event, LinkType};
+    let (destination, kind, attrs) = match event {
+        Event::Start(Container::Link(destination, kind), attrs) => (destination, kind, Some(attrs)),
+        Event::End(Container::Link(destination, kind)) => (destination, kind, None),
+        _ => return,
+    };
+    if *kind != LinkType::Email || !djot_has_scheme(destination) {
+        return;
+    }
+    *kind = LinkType::AutoLink;
+    if let Some(attrs) = attrs {
+        let angled = format!("<{destination}>");
+        if matches!(crate::inline::angle(&angled, 0), Some(crate::inline::Angle::Autolink { end, .. }) if end == angled.len())
+        {
+            attrs.extend(Attributes::try_from(r#"{data-carve-autolink=""}"#).unwrap_or_default());
+        }
+    }
+}
+
+fn djot_has_scheme(text: &str) -> bool {
+    let Some((scheme, _)) = text.split_once(':') else {
+        return false;
+    };
+    let mut bytes = scheme.bytes();
+    bytes.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && bytes.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'.' | b'-'))
 }
 
 /// Match carve-js#5875: Djot destinations are encoded before its HTML bridge renders them.
