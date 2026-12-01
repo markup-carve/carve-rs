@@ -85,6 +85,28 @@ fn shape(html: &str) -> Value {
 
 #[test]
 fn native_markdown_destinations_match_shared_controls() {
+    // Fixture rows 110-127 record the 0.1 link. Ruling A of carve#7194
+    // replaces that reading with GFM text; the shared fixture stays read-only.
+    let angle_text = [
+        "<p>[a](&lt;a<br>\nb&gt;)</p>",
+        "<p>[a](&lt;a<br>\nb&gt; \"t\")</p>",
+        "<blockquote><p>[a](&lt;a<br>\nb&gt;)</p></blockquote>",
+        "<ul><li>[a](&lt;a<br>\nb&gt;)</li></ul>",
+        "<p>![a](&lt;a<br>\nb&gt;)</p>",
+        "<p><a href=\"/u\">o [a](&lt;a<br>\nb&gt;) p</a></p>",
+        "<ul><li>[a](&lt;a<br>\nb&gt;)</li><li>c</li></ul>",
+        "<p>[a](&lt;a<br>\nb&gt;) <code>c d</code> tail\nlast</p>",
+        "<p>[a](&lt;a<br>\nb&gt;) <a href=\"/x\" title=\"t\">c</a></p>",
+        "<p>[a](&lt;a<br>\nb&gt;)</p>",
+        "<p>[a](&lt;a<br>\nb&gt;)</p>",
+        "<ul><li>[a](&lt;a<br>\nb&gt;)</li></ul>",
+        "<blockquote><p>[a](&lt;a<br>\nb&gt;)</p></blockquote>",
+        "<blockquote><p>[a](&lt;a<br>\nb&gt;)</p></blockquote>",
+        "<blockquote><p>see <a href=\"https://example.com/some/long/path\">https://example.com/some/long/path</a> [a](&lt;a<br>\nb&gt;)</p></blockquote>",
+        "<blockquote><p>x\nlazy <a href=\"https://example.com/long\">https://example.com/long</a> [a](&lt;a<br>\nb&gt;)</p></blockquote>",
+        "<ul>\n  <li>\n    <ul>\n      <li>[a](&lt;a<br>\nb&gt;)</li>\n    </ul>\n  </li>\n</ul>",
+        "<blockquote><blockquote><p>[a](&lt;a<br>\nb&gt;)</p></blockquote></blockquote>",
+    ];
     let rows: Value =
         serde_json::from_str(include_str!("data/markdown-native-destinations.json")).unwrap();
     let carve = Carve::new();
@@ -100,10 +122,14 @@ fn native_markdown_destinations_match_shared_controls() {
             continue;
         }
         let source = row["source"].as_str().unwrap();
-        let expected = row["carveHtml"]
-            .as_str()
-            .or_else(|| row["html"].as_str())
-            .unwrap();
+        let expected = if (110..=127).contains(&index) {
+            angle_text[index - 110]
+        } else {
+            row["carveHtml"]
+                .as_str()
+                .or_else(|| row["html"].as_str())
+                .unwrap()
+        };
         let imported = carve
             .import_from(
                 source,
@@ -153,29 +179,47 @@ fn recovers_unmatched_destination_openers_before_titles() {
     assert!(html("[a\nb](/x( \"t\")").contains("href=\"/x(\" title=\"t\""));
     assert!(!html("[a\n\nb](/x( \"t\")").contains("href=\"/x(\""));
     assert!(imported("`[a](/x( \"t\")`").contains("`[a](/x( \"t\")`"));
-    assert!(html("> x\nlazy [a](<a\\\n> b>)").contains("href=\"a%5C%0Ab\""));
-    assert!(html("> start\nlazy\nlazy [a](<x\\\n> y>)").contains("href=\"x%5C%0Ay\""));
-    assert!(!html("> start\n>\nlazy [a](<x\\\n> y>)").contains("href=\"x%5C%0Ay\""));
-    assert!(html("[a](<x\\\ny>\n \"t\")").contains("href=\"x%5C%0Ay\" title=\"t\""));
     assert!(html("[a](/x( \"hello\n  world\")").contains("href=\"/x(\" title=\"hello\nworld\""));
 }
 
 #[test]
-fn keeps_angle_edits_only_inside_parsed_destinations() {
-    for input in ["[a](<x<y\\\nz>)", "[[b](c) a](<x\\\ny>)"] {
-        assert!(!imported(input).contains("%5C%0A"), "{input:?}");
+fn leaves_angle_destinations_with_line_breaks_as_text_carve_7194() {
+    assert_eq!(imported("[a](<a\\\nb>)"), "[a](<a\\\nb>)\n");
+    assert_eq!(html("[a](<a\\\nb>)"), "<p>[a](&lt;a<br>\nb&gt;)</p>");
+    for input in [
+        "> x\nlazy [a](<a\\\n> b>)",
+        "> start\nlazy\nlazy [a](<x\\\n> y>)",
+        "> start\n>\nlazy [a](<x\\\n> y>)",
+        "[a]( <a\\\r\nb>)",
+        "[a](<x\\\ny>\n \"t\")",
+        "[a](<x<y\\\nz>)",
+        "[[b](c) a](<x\\\ny>)",
+        "[a](<x[b](y\\\nz>)",
+        "  > [a](<x\\\n    > y>)",
+        "![a](<x\\\ny>)",
+    ] {
         assert!(!html(input).contains("%5C%0A"), "{input:?}");
+        assert!(!html(input).contains("%5C%0D"), "{input:?}");
     }
     let mixed = html("[a](<x<y\\\nz>) [b](<q\\\nr>)");
-    assert!(mixed.contains("href=\"q%5C%0Ar\""));
-    assert!(!mixed.contains("x&lt;y%5C%0A"));
+    assert!(!mixed.contains("<a "));
     let autolink_tail = html("[a <http://e.com/](x(> \"t\")");
     assert!(autolink_tail.contains("href=\"http://e.com/"));
     assert!(!autolink_tail.contains("%5C("));
-    // carve#7043 ruling: the authored brackets stay (carve-js still writes `%5B`).
-    assert!(html("[a](<x[b](y\\\nz>)").contains("href=\"x[b](y%5C%0Az\""));
-    assert!(html("  > [a](<x\\\n    > y>)").contains("href=\"x%5C%0Ay\""));
     assert_eq!(imported("[x] a](<b\\\nc>)"), "[x] a](<b\\\nc>)\n");
+    assert_eq!(
+        imported("[a](<x\\\ny>)\n\n[a]: /good"),
+        "[a][](<x\\\ny>)\n\n[a]: /good\n"
+    );
+    assert_eq!(imported("[a](\n<x\\\ny>)"), "[a](\n<x\\\ny>)\n");
+    assert_eq!(
+        imported("[a](\n<x\\\ny>)\n\n[a]: /good"),
+        "[a][](\n<x\\\ny>)\n\n[a]: /good\n"
+    );
+    assert_eq!(
+        imported("x\\\\|y\n\n[a](<x\\\ny>)\n\n[a]: /good"),
+        "x\\\\|y\n\n[a][](<x\\\ny>)\n\n[a]: /good\n"
+    );
 }
 
 #[test]

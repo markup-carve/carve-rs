@@ -81,7 +81,7 @@ impl Evidence {
     }
 }
 
-pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
+pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize]) -> Evidence {
     let mut evidence = Evidence::default();
     let mut starts = vec![0];
     for (at, byte) in source.bytes().enumerate() {
@@ -113,7 +113,7 @@ pub(super) fn collect(root: Node<'_>, source: &str) -> Evidence {
         };
         let label = visible_label(node);
         let autolink = kind == "link" && spelled_as_autolink(raw, &label);
-        let (key, form) = reference_form(raw);
+        let (key, form) = reference_form_at(raw, data.sourcepos, &starts, shields);
         let empty_title = form.is_none()
             && (explicit_empty_title(raw, href)
                 || continued_title(source, &starts, data.sourcepos, raw, href));
@@ -507,6 +507,23 @@ fn reference_form(raw: &str) -> (Option<String>, Option<&'static str>) {
         (None, None)
     } else {
         (Some(key), Some(form))
+    }
+}
+
+fn reference_form_at(
+    raw: &str,
+    pos: Sourcepos,
+    starts: &[usize],
+    shields: &[usize],
+) -> (Option<String>, Option<&'static str>) {
+    let (key, form) = reference_form(raw);
+    let end = starts
+        .get(pos.end.line.saturating_sub(1))
+        .map(|start| start + pos.end.column);
+    if form == Some("shortcut") && end.is_some_and(|at| shields.binary_search(&at).is_ok()) {
+        (key, Some("collapsed"))
+    } else {
+        (key, form)
     }
 }
 
@@ -981,7 +998,7 @@ pub(super) fn restore_expansion_references(children: &mut [Value], source: &str)
     let arena = comrak::Arena::new();
     let options = super::hub::markdown_options(source, true);
     let root = comrak::parse_document(&arena, source, &options);
-    let evidence = collect(root, source);
+    let evidence = collect(root, source, &[]);
     let keys: HashMap<String, &str> = evidence
         .definitions
         .iter()
