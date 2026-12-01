@@ -849,27 +849,35 @@ impl<'s> Parser<'s> {
                         Some(self.push(EventKind::Atom(Quote { ty, left: false })))
                     }
                     DelimEventKind::Span(ty) => {
+                        let refused_link_tail = matches!(
+                            self.input.peek().map(|t| t.kind),
+                            Some(lex::Kind::Open(Delimiter::Paren))
+                        ) && destination_has_bracket(&self.input.src[self.input.span.end..]);
                         if let Some(lex::Kind::Open(d @ (Delimiter::Bracket | Delimiter::Paren))) =
                             self.input.peek().map(|t| t.kind)
                         {
-                            self.push(EventKind::Str); // ]
-                            self.push_opener(
-                                Opener::Link {
-                                    event_span: e_opener,
-                                    image: matches!(ty, SpanType::Image),
-                                    inline: matches!(d, Delimiter::Paren),
-                                },
-                                self.events.len(),
-                            );
-                            self.input.reset_span();
-                            self.input.eat(); // [ or (
-                            return Some(self.push(EventKind::Str));
+                            // Djot refuses an outer destination containing an unescaped `[`. It
+                            // must be refused before the inner link's opener is consumed (#5116).
+                            if !refused_link_tail {
+                                self.push(EventKind::Str); // ]
+                                self.push_opener(
+                                    Opener::Link {
+                                        event_span: e_opener,
+                                        image: matches!(ty, SpanType::Image),
+                                        inline: matches!(d, Delimiter::Paren),
+                                    },
+                                    self.events.len(),
+                                );
+                                self.input.reset_span();
+                                self.input.eat(); // [ or (
+                                return Some(self.push(EventKind::Str));
+                            }
                         }
                         let closed = self.push(EventKind::Str); // ]
                         // carve-rs: a `{` that opens a delimiter (`{=`, `{_`) starts no attribute block, so
                         // `]` closes the span at once (djot.js); a plain `{` makes the span only when its
                         // block is valid (jgm/djot.js 00eb258, as carve-js).
-                        if !matches!(
+                        if !refused_link_tail && !matches!(
                             self.input.peek().map(|t| t.kind),
                             Some(lex::Kind::Open(Delimiter::Brace))
                         ) {
@@ -1191,6 +1199,46 @@ impl<'s> Parser<'s> {
             attr
         }
     }
+}
+
+/// A bracket outside balanced quoted text makes the outer link invalid in djot.js.
+fn destination_has_bracket(source: &str) -> bool {
+    let mut depth = 0usize;
+    let mut escaped = false;
+    let mut quote = None;
+    let mut bracket_in_quote = false;
+    let mut previous = None;
+    for byte in source.bytes() {
+        if escaped {
+            escaped = false;
+            previous = None;
+            continue;
+        }
+        match byte {
+            b'\\' => escaped = true,
+            b'"' | b'\'' | b'`' if depth > 0 && quote.is_none_or(|q| q == byte) => {
+                if quote == Some(byte) {
+                    quote = None;
+                    bracket_in_quote = false;
+                } else {
+                    quote = Some(byte);
+                }
+            }
+            b'(' if quote.is_none() => depth += 1,
+            b'(' if quote != Some(b'`') && previous == Some(b']') => return true,
+            b')' if quote.is_none() => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return false;
+                }
+            }
+            b'[' if depth > 0 && quote.is_none() => return true,
+            b'[' if depth > 0 => bracket_in_quote = true,
+            _ => {}
+        }
+        previous = Some(byte);
+    }
+    bracket_in_quote
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
