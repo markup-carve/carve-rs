@@ -1,0 +1,283 @@
+//! carve-js#5909: djot.js renders a reference without a definition as a bare
+//! `<a>` or `<img>`, which loses the text the 0.1 importer kept; the C2-H-114
+//! reference carriers give it back as a Carve reference with no definition.
+
+use crate::jotdown::{
+    AttributeKind, AttributeValue, Attributes, Container, Event, LinkType, SpanLinkType,
+};
+use std::ops::Range;
+
+type Spanned<'s> = (Event<'s>, Range<usize>);
+
+/// `suffix` is set when the key is blank: Carve reads `[x][ ]` as text, so the
+/// brackets stay text around the label.
+struct Reference {
+    key: String,
+    collapsed: bool,
+    suffix: Option<String>,
+}
+
+/// Rewrites every unresolved reference link or image Carve can spell.
+pub(super) fn rewrite(events: &mut Vec<Spanned<'_>>, input: &str) {
+    let mut index = 0;
+    while let Some((event, _)) = events.get(index) {
+        let Some((image, tag)) = unresolved(event) else {
+            index += 1;
+            continue;
+        };
+        let close = closing(events, index);
+        let reference = events
+            .get(index..=close)
+            .and_then(|node| spelling(node, image, &tag, input));
+        match reference {
+            None => {}
+            Some(Reference {
+                suffix: Some(suffix),
+                ..
+            }) => write_suffix(events, input, index..close, image, &suffix),
+            Some(Reference { key, collapsed, .. }) => {
+                if let Some((Event::Start(_, attrs), _)) = events.get_mut(index)
+                    && !key.is_empty()
+                {
+                    push_pair(attrs, "data-carve-ref", &key);
+                    if collapsed {
+                        push_pair(attrs, "data-carve-ref-collapsed", "");
+                    }
+                }
+                if image {
+                    write_alt(events, input, index..close);
+                }
+            }
+        }
+        index += 1;
+    }
+}
+
+/// An empty destination writes no `src`; the alt text is the one the 0.1 importer wrote.
+fn write_alt(events: &mut Vec<Spanned<'_>>, input: &str, node: Range<usize>) {
+    let Some(alt) = events
+        .get(node.start..=node.end)
+        .map(|n| plain_text(n, input, false))
+    else {
+        return;
+    };
+    let (Some((open, open_span)), Some((_, close_span))) =
+        (events.get(node.start), events.get(node.end))
+    else {
+        return;
+    };
+    let start = (retype_image(open), open_span.clone());
+    let text = (Event::Str(alt.into()), open_span.end..close_span.start);
+    let end = (
+        Event::End(Container::Image("".into(), SpanLinkType::Reference)),
+        close_span.clone(),
+    );
+    events.splice(node.start..=node.end, [start, text, end]);
+}
+
+fn unresolved(event: &Event<'_>) -> Option<(bool, String)> {
+    match event {
+        Event::Start(Container::Link(tag, LinkType::Span(SpanLinkType::Unresolved)), _) => {
+            Some((false, tag.to_string()))
+        }
+        Event::Start(Container::Image(tag, SpanLinkType::Unresolved), _) => {
+            Some((true, tag.to_string()))
+        }
+        _ => None,
+    }
+}
+
+fn retype_image<'s>(event: &Event<'s>) -> Event<'s> {
+    match event {
+        Event::Start(_, attrs) => Event::Start(
+            Container::Image("".into(), SpanLinkType::Reference),
+            attrs.clone(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// The index of the `End` closing the container opened at `open`.
+fn closing(events: &[Spanned<'_>], open: usize) -> usize {
+    let mut depth = 0usize;
+    for (index, (event, _)) in events.iter().enumerate().skip(open) {
+        match event {
+            Event::Start(..) => depth += 1,
+            Event::End(..) => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return index;
+                }
+            }
+            _ => {}
+        }
+    }
+    events.len().saturating_sub(1)
+}
+
+fn push_pair(attrs: &mut Attributes<'_>, key: &'static str, value: &str) {
+    // An attribute value reads `\` as an escape; doubling keeps it literal.
+    let raw = value.replace('\\', "\\\\");
+    attrs.push((
+        AttributeKind::Pair { key: key.into() },
+        AttributeValue::from(raw),
+    ));
+}
+
+/// djot.js keys a reference by its label trimmed, inner whitespace one space.
+fn djot_reference(tag: &str) -> String {
+    tag.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Carve folds a label's runs of space, tab and line feed to one space and trims it.
+fn fold_label(source: &str) -> String {
+    source
+        .split([' ', '\t', '\n'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The written key and form of a reference, from its source span.
+fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option<Reference> {
+    let bytes = input.as_bytes();
+    let start = node.first()?.1.start;
+    let end = label_close(bytes, node.last()?.1.start)?;
+    let collapsed = end > 0 && bytes.get(end - 1) == Some(&b'[');
+    // Carve keys a collapsed link by its label as written and a collapsed image by its alt text.
+    let key = if collapsed {
+        let label = if image {
+            plain_text(node, input, true)
+        } else {
+            input.get(start + 1..end.checked_sub(2)?)?.to_string()
+        };
+        fold_label(&label)
+    } else {
+        djot_reference(tag)
+    };
+    if !key.is_empty() {
+        return (fold_label(&key) == key).then_some(Reference {
+            key,
+            collapsed,
+            suffix: None,
+        });
+    }
+    // Carve reads `[x][ ]` as text, but attributes after it as a span; djot.js
+    // then writes the image with its alt text.
+    if bytes.get(end + 1) == Some(&b'{') {
+        return image.then_some(Reference {
+            key,
+            collapsed: false,
+            suffix: None,
+        });
+    }
+    let open = input.get(..end)?.rfind('[')?.checked_sub(1)?;
+    Some(Reference {
+        key,
+        collapsed,
+        suffix: Some(input.get(open..=end)?.to_string()),
+    })
+}
+
+/// The closing `]` of the reference label after the text's `]` at `close`;
+/// the end event's span also covers attributes after it.
+fn label_close(bytes: &[u8], close: usize) -> Option<usize> {
+    let mut at = close + 2;
+    while let Some(byte) = bytes.get(at) {
+        match byte {
+            b'\\' => at += 2,
+            b']' => return Some(at),
+            _ => at += 1,
+        }
+    }
+    None
+}
+
+/// The text djot.js reads from a reference: note labels kept (`notes`) or dropped,
+/// a line break as a newline, a quote pair dropped, smart punctuation as written.
+fn plain_text(node: &[Spanned<'_>], input: &str, notes: bool) -> String {
+    let inner = node
+        .get(1..node.len().saturating_sub(1))
+        .unwrap_or_default();
+    let paired = paired_quotes(inner);
+    let mut text = String::new();
+    for (index, (event, span)) in inner.iter().enumerate() {
+        match event {
+            Event::Str(s) => text.push_str(s),
+            Event::FootnoteReference(label) if notes => text.push_str(label),
+            Event::Softbreak | Event::Hardbreak => text.push('\n'),
+            Event::Ellipsis
+            | Event::EnDash
+            | Event::EmDash
+            | Event::LeftSingleQuote
+            | Event::RightSingleQuote
+            | Event::LeftDoubleQuote
+            | Event::RightDoubleQuote
+                if !paired.contains(&index) =>
+            {
+                text.push_str(input.get(span.clone()).unwrap_or_default());
+            }
+            _ => {}
+        }
+    }
+    text
+}
+
+/// The indices of quote marks that pair up; djot.js reads a pair as a container with no text of its own.
+fn paired_quotes(events: &[Spanned<'_>]) -> Vec<usize> {
+    let mut paired = Vec::new();
+    let (mut single, mut double) = (Vec::new(), Vec::new());
+    for (index, (event, _)) in events.iter().enumerate() {
+        match event {
+            Event::LeftSingleQuote => single.push(index),
+            Event::LeftDoubleQuote => double.push(index),
+            Event::RightSingleQuote => {
+                if let Some(open) = single.pop() {
+                    paired.extend([open, index]);
+                }
+            }
+            Event::RightDoubleQuote => {
+                if let Some(open) = double.pop() {
+                    paired.extend([open, index]);
+                }
+            }
+            _ => {}
+        }
+    }
+    paired
+}
+
+/// `[label` then the written suffix as text; an image becomes `![alt` and the suffix.
+fn write_suffix(
+    events: &mut Vec<Spanned<'_>>,
+    input: &str,
+    node: Range<usize>,
+    image: bool,
+    suffix: &str,
+) {
+    let (Some((_, open_span)), Some((_, close_span))) =
+        (events.get(node.start), events.get(node.end))
+    else {
+        return;
+    };
+    let (open_span, close_span) = (open_span.clone(), close_span.clone());
+    if image {
+        // The alt text the 0.1 importer wrote: no note references.
+        let alt = events
+            .get(node.start..=node.end)
+            .map(|n| plain_text(n, input, false))
+            .unwrap_or_default();
+        let text = format!("![{alt}{suffix}");
+        events.splice(
+            node.start..=node.end,
+            [(Event::Str(text.into()), open_span.start..close_span.end)],
+        );
+        return;
+    }
+    if let Some(open) = events.get_mut(node.start) {
+        *open = (Event::Str("[".into()), open_span);
+    }
+    if let Some(close) = events.get_mut(node.end) {
+        *close = (Event::Str(suffix.to_string().into()), close_span);
+    }
+}

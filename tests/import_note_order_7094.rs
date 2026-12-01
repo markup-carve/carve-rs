@@ -87,9 +87,10 @@ fn section_carrier_counts_its_imported_children() {
 fn hidden_unresolved_image_reference_does_not_shift_note_positions() {
     let input = "![x[^a]][missing]\n\n[^b]: B\n\nmid[^b]\n\n[^c]: C\n\nend[^c]\n";
     let got = imported("djot", input);
+    // carve-js#5909 (carve-rs#5061): the unresolved image keeps its source, not `![]()`.
     assert_eq!(
         got["source"],
-        "![]()\n\n[^b]: B\n\nmid[^b]\n\n[^c]: C\n\nend[^c]\n"
+        "![x][missing]\n\n[^b]: B\n\nmid[^b]\n\n[^c]: C\n\nend[^c]\n"
     );
 }
 

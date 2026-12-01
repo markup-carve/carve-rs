@@ -1,5 +1,5 @@
-//! Djot import of carve#6693: an image whose reference is not defined is `<img>` with no alt and no src,
-//! as djot.js writes it, which imports as an image with neither (carve#6975).
+//! Djot import of carve#6693: an image whose reference is not defined. carve-js#5909 (carve-rs#5061)
+//! replaced the empty `![]()` reading: the image keeps its source as a reference with no definition.
 
 use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
 
@@ -30,11 +30,11 @@ fn import(source: &str) -> String {
 }
 
 #[test]
-fn an_image_with_an_undefined_reference_has_no_alt_and_no_src() {
+fn an_image_with_an_undefined_reference_keeps_its_source() {
     let cases = [
-        ("![a][r]\n", "![]()\n"),
-        ("x ![a][r] y\n", "x ![]() y\n"),
-        ("![a *b*][]\n", "![]()\n"),
+        ("![a][r]\n", "![a][r]\n"),
+        ("x ![a][r] y\n", "x ![a][r] y\n"),
+        ("![a *b*][]\n", "![a b][]\n"),
         ("![a][r]\n\n[r]: /u\n", "![a](/u)\n"),
         ("![a][]\n\n[a]: /u\n", "![a](/u)\n"),
         ("![a](r)\n", "![a](r)\n"),
