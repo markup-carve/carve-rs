@@ -53,6 +53,14 @@ struct State<'x, 'v> {
     /// per outermost inline list (carve#7068).
     autolinks: Option<Escapes>,
     autolink_line: bool,
+    /// Text in a line block uses C2-H-043 column spacing.
+    verse: VerseMode,
+}
+
+#[derive(Clone, Copy)]
+enum VerseMode {
+    Regular,
+    Line,
 }
 
 impl State<'_, '_> {
@@ -538,7 +546,8 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             break;
         };
         if ty(node) == "text" {
-            write_text_run(m, &list, &mut at, &mut out);
+            let lead = !inside && at == 0;
+            write_text_run(m, &list, &mut at, &mut out, lead);
             continue;
         }
         if matches!(ty(node), "soft_break" | "hard_break") && is_skipped_break(&list, at, inside) {
@@ -578,7 +587,13 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     Ok(out)
 }
 
-fn write_text_run(m: &State<'_, '_>, list: &[&Value], at: &mut usize, out: &mut String) {
+fn write_text_run(
+    m: &State<'_, '_>,
+    list: &[&Value],
+    at: &mut usize,
+    out: &mut String,
+    lead: bool,
+) {
     let Some(&node) = list.get(*at) else {
         return;
     };
@@ -613,12 +628,71 @@ fn write_text_run(m: &State<'_, '_>, list: &[&Value], at: &mut usize, out: &mut 
     let value = joined
         .as_deref()
         .unwrap_or_else(|| sv(node, "value").unwrap_or(""));
-    out.push_str(&escape_text_autolinks(
-        value,
-        m.x.link_depth > 0,
-        &paired,
-        escapes.as_ref(),
-    ));
+    out.push_str(&if matches!(m.verse, VerseMode::Line) {
+        verse_text(value, m.x.link_depth > 0, &paired, escapes.as_ref(), lead)
+    } else {
+        escape_text_autolinks(value, m.x.link_depth > 0, &paired, escapes.as_ref())
+    });
+}
+
+/// The shared JS verseSpacing rule: four-column tabs and NBSP for a leading
+/// or multi-column run, with one ordinary space for an internal one-column run.
+fn verse_text(
+    text: &str,
+    label: bool,
+    paired: &HashSet<usize>,
+    autolinks: Option<&HashSet<usize>>,
+    lead: bool,
+) -> String {
+    let value = clean(text);
+    if !matches!(value.as_bytes().first(), Some(b' ' | b'\t'))
+        && !value.contains('\t')
+        && !value.contains("  ")
+    {
+        return escape_text_autolinks(&value, label, paired, autolinks);
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut new_pairs = HashSet::new();
+    let mut new_autolinks = autolinks.map(|_| HashSet::new());
+    let mut column = 0;
+    let mut at = 0;
+    let mut out_at = 0;
+    let mut chars = value.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if matches!(ch, ' ' | '\t') {
+            let first = at;
+            let start = column;
+            column += if ch == '\t' { 4 - column % 4 } else { 1 };
+            at += 1;
+            while let Some(next @ (' ' | '\t')) = chars.peek().copied() {
+                chars.next();
+                column += if next == '\t' { 4 - column % 4 } else { 1 };
+                at += 1;
+            }
+            let width = column - start;
+            if (lead && first == 0) || width >= 2 {
+                out.extend(std::iter::repeat_n('\u{a0}', width));
+                out_at += width;
+            } else {
+                out.push(' ');
+                out_at += 1;
+            }
+        } else {
+            out.push(ch);
+            if paired.contains(&at) {
+                new_pairs.insert(out_at);
+            }
+            if autolinks.is_some_and(|set| set.contains(&at))
+                && let Some(set) = &mut new_autolinks
+            {
+                set.insert(out_at);
+            }
+            column += 1;
+            at += 1;
+            out_at += 1;
+        }
+    }
+    escape_text_autolinks(&out, label, &new_pairs, new_autolinks.as_ref())
 }
 
 /// Inlines of a slot other than `children`, which a title's unwrapping does not reach.
@@ -1763,8 +1837,12 @@ fn block_heading(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 fn block_paragraph(m: &mut State<'_, '_>, node: &Value) -> R {
-    let written = format!("{}\n\n", paragraph_text(&inlines(m, children(node))?));
+    let text = paragraph_text(&inlines(m, children(node))?);
     let caption = m.caption(node);
+    if text.is_empty() && caption.is_none() {
+        return Ok(String::new());
+    }
+    let written = format!("{text}\n\n");
     captioned(m, node, written, caption, "\n")
 }
 
@@ -1831,10 +1909,10 @@ fn line_block(m: &mut State<'_, '_>, node: &Value) -> R {
             Some((end, rest)) if ty(end) == "hard_break" => rest,
             _ => kids,
         };
-        let written = inlines(m, kids)?;
-        let indent = written.bytes().take_while(|c| *c == b' ').count();
-        let preserved = format!("{}{}", "\u{a0}".repeat(indent), &written[indent..]);
-        lines.push(paragraph_text(&preserved));
+        let prior_verse = std::mem::replace(&mut m.verse, VerseMode::Line);
+        let written = inlines(m, kids);
+        m.verse = prior_verse;
+        lines.push(paragraph_text(&written?));
     }
     Ok(if lines.is_empty() {
         String::new()
@@ -2245,7 +2323,7 @@ fn item_content(m: &mut State<'_, '_>, nodes: &[Value], tight: bool) -> R {
         {
             written = "***\n\n".into();
         }
-        if (tight || ty(child) == "heading")
+        if (tight || above == Some("list"))
             && out.ends_with("\n\n")
             && separator_can_go(&written, above, &above_written)
         {
@@ -2815,6 +2893,7 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         uncaptioned: None,
         autolinks: None,
         autolink_line: false,
+        verse: VerseMode::Regular,
     };
     let written = format!(
         "{}{}",
