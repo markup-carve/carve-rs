@@ -431,6 +431,11 @@ fn collect_destinations(value: &Value, out: &mut std::collections::HashMap<Strin
 /// it the build needs no more stack than the writer that runs on the caller anyway.
 const INLINE_DEPTH: usize = 64;
 
+struct RunExtras<'a> {
+    labels: Option<&'a BTreeMap<String, String>>,
+    carrier: Option<(&'a str, &'a mut super::hub::Sink)>,
+}
+
 /// [`import_document`] with default options and `edit` applied to the tree
 /// before the writer reads it.
 pub(crate) fn import_document_edited(
@@ -445,7 +450,10 @@ pub(crate) fn import_document_edited(
         opts.list_table,
         ImportBudget::default(),
         crate::import::Edges::Html,
-        None,
+        RunExtras {
+            labels: None,
+            carrier: None,
+        },
     )?;
     edit(&mut imported.tree);
     let built = Built {
@@ -463,14 +471,17 @@ fn run(
     list_table: bool,
     budget: ImportBudget,
     edges: crate::import::Edges,
-    labels: Option<&BTreeMap<String, String>>,
+    extras: RunExtras<'_>,
 ) -> Result<crate::import::Imported, Error> {
     let refused = |r: crate::import::Refused| Error::ImportInput { message: r.0 };
     // A panic is an error, on the caller as from the thread's join.
     let failed = |_| Error::ImportInput {
         message: "the import failed".into(),
     };
-    let parsed = std::panic::catch_unwind(|| crate::import::parse_dom(html)).map_err(failed)?;
+    let mut parsed = std::panic::catch_unwind(|| crate::import::parse_dom(html)).map_err(failed)?;
+    if let Some((input, sink)) = extras.carrier {
+        super::hub::prepare_carriers(&mut parsed, input, sink);
+    }
     // The caller's budgets run before the engine's depth guard (carve-js#5846).
     crate::import::within_budget(&parsed, budget.max_nodes, budget.max_depth).map_err(|limit| {
         match limit {
@@ -490,7 +501,7 @@ fn run(
             adapter.runs_note_pass(),
             list_table,
             edges,
-            labels,
+            extras.labels,
         )
         .map_err(refused)
     };
@@ -600,7 +611,10 @@ impl super::Carve {
             opts.list_table,
             budget,
             crate::import::Edges::Html,
-            Some(&opts.labels),
+            RunExtras {
+                labels: Some(&opts.labels),
+                carrier: None,
+            },
         )?;
         let built = Built {
             diagnostics: imported.diagnostics,
@@ -691,7 +705,11 @@ impl super::Carve {
             false,
             ImportBudget::default(),
             edges,
-            None,
+            RunExtras {
+                labels: None,
+                carrier: (format == super::ImportFormat::Gfm && input.contains("<!-- carve:"))
+                    .then_some((input, &mut sink)),
+            },
         )?;
         let mut tree = super::hub::finish(imported.tree, &sink);
         let mut diagnostics = imported.diagnostics;

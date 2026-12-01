@@ -253,6 +253,12 @@ pub(crate) struct Parsed {
     pub depth: usize,
 }
 
+impl Parsed {
+    pub(crate) fn dom_mut(&mut self) -> &mut Dom {
+        &mut self.dom
+    }
+}
+
 /// The parse half of an import.
 pub(crate) fn parse_html(input: &str) -> Result<Parsed, Refused> {
     within_engine_depth(parse_dom(input))
