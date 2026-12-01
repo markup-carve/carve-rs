@@ -4,8 +4,8 @@
 //! the HTML import, matching paragraph lines become definitions. A
 //! definition inside a container moves after the top-level block holding it.
 
+use crate::import::value::Value;
 use regex::Regex;
-use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 type Re = LazyLock<Option<Regex>>;
@@ -321,8 +321,9 @@ fn has_strong(parts: &[&Value]) -> bool {
 fn parsed_definitions(value: &str) -> Option<Vec<Value>> {
     let tree = crate::write::parse_plain(&format!("{value}\n"))?;
     let children = tree.get("children")?.as_array()?;
-    (!children.is_empty() && children.iter().all(|c| kind(c) == Some("abbreviation_def")))
-        .then(|| children.clone())
+    let definition = |c: &serde_json::Value| c["type"] == "abbreviation_def";
+    (!children.is_empty() && children.iter().all(definition))
+        .then(|| children.iter().cloned().map(Value::from).collect())
 }
 
 fn definitions_for_line(
@@ -524,8 +525,8 @@ pub(crate) fn restore(
 /// The writer's spelling of the line, used when its expansion has no
 /// importable form.
 fn raw_source(line: &Line<'_>) -> String {
-    let parts: Vec<Value> = line.parts.iter().map(|p| (*p).clone()).collect();
-    let doc = json!({"type": "document", "children": [{"type": "paragraph", "children": parts}]});
+    let parts: Vec<serde_json::Value> = line.parts.iter().map(|p| p.to_json()).collect();
+    let doc = serde_json::json!({"type": "document", "children": [{"type": "paragraph", "children": parts}]});
     let (source, _) = crate::write::write_value(&doc, &crate::write::Settings::default());
     let source = source.trim_end();
     match source.strip_prefix("\\*") {

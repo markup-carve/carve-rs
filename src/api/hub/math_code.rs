@@ -2,7 +2,7 @@
 //! keeps 0.1's braced comment between them. Port of carve-js 9e3dce9e
 //! (`import/src/gfm-math-code.ts`).
 
-use serde_json::{Value, json};
+use crate::import::value::{Value, obj};
 
 /// Puts an empty braced comment between each math node and a code node that
 /// directly follows it, at any depth.
@@ -30,7 +30,7 @@ fn separate_children(children: &mut Vec<Value>) {
     let mut separated = Vec::with_capacity(children.len() + 1);
     for child in children.drain(..) {
         if kind(&child) == Some("code") && separated.last().and_then(kind) == Some("math") {
-            separated.push(json!({"type": "comment", "form": "braced", "value": ""}));
+            separated.push(obj! {"type" => "comment", "form" => "braced", "value" => ""});
         }
         separated.push(child);
     }

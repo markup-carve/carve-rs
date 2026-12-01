@@ -207,7 +207,6 @@ struct Lazy {
 /// A tree [`Lazy`] has not decoded yet.
 #[derive(Debug, Clone)]
 enum Undecoded {
-    Json(Value),
     /// The importer's own tree, converted to JSON only by the decode (carve-rs#5011).
     Imp(crate::import::value::Value),
 }
@@ -231,7 +230,7 @@ impl From<Document> for Lazy {
 }
 
 impl Lazy {
-    /// `value` without its `type`, which [`Lazy::check`] has decoded in a debug build.
+    /// `value` without its `type`, which [`Tree::trusted_imported_value`] has decoded in a debug build.
     fn imported(value: Undecoded) -> Self {
         Self {
             document: std::sync::OnceLock::new(),
@@ -239,24 +238,9 @@ impl Lazy {
         }
     }
 
-    /// The importer builds only schema fields, so its tree always decodes; a
-    /// debug build proves that on every import instead of on first read.
-    fn check(value: &mut Value) -> Result<(), String> {
-        if let Some(map) = value.as_object_mut() {
-            map.remove("type");
-        }
-        if cfg!(debug_assertions) {
-            <Document as serde::Deserialize>::deserialize(&*value).map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    }
-
     fn decode(value: Option<Undecoded>) -> Document {
         value
-            .map(|v| match v {
-                Undecoded::Json(v) => v,
-                Undecoded::Imp(v) => v.into_json(),
-            })
+            .map(|Undecoded::Imp(v)| v.into_json())
             .and_then(|v| serde_json::from_value::<Document>(v).ok())
             .unwrap_or_default()
     }
@@ -390,19 +374,9 @@ impl Tree {
         Self::trusted_inner(value, top, false)
     }
 
-    /// Importer-built trees contain only schema fields. The owned tree is
-    /// decoded, and its wire form serialized, when a caller first requests it.
-    pub(crate) fn trusted_imported(mut value: Value) -> Result<Self, Error> {
-        Lazy::check(&mut value).map_err(|reason| {
-            Error::Tree(crate::reader::TreeError::Decode {
-                path: String::new(),
-                reason,
-            })
-        })?;
-        Ok(Self::undecoded(Undecoded::Json(value)))
-    }
-
-    /// [`Tree::trusted_imported`] of the importer's own tree.
+    /// The importer's own tree, which holds only schema fields. A debug build
+    /// proves it decodes on every import; the owned tree and its wire form are
+    /// built when a caller first requests them.
     pub(crate) fn trusted_imported_value(
         mut value: crate::import::value::Value,
     ) -> Result<Self, Error> {

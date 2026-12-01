@@ -2,7 +2,7 @@
 //! authored ids (C2-H-022, C2-H-024), as the 0.1 `preserveHeadingIds` route did.
 
 use crate::api::{Error, Tree};
-use serde_json::{Map, Value};
+use crate::import::value::{Map, Value};
 
 /// Refuses a list with an empty id or one holding whitespace.
 pub(super) fn check(ids: &[String]) -> Result<(), Error> {
@@ -68,7 +68,7 @@ fn generated_ids(value: &Value, ids: &[String]) -> Result<Vec<Option<String>>, E
         }
         at += 1;
     });
-    let tree = Tree::trusted_imported(copy).map_err(|e| Error::ImportInput {
+    let tree = Tree::trusted_imported_value(copy).map_err(|e| Error::ImportInput {
         message: format!("the imported tree cannot be decoded: {e}"),
     })?;
     let arena = crate::Arena::new();
@@ -107,7 +107,7 @@ fn generated(node: &crate::ast::Node<'_>, out: &mut Vec<Option<String>>) {
     node.for_each_child(&mut |child| generated(child, out));
 }
 
-fn collect<'v>(value: &'v Value, out: &mut Vec<&'v Map<String, Value>>) {
+fn collect<'v>(value: &'v Value, out: &mut Vec<&'v Map>) {
     let Value::Object(map) = value else {
         if let Value::Array(items) = value {
             for item in items {
@@ -126,7 +126,7 @@ fn collect<'v>(value: &'v Value, out: &mut Vec<&'v Map<String, Value>>) {
     }
 }
 
-fn visit_mut(value: &mut Value, f: &mut dyn FnMut(&mut Map<String, Value>)) {
+fn visit_mut(value: &mut Value, f: &mut dyn FnMut(&mut Map)) {
     let Value::Object(map) = value else {
         if let Value::Array(items) = value {
             for item in items {
@@ -147,7 +147,7 @@ fn visit_mut(value: &mut Value, f: &mut dyn FnMut(&mut Map<String, Value>)) {
 }
 
 /// `children` first, then the other node slots in key order.
-fn slot_order(map: &Map<String, Value>) -> impl Iterator<Item = &str> {
+fn slot_order(map: &Map) -> impl Iterator<Item = &str> {
     let children = map.contains_key("children").then_some("children");
     children.into_iter().chain(
         map.iter()
@@ -159,11 +159,9 @@ fn slot_order(map: &Map<String, Value>) -> impl Iterator<Item = &str> {
     )
 }
 
-fn set_id(heading: &mut Map<String, Value>, id: &str) {
-    let attrs = heading
-        .entry("attrs")
-        .or_insert_with(|| Value::Object(Map::new()));
-    if let Value::Object(attrs) = attrs {
+fn set_id(heading: &mut Map, id: &str) {
+    let attrs = heading.entry_or_insert_with("attrs".into(), || Value::Object(Map::new()));
+    if let Some(Value::Object(attrs)) = attrs {
         attrs.insert("id".into(), Value::String(id.to_owned()));
     }
 }

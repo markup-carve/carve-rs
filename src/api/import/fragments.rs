@@ -1,7 +1,7 @@
 //! The single-file GFM heading fragment fixup of carve#3323 and carve#7024.
 
 use crate::api::{Carve, Entry, Options, Tree};
-use serde_json::Value;
+use crate::import::value::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -28,7 +28,7 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
         let (aliases, ids) = simple_targets(&sites.headings);
         return rewrite_links(value, sites.links, &aliases, &ids);
     }
-    let Ok(tree) = Tree::trusted_imported(value.clone()) else {
+    let Ok(tree) = Tree::trusted_imported_value(value.clone()) else {
         return Vec::new();
     };
     let arena = crate::Arena::new();
@@ -115,12 +115,7 @@ fn is_plain_paragraph(value: &Value) -> bool {
             })
 }
 
-fn visit_site_object(
-    map: &serde_json::Map<String, Value>,
-    path: &mut String,
-    sites: &mut Sites,
-    depth: usize,
-) {
+fn visit_site_object(map: &Map, path: &mut String, sites: &mut Sites, depth: usize) {
     let ty = map.get("type").and_then(Value::as_str);
     inspect_simple(map, ty, sites);
     if ty == Some("link")
@@ -138,7 +133,7 @@ fn visit_site_object(
             href: href.to_owned(),
         });
     }
-    for (key, child) in map {
+    for (key, child) in map.iter() {
         if !matches!(key.as_str(), "attrs" | "pos" | "data" | "extensions")
             && (child.is_array() || child.is_object())
         {
@@ -155,7 +150,7 @@ fn visit_site_object(
     }
 }
 
-fn inspect_simple(map: &serde_json::Map<String, Value>, ty: Option<&str>, sites: &mut Sites) {
+fn inspect_simple(map: &Map, ty: Option<&str>, sites: &mut Sites) {
     if map.contains_key("attrs") {
         sites.simple = false;
     }
@@ -199,7 +194,7 @@ fn simple_targets(headings: &[String]) -> (HashMap<String, Option<String>>, Hash
     (aliases, ids)
 }
 
-fn simple_heading_text(map: &serde_json::Map<String, Value>) -> Option<String> {
+fn simple_heading_text(map: &Map) -> Option<String> {
     let children = map.get("children")?.as_array()?;
     let mut text = String::new();
     for child in children {

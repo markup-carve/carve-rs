@@ -892,9 +892,9 @@ impl JsonFacts {
         }
     }
 
-    /// The facts of `doc` as the writer reads them.
-    pub(crate) fn of_tree(doc: &Value) -> Self {
-        Self::of(doc)
+    /// The facts of the importer's own tree `doc` as the writer reads them.
+    pub(crate) fn of_imported(doc: &Imp) -> Self {
+        Self::checked(doc, usize::MAX, |_| (false, false)).unwrap_or_else(Self::of_parts)
     }
 
     /// The number of `kind` nodes in the tree, where `kind` is one of [`COUNTED`].
