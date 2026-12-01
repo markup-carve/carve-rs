@@ -21,7 +21,8 @@ pub enum Atom<'s> {
     Ellipsis,
     EnDash,
     EmDash,
-    Quote { ty: QuoteType, left: bool },
+    /// `paired`: one of two marks djot.js reads as a quoted container, which has no text of its own.
+    Quote { ty: QuoteType, left: bool, paired: bool },
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -869,8 +870,16 @@ impl<'s> Parser<'s> {
                         Some(self.push(EventKind::Exit(cont)))
                     }
                     DelimEventKind::Quote(ty) => {
-                        self.events[e_opener].kind = EventKind::Atom(Quote { ty, left: true });
-                        Some(self.push(EventKind::Atom(Quote { ty, left: false })))
+                        self.events[e_opener].kind = EventKind::Atom(Quote {
+                            ty,
+                            left: true,
+                            paired: true,
+                        });
+                        Some(self.push(EventKind::Atom(Quote {
+                            ty,
+                            left: false,
+                            paired: true,
+                        })))
                     }
                     DelimEventKind::Span(ty) => {
                         let refused_link_tail = matches!(
@@ -1007,7 +1016,7 @@ impl<'s> Parser<'s> {
                     .peek()
                     .is_some_and(|t| matches!(t.kind, lex::Kind::Open(Delimiter::Brace)))
                 {
-                    let elem_ty = if matches!(opener, Opener::DoubleQuoted | Opener::SingleQuoted) {
+                    let elem_ty = if matches!(opener, Opener::DoubleQuoted(..) | Opener::SingleQuoted(..)) {
                         // quote delimiters will turn into atoms instead of containers, so cannot
                         // place attributes on the container start
                         AttributesElementType::Word
@@ -1033,17 +1042,13 @@ impl<'s> Parser<'s> {
                 if opener.bidirectional() && whitespace_after {
                     return None;
                 }
-                let whitespace_before = if 0 < self.input.span.start {
-                    self.input.src.as_bytes()[self.input.span.start - 1].is_ascii_whitespace()
-                } else {
-                    false
-                };
-                if matches!(opener, Opener::SingleQuoted)
-                    && self
-                        .events
-                        .back()
-                        .is_some_and(|ev| matches!(ev.kind, EventKind::Str))
-                    && !whitespace_before
+                // carve-rs: a `'` opens only after whitespace or one of `"'-([` (djot.js).
+                if matches!(first.kind, lex::Kind::Sym(Symbol::Quote1))
+                    && 0 < self.input.span.start
+                    && !matches!(
+                        self.input.src.as_bytes()[self.input.span.start - 1],
+                        b' ' | b'\t' | b'\r' | b'\n' | b'"' | b'\'' | b'-' | b'(' | b'['
+                    )
                 {
                     return None;
                 }
@@ -1056,13 +1061,15 @@ impl<'s> Parser<'s> {
                 // use non-opener for now, replace if closed later
                 Some(self.push(match opener {
                     // carve-rs: an explicit `{'` that pairs with nothing is a left quote (djot.js).
-                    Opener::SingleQuoted => EventKind::Atom(Quote {
+                    Opener::SingleQuoted(..) => EventKind::Atom(Quote {
                         ty: QuoteType::Single,
                         left: matches!(first.kind, lex::Kind::Open(Delimiter::BraceQuote1)),
+                        paired: false,
                     }),
-                    Opener::DoubleQuoted => EventKind::Atom(Quote {
+                    Opener::DoubleQuoted(..) => EventKind::Atom(Quote {
                         ty: QuoteType::Double,
                         left: true,
+                        paired: false,
                     }),
                     _ => EventKind::Str,
                 }))
@@ -1132,23 +1139,28 @@ impl<'s> Parser<'s> {
             lex::Kind::Open(Delimiter::BraceQuote1) => Quote {
                 ty: QuoteType::Single,
                 left: true,
+                paired: false,
             },
             lex::Kind::Sym(Symbol::Quote1) | lex::Kind::Close(Delimiter::BraceQuote1) => Quote {
                 ty: QuoteType::Single,
                 left: false,
+                paired: false,
             },
             lex::Kind::Open(Delimiter::BraceQuote2) => Quote {
                 ty: QuoteType::Double,
                 left: true,
+                paired: false,
             },
             // carve-rs: a double quote that pairs with nothing is a left quote, as in djot.js.
             lex::Kind::Sym(Symbol::Quote2) => Quote {
                 ty: QuoteType::Double,
                 left: true,
+                paired: false,
             },
             lex::Kind::Close(Delimiter::BraceQuote2) => Quote {
                 ty: QuoteType::Double,
                 left: false,
+                paired: false,
             },
             _ => return None,
         };
@@ -1287,8 +1299,8 @@ enum Opener {
     Mark,
     Delete,
     Insert,
-    SingleQuoted,
-    DoubleQuoted,
+    SingleQuoted(Directionality),
+    DoubleQuoted(Directionality),
     Link {
         event_span: usize,
         image: bool,
@@ -1307,8 +1319,8 @@ impl Opener {
             lex::Kind::Sym(Symbol::Underscore) => Some(Emphasis(Bi)),
             lex::Kind::Sym(Symbol::Caret) => Some(Superscript(Bi)),
             lex::Kind::Sym(Symbol::Tilde) => Some(Subscript(Bi)),
-            lex::Kind::Sym(Symbol::Quote1) => Some(SingleQuoted),
-            lex::Kind::Sym(Symbol::Quote2) => Some(DoubleQuoted),
+            lex::Kind::Sym(Symbol::Quote1) => Some(SingleQuoted(Bi)),
+            lex::Kind::Sym(Symbol::Quote2) => Some(DoubleQuoted(Bi)),
             lex::Kind::Sym(Symbol::ExclaimBracket) => Some(Span(Image)),
             lex::Kind::Open(Delimiter::Bracket) => Some(Span(General)),
             lex::Kind::Open(Delimiter::BraceAsterisk) => Some(Strong(Uni)),
@@ -1318,8 +1330,8 @@ impl Opener {
             lex::Kind::Open(Delimiter::BraceEqual) => Some(Mark),
             lex::Kind::Open(Delimiter::BraceHyphen) => Some(Delete),
             lex::Kind::Open(Delimiter::BracePlus) => Some(Insert),
-            lex::Kind::Open(Delimiter::BraceQuote1) => Some(SingleQuoted),
-            lex::Kind::Open(Delimiter::BraceQuote2) => Some(DoubleQuoted),
+            lex::Kind::Open(Delimiter::BraceQuote1) => Some(SingleQuoted(Uni)),
+            lex::Kind::Open(Delimiter::BraceQuote2) => Some(DoubleQuoted(Uni)),
             _ => None,
         }
     }
@@ -1341,14 +1353,11 @@ impl Opener {
             Mark => matches!(kind, lex::Kind::Close(Delimiter::BraceEqual)),
             Delete => matches!(kind, lex::Kind::Close(Delimiter::BraceHyphen)),
             Insert => matches!(kind, lex::Kind::Close(Delimiter::BracePlus)),
-            SingleQuoted => matches!(
-                kind,
-                lex::Kind::Sym(Symbol::Quote1) | lex::Kind::Close(Delimiter::BraceQuote1)
-            ),
-            DoubleQuoted => matches!(
-                kind,
-                lex::Kind::Sym(Symbol::Quote2) | lex::Kind::Close(Delimiter::BraceQuote2)
-            ),
+            // carve-rs: an explicit `{'` or `{"` closes only at its explicit closer (djot.js).
+            SingleQuoted(Bi) => matches!(kind, lex::Kind::Sym(Symbol::Quote1)),
+            SingleQuoted(Uni) => matches!(kind, lex::Kind::Close(Delimiter::BraceQuote1)),
+            DoubleQuoted(Bi) => matches!(kind, lex::Kind::Sym(Symbol::Quote2)),
+            DoubleQuoted(Uni) => matches!(kind, lex::Kind::Close(Delimiter::BraceQuote2)),
             Link { inline: false, .. } => matches!(kind, lex::Kind::Close(Delimiter::Bracket)),
             Link { inline: true, .. } => matches!(kind, lex::Kind::Close(Delimiter::Paren)),
         }
@@ -1373,8 +1382,10 @@ impl Opener {
             Mark => 10,
             Delete => 11,
             Insert => 12,
-            SingleQuoted => 13,
-            DoubleQuoted => 14,
+            SingleQuoted(Bi) => 13,
+            DoubleQuoted(Bi) => 14,
+            SingleQuoted(Uni) => 15,
+            DoubleQuoted(Uni) => 16,
         }
     }
 
@@ -1385,13 +1396,13 @@ impl Opener {
                 | Opener::Emphasis(Directionality::Bi)
                 | Opener::Superscript(Directionality::Bi)
                 | Opener::Subscript(Directionality::Bi)
-                | Opener::SingleQuoted
-                | Opener::DoubleQuoted
+                | Opener::SingleQuoted(Directionality::Bi)
+                | Opener::DoubleQuoted(Directionality::Bi)
         )
     }
 }
 
-const OPENER_CLASSES: usize = 15;
+const OPENER_CLASSES: usize = 17;
 
 /// The class of the openers a token closes, the inverse of `Opener::class`.
 fn closer_class(kind: lex::Kind) -> Option<usize> {
@@ -1409,8 +1420,10 @@ fn closer_class(kind: lex::Kind) -> Option<usize> {
         lex::Kind::Close(Delimiter::BraceEqual) => Some(10),
         lex::Kind::Close(Delimiter::BraceHyphen) => Some(11),
         lex::Kind::Close(Delimiter::BracePlus) => Some(12),
-        lex::Kind::Sym(Symbol::Quote1) | lex::Kind::Close(Delimiter::BraceQuote1) => Some(13),
-        lex::Kind::Sym(Symbol::Quote2) | lex::Kind::Close(Delimiter::BraceQuote2) => Some(14),
+        lex::Kind::Sym(Symbol::Quote1) => Some(13),
+        lex::Kind::Sym(Symbol::Quote2) => Some(14),
+        lex::Kind::Close(Delimiter::BraceQuote1) => Some(15),
+        lex::Kind::Close(Delimiter::BraceQuote2) => Some(16),
         _ => None,
     }
 }
@@ -1437,8 +1450,8 @@ impl From<Opener> for DelimEventKind<'_> {
             Opener::Mark => Self::Container(Mark),
             Opener::Delete => Self::Container(Delete),
             Opener::Insert => Self::Container(Insert),
-            Opener::SingleQuoted => Self::Quote(QuoteType::Single),
-            Opener::DoubleQuoted => Self::Quote(QuoteType::Double),
+            Opener::SingleQuoted(..) => Self::Quote(QuoteType::Single),
+            Opener::DoubleQuoted(..) => Self::Quote(QuoteType::Double),
             Opener::Link {
                 event_span,
                 image,
