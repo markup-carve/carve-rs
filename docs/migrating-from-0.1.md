@@ -114,6 +114,7 @@ The 0.1.14 test suite pins outputs that 0.2 changes on purpose. Each entry gives
 - An unclosed quoted Djot fence gets its closer. `> ```\n> code\n\n- a\n\n  - b\n` imported the fence without a closer; 0.2 writes `> ```\n> code\n> ```\n\n- a\n  - b\n` (C2-W-033).
 - A Djot `^` with no space after it needs no escape. `| a |\n^cap\n` imported with `\^cap`; 0.2 writes `^cap`, which stays a paragraph because a caption marker needs a space (C2-B-146).
 - An invalid Djot div class remains paragraph text. For `::: :x\nbody\n:::\n`, 0.1.14 made a div with class `:x`; 0.2 writes `\::: :x\nbody\n\:::\n` because Djot div classes cannot start with `:` (C2-B-127).
+- Nested Djot bullet markers remain list items. For `- a\n- - -\n-\n`, 0.1.14 made the middle marker run a thematic break; 0.2 writes `- a\n- - - %%\n- %%\n` (C2-B-058, C2-B-136).
 
 ### Parsing and HTML
 

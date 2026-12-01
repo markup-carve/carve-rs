@@ -301,12 +301,21 @@ impl<'s> TreeParser<'s> {
 
     /// Recursively parse a block and all of its children. Return number of lines the block uses.
     fn parse_block(&mut self, lines: &mut [std::ops::Range<usize>], top_level: bool) -> usize {
+        let list_marker = self.open_lists.last().and_then(|list| {
+            if usize::from(list.depth) != self.open.len() {
+                return None;
+            }
+            match list.ty_start {
+                ListType::Unordered(marker) => Some(marker),
+                _ => None,
+            }
+        });
         if let Some(MeteredBlock {
             mut kind,
             span: mut span_start,
             mut line_count,
             mut raw_line,
-        }) = MeteredBlock::new(lines.iter().map(|sp| &self.src[sp.clone()]))
+        }) = MeteredBlock::new(lines.iter().map(|sp| &self.src[sp.clone()]), list_marker)
         {
             // carve-rs: a later line of an attribute block stands right of its brace in the source,
             // which inside a list item the stripped lines do not show (djot.js).
@@ -972,9 +981,23 @@ struct MeteredBlock<'s> {
 
 impl<'s> MeteredBlock<'s> {
     /// Identify and measure the line length of a single block.
-    fn new<I: Iterator<Item = &'s str> + Clone>(mut lines: I) -> Option<Self> {
+    fn new<I: Iterator<Item = &'s str> + Clone>(mut lines: I, list_marker: Option<u8>) -> Option<Self> {
         lines.next().map(|l| {
             let IdentifiedBlock { mut kind, mut span } = IdentifiedBlock::new(l);
+            if let Some(marker) = list_marker
+                && matches!(kind, Kind::Atom(ThematicBreak))
+                && l.as_bytes().get(span.start) == Some(&marker)
+                && l.as_bytes().get(span.start + 1).is_some_and(u8::is_ascii_whitespace)
+            {
+                kind = Kind::ListItem {
+                    indent: span.start,
+                    ty: ListType::Unordered(marker),
+                    last_blankline: false,
+                    lazy: Lazy::default(),
+                    code_fence: None,
+                };
+                span.end = span.start + 1;
+            }
             if let Kind::Blockquote { lazy }
             | Kind::ListItem { lazy, .. }
             | Kind::Definition { lazy, .. } = &mut kind
