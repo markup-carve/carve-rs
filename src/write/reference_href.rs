@@ -105,9 +105,13 @@ impl<'t> HeadingWalk<'t> {
                 }
                 _ => {}
             }
+            let first = pending.len();
             node::for_each_slot(node, true, &mut |slot, _, _| {
-                pending.extend(slot.iter().rev());
+                pending.extend(slot.iter());
             });
+            if let Some(children) = pending.get_mut(first..) {
+                children.reverse();
+            }
         }
     }
 }

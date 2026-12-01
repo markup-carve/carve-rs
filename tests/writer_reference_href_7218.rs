@@ -234,6 +234,67 @@ fn nested_reached_note_heading_is_visible() {
 }
 
 #[test]
+fn quote_body_note_precedes_its_caption_note_for_a_heading_reference() {
+    let source =
+        "[t][Hidden]\n\n> x [^b]\n^ cap [^a]\n\n[^a]: {#a}\n  = Hidden\n\n[^b]: {#b}\n  = Hidden\n";
+    let mut tree = parsed(source);
+    assert_eq!(first_link(&mut tree).unwrap()["href"], "#b");
+    let (output, losses, refused) = written(&tree);
+    assert_eq!(output, source);
+    assert!(losses.is_empty());
+    assert!(!refused);
+
+    let (_, losses, refused) = written_with_href(source, "#a");
+    assert_eq!(
+        losses,
+        [(
+            "field-unspellable".into(),
+            "/children/0/children/0/href".into()
+        )]
+    );
+    assert!(refused);
+}
+
+#[test]
+fn thousand_body_and_caption_note_mixes_match_readback() {
+    for variant in 0..1000 {
+        let label = format!("Hidden{variant}");
+        let body = if (variant / 4) % 2 == 0 { "b" } else { "a" };
+        let caption = if body == "b" { "a" } else { "b" };
+        let host = match variant % 4 {
+            0 => format!("> x [^{body}]\n^ cap [^{caption}]"),
+            1 => format!("> x [^{body}]\n> y [^{body}]\n^ cap [^{caption}]"),
+            2 => format!("| x [^{body}] |\n^ cap [^{caption}]"),
+            _ => format!("| x [^{body}] |\n| y [^{body}] |\n^ cap [^{caption}]"),
+        };
+        let source = format!(
+            "[t][{label}]\n\n{host}\n\n[^a]: {{#a}}\n  = {label}\n[^b]: {{#b}}\n  = {label}\n"
+        );
+        let href = if variant % 5 == 0 { caption } else { body };
+        let href = format!("#{href}");
+        let (output, losses, refused) = written_with_href(&source, &href);
+        if std::env::var_os("CARVE_7218_SLOT_PARITY").is_some() {
+            println!(
+                "{}",
+                serde_json::to_string(&(output.as_str(), &losses)).unwrap()
+            );
+        }
+        let mut reread = parsed(&output);
+        let readback = first_link(&mut reread)
+            .and_then(|link| link.get("href"))
+            .and_then(Value::as_str);
+        assert_eq!(
+            losses
+                .iter()
+                .any(|(code, path)| code == "field-unspellable" && path.ends_with("/href")),
+            Some(href.as_str()) != readback,
+            "variant {variant}: {source:?}"
+        );
+        assert_eq!(refused, !losses.is_empty(), "variant {variant}");
+    }
+}
+
+#[test]
 fn thousand_heading_and_note_variants_report_readback_href_loss() {
     for variant in 0..1000 {
         let label = format!("Hidden{}", (variant / 10) % 20);
