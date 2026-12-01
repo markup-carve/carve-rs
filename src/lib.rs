@@ -346,7 +346,18 @@ pub(crate) fn resolve_tree<'a>(
     opts: &Options,
     arena: &'a Arena,
 ) -> Option<resolve::files::Files<'a>> {
-    let files = resolve_tree_unflattened(doc, opts, arena)?;
+    resolve::clear_results(doc);
+    resolve_kept(doc, opts, arena)
+}
+
+/// [`resolve_tree`] that keeps the results the tree already holds: the
+/// content of an extension slot, taken from the resolved view (C2-X-053).
+pub(crate) fn resolve_kept<'a>(
+    doc: &mut ast::Document<'a>,
+    opts: &Options,
+    arena: &'a Arena,
+) -> Option<resolve::files::Files<'a>> {
+    let files = resolve_unflattened_kept(doc, opts, arena)?;
     if matches!(
         opts.profile,
         options::Profile::Full | options::Profile::Article
@@ -363,6 +374,14 @@ pub(crate) fn resolve_tree_unflattened<'a>(
     arena: &'a Arena,
 ) -> Option<resolve::files::Files<'a>> {
     resolve::clear_results(doc);
+    resolve_unflattened_kept(doc, opts, arena)
+}
+
+fn resolve_unflattened_kept<'a>(
+    doc: &mut ast::Document<'a>,
+    opts: &Options,
+    arena: &'a Arena,
+) -> Option<resolve::files::Files<'a>> {
     if !include::has_expanded(doc.children) {
         resolve::resolve(doc, opts, arena);
         return None;
