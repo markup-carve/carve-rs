@@ -9,20 +9,39 @@ use std::collections::BTreeMap;
 thread_local! {
     // The quote glyphs plain text writes; a render or an export sets them while smart typography is on.
     static TEXT_QUOTES: RefCell<Option<QuoteGlyphs>> = const { RefCell::new(None) };
+    static TEXT_SMART: RefCell<bool> = const { RefCell::new(true) };
 }
 
-/// Runs `run` with plain text writing the quotes as `quotes` (C2-H-143, C2-X-075).
-pub fn with_text_quotes<T>(quotes: Option<&QuoteGlyphs>, run: impl FnOnce() -> T) -> T {
-    struct Restore(Option<QuoteGlyphs>);
+/// Runs `run` with generated plain text writing the same punctuation as the render (C2-H-143).
+pub fn with_text_typography<T>(
+    smart: bool,
+    quotes: Option<&QuoteGlyphs>,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<QuoteGlyphs>, bool);
     impl Drop for Restore {
         fn drop(&mut self) {
             let outer = self.0.take();
             TEXT_QUOTES.with(|t| *t.borrow_mut() = outer);
+            TEXT_SMART.with(|t| *t.borrow_mut() = self.1);
         }
     }
-    let outer = TEXT_QUOTES.with(|t| t.replace(quotes.cloned()));
-    let _restore = Restore(outer);
+    let outer = TEXT_QUOTES.with(|t| t.replace(if smart { quotes.cloned() } else { None }));
+    let outer_smart = TEXT_SMART.with(|t| t.replace(smart));
+    let _restore = Restore(outer, outer_smart);
     run()
+}
+
+/// Runs `run` with the selected quote glyphs while smart typography is on.
+/// Kept for callers of the earlier render-text scope.
+pub fn with_text_quotes<T>(quotes: Option<&QuoteGlyphs>, run: impl FnOnce() -> T) -> T {
+    with_text_typography(true, quotes, run)
+}
+
+/// Whether the current render writes smart punctuation as glyphs.
+#[must_use]
+pub fn generated_smart() -> bool {
+    TEXT_SMART.with(|t| *t.borrow())
 }
 
 /// How a symbol contributes: nothing (C2-H-143) or the text the caption
@@ -242,7 +261,7 @@ fn smart_text(
     smart: bool,
     out: &mut String,
 ) {
-    // Smart typography off keeps the glyph, as carve-js does, until carve#7132.
+    // A caller asking for glyphs keeps them for ids and reference lookup.
     if !smart {
         out.push_str(s.glyph);
     } else if quotes.is_some() {
@@ -267,7 +286,7 @@ fn leaf_text_simple(
         Node::NonBreakingSpace(_) => out.push('\u{a0}'),
         Node::SoftBreak(_) | Node::HardBreak(_) => out.push(' '),
         // C2-H-165: degraded smart punctuation is its source with smart typography off (carve#7177).
-        Node::SmartPunctuation(s) if image_spelling && !smart => out.push_str(s.source),
+        Node::SmartPunctuation(s) if !smart => out.push_str(s.source),
         Node::SmartPunctuation(s) => smart_text(s, quotes, smart, out),
         Node::Image(i) => {
             if image_spelling {

@@ -526,14 +526,28 @@ fn at<'v>(v: &'v Value, pointer: &str) -> &'v Value {
 
 /// The plain text of inline nodes (C2-H-143), as an accessible name reads it.
 pub(crate) fn plain_text(nodes: &[Value]) -> String {
+    plain_text_with_style(nodes, true)
+}
+
+/// Generated accessible text uses the source spelling when smart typography is off.
+pub(crate) fn written_text(nodes: &[Value]) -> String {
+    plain_text_with_style(nodes, crate::resolve::plain::generated_smart())
+}
+
+fn plain_text_with_style(nodes: &[Value], smart: bool) -> String {
     let mut out = String::new();
     if let Ok(typed) = Vec::<owned::Node>::deserialize(Value::Array(nodes.to_vec())) {
-        owned_plain_text(&typed, &mut out, 0);
+        owned_plain_text_styled(&typed, &mut out, 0, smart);
         return out;
     }
     let mut pending: Vec<&Value> = nodes.iter().rev().collect();
     while let Some(n) = pending.pop() {
-        if let Some(v) = at(n, "/value").as_str() {
+        let value = if !smart && at(n, "/type").as_str() == Some("smart_punctuation") {
+            at(n, "/source").as_str()
+        } else {
+            at(n, "/value").as_str()
+        };
+        if let Some(v) = value {
             out.push_str(v);
         }
         if let Some(children) = at(n, "/children").as_array() {
@@ -546,20 +560,24 @@ pub(crate) fn plain_text(nodes: &[Value]) -> String {
 /// The plain text of owned inline nodes (C2-H-143), as [`crate::resolve::plain`]
 /// reads borrowed ones.
 pub(crate) fn owned_plain_text(nodes: &[owned::Node], out: &mut String, depth: usize) {
+    owned_plain_text_styled(nodes, out, depth, true);
+}
+
+fn owned_plain_text_styled(nodes: &[owned::Node], out: &mut String, depth: usize, smart: bool) {
     if depth > crate::resolve::WALK_CAP {
         return;
     }
     for node in nodes {
-        if leaf_text(node, out) {
+        if leaf_text(node, out, smart) {
             continue;
         }
         match node {
             owned::Node::Ruby(r) => {
                 for pair in &r.pairs {
                     if let owned::Node::RubyPair(p) = pair {
-                        owned_plain_text(&p.base, out, depth + 1);
+                        owned_plain_text_styled(&p.base, out, depth + 1, smart);
                         out.push('(');
-                        owned_plain_text(&p.annotation, out, depth + 1);
+                        owned_plain_text_styled(&p.annotation, out, depth + 1, smart);
                         out.push(')');
                     }
                 }
@@ -575,7 +593,7 @@ pub(crate) fn owned_plain_text(nodes: &[owned::Node], out: &mut String, depth: u
             | owned::Node::Symbol(_) => {}
             other => {
                 if let Some(children) = other.children() {
-                    owned_plain_text(children, out, depth + 1);
+                    owned_plain_text_styled(children, out, depth + 1, smart);
                 }
             }
         }
@@ -583,7 +601,7 @@ pub(crate) fn owned_plain_text(nodes: &[owned::Node], out: &mut String, depth: u
 }
 
 /// The nodes that give a fixed text; true when `node` was one of them.
-fn leaf_text(node: &owned::Node, out: &mut String) -> bool {
+fn leaf_text(node: &owned::Node, out: &mut String, smart: bool) -> bool {
     match node {
         owned::Node::Text(t) => out.push_str(&t.value),
         owned::Node::Code(t) => out.push_str(&t.value),
@@ -591,7 +609,7 @@ fn leaf_text(node: &owned::Node, out: &mut String) -> bool {
         owned::Node::Math(t) => out.push_str(&t.value),
         owned::Node::NonBreakingSpace(_) => out.push('\u{a0}'),
         owned::Node::SoftBreak(_) | owned::Node::HardBreak(_) => out.push(' '),
-        owned::Node::SmartPunctuation(s) => out.push_str(&s.glyph),
+        owned::Node::SmartPunctuation(s) => owned_smart_text(&s.glyph, &s.source, smart, out),
         owned::Node::Image(i) => out.push_str(i.alt.as_deref().unwrap_or("")),
         owned::Node::Autolink(a) => out.push_str(a.text.as_deref().unwrap_or(&a.href)),
         owned::Node::Abbreviation(a) => out.push_str(&a.key),
@@ -611,6 +629,10 @@ fn leaf_text(node: &owned::Node, out: &mut String) -> bool {
         _ => return false,
     }
     true
+}
+
+fn owned_smart_text(glyph: &str, source: &str, smart: bool, out: &mut String) {
+    out.push_str(if smart { glyph } else { source });
 }
 
 pub(crate) fn is_attribute_line(line: &str) -> bool {
