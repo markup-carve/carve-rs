@@ -167,6 +167,8 @@ pub struct Check<'t> {
     pub stop_node: Option<N<'t>>,
     /// The openers `report_unheld` reported, by node and offset.
     pub unheld: Vec<(N<'t>, usize)>,
+    /// Text already scanned for note openers in this comparison: backing slice, end, and retraction count.
+    pub(super) note_scan: Option<(usize, usize, usize)>,
 }
 
 impl<'t> Check<'t> {
@@ -189,6 +191,8 @@ impl<'t> Check<'t> {
             return false;
         };
         self.escapes.remove(p);
+        // A later note check must revisit a prefix whose opener became bare again.
+        self.note_scan = None;
         if let Some(count) = self.escaped.get_mut(&node) {
             *count -= 1;
             if *count == 0 {
@@ -785,13 +789,17 @@ fn escape_attribute_key<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>])
     else {
         return false;
     };
-    let spelled = write_inlines(w, es, c.flags);
-    if !spelled.starts_with('{') || crate::attr::parse_block(&spelled, 0).is_none() {
+    let b = text(first).as_bytes();
+    let Some(equals) = b.iter().position(|&x| !crate::attr::name_char(x)) else {
+        return false;
+    };
+    if b.get(equals) != Some(&b'=') {
         return false;
     }
-    let b = text(first).as_bytes();
-    let equals = b.iter().position(|&x| !crate::attr::name_char(x));
-    equals.is_some_and(|at| b.get(at) == Some(&b'=') && escape_at(w, c, first, at))
+    let spelled = write_inlines(w, es, c.flags);
+    spelled.starts_with('{')
+        && crate::attr::parse_block(&spelled, 0).is_some()
+        && escape_at(w, c, first, equals)
 }
 
 fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
@@ -890,8 +898,16 @@ fn written_texts_below(node: V<'_>) -> Vec<V<'_>> {
 /// form. Its bracket takes the backslash (C2-W-090); escaping one can make the next `^[` such a note,
 /// so each of them takes one.
 fn escape_text_note<'t>(w: &Writer<'t>, c: &mut Check<'t>, before: &[N<'t>]) -> bool {
+    let base = before.as_ptr() as usize;
+    let from = c.note_scan.map_or(0, |(nodes, end, retracted)| {
+        if nodes == base && end <= before.len() && retracted == c.retracted.len() {
+            end
+        } else {
+            0
+        }
+    });
     let mut asked = false;
-    for &t in before {
+    for &t in before.iter().skip(from) {
         if ty(t) != "text" {
             continue;
         }
@@ -905,6 +921,7 @@ fn escape_text_note<'t>(w: &Writer<'t>, c: &mut Check<'t>, before: &[N<'t>]) -> 
             }
         }
     }
+    c.note_scan = Some((base, before.len(), c.retracted.len()));
     asked
 }
 
@@ -2049,14 +2066,13 @@ pub fn group_openers_before<'t>(
 
 const MAX_CHAIN_PERIOD: usize = 4;
 
-/// The escapes that continue `steps` where they repeat with a period: each next escape sits at the offset of the
-/// escape one period back, in the text node a constant stride later that holds the same text.
+/// The escapes that continue `steps` where each position in a period keeps its text-node and character shift.
 pub fn periodic_chain_openers<'t>(
     w: &Writer<'t>,
     group: Arr<'t>,
     steps: &[(N<'t>, usize)],
 ) -> Vec<(N<'t>, usize)> {
-    if steps.len() < 4 {
+    if steps.len() < 3 {
         return Vec::new();
     }
     let mut pending: Vec<N<'t>> = group.iter().rev().collect();
@@ -2078,24 +2094,45 @@ pub fn periodic_chain_openers<'t>(
         return Vec::new();
     };
     (1..=MAX_CHAIN_PERIOD)
-        .find_map(|period| chain_stride(&texts, &keyed, period).map(|stride| (period, stride)))
-        .map_or_else(Vec::new, |(period, stride)| {
-            extend_chain(w, &texts, keyed, period, stride)
+        .find_map(|period| chain_shifts(&keyed, period).map(|shifts| (period, shifts)))
+        .map_or_else(Vec::new, |(period, shifts)| {
+            extend_chain(w, &texts, keyed, period, &shifts)
         })
 }
 
-/// The text node stride of `keyed` repeating with `period` over its last two periods, at least four steps.
-fn chain_stride(texts: &[N<'_>], keyed: &[(usize, usize)], period: usize) -> Option<usize> {
-    let window = (2 * period).max(4);
-    let tail = keyed.get(keyed.len().checked_sub(window)?..)?;
-    let (last, back) = (tail.last()?, tail.get(tail.len() - 1 - period)?);
-    let stride = last.0.checked_sub(back.0).filter(|&d| d > 0)?;
-    let same =
-        |a: usize, b: usize| texts.get(a).map(|&n| text(n)) == texts.get(b).map(|&n| text(n));
-    tail.iter()
-        .zip(tail.iter().skip(period))
-        .all(|(then, now)| now.1 == then.1 && now.0 == then.0 + stride && same(now.0, then.0))
-        .then_some(stride)
+/// Each position's shift over two complete periods, with no stationary step.
+fn chain_shifts(keyed: &[(usize, usize)], period: usize) -> Option<Vec<(isize, isize)>> {
+    let start = keyed.len().checked_sub(period)?;
+    if start < 2 * period {
+        return None;
+    }
+    let mut shifts = Vec::with_capacity(period);
+    for slot in 0..period {
+        let shift = chain_shift(keyed, start + slot, start + slot - period)?;
+        if shift == (0, 0) {
+            return None;
+        }
+        shifts.push(shift);
+    }
+    for slot in 0..period {
+        if chain_shift(keyed, start + slot - period, start + slot - 2 * period)?
+            != *shifts.get(slot)?
+        {
+            return None;
+        }
+    }
+    Some(shifts)
+}
+
+fn chain_shift(keyed: &[(usize, usize)], here: usize, prior: usize) -> Option<(isize, isize)> {
+    let here = keyed.get(here)?;
+    let prior = keyed.get(prior)?;
+    let difference = |a: usize, b: usize| {
+        isize::try_from(a)
+            .ok()?
+            .checked_sub(isize::try_from(b).ok()?)
+    };
+    Some((difference(here.0, prior.0)?, difference(here.1, prior.1)?))
 }
 
 fn extend_chain<'t>(
@@ -2103,21 +2140,33 @@ fn extend_chain<'t>(
     texts: &[N<'t>],
     mut keyed: Vec<(usize, usize)>,
     period: usize,
-    stride: usize,
+    shifts: &[(isize, isize)],
 ) -> Vec<(N<'t>, usize)> {
     let mut next = Vec::new();
+    let mut taken: HashSet<(usize, usize)> = keyed.iter().copied().collect();
     while let Some(&(from, at)) = keyed.get(keyed.len() - period) {
-        let (Some(&node), Some(&analog)) = (texts.get(from + stride), texts.get(from)) else {
+        let Some(&shift) = shifts.get(next.len() % period) else {
             break;
         };
-        if text(node) != text(analog) {
+        let (Some(index), Some(offset)) = (
+            from.checked_add_signed(shift.0),
+            at.checked_add_signed(shift.1),
+        ) else {
+            break;
+        };
+        let (Some(&node), Some(&analog)) = (texts.get(index), texts.get(from)) else {
+            break;
+        };
+        let byte = text(analog).as_bytes().get(at);
+        if byte.is_none()
+            || text(node).as_bytes().get(offset) != byte
+            || w.escapes_of(node).contains(&offset)
+            || !taken.insert((index, offset))
+        {
             break;
         }
-        keyed.push((from + stride, at));
-        // An escape the group already holds is no step of its own.
-        if !w.escapes_of(node).contains(&at) {
-            next.push((node, at));
-        }
+        keyed.push((index, offset));
+        next.push((node, offset));
     }
     next
 }
@@ -4412,6 +4461,7 @@ fn compare_written<'t>(
     owner: N<'t>,
 ) {
     let outer = c.owner.replace(owner);
+    c.note_scan = None;
     let mut at = Cursor::default();
     let mut done = false;
     while at.i < es.len() {

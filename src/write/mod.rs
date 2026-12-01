@@ -506,6 +506,25 @@ mod batched_repair_test {
     use super::*;
 
     #[test]
+    fn djot_reference_lines_take_bounded_readbacks() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+
+        for lines in [400, 800] {
+            let source = "[a [a][][x]: /u\n".repeat(lines);
+            let before = REPAIR_PARSES.with(std::cell::Cell::get);
+            Carve::new().import_from(
+                &source,
+                ImportFormat::Djot,
+                &ImportOptions::default(),
+                &LossOptions::default(),
+            )?;
+            let parses = REPAIR_PARSES.with(std::cell::Cell::get) - before;
+            assert!(parses < 80, "{lines} lines took {parses} readbacks");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn dense_superscripts_need_only_a_few_rounds() -> Result<(), Box<dyn std::error::Error>> {
         let mut de = serde_json::Deserializer::from_str(include_str!(
             "../../spec-conformance/clause-cases.json"
