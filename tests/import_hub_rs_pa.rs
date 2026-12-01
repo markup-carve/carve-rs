@@ -70,7 +70,8 @@ fn a_dollar_block_is_display_math_in_its_paragraph() {
         ("$$$\na\n$$\nb\n", "$$$`a`\nb\n"),
         // The writer reports the role of these multi-line formulas (carve#7183).
         ("$$ meta\na\n$$\n", "$$` meta\na`\n"),
-        ("  $$\n  a\n   b\n  $$\n", "$$`  a\n   b`\n"),
+        // C2-M-117 (carve#7186) drops the indentation of a later line.
+        ("  $$\n  a\n   b\n  $$\n", "$$`  a\nb`\n"),
     ];
     for (source, expected) in cases {
         assert_eq!(carve(source), expected, "{source:?}");

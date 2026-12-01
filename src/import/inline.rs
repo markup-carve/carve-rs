@@ -764,7 +764,7 @@ impl Cx {
         if !value.starts_with(open) || !value.ends_with(close) || value.encode_utf16().count() < 4 {
             return None;
         }
-        let inner = value.get(2..value.len() - 2).unwrap_or("").to_string();
+        let inner = self.math_value(value.get(2..value.len() - 2).unwrap_or(""), id);
         let mapped = self
             .plain_attrs(id)
             .without_classes(&["math", "inline", "display"])
@@ -774,6 +774,36 @@ impl Cx {
         m.insert("value".into(), inner.into());
         mapped.apply(&mut m);
         Some(vec![Value::Object(m)])
+    }
+
+    /// C2-M-117: a line edge of a math value keeps only the whitespace a parse keeps there (C2-I-002).
+    fn math_value(&mut self, value: &str, id: Id) -> String {
+        let last = value.split('\n').count() - 1;
+        let trimmed = value
+            .split('\n')
+            .enumerate()
+            .map(|(index, line)| {
+                let start = if index == 0 {
+                    line
+                } else {
+                    line.trim_start_matches([' ', '\t'])
+                };
+                if index == last {
+                    start
+                } else {
+                    math_line_end(start)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if trimmed != value {
+            self.report(
+                id,
+                Code::WhitespaceNormalized,
+                "Whitespace at a line edge of a math value removed",
+            );
+        }
+        trimmed
     }
 
     /// C2-H-100: an inert mention or tag, its name behind its sigil.
@@ -865,6 +895,7 @@ impl Cx {
         };
         if let Some(source) = source {
             let display = self.dom.attr(id, "display") == Some("block");
+            let source = self.math_value(&source, id);
             return vec![obj! { "type" => "math", "display" => display, "value" => source }];
         }
         self.report(
@@ -1621,4 +1652,18 @@ fn with_destination(v: Value) -> Vec<Value> {
     } else {
         vec![text(alt)]
     })
+}
+
+/// C2-I-002, as the parser's line end: trailing spaces and tabs go, except a space behind an odd run of backslashes.
+fn math_line_end(line: &str) -> &str {
+    let kept = line.trim_end_matches([' ', '\t']);
+    if !line[kept.len()..].starts_with(' ') {
+        return kept;
+    }
+    let slashes = kept.len() - kept.trim_end_matches('\\').len();
+    if slashes % 2 == 1 {
+        line.get(..=kept.len()).unwrap_or(kept)
+    } else {
+        kept
+    }
 }
