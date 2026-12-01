@@ -1000,20 +1000,20 @@ fn has_attribute_opener(value: &str) -> bool {
 /// Place the bracket escapes that a bracketed node needs to keep its own
 /// closer before probing nested content. At the inline depth cap, an opener is
 /// text and cannot consume the closer (C2-I-118).
-pub fn seed_lone_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
+pub fn seed_lone_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> bool {
     let mut pending: Vec<N<'t>> = group.iter().collect();
     let mut bracketed = Vec::new();
     while let Some(node) = pending.pop() {
         // Pair, note and attribute-block repairs choose escapes by round. Their
         // spelling can depend on when a bracket was escaped.
         match ty(node) {
-            "emphasis" | "strong" => return,
+            "emphasis" | "strong" => return false,
             "text"
                 if text(node).contains(['*', '/'])
                     || text(node).contains("^[")
                     || has_attribute_opener(text(node)) =>
             {
-                return;
+                return false;
             }
             "span" | "inline_footnote" | "inline_extension" => bracketed.push(node),
             _ => {}
@@ -1023,9 +1023,9 @@ pub fn seed_lone_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
         });
     }
     if bracketed.is_empty() {
-        return;
+        return false;
     }
-    seed_below_cap(w, group);
+    seed_below_cap(w, group)
 }
 
 /// The reader's depth cap (C2-I-118).
@@ -1085,9 +1085,10 @@ impl<'t> SeedLevel<'t> {
 /// C2-I-118: the reader's stack also holds the unclosed `[` and braced openers of the text before a node, so the
 /// content of a bracketed node is past the cap where they fill it, and its lone brackets need no backslash. The
 /// walk follows source order and seeds each node as it reaches it, so its content reads those seeds.
-fn seed_below_cap<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
+fn seed_below_cap<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> bool {
     let c = Check::default();
     let mut levels = vec![SeedLevel::new(group, None)];
+    let mut changed = false;
     while let Some(level) = levels.last_mut() {
         let Some(n) = level.kids.get(level.next) else {
             levels.pop();
@@ -1109,6 +1110,10 @@ fn seed_below_cap<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
             && !text_brackets_reach_cap(n)
         {
             for (text, at, _) in scan_lone_brackets(w, &c, n) {
+                changed |=
+                    w.sp.escapes
+                        .get(&id(text))
+                        .is_none_or(|offsets| offsets.binary_search(&at).is_err());
                 w.add_escape(text, at);
             }
         }
@@ -1121,6 +1126,7 @@ fn seed_below_cap<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
                 .map(|kids| SeedLevel::new(kids, inner)),
         );
     }
+    changed
 }
 
 /// C2-I-118: a text run at the bracket depth cap is settled by readback rounds.

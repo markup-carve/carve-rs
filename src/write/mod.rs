@@ -4012,7 +4012,7 @@ fn needs_bare_bracket_read(group: Arr<'_>) -> bool {
 
 fn seed_brackets_before_read<'t>(w: &mut Writer<'t>, group: Arr<'t>, rounds: usize) {
     if rounds != 0 || !needs_bare_bracket_read(group) {
-        check::seed_lone_brackets(w, group);
+        let _ = check::seed_lone_brackets(w, group);
     }
 }
 
@@ -4029,9 +4029,7 @@ fn compare_seeded_brackets<'t>(
     if !initial || round.equal || !needs_bare_bracket_read(group) {
         return None;
     }
-    let before = w.sp.escapes.clone();
-    check::seed_lone_brackets(w, group);
-    if w.sp.escapes == before {
+    if !check::seed_lone_brackets(w, group) {
         return None;
     }
     reset_lines(w);
