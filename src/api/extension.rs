@@ -48,15 +48,6 @@ pub struct RenderContext<'a> {
 }
 
 impl RenderContext<'_> {
-    /// C2-X-077: repeated placements can multiply one heading list into unbounded output.
-    pub(crate) fn charge_toc(&self, bytes: usize) -> bool {
-        let mut left = self.host.toc_budget.borrow_mut();
-        if bytes > *left {
-            return false;
-        }
-        *left -= bytes;
-        true
-    }
     /// The render options of the call, `mode`, `profile` and `urlPolicy`
     /// among them.
     #[must_use]
@@ -567,7 +558,6 @@ pub(crate) struct Host<'a> {
     used_ids: &'a dyn Fn() -> super::standard::UsedIds,
     /// The declarations of the view, so a slot's extension nodes read back.
     declared: Option<&'a Value>,
-    toc_budget: RefCell<usize>,
 }
 
 impl<'a> Host<'a> {
@@ -578,7 +568,6 @@ impl<'a> Host<'a> {
         opts: &'a Options,
         used_ids: &'a dyn Fn() -> super::standard::UsedIds,
         declared: Option<&'a Value>,
-        source_bytes: Option<i64>,
     ) -> Self {
         Self {
             registry,
@@ -590,13 +579,6 @@ impl<'a> Host<'a> {
             ids: RefCell::new(None),
             used_ids,
             declared: declared.filter(|d| d.is_array()),
-            toc_budget: RefCell::new(
-                1_000_000_usize.max(
-                    usize::try_from(source_bytes.unwrap_or(0))
-                        .unwrap_or(0)
-                        .saturating_mul(8),
-                ),
-            ),
         }
     }
 
