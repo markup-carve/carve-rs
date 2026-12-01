@@ -43,6 +43,8 @@ fn run_paragraph(children: Vec<Value>) -> Value {
     if let [only] = children.as_slice()
         && ty(only) == "math"
         && only["display"] == true
+        // C2-B-198: a math block is one display math line, so a formula with a line break stays a plain paragraph.
+        && !only["value"].as_str().is_some_and(|v| v.contains(['\n', '\r']))
     {
         return with_role("paragraph", "math", children);
     }
