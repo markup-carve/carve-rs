@@ -147,6 +147,11 @@ fn check_alternative(
             return check(value, branch, root, path, regexes);
         }
     }
+    if name != "allOf"
+        && let Some(branch) = constant_branch(branches, value)
+    {
+        return check(value, branch, root, path, regexes);
+    }
     let (passed, failure) = matching_branches(value, branches, name, root, path, regexes);
     if name == "allOf" && passed != branches.len()
         || name == "anyOf" && passed == 0
@@ -163,6 +168,35 @@ fn typed_branch<'a>(branches: &'a [Value], kind: &str) -> Option<&'a Value> {
             .as_str()
             .is_some_and(|reference| reference.ends_with(&format!("/{kind}")))
     })
+}
+
+/// Select a schema alternative when every branch declares a constant for the
+/// same field and the supplied value identifies exactly one of them.
+fn constant_branch<'a>(branches: &'a [Value], value: &Value) -> Option<&'a Value> {
+    let first = branches.first()?.get("properties")?.as_object()?;
+    for key in first.keys() {
+        let Some(supplied) = value.get(key) else {
+            continue;
+        };
+        if !branches
+            .iter()
+            .all(|branch| branch_constant(branch, key).is_some())
+        {
+            continue;
+        }
+        let mut matches = branches
+            .iter()
+            .filter(|branch| branch_constant(branch, key) == Some(supplied));
+        let selected = matches.next();
+        if selected.is_some() && matches.next().is_none() {
+            return selected;
+        }
+    }
+    None
+}
+
+fn branch_constant<'a>(branch: &'a Value, key: &str) -> Option<&'a Value> {
+    branch.get("properties")?.get(key)?.get("const")
 }
 
 fn matching_branches(
