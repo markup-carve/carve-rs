@@ -393,7 +393,7 @@ impl Cx {
             "ruby" => self.html_ruby(id),
             "code" => {
                 let mut m = node("code");
-                m.insert("value".into(), self.dom.plain(id).into());
+                m.insert("value".into(), self.code_value(id).into());
                 self.plain_attrs(id).apply(&mut m);
                 self.non_empty(vec![Value::Object(m)], id)
             }

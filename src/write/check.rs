@@ -615,7 +615,38 @@ fn escape_before<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usi
         .and_then(|p| es.get(p))
         .and_then(|n| last_text(Some(*n)));
     let Some(&e) = es.get(i) else { return false };
-    escape_end(w, c, before, true) || escape_name_sigil(w, c, before, e)
+    escape_end(w, c, before, true)
+        || escape_name_sigil(w, c, before, e)
+        || escape_before_extension(w, c, es, i)
+}
+
+/// C2-I-129: preserve an extension after a literal colon, including across braced comments.
+fn escape_before_extension<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    i: usize,
+) -> bool {
+    let Some(&e) = es.get(i) else { return false };
+    if ty(e) != "inline_extension" || !write_inlines(w, &[e], c.flags).starts_with(':') {
+        return false;
+    }
+    let mut at = i;
+    while at
+        .checked_sub(1)
+        .and_then(|i| es.get(i))
+        .is_some_and(|node| ty(node) == "comment" && s(node, "form") == Some("braced"))
+    {
+        at -= 1;
+    }
+    let Some(t) = at
+        .checked_sub(1)
+        .and_then(|p| es.get(p))
+        .and_then(|n| last_text(Some(*n)))
+    else {
+        return false;
+    };
+    text(t).ends_with(':') && escape_at(w, c, t, text(t).len() - 1)
 }
 
 fn is_extension_name_char(b: u8) -> bool {
@@ -634,6 +665,9 @@ fn escape_name_sigil<'t>(
         return false;
     }
     let b = text(t).as_bytes();
+    if matches!(b.last(), Some(b'-' | b'_')) {
+        return false;
+    }
     let mut start = b.len();
     while start > 0 && b.get(start - 1).is_some_and(|&x| is_extension_name_char(x)) {
         start -= 1;
@@ -644,7 +678,11 @@ fn escape_name_sigil<'t>(
     {
         start += 1;
     }
-    start < b.len() && start > 0 && b.get(start - 1) == Some(&b':') && escape_at(w, c, t, start - 1)
+    start < b.len()
+        && start > 0
+        && b.get(start - 1) == Some(&b':')
+        && (start < 2 || b.get(start - 2) != Some(&b':'))
+        && escape_at(w, c, t, start - 1)
 }
 
 fn escape_content_start<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> bool {

@@ -60,7 +60,7 @@
       ],
       "message_origin": "engine_0_1",
       "change": "also a brace line that is not a valid one-line attribute line",
-      "reports": "a paragraph whose first text, after leading spaces and tabs, starts with a run of three or more colons, a run of three or more tildes (a refused code fence candidate under C2-B-108), or with `{.` or `{#`, a div opener or an attribute line that did not open, as `:::note` with the name glued to the run (C2-B-119), once per paragraph on its first line; and, by the row's change, a paragraph line that, after leading spaces and tabs, starts with `{` followed by `.`, `#`, `_` or an ASCII letter and is no valid attribute line, as `{a=}` (C2-B-090), once per line; a colon line that `fence-title-syntax` reports and a line that a list-indent rule reports are left to those rules (C2-B-108, C2-B-119, C2-B-090)",
+      "reports": "a paragraph whose first text, after leading spaces and tabs, starts with a run of three or more colons, a run of three or more tildes (a refused code fence candidate under C2-B-108), or with `{.` or `{#`, a div opener or an attribute line that did not open, as `:::[x]` with the label glued to the run (C2-B-119), once per paragraph on its first line; and, by the row's change, a paragraph line that, after leading spaces and tabs, starts with `{` followed by `.`, `#`, `_` or an ASCII letter and is no valid attribute line, as `{a=}` (C2-B-090), once per line; a colon line that `fence-title-syntax` reports and a line that a list-indent rule reports are left to those rules (C2-B-108, C2-B-119, C2-B-090)",
       "clauses": ["C2-B-108", "C2-B-119", "C2-B-090"]
     },
     {
@@ -1222,7 +1222,7 @@
       "channel": "render-loss",
       "status": "new",
       "reports": "whitespace removed or a line break turned into a space; no visible text changes",
-      "clauses": ["C2-M-017", "C2-M-018", "C2-M-019", "C2-M-020", "C2-M-038"]
+      "clauses": ["C2-M-017", "C2-M-018", "C2-M-019", "C2-M-020", "C2-M-038", "C2-M-117"]
     },
     {
       "id": "include-attributes-unused",
@@ -1719,7 +1719,7 @@
         "${host} re-linkifies a hash-number in published output, so \"${text}\" becomes a link that notifies or references something unrelated; move the example into a fenced code block, or rewrite it as \"item 1\" / \"point 1\"."
       ],
       "message_origin": "engine_0_1",
-      "reports": "with the platform `github` selected, a `#` followed by one or more ASCII digits, where the character before the `#` is not an ASCII letter, digit, `_`, `#` or `/` and the character after the digits is none of those nor `-`, in paragraph, heading, cell, term, caption or line of a line block text, with inline code expressly included; bare URLs and unreferenced footnote definitions are masked; once per run (C2-W-109, C2-I-092)",
+      "reports": "with the platform `github` selected, a `#` followed by one or more ASCII digits, where the character before the `#` is not an ASCII letter, digit, `_`, `#` or `/` and the character after the digits is none of those nor `-`, in paragraph, heading, cell, term, caption or line of a line block text, with inline code expressly included; bare URLs and unreferenced footnote definitions are masked, and so is, inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span; once per run (C2-W-109, C2-I-092)",
       "clauses": ["C2-W-109", "C2-I-092"],
       "hand_written": "it reads the option `platforms` and masks bare URLs, and the line model gives neither: `run` names only the extensions, and no record marks a bare URL"
     },
@@ -1733,7 +1733,7 @@
         "${host} re-linkifies an at-prefixed word in published output, so \"${text}\" becomes a link that notifies or references something unrelated; move the example into a fenced code block, or strip the sigil and rephrase."
       ],
       "message_origin": "engine_0_1",
-      "reports": "with the platform `github` selected, an at-sign followed by a name, which is an ASCII letter, digit or `_` and then letters, digits, `_` and `-`, with interior dots each followed by such a character, where the character before the at-sign is not an ASCII letter, digit, `_`, at-sign, `.`, `-` or `/`, in paragraph, heading, cell, term, caption or line of a line block text, with inline code expressly included; bare URLs and unreferenced footnote definitions are masked; the range is the at-sign and the name, once per token (C2-W-109, C2-I-090, C2-I-092)",
+      "reports": "with the platform `github` selected, an at-sign followed by a name, which is an ASCII letter, digit or `_` and then letters, digits, `_` and `-`, with interior dots each followed by such a character, where the character before the at-sign is not an ASCII letter, digit, `_`, at-sign, `.`, `-` or `/`, in paragraph, heading, cell, term, caption or line of a line block text, with inline code expressly included; bare URLs and unreferenced footnote definitions are masked, and so is, inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span; the range is the at-sign and the name, once per token (C2-W-109, C2-I-090, C2-I-092)",
       "clauses": ["C2-W-109", "C2-I-090", "C2-I-092"],
       "hand_written": "it reads the option `platforms` and masks bare URLs, and the line model gives neither: `run` names only the extensions, and no record marks a bare URL"
     },

@@ -114,6 +114,34 @@ impl Code {
 }
 
 impl Cx {
+    /// C2-M-066: raw descendants inside code can hold active HTML, so text flattening must respect the raw policy.
+    fn code_value(&mut self, id: Id) -> String {
+        let mut out = String::new();
+        let mut pending = vec![id];
+        while let Some(node) = pending.pop() {
+            match &self.dom.node(node).kind {
+                dom::Kind::Text(value) => out.push_str(value),
+                dom::Kind::Comment(_) => {
+                    self.keeps_raw(node);
+                }
+                dom::Kind::Element { .. } => {
+                    let raw = self.dom.is(node, "input")
+                        || attrs::is_raw_span(&self.dom, node)
+                        || attrs::treatment(&self.dom, node) == attrs::Treatment::Raw;
+                    if raw {
+                        if self.keeps_raw(node) {
+                            out.push_str(&self.dom.plain(node));
+                        }
+                    } else {
+                        pending.extend(self.dom.children(node).iter().rev().copied());
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     fn new(dom: Dom, raw_html: bool) -> Self {
         Self {
             dom,

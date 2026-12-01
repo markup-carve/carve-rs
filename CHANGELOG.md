@@ -11,6 +11,8 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+- Read glued div names, reject inline extension names ending in `-` or `_` and extensions behind an unescaped colon, and consume empty attribute blocks after inline extensions (carve#7271).
+
 ### Breaking
 
 - The crate is now the Carve 0.2 engine: the `carve2` crate moves to the root as `carve-lang` (imported as `carve`), its library is `carve::api`, and the `carve2` binary, including the WASI `carve2 call`, is now `carve` (`carve call`). The 0.1 engine, its API, CLI, docs and the `experimental-event-parser` features are removed; `README.md` and `docs/migrating-from-0.1.md` map the 0.1 calls, root items and flags to their 0.2 counterparts, and the migration page lists the 0.1.14 results that change. The `fs` feature (default on) still removes every code path that opens a file. Rust 1.89 is the new minimum (#4348, #5222).

@@ -97,8 +97,8 @@ fn c2_b_028_structural_openers_report_indent_in_each_owner() {
 }
 
 #[test]
-fn c2_b_119_refused_div_marker_reports_inside_containers() {
-    for source in ["> :::note", "- :::note"] {
+fn c2_b_119_refused_glued_label_reports_inside_containers() {
+    for source in ["> :::[x]", "- :::[x]"] {
         let markers = findings(source, "block-marker-as-text");
         assert_eq!(markers.len(), 1, "{source:?}: {markers:?}");
         assert_eq!(markers[0].pos.expect("range").start_offset, 2);
