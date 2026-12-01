@@ -1837,6 +1837,8 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     // Per open section, whether its element is written.
     let mut wrapped: Vec<bool> = Vec::new();
     let mut has_section_carrier = false;
+    // The index of a heading start whose section is not written, and that section.
+    let mut bare_heading: Option<(usize, Container<'_>)> = None;
     let mut note_depth = 0usize;
     let has_image = input.contains("![");
     let mut image_depth = 0usize;
@@ -1892,10 +1894,10 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             // A heading outside a section carries the id jotdown generated; only an authored id is written.
             // carve#7053: a note heading keeps the Djot id, which Carve would number after the body's.
             Event::Start(Container::Heading { level, id, .. }, mut attrs) => {
-                if let Some(open) = section.take() {
-                    has_section_carrier |=
-                        open_section(&mut events, open, &mut wrapped, &mut attrs);
-                }
+                let (carrier, bare) =
+                    heading_section(&mut events, section.take(), &mut wrapped, &mut attrs);
+                has_section_carrier |= carrier;
+                bare_heading = bare;
                 let c = Container::Heading {
                     level,
                     has_section: note_depth == 0,
@@ -1906,6 +1908,11 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             Event::Start(c @ Container::List { kind, tight }, mut attrs) => {
                 mark_djot_list(kind, tight, &mut attrs);
                 events.push(Event::Start(c, attrs));
+            }
+            end @ Event::End(Container::Heading { .. }) => {
+                has_section_carrier |=
+                    wrap_empty_heading(&mut events, bare_heading.take(), &mut wrapped);
+                events.push(end);
             }
             other @ Event::Start(Container::Image(..), _) => {
                 image_depth += 1;
@@ -1926,6 +1933,51 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     djot_space::mark(&mut events, sink.djot_space.as_deref());
     encode_djot_destinations(&mut events);
     render_djot_events(events, sink, has_section_carrier, has_image)
+}
+
+/// Opens the pending section of a heading: whether it is written, and if not, where the heading starts.
+fn heading_section<'s>(
+    events: &mut Vec<crate::jotdown::Event<'s>>,
+    section: Option<(
+        crate::jotdown::Container<'s>,
+        crate::jotdown::Attributes<'s>,
+    )>,
+    wrapped: &mut [bool],
+    heading: &mut crate::jotdown::Attributes<'s>,
+) -> (bool, Option<(usize, crate::jotdown::Container<'s>)>) {
+    let Some(open) = section else {
+        return (false, None);
+    };
+    let container = open.0.clone();
+    if open_section(events, open, wrapped, heading) {
+        (true, None)
+    } else {
+        (false, Some((events.len(), container)))
+    }
+}
+
+/// djot.js keeps the section of an empty heading, which the import then reports.
+fn wrap_empty_heading<'s>(
+    events: &mut Vec<crate::jotdown::Event<'s>>,
+    bare: Option<(usize, crate::jotdown::Container<'s>)>,
+    wrapped: &mut [bool],
+) -> bool {
+    use crate::jotdown::{Attributes, Event};
+    let Some((at, container)) = bare else {
+        return false;
+    };
+    if !events
+        .iter()
+        .skip(at + 1)
+        .all(|e| matches!(e, Event::Attributes(..) | Event::Escape))
+    {
+        return false;
+    }
+    events.insert(at, Event::Start(container, Attributes::new()));
+    if let Some(w) = wrapped.last_mut() {
+        *w = true;
+    }
+    true
 }
 
 fn record_djot_whitespace_losses(
