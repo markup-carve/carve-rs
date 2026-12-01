@@ -1,0 +1,114 @@
+//! Djot import: a reference naming a heading points at the heading's native id
+//! (carve#7221, carve-rs#5164).
+
+use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+
+fn import(source: &str) -> (String, Vec<String>) {
+    let imported = Carve::new()
+        .import_from(
+            source,
+            ImportFormat::Djot,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("Djot import succeeds");
+    let codes = imported
+        .diagnostics
+        .iter()
+        .map(|d| d.code.to_string())
+        .collect();
+    (imported.source, codes)
+}
+
+fn render(source: &str) -> String {
+    Carve::new()
+        .render(source, &Options::default())
+        .expect("the written source renders")
+}
+
+#[test]
+fn collision_suffix_follows_native_allocation_7221() {
+    let (source, _) = import("# A b\0\n\n# A-b\0\n\n[A-b\0][]");
+    assert_eq!(
+        source,
+        "= A b\u{FFFD}\n\n= A-b\u{FFFD}\n\n[A-b\u{FFFD}](#A-b\u{FFFD}-2)\n"
+    );
+    assert!(render(&source).contains("<a href=\"#A-b\u{FFFD}-2\">"));
+}
+
+#[test]
+fn nul_replacement_keeps_the_selected_heading_7221() {
+    let (source, _) = import("# a\u{FFFD}b\n\n# a\0b\n\n[a\0b][]");
+    assert_eq!(
+        source,
+        "= a\u{FFFD}b\n\n= a\u{FFFD}b\n\n[a\u{FFFD}b](#a\u{FFFD}b-2)\n"
+    );
+}
+
+#[test]
+fn authored_id_on_a_quote_before_the_heading_5164() {
+    let (source, _) = import("> {#x}\n# H\0x\n\n[H\0x][]");
+    assert_eq!(source, ">\n\n{#x}\n= H\u{FFFD}x\n\n[H\u{FFFD}x](#x)\n");
+}
+
+#[test]
+fn authored_id_on_the_list_around_the_heading_5164() {
+    let (source, _) = import("{#x}\n- # H\0x\n\n[H\0x][]");
+    assert_eq!(
+        source,
+        "{#x}\n- = H\u{FFFD}x\n\n[H\u{FFFD}x](#H\u{FFFD}x)\n"
+    );
+    assert!(render(&source).contains("<a href=\"#H\u{FFFD}x\">"));
+}
+
+#[test]
+fn punctuation_takes_the_native_slug_5164() {
+    let (source, _) = import("# A(b)\0\n\n[A(b)\0][]");
+    assert_eq!(source, "= A(b)\u{FFFD}\n\n[A(b)\u{FFFD}](#A-b-\u{FFFD})\n");
+    assert!(render(&source).contains("<a href=\"#A-b-\u{FFFD}\">"));
+}
+
+#[test]
+fn explicit_links_and_images_keep_their_destination() {
+    let (source, _) = import("# A b\0\n\n> # A-b\0\n>\n> [A-b\0][]\n\n[x](#A-b\0-1)\n\n![A-b\0][]");
+    assert!(
+        source.contains("> [A-b\u{FFFD}](#A-b\u{FFFD}-2)"),
+        "{source}"
+    );
+    assert!(source.contains("[x](#A-b\u{FFFD}-1)"), "{source}");
+    assert!(
+        source.contains("![A-b\u{FFFD}](#A-b\u{FFFD}-1)"),
+        "{source}"
+    );
+}
+
+#[test]
+fn an_authored_id_reserves_the_generated_slug() {
+    let (source, _) = import("{#A-b\u{FFFD}}\npara\n\n# A b\0\n\n[A b\0][]");
+    assert!(source.contains("[A b\u{FFFD}](#A-b\u{FFFD}-2)"), "{source}");
+}
+
+#[test]
+fn a_caption_reference_is_restored_and_no_marker_leaks() {
+    let (source, _) = import("# A b\0\n\n| x |\n|---|\n| y |\n^ [A b\0][]");
+    assert!(source.contains("^ [A b\u{FFFD}](#A-b\u{FFFD})"), "{source}");
+    assert!(!source.contains("carve-djot-heading-ref"), "{source}");
+}
+
+#[test]
+fn duplicate_heading_text_selects_the_first_heading() {
+    let (source, _) = import("[A][]\n\n# A\n\n# A\n");
+    assert_eq!(source, "[A](#A)\n\n= A\n\n= A\n");
+}
+
+#[test]
+fn a_definition_wins_over_a_heading() {
+    let (source, _) = import("# A\n\n[A][]\n\n[A]: /url");
+    assert_eq!(source, "= A\n\n[A](/url)\n");
+}
+
+#[test]
+fn heading_labels_fold_whitespace_as_djot_js() {
+    let (source, _) = import("# A  b\n\n## A b\n\n[A b][]\n");
+    assert_eq!(source, "= A  b\n\n== A b\n\n[A b](#A-b)\n");
+}
