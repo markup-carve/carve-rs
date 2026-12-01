@@ -24,6 +24,7 @@ mod markdown_autolinks;
 mod profile;
 mod terminal;
 mod text;
+pub(crate) mod value;
 
 use crate::api::{Error, Tree, WriteOptions, Writer, Written};
 use crate::options::{HeadingIds, Profile, Social, SocialResolvers, UrlPolicy};
@@ -381,7 +382,11 @@ pub fn export_with_report(
             .into_iter()
             .collect()
         });
-    let mut value = crate::api::writer::tree_value(&crate::to_json(&doc))?;
+    let mut value = crate::export_tree_value(&doc).map_err(|e| Error::Write {
+        target: target.name().into(),
+        message: e.to_string(),
+        diagnostics: Vec::new(),
+    })?;
     let applied = profile::apply(
         &mut value,
         options.profile,
