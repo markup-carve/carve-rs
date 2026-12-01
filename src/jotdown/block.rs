@@ -37,6 +37,9 @@ pub enum Node<'s> {
     Leaf(Leaf<'s>),
 }
 
+/// Open containers past which a block parses as a paragraph, well above the import depth limit.
+const MAX_OPEN_CONTAINERS: usize = 1024;
+
 #[must_use]
 pub fn parse(src: &str) -> Vec<Event<'_>> {
     TreeParser::new(src).parse()
@@ -338,6 +341,26 @@ impl<'s> TreeParser<'s> {
                         at + 1,
                     );
                 }
+            }
+            // carve-rs: a container past the nesting cap reads as paragraph text, which bounds
+            // the recursion; the importer refuses that depth anyway (C2-A-171).
+            if self.open.len() >= MAX_OPEN_CONTAINERS
+                && matches!(
+                    kind,
+                    Kind::Blockquote { .. }
+                        | Kind::ListItem { .. }
+                        | Kind::Definition { footnote: true, .. }
+                        | Kind::Fenced {
+                            kind: FenceKind::Div,
+                            ..
+                        }
+                )
+            {
+                kind = Kind::Paragraph;
+                span_start = span_start.start..span_start.start;
+                raw_line = None;
+                line_count =
+                    Kind::paragraph_after(lines[1..].iter().map(|l| &self.src[l.clone()]), 0);
             }
             let lines = &mut lines[..line_count];
             if let Some(at) = raw_line {
