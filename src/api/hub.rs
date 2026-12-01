@@ -7,6 +7,7 @@
 mod abbreviations;
 mod angles;
 pub(crate) mod assess;
+mod backticks;
 pub(super) mod djot_notes;
 mod djot_space;
 mod djot_unresolved;
@@ -852,6 +853,20 @@ fn read_document<'a>(
             root = tree;
             text
         });
+    let tick = {
+        let current = tilde.as_deref().unwrap_or(first);
+        current
+            .contains('`')
+            .then(|| backticks::reread(arena, root, current, options))
+            .flatten()
+    };
+    let tilde = match tick {
+        Some((tree, text)) => {
+            root = tree;
+            Some(text)
+        }
+        None => tilde,
+    };
     let first = tilde.as_deref().unwrap_or(first);
     let keys = reread::Keys::new(marker);
     let second = keys.rewrite(first, root);
