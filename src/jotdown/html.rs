@@ -723,6 +723,8 @@ impl<'s> Renderer<'s> {
             Event::Ellipsis => out.write_str("…")?,
             Event::EnDash => out.write_str("–")?,
             Event::EmDash => out.write_str("—")?,
+            // djot.js alt text keeps no nonbreaking space.
+            Event::NonBreakingSpace if self.img_alt_text > 0 => {}
             Event::NonBreakingSpace => out.write_str("&nbsp;")?,
             Event::Hardbreak => {
                 if self.img_alt_text > 0 {
