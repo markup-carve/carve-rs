@@ -1837,8 +1837,12 @@ fn block_heading(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 fn block_paragraph(m: &mut State<'_, '_>, node: &Value) -> R {
-    let written = format!("{}\n\n", paragraph_text(&inlines(m, children(node))?));
+    let text = paragraph_text(&inlines(m, children(node))?);
     let caption = m.caption(node);
+    if text.is_empty() && caption.is_none() {
+        return Ok(String::new());
+    }
+    let written = format!("{text}\n\n");
     captioned(m, node, written, caption, "\n")
 }
 
