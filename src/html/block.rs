@@ -493,8 +493,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     fn drop_raws(&mut self, nodes: &'r [Node<'a>], depth: usize) {
         for c in nodes {
+            // Not `block`: that would flush queued long descriptions before the quote line.
             if self.dropped_raw(c) {
-                self.block(c, depth);
+                self.raw_block(c, depth);
             }
         }
     }
