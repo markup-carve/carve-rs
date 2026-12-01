@@ -5,6 +5,7 @@
 //! of 0.
 
 mod abbreviations;
+mod admonition_carriers;
 mod angles;
 pub(crate) mod assess;
 mod backticks;
@@ -57,6 +58,8 @@ impl ImportFormat {
 pub(crate) struct Sink {
     frontmatter: Option<(String, String)>,
     raw: Vec<(String, String)>,
+    carrier_admonitions: HashMap<String, Value>,
+    carrier_token: String,
     /// The placeholder prefix, made longer until the input does not hold it, so a
     /// comment of the input is never taken for a placeholder.
     marker: String,
@@ -96,6 +99,10 @@ impl Sink {
             ..Self::default()
         }
     }
+}
+
+pub(crate) fn prepare_carriers(parsed: &mut crate::import::Parsed, input: &str, sink: &mut Sink) {
+    admonition_carriers::prepare(parsed, input, sink);
 }
 
 const PLACEHOLDER: &str = "carve-hub-raw-";
@@ -2053,6 +2060,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
     if let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) {
         if !sink.raw.is_empty() {
             restore(children, sink);
+        }
+        if !sink.carrier_admonitions.is_empty() {
+            admonition_carriers::restore_fields(children, sink);
         }
         if sink.gfm {
             attach_list_comments(children);
