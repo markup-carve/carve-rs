@@ -147,6 +147,31 @@ impl ImportOptions {
     }
 }
 
+/// A lone CR of Djot input becomes LF as in 0.1, keeping every offset and line number (carve#7278).
+fn djot_line_ends(input: &str, format: super::ImportFormat) -> std::borrow::Cow<'_, str> {
+    if format == super::ImportFormat::Djot && input.contains('\r') {
+        std::borrow::Cow::Owned(lone_cr_to_lf(input))
+    } else {
+        std::borrow::Cow::Borrowed(input)
+    }
+}
+
+/// `input` with each CR not followed by LF replaced by LF; the byte length stays.
+fn lone_cr_to_lf(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut from = 0;
+    for (at, _) in input.match_indices('\r') {
+        if bytes.get(at + 1) != Some(&b'\n') {
+            out.push_str(&input[from..at]);
+            out.push('\n');
+            from = at + 1;
+        }
+    }
+    out.push_str(&input[from..]);
+    out
+}
+
 fn is_label_key(key: &str) -> bool {
     crate::tables::DEFAULT_LABELS.iter().any(|(k, _)| *k == key)
 }
@@ -690,6 +715,8 @@ impl super::Carve {
         if opts.list_table {
             return Err(Error::option("listTable", "HTML only"));
         }
+        let lf_input = djot_line_ends(input, format);
+        let input = lf_input.as_ref();
         let mut sink = super::hub::Sink::with_math(opts.math);
         let html = super::hub::to_html(input, format, &mut sink)?;
         let has_local_fragment = format == super::ImportFormat::Gfm && html.contains("href=\"#");
