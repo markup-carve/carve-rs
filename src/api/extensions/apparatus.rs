@@ -19,6 +19,10 @@ pub(super) fn plain(nodes: &[Value]) -> String {
     super::super::standard::plain_text(nodes)
 }
 
+pub(super) fn written(nodes: &[Value]) -> String {
+    super::super::standard::written_text(nodes)
+}
+
 /// A mutable document-order visit. A false result leaves the visited subtree
 /// alone, including a newly replaced node. Fallback and metadata are inert.
 pub(super) fn walk(view: &mut Value, visit: &mut impl FnMut(&mut Value) -> bool) {

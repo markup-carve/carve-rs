@@ -39,7 +39,7 @@ struct Transform {
 }
 
 fn index_line(entry: &Entry, label: &str, budget: &mut i64) -> Vec<Value> {
-    let term = app::plain(&entry.display);
+    let term = app::written(&entry.display);
     let name = format!("{label} {term}");
     let mut line = entry.display.clone();
     line.push(json!({"type":"text", "value":" "}));

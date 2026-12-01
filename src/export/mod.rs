@@ -367,19 +367,20 @@ pub fn export_with_report(
         .smart_typography
         .then_some(glyphs.as_ref())
         .flatten();
-    let xref_text = crate::resolve::plain::with_text_quotes(text_quotes, || {
-        let _ = crate::resolve::with_parse_ids(parse_ids, || {
-            crate::resolve_tree_unflattened(&mut doc, &resolve_opts, &arena)
+    let xref_text =
+        crate::resolve::plain::with_text_typography(options.smart_typography, text_quotes, || {
+            let _ = crate::resolve::with_parse_ids(parse_ids, || {
+                crate::resolve_tree_unflattened(&mut doc, &resolve_opts, &arena)
+            });
+            crate::html::xref_targets_with_quotes(
+                &doc,
+                &resolve_opts,
+                glyphs.as_ref(),
+                options.smart_typography,
+            )
+            .into_iter()
+            .collect()
         });
-        crate::html::xref_targets_with_quotes(
-            &doc,
-            &resolve_opts,
-            glyphs.as_ref(),
-            options.smart_typography,
-        )
-        .into_iter()
-        .collect()
-    });
     let mut value = crate::api::writer::tree_value(&crate::to_json(&doc))?;
     let applied = profile::apply(
         &mut value,
