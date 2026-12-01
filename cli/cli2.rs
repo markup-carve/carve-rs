@@ -1370,7 +1370,7 @@ fn fmt_file(
     bytes: &[u8],
 ) -> Result<i32, i32> {
     let (before, after) = formatted(args, path, bytes, standard, &standard.writer())?;
-    fmt_output(args, path, &before, &after)
+    fmt_output(args, path, bytes, &before, &after)
 }
 fn formatted(
     args: &Args,
@@ -1402,8 +1402,14 @@ fn formatted(
     };
     Ok((before, after))
 }
-fn fmt_output(args: &Args, path: &str, before: &str, after: &str) -> Result<i32, i32> {
-    let changed = before != after;
+fn fmt_output(
+    args: &Args,
+    path: &str,
+    bytes: &[u8],
+    before: &str,
+    after: &str,
+) -> Result<i32, i32> {
+    let changed = bytes != after.as_bytes();
     let check = bool_value(args, "check", false);
     let diff = bool_value(args, "diff", false);
     let write = bool_value(args, "write", false);
@@ -1414,15 +1420,51 @@ fn fmt_output(args: &Args, path: &str, before: &str, after: &str) -> Result<i32,
         return Ok(0);
     }
     if check {
-        output(&first_change(path, before, after))?;
+        output(&first_change(
+            path,
+            &report_source_bytes(bytes, before),
+            after,
+        ))?;
     } else if diff {
-        output(&unified(display(path), before, after))?;
+        output(&unified(
+            display(path),
+            &report_source_bytes(bytes, before),
+            after,
+        ))?;
     } else if write {
         std::fs::write(path, after).map_err(|e| fail("output-unwritable", e))?;
     } else {
         product(args, after)?;
     }
     Ok(i32::from(check || diff))
+}
+
+/// Keep invalid source bytes visible in a check or diff report. Lossy decoding
+/// alone would display the same text on both sides of a byte-only change.
+fn report_source_bytes(bytes: &[u8], decoded: &str) -> String {
+    if bytes == decoded.as_bytes() {
+        return decoded.to_string();
+    }
+    let mut shown = String::new();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                shown.push_str(valid);
+                break;
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                shown.push_str(std::str::from_utf8(&rest[..valid]).unwrap_or(""));
+                let invalid = error.error_len().unwrap_or(rest.len() - valid);
+                for byte in &rest[valid..valid + invalid] {
+                    write!(shown, "\\x{byte:02X}").expect("writing to String");
+                }
+                rest = &rest[valid + invalid..];
+            }
+        }
+    }
+    shown
 }
 
 /// C2-T-034: the CLI gates the file. Under `--strict-losses` any loss fails
