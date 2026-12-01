@@ -5,6 +5,7 @@
 use crate::jotdown::{
     AttributeKind, AttributeValue, Attributes, Container, Event, LinkType, SpanLinkType,
 };
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ops::Range;
 
@@ -23,15 +24,39 @@ pub(super) struct Stream<'a, 's, I> {
     events: I,
     input: &'a str,
     queue: VecDeque<Spanned<'s>>,
+    /// carve#7232: per unresolved reference that loses its element, whether it is an image.
+    losses: Option<&'a RefCell<Vec<bool>>>,
 }
 
 impl<'a, 's, I: Iterator<Item = Spanned<'s>>> Stream<'a, 's, I> {
-    pub(super) fn new(events: I, input: &'a str) -> Self {
+    pub(super) fn new(events: I, input: &'a str, losses: Option<&'a RefCell<Vec<bool>>>) -> Self {
         Self {
             events,
             input,
             queue: VecDeque::new(),
+            losses,
         }
+    }
+}
+
+/// The loss djot.js import reports for an unresolved reference (carve#7232).
+pub(super) fn loss(image: bool) -> crate::api::Entry {
+    crate::api::Entry {
+        code: "structure-unspellable".into(),
+        severity: "warning".into(),
+        channel: "render-loss".into(),
+        message: if image {
+            "An unresolved Djot image reference loses its image element."
+        } else {
+            "An unresolved Djot reference loses its link element."
+        }
+        .into(),
+        path: None,
+        range: None,
+        file: None,
+        foreign_type: Some("djot".into()),
+        included_by: Vec::new(),
+        assessment: None,
     }
 }
 
@@ -59,14 +84,19 @@ impl<'s, I: Iterator<Item = Spanned<'s>>> Iterator for Stream<'_, 's, I> {
             }
             node.push(event);
         }
-        rewrite(&mut node, self.input);
+        let mut losses = Vec::new();
+        rewrite(&mut node, self.input, &mut losses);
+        if let Some(found) = self.losses {
+            found.borrow_mut().extend(losses);
+        }
         self.queue.extend(node);
         self.queue.pop_front()
     }
 }
 
-/// Rewrites every unresolved reference link or image Carve can spell.
-fn rewrite(events: &mut Vec<Spanned<'_>>, input: &str) {
+/// Rewrites every unresolved reference link or image Carve can spell. A link always loses its
+/// element; an image loses it when it is spelled as a reference (carve#7232, as carve-js).
+fn rewrite(events: &mut Vec<Spanned<'_>>, input: &str, losses: &mut Vec<bool>) {
     let mut index = 0;
     while let Some((event, _)) = events.get(index) {
         let Some((image, tag)) = unresolved(event) else {
@@ -77,6 +107,9 @@ fn rewrite(events: &mut Vec<Spanned<'_>>, input: &str) {
         let reference = events
             .get(index..=close)
             .and_then(|node| spelling(node, image, &tag, input));
+        if !image || reference.is_some() {
+            losses.push(image);
+        }
         match reference {
             None => {}
             Some(Reference {

@@ -13,13 +13,19 @@ fn import(source: &str) -> String {
             &LossOptions::default(),
         )
         .expect("the import succeeds");
-    // C2-W-011: an image with neither alt nor src reports both codes, and nothing else is lost.
+    // C2-W-011: an image with neither alt nor src reports both codes; carve#7232: an
+    // unresolved reference reports its lost element.
     assert!(
         imported
             .diagnostics
             .iter()
             .all(|e| e.channel != "render-loss"
-                || ["image-alt-unknown", "image-src-unknown"].contains(&e.code.as_ref())),
+                || [
+                    "image-alt-unknown",
+                    "image-src-unknown",
+                    "structure-unspellable"
+                ]
+                .contains(&e.code.as_ref())),
         "{source:?}: {:?}",
         imported.diagnostics
     );

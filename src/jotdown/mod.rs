@@ -2160,6 +2160,9 @@ pub struct Parser<'s> {
 
     /// Inline parser.
     inline_parser: inline::Parser<'s>,
+
+    /// Open images; their alt text is the string content djot.js reads.
+    image_depth: usize,
 }
 
 #[derive(Clone)]
@@ -2178,7 +2181,7 @@ struct Heading {
 #[derive(Clone)]
 struct PrePass<'s> {
     /// Link definitions and their attributes.
-    link_definitions: Map<&'s str, (CowStr<'s>, attr::Attributes<'s>)>,
+    link_definitions: Map<std::borrow::Cow<'s, str>, (CowStr<'s>, attr::Attributes<'s>)>,
     /// Cache of all heading ids.
     headings: Vec<Heading>,
     /// Indices to headings sorted lexicographically.
@@ -2242,7 +2245,7 @@ impl<'s> PrePass<'s> {
                     } else {
                         "".into() // static
                     };
-                    link_definitions.insert(label, (url, attrs));
+                    link_definitions.insert(normalize_label(label), (url, attrs));
                 }
                 block::EventKind::Enter(block::Node::Leaf(block::Leaf::Heading { .. })) => {
                     // All headings ids have to be obtained initially, as references can appear
@@ -2393,6 +2396,7 @@ impl<'s> Parser<'s> {
             table_head_row: false,
             verbatim: false,
             inline_parser,
+            image_depth: 0,
         }
     }
 
@@ -2527,6 +2531,18 @@ impl<'s> Parser<'s> {
 
         let event = inline.map(|inline| {
             let enter = matches!(inline.kind, inline::EventKind::Enter(_));
+            if let inline::EventKind::Enter(c) | inline::EventKind::Exit(c) = inline.kind {
+                if matches!(
+                    c,
+                    inline::Container::InlineImage(..) | inline::Container::ReferenceImage(..)
+                ) {
+                    self.image_depth = if enter {
+                        self.image_depth + 1
+                    } else {
+                        self.image_depth.saturating_sub(1)
+                    };
+                }
+            }
             let event = match inline.kind {
                 inline::EventKind::Enter(c) | inline::EventKind::Exit(c) => {
                     let t = match c {
@@ -2556,7 +2572,11 @@ impl<'s> Parser<'s> {
                         | inline::Container::ReferenceImage(tag) => {
                             let tag = &self.inline_parser.store_cowstrs[tag as usize];
                             let link_def =
-                                self.pre_pass.link_definitions.get(tag.as_ref()).cloned();
+                                self
+                                .pre_pass
+                                .link_definitions
+                                .get(normalize_label(tag.as_ref()).as_ref())
+                                .cloned();
 
                             let (url_or_tag, ty) = if let Some((url, mut attrs_def)) = link_def {
                                 if enter {
@@ -2597,7 +2617,11 @@ impl<'s> Parser<'s> {
                         Event::FootnoteReference(label.into())
                     }
                     inline::Atom::Symbol(sym) => Event::Symbol(sym.into()),
-                    inline::Atom::Quote { ty, left } => match (ty, left) {
+                    // A quoted container has no text of its own in djot.js alt text.
+                    inline::Atom::Quote { paired: true, .. } if self.image_depth > 0 => {
+                        Event::Escape
+                    }
+                    inline::Atom::Quote { ty, left, .. } => match (ty, left) {
                         (inline::QuoteType::Single, true) => Event::LeftSingleQuote,
                         (inline::QuoteType::Single, false) => Event::RightSingleQuote,
                         (inline::QuoteType::Double, true) => Event::LeftDoubleQuote,
@@ -2900,4 +2924,15 @@ fn block_attributes<'s>(src: &'s str, lines: &[std::ops::Range<usize>]) -> Attri
         Ok(()) => attrs,
         Err(_) => Attributes::new(),
     }
+}
+
+/// djot.js matches reference labels with surrounding whitespace trimmed and inner runs folded to one space.
+fn normalize_label(label: &str) -> std::borrow::Cow<'_, str> {
+    let ws = |c: char| matches!(c, ' ' | '\t' | '\r' | '\n');
+    let trimmed = label.trim_matches(ws);
+    if !trimmed.contains(['\t', '\r', '\n']) && !trimmed.contains("  ") {
+        return trimmed.into();
+    }
+    let parts: Vec<&str> = trimmed.split(ws).filter(|part| !part.is_empty()).collect();
+    parts.join(" ").into()
 }

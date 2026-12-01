@@ -217,10 +217,17 @@ impl<'s> Lexer<'s> {
                     b'\n' => Newline,
 
                     b'\\' => {
-                        if self
-                            .peek_byte()
-                            .is_some_and(|c| c.is_ascii_whitespace() || c.is_ascii_punctuation())
-                        {
+                        // carve-rs: a backslash before a tab escapes nothing unless a line end follows (djot.js).
+                        let rest = &self.src[self.pos..];
+                        let line_end = rest
+                            .iter()
+                            .find(|c| !matches!(c, b' ' | b'\t'))
+                            .is_none_or(|c| matches!(c, b'\n' | b'\r'));
+                        if self.peek_byte().is_some_and(|c| {
+                            c.is_ascii_punctuation()
+                                || matches!(c, b' ' | b'\n' | b'\r')
+                                || (c.is_ascii_whitespace() && line_end)
+                        }) {
                             self.escape = !self.verbatim;
                             Escape
                         } else {
