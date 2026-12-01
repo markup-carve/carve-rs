@@ -1881,6 +1881,13 @@ fn tree_value(doc: &ast::Document<'_>) -> serde_json::Value {
     serde_json::to_value(Root::Document(doc)).unwrap_or_default()
 }
 
+/// The value an export walks: [`tree_value`] with each `pos` cut to its offsets.
+pub(crate) fn export_tree_value(
+    doc: &ast::Document<'_>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    export::value::to_value(&Root::Document(doc))
+}
+
 #[derive(serde::Serialize)]
 #[serde(tag = "type")]
 enum Root<'r, 'a> {
