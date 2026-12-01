@@ -255,13 +255,15 @@ fn closes_block(content: &str) -> bool {
     marks.is_empty() || (interrupts_paragraph(content) && content.starts_with('#'))
 }
 
-/// A destination with whitespace has no definition spelling; its references stay inline links.
+/// An empty destination or one with whitespace has no definition spelling; its references stay inline links.
 fn drop_unspellable_definitions(evidence: &mut Evidence, gfm: bool) {
     let mut dropped = HashSet::new();
     evidence.definitions.retain(|definition| {
         // C2-W-056: a title spans one line. A `CommonMark` `[^x]:` definition would
         // read back as a Carve note. References to either stay inline.
-        let keep = !definition.href.contains([' ', '\t', '\n', '\r'])
+        // C2-B-083: a native definition needs a destination.
+        let keep = !definition.href.is_empty()
+            && !definition.href.contains([' ', '\t', '\n', '\r'])
             && !definition
                 .tooltip
                 .as_ref()
