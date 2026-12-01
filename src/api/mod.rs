@@ -1440,7 +1440,6 @@ impl Carve {
             opts,
             &used_ids,
             doc.extensions,
-            doc.src_byte_length,
         );
         let rendered = crate::render_arena_hooked(doc, opts, files, &host, shift_override);
         let (entries, suppressed) = record::cap_includes(&rendered.diagnostics);

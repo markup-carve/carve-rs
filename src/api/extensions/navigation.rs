@@ -894,11 +894,6 @@ impl TocRenderer {
                 (false, true) => format!("<nav{attrs}{name}>\n{head}{lead}</nav>"),
                 _ => format!("<nav{attrs}{name}>\n{head}{list}\n{lead}</nav>"),
             };
-            let nav = if list.is_empty() || cx.charge_toc(nav.len()) {
-                nav
-            } else {
-                format!("<nav{attrs}{name}></nav>")
-            };
             let body = cx.render_blocks(slot("body").unwrap_or(&Value::Null))?;
             return Ok(if body.is_empty() {
                 nav

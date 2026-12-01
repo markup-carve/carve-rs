@@ -117,3 +117,14 @@ fn windows_nesting_and_siblings_share_the_budget() {
     assert_eq!(count(&html, "<li><a href=\"#A\">A</a></li>"), 2);
     assert!(!html.contains("<div class=\"toc\">"), "{html}");
 }
+
+#[test]
+fn one_placement_keeps_its_whole_list_past_the_floor() {
+    // A single placement is never charged (C2-X-077), so its list stays even
+    // where the written nav outgrows max(1 MB, 8 x source bytes).
+    let input = format!("::: toc\n:::\n\n{}", "# a\n".repeat(40_000));
+    let html = render(&input);
+    let nav = &html[..html.find("</nav>").unwrap()];
+    assert!(nav.len() > 1_000_000.max(8 * input.len()));
+    assert_eq!(count(nav, "<li><a href=\"#a"), 40_000);
+}
