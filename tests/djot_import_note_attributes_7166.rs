@@ -21,6 +21,7 @@ fn project(input: &str) -> Vec<(String, usize, usize, usize, String)> {
     import(input)
         .diagnostics
         .into_iter()
+        .filter(|e| e.code == "import-attribute-dropped")
         .map(|e| {
             let assessment = e.assessment.clone().unwrap_or_else(|| panic!("{e:?}"));
             let range = e.range.unwrap_or_else(|| panic!("{e:?}"));
@@ -89,7 +90,14 @@ fn skips_a_block_of_djot_comments_only() {
     assert_eq!(lines("x[^n]\n\n{%c%}\n{#i}\n[^n]: y\n"), [4]);
     assert!(lines("{%c%}\n[^n]: y\n\nx[^n]\n").is_empty());
     assert_eq!(lines("{.a %c%}\n[^n]: y\n\nx[^n]\n"), [1]);
-    assert_eq!(lines("x[^n]\n\n# h\n{%x%}{.y}\n{.a %c%}\n[^n]: y\n"), [5]);
+    let heading_break = "x[^n]\n\n# h\n{%x%}{.y}\n{.a %c%}\n[^n]: y\n";
+    assert_eq!(lines(heading_break), [5]);
+    assert!(
+        import(heading_break)
+            .diagnostics
+            .iter()
+            .any(|e| e.code == "import-whitespace-normalized")
+    );
     assert_eq!(lines("{.b}\n{.a %c}\n[^n]: y\n\nx[^n]\n"), [1, 2]);
     assert_eq!(lines("{.a}\n{%c}\n[^n]: y\n\nx[^n]\n"), [1]);
     assert_eq!(lines("{title=\"a\n {b}\n \" .a}\n[^n]: y\n\nx[^n]\n"), [1]);

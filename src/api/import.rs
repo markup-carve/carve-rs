@@ -827,6 +827,7 @@ fn hub_diagnostics(
     }
     if format == super::ImportFormat::Djot {
         diagnostics.extend(sink.djot_notes.losses(input));
+        diagnostics.extend(sink.djot_whitespace_losses.iter().cloned());
     }
 }
 
