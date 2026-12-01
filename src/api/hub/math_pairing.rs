@@ -130,11 +130,7 @@ fn leaf_spans<'a>(
             Some(Span {
                 start: read.to_document(span.start)?,
                 end: read.to_document(span.end)?,
-                math: NodeMath {
-                    dollar_math: true,
-                    display_math: display,
-                    literal: value,
-                },
+                math: NodeMath::new(value, display),
                 block,
             })
         })

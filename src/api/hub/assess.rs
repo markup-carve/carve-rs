@@ -209,7 +209,7 @@ fn block_kind(value: &NodeValue, math_fence: usize) -> Option<&'static str> {
         }
         NodeValue::List(_) => "listUnordered",
         NodeValue::CodeBlock(code) => code_kind(code, math_fence),
-        NodeValue::ThematicBreak => "thematicBreak",
+        NodeValue::ThematicBreak(_) => "thematicBreak",
         NodeValue::HtmlBlock(_) => "htmlFlow",
         NodeValue::Table(_) => "table",
         _ => return None,
@@ -219,9 +219,9 @@ fn block_kind(value: &NodeValue, math_fence: usize) -> Option<&'static str> {
 /// The micromark token of a comrak inline node with no destination.
 fn inline_kind(value: &NodeValue, text: &[u8], at: usize) -> Option<&'static str> {
     Some(match value {
-        NodeValue::Strong => "strong",
-        NodeValue::Emph => "emphasis",
-        NodeValue::Strikethrough => "strikethrough",
+        NodeValue::Strong(_) => "strong",
+        NodeValue::Emph(_) => "emphasis",
+        NodeValue::Strikethrough(_) => "strikethrough",
         NodeValue::Code(_) => "codeText",
         NodeValue::HtmlInline(_) => "htmlText",
         NodeValue::Math(_) => "mathText",

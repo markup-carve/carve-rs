@@ -420,21 +420,20 @@ fn rewrite_source_node<'a>(
     semantic: &std::collections::HashSet<usize>,
     source_lines: &[&str],
 ) -> bool {
-    use comrak::nodes::{NodeHtmlBlock, NodeValue};
+    use comrak::nodes::{NodeThematicBreak, NodeValue};
     let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
     match value {
         NodeValue::Paragraph if sink.gfm && orphan_thematic(node, source_lines) => {
             for child in node.children().collect::<Vec<_>>() {
                 child.detach();
             }
-            node.data.borrow_mut().value = NodeValue::ThematicBreak;
+            node.data.borrow_mut().value = NodeValue::ThematicBreak(NodeThematicBreak::default());
         }
         NodeValue::HtmlBlock(block) => {
             let literal = placeholder(sink, "html", &block.literal) + "\n";
-            node.data.borrow_mut().value = NodeValue::HtmlBlock(NodeHtmlBlock {
-                literal,
-                ..block.clone()
-            });
+            let mut block = block.clone();
+            block.literal = literal;
+            node.data.borrow_mut().value = NodeValue::HtmlBlock(block);
         }
         NodeValue::HtmlInline(_) if in_image(node) => {
             // GFM: an image description is its plain string, without raw HTML (carve-js#5815).
@@ -511,7 +510,7 @@ fn scope_task<'a>(
     let list = item
         .parent()
         .and_then(|parent| match &parent.data.borrow().value {
-            NodeValue::List(list) => Some(*list),
+            NodeValue::List(list) => Some(list.clone()),
             _ => None,
         })
         .unwrap_or_default();
@@ -605,10 +604,9 @@ fn box_task<'a>(
     let mut symbol_sourcepos = pos;
     symbol_sourcepos.start.column += 1;
     symbol_sourcepos.end.column = symbol_sourcepos.start.column;
-    item.data.borrow_mut().value = NodeValue::TaskItem(NodeTaskItem {
-        symbol: (symbol != b' ').then_some(char::from(symbol)),
-        symbol_sourcepos,
-    });
+    let mut task = NodeTaskItem::new((symbol != b' ').then_some(char::from(symbol)));
+    task.symbol_sourcepos = symbol_sourcepos;
+    item.data.borrow_mut().value = NodeValue::TaskItem(task);
     if let Some(parent) = item.parent()
         && let NodeValue::List(list) = &mut parent.data.borrow_mut().value
     {
@@ -1695,10 +1693,7 @@ fn alert<'a>(arena: &'a comrak::Arena<'a>, quote: comrak::nodes::Node<'a>) {
     }
     let block = |literal: String| {
         arena.alloc(
-            NodeValue::HtmlBlock(NodeHtmlBlock {
-                literal,
-                ..NodeHtmlBlock::default()
-            })
+            NodeValue::HtmlBlock(NodeHtmlBlock::new(literal))
             .into(),
         )
     };

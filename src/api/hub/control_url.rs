@@ -682,10 +682,7 @@ fn replace<'a>(
         };
         let value = match part {
             Part::Text(text, _) => NodeValue::Text(text.to_owned().into()),
-            Part::Url(url, _) => NodeValue::Link(Box::new(NodeLink {
-                url: url.to_owned(),
-                title: String::new(),
-            })),
+            Part::Url(url, _) => NodeValue::Link(Box::new(NodeLink::new(url, String::new()))),
         };
         let text = match part {
             Part::Text(text, _) | Part::Url(text, _) => text,
