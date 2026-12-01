@@ -162,7 +162,10 @@ pub(super) fn number_headings(
         }
         let number = count_heading(&mut levels, &mut counts, level);
         if let Some(id) = heading_id(h) {
-            labels.insert(id.clone(), (number.clone(), derived(&h.children)));
+            // C2-H-024: a duplicate id names its first heading.
+            labels
+                .entry(id.clone())
+                .or_insert_with(|| (number.clone(), derived(&h.children)));
             if h.attrs.as_ref().and_then(|a| a.id.as_ref()).is_none() {
                 h.attrs.get_or_insert_with(Box::default).id = Some(id);
             }
