@@ -1,5 +1,6 @@
 //! Djot import: a reference naming a heading points at the heading's native id
-//! (carve#7221, carve-rs#5164); empty code (carve-rs#5218) follows carve-js.
+//! (carve#7221, carve-rs#5164); empty code (carve-rs#5218) and an empty image
+//! destination (carve-rs#5221) follow carve-js.
 
 use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
 
@@ -118,4 +119,16 @@ fn empty_code_in_a_task_item_is_dropped_5218() {
     let (source, codes) = import("1. [ ] ```\n\n   _e_\n");
     assert_eq!(source, ". [ ]\n\n  /e/\n");
     assert!(codes.is_empty(), "{codes:?}");
+}
+
+#[test]
+fn an_empty_reference_destination_is_known_5221() {
+    for input in ["![t][r]\n\n[r]:\n", "![t]()\n"] {
+        let (source, codes) = import(input);
+        assert_eq!(source, "![t]()\n", "{input:?}");
+        assert!(
+            !codes.iter().any(|c| c == "image-src-unknown"),
+            "{input:?}: {codes:?}"
+        );
+    }
 }

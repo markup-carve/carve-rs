@@ -134,7 +134,7 @@ fn rewrite(events: &mut Vec<Spanned<'_>>, input: &str, losses: &mut Vec<bool>) {
     }
 }
 
-/// An empty destination writes no `src`; the alt text is the one the 0.1 importer wrote.
+/// An unresolved end writes no `src`; the alt text is the one the 0.1 importer wrote.
 fn write_alt(events: &mut Vec<Spanned<'_>>, input: &str, node: Range<usize>) {
     let Some(alt) = events
         .get(node.start..=node.end)
@@ -150,7 +150,7 @@ fn write_alt(events: &mut Vec<Spanned<'_>>, input: &str, node: Range<usize>) {
     let start = (retype_image(open), open_span.clone());
     let text = (Event::Str(alt.into()), open_span.end..close_span.start);
     let end = (
-        Event::End(Container::Image("".into(), SpanLinkType::Reference)),
+        Event::End(Container::Image("".into(), SpanLinkType::Unresolved)),
         close_span.clone(),
     );
     events.splice(node.start..=node.end, [start, text, end]);

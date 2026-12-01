@@ -657,12 +657,13 @@ impl<'s> Renderer<'s> {
                     Container::CodeBlock { .. } => out.write_str("</code></pre>")?,
                     Container::Span => out.write_str("</span>")?,
                     Container::Link(..) => out.write_str("</a>")?,
-                    Container::Image(src, ..) => {
+                    Container::Image(src, ty) => {
                         if self.img_alt_text == 1 && self.img_unresolved {
                             out.write_char('>')?;
                             self.img_unresolved = false;
                         } else if self.img_alt_text == 1 {
-                            if !src.is_empty() {
+                            // carve-rs#5221: as djot.js, an empty destination is a present, empty `src`.
+                            if !src.is_empty() || ty != SpanLinkType::Unresolved {
                                 out.write_str(r#"" src=""#)?;
                                 write_attr(&src, out)?;
                             }
