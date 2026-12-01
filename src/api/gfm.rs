@@ -343,7 +343,15 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
                         .unwrap_or(line)
                 })
                 .collect();
-            nested = note_definitions(&inner.join("\n"), &HashSet::new());
+            // A line indented again is code in the note, not a definition.
+            let code: HashSet<usize> = (1..=inner.len())
+                .filter(|&n| {
+                    inner
+                        .get(n - 1)
+                        .is_some_and(|line| line.starts_with("    ") || line.starts_with('\t'))
+                })
+                .collect();
+            nested = note_definitions(&inner.join("\n"), &code);
             lines.get(start..at).unwrap_or(&[]).join("\n")
         } else {
             let (body, end) = contained_note(&lines, start, text);

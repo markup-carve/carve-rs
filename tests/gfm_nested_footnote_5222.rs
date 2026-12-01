@@ -37,6 +37,14 @@ fn unreferenced_definition_nested_in_a_note_is_kept() {
 }
 
 #[test]
+fn code_line_in_a_note_is_no_definition() {
+    assert_eq!(
+        gfm("x[^a]\n\n[^a]: y\n\n        [^b]: example\n\n[^b]\n"),
+        "x[^a]\n\n\\[^b]\n\n[^a]: y\n\n  ```\n  [^b]: example\n  ```\n"
+    );
+}
+
+#[test]
 fn one_label_www_host_is_a_link() {
     assert_eq!(gfm("www.foo\n"), "[www.foo](http://www.foo)\n");
     assert_eq!(
