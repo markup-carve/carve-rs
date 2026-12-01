@@ -1104,16 +1104,12 @@ fn link_destination(m: &mut State<'_, '_>, href: &str, node: &Value) -> String {
 
 /// The Markdown title of a link or image: its own, its definition's, or its
 /// `title` attribute, as 0.1 wrote it (carve#7144).
-fn tooltip(m: &State<'_, '_>, node: &Value) -> Option<String> {
+fn tooltip<'a>(m: &'a State<'_, '_>, node: &'a Value) -> Option<&'a str> {
+    let definition = m.x.definition_of(node);
     sv(node, "tooltip")
-        .map(str::to_string)
-        .or_else(|| {
-            m.x.definitions
-                .get(sv(node, "key").unwrap_or(""))
-                .cloned()
-                .flatten()
-        })
-        .or_else(|| title_attribute(node).map(str::to_string))
+        .or_else(|| definition.and_then(|d| sv(d, "tooltip")))
+        .or_else(|| title_attribute(node))
+        .or_else(|| definition.and_then(title_attribute))
 }
 
 fn title_attribute(node: &Value) -> Option<&str> {
@@ -1147,7 +1143,7 @@ fn link(m: &mut State<'_, '_>, node: &Value) -> R {
     let text = text?;
     Ok(match tooltip(m, node) {
         None => format!("[{text}]({destination})"),
-        Some(title) => format!("[{text}]({destination} \"{}\")", escape_title(&title)),
+        Some(title) => format!("[{text}]({destination} \"{}\")", escape_title(title)),
     })
 }
 
@@ -1163,7 +1159,7 @@ fn image(m: &mut State<'_, '_>, node: &Value) -> String {
     let src = destination_text(&m.x.allowed_destination(&src, node));
     match tooltip(m, node) {
         None => format!("![{alt}]({src})"),
-        Some(title) => format!("![{alt}]({src} \"{}\")", escape_title(&title)),
+        Some(title) => format!("![{alt}]({src} \"{}\")", escape_title(title)),
     }
 }
 
@@ -1179,6 +1175,14 @@ fn autolink(m: &mut State<'_, '_>, node: &Value) -> String {
         return escape_text(&label, false);
     }
     let href = m.x.allowed_destination(&strip_bidi(&clean(href_raw)), node);
+    if let Some(title) = title_attribute(node) {
+        return format!(
+            "[{}]({} \"{}\")",
+            escape_text(&label, false),
+            destination_text(&href),
+            escape_title(title)
+        );
+    }
     if href == label && hit(&URI, &label) {
         return format!("<{label}>");
     }
