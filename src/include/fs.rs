@@ -166,10 +166,13 @@ fn read(root: &Path, r: &Request<'_>, allow_absolute: bool) -> Result<(Vec<u8>, 
     if !target.starts_with(root) {
         return Err(Cause::OutsideRoot);
     }
-    if std::fs::symlink_metadata(&target).is_err() {
-        return Err(Cause::NotFound);
+    // Refuse special files before opening them. A FIFO's open can wait for a
+    // writer, and opening nonblocking also covers a replacement after this test.
+    let metadata = std::fs::symlink_metadata(&target).map_err(|_| Cause::NotFound)?;
+    if !metadata.is_file() {
+        return Err(Cause::Unreadable);
     }
-    let file = std::fs::File::open(&target).map_err(|_| Cause::Unreadable)?;
+    let file = open_file(&target).map_err(|_| Cause::Unreadable)?;
     if !opened_inside(&file, &target, root) {
         return Err(Cause::OutsideRoot);
     }
@@ -190,6 +193,20 @@ fn read(root: &Path, r: &Request<'_>, allow_absolute: bool) -> Result<(Vec<u8>, 
         .collect::<Vec<_>>()
         .join("/");
     Ok((bytes, id))
+}
+
+#[cfg(unix)]
+fn open_file(target: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(target)
+}
+
+#[cfg(not(unix))]
+fn open_file(target: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(target)
 }
 
 /// C2-N-013: the file that was opened is the file that was tested. On Linux

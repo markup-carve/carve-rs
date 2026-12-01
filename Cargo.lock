@@ -39,6 +39,7 @@ dependencies = [
  "comrak",
  "flate2",
  "html5ever",
+ "libc",
  "markup5ever_rcdom",
  "regex",
  "regex-syntax",

@@ -114,6 +114,96 @@ fn c2_n_013_inside_the_root_missing_and_unreadable_are_told_apart() {
     assert_eq!(codes(&t.render("{{ dir.crv }}")), ["include-unreadable"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn c2_n_013_special_include_targets_are_refused_without_blocking() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let t = Tree::new("special-targets");
+    let pipe = t.root().join("pipe.crv");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::os::unix::fs::symlink(&pipe, t.root().join("pipe-link.crv")).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(t.root().join("socket.crv")).unwrap();
+    std::fs::create_dir(t.root().join("directory.crv")).unwrap();
+    std::os::unix::fs::symlink("loop-b.crv", t.root().join("loop-a.crv")).unwrap();
+    std::os::unix::fs::symlink("loop-a.crv", t.root().join("loop-b.crv")).unwrap();
+    t.file("root/regular.crv", b"Regular.\n");
+
+    for path in ["pipe.crv", "pipe-link.crv", "socket.crv", "directory.crv"] {
+        let root = t.root();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let resolver = fs::resolver(&root).unwrap();
+            let request = carve::include::Request {
+                path,
+                section: None,
+                options: &serde_json::Value::Null,
+                from: Some("main.crv"),
+            };
+            let _ = sender.send(resolver(&request));
+        });
+        assert_eq!(
+            receiver
+                .recv_timeout(Duration::from_secs(3))
+                .expect("resolver blocked"),
+            Err(carve::include::Cause::Unreadable),
+            "{path}"
+        );
+        let out = t.render(&format!("{{{{ {path} }}}}"));
+        assert_eq!(out.html, format!("<p>{{{{ {path} }}}}</p>"));
+        assert_eq!(codes(&out), ["include-unreadable"], "{path}");
+    }
+    assert_eq!(
+        codes(&t.render("{{ loop-a.crv }}")),
+        ["include-outside-root"]
+    );
+    assert_eq!(t.render("{{ regular.crv }}").html, "<p>Regular.</p>");
+}
+
+#[cfg(unix)]
+#[test]
+fn c2_n_013_cli_render_returns_for_a_fifo() {
+    use std::time::{Duration, Instant};
+
+    let t = Tree::new("fifo-cli");
+    t.file("root/main.crv", b"{{ pipe.crv }}\n");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(t.root().join("pipe.crv"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_carve"))
+        .arg("render")
+        .arg(t.root().join("main.crv"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("carve render blocked on a FIFO include");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"<p>{{ pipe.crv }}</p>\n");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stderr.matches("include-unresolved").count(), 1, "{stderr}");
+}
+
 #[test]
 fn c2_n_011_binary_content_is_not_text() {
     let t = Tree::new("binary");
