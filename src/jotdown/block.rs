@@ -685,7 +685,13 @@ impl<'s> TreeParser<'s> {
         };
 
         self.enter(Node::Container(c), span_start);
-        let mut l = 0;
+        // The newline on an empty marker line is not a blank line in its item.
+        let mut l = usize::from(
+            matches!(k, Kind::ListItem { .. })
+                && lines
+                    .first()
+                    .is_some_and(|line| self.src[line.clone()].trim_ascii().is_empty()),
+        );
         while l < lines.len() {
             l += self.parse_block(&mut lines[l..], false);
         }
@@ -1227,7 +1233,10 @@ impl<'s> IdentifiedBlock<'s> {
             '-' | '*' if Self::is_thematic_break(chars.clone()) => {
                 Some((Kind::Atom(ThematicBreak), indent..(indent + lt)))
             }
-            b @ ('-' | '*' | '+') => chars.next().is_none_or(|c| c == ' ').then(|| {
+            b @ ('-' | '*' | '+') => chars
+                .next()
+                .is_none_or(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
+                .then(|| {
                 let task_list = chars.next() == Some('[')
                     && matches!(chars.next(), Some('x' | 'X' | ' '))
                     && chars.next() == Some(']')
