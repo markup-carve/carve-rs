@@ -50,5 +50,5 @@ fn only_a_single_letter_marker_is_ambiguous() {
 
 #[test]
 fn a_different_delimiter_still_starts_a_new_list() {
-    assert_eq!(import("a. one\ni) two\n"), "a. one\n\n\n\ni. two\n");
+    assert_eq!(import("a. one\ni) two\n"), "a. one\n\ni) two\n");
 }

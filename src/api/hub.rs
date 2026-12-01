@@ -1575,7 +1575,7 @@ fn djot_events(
 /// Markdown, a start of 0 is kept (C2-B-041), and generated ids are
 /// left out.
 fn djot_html(input: &str, sink: &mut Sink) -> String {
-    use crate::jotdown::{Attributes, Container, Event, ListKind};
+    use crate::jotdown::{Attributes, Container, Event};
     let terminated = djot_terminated(input);
     let input = terminated.as_ref();
     let mut events = Vec::new();
@@ -1587,7 +1587,8 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let has_image = input.contains("![");
     let mut raw: Option<(String, String)> = None;
     let mut parser = djot_events(input).peekable();
-    while let Some(event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
+    while let Some(mut event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
+        correct_djot_email(&mut event);
         if let Some((format, text)) = raw.as_mut() {
             match event {
                 Event::Str(s) => text.push_str(&s),
@@ -1655,14 +1656,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
                 events.push(Event::Start(c, attrs));
             }
             Event::Start(c @ Container::List { kind, tight }, mut attrs) => {
-                if tight {
-                    attrs.extend(
-                        Attributes::try_from(r#"{data-carve-tight=""}"#).unwrap_or_default(),
-                    );
-                }
-                if matches!(kind, ListKind::Ordered { start: 0, .. }) {
-                    attrs.extend(Attributes::try_from("{start=0}").unwrap_or_default());
-                }
+                mark_djot_list(kind, tight, &mut attrs);
                 events.push(Event::Start(c, attrs));
             }
             other => {
@@ -1675,6 +1669,55 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     djot_space::mark(&mut events, sink.djot_space.as_deref());
     encode_djot_destinations(&mut events);
     render_djot_events(events, sink, has_section_carrier, has_image)
+}
+
+fn mark_djot_list(
+    kind: crate::jotdown::ListKind,
+    tight: bool,
+    attrs: &mut crate::jotdown::Attributes<'_>,
+) {
+    use crate::jotdown::{Attributes, ListKind, OrderedListStyle};
+    if tight {
+        attrs.extend(Attributes::try_from(r#"{data-carve-tight=""}"#).unwrap_or_default());
+    }
+    if let ListKind::Ordered { start, style, .. } = kind {
+        if start == 0 {
+            attrs.extend(Attributes::try_from("{start=0}").unwrap_or_default());
+        }
+        if matches!(style, OrderedListStyle::Paren) {
+            attrs.extend(Attributes::try_from(r#"{data-delim=")"}"#).unwrap_or_default());
+        }
+    }
+}
+
+/// Correct jotdown's email-shaped autolinks with an explicit URI scheme at the HTML bridge.
+fn correct_djot_email(event: &mut crate::jotdown::Event<'_>) {
+    use crate::jotdown::{Attributes, Container, Event, LinkType};
+    let (destination, kind, attrs) = match event {
+        Event::Start(Container::Link(destination, kind), attrs) => (destination, kind, Some(attrs)),
+        Event::End(Container::Link(destination, kind)) => (destination, kind, None),
+        _ => return,
+    };
+    if *kind != LinkType::Email || !djot_has_scheme(destination) {
+        return;
+    }
+    *kind = LinkType::AutoLink;
+    if let Some(attrs) = attrs {
+        let angled = format!("<{destination}>");
+        if matches!(crate::inline::angle(&angled, 0), Some(crate::inline::Angle::Autolink { end, .. }) if end == angled.len())
+        {
+            attrs.extend(Attributes::try_from(r#"{data-carve-autolink=""}"#).unwrap_or_default());
+        }
+    }
+}
+
+fn djot_has_scheme(text: &str) -> bool {
+    let Some((scheme, _)) = text.split_once(':') else {
+        return false;
+    };
+    let mut bytes = scheme.bytes();
+    bytes.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && bytes.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'.' | b'-'))
 }
 
 /// Match carve-js#5875: Djot destinations are encoded before its HTML bridge renders them.
