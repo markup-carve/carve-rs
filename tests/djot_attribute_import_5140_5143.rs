@@ -53,3 +53,17 @@ fn quoted_values_collapse_space_runs() {
         assert_eq!(imported(source), expected, "{source:?}");
     }
 }
+
+#[test]
+fn comment_only_attributes_do_not_create_word_spans() {
+    for (source, expected) in [
+        ("word{%%}\n", "word\n"),
+        ("word{% comment %}\n", "word\n"),
+        ("word{}\n", "word\n"),
+        ("*word*{%%}\n", "*word*\n"),
+        ("[word]{%%}\n", "[word]{}\n"),
+        ("[word]{}\n", "[word]{}\n"),
+    ] {
+        assert_eq!(imported(source), expected, "{source:?}");
+    }
+}
