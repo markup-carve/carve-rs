@@ -90,6 +90,20 @@ fn generated_ids(value: &Value, ids: &[String]) -> Result<Vec<Option<String>>, E
     Ok(out)
 }
 
+/// The generated id of each heading in the order of [`visit_mut`]; `None`
+/// for a heading with an authored id or one the resolve does not number.
+pub(in crate::api) fn native_generated(value: Value) -> Option<Vec<Option<String>>> {
+    let tree = Tree::trusted_imported_value(value).ok()?;
+    let arena = crate::Arena::new();
+    let mut resolved = tree.document().in_arena(&arena);
+    crate::resolve::resolve(&mut resolved, &crate::Options::default(), &arena);
+    let mut out = Vec::new();
+    for node in &*resolved.children {
+        generated(node, &mut out);
+    }
+    Some(out)
+}
+
 fn heading_addrs(node: &crate::ast::Node<'_>, out: &mut Vec<usize>) {
     if matches!(node, crate::ast::Node::Heading(_)) {
         out.push(crate::resolve::order::addr(node));
@@ -126,7 +140,7 @@ fn collect<'v>(value: &'v Value, out: &mut Vec<&'v Map>) {
     }
 }
 
-fn visit_mut(value: &mut Value, f: &mut dyn FnMut(&mut Map)) {
+pub(in crate::api) fn visit_mut(value: &mut Value, f: &mut dyn FnMut(&mut Map)) {
     let Value::Object(map) = value else {
         if let Value::Array(items) = value {
             for item in items {

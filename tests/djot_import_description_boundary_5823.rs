@@ -61,12 +61,15 @@ fn five_hosted_definitions_from_the_0_1_assertion_keep_the_boundary() {
     }
 }
 
+// carve-rs#5218: as carve-js (carve-js#5823), only a lone backtick stays text; longer empty code is dropped.
 #[test]
-fn empty_djot_code_keeps_the_full_source_marker() {
-    for marker in ["`", "``", "```", "````"] {
+fn empty_djot_code_keeps_only_a_lone_backtick() {
+    let (written, _) = import("a `\n");
+    assert_eq!(written, "a `\n");
+    for marker in ["``", "```", "````"] {
         let input = format!("a {marker}\n");
         let (written, _) = import(&input);
-        assert!(written.contains(marker), "{input:?}: {written:?}");
+        assert_eq!(written, "a\n", "{input:?}");
     }
 }
 

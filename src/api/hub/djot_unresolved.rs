@@ -6,7 +6,7 @@ use crate::jotdown::{
     AttributeKind, AttributeValue, Attributes, Container, Event, LinkType, SpanLinkType,
 };
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
 
 type Spanned<'s> = (Event<'s>, Range<usize>);
@@ -26,15 +26,56 @@ pub(super) struct Stream<'a, 's, I> {
     queue: VecDeque<Spanned<'s>>,
     /// carve#7232: per unresolved reference that loses its element, whether it is an image.
     losses: Option<&'a RefCell<Vec<bool>>>,
+    headings: Headings,
+}
+
+/// carve#7231: the native heading keys, read once a link needs them.
+struct Headings {
+    texts: Vec<String>,
+    keys: Option<HashSet<String>>,
+}
+
+impl Headings {
+    /// Whether the written key names a heading once NUL reads as U+FFFD (C2-B-218, C2-I-084).
+    fn shadow(&mut self, key: &str) -> bool {
+        if self.texts.is_empty() {
+            return false;
+        }
+        let keys = self.keys.get_or_insert_with(|| {
+            self.texts
+                .iter()
+                .map(|text| nfc(&crate::chars::fold_label(&text.replace('\0', "\u{FFFD}"))))
+                .collect()
+        });
+        let arena = crate::Arena::new();
+        keys.contains(&crate::resolve::heading_key_plain(
+            &key.replace('\0', "\u{FFFD}"),
+            &arena,
+        ))
+    }
+}
+
+fn nfc(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization as _;
+    text.nfc().collect()
 }
 
 impl<'a, 's, I: Iterator<Item = Spanned<'s>>> Stream<'a, 's, I> {
-    pub(super) fn new(events: I, input: &'a str, losses: Option<&'a RefCell<Vec<bool>>>) -> Self {
+    pub(super) fn new(
+        events: I,
+        input: &'a str,
+        losses: Option<&'a RefCell<Vec<bool>>>,
+        headings: Vec<String>,
+    ) -> Self {
         Self {
             events,
             input,
             queue: VecDeque::new(),
             losses,
+            headings: Headings {
+                texts: headings,
+                keys: None,
+            },
         }
     }
 }
@@ -85,7 +126,7 @@ impl<'s, I: Iterator<Item = Spanned<'s>>> Iterator for Stream<'_, 's, I> {
             node.push(event);
         }
         let mut losses = Vec::new();
-        rewrite(&mut node, self.input, &mut losses);
+        rewrite(&mut node, self.input, &mut losses, &mut self.headings);
         if let Some(found) = self.losses {
             found.borrow_mut().extend(losses);
         }
@@ -96,7 +137,12 @@ impl<'s, I: Iterator<Item = Spanned<'s>>> Iterator for Stream<'_, 's, I> {
 
 /// Rewrites every unresolved reference link or image Carve can spell. A link always loses its
 /// element; an image loses it when it is spelled as a reference (carve#7232, as carve-js).
-fn rewrite(events: &mut Vec<Spanned<'_>>, input: &str, losses: &mut Vec<bool>) {
+fn rewrite(
+    events: &mut Vec<Spanned<'_>>,
+    input: &str,
+    losses: &mut Vec<bool>,
+    headings: &mut Headings,
+) {
     let mut index = 0;
     while let Some((event, _)) = events.get(index) {
         let Some((image, tag)) = unresolved(event) else {
@@ -116,6 +162,15 @@ fn rewrite(events: &mut Vec<Spanned<'_>>, input: &str, losses: &mut Vec<bool>) {
                 suffix: Some(suffix),
                 ..
             }) => write_suffix(events, input, index..close, image, &suffix),
+            // carve#7231: as literal text, so Carve does not link the heading djot.js left alone.
+            Some(Reference { key, .. }) if !image && headings.shadow(&key) => {
+                let suffix = events
+                    .get(close)
+                    .and_then(|(_, span)| input.get(span.clone()))
+                    .unwrap_or("]")
+                    .to_owned();
+                write_suffix(events, input, index..close, false, &suffix);
+            }
             Some(Reference { key, collapsed, .. }) => {
                 if let Some((Event::Start(_, attrs), _)) = events.get_mut(index)
                     && !key.is_empty()
@@ -134,7 +189,7 @@ fn rewrite(events: &mut Vec<Spanned<'_>>, input: &str, losses: &mut Vec<bool>) {
     }
 }
 
-/// An empty destination writes no `src`; the alt text is the one the 0.1 importer wrote.
+/// An unresolved end writes no `src`; the alt text is the one the 0.1 importer wrote.
 fn write_alt(events: &mut Vec<Spanned<'_>>, input: &str, node: Range<usize>) {
     let Some(alt) = events
         .get(node.start..=node.end)
@@ -150,7 +205,7 @@ fn write_alt(events: &mut Vec<Spanned<'_>>, input: &str, node: Range<usize>) {
     let start = (retype_image(open), open_span.clone());
     let text = (Event::Str(alt.into()), open_span.end..close_span.start);
     let end = (
-        Event::End(Container::Image("".into(), SpanLinkType::Reference)),
+        Event::End(Container::Image("".into(), SpanLinkType::Unresolved)),
         close_span.clone(),
     );
     events.splice(node.start..=node.end, [start, text, end]);

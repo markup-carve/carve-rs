@@ -1963,6 +1963,8 @@ pub enum SpanLinkType {
     Reference,
     /// Like reference, but the tag is unresolved.
     Unresolved,
+    /// A reference link without a definition that names a heading.
+    Heading,
 }
 
 /// The type of an inline link.
@@ -2329,7 +2331,7 @@ impl<'s> PrePass<'s> {
                     headings.push(Heading {
                         location: e.span.start as u32,
                         id_auto,
-                        text,
+                        text: normalize_label(&text).into_owned(),
                         id_override,
                     });
                 }
@@ -2373,11 +2375,17 @@ impl<'s> PrePass<'s> {
             .map(|i| self.heading_id(i))
     }
 
+    /// As djot.js, the first heading with the folded text; the stable sort keeps document order.
     fn heading_id_by_tag(&self, tag: &str) -> Option<&str> {
+        let tag = normalize_label(tag);
+        let tag = tag.as_ref();
+        let at = self
+            .headings_lex
+            .partition_point(|i| self.headings[*i].text.as_str() < tag);
         self.headings_lex
-            .binary_search_by_key(&tag, |i| &self.headings[*i].text)
-            .ok()
-            .map(|i| self.heading_id(self.headings_lex[i]))
+            .get(at)
+            .filter(|i| self.headings[**i].text == tag)
+            .map(|i| self.heading_id(*i))
     }
 }
 
@@ -2510,6 +2518,11 @@ impl<'s> Parser<'s> {
     ///     ],
     /// ));
     /// ```
+    /// The text of each heading, formatting stripped and whitespace folded.
+    pub(crate) fn heading_texts(&self) -> Vec<String> {
+        self.pre_pass.headings.iter().map(|h| h.text.clone()).collect()
+    }
+
     #[must_use]
     pub fn into_offset_iter(self) -> OffsetIter<'s> {
         OffsetIter { parser: self }
@@ -2585,9 +2598,14 @@ impl<'s> Parser<'s> {
                                 }
                                 (url, SpanLinkType::Reference)
                             } else {
+                                let resolved = if matches!(c, inline::Container::ReferenceLink(..)) {
+                                    SpanLinkType::Heading
+                                } else {
+                                    SpanLinkType::Reference
+                                };
                                 self.pre_pass.heading_id_by_tag(tag.as_ref()).map_or_else(
                                     || (tag.clone(), SpanLinkType::Unresolved),
-                                    |id| (format!("#{id}").into(), SpanLinkType::Reference),
+                                    |id| (format!("#{id}").into(), resolved),
                                 )
                             };
 

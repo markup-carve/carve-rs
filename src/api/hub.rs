@@ -12,6 +12,7 @@ mod backticks;
 mod control_url;
 mod definition_carriers;
 mod djot_frontmatter;
+mod djot_heading_refs;
 pub(super) mod djot_notes;
 mod djot_space;
 mod djot_unresolved;
@@ -92,6 +93,7 @@ pub(crate) struct Sink {
     pub(crate) assessments: Vec<assess::Assessed>,
     /// Dollar math is read, with the 0.1 rules (carve#7155).
     math: Math,
+    djot_heading_refs: Option<djot_heading_refs::Refs>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -1706,7 +1708,8 @@ fn alert<'a>(arena: &'a comrak::Arena<'a>, quote: comrak::nodes::Node<'a>) {
     quote.detach();
 }
 
-/// Keep an unspellable empty Djot code event as its literal marker.
+/// An empty Djot code event has no Carve spelling: a lone backtick stays text,
+/// a longer one is dropped as C2-M-069 drops empty code (carve-js#5823, carve-rs#5218).
 fn next_djot_event<'s>(
     notes: &mut djot_notes::Notes,
     parser: &mut std::iter::Peekable<
@@ -1715,7 +1718,17 @@ fn next_djot_event<'s>(
     source: &'s str,
 ) -> Option<crate::jotdown::Event<'s>> {
     use crate::jotdown::{Container, Event};
-    let (mut event, span) = parser.next()?;
+    let (mut event, span) = loop {
+        let (event, span) = parser.next()?;
+        if matches!(event, Event::Start(Container::Verbatim, _))
+            && matches!(parser.peek(), Some((Event::End(Container::Verbatim), _)))
+            && source.get(span.clone()) != Some("`")
+        {
+            parser.next();
+            continue;
+        }
+        break (event, span);
+    };
     notes.see(&event, &span, source);
     if let Event::Str(text) = &mut event
         && text.starts_with('>')
@@ -1723,8 +1736,6 @@ fn next_djot_event<'s>(
     {
         *text = format!("{prefix}{text}").into();
     }
-    // An empty Djot code event cannot be spelled as a Carve code span. Keep
-    // its source marker as text before the HTML importer drops empty code.
     if matches!(event, Event::Start(Container::Verbatim, _))
         && matches!(parser.peek(), Some((Event::End(Container::Verbatim), _)))
     {
@@ -1774,18 +1785,28 @@ fn djot_events<'a>(
     input: &'a str,
     losses: Option<&'a std::cell::RefCell<Vec<bool>>>,
 ) -> Box<dyn Iterator<Item = (crate::jotdown::Event<'a>, std::ops::Range<usize>)> + 'a> {
-    let offsets = crate::jotdown::Parser::new(input).into_offset_iter();
+    let parser = crate::jotdown::Parser::new(input);
     let unresolved = input.contains("][");
+    let headings = if unresolved {
+        parser.heading_texts()
+    } else {
+        Vec::new()
+    };
+    let offsets = parser.into_offset_iter();
     if !djot_words::may_repair(input) {
         return if unresolved {
-            Box::new(djot_unresolved::Stream::new(offsets, input, losses))
+            Box::new(djot_unresolved::Stream::new(
+                offsets, input, losses, headings,
+            ))
         } else {
             Box::new(offsets)
         };
     }
     let events = djot_words::repair(offsets.collect(), input).into_iter();
     if unresolved {
-        Box::new(djot_unresolved::Stream::new(events, input, losses))
+        Box::new(djot_unresolved::Stream::new(
+            events, input, losses, headings,
+        ))
     } else {
         Box::new(events)
     }
@@ -1933,6 +1954,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     record_djot_whitespace_losses(input, &events, &raw_image_text_indices, sink);
     events = mark_trailing_breaks(events, input, sink);
     djot_space::mark(&mut events, sink.djot_space.as_deref());
+    sink.djot_heading_refs = djot_heading_refs::mark(&mut events, input);
     encode_djot_destinations(&mut events);
     render_djot_events(events, sink, has_section_carrier, has_image)
 }
@@ -2642,6 +2664,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
                 obj! {"type" => "frontmatter", "format" => format, "value" => value},
             );
         }
+    }
+    if let Some(refs) = &sink.djot_heading_refs {
+        djot_heading_refs::restore(&mut tree, refs);
     }
     tree
 }

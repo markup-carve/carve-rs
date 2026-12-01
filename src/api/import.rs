@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 mod fragments;
-mod heading_ids;
+pub(super) mod heading_ids;
 
 /// The editor that wrote the HTML, the option `adapter` (C2-M-102).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
