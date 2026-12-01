@@ -24,6 +24,7 @@ mod numeric_refs;
 mod recovery;
 mod tildes;
 mod title_positions;
+mod www_hosts;
 
 use super::Error;
 
@@ -237,6 +238,9 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
     control_url::recover_gfm(&arena, root, read, gfm);
+    if gfm {
+        www_hosts::link(&arena, root, read);
+    }
     let shields = mapped_shields(input, read, &shields);
     title_positions::restore(root, read);
     flatten_nested_links(root);

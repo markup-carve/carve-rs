@@ -329,8 +329,21 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
             continue;
         }
         let start = at - 1;
+        let mut nested = Vec::new();
         let body = if std::ptr::eq(text.as_ptr(), line.trim_start().as_ptr()) {
             at = top_level_note_end(&lines, at);
+            // A definition indented into this note is a note of its own.
+            let inner: Vec<&str> = lines
+                .get(start + 1..at)
+                .unwrap_or(&[])
+                .iter()
+                .map(|line| {
+                    line.strip_prefix("    ")
+                        .or_else(|| line.strip_prefix('\t'))
+                        .unwrap_or(line)
+                })
+                .collect();
+            nested = note_definitions(&inner.join("\n"), &HashSet::new());
             lines.get(start..at).unwrap_or(&[]).join("\n")
         } else {
             let (body, end) = contained_note(&lines, start, text);
@@ -338,6 +351,7 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
             body
         };
         notes.push((key.to_owned(), body));
+        notes.append(&mut nested);
     }
     notes
 }

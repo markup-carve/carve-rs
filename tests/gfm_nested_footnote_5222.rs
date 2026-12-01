@@ -27,3 +27,28 @@ fn isolate_after_a_url_stays_in_the_link() {
         "see [http://foo\u{2069}](http://foo\u{2069}) bar\n"
     );
 }
+
+#[test]
+fn unreferenced_definition_nested_in_a_note_is_kept() {
+    assert_eq!(
+        gfm("x[^a]\n[^a]: y[^b\n\n    [^b]: z\n"),
+        "x[^a]\n\n[^a]: y[^b\n\n[^b]: z\n"
+    );
+}
+
+#[test]
+fn one_label_www_host_is_a_link() {
+    assert_eq!(gfm("www.foo\n"), "[www.foo](http://www.foo)\n");
+    assert_eq!(
+        gfm("Visit www.commonmarkorg.\n"),
+        "Visit [www.commonmarkorg](http://www.commonmarkorg).\n"
+    );
+    assert_eq!(
+        gfm("(www.foo) awww.no www.a_b\n"),
+        "([www.foo](http://www.foo)) awww.no www.a_b\n"
+    );
+    assert_eq!(
+        gfm("[www.inlink](u) `www.code`\n"),
+        "[www.inlink](u) `www.code`\n"
+    );
+}
