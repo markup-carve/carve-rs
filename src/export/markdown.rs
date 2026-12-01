@@ -40,6 +40,8 @@ struct State<'x, 'v> {
     open: Vec<&'static str>,
     /// An inline HTML mark separates the current run from its enclosing run.
     html_boundary: bool,
+    /// The current emphasis contains exactly one strong child, so their stars may form one run.
+    combined_strong: bool,
     /// Inside a table cell or a heading, which hold one line: a hard break is
     /// `<br>` and a soft break a space.
     single_line: usize,
@@ -713,6 +715,16 @@ fn seam_safe(node: &Value, written: String, out: &str, list: &[&Value], at: usiz
         return written;
     }
     let inner = &core[delimiter.len()..core.len() - delimiter.len()];
+    // The left mark may itself end in a combined emphasis/strong run. Another star run can re-pair it.
+    if closing.starts_with('*')
+        && out
+            .len()
+            .checked_sub(closing.len() + 1)
+            .and_then(|i| out.as_bytes().get(i))
+            == Some(&b'*')
+    {
+        return format!("{}{trail}", flanking_fallback(node, inner));
+    }
     if closing != delimiter {
         let before = out[..out.len() - closing.len()].chars().next_back();
         if joined_run_flanks(before, inner.chars().next()) {
@@ -767,7 +779,8 @@ fn html_mark(m: &mut State<'_, '_>, tag: &str, node: &Value) -> R {
 fn delimited_node(m: &mut State<'_, '_>, node: &Value, delimiter: &'static str, tag: &str) -> R {
     // Adjacent star runs can pair in a different order from the source marks (carve#7048).
     let clashes = if matches!(delimiter, "*" | "**") {
-        m.open.contains(&"*") || (m.open.contains(&"**") && !(delimiter == "*" && m.html_boundary))
+        (m.open.contains(&"*") && !(delimiter == "**" && m.combined_strong))
+            || (m.open.contains(&"**") && !(delimiter == "*" && m.html_boundary))
     } else {
         m.open.contains(&delimiter)
     };
@@ -775,7 +788,12 @@ fn delimited_node(m: &mut State<'_, '_>, node: &Value, delimiter: &'static str, 
         return html_mark(m, tag, node);
     }
     m.open.push(delimiter);
+    let previous_combined_strong = std::mem::replace(
+        &mut m.combined_strong,
+        delimiter == "*" && matches!(children(node), [only] if ty(only) == "strong"),
+    );
     let inner = inlines(m, children(node));
+    m.combined_strong = previous_combined_strong;
     m.open.pop();
     Ok(delimited(&inner?, delimiter, tag))
 }
@@ -866,7 +884,18 @@ fn flanking_safe(
     } else {
         trail.chars().next()
     };
-    if flanks(before, core.chars().next(), true) && flanks(core.chars().next_back(), after, false) {
+    let nested_strong = ty(node) == "emphasis" && core.starts_with("**") && core.ends_with("**");
+    let opening_inside = if nested_strong {
+        core[2..].chars().next()
+    } else {
+        core.chars().next()
+    };
+    let closing_inside = if nested_strong {
+        core[..core.len() - 2].chars().next_back()
+    } else {
+        core.chars().next_back()
+    };
+    if flanks(before, opening_inside, true) && flanks(closing_inside, after, false) {
         return written;
     }
     format!("{lead}{}{trail}", flanking_fallback(node, core))
@@ -2779,6 +2808,7 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         underscore_pairs: None,
         open: Vec::new(),
         html_boundary: false,
+        combined_strong: false,
         single_line: 0,
         unwrap_strong: 0,
         uncaptioned: None,
