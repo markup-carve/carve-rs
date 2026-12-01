@@ -790,6 +790,23 @@ impl<'s> Parser<'s> {
         found
     }
 
+    /// carve-rs: in a destination, a `]` before `(`, `[` or `{` ends the link text again, so the
+    /// link's `[` is a bracket opener once more (djot.js).
+    fn reopen_link_text(&mut self, link: usize) {
+        let Some(&(Opener::Link { event_span, image, inline: true }, _)) = self.openers.get(link)
+        else {
+            return;
+        };
+        if self.opener_classes[0].last().is_some_and(|&o| o > link)
+            || !matches!(self.input.peek().map(|t| t.kind), Some(lex::Kind::Open(_)))
+        {
+            return;
+        }
+        self.truncate_openers(link);
+        let ty = if image { SpanType::Image } else { SpanType::General };
+        self.push_opener(Opener::Span(ty), event_span - 1);
+    }
+
     fn parse_container(&mut self, first: &lex::Token) -> Option<ControlFlow> {
         // carve-rs: parentheses inside a link destination nest, as in djot.js.
         if let Some(&link) = self.opener_classes[1].last() {
@@ -807,6 +824,9 @@ impl<'s> Parser<'s> {
                     return None;
                 }
                 _ => {}
+            }
+            if matches!(first.kind, lex::Kind::Close(Delimiter::Bracket)) {
+                self.reopen_link_text(link);
             }
         }
         self.closable_opener(first.kind)
@@ -1249,7 +1269,8 @@ fn destination_has_bracket(source: &str) -> bool {
     let mut quote = None;
     let mut bracket_in_quote = false;
     let mut previous = None;
-    for byte in source.bytes() {
+    let bytes = source.as_bytes();
+    for (at, &byte) in bytes.iter().enumerate() {
         if escaped {
             escaped = false;
             previous = None;
@@ -1272,6 +1293,13 @@ fn destination_has_bracket(source: &str) -> bool {
                 if depth == 0 {
                     return false;
                 }
+            }
+            // A `]` before `(`, `[` or `{` ends the link text again (see `reopen_link_text`).
+            b']' if depth > 0
+                && quote.is_none()
+                && matches!(bytes.get(at + 1), Some(b'(' | b'[' | b'{')) =>
+            {
+                return false;
             }
             b'[' if depth > 0 && quote.is_none() => return true,
             b'[' if depth > 0 => bracket_in_quote = true,
