@@ -67,6 +67,48 @@ impl<'s> AttributeValue<'s> {
         self.extend_raw(s);
     }
 
+    /// djot.js collapses runs of spaces and line endings within each value slice.
+    fn extend_value(&mut self, s: &'s str) {
+        if !s.as_bytes().windows(2).any(|pair| pair == b"  ")
+            && !s.bytes().any(|c| matches!(c, b'\r' | b'\n'))
+        {
+            if self.raw.ends_with(' ') {
+                self.extend_raw(s);
+            } else {
+                self.extend(s);
+            }
+            return;
+        }
+        let mut normalized = String::with_capacity(s.len());
+        let mut in_space = false;
+        for c in s.chars() {
+            if matches!(c, ' ' | '\r' | '\n') {
+                if !in_space {
+                    normalized.push(' ');
+                }
+                in_space = true;
+            } else {
+                normalized.push(c);
+                in_space = false;
+            }
+        }
+        if !self.raw.is_empty() && !self.raw.ends_with(' ') && !normalized.starts_with(' ') {
+            normalized.insert(0, ' ');
+        }
+        if self.raw.ends_with(' ') && normalized.starts_with(' ') {
+            normalized.remove(0);
+        }
+        self.extend_raw_owned(normalized);
+    }
+
+    fn extend_raw_owned(&mut self, s: String) {
+        match &mut self.raw {
+            CowStr::Borrowed(prev) if prev.is_empty() => self.raw = s.into(),
+            CowStr::Borrowed(prev) => self.raw = format!("{prev}{s}").into(),
+            CowStr::Owned(prev) => prev.push_str(&s),
+        }
+    }
+
     fn extend_raw(&mut self, s: &'s str) {
         match &mut self.raw {
             CowStr::Borrowed(prev) => {
@@ -799,7 +841,12 @@ impl<'s> Parser<'s> {
                     Key => self.key(content),
                     Value | ValueQuoted | ValueContinued => {
                         let last = self.attrs.len() - 1;
-                        self.attrs.0[last].1.extend(value_part(st, content));
+                        let part = value_part(st, content);
+                        if matches!(st, ValueQuoted | ValueContinued) {
+                            self.attrs.0[last].1.extend_value(part);
+                        } else {
+                            self.attrs.0[last].1.extend(part);
+                        }
                     }
                     Comment | CommentNewline => {
                         let last = self.attrs.len() - 1;
