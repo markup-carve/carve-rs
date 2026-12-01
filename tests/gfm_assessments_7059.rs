@@ -156,7 +156,7 @@ fn degrades_constructs_the_writer_or_the_policy_lost() {
 #[test]
 fn maps_recovered_lines_and_alerts_to_their_source() {
     let (_, lone_cr) = diagnostics("first\r[a](<a\\\nb>)");
-    assert_eq!(fields(with_code(&lone_cr, "markdown-link")[0]).1, 2);
+    assert!(with_code(&lone_cr, "markdown-link").is_empty());
     let (_, alert) = diagnostics("> [!NOTE]\n> text\n");
     let quote = fields(with_code(&alert, "markdown-block-quote")[0]);
     assert_eq!(

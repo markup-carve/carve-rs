@@ -29,8 +29,6 @@ pub(super) struct Lines<'s> {
     pub(super) starts: Vec<usize>,
     /// Lines before the text that comrak read (a frontmatter block).
     pub(super) base: usize,
-    /// Offsets in the text where a recovery joined two lines.
-    pub(super) joined: &'s [usize],
     /// The shortest backtick fence a rewritten `$$` math block was given.
     pub(super) math_fence: usize,
 }
@@ -42,9 +40,8 @@ impl Lines<'_> {
             .map_or(self.text.len(), |s| s + column.saturating_sub(1))
     }
 
-    fn source_line(&self, line: usize, column: usize) -> usize {
-        let at = self.offset(line, column);
-        line + self.base + self.joined.partition_point(|&j| j < at)
+    fn source_line(&self, line: usize, _column: usize) -> usize {
+        line + self.base
     }
 }
 

@@ -189,15 +189,16 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     } else {
         None
     };
-    let joined = recovered
+    let shields = recovered
         .as_ref()
-        .map_or_else(Vec::new, |r| r.joined.clone());
+        .map_or_else(Vec::new, |r| r.shields.clone());
     let input = recovered.map_or(input, |r| std::borrow::Cow::Owned(r.text));
     let input = input.as_ref();
     let arena = comrak::Arena::new();
     let reread = read_document(&arena, input, &options, &sink.marker);
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
+    let shields = mapped_shields(input, read, &shields);
     flatten_nested_links(root);
     drop_repeated_notes(root);
     keep_image_notes(&arena, root, read);
@@ -211,7 +212,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         }
     }
     if gfm && (read.contains('[') || read.contains('<')) {
-        sink.references = super::gfm::collect(root, read);
+        sink.references = super::gfm::collect(root, read, &shields);
         if reread.text.is_some() {
             sink.references.read_back(|text| reread.read_back(text));
         }
@@ -223,7 +224,6 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
                 .chain(read.match_indices('\n').map(|(at, _)| at + 1))
                 .collect(),
             base,
-            joined: &joined,
             math_fence: usize::MAX,
         };
         // The Markdown extension reports a typed --- opener as a YAML token
@@ -1294,6 +1294,27 @@ fn math_html(display: bool, value: &str) -> String {
 }
 
 /// `CommonMark` reads CR and CRLF as line endings, so no node keeps a CR (carve-rs#4640).
+/// A reread may change byte widths elsewhere; the guarded `\(` pairs retain
+/// their order, so carry their positions to the source used for references.
+fn mapped_shields(before: &str, after: &str, shields: &[usize]) -> Vec<usize> {
+    if shields.is_empty() || before == after {
+        return shields.to_vec();
+    }
+    let old: Vec<_> = before.match_indices("\\(").map(|(at, _)| at).collect();
+    let new: Vec<_> = after.match_indices("\\(").map(|(at, _)| at).collect();
+    if old.len() != new.len() {
+        return Vec::new();
+    }
+    shields
+        .iter()
+        .filter_map(|at| {
+            old.binary_search(at)
+                .ok()
+                .and_then(|index| new.get(index).copied())
+        })
+        .collect()
+}
+
 fn lf_endings(input: &str) -> std::borrow::Cow<'_, str> {
     if input.contains('\r') {
         std::borrow::Cow::Owned(input.replace("\r\n", "\n").replace('\r', "\n"))

@@ -3,86 +3,130 @@
 //! `/x(` titled `t`. Each unmatched opener gets a backslash before comrak
 //! reads the input, as carve-js `recoverNativeDestinations` does.
 
-use super::angles;
 use comrak::nodes::{AstNode, NodeValue, Sourcepos};
 use std::collections::HashMap;
 
 pub(super) struct Candidate {
     pub(super) at: usize,
     pub(super) eligible: bool,
-    /// The offset of the line that holds the `](`.
-    pub(super) line_start: usize,
 }
 
-/// The recovered input, and the offsets in it where an angle edit joined two lines.
+/// The recovered input.
 pub(super) struct Recovered {
     pub(super) text: String,
-    pub(super) joined: Vec<usize>,
+    /// Inserted escapes before invalid angle destination parentheses.
+    pub(super) shields: Vec<usize>,
 }
 
-/// `input` with the recovered destinations spelled so comrak reads them, or `None`.
+struct Shielded {
+    text: String,
+    positions: Vec<usize>,
+}
+
+/// `input` with native destinations recovered and invalid GFM angle links shielded, or `None`.
 pub(super) fn recover_destinations(
     input: &str,
     options: &comrak::Options<'_>,
 ) -> Option<Recovered> {
     let maybe_native = native_candidate(input.as_bytes());
-    let maybe_angle = input.contains("](") && input.contains("\\\n");
+    let maybe_angle = input
+        .match_indices("](")
+        .any(|(at, _)| angle_line_break_at(input.as_bytes(), at));
     if !maybe_native && !maybe_angle {
         return None;
     }
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, input, options);
-    let angled = if maybe_angle {
-        recover_angles(input, root, options)
+    // Micromark rejects a line ending inside `<...>` as a link destination. Comrak
+    // accepts some of them, so hide the opening destination parenthesis from
+    // its inline link parser. The label remains visible to shortcut references.
+    let shielded = maybe_angle
+        .then(|| shield_multiline_angles(input, root))
+        .flatten();
+    let first = shielded.as_ref().map_or(input, |s| s.text.as_str());
+    let recover_native = if shielded.is_some() {
+        native_candidate(first.as_bytes())
     } else {
-        None
+        maybe_native
     };
-    let first = angled.as_ref().map_or(input, |r| r.text.as_str());
-    if !native_candidate(first.as_bytes()) {
-        return angled;
+    if !recover_native {
+        return shielded.map(|s| Recovered {
+            text: s.text,
+            shields: s.positions,
+        });
     }
     let reparsed = comrak::Arena::new();
-    let root = if angled.is_some() {
+    let root = if shielded.is_some() {
         comrak::parse_document(&reparsed, first, options)
     } else {
         root
     };
-    let Some((text, inserted)) = native_destinations(first, root) else {
-        return angled;
-    };
-    let joined = angled.map_or_else(Vec::new, |a| {
-        a.joined
-            .iter()
-            .map(|&at| at + inserted.partition_point(|&i| i < at))
-            .collect()
-    });
-    Some(Recovered { text, joined })
+    if let Some((text, inserted)) = native_destinations(first, root) {
+        let shields = shielded.map_or_else(Vec::new, |s| {
+            s.positions
+                .into_iter()
+                .map(|at| at + inserted.partition_point(|&i| i <= at))
+                .collect()
+        });
+        return Some(Recovered { text, shields });
+    }
+    shielded.map(|s| Recovered {
+        text: s.text,
+        shields: s.positions,
+    })
 }
 
-fn recover_angles<'a>(
-    input: &str,
-    root: &'a AstNode<'a>,
-    options: &comrak::Options<'_>,
-) -> Option<Recovered> {
-    let edits = angles::multiline_angles(input, root);
-    if edits.is_empty() {
+fn shield_multiline_angles<'a>(input: &str, root: &'a AstNode<'a>) -> Option<Shielded> {
+    let mut out = String::with_capacity(input.len());
+    let mut positions = Vec::new();
+    let mut previous = 0;
+    for candidate in link_candidates(input, root) {
+        if !candidate.eligible || candidate.at < previous {
+            continue;
+        }
+        if angle_line_break_at(input.as_bytes(), candidate.at) {
+            let before_paren = candidate.at + 1;
+            out.push_str(input.get(previous..before_paren)?);
+            positions.push(out.len());
+            out.push('\\');
+            previous = before_paren;
+        }
+    }
+    if previous == 0 {
         return None;
     }
-    let edited = angles::apply(input, &edits)?;
-    let arena = comrak::Arena::new();
-    let parsed = comrak::parse_document(&arena, &edited, options);
-    let all = edits.len();
-    let kept = angles::keep_parsed(edits, parsed, &edited);
-    if kept.is_empty() {
-        return None;
+    out.push_str(input.get(previous..)?);
+    Some(Shielded {
+        text: out,
+        positions,
+    })
+}
+
+fn angle_line_break_at(b: &[u8], close_label: usize) -> bool {
+    let mut at = close_label + 2;
+    while matches!(b.get(at), Some(b' ' | b'\t' | b'\n')) {
+        at += 1;
     }
-    let joined = angles::joined(&kept);
-    let text = if kept.len() == all {
-        edited
-    } else {
-        angles::apply(input, &kept)?
-    };
-    Some(Recovered { text, joined })
+    if b.get(at) != Some(&b'<') {
+        return false;
+    }
+    let mut newline = false;
+    at += 1;
+    while let Some(&c) = b.get(at) {
+        match c {
+            b'>' => return newline,
+            b'<' => return false,
+            b'\n' => newline = true,
+            b'\\' if b.get(at + 1) == Some(&b'\n') => {
+                newline = true;
+                at += 1;
+            }
+            b'\\' => at += 1,
+            _ => {}
+        }
+        at += 1;
+    }
+    false
 }
 
 /// `input` with a backslash before each unmatched opener before a title, and the
@@ -126,7 +170,6 @@ fn native_candidate(b: &[u8]) -> bool {
         let candidate = Candidate {
             at: start,
             eligible: true,
-            line_start: 0,
         };
         let (open, end) = recovery_at(b, &candidate, &mut failed);
         if !open.is_empty() {
@@ -281,23 +324,21 @@ fn paragraph_lines<'a>(root: &'a AstNode<'a>) -> Vec<(usize, usize)> {
 #[derive(Default)]
 struct Brackets {
     line: usize,
-    line_start: usize,
     labels: Vec<usize>,
     /// Each candidate with its label line and its own line.
     found: Vec<(Candidate, usize, usize)>,
 }
 
 impl Brackets {
-    fn newline(&mut self, at: usize) {
+    fn newline(&mut self) {
         self.line += 1;
-        self.line_start = at + 1;
     }
 
     /// Reads the visible byte at `at`; returns the next offset.
     fn visible(&mut self, b: &[u8], at: usize) -> usize {
         match b.get(at) {
             Some(b'\\') if b.get(at + 1) != Some(&b'\n') => return at + 2,
-            Some(b'\n') => self.newline(at),
+            Some(b'\n') => self.newline(),
             Some(b'[') => self.labels.push(self.line),
             Some(b']') => {
                 let label = self.labels.pop();
@@ -306,7 +347,6 @@ impl Brackets {
                         Candidate {
                             at,
                             eligible: label_line == self.line,
-                            line_start: self.line_start,
                         },
                         label_line,
                         self.line,
@@ -338,7 +378,7 @@ pub(super) fn link_candidates<'a>(input: &str, root: &'a AstNode<'a>) -> Vec<Can
             Some(&(start, end)) => {
                 for skipped in at.max(start)..end.min(b.len()) {
                     if b.get(skipped) == Some(&b'\n') {
-                        state.newline(skipped);
+                        state.newline();
                     }
                 }
                 at = end;
