@@ -22,6 +22,17 @@ These 0.1 root items keep their names in 0.2 and moved under `carve::api`:
 
 Each options type now goes to a factory in `api::extensions` (`autolink`, `external_links`, `heading_numbers`, `fenced_render`, `wikilinks` and the rest), which returns a `Bundle` for `Carve::register`.
 
+## `Document::summary`
+
+`Document::summary()` is `api::Tree::summary()`. It returns `api::TreeSummary`, four counts that format with bounded output however deep the tree is, and it does not walk descendants:
+
+| 0.1 `DocumentSummary` | 0.2 `TreeSummary` |
+|---|---|
+| `root_blocks` | `root_blocks`: every direct child of the document |
+| `footnote_definitions` | `footnote_definitions`: direct `footnote` children |
+| `frontmatter_entries` | `frontmatter_blocks`: direct `frontmatter` children. 0.2 frontmatter is not parsed into entries |
+| `source_bytes` | `source_bytes`: the tree's `srcByteLength`, the input's UTF-8 length after `api::parse`, zero for a decoded tree without it |
+
 ## `carve::profile` is a different module
 
 In 0.1, `carve::profile` was the profile filter: the `Profile` type and the link policy that ran before rendering. In 0.2, `carve::profile` is the stage-timing hook module of the `bench/` timing program. It exists only with the `profile` Cargo feature, which is off by default, and it is no host API. The profile is now the `Options::profile` field (`api::Profile`), and the link policy is the `api::extensions::link_policy` factory.
