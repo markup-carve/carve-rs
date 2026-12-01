@@ -486,8 +486,8 @@ pub(crate) fn build(
     let tree = document_of(&cx, all);
     let nests = |kind: &str| {
         (
-            attrs::is_nesting_block(kind),
-            attrs::is_nesting_inline(kind),
+            crate::reader::is_block(kind),
+            crate::reader::is_inline_container(kind),
         )
     };
     let Some(facts) = crate::write::JsonFacts::checked(&tree, MAX_NESTING, nests) else {
