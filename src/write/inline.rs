@@ -778,6 +778,15 @@ fn escape_lone_link_brackets<'t>(w: &mut Writer<'t>, link: N<'t>) {
 }
 
 fn link_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
+    if w.track_reference_hrefs
+        && let (Some(key), Some(href)) = (s(node, "key"), s(node, "href"))
+    {
+        let form = s(node, "refForm");
+        if w.reference_href_sample.get(key).copied() != Some((href, form)) {
+            w.keyed_link_hrefs.push(node);
+            w.reference_href_sample.insert(key, (href, form));
+        }
+    }
     if let Some(raw) = raw_reference(w, node, flags) {
         w.raw_refs.push(raw.clone());
         return raw;
