@@ -1932,6 +1932,19 @@ impl Cx {
                 }
                 // C2-M-036: the HTML Standard allows a div around a group.
                 Some("div") if !in_group => {
+                    // C2-M-082: the group has no attribute-bearing destination.
+                    // The document audit already reports invalid attributes.
+                    for (name, value) in self.dom.attrs(child).to_vec() {
+                        if !super::attrs::is_carrier(&name)
+                            && super::attrs::dropped_attribute(&name, &value).is_none()
+                        {
+                            self.report(
+                                child,
+                                Code::AttributeDropped,
+                                format!("Attribute {name} of a description list group dropped"),
+                            );
+                        }
+                    }
                     let kids = self.kids(child);
                     out.extend(self.definition_entries(&kids, true));
                 }
