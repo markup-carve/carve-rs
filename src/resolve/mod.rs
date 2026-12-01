@@ -70,6 +70,41 @@ pub fn clear_results(doc: &mut Document<'_>) {
     }
 }
 
+/// The generated heading ids a tree holds, in document order.
+pub(crate) fn generated_ids<'a>(doc: &mut Document<'a>) -> Vec<Option<&'a str>> {
+    let mut ids = Vec::new();
+    for node in doc.children.iter_mut() {
+        visit_headings(node, 1, &mut |h| ids.push(h.generated_id));
+    }
+    ids
+}
+
+/// Puts back the ids [`generated_ids`] took, where the heading had one.
+pub(crate) fn restore_generated_ids<'a>(doc: &mut Document<'a>, ids: &[Option<&'a str>]) {
+    let mut ids = ids.iter();
+    for node in doc.children.iter_mut() {
+        visit_headings(node, 1, &mut |h| {
+            if let Some(Some(id)) = ids.next() {
+                h.generated_id = Some(id);
+            }
+        });
+    }
+}
+
+fn visit_headings<'a>(
+    node: &mut Node<'a>,
+    depth: usize,
+    f: &mut dyn FnMut(&mut crate::ast::Heading<'a>),
+) {
+    if depth > WALK_CAP {
+        return;
+    }
+    if let Node::Heading(h) = node {
+        f(h);
+    }
+    node.for_each_child_mut(&mut |child| visit_headings(child, depth + 1, f));
+}
+
 fn clear_node(node: &mut Node<'_>, depth: usize) {
     if depth > WALK_CAP {
         return;

@@ -357,7 +357,11 @@ pub(crate) fn resolve_kept<'a>(
     opts: &Options,
     arena: &'a Arena,
 ) -> Option<resolve::files::Files<'a>> {
-    let files = resolve_unflattened_kept(doc, opts, arena)?;
+    // C2-H-024: the ids were made unique across the whole document, not this part of it.
+    let ids = resolve::generated_ids(doc);
+    let files = resolve_unflattened_kept(doc, opts, arena);
+    resolve::restore_generated_ids(doc, &ids);
+    let files = files?;
     if matches!(
         opts.profile,
         options::Profile::Full | options::Profile::Article
