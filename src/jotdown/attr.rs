@@ -127,7 +127,7 @@ impl<'s> Iterator for AttributeValueParts<'s> {
                     self.ahead = &self.ahead[i + 2..];
                     return Some(next);
                 }
-                Some(c) if c.is_ascii_punctuation() => {
+                Some(c) if djot_value_escape(*c) => {
                     let next = &self.ahead[..i];
                     self.ahead = &self.ahead[i + 1..];
                     return Some(next);
@@ -138,6 +138,17 @@ impl<'s> Iterator for AttributeValueParts<'s> {
 
         (!self.ahead.is_empty()).then(|| std::mem::take(&mut self.ahead))
     }
+}
+
+/// Punctuation that djot.js resolves after a backslash in an attribute value.
+fn djot_value_escape(c: u8) -> bool {
+    matches!(
+        c,
+        b'.' | b',' | b'\\' | b'/' | b'#' | b'!' | b'$' | b'%' | b'^' | b'&'
+            | b'*' | b';' | b':' | b'{' | b'}' | b'=' | b'-' | b'_'
+            | b'`' | b'~' | b'+' | b'[' | b']' | b'(' | b')' | b'\'' | b'"'
+            | b'?' | b'|'
+    )
 }
 
 /// The kind of an element within an attribute set.

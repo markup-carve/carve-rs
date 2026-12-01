@@ -28,3 +28,15 @@ fn punctuation_in_shorthand_ids_reaches_each_host() {
         assert_eq!(imported(source), expected, "{source:?}");
     }
 }
+
+#[test]
+fn quoted_values_keep_backslashes_that_djot_does_not_escape() {
+    for (source, expected) in [
+        ("word{title=\"a\\@b\"}\n", "[word]{title=\"a\\\\@b\"}\n"),
+        ("[word]{title=\"a\\<b\"}\n", "[word]{title=\"a\\\\<b\"}\n"),
+        ("*word*{title=\"a\\>b\"}\n", "*word*{title=\"a\\\\>b\"}\n"),
+        ("word{title=\"a\\.b\"}\n", "[word]{title=a.b}\n"),
+    ] {
+        assert_eq!(imported(source), expected, "{source:?}");
+    }
+}
