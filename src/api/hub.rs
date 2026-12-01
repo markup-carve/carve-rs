@@ -1586,6 +1586,34 @@ fn djot_events(
     }
 }
 
+fn push_djot_raw_inline(
+    events: &mut Vec<crate::jotdown::Event<'_>>,
+    format: &str,
+    text: &str,
+    inside_image: bool,
+) {
+    use crate::jotdown::{Attributes, Container, Event};
+    if inside_image {
+        events.push(Event::Str(text.to_owned().into()));
+        return;
+    }
+    let span = format!(
+        r#"<span data-carve-raw="{}">{}</span>"#,
+        escape(format),
+        escape(text)
+    );
+    events.push(Event::Start(
+        Container::RawInline {
+            format: "html".into(),
+        },
+        Attributes::new(),
+    ));
+    events.push(Event::Str(span.into()));
+    events.push(Event::End(Container::RawInline {
+        format: "html".into(),
+    }));
+}
+
 /// Djot to HTML with jotdown; raw content of every format is carried as in
 /// Markdown, a start of 0 is kept (C2-B-041), and generated ids are
 /// left out.
@@ -1600,6 +1628,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let mut has_section_carrier = false;
     let mut note_depth = 0usize;
     let has_image = input.contains("![");
+    let mut image_depth = 0usize;
     let mut raw: Option<(String, String)> = None;
     let mut parser = djot_events(input).peekable();
     while let Some(mut event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
@@ -1622,21 +1651,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
                     raw = None;
                 }
                 Event::End(Container::RawInline { .. }) => {
-                    let span = format!(
-                        r#"<span data-carve-raw="{}">{}</span>"#,
-                        escape(format),
-                        escape(text)
-                    );
-                    events.push(Event::Start(
-                        Container::RawInline {
-                            format: "html".into(),
-                        },
-                        Attributes::new(),
-                    ));
-                    events.push(Event::Str(span.into()));
-                    events.push(Event::End(Container::RawInline {
-                        format: "html".into(),
-                    }));
+                    push_djot_raw_inline(&mut events, format, text, image_depth > 0);
                     raw = None;
                 }
                 _ => {}
@@ -1673,6 +1688,14 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             Event::Start(c @ Container::List { kind, tight }, mut attrs) => {
                 mark_djot_list(kind, tight, &mut attrs);
                 events.push(Event::Start(c, attrs));
+            }
+            other @ Event::Start(Container::Image(..), _) => {
+                image_depth += 1;
+                events.push(other);
+            }
+            other @ Event::End(Container::Image(..)) => {
+                image_depth = image_depth.saturating_sub(1);
+                events.push(other);
             }
             other => {
                 note_depth = djot_note_depth(&other, note_depth);
