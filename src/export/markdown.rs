@@ -2488,7 +2488,7 @@ fn body_aligns(node: &Value) -> Vec<Option<&str>> {
 /// The alignment row cell of a column.
 fn align_cell(column: Option<&Value>, fallback: Option<&str>) -> &'static str {
     let value = column
-        .and_then(|c| sv(c, "align").or_else(|| sv(c, "resolvedAlign")))
+        .and_then(|c| sv(c, "resolvedAlign").or_else(|| sv(c, "align")))
         .or(fallback);
     match value {
         Some("left") => ":---",
