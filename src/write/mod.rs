@@ -2455,7 +2455,7 @@ fn pass_settled<'t>(
     reported: usize,
     reads: GroupReads<'_>,
 ) -> bool {
-    if w.sp.losses.len() == reported {
+    if w.sp.losses.len() == reported || only_atom_attributes_lost(w, reported) {
         return true;
     }
     let source = group_source(w, first);
@@ -2465,6 +2465,18 @@ fn pass_settled<'t>(
     // C2-W-075: a key difference in the temporary form is no loss if verbatim references read back.
     // A missing node still sends the group to the reported-opener rounds (carve#7199).
     only_keys_lost(w, reported) && verbatim_settles(w, group, first && !w.blank_first, reads)
+}
+
+/// C2-I-036, C2-W-117 (carve-js `onlyAtomAttributeLosses`): the attributes of no-host atoms spell no other
+/// source, so losing only those settles the group.
+fn only_atom_attributes_lost(w: &Writer<'_>, reported: usize) -> bool {
+    w.sp.losses.get(reported..).is_some_and(|losses| {
+        losses.iter().all(|loss| {
+            loss.code == "field-unspellable"
+                && loss.node.is_some_and(|n| w.atom_attr_nodes.contains(&n))
+                && matches!(loss.step.as_deref(), Some("/attrs" | "/lang" | "/dir"))
+        })
+    })
 }
 
 fn only_keys_lost(w: &Writer<'_>, reported: usize) -> bool {
@@ -4970,10 +4982,18 @@ fn holds_mark(n: V<'_>, mark: char) -> bool {
 
 /// C2-W-002: whether `actual` is `expected` for the readback check (C2-A-193).
 fn writer_equal(expected: V<'_>, actual: V<'_>) -> bool {
-    node::trees_equal(expected, actual)
+    if node::trees_equal(expected, actual)
         || extension::source_core_equivalent(expected, Some(actual))
-        || (node::holds_standard_data(expected)
-            && node::trees_equal(&node::without_standard_data(expected), actual))
+    {
+        return true;
+    }
+    // C2-I-036, C2-W-117: the writer leaves the attributes of a no-host atom out and reports them.
+    if node::holds_atom_attributes(expected) {
+        let bare = node::without_atom_attributes(expected);
+        return writer_equal((&bare).into(), actual);
+    }
+    (node::holds_standard_data(expected)
+        && node::trees_equal(&node::without_standard_data(expected), actual))
         || extension::with_core_inlines(expected).is_some_and(|e| node::trees_equal(&e, actual))
 }
 

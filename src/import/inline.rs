@@ -226,7 +226,8 @@ impl Cx {
             edge_space
         };
         let leading = trim_leading(&mut children, edge);
-        let trailing = trim_trailing(&mut children, edge);
+        let mut dropped = Vec::new();
+        let trailing = trim_trailing(&mut children, edge, &mut dropped);
         if leading || trailing {
             let raw: Vec<Id> = if self.dom.is_element(host) {
                 self.kids(host)
@@ -239,6 +240,10 @@ impl Cx {
                 Code::WhitespaceNormalized,
                 "Whitespace at the edge of a block removed",
             );
+            let fallback = raw.last().copied().unwrap_or(host);
+            for br in &dropped {
+                self.report_dropped_break(br, fallback);
+            }
         }
         children
     }
@@ -387,7 +392,7 @@ impl Cx {
 
     fn leaf_inline(&mut self, id: Id) -> Option<Vec<Value>> {
         Some(match self.dom.tag(id)? {
-            "br" => vec![obj! { "type" => "hard_break" }],
+            "br" => vec![self.html_break(id)],
             "img" => self.html_image(id),
             "math" => self.html_math(id),
             "ruby" => self.html_ruby(id),
@@ -399,6 +404,35 @@ impl Cx {
             }
             _ => return None,
         })
+    }
+
+    /// C2-M-052: a `<br>` keeps its attributes on the hard break (carve#7250).
+    fn html_break(&mut self, id: Id) -> Value {
+        let mut m = node("hard_break");
+        self.plain_attrs(id).apply(&mut m);
+        if m.len() > 1 {
+            let at = serde_json::Number::from(self.break_sources.len());
+            m.insert(BREAK_SOURCE.into(), Value::Number(at));
+            self.break_sources.push(id);
+        }
+        Value::Object(m)
+    }
+
+    /// carve#7250: reports what C2-M-052 kept on a break the import then removes.
+    pub(crate) fn report_dropped_break(&mut self, br: &Value, fallback: Id) {
+        let at = br
+            .get(BREAK_SOURCE)
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .and_then(|n| self.break_sources.get(n).copied())
+            .unwrap_or(fallback);
+        for name in break_attribute_names(br) {
+            self.report(
+                at,
+                Code::AttributeDropped,
+                format!("Attribute {name} of br dropped"),
+            );
+        }
     }
 
     /// C2-M-069: an inline node that needs content and has none is dropped,
@@ -1533,12 +1567,16 @@ fn trim_leading(children: &mut Vec<Value>, edge_space: fn(char) -> bool) -> bool
     trimmed
 }
 
-fn trim_trailing(children: &mut Vec<Value>, edge_space: fn(char) -> bool) -> bool {
+fn trim_trailing(
+    children: &mut Vec<Value>,
+    edge_space: fn(char) -> bool,
+    dropped: &mut Vec<Value>,
+) -> bool {
     let mut trimmed = false;
     while let Some(last) = children.last_mut() {
         match ty(last) {
             "soft_break" | "hard_break" => {
-                children.pop();
+                dropped.extend(children.pop());
             }
             "text" => {
                 let value = str_of(last);
@@ -1558,6 +1596,57 @@ fn trim_trailing(children: &mut Vec<Value>, edge_space: fn(char) -> bool) -> boo
         trimmed = true;
     }
     trimmed
+}
+
+/// The internal key of an attributed hard break naming its `<br>`, removed before the tree leaves the importer.
+pub(crate) const BREAK_SOURCE: &str = "\u{0}br";
+
+/// The attribute names C2-M-052 kept on a hard break, in the order carve-js reports them.
+fn break_attribute_names(node: &Value) -> Vec<String> {
+    if ty(node) != "hard_break" {
+        return Vec::new();
+    }
+    let mut names = Vec::new();
+    for field in ["lang", "dir"] {
+        if node.get(field).is_some() {
+            names.push(field.to_string());
+        }
+    }
+    let Some(attrs) = node.get("attrs") else {
+        return names;
+    };
+    if attrs.get("id").is_some() {
+        names.push("id".into());
+    }
+    if attrs.get("classes").is_some() {
+        names.push("class".into());
+    }
+    for pair in attrs
+        .get("keyValues")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(key) = pair.get(0).and_then(Value::as_str) {
+            names.push(key.to_string());
+        }
+    }
+    names
+}
+
+/// Removes [`BREAK_SOURCE`] from every hard break below `nodes`.
+pub(crate) fn strip_break_sources(nodes: &mut [Value]) {
+    let mut pending: Vec<&mut Value> = nodes.iter_mut().collect();
+    while let Some(v) = pending.pop() {
+        match v {
+            Value::Array(items) => pending.extend(items.iter_mut()),
+            Value::Object(m) => {
+                m.remove(BREAK_SOURCE);
+                pending.extend(m.values_mut());
+            }
+            _ => {}
+        }
+    }
 }
 
 pub(crate) fn footnote_key(fragment: &str) -> String {

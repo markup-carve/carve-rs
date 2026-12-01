@@ -22,6 +22,17 @@ These 0.1 root items keep their names in 0.2 and moved under `carve::api`:
 
 Each options type now goes to a factory in `api::extensions` (`autolink`, `external_links`, `heading_numbers`, `fenced_render`, `wikilinks` and the rest), which returns a `Bundle` for `Carve::register`.
 
+## `Document::summary`
+
+`Document::summary()` is `api::Tree::summary()`. It returns `api::TreeSummary`, four counts that format with bounded output however deep the tree is, and it does not walk descendants:
+
+| 0.1 `DocumentSummary` | 0.2 `TreeSummary` |
+|---|---|
+| `root_blocks` | `root_blocks`: every direct child of the document |
+| `footnote_definitions` | `footnote_definitions`: direct `footnote` children |
+| `frontmatter_entries` | `frontmatter_blocks`: direct `frontmatter` children. 0.2 frontmatter is not parsed into entries |
+| `source_bytes` | `source_bytes`: the tree's `srcByteLength`, the input's UTF-8 length after `api::parse`, zero for a decoded tree without it |
+
 ## `carve::profile` is a different module
 
 In 0.1, `carve::profile` was the profile filter: the `Profile` type and the link policy that ran before rendering. In 0.2, `carve::profile` is the stage-timing hook module of the `bench/` timing program. It exists only with the `profile` Cargo feature, which is off by default, and it is no host API. The profile is now the `Options::profile` field (`api::Profile`), and the link policy is the `api::extensions::link_policy` factory.
@@ -59,7 +70,8 @@ In 0.1, `carve::profile` was the profile filter: the `Profile` type and the link
 | `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `ImportFormat::Html` and `ImportOptions` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, call `Carve::import_document_with_node_budget` with `max_nodes`; the JSON option is `maxNodes`. Overflow is `Error::ImportLimit`. The old `max_depth` is `Carve::import_document_with_budget` with `ImportBudget { max_nodes, max_depth }` (JSON `maxDepth`); overflow is `Error::ImportDepthLimit` |
 | `HtmlImportAdapter` | `api::ImportAdapter` |
 | `markdown_import`, `markdown_to_ast`, `markdown_to_carve`, `try_markdown_to_carve`, `migrate_markdown`, `djot_migrate`, `SourceFormat` | `api::import_document` or `Carve::import_from` with `ImportFormat::Markdown`, `Gfm` or `Djot` |
-| `migrate_case_only_references`, `migration_raw_heading_ids`, `fragment_fixup_diagnostic` | gone: the import decides these itself and reports them in `Imported::diagnostics` |
+| `migrate_case_only_references` | gone from this crate, which has no 0.1 engine to read 0.1 source. Run `carve upgrade --migrate` of the JavaScript engine (`npm install -g @markup-carve/carve`) on each stored 0.1 file: it respells a cross-reference or reference label that misses its only target by case, record `case-reference` (U-429 of [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md)). On 0.2 source, `api::lint` reports such references |
+| `migration_raw_heading_ids`, `fragment_fixup_diagnostic` | gone: the import decides these itself and reports them in `Imported::diagnostics` |
 | `MigrationReport`, `MigrationDiagnostic`, `MigrationConfidence`, `MigrationFidelity`, `ImportConfidence`, `ImportFidelity`, `conversion_diagnostics`, `ConversionDiagnostic`, `ConversionDiagnosticCode`, `ConversionDiagnostics`, `ConversionPos`, `to_conversion_diagnostics_json`, `DEFAULT_MAX_CONVERSION_DIAGNOSTICS` | `Imported::diagnostics` and `suppressed_diagnostics`; the directory run writes `migration-report.json` |
 | `bbcode_migrate`, `BbcodeImportError`, `BBCODE_MAX_INPUT_LENGTH` | gone: BBCode import stays in carve-js |
 | `CarveExtension`, `BeforeRenderContext`, `BlockMatch`, `InlineMatch`, `MatcherContext`, `StaticRenderers` | `api::Extension`, `ExtensionDeclaration`, `Renderer`, `RenderContext` and `DocumentTransform`, registered with `Carve::register_extension` (provisional) |

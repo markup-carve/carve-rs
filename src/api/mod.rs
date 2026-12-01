@@ -198,6 +198,21 @@ pub struct Tree {
     json_source_len: Option<usize>,
 }
 
+/// Root counts of a [`Tree`] for logging, from [`Tree::summary`]. Its size and
+/// its `Debug` output stay fixed however deep the tree is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TreeSummary {
+    /// Direct children of the document; descendants are not counted.
+    pub root_blocks: usize,
+    /// Direct `footnote` children of the document.
+    pub footnote_definitions: usize,
+    /// Direct `frontmatter` children of the document.
+    pub frontmatter_blocks: usize,
+    /// The recorded `srcByteLength`, zero for a tree without one.
+    pub source_bytes: usize,
+}
+
 /// The owned AST, or the importer's JSON value decoded on first use: an
 /// import whose caller reads only the source never pays the decode.
 #[derive(Debug)]
@@ -271,6 +286,30 @@ impl Tree {
     #[must_use]
     pub fn document(&self) -> &Document {
         self.document.get()
+    }
+
+    /// Counts the root collections without walking descendants or reading
+    /// node content; log this instead of the recursive `Debug` of the tree.
+    #[must_use]
+    pub fn summary(&self) -> TreeSummary {
+        let doc = self.document();
+        let (mut footnote_definitions, mut frontmatter_blocks) = (0, 0);
+        for node in &doc.children {
+            match node {
+                crate::ast::owned::Node::Footnote(_) => footnote_definitions += 1,
+                crate::ast::owned::Node::Frontmatter(_) => frontmatter_blocks += 1,
+                _ => {}
+            }
+        }
+        TreeSummary {
+            root_blocks: doc.children.len(),
+            footnote_definitions,
+            frontmatter_blocks,
+            source_bytes: doc
+                .src_byte_length
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0),
+        }
     }
 
     /// The JSON wire form of the tree.

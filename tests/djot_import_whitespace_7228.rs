@@ -13,6 +13,15 @@ fn imported(input: &str) -> carve::api::Imported {
         .unwrap()
 }
 
+fn whitespace_messages(input: &str) -> Vec<String> {
+    imported(input)
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == "import-whitespace-normalized")
+        .map(|entry| entry.message.clone())
+        .collect()
+}
+
 #[test]
 fn reports_unspellable_djot_whitespace() {
     let cases = [
@@ -153,22 +162,17 @@ fn raw_image_text_keeps_its_space_without_a_false_loss() {
     assert_eq!(messages, ["Djot extra soft break removed"]);
 }
 
+/// carve#7278: a lone CR is a line break, so these read as their LF twins.
 #[test]
-fn original_cr_block_structure_keeps_extra_break_losses() {
+fn cr_block_structure_reads_as_lf() {
     for (input, source) in [
-        ("# a\r{}\rb\r", "= a\n  b\n"),
-        ("- a\r{}\rb\r", "- a\n  b\n"),
-        ("> a\r{}\rb\r", "> a\n> b\n"),
+        ("# a\r{}\rb\r", "= a\n\nb\n"),
+        ("- a\r{}\rb\r", "- a\n\nb\n"),
+        ("> a\r{}\rb\r", "> a\n\nb\n"),
     ] {
         let result = imported(input);
         assert_eq!(result.source, source, "{input:?}");
-        let messages: Vec<_> = result
-            .diagnostics
-            .iter()
-            .filter(|entry| entry.code == "import-whitespace-normalized")
-            .map(|entry| entry.message.as_str())
-            .collect();
-        assert_eq!(messages, ["Djot extra soft break removed"], "{input:?}");
+        assert!(whitespace_messages(input).is_empty(), "{input:?}");
     }
     let terminal = imported("# a\r");
     assert!(
@@ -236,41 +240,28 @@ fn multiple_cr_losses_keep_their_order() {
     for (input, expected) in [
         (
             "word \rnext\r{}\r",
-            [
+            &[
                 "Djot plain space before a soft break removed",
                 "Djot trailing soft break removed",
-            ],
+            ][..],
         ),
         (
             "word\r{}\rnext\r{}\r",
-            [
+            &[
                 "Djot extra soft break removed",
                 "Djot trailing soft break removed",
             ],
         ),
         (
             "word \r{}\rmore \r{}\r",
-            [
+            &[
                 "Djot plain space before a soft break removed",
                 "Djot plain space before a soft break removed",
             ],
         ),
-        (
-            "{}\ra\r{}\r",
-            [
-                "Djot leading soft break removed",
-                "Djot trailing soft break removed",
-            ],
-        ),
+        ("{}\ra\r{}\r", &["Djot trailing soft break removed"]),
     ] {
-        let result = imported(input);
-        let messages: Vec<_> = result
-            .diagnostics
-            .iter()
-            .filter(|entry| entry.code == "import-whitespace-normalized")
-            .map(|entry| entry.message.as_str())
-            .collect();
-        assert_eq!(messages, expected, "{input:?}");
+        assert_eq!(whitespace_messages(input), expected, "{input:?}");
     }
 }
 
@@ -284,7 +275,7 @@ fn terminal_cr_outside_its_block_has_no_trailing_loss() {
             .filter(|entry| entry.code == "import-whitespace-normalized")
             .map(|entry| entry.message.as_str())
             .collect();
-        assert_eq!(messages, ["Djot extra soft break removed"], "{input:?}");
+        assert_eq!(messages, ["Djot trailing soft break removed"], "{input:?}");
     }
 }
 
@@ -295,31 +286,22 @@ fn cr_blank_lines_and_mixed_endings_match_djot_loss_reports() {
         ("word \r\rnext\r", None),
         ("a\r\t\rb\r", None),
         ("a\r  \rb\r", None),
-        ("# a\r{}\r\r", Some("Djot trailing soft break removed")),
-        ("# a\r\n{}\r\r", Some("Djot trailing soft break removed")),
-        (
-            "> a \r\n{}\r\r",
-            Some("Djot plain space before a soft break removed"),
-        ),
-        ("{}\r{}\r\r", Some("Djot leading soft break removed")),
-        ("{}\r{}\r", Some("Djot leading soft break removed")),
-        ("{}\n{.x}\r{%x%}\r", Some("Djot leading soft break removed")),
+        ("# a\r{}\r\r", None),
+        ("# a\r\n{}\r\r", None),
+        ("> a \r\n{}\r\r", None),
+        ("{}\r{}\r\r", None),
+        ("{}\r{}\r", None),
+        ("{}\n{.x}\r{%x%}\r", None),
         ("{}\r\r{}\r", None),
         ("{}\n{}\r\r", None),
         ("word\r{}\n{}\r\r", Some("Djot extra soft break removed")),
         ("word\r{}\n{}\r", Some("Djot extra soft break removed")),
-        (
-            "> a\r\n{}\r{.x}\r",
-            Some("Djot trailing soft break removed"),
-        ),
+        ("> a\r\n{}\r{.x}\r", None),
         (
             "# h\r\n\r\nword\r{}\r{}\r",
             Some("Djot extra soft break removed"),
         ),
-        (
-            "# h\r\n\r\n{}\r{.x}\r",
-            Some("Djot leading soft break removed"),
-        ),
+        ("# h\r\n\r\n{}\r{.x}\r", None),
         ("# a\r{}\n{}\r\r", None),
         ("- a\r{}\n{}\r\r", None),
         ("> a\r{}\n{}\r\r", None),
@@ -340,49 +322,18 @@ fn cr_blank_lines_and_mixed_endings_match_djot_loss_reports() {
 }
 
 #[test]
-fn separate_eventless_attribute_blocks_keep_both_losses() {
-    let result = imported("{}\r{}\n\n{.x}\r{.y}\r");
-    let messages: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter(|entry| entry.code == "import-whitespace-normalized")
-        .map(|entry| entry.message.as_str())
-        .collect();
-    assert_eq!(
-        messages,
-        [
-            "Djot leading soft break removed",
-            "Djot leading soft break removed"
-        ]
-    );
+fn separate_eventless_attribute_blocks_report_nothing() {
+    assert!(whitespace_messages("{}\r{}\n\n{.x}\r{.y}\r").is_empty());
 }
 
 #[test]
-fn eventless_attribute_loss_combines_with_rendered_text_loss() {
-    for (input, expected) in [
-        (
-            "word \nnext\n\n{}\r{}\r",
-            [
-                "Djot plain space before a soft break removed",
-                "Djot leading soft break removed",
-            ],
-        ),
-        (
-            "{}\r{}\n\nword \nnext\n",
-            [
-                "Djot leading soft break removed",
-                "Djot plain space before a soft break removed",
-            ],
-        ),
-    ] {
-        let result = imported(input);
-        let messages: Vec<_> = result
-            .diagnostics
-            .iter()
-            .filter(|entry| entry.code == "import-whitespace-normalized")
-            .map(|entry| entry.message.as_str())
-            .collect();
-        assert_eq!(messages, expected, "{input:?}");
+fn attribute_lines_read_as_lf_beside_rendered_text_loss() {
+    for input in ["word \nnext\n\n{}\r{}\r", "{}\r{}\n\nword \nnext\n"] {
+        assert_eq!(
+            whitespace_messages(input),
+            ["Djot plain space before a soft break removed"],
+            "{input:?}"
+        );
     }
 }
 
@@ -398,48 +349,26 @@ fn code_fence_braces_do_not_report_attribute_loss() {
 }
 
 #[test]
-fn eventless_attribute_loss_survives_another_leading_loss() {
-    let result = imported("{}\r{}\n\n{}{}\nnext\n");
-    let messages: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter(|entry| entry.code == "import-whitespace-normalized")
-        .map(|entry| entry.message.as_str())
-        .collect();
+fn attribute_lines_read_as_lf_beside_another_leading_loss() {
     assert_eq!(
-        messages,
-        [
-            "Djot leading soft break removed",
-            "Djot leading soft break removed"
-        ]
+        whitespace_messages("{}\r{}\n\n{}{}\nnext\n"),
+        ["Djot leading soft break removed"]
     );
 }
 
 #[test]
-fn mixed_heading_breaks_do_not_become_trailing_losses() {
-    let result = imported("# h\n{.x}\r{}\ra\r\n{%x%}\r\n");
-    let messages: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter(|entry| entry.code == "import-whitespace-normalized")
-        .map(|entry| entry.message.as_str())
-        .collect();
-    assert_eq!(messages, ["Djot extra soft break removed"]);
+fn mixed_heading_breaks_read_as_lf() {
+    assert_eq!(
+        whitespace_messages("# h\n{.x}\r{}\ra\r\n{%x%}\r\n"),
+        ["Djot trailing soft break removed"]
+    );
 }
 
 #[test]
-fn original_leading_loss_survives_normalized_mixed_breaks() {
-    let result = imported("{}\ra\r{}\nnext\r{%x%}\r");
-    let messages: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter(|entry| entry.code == "import-whitespace-normalized")
-        .map(|entry| entry.message.as_str())
-        .collect();
+fn leading_attribute_line_reads_as_lf_with_mixed_breaks() {
     assert_eq!(
-        messages,
+        whitespace_messages("{}\ra\r{}\nnext\r{%x%}\r"),
         [
-            "Djot leading soft break removed",
             "Djot extra soft break removed",
             "Djot trailing soft break removed"
         ]
@@ -447,19 +376,11 @@ fn original_leading_loss_survives_normalized_mixed_breaks() {
 }
 
 #[test]
-fn eventless_loss_stays_between_rendered_losses() {
-    let result = imported("word \nnext\n\n{}\r{}\r\n\nword\n{}\nnext\n");
-    let messages: Vec<_> = result
-        .diagnostics
-        .iter()
-        .filter(|entry| entry.code == "import-whitespace-normalized")
-        .map(|entry| entry.message.as_str())
-        .collect();
+fn attribute_lines_between_rendered_losses_read_as_lf() {
     assert_eq!(
-        messages,
+        whitespace_messages("word \nnext\n\n{}\r{}\r\n\nword\n{}\nnext\n"),
         [
             "Djot plain space before a soft break removed",
-            "Djot leading soft break removed",
             "Djot extra soft break removed"
         ]
     );

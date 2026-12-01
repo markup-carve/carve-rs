@@ -846,6 +846,52 @@ pub fn holds_standard_data(n: V<'_>) -> bool {
 }
 
 /// `n` without the standard data namespaces (C2-A-193).
+/// C2-I-036, C2-W-117: whether a node that hosts no attribute block carries attributes the writer leaves out.
+pub fn holds_atom_attributes(n: V<'_>) -> bool {
+    let mut pending = vec![n];
+    while let Some(v) = pending.pop() {
+        if let Some(items) = v.as_array() {
+            pending.extend(items.iter());
+            continue;
+        }
+        if !v.is_object() {
+            continue;
+        }
+        if super::inline::NO_HOSTS.contains(&ty(v))
+            && ["attrs", "lang", "dir"].iter().any(|f| v.get(f).is_some())
+        {
+            return true;
+        }
+        v.each(&mut |_, child| pending.push(child));
+    }
+    false
+}
+
+/// `n` without the attributes of the atoms that host none (C2-I-036).
+pub fn without_atom_attributes(n: V<'_>) -> Value {
+    let mut copy = n.to_value();
+    strip_atom_attributes(&mut copy);
+    copy
+}
+
+fn strip_atom_attributes(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            if m.get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|t| super::inline::NO_HOSTS.contains(&t))
+            {
+                for field in ["attrs", "lang", "dir"] {
+                    m.remove(field);
+                }
+            }
+            m.values_mut().for_each(strip_atom_attributes);
+        }
+        Value::Array(a) => a.iter_mut().for_each(strip_atom_attributes),
+        _ => {}
+    }
+}
+
 pub fn without_standard_data(n: V<'_>) -> Value {
     let mut copy = n.to_value();
     strip_data(&mut copy);

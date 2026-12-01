@@ -942,7 +942,11 @@ impl Cx {
                 let last = kids.iter().skip(i + 1).all(|&k| self.html_blank(k));
                 // carve#6786: keep the break where the line cannot be written without it.
                 if last || needs_hard_break(&children) {
-                    children.push(obj! { "type" => "hard_break" });
+                    let mut br = node("hard_break");
+                    self.plain_attrs(child).apply(&mut br);
+                    children.push(Value::Object(br));
+                } else {
+                    self.report_break_attributes(child);
                 }
                 lines.push(parent("line", children));
                 if last {
@@ -961,6 +965,27 @@ impl Cx {
             .without_classes(&["line-block"])
             .apply(&mut m);
         Value::Object(m)
+    }
+
+    /// carve#7250: a `<br>` the import leaves no hard break for drops what C2-M-052 would have kept on it.
+    fn report_break_attributes(&mut self, id: Id) {
+        let names: Vec<String> = self
+            .dom
+            .attrs(id)
+            .iter()
+            .filter(|(name, value)| {
+                !super::attrs::is_carrier(name)
+                    && super::attrs::dropped_attribute(name, value).is_none()
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in names {
+            self.report(
+                id,
+                Code::AttributeDropped,
+                format!("Attribute {name} of br dropped"),
+            );
+        }
     }
 
     fn html_blank(&self, id: Id) -> bool {
@@ -1598,13 +1623,17 @@ impl Cx {
 
     fn cell_inline(&mut self, id: Id) -> Vec<Value> {
         let mut children = self.inline_children(id);
-        let changed = flatten_breaks(&mut children);
+        let mut dropped = Vec::new();
+        let changed = flatten_breaks(&mut children, &mut dropped);
         if changed {
             self.report(
                 id,
                 Code::WhitespaceNormalized,
                 "HTML table cell line break read as a space",
             );
+            for br in &dropped {
+                self.report_dropped_break(br, id);
+            }
         }
         coalesce(children)
     }
@@ -2242,35 +2271,43 @@ fn percent_width(value: &str) -> Option<f64> {
 }
 
 /// C2-M-038: breaks in a cell become spaces, through every inline container.
-fn flatten_breaks(children: &mut [Value]) -> bool {
+fn flatten_breaks(children: &mut [Value], dropped: &mut Vec<Value>) -> bool {
     let mut changed = false;
-    let mut pending: Vec<&mut Value> = children.iter_mut().collect();
-    while let Some(child) = pending.pop() {
-        match ty(child) {
-            "soft_break" | "hard_break" => {
-                *child = obj! { "type" => "text", "value" => " " };
-                changed = true;
-            }
-            "ruby" => {
-                for pair in child
-                    .get_mut("pairs")
-                    .and_then(Value::as_array_mut)
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Some(m) = pair.as_object_mut() {
-                        for (k, v) in m.iter_mut() {
-                            if k == "base" || k == "annotation" {
-                                pending.extend(v.as_array_mut().into_iter().flatten());
+    // Groups in carve-js order: each group front to back, nested groups last in, first out.
+    let mut pending: Vec<&mut [Value]> = vec![children];
+    while let Some(group) = pending.pop() {
+        for child in group.iter_mut() {
+            match ty(child) {
+                "soft_break" | "hard_break" => {
+                    let text = obj! { "type" => "text", "value" => " " };
+                    dropped.push(std::mem::replace(child, text));
+                    changed = true;
+                }
+                "ruby" => {
+                    for pair in child
+                        .get_mut("pairs")
+                        .and_then(Value::as_array_mut)
+                        .into_iter()
+                        .flatten()
+                    {
+                        // carve-js pushes `base`, then `annotation`; the sorted keys come the other way.
+                        if let Some(m) = pair.as_object_mut() {
+                            let mut parts: Vec<(&super::value::Key, &mut Value)> = m
+                                .iter_mut()
+                                .filter(|(k, _)| k.as_str() == "base" || k.as_str() == "annotation")
+                                .collect();
+                            parts.reverse();
+                            for (_, v) in parts {
+                                pending.extend(v.as_array_mut().map(Vec::as_mut_slice));
                             }
                         }
                     }
                 }
-            }
-            "citation_group" => {}
-            _ => {
-                if let Some(list) = child.get_mut("children").and_then(Value::as_array_mut) {
-                    pending.extend(list.iter_mut());
+                "citation_group" => {}
+                _ => {
+                    if let Some(list) = child.get_mut("children").and_then(Value::as_array_mut) {
+                        pending.push(list.as_mut_slice());
+                    }
                 }
             }
         }
