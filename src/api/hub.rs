@@ -1551,8 +1551,14 @@ fn next_djot_event<'s>(
     source: &'s str,
 ) -> Option<crate::jotdown::Event<'s>> {
     use crate::jotdown::{Container, Event};
-    let (event, span) = parser.next()?;
+    let (mut event, span) = parser.next()?;
     notes.see(&event, &span, source);
+    if let Event::Str(text) = &mut event
+        && text.starts_with('>')
+        && let Some(prefix) = rejected_crlf_indent(source, span.start)
+    {
+        *text = format!("{prefix}{text}").into();
+    }
     // An empty Djot code event cannot be spelled as a Carve code span. Keep
     // its source marker as text before the HTML importer drops empty code.
     if matches!(event, Event::Start(Container::Verbatim, _))
@@ -1562,6 +1568,40 @@ fn next_djot_event<'s>(
         return Some(Event::Str(source[span].into()));
     }
     Some(event)
+}
+
+/// Djot keeps the authored indentation of a refused attribute's quoted CRLF
+/// continuation as text. The block reader has already removed that prefix.
+fn rejected_crlf_indent(source: &str, at: usize) -> Option<&str> {
+    let line_start = source.get(..at)?.rfind('\n')? + 1;
+    let prefix = source.get(line_start..at)?;
+    if prefix.is_empty() || !prefix.bytes().all(|c| matches!(c, b' ' | b'\t')) {
+        return None;
+    }
+    let before = source.get(..line_start - 1)?;
+    if !before.ends_with('\r') {
+        return None;
+    }
+    let previous = before.rsplit('\n').next()?;
+    rejected_list_comment(previous).then_some(prefix)
+}
+
+fn rejected_list_comment(previous: &str) -> bool {
+    let mut line = previous.trim_start();
+    while let Some(rest) = line.strip_prefix('>') {
+        line = rest.trim_start();
+    }
+    let Some(marker_end) = line.find(char::is_whitespace) else {
+        return false;
+    };
+    let (marker, body) = line.split_at(marker_end);
+    let bullet = matches!(marker, "-" | "+" | "*");
+    let ordered = marker
+        .strip_suffix('.')
+        .or_else(|| marker.strip_suffix(')'))
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
+    let body = body.trim_start();
+    (bullet || ordered) && body.starts_with("{%") && !body.contains("%}")
 }
 
 /// The jotdown events with offsets: word attributes on the 0.1.17 word (carve#7055),

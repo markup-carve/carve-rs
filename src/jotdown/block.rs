@@ -643,13 +643,15 @@ impl<'s> TreeParser<'s> {
         lines: &mut [std::ops::Range<usize>],
     ) {
         // update spans, remove indentation / container prefix
-        lines.iter_mut().skip(1).for_each(|sp| {
+        lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
             let src_t = src.trim_matches(|c: char| c.is_ascii_whitespace());
             let whitespace = src_t.as_ptr() as usize - src.as_ptr() as usize;
             let skip = match k {
-                Kind::Blockquote { .. } => {
-                    if src_t == ">" {
+                Kind::Blockquote { literal, .. } => {
+                    if literal.contains(&index) {
+                        0
+                    } else if src_t == ">" {
                         whitespace + 1
                     } else if src_t.starts_with('>')
                         && src_t[1..].starts_with(|c: char| c.is_ascii_whitespace())
@@ -1005,7 +1007,7 @@ impl<'s> MeteredBlock<'s> {
                 };
                 span.end = span.start + 1;
             }
-            if let Kind::Blockquote { lazy }
+            if let Kind::Blockquote { lazy, .. }
             | Kind::ListItem { lazy, .. }
             | Kind::Definition { lazy, .. } = &mut kind
             {
@@ -1077,6 +1079,9 @@ enum Kind<'s> {
     },
     Blockquote {
         lazy: Lazy,
+        /// Indented quote-looking lines reparsed as literal content of a rejected attribute.
+        literal: Vec<usize>,
+        lines_seen: usize,
     },
     ListItem {
         indent: usize,
@@ -1195,6 +1200,8 @@ impl<'s> IdentifiedBlock<'s> {
                     Some((
                         Kind::Blockquote {
                             lazy: Lazy::default(),
+                            literal: Vec::new(),
+                            lines_seen: 1,
                         },
                         indent..(indent + 1),
                     ))
@@ -1501,8 +1508,13 @@ impl<'s> Kind<'s> {
                 has_closing_fence: true,
                 ..
             } => false,
-            Self::Blockquote { lazy } => {
+            Self::Blockquote { lazy, literal, lines_seen } => {
                 let next = IdentifiedBlock::new(line);
+                let indented = line.starts_with([' ', '\t']);
+                if indented && lazy.attributes && matches!(next.kind, Self::Blockquote { .. }) {
+                    literal.push(*lines_seen);
+                }
+                *lines_seen += 1;
                 match next.kind {
                     Self::Blockquote { .. } => {
                         lazy.step(&line[next.span.end..]);
