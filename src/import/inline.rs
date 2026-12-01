@@ -773,7 +773,7 @@ impl Cx {
         m.insert("display".into(), display.into());
         m.insert("value".into(), inner.into());
         mapped.apply(&mut m);
-        Some(vec![Value::Object(m)])
+        Some(self.non_empty(vec![Value::Object(m)], id))
     }
 
     /// C2-M-117: a line edge of a math value keeps only the whitespace a parse keeps there (C2-I-002).
@@ -896,7 +896,10 @@ impl Cx {
         if let Some(source) = source {
             let display = self.dom.attr(id, "display") == Some("block");
             let source = self.math_value(&source, id);
-            return vec![obj! { "type" => "math", "display" => display, "value" => source }];
+            return self.non_empty(
+                vec![obj! { "type" => "math", "display" => display, "value" => source }],
+                id,
+            );
         }
         self.report(
             id,
@@ -1473,6 +1476,7 @@ fn holds(dom: &super::dom::Dom, id: Id, raw_html: bool) -> bool {
 
 const NEEDS_CONTENT: &[&str] = &[
     "code",
+    "math",
     "emphasis",
     "strong",
     "strike",
