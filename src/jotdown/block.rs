@@ -213,6 +213,8 @@ struct TreeParser<'s> {
     /// The previous block element was a blank line.
     prev_blankline: bool,
     prev_loose: bool,
+    /// Depth of the previous paragraph, for a blank between paragraphs in one item.
+    prev_paragraph_depth: Option<usize>,
     attr_start: Option<usize>,
     /// Stack of currently open lists.
     open_lists: Vec<OpenList>,
@@ -234,6 +236,7 @@ impl<'s> TreeParser<'s> {
             src,
             prev_blankline: false,
             prev_loose: false,
+            prev_paragraph_depth: None,
             attr_start: None,
             open_lists: Vec::new(),
             alignments: Vec::new(),
@@ -301,12 +304,21 @@ impl<'s> TreeParser<'s> {
 
     /// Recursively parse a block and all of its children. Return number of lines the block uses.
     fn parse_block(&mut self, lines: &mut [std::ops::Range<usize>], top_level: bool) -> usize {
+        let list_marker = self.open_lists.last().and_then(|list| {
+            if usize::from(list.depth) != self.open.len() {
+                return None;
+            }
+            match list.ty_start {
+                ListType::Unordered(marker) => Some(marker),
+                _ => None,
+            }
+        });
         if let Some(MeteredBlock {
             mut kind,
             span: mut span_start,
             mut line_count,
             mut raw_line,
-        }) = MeteredBlock::new(lines.iter().map(|sp| &self.src[sp.clone()]))
+        }) = MeteredBlock::new(lines.iter().map(|sp| &self.src[sp.clone()]), list_marker)
         {
             // carve-rs: a later line of an attribute block stands right of its brace in the source,
             // which inside a list item the stripped lines do not show (djot.js).
@@ -428,7 +440,8 @@ impl<'s> TreeParser<'s> {
                 if self.prev_blankline {
                     if let Some(OpenList { event, depth, .. }) = self.open_lists.last() {
                         if usize::from(*depth) >= self.open.len()
-                            || !matches!(kind, Kind::ListItem { .. })
+                            || (!matches!(kind, Kind::ListItem { .. })
+                                && self.prev_paragraph_depth == Some(self.open.len()))
                         {
                             if let EventKind::Enter(Node::Container(List { tight, .. })) =
                                 &mut self.events[*event].kind
@@ -516,6 +529,9 @@ impl<'s> TreeParser<'s> {
                 self.attr_start = self.attr_start.or_else(|| Some(self.events.len() - 1));
             } else {
                 self.attr_start = None;
+            }
+            if !matches!(kind, Kind::Atom(Blankline)) {
+                self.prev_paragraph_depth = matches!(kind, Kind::Paragraph).then_some(self.open.len());
             }
 
             line_count
@@ -627,13 +643,15 @@ impl<'s> TreeParser<'s> {
         lines: &mut [std::ops::Range<usize>],
     ) {
         // update spans, remove indentation / container prefix
-        lines.iter_mut().skip(1).for_each(|sp| {
+        lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
             let src_t = src.trim_matches(|c: char| c.is_ascii_whitespace());
             let whitespace = src_t.as_ptr() as usize - src.as_ptr() as usize;
             let skip = match k {
-                Kind::Blockquote { .. } => {
-                    if src_t == ">" {
+                Kind::Blockquote { literal, .. } => {
+                    if literal.contains(&index) {
+                        0
+                    } else if src_t == ">" {
                         whitespace + 1
                     } else if src_t.starts_with('>')
                         && src_t[1..].starts_with(|c: char| c.is_ascii_whitespace())
@@ -685,7 +703,13 @@ impl<'s> TreeParser<'s> {
         };
 
         self.enter(Node::Container(c), span_start);
-        let mut l = 0;
+        // The newline on an empty marker line is not a blank line in its item.
+        let mut l = usize::from(
+            matches!(k, Kind::ListItem { .. })
+                && lines
+                    .first()
+                    .is_some_and(|line| self.src[line.clone()].trim_ascii().is_empty()),
+        );
         while l < lines.len() {
             l += self.parse_block(&mut lines[l..], false);
         }
@@ -966,10 +990,24 @@ struct MeteredBlock<'s> {
 
 impl<'s> MeteredBlock<'s> {
     /// Identify and measure the line length of a single block.
-    fn new<I: Iterator<Item = &'s str> + Clone>(mut lines: I) -> Option<Self> {
+    fn new<I: Iterator<Item = &'s str> + Clone>(mut lines: I, list_marker: Option<u8>) -> Option<Self> {
         lines.next().map(|l| {
             let IdentifiedBlock { mut kind, mut span } = IdentifiedBlock::new(l);
-            if let Kind::Blockquote { lazy }
+            if let Some(marker) = list_marker
+                && matches!(kind, Kind::Atom(ThematicBreak))
+                && l.as_bytes().get(span.start) == Some(&marker)
+                && l.as_bytes().get(span.start + 1).is_some_and(u8::is_ascii_whitespace)
+            {
+                kind = Kind::ListItem {
+                    indent: span.start,
+                    ty: ListType::Unordered(marker),
+                    last_blankline: false,
+                    lazy: Lazy::default(),
+                    code_fence: None,
+                };
+                span.end = span.start + 1;
+            }
+            if let Kind::Blockquote { lazy, .. }
             | Kind::ListItem { lazy, .. }
             | Kind::Definition { lazy, .. } = &mut kind
             {
@@ -1041,6 +1079,9 @@ enum Kind<'s> {
     },
     Blockquote {
         lazy: Lazy,
+        /// Indented quote-looking lines reparsed as literal content of a rejected attribute.
+        literal: Vec<usize>,
+        lines_seen: usize,
     },
     ListItem {
         indent: usize,
@@ -1159,6 +1200,8 @@ impl<'s> IdentifiedBlock<'s> {
                     Some((
                         Kind::Blockquote {
                             lazy: Lazy::default(),
+                            literal: Vec::new(),
+                            lines_seen: 1,
                         },
                         indent..(indent + 1),
                     ))
@@ -1227,7 +1270,10 @@ impl<'s> IdentifiedBlock<'s> {
             '-' | '*' if Self::is_thematic_break(chars.clone()) => {
                 Some((Kind::Atom(ThematicBreak), indent..(indent + lt)))
             }
-            b @ ('-' | '*' | '+') => chars.next().is_none_or(|c| c == ' ').then(|| {
+            b @ ('-' | '*' | '+') => chars
+                .next()
+                .is_none_or(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
+                .then(|| {
                 let task_list = chars.next() == Some('[')
                     && matches!(chars.next(), Some('x' | 'X' | ' '))
                     && chars.next() == Some(']')
@@ -1271,7 +1317,9 @@ impl<'s> IdentifiedBlock<'s> {
                 let spec =
                     &line_t[fence_length..].trim_start_matches(|c: char| c.is_ascii_whitespace());
                 let valid_spec = if f == ':' {
-                    spec.bytes().all(attr::is_name)
+                    spec
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
                 } else {
                     !spec.bytes().any(|c| c.is_ascii_whitespace())
                         && !spec.bytes().any(|c| c == b'`')
@@ -1460,14 +1508,19 @@ impl<'s> Kind<'s> {
                 has_closing_fence: true,
                 ..
             } => false,
-            Self::Blockquote { lazy } => {
+            Self::Blockquote { lazy, literal, lines_seen } => {
                 let next = IdentifiedBlock::new(line);
+                let indented = line.starts_with([' ', '\t']);
+                if indented && lazy.attributes && matches!(next.kind, Self::Blockquote { .. }) {
+                    literal.push(*lines_seen);
+                }
+                *lines_seen += 1;
                 match next.kind {
                     Self::Blockquote { .. } => {
                         lazy.step(&line[next.span.end..]);
                         true
                     }
-                    Self::Paragraph if lazy.allows() => {
+                    Self::Paragraph if lazy.allows() && !table_candidate(line) => {
                         lazy.step(line);
                         true
                     }
@@ -1505,7 +1558,10 @@ impl<'s> Kind<'s> {
                     *last_blankline = matches!(next, Self::Atom(Blankline));
                     return true;
                 }
-                let para = !*last_blankline && lazy.allows() && matches!(next, Self::Paragraph);
+                let para = !*last_blankline
+                    && lazy.allows()
+                    && matches!(next, Self::Paragraph)
+                    && !table_candidate(line);
                 lazy.step(line);
                 *last_blankline = matches!(next, Self::Atom(Blankline));
                 let inside = *last_blankline || whitespace > *indent || para;
@@ -1534,7 +1590,7 @@ impl<'s> Kind<'s> {
                 let blankline = line
                     .trim_matches(|c: char| c.is_ascii_whitespace())
                     .is_empty();
-                line.starts_with(' ') && !blankline
+                line.starts_with(' ') && !blankline && IdentifiedBlock::link_definition_line("", line)
             }
             Self::Fenced {
                 fence_length,
@@ -1640,6 +1696,13 @@ fn marked_code_fence(line: &str) -> Option<(u8, usize)> {
             _ => return None,
         }
     }
+}
+
+/// A pipe-delimited line opens a Djot table attempt, even if an escaped
+/// closing pipe later makes it paragraph text. It cannot continue a list lazily.
+fn table_candidate(line: &str) -> bool {
+    let trimmed = line.trim_ascii();
+    trimmed.starts_with('|') && trimmed.ends_with('|')
 }
 
 fn closes_row(line: &str) -> bool {

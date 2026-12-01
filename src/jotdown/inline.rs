@@ -170,7 +170,16 @@ impl<'s> Input<'s> {
                     !end && !c.is_ascii_whitespace()
                 })
                 .count();
-            (len > 0 && end).then(|| {
+            let format_start = self.span.end + 2;
+            let valid_format = self
+                .src
+                .get(format_start..format_start + len)
+                .is_some_and(|format| {
+                    format
+                        .chars()
+                        .all(|c| c == '\u{85}' || !(c.is_whitespace() || c == '\u{feff}'))
+                });
+            (len > 0 && end && valid_format).then(|| {
                 let tok = self.eat();
                 debug_assert_eq!(
                     tok,
@@ -224,6 +233,8 @@ pub struct Parser<'s> {
     destination_parens: Vec<(usize, usize)>,
     /// End of a rejected attribute run whose inner brace must stay literal.
     rejected_attribute_until: usize,
+    /// End of a rejected comment run whose inner comment opener stays literal.
+    rejected_comment_until: usize,
     /// Buffer queue for next events. Events are buffered until no modifications due to future
     /// characters are needed.
     events: std::collections::VecDeque<Event<'s>>,
@@ -257,6 +268,7 @@ impl<'s> Parser<'s> {
             opener_classes: Default::default(),
             destination_parens: Vec::new(),
             rejected_attribute_until: 0,
+            rejected_comment_until: 0,
             leaf_start: None,
             events: std::collections::VecDeque::new(),
             verbatim: None,
@@ -278,6 +290,7 @@ impl<'s> Parser<'s> {
         self.opener_classes.iter_mut().for_each(Vec::clear);
         self.destination_parens.clear();
         self.rejected_attribute_until = 0;
+        self.rejected_comment_until = 0;
         self.leaf_start = None;
         debug_assert!(self.attributes.is_none());
         debug_assert!(self.verbatim.is_none());
@@ -298,6 +311,11 @@ impl<'s> Parser<'s> {
         self.input.reset_span();
 
         if let Some(first) = self.input.eat() {
+            if self.input.span.start < self.rejected_comment_until
+                && matches!(first.kind, lex::Kind::Open(Delimiter::Brace))
+            {
+                return self.push(EventKind::Str);
+            }
             if self.input.span.start < self.rejected_attribute_until
                 && matches!(first.kind, lex::Kind::Open(Delimiter::BraceQuote1 | Delimiter::BraceQuote2))
             {
@@ -539,6 +557,9 @@ impl<'s> Parser<'s> {
             self.rejected_attribute_until = self.input.src[start_attr..line_end]
                 .find('}')
                 .map_or(line_end, |n| start_attr + n + 1);
+            if self.input.src[start_attr..].starts_with("{%") {
+                self.rejected_comment_until = self.rejected_attribute_until;
+            }
             return None;
         }
         // carve-rs: attributes over several lines at the start of a paragraph are a block attribute the

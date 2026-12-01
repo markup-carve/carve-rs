@@ -725,8 +725,12 @@ impl<'s> Renderer<'s> {
             Event::EmDash => out.write_str("—")?,
             Event::NonBreakingSpace => out.write_str("&nbsp;")?,
             Event::Hardbreak => {
-                out.write_str("<br>")?;
-                self.block(out, 0)?;
+                if self.img_alt_text > 0 {
+                    out.write_char('\n')?;
+                } else {
+                    out.write_str("<br>")?;
+                    self.block(out, 0)?;
+                }
             }
             Event::Softbreak => {
                 out.write_char('\n')?;

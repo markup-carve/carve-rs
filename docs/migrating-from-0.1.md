@@ -113,6 +113,9 @@ The 0.1.14 test suite pins outputs that 0.2 changes on purpose. Each entry gives
 - A Djot task note keeps its text as the item text. `[^1]: + [x]\ntext\n\nt[^1]\n` imported as `[^1]: - [x] {empty}\n\ntext\n\nt[^1]`; 0.2 writes `[^1]: - [x] text\n\nt[^1]\n` (C2-W-024, C2-W-055).
 - An unclosed quoted Djot fence gets its closer. `> ```\n> code\n\n- a\n\n  - b\n` imported the fence without a closer; 0.2 writes `> ```\n> code\n> ```\n\n- a\n  - b\n` (C2-W-033).
 - A Djot `^` with no space after it needs no escape. `| a |\n^cap\n` imported with `\^cap`; 0.2 writes `^cap`, which stays a paragraph because a caption marker needs a space (C2-B-146).
+- An invalid Djot div class remains paragraph text. For `::: :x\nbody\n:::\n`, 0.1.14 made a div with class `:x`; 0.2 writes `\::: :x\nbody\n\:::\n` because Djot div classes cannot start with `:` (C2-B-127).
+- Nested Djot bullet markers remain list items. For `- a\n- - -\n-\n`, 0.1.14 made the middle marker run a thematic break; 0.2 writes `- a\n- - - %%\n- %%\n` (C2-B-058, C2-B-136).
+- An empty Djot reference destination ends before the next image paragraph. In `[r]:\n  ![a \n  ![b](x)](y)\n`, 0.1.14 treated the image syntax as the destination; 0.2 keeps the destination empty and imports the image as its own paragraph (C2-T-003, C2-B-157).
 
 ### Parsing and HTML
 

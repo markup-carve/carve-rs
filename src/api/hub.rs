@@ -1551,8 +1551,14 @@ fn next_djot_event<'s>(
     source: &'s str,
 ) -> Option<crate::jotdown::Event<'s>> {
     use crate::jotdown::{Container, Event};
-    let (event, span) = parser.next()?;
+    let (mut event, span) = parser.next()?;
     notes.see(&event, &span, source);
+    if let Event::Str(text) = &mut event
+        && text.starts_with('>')
+        && let Some(prefix) = rejected_crlf_indent(source, span.start)
+    {
+        *text = format!("{prefix}{text}").into();
+    }
     // An empty Djot code event cannot be spelled as a Carve code span. Keep
     // its source marker as text before the HTML importer drops empty code.
     if matches!(event, Event::Start(Container::Verbatim, _))
@@ -1562,6 +1568,40 @@ fn next_djot_event<'s>(
         return Some(Event::Str(source[span].into()));
     }
     Some(event)
+}
+
+/// Djot keeps the authored indentation of a refused attribute's quoted CRLF
+/// continuation as text. The block reader has already removed that prefix.
+fn rejected_crlf_indent(source: &str, at: usize) -> Option<&str> {
+    let line_start = source.get(..at)?.rfind('\n')? + 1;
+    let prefix = source.get(line_start..at)?;
+    if prefix.is_empty() || !prefix.bytes().all(|c| matches!(c, b' ' | b'\t')) {
+        return None;
+    }
+    let before = source.get(..line_start - 1)?;
+    if !before.ends_with('\r') {
+        return None;
+    }
+    let previous = before.rsplit('\n').next()?;
+    rejected_list_comment(previous).then_some(prefix)
+}
+
+fn rejected_list_comment(previous: &str) -> bool {
+    let mut line = previous.trim_start();
+    while let Some(rest) = line.strip_prefix('>') {
+        line = rest.trim_start();
+    }
+    let Some(marker_end) = line.find(char::is_whitespace) else {
+        return false;
+    };
+    let (marker, body) = line.split_at(marker_end);
+    let bullet = matches!(marker, "-" | "+" | "*");
+    let ordered = marker
+        .strip_suffix('.')
+        .or_else(|| marker.strip_suffix(')'))
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
+    let body = body.trim_start();
+    (bullet || ordered) && body.starts_with("{%") && !body.contains("%}")
 }
 
 /// The jotdown events with offsets: word attributes on the 0.1.17 word (carve#7055),
@@ -1586,6 +1626,34 @@ fn djot_events(
     }
 }
 
+fn push_djot_raw_inline(
+    events: &mut Vec<crate::jotdown::Event<'_>>,
+    format: &str,
+    text: &str,
+    inside_image: bool,
+) {
+    use crate::jotdown::{Attributes, Container, Event};
+    if inside_image {
+        events.push(Event::Str(text.to_owned().into()));
+        return;
+    }
+    let span = format!(
+        r#"<span data-carve-raw="{}">{}</span>"#,
+        escape(format),
+        escape(text)
+    );
+    events.push(Event::Start(
+        Container::RawInline {
+            format: "html".into(),
+        },
+        Attributes::new(),
+    ));
+    events.push(Event::Str(span.into()));
+    events.push(Event::End(Container::RawInline {
+        format: "html".into(),
+    }));
+}
+
 /// Djot to HTML with jotdown; raw content of every format is carried as in
 /// Markdown, a start of 0 is kept (C2-B-041), and generated ids are
 /// left out.
@@ -1600,6 +1668,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let mut has_section_carrier = false;
     let mut note_depth = 0usize;
     let has_image = input.contains("![");
+    let mut image_depth = 0usize;
     let mut raw: Option<(String, String)> = None;
     let mut parser = djot_events(input).peekable();
     while let Some(mut event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
@@ -1622,21 +1691,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
                     raw = None;
                 }
                 Event::End(Container::RawInline { .. }) => {
-                    let span = format!(
-                        r#"<span data-carve-raw="{}">{}</span>"#,
-                        escape(format),
-                        escape(text)
-                    );
-                    events.push(Event::Start(
-                        Container::RawInline {
-                            format: "html".into(),
-                        },
-                        Attributes::new(),
-                    ));
-                    events.push(Event::Str(span.into()));
-                    events.push(Event::End(Container::RawInline {
-                        format: "html".into(),
-                    }));
+                    push_djot_raw_inline(&mut events, format, text, image_depth > 0);
                     raw = None;
                 }
                 _ => {}
@@ -1673,6 +1728,14 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             Event::Start(c @ Container::List { kind, tight }, mut attrs) => {
                 mark_djot_list(kind, tight, &mut attrs);
                 events.push(Event::Start(c, attrs));
+            }
+            other @ Event::Start(Container::Image(..), _) => {
+                image_depth += 1;
+                events.push(other);
+            }
+            other @ Event::End(Container::Image(..)) => {
+                image_depth = image_depth.saturating_sub(1);
+                events.push(other);
             }
             other => {
                 note_depth = djot_note_depth(&other, note_depth);
