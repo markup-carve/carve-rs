@@ -2323,7 +2323,7 @@ fn item_content(m: &mut State<'_, '_>, nodes: &[Value], tight: bool) -> R {
         {
             written = "***\n\n".into();
         }
-        if (tight || ty(child) == "heading")
+        if (tight || above == Some("list"))
             && out.ends_with("\n\n")
             && separator_can_go(&written, above, &above_written)
         {
