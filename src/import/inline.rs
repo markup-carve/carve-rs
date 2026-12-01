@@ -218,12 +218,13 @@ impl Cx {
     pub(crate) fn trim_inline_edges(&mut self, mut children: Vec<Value>, host: Id) -> Vec<Value> {
         // CommonMark strips spaces and tabs at a block's edges, not U+000C; a
         // GFM table cell strips it (carve#7076).
-        let edge: fn(char) -> bool =
-            if self.markdown_edges && !self.dom.tag(host).is_some_and(|t| t == "td" || t == "th") {
-                edge_space_but_form_feed
-            } else {
-                edge_space
-            };
+        let edge: fn(char) -> bool = if self.edges == super::Edges::Markdown
+            && !self.dom.tag(host).is_some_and(|t| t == "td" || t == "th")
+        {
+            edge_space_but_form_feed
+        } else {
+            edge_space
+        };
         let leading = trim_leading(&mut children, edge);
         let trailing = trim_trailing(&mut children, edge);
         if leading || trailing {

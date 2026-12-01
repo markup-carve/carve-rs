@@ -44,7 +44,8 @@ pub(crate) struct Cx {
     /// C2-M-112: tables whose cells hold blocks become list tables.
     list_table: bool,
     /// Markdown and GFM through the hub: a block's edges keep U+000C (carve#7076).
-    markdown_edges: bool,
+    /// A source format through the hub: an empty term holds an empty line comment (carve#7156).
+    edges: Edges,
     diagnostics: Vec<Entry>,
     root_lang: Option<String>,
     root_dir: Option<String>,
@@ -72,11 +73,14 @@ pub(crate) struct Cx {
     group_labels: [String; 2],
 }
 
-/// Which edge whitespace a block of the input drops.
+/// Which edge whitespace a block of the input drops, and whether the HTML
+/// came from a source format through the hub.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Edges {
-    /// HTML whitespace, U+000C included.
+    /// HTML input: HTML whitespace, U+000C included.
     Html,
+    /// Djot through the hub: HTML whitespace.
+    Djot,
     /// `CommonMark` strips spaces and tabs at a block's edges, not U+000C.
     Markdown,
 }
@@ -115,7 +119,7 @@ impl Cx {
             dom,
             raw_html,
             list_table: false,
-            markdown_edges: false,
+            edges: Edges::Html,
             diagnostics: Vec::new(),
             root_lang: None,
             root_dir: None,
@@ -419,7 +423,7 @@ pub(crate) fn build(
     let mut cx = Cx::new(dom, raw_html);
     cx.group_labels = ["tabsGroup", "codeGroup"].map(|key| label(labels, key));
     cx.list_table = list_table;
-    cx.markdown_edges = edges == Edges::Markdown;
+    cx.edges = edges;
     if !full {
         fragment_body(input, &mut cx);
     }
