@@ -1495,6 +1495,13 @@ fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut 
         V::Node(n) => n.attrs().is_none(),
         _ => attrs(node).is_none(),
     };
+    // C2-I-036, C2-W-117: an atom that hosts no attribute block leaves its attributes out.
+    if (!no_attrs || node.get("lang").is_some() || node.get("dir").is_some())
+        && NO_HOSTS.contains(&ty(node))
+    {
+        lose_atom_attributes(w, node);
+        return;
+    }
     if no_attrs {
         match s(node, "lang") {
             None => {
@@ -1945,6 +1952,29 @@ fn place_escapes<'t>(
     }
 }
 
+/// C2-I-036: the atoms that are no host of an attribute block.
+pub const NO_HOSTS: [&str; 8] = [
+    "mention",
+    "tag",
+    "xref",
+    "comment",
+    "raw_inline",
+    "smart_punctuation",
+    "soft_break",
+    "hard_break",
+];
+
+/// C2-W-117: reports the attributes of an atom in [`NO_HOSTS`], which every path that writes the atom leaves out.
+pub fn lose_atom_attributes<'t>(w: &mut Writer<'t>, node: N<'t>) {
+    let field = ["attrs", "lang", "dir"]
+        .into_iter()
+        .find(|f| node.get(f).is_some());
+    if let Some(field) = field {
+        w.atom_attr_nodes.insert(id(node));
+        lose(w, node, Some(field));
+    }
+}
+
 /// Writes one node without placing escapes: the escapes a list places for its end would land in the writer.
 pub fn write_inline<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     let mut out = String::new();
@@ -2017,11 +2047,13 @@ fn inline_part_into<'t>(
         return;
     };
     if let Some(b) = line_start_break(node, line_start) {
+        lose_atom_attributes(w, node);
         out.push_str(b);
     } else if ty(node) == "hard_break"
         && flags & BARE_BREAKS != 0
         && matches!(last, Some(' ' | '\t'))
     {
+        lose_atom_attributes(w, node);
         out.push_str("\\\n");
     } else {
         glued_part_into(w, nodes, (at, end), flags, last, out);

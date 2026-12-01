@@ -71,6 +71,8 @@ pub(crate) struct Cx {
     bare_items: HashSet<Id>,
     /// C2-M-101: the `tabsGroup` and `codeGroup` labels the HTML was rendered with.
     group_labels: [String; 2],
+    /// carve#7250: the `<br>` of each attributed hard break, indexed by its [`inline::BREAK_SOURCE`].
+    break_sources: Vec<Id>,
 }
 
 /// Which edge whitespace a block of the input drops, and whether the HTML
@@ -165,6 +167,7 @@ impl Cx {
             probe_reads: None,
             bare_items: HashSet::new(),
             group_labels: ["tabsGroup", "codeGroup"].map(|key| label(None, key)),
+            break_sources: Vec::new(),
         }
     }
 
@@ -477,6 +480,9 @@ pub(crate) fn build(
     let mut all = children;
     all.extend(definitions);
     all.append(&mut cx.footnotes);
+    if !cx.break_sources.is_empty() {
+        inline::strip_break_sources(&mut all);
+    }
     let tree = document_of(&cx, all);
     let nests = |kind: &str| {
         (

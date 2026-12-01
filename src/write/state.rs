@@ -123,6 +123,8 @@ pub struct Writer<'t> {
     pub lead_skip: usize,
     pub bare_dot_head: Option<String>,
     pub sp: Spelling<'t>,
+    /// C2-I-036: the no-host atoms whose attributes the writer leaves out and reports.
+    pub atom_attr_nodes: AddrSet<usize>,
     pub forms: AddrMap<usize, u32>,
     /// The emphasis and strong whose braced form a repair round asked for (C2-W-125).
     pub round_forms: AddrSet<usize>,
@@ -298,6 +300,7 @@ impl<'t> Writer<'t> {
             lead_skip: 0,
             bare_dot_head: None,
             sp: Spelling::default(),
+            atom_attr_nodes: AddrSet::default(),
             forms: AddrMap::default(),
             round_forms: AddrSet::default(),
             glued: AddrSet::default(),
