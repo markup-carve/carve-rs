@@ -556,6 +556,43 @@ fn formatted_source(value: &str, line: &Line<'_>, definitions: &Definitions) -> 
     formatted_expansion(value, definitions).unwrap_or_else(|| raw_source(line))
 }
 
+/// A temporary expansion has its reference definitions in the caller's document.
+fn contextual_source(imported: &super::super::import::Imported) -> Option<String> {
+    if imported.diagnostics.is_empty() {
+        return Some(imported.source.clone());
+    }
+    if imported
+        .diagnostics
+        .iter()
+        .any(|entry| entry.code != "field-unspellable")
+    {
+        return None;
+    }
+    let doc = imported.tree.value().ok()?;
+    let mut keys = std::collections::HashSet::new();
+    let mut pending = vec![&doc];
+    while let Some(node) = pending.pop() {
+        if node.get("type").and_then(serde_json::Value::as_str) == Some("link")
+            && node.get("href").is_some()
+            && let Some(key) = node.get("key").and_then(serde_json::Value::as_str)
+        {
+            keys.insert(crate::chars::fold_label(key));
+        }
+        if let Some(children) = node.get("children").and_then(serde_json::Value::as_array) {
+            pending.extend(children);
+        }
+    }
+    if keys.is_empty() {
+        return None;
+    }
+    let settings = crate::write::Settings {
+        link_keys: Some(std::sync::Arc::new(keys)),
+        ..crate::write::Settings::default()
+    };
+    let (source, diagnostics) = crate::write::write_value(&doc, &settings);
+    (!crate::write::has_loss(&diagnostics)).then_some(source)
+}
+
 fn formatted_expansion(value: &str, definitions: &Definitions) -> Option<String> {
     let lead = DEFINITION_PREFIX.as_ref()?.find(value)?;
     let (head, expansion) = value.split_at(lead.end());
@@ -579,10 +616,8 @@ fn formatted_expansion(value: &str, definitions: &Definitions) -> Option<String>
         }
     }
     .ok()?;
-    if !imported.diagnostics.is_empty() {
-        return None;
-    }
-    let inline = inline_breaks(imported.source.trim_end(), &html)?;
+    let source = contextual_source(&imported)?;
+    let inline = inline_breaks(source.trim_end(), &html)?;
     let mut normalized = inline.replace(&marker, "~");
     for (token, tag) in &markers {
         normalized = normalized.replace(token, tag);

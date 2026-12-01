@@ -20,6 +20,7 @@ mod kinds;
 mod memo;
 mod node;
 mod pairs;
+mod reference_href;
 mod spans;
 pub(crate) use spans::{RowSlot, table_slots};
 mod state;
@@ -78,6 +79,8 @@ pub struct Settings {
     /// The paths of the record carry the offset of a lost text value behind [`TEXT_AT`], for
     /// [`Coalesced::remap`]; only the write of joined texts asks for it and takes it out.
     pub text_at: bool,
+    /// The tree was just parsed from the source by `format`, so its resolved hrefs are current.
+    pub parsed_source: bool,
 }
 
 /// Separates the offset of a lost text value from its path while joined texts are mapped back.
@@ -1638,6 +1641,7 @@ fn write_tree_once<'t>(
                 .collect(),
         ),
     };
+    w.track_reference_hrefs = !settings.parsed_source;
     #[cfg(test)]
     WRITTEN_BLOCKS.with(|count| count.set(count.get() + children(doc).len()));
     if let Some(entries) = &settings.layout {
@@ -1658,6 +1662,7 @@ fn write_tree_once<'t>(
     w.report_behind = report;
     let written = write_document(&mut w, doc);
     let source = controls::keep_above(&w, written, settings.source.as_deref());
+    reference_href::report(&mut w, doc, &source, settings.link_keys.as_deref());
     (
         source,
         located(doc, &w, settings.text_at),

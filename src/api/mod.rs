@@ -1517,6 +1517,7 @@ impl Carve {
             link_keys: None,
             fallback_source: None,
             text_at: false,
+            parsed_source: valid,
         };
         if valid && let Some(written) = format_arena(&host, input, opts, &settings)? {
             return Ok(written);

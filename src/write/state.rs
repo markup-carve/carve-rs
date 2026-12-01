@@ -141,6 +141,11 @@ pub struct Writer<'t> {
     pub kinds_below: AddrMap<usize, u8>,
     pub abbreviations: Vec<(String, String)>,
     pub link_keys: std::sync::Arc<HashSet<String>>,
+    pub track_reference_hrefs: bool,
+    /// One keyed link per recent key, href, and reference form for the href readback check.
+    pub reference_href_sample: HashMap<&'t str, (&'t str, Option<&'t str>)>,
+    /// Supplied href links whose target must be checked against the written source.
+    pub keyed_link_hrefs: Vec<V<'t>>,
     pub prewritten: Option<usize>,
     /// The first document child when it is frontmatter without attributes: the
     /// one block that may use the bare opener (C2-W-052).
@@ -308,6 +313,9 @@ impl<'t> Writer<'t> {
             kinds_below: AddrMap::default(),
             abbreviations: Vec::new(),
             link_keys: std::sync::Arc::default(),
+            track_reference_hrefs: true,
+            reference_href_sample: HashMap::new(),
+            keyed_link_hrefs: Vec::new(),
             prewritten: None,
             leading_frontmatter: None,
             top_blocks: crate::hash::AddrSet::default(),
@@ -533,6 +541,19 @@ pub fn lose_key<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>, index: usize, ke
 /// C2-W-011, C2-W-117: records that `node`, or its field `field`, could not be written. One entry per node.
 pub fn lose<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>, field: Option<&str>) {
     lose_at(w, node, field, None);
+}
+
+/// A reference href loss uses the JavaScript writer's diagnostic wording.
+pub fn lose_href<'v>(w: &mut Writer<'_>, node: impl Into<V<'v>>) {
+    let node: V<'v> = node.into();
+    let before = w.sp.losses.len();
+    lose(w, node, Some("href"));
+    if let Some(loss) = w.sp.losses.get_mut(before) {
+        loss.message = format!(
+            "Carve source cannot spell the field href of a {} node here",
+            ty(node)
+        );
+    }
 }
 
 /// [`lose`], with the offset in the value of a text of its first character that does not read back.

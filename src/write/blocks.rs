@@ -537,7 +537,7 @@ fn link_definition(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     lose_blank_key(w, node);
     let href = definition_destination(s(node, "href").unwrap_or(""));
     if href.is_empty() {
-        lose(w, node, Some("href"));
+        super::state::lose_href(w, node);
     }
     let title = s(node, "tooltip").map_or(String::new(), |t| format!(" {}", quoted(t, false)));
     let gap = if href.is_empty() && title.is_empty() {
