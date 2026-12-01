@@ -76,6 +76,7 @@ pub(crate) struct Sink {
     /// carve#7166: the definitions of the Djot input that carry attributes.
     pub(super) djot_notes: djot_notes::Notes,
     pub(super) djot_whitespace_losses: Vec<super::Entry>,
+    pub(super) djot_unresolved_losses: Vec<super::Entry>,
     djot_numbers: HashMap<String, usize>,
     djot_break: Option<String>,
     /// The marker of a space after a Djot comment (carve#7040).
@@ -1775,21 +1776,22 @@ fn rejected_list_comment(previous: &str) -> bool {
 
 /// The jotdown events with offsets: word attributes on the 0.1.17 word (carve#7055),
 /// unresolved references rewritten (carve-js#5909).
-fn djot_events(
-    input: &str,
-) -> Box<dyn Iterator<Item = (crate::jotdown::Event<'_>, std::ops::Range<usize>)> + '_> {
+fn djot_events<'a>(
+    input: &'a str,
+    losses: Option<&'a std::cell::RefCell<Vec<bool>>>,
+) -> Box<dyn Iterator<Item = (crate::jotdown::Event<'a>, std::ops::Range<usize>)> + 'a> {
     let offsets = crate::jotdown::Parser::new(input).into_offset_iter();
     let unresolved = input.contains("][");
     if !djot_words::may_repair(input) {
         return if unresolved {
-            Box::new(djot_unresolved::Stream::new(offsets, input))
+            Box::new(djot_unresolved::Stream::new(offsets, input, losses))
         } else {
             Box::new(offsets)
         };
     }
     let events = djot_words::repair(offsets.collect(), input).into_iter();
     if unresolved {
-        Box::new(djot_unresolved::Stream::new(events, input))
+        Box::new(djot_unresolved::Stream::new(events, input, losses))
     } else {
         Box::new(events)
     }
@@ -1844,7 +1846,8 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let mut image_depth = 0usize;
     let mut raw_image_text_indices = Vec::new();
     let mut raw: Option<(String, String)> = None;
-    let mut parser = djot_events(input).peekable();
+    let unresolved = std::cell::RefCell::new(Vec::new());
+    let mut parser = djot_events(input, Some(&unresolved)).peekable();
     while let Some(mut event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
         correct_djot_email(&mut event);
         if let Some((format, text)) = raw.as_mut() {
@@ -1928,6 +1931,11 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             }
         }
     }
+    sink.djot_unresolved_losses = unresolved
+        .borrow()
+        .iter()
+        .map(|&image| djot_unresolved::loss(image))
+        .collect();
     record_djot_whitespace_losses(input, &events, &raw_image_text_indices, sink);
     events = mark_trailing_breaks(events, input, sink);
     djot_space::mark(&mut events, sink.djot_space.as_deref());
@@ -2038,7 +2046,9 @@ fn reconcile_cr_losses(
     // Jotdown keeps some CR in text and elides attribute metadata.
     // Compare both event walks for reporting without changing the import.
     let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
-    let normalized_events: Vec<_> = djot_events(&normalized).map(|(event, _)| event).collect();
+    let normalized_events: Vec<_> = djot_events(&normalized, None)
+        .map(|(event, _)| event)
+        .collect();
     let normalized_losses = djot_whitespace_loss::report(&normalized_events, &[], false, false);
     if cr_block_trailing(input, events, &losses, &normalized_losses) {
         if losses.is_empty() {

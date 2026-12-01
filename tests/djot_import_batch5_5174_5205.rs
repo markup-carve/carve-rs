@@ -113,3 +113,40 @@ fn empty_root_heading_is_reported_5205() {
         );
     }
 }
+
+/// carve#7232 (carve-js 598f3bd): each unresolved reference reports its lost element.
+#[test]
+fn unresolved_references_report_their_loss_7232() {
+    let cases = [
+        (
+            "![alt text][missing]\n\n[link text][missing]\n",
+            "![alt text][missing]\n\n[link text][missing]\n",
+            2,
+        ),
+        ("[x][]\n", "[x][]\n", 1),
+        ("[*a* b][] and [*a*][m]\n", "[*a* b][] and [*a*][m]\n", 2),
+        ("![a *b*][]\n", "![a b][]\n", 1),
+        ("[t][MiSSing]{.c}\n", "[t][MiSSing]{.c}\n", 1),
+        ("[x][ ] ![*a*][ ]\n", "[x][ ] ![a][ ]\n", 2),
+        ("> [x][y] `c`\n", "> [x][y] `c`\n", 1),
+        ("| [a][b] | `c` |\n", "| [a][b] | `c` |\n", 1),
+        ("t[^n]\n\n[^n]: [q][r]\n", "t[^n]\n\n[^n]: [q][r]\n", 1),
+        (
+            "[t][toString] ![a][constructor]\n",
+            "[t][toString] ![a][constructor]\n",
+            2,
+        ),
+    ];
+    for (input, expected, losses) in cases {
+        let imported = import(input).unwrap();
+        assert_eq!(imported.source, expected, "{input:?}");
+        assert_eq!(imported.diagnostics.len(), losses, "{input:?}");
+        assert!(
+            imported
+                .diagnostics
+                .iter()
+                .all(|e| e.code == "structure-unspellable"),
+            "{input:?}"
+        );
+    }
+}
