@@ -938,7 +938,10 @@ impl<'s> Parser<'s> {
                             let mut span = 0..0;
                             for ev in events_text.filter(|ev| {
                                 matches!(ev.kind, EventKind::Str | EventKind::Atom(..))
-                                    && !matches!(ev.kind, EventKind::Atom(Escape))
+                                    && !matches!(
+                                        ev.kind,
+                                        EventKind::Atom(Escape | Nbsp | Quote { paired: true, .. })
+                                    )
                             }) {
                                 if matches!(ev.kind, EventKind::Atom(Softbreak | Hardbreak)) {
                                     spec.push_str(&self.input.src[span.clone()]);
@@ -987,8 +990,10 @@ impl<'s> Parser<'s> {
                         };
                         // carve-rs: a backslash escape in a destination or an explicit reference label
                         // stands for its character, as in djot.js.
-                        let spec = if spec.contains('\\') && (inline || !span_spec.is_empty()) {
+                        let spec = if spec.contains('\\') && inline {
                             unescape_destination(&spec).into()
+                        } else if spec.contains('\\') && !span_spec.is_empty() {
+                            unescape_label(&spec).into()
                         } else {
                             spec
                         };
@@ -1543,6 +1548,20 @@ fn unescape_destination(spec: &str) -> String {
     let mut chars = spec.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\\' && chars.peek().is_some_and(char::is_ascii_punctuation) {
+            out.extend(chars.next());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// carve-rs: an explicit reference label also reads an escaped space as a space (djot.js).
+fn unescape_label(spec: &str) -> String {
+    let mut out = String::with_capacity(spec.len());
+    let mut chars = spec.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek().is_some_and(|n| n.is_ascii_punctuation() || *n == ' ') {
             out.extend(chars.next());
         } else {
             out.push(c);
