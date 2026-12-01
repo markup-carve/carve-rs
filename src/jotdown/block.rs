@@ -1617,11 +1617,15 @@ impl<'s> Kind<'s> {
                 *last_blankline = matches!(next, Self::Atom(Blankline));
                 whitespace > *indent || *last_blankline || cont_para
             }
-            Self::Definition { .. } => {
+            // carve-rs: a destination line continues only right of the definition's `[` (djot.js).
+            Self::Definition { indent, .. } => {
                 let blankline = line
                     .trim_matches(|c: char| c.is_ascii_whitespace())
                     .is_empty();
-                line.starts_with(' ') && !blankline && IdentifiedBlock::link_definition_line("", line)
+                let whitespace = line.len() - line.trim_start_matches([' ', '\t']).len();
+                whitespace > *indent
+                    && !blankline
+                    && IdentifiedBlock::link_definition_line("", line)
             }
             Self::Fenced {
                 fence_length,
