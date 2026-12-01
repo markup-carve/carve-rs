@@ -137,11 +137,6 @@ pub(crate) fn resolve_files<'a>(
     dups: &mut Vec<Duplicate>,
 ) -> bool {
     let (results, ordered) = compute(doc, opts, arena, files, dups);
-    if !results.is_empty() {
-        for c in doc.children.iter_mut() {
-            apply(c, &results, 1);
-        }
-    }
     // C2-I-098: resolution may refill a copy the inline pass omitted. Keep
     // the resolved tree within one parse-wide budget in document order.
     let mut abbreviation_remaining = crate::tables::DERIVED_TEXT_BYTES.max(
@@ -149,29 +144,11 @@ pub(crate) fn resolve_files<'a>(
             .unwrap_or(0)
             .saturating_mul(crate::tables::DERIVED_TEXT_FACTOR),
     );
-    for node in doc.children.iter_mut() {
-        bound_abbreviation_expansions(node, &mut abbreviation_remaining, 1);
+    for c in doc.children.iter_mut() {
+        apply(c, &results, &mut abbreviation_remaining, 1);
     }
     doc.stages = Some(&STAGES);
     ordered
-}
-
-fn bound_abbreviation_expansions(node: &mut Node<'_>, remaining: &mut usize, depth: usize) {
-    if depth > WALK_CAP {
-        return;
-    }
-    if let Node::Abbreviation(abbr) = node
-        && let Some(expansion) = abbr.expansion
-    {
-        if expansion.len() <= *remaining {
-            *remaining -= expansion.len();
-        } else {
-            abbr.expansion = None;
-        }
-    }
-    node.for_each_child_mut(&mut |child| {
-        bound_abbreviation_expansions(child, remaining, depth + 1);
-    });
 }
 
 fn compute<'a>(
@@ -699,16 +676,28 @@ pub(crate) fn heading_key_plain(key: &str, arena: &Arena) -> String {
     nfc(&fold_label(&plain::text_of(nodes)))
 }
 
-fn apply<'a>(n: &mut Node<'a>, res: &AddrMap<usize, Res<'a>>, depth: usize) {
+/// Writes each result and bounds abbreviation expansions in one walk: a node's
+/// expansion is final once its own result is set, so document order holds.
+fn apply<'a>(n: &mut Node<'a>, res: &AddrMap<usize, Res<'a>>, remaining: &mut usize, depth: usize) {
     if depth > crate::resolve::WALK_CAP {
         return;
     }
-    if takes_result(n)
+    if !res.is_empty()
+        && takes_result(n)
         && let Some(r) = res.get(&std::ptr::from_ref::<Node>(n).addr())
     {
         set(n, r);
     }
-    n.for_each_child_mut(&mut |c| apply(c, res, depth + 1));
+    if let Node::Abbreviation(abbr) = n
+        && let Some(expansion) = abbr.expansion
+    {
+        if expansion.len() <= *remaining {
+            *remaining -= expansion.len();
+        } else {
+            abbr.expansion = None;
+        }
+    }
+    n.for_each_child_mut(&mut |c| apply(c, res, remaining, depth + 1));
 }
 
 /// The node types `set` writes.
