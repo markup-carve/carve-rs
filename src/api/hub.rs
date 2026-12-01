@@ -226,11 +226,18 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
             joined: &joined,
             math_fence: usize::MAX,
         };
-        // micromark reads only YAML and TOML frontmatter.
-        let frontmatter = sink.frontmatter.as_ref().and_then(|(f, _)| {
-            ["yaml", "toml"]
-                .into_iter()
-                .find(|known| f.eq_ignore_ascii_case(known))
+        // The Markdown extension reports a typed --- opener as a YAML token
+        // even when its captured format is toml or json (carve#7197).
+        let frontmatter = sink.frontmatter.as_ref().map(|_| {
+            if whole
+                .strip_prefix('\u{feff}')
+                .unwrap_or(whole)
+                .starts_with("+++")
+            {
+                "toml"
+            } else {
+                "yaml"
+            }
         });
         let called = called_notes(&arena, root, read, &options, &sink.references.notes);
         sink.assessments = assess::collect(
@@ -1300,8 +1307,8 @@ fn lf_endings(input: &str) -> std::borrow::Cow<'_, str> {
 /// it instead of comrak, which misses a closer on the opener's next line,
 /// blanks after the opener and CR line endings (carve-rs#4633). A bare fence
 /// claims the block only when its body has a mapping shape (carve#2799); a
-/// typed `---` opener names its format and claims it whatever the body
-/// (C2-B-164, carve-rs#2388).
+/// typed `---` opener with a supported Markdown name claims it whatever the
+/// body (carve#7197). Carve source parsing has a wider set of names.
 fn split_frontmatter(input: &str) -> Option<(String, String, &str)> {
     fn line(text: &str) -> (&str, &str) {
         let end = text.find(['\r', '\n']).unwrap_or(text.len());
@@ -1322,11 +1329,11 @@ fn split_frontmatter(input: &str) -> Option<(String, String, &str)> {
         ("+++", "toml".to_string(), false)
     } else {
         let typed = crate::block::shapes::typed_frontmatter_opener(opener);
-        (
-            "---",
-            crate::block::shapes::frontmatter_opener(opener)?,
-            typed,
-        )
+        let format = crate::block::shapes::frontmatter_opener(opener)?;
+        if typed && !matches!(format.as_str(), "yaml" | "toml" | "json") {
+            return None;
+        }
+        ("---", format, typed)
     };
     if opener.len() == start.len() {
         return None;
