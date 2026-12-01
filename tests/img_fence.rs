@@ -119,3 +119,19 @@ fn c2_x_059_authored_src_and_alt_of_any_case_leave_the_attribute_list() {
         assert!(html.contains(&format!("alt=\"{alt}\"")), "{html}");
     }
 }
+
+#[test]
+fn safe_accessibility_and_data_attributes_stay_on_the_encoded_image() {
+    // carve-rs#5176
+    let html = render(r#"<svg aria-label="1&gt;2"><rect/></svg>"#)["ok"]["html"].clone();
+    assert_eq!(
+        html,
+        r#"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20aria-label%3D%221%26gt%3B2%22%3E%3Crect%2F%3E%3C%2Fsvg%3E" alt="">"#
+    );
+    assert_eq!(
+        svg(
+            r#"<svg role="img" aria-hidden="true" data-x="v"><path pathLength="2" color="red" onclick="x()"/></svg>"#
+        ),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true" data-x="v"><path pathLength="2" color="red"/></svg>"#
+    );
+}
