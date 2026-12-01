@@ -1408,11 +1408,11 @@ fn inline_inline_footnote(m: &mut State<'_, '_>, node: &Value) -> R {
 fn inline_abbreviation(m: &mut State<'_, '_>, node: &Value) -> R {
     Ok({
         let term = escape_html(sv(node, "key").unwrap_or(""));
-        match sv(node, "expansion") {
-            Some(expansion) if m.abbr_depth == 0 && m.x.draw_derived(node, expansion) => {
+        match m.x.expansion(node) {
+            Some(expansion) if m.abbr_depth == 0 && m.x.draw_derived(node, &expansion) => {
                 format!(
                     "<abbr title=\"{}\">{term}</abbr>",
-                    escape_attribute(expansion)
+                    escape_attribute(&expansion)
                 )
             }
             _ => term,

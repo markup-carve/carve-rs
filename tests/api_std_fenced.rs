@@ -749,3 +749,85 @@ fn the_json_boundary_accepts_code_group_aria_mode() {
     assert!(output.contains("role=\"tab\""), "{output}");
     assert!(output.contains("codegroup-1-tab-1"), "{output}");
 }
+
+#[test]
+fn diagram_wrappers_carry_the_quoted_fence_title_authored_title_winning() {
+    // carve#7230
+    let source = "```mermaid \"Arch\"\ngraph TD; A-->B\n```";
+    assert_eq!(
+        html(source, extensions::mermaid(preset())),
+        r#"<pre class="mermaid" title="Arch" role="img" aria-label="mermaid">graph TD; A-->B</pre>"#
+    );
+    assert_eq!(
+        html(
+            &format!("{{data-n=1 TITLE=\"Mine & yours\"}}\n{source}"),
+            extensions::mermaid(preset())
+        ),
+        r#"<pre class="mermaid" data-n="1" TITLE="Mine &amp; yours" role="img" aria-label="mermaid">graph TD; A-->B</pre>"#
+    );
+    assert_eq!(
+        html("```d2 \"A & B\"\na -> b\n```", extensions::d2(preset())),
+        r#"<pre class="d2" title="A &amp; B" role="img" aria-label="d2">a -> b</pre>"#
+    );
+    assert_eq!(
+        html(
+            "```chart \"Quarterly\"\n{}\n```",
+            extensions::chart(preset())
+        ),
+        r#"<div class="chart" title="Quarterly" role="img" aria-label="chart"><script type="application/json">{}</script></div>"#
+    );
+    let unlabeled = FencedRenderOptions {
+        label: Some(String::new()),
+        ..fenced(&["d2"])
+    };
+    assert_eq!(
+        html(
+            "```d2 \"Arch\"\na -> b\n```",
+            extensions::fenced_render(unlabeled).unwrap()
+        ),
+        r#"<pre class="d2" title="Arch">a -> b</pre>"#
+    );
+    assert_eq!(
+        html(
+            "```mermaid \"javascript:alert(1)\"\na\n```",
+            extensions::mermaid(preset())
+        ),
+        r#"<pre class="mermaid" title="javascript:alert(1)" role="img" aria-label="mermaid">a</pre>"#
+    );
+}
+
+#[test]
+fn static_fallback_and_build_output_keep_the_quoted_title() {
+    // carve#7230
+    let source = "```mermaid \"Arch\"\ngraph TD; A-->B\n```";
+    assert_eq!(
+        html_in(source, extensions::mermaid(preset()), Mode::Static),
+        "<pre title=\"Arch\"><code class=\"language-mermaid\">graph TD; A--&gt;B\n</code></pre>"
+    );
+    let built = extensions::mermaid(PresetOptions {
+        build: Some(Arc::new(|_: &str| "<svg></svg>".to_string())),
+        ..preset()
+    });
+    assert_eq!(
+        html_in(source, built, Mode::Static),
+        r#"<div class="mermaid" title="Arch" role="img" aria-label="mermaid"><svg></svg></div>"#
+    );
+}
+
+#[test]
+fn quoted_fence_title_survives_the_tree_render_path() {
+    // carve#7230
+    let host = host(extensions::mermaid(preset()));
+    let opts = Options::default();
+    for source in [
+        "```mermaid \"Arch\"\ngraph TD; A-->B\n```",
+        "{data-n=1 TITLE=\"Mine & yours\"}\n```mermaid \"Arch\"\na\n```",
+        "```mermaid \"A & B\"\na\n```",
+    ] {
+        let parsed = host.parse_with_diagnostics(source, &opts).unwrap();
+        let tree = host
+            .render_tree_with_diagnostics(&parsed.tree, &opts)
+            .unwrap();
+        assert_eq!(tree.html, host.render(source, &opts).unwrap(), "{source}");
+    }
+}

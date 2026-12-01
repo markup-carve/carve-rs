@@ -193,6 +193,9 @@ pub struct Tree {
     /// The `headingIds` value this engine's parse resolved the tree with,
     /// which its generated ids carry; a decoded tree has none (carve#7175).
     heading_ids: Option<crate::options::HeadingIds>,
+    /// The UTF-8 length of the JSON text a decoded tree was read from: its
+    /// claimed source length cannot scale a render budget past it (C2-H-201).
+    json_source_len: Option<usize>,
 }
 
 /// The owned AST, or the importer's JSON value decoded on first use: an
@@ -308,12 +311,18 @@ impl Tree {
             top,
             sources,
             heading_ids: Some(heading_ids),
+            json_source_len: None,
         }
     }
 
     /// The `headingIds` value the engine's own parse resolved this tree with.
     pub(crate) const fn resolved_heading_ids(&self) -> Option<crate::options::HeadingIds> {
         self.heading_ids
+    }
+
+    /// See [`Tree::json_source_len`](Tree).
+    pub(crate) const fn json_source_len(&self) -> Option<usize> {
+        self.json_source_len
     }
 
     /// The id of the top-level document, which [`include_dependencies`]
@@ -355,6 +364,7 @@ impl Tree {
             top,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: Some(json.len()),
         })
     }
 
@@ -402,6 +412,7 @@ impl Tree {
             top: None,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: None,
         }
     }
 
@@ -427,6 +438,7 @@ impl Tree {
             top,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: None,
         })
     }
 
@@ -446,6 +458,7 @@ impl Tree {
             top,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: None,
         })
     }
 
@@ -459,6 +472,7 @@ impl Tree {
             top,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: None,
         }
     }
 
@@ -472,6 +486,7 @@ impl Tree {
             top,
             sources: std::collections::HashMap::new(),
             heading_ids: None,
+            json_source_len: None,
         }
     }
 }

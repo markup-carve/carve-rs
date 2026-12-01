@@ -116,7 +116,14 @@ impl Look {
         }
         let mut cls = vec![Value::from(self.css_class.as_str())];
         cls.extend(classes(attrs));
-        cx.attributes(&with_attrs(node, cls, kv))
+        let title = node.pointer("/source/title").and_then(Value::as_str);
+        match title.filter(|_| !authored(attrs, "title")) {
+            Some(title) => {
+                kv.insert(0, json!(["title", ""]));
+                with_title(&cx.attributes(&with_attrs(node, cls, kv)), title, cx)
+            }
+            None => cx.attributes(&with_attrs(node, cls, kv)),
+        }
     }
 
     /// [`Look::attributes`] of a typed node.
@@ -129,14 +136,26 @@ impl Look {
         let authored_name = parts.authored("aria-label") || parts.authored("aria-labelledby");
         let write_name = !self.label.is_empty() && !authored_name;
         let write_role = !parts.authored("role") && (authored_name || !self.label.is_empty());
+        let title = node
+            .source
+            .and_then(|s| s.get("title"))
+            .and_then(Value::as_str)
+            .filter(|_| !parts.authored("title"));
         let mut parts = parts.with_classes(&[self.css_class.as_str()]);
+        if title.is_some() {
+            parts.key_values.insert(0, ("title", ""));
+        }
         if write_role {
             parts.key_values.push(("role", "img"));
         }
         if write_name {
             parts.key_values.push(("aria-label", self.label.as_str()));
         }
-        cx.write_parts(&parts, node.pos.as_ref())
+        let html = cx.write_parts(&parts, node.pos.as_ref());
+        match title {
+            Some(title) => with_title(&html, title, cx),
+            None => html,
+        }
     }
 
     fn interactive(&self, payload: &str, attributes: &str, cx: &RenderContext<'_>) -> String {
@@ -162,6 +181,13 @@ impl Look {
             None => html,
         }
     }
+}
+
+/// The quoted fence title is plain text, not an authored key for URL
+/// filtering: the host places an empty `title`, then its escaped value fills it.
+fn with_title(html: &str, title: &str, cx: &RenderContext<'_>) -> String {
+    let filled = format!(r#" title="{}""#, cx.escape_attribute(title));
+    html.replacen(r#" title="""#, &filled, 1)
 }
 
 /// `</` would close the script early, and `<!--` followed by `<script` would

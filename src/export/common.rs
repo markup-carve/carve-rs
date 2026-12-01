@@ -58,6 +58,8 @@ pub struct Exporter<'v> {
     pub xref_text: HashMap<String, String>,
     /// The tooltip of each top-level link reference definition, first of each key.
     pub definitions: HashMap<String, Option<String>>,
+    /// The expansion of each top-level abbreviation definition, first of each key.
+    abbreviations: HashMap<String, String>,
     pub smart_typography: bool,
     pub quote_glyphs: Option<crate::resolve::plain::QuoteGlyphs>,
     pub url_policy: UrlPolicy,
@@ -80,6 +82,18 @@ pub struct Exporter<'v> {
     pub social_resolvers: Option<crate::options::SocialResolvers>,
 }
 
+/// C2-H-201: the derived-text budget of one export, scaled by the source length;
+/// a decoded tree's claimed length counts at most the JSON text it was read from.
+pub fn derived_budget(document: &Value, json_source_len: Option<usize>) -> usize {
+    let claimed = document
+        .get("srcByteLength")
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(0);
+    let bytes = json_source_len.map_or(claimed, |json| claimed.min(json));
+    crate::tables::DERIVED_TEXT_BYTES.max(bytes.saturating_mul(crate::tables::DERIVED_TEXT_FACTOR))
+}
+
 impl<'v> Exporter<'v> {
     pub fn new(
         target: Target,
@@ -88,6 +102,7 @@ impl<'v> Exporter<'v> {
         options: &ExportOptions,
     ) -> Self {
         let mut definitions = HashMap::new();
+        let mut abbreviations = HashMap::new();
         for child in children(document) {
             if ty(child) == "link_reference_definition"
                 && let Some(key) = sv(child, "key")
@@ -95,21 +110,29 @@ impl<'v> Exporter<'v> {
                 definitions
                     .entry(key.to_string())
                     .or_insert_with(|| sv(child, "tooltip").map(str::to_string));
+            } else if ty(child) == "abbreviation_def"
+                && let (Some(key), Some(expansion)) = (sv(child, "key"), sv(child, "expansion"))
+            {
+                abbreviations
+                    .entry(key.to_string())
+                    .or_insert_with(|| expansion.to_string());
             }
         }
+        let derived = derived_budget(document, None);
         Self {
             target,
             document,
             xref_text,
             definitions,
+            abbreviations,
             smart_typography: options.smart_typography,
             quote_glyphs: options.glyphs(),
             url_policy: options.url_policy.clone(),
             heading_shift: options.heading_shift.unwrap_or(0),
             shift_reported: false,
             losses: Vec::new(),
-            derived_left: crate::tables::DERIVED_TEXT_BYTES,
-            derived_limit: crate::tables::DERIVED_TEXT_BYTES,
+            derived_left: derived,
+            derived_limit: derived,
             derived_reported: false,
             depth: 0,
             link_depth: 0,
@@ -119,6 +142,18 @@ impl<'v> Exporter<'v> {
             social: options.social.clone(),
             social_resolvers: options.social_resolvers.clone(),
         }
+    }
+
+    /// The expansion of an abbreviation: its own, or its definition's where the parse
+    /// left it off at the derived-text budget, so the export still charges and reports it.
+    pub fn expansion(&self, node: &Value) -> Option<String> {
+        sv(node, "expansion")
+            .or_else(|| {
+                sv(node, "key")
+                    .and_then(|key| self.abbreviations.get(key))
+                    .map(String::as_str)
+            })
+            .map(str::to_string)
     }
 
     pub fn loss(&mut self, node: &Value, code: &'static str, message: impl Into<String>) {
@@ -173,7 +208,7 @@ impl<'v> Exporter<'v> {
             self.derived_left -= cost;
             return true;
         }
-        self.derived_left = 0;
+        // C2-I-098: a later node that fits what remains still draws on it.
         if !self.derived_reported {
             self.derived_reported = true;
             self.loss(

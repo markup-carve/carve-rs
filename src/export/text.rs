@@ -1035,14 +1035,14 @@ fn inline_abbreviation(s: &mut State<'_, '_>, node: &Value) -> R {
     Ok({
         let raw = sv(node, "key").unwrap_or("");
         let term = s.clean(raw);
-        let Some(expansion) = sv(node, "expansion") else {
+        let Some(expansion) = s.x.expansion(node) else {
             return Ok(term);
         };
-        if s.abbr_depth > 0 || !s.x.draw_derived(node, expansion) {
+        if s.abbr_depth > 0 || !s.x.draw_derived(node, &expansion) {
             return Ok(term);
         }
-        s.expanded.insert(pair_key(raw, expansion));
-        let tail = format!(" ({})", s.clean(expansion));
+        s.expanded.insert(pair_key(raw, &expansion));
+        let tail = format!(" ({})", s.clean(&expansion));
         format!("{term}{}", s.style(&tail, DIM))
     })
 }
