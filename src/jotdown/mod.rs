@@ -2210,10 +2210,7 @@ impl<'s> PrePass<'s> {
                 })) => {
                     // All link definition tags have to be obtained initially, as references can
                     // appear before the definition.
-                    let attrs = attr_prev
-                        .iter()
-                        .flat_map(|lines| block_attributes(src, lines))
-                        .collect::<Attributes>();
+                    let attrs = pending_attributes(src, &attr_prev);
                     let url = if let Some(block::Event {
                         kind: block::EventKind::Inline,
                         span,
@@ -2248,6 +2245,7 @@ impl<'s> PrePass<'s> {
                         "".into() // static
                     };
                     link_definitions.insert(normalize_label(label), (url, attrs));
+                    attr_prev = Vec::new();
                 }
                 block::EventKind::Enter(block::Node::Leaf(block::Leaf::Heading { .. })) => {
                     // All headings ids have to be obtained initially, as references can appear
@@ -2255,10 +2253,7 @@ impl<'s> PrePass<'s> {
                     // as formatting must be removed.
                     //
                     // We choose to parse all headers twice instead of caching them.
-                    let attrs = attr_prev
-                        .iter()
-                        .flat_map(|lines| block_attributes(src, lines))
-                        .collect::<Attributes>();
+                    let attrs = pending_attributes(src, &attr_prev);
                     let id_override = attrs.get_value("id").map(|s| s.to_string());
 
                     let mut id_auto = String::new();
@@ -2334,19 +2329,27 @@ impl<'s> PrePass<'s> {
                         text: normalize_label(&text).into_owned(),
                         id_override,
                     });
+                    attr_prev = Vec::new();
                 }
                 block::EventKind::Atom(block::Atom::Attributes) => {
                     attr_prev.push(vec![e.span.clone()]);
+                    drop_before_blank(&mut attr_prev, blocks.as_slice());
                 }
                 block::EventKind::Atom(block::Atom::AttributesMore) => {
                     if let Some(lines) = attr_prev.last_mut() {
                         lines.push(e.span.clone());
                     }
+                    drop_before_blank(&mut attr_prev, blocks.as_slice());
                 }
-                block::EventKind::Enter(..)
-                | block::EventKind::Exit(block::Node::Container(block::Container::Section {
+                // As in the event stream: pending attributes pass a container's end and a
+                // blank line, and the next block or container takes them.
+                block::EventKind::Enter(block::Node::Container(block::Container::Section {
                     ..
-                })) => {}
+                }))
+                | block::EventKind::Exit(..)
+                | block::EventKind::Inline
+                | block::EventKind::Stale
+                | block::EventKind::Atom(block::Atom::Blankline) => {}
                 _ => {
                     attr_prev = Vec::new();
                 }
@@ -2705,7 +2708,7 @@ impl<'s> Parser<'s> {
                         }) {
                             lines.push(more.span);
                         }
-                        attrs.extend(block_attributes(self.src, &lines));
+                        merge_block_attributes(&mut attrs, block_attributes(self.src, &lines));
                         span.end = lines[lines.len() - 1].end;
                         if matches!(
                             self.blocks.peek().map(|e| &e.kind),
@@ -2953,4 +2956,33 @@ fn normalize_label(label: &str) -> std::borrow::Cow<'_, str> {
     }
     let parts: Vec<&str> = trimmed.split(ws).filter(|part| !part.is_empty()).collect();
     parts.join(" ").into()
+}
+
+/// An attribute group right before a blank line attaches to nothing; the pending ones go with it.
+fn drop_before_blank(pending: &mut Vec<Vec<std::ops::Range<usize>>>, rest: &[block::Event<'_>]) {
+    if matches!(
+        rest.first().map(|e| &e.kind),
+        Some(block::EventKind::Atom(block::Atom::Blankline))
+    ) {
+        pending.clear();
+    }
+}
+
+/// djot.js reads stacked block attribute groups as one set: a later `class=` replaces the classes before it.
+fn merge_block_attributes<'s>(into: &mut Attributes<'s>, next: Attributes<'s>) {
+    if next
+        .iter()
+        .any(|(k, _)| k.key() == Some("class") && !matches!(k, AttributeKind::Class))
+    {
+        into.retain(|(k, _)| k.key() != Some("class"));
+    }
+    into.extend(next);
+}
+
+fn pending_attributes<'s>(src: &'s str, groups: &[Vec<std::ops::Range<usize>>]) -> Attributes<'s> {
+    let mut attrs = Attributes::new();
+    for lines in groups {
+        merge_block_attributes(&mut attrs, block_attributes(src, lines));
+    }
+    attrs
 }
