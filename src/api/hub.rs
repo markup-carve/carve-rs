@@ -14,6 +14,7 @@ mod djot_frontmatter;
 pub(super) mod djot_notes;
 mod djot_space;
 mod djot_unresolved;
+mod djot_whitespace_loss;
 mod djot_words;
 mod dollar_math;
 mod math_code;
@@ -71,6 +72,7 @@ pub(crate) struct Sink {
     djot_positions: Vec<(String, usize)>,
     /// carve#7166: the definitions of the Djot input that carry attributes.
     pub(super) djot_notes: djot_notes::Notes,
+    pub(super) djot_whitespace_losses: Vec<super::Entry>,
     djot_numbers: HashMap<String, usize>,
     djot_break: Option<String>,
     /// The marker of a space after a Djot comment (carve#7040).
@@ -1783,9 +1785,11 @@ fn push_djot_raw_inline(
     format: &str,
     text: &str,
     inside_image: bool,
+    raw_image_text_indices: &mut Vec<usize>,
 ) {
     use crate::jotdown::{Attributes, Container, Event};
     if inside_image {
+        raw_image_text_indices.push(events.len());
         events.push(Event::Str(text.to_owned().into()));
         return;
     }
@@ -1821,6 +1825,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let mut note_depth = 0usize;
     let has_image = input.contains("![");
     let mut image_depth = 0usize;
+    let mut raw_image_text_indices = Vec::new();
     let mut raw: Option<(String, String)> = None;
     let mut parser = djot_events(input).peekable();
     while let Some(mut event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
@@ -1843,7 +1848,13 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
                     raw = None;
                 }
                 Event::End(Container::RawInline { .. }) => {
-                    push_djot_raw_inline(&mut events, format, text, image_depth > 0);
+                    push_djot_raw_inline(
+                        &mut events,
+                        format,
+                        text,
+                        image_depth > 0,
+                        &mut raw_image_text_indices,
+                    );
                     raw = None;
                 }
                 _ => {}
@@ -1895,10 +1906,206 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             }
         }
     }
+    record_djot_whitespace_losses(input, &events, &raw_image_text_indices, sink);
     events = mark_trailing_breaks(events, input, sink);
     djot_space::mark(&mut events, sink.djot_space.as_deref());
     encode_djot_destinations(&mut events);
     render_djot_events(events, sink, has_section_carrier, has_image)
+}
+
+fn record_djot_whitespace_losses(
+    input: &str,
+    events: &[crate::jotdown::Event<'_>],
+    raw_image_text_indices: &[usize],
+    sink: &mut Sink,
+) {
+    if !djot_whitespace_loss::may_lose(input) {
+        return;
+    }
+    let cr_input = input.contains('\r');
+    let (internal_blank, terminal_blank) = if cr_input {
+        cr_blank_lines(input)
+    } else {
+        (false, false)
+    };
+    let mut losses =
+        djot_whitespace_loss::report(events, raw_image_text_indices, cr_input, terminal_blank);
+    if cr_input {
+        losses = reconcile_cr_losses(input, events, losses, internal_blank, terminal_blank);
+    }
+    if cr_input {
+        let elided = djot_whitespace_loss::elided_attribute_breaks(input);
+        losses = merge_elided_losses(losses, elided);
+    }
+    sink.djot_whitespace_losses = losses;
+}
+
+fn merge_elided_losses(
+    losses: Vec<crate::api::Entry>,
+    elided: Vec<(usize, crate::api::Entry)>,
+) -> Vec<crate::api::Entry> {
+    let mut result = Vec::with_capacity(losses.len() + elided.len());
+    let mut events = losses.into_iter();
+    let mut copied = 0usize;
+    for (position, entry) in elided {
+        while copied < position {
+            let Some(event) = events.next() else {
+                break;
+            };
+            result.push(event);
+            copied += 1;
+        }
+        result.push(entry);
+    }
+    result.extend(events);
+    result
+}
+
+fn reconcile_cr_losses(
+    input: &str,
+    events: &[crate::jotdown::Event<'_>],
+    mut losses: Vec<crate::api::Entry>,
+    internal_blank: bool,
+    terminal_blank: bool,
+) -> Vec<crate::api::Entry> {
+    // Jotdown keeps some CR in text and elides attribute metadata.
+    // Compare both event walks for reporting without changing the import.
+    let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
+    let normalized_events: Vec<_> = djot_events(&normalized).map(|(event, _)| event).collect();
+    let normalized_losses = djot_whitespace_loss::report(&normalized_events, &[], false, false);
+    if cr_block_trailing(input, events, &losses, &normalized_losses) {
+        if losses.is_empty() {
+            losses = normalized_losses;
+        }
+        if let Some(first) = losses.first_mut() {
+            first.message = "Djot trailing soft break removed".into();
+        }
+        return losses;
+    }
+    if terminal_blank
+        && input.contains("\r\n")
+        && losses.is_empty()
+        && normalized_losses.is_empty()
+        && last_djot_block_is_wrapped(events)
+        && djot_whitespace_loss::single_content_before_trailing_attributes(input)
+    {
+        return vec![djot_whitespace_loss::terminal_wrapped_loss(input)];
+    }
+    if prefer_normalized_cr_losses(
+        input,
+        events,
+        &losses,
+        &normalized_losses,
+        internal_blank,
+        terminal_blank,
+    ) {
+        let mut leading: Vec<_> = losses
+            .into_iter()
+            .take_while(|entry| entry.message == "Djot leading soft break removed")
+            .collect();
+        if !leading.is_empty()
+            && !normalized_losses.is_empty()
+            && !normalized_losses
+                .iter()
+                .any(|entry| entry.message == "Djot leading soft break removed")
+        {
+            leading.extend(normalized_losses);
+            return leading;
+        }
+        return normalized_losses;
+    }
+    losses
+}
+
+fn cr_block_trailing(
+    input: &str,
+    events: &[crate::jotdown::Event<'_>],
+    losses: &[crate::api::Entry],
+    normalized: &[crate::api::Entry],
+) -> bool {
+    let extra = |entries: &[crate::api::Entry]| {
+        entries.len() == 1
+            && entries
+                .first()
+                .is_some_and(|entry| entry.message == "Djot extra soft break removed")
+    };
+    input.contains("\r\n")
+        && last_djot_block_is_wrapped(events)
+        && djot_whitespace_loss::trailing_attribute_line(input)
+        && djot_whitespace_loss::single_content_before_trailing_attributes(input)
+        && (extra(losses) || extra(normalized))
+}
+
+fn last_djot_block_is_wrapped(events: &[crate::jotdown::Event<'_>]) -> bool {
+    use crate::jotdown::{Container, Event};
+    let mut wrappers = 0usize;
+    let mut last = false;
+    for event in events {
+        match event {
+            Event::Start(Container::Blockquote | Container::List { .. }, _) => wrappers += 1,
+            Event::End(Container::Blockquote | Container::List { .. }) => {
+                wrappers = wrappers.saturating_sub(1);
+            }
+            Event::Start(Container::Heading { .. }, _) => last = true,
+            Event::Start(Container::Paragraph, _) => last = wrappers > 0,
+            _ => {}
+        }
+    }
+    last
+}
+
+fn prefer_normalized_cr_losses(
+    input: &str,
+    events: &[crate::jotdown::Event<'_>],
+    losses: &[crate::api::Entry],
+    normalized: &[crate::api::Entry],
+    internal_blank: bool,
+    terminal_blank: bool,
+) -> bool {
+    let mixed_terminal_blank = terminal_blank
+        && input.contains('\n')
+        && normalized.is_empty()
+        && losses
+            .iter()
+            .all(|entry| entry.message == "Djot trailing soft break removed");
+    let normalized_extra = normalized
+        .iter()
+        .any(|entry| entry.message == "Djot extra soft break removed");
+    let original_extra = losses
+        .iter()
+        .any(|entry| entry.message == "Djot extra soft break removed");
+    internal_blank
+        || mixed_terminal_blank
+        || normalized.len() > losses.len()
+        || (input.contains('\n')
+            && !last_djot_block_is_wrapped(events)
+            && normalized.len() == losses.len()
+            && normalized_extra
+            && !original_extra)
+        || (terminal_blank
+            && normalized.len() == losses.len()
+            && normalized_extra
+            && !original_extra)
+}
+
+fn cr_blank_lines(input: &str) -> (bool, bool) {
+    let bytes = input.as_bytes();
+    let mut internal = false;
+    let mut terminal = false;
+    for (at, byte) in bytes.iter().enumerate() {
+        if *byte != b'\r' {
+            continue;
+        }
+        let mut next = at + 1;
+        while matches!(bytes.get(next), Some(b' ' | b'\t')) {
+            next += 1;
+        }
+        if bytes.get(next) == Some(&b'\r') {
+            internal |= next + 1 < bytes.len();
+            terminal |= next + 1 == bytes.len();
+        }
+    }
+    (internal, terminal)
 }
 
 fn mark_djot_list(
