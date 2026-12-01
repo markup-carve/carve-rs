@@ -83,20 +83,26 @@ fn one_byte(node: &Value) -> bool {
     }
 }
 
-fn cell(item: &Value, blocks: &[&Value], header: bool) -> Value {
+fn cell<'a>(item: &'a Value, blocks: &[&Value], header: bool) -> (Value, Option<&'a Value>) {
     if let Some(mark) = span(item, blocks) {
-        return node(
-            "table_cell",
-            vec![
-                ("header", false.into()),
-                ("span", mark.into()),
-                ("children", Value::Array(Vec::new())),
-            ],
+        return (
+            node(
+                "table_cell",
+                vec![
+                    ("header", false.into()),
+                    ("span", mark.into()),
+                    ("children", Value::Array(Vec::new())),
+                ],
+            ),
+            Some(item),
         );
     }
-    node(
-        "table_cell",
-        vec![("header", header.into()), ("children", flat_cell(blocks))],
+    (
+        node(
+            "table_cell",
+            vec![("header", header.into()), ("children", flat_cell(blocks))],
+        ),
+        None,
     )
 }
 
@@ -176,19 +182,26 @@ fn row_entries(row: &Value) -> Option<Vec<(&Value, Vec<&Value>)>> {
 }
 
 /// The rows of the table and its width; `None` where `outer` is no list of row lists.
-fn rows_of(outer: &Value, attrs: Option<&Value>) -> Option<(Vec<Value>, usize)> {
+struct Rows<'a> {
+    values: Vec<Value>,
+    width: usize,
+    span_sources: Vec<Vec<Option<&'a Value>>>,
+}
+
+fn rows_of<'a>(outer: &'a Value, attrs: Option<&Value>) -> Option<Rows<'a>> {
     if ty(outer) != "list" || children(outer).is_empty() {
         return None;
     }
     let (head_rows, head_cols) = (count(attrs, "header-rows"), count(attrs, "header-cols"));
     let mut rows = Vec::new();
+    let mut span_sources = Vec::new();
     let mut width = 0;
     for (index, row) in children(outer).iter().enumerate() {
         let entries = row_entries(row)?;
         width = width.max(entries.len());
         let first = entries.first().and_then(|(item, _)| item.get("attrs"));
         let row_head = index < head_rows || value(first, "header-row").is_some();
-        let cells: Vec<Value> = entries
+        let (cells, sources): (Vec<_>, Vec<_>) = entries
             .iter()
             .enumerate()
             .map(|(column, (item, blocks))| {
@@ -196,14 +209,33 @@ fn rows_of(outer: &Value, attrs: Option<&Value>) -> Option<(Vec<Value>, usize)> 
                     row_head || column < head_cols || value(item.get("attrs"), "header").is_some();
                 cell(item, blocks, header)
             })
-            .collect();
+            .unzip();
         rows.push(node("table_row", vec![("children", Value::Array(cells))]));
+        span_sources.push(sources);
     }
-    Some((rows, width))
+    Some(Rows {
+        values: rows,
+        width,
+        span_sources,
+    })
 }
 
-fn grid_table(outer: &Value, attrs: Option<&Value>, title: &[Value]) -> Option<Value> {
-    let (rows, width) = rows_of(outer, attrs)?;
+/// A temporary table and the original list items of its span mark cells.
+pub(super) struct Converted<'a> {
+    pub table: Value,
+    pub span_sources: Vec<Vec<Option<&'a Value>>>,
+}
+
+fn grid_table<'a>(
+    outer: &'a Value,
+    attrs: Option<&Value>,
+    title: &[Value],
+) -> Option<Converted<'a>> {
+    let Rows {
+        values: rows,
+        width,
+        span_sources,
+    } = rows_of(outer, attrs)?;
     let aligns: Vec<&str> = value(attrs, "aligns")
         .map(|a| a.split(',').collect())
         .unwrap_or_default();
@@ -230,11 +262,14 @@ fn grid_table(outer: &Value, attrs: Option<&Value>, title: &[Value]) -> Option<V
             node("caption", vec![("children", Value::Array(vec![paragraph]))]),
         ));
     }
-    Some(node("table", fields))
+    Some(Converted {
+        table: node("table", fields),
+        span_sources,
+    })
 }
 
 /// The table a recognized list table writes as; `None` for any other node.
-pub(super) fn list_table_as_table(node: &Value) -> Option<Value> {
+pub(super) fn list_table_as_table(node: &Value) -> Option<Converted<'_>> {
     if node.get("name").and_then(Value::as_str) != Some("carve.listTable")
         || node.get("version").and_then(Value::as_str) != Some("1")
     {
@@ -250,7 +285,7 @@ pub(super) fn list_table_as_table(node: &Value) -> Option<Value> {
 
 /// A div named `list-table` (C2-W-039) that the extension did not claim, read
 /// as 0.1.17 read it: a row may hold several lists, which C2-X-078 leaves a core div.
-pub(super) fn list_table_div_as_table(node: &Value) -> Option<Value> {
+pub(super) fn list_table_div_as_table(node: &Value) -> Option<Converted<'_>> {
     let attrs = node.get("attrs");
     if attrs
         .and_then(|a| a.pointer("/classes/0"))
