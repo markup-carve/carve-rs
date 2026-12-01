@@ -11,6 +11,7 @@ mod backticks;
 pub(super) mod djot_notes;
 mod djot_space;
 mod djot_unresolved;
+mod djot_words;
 mod dollar_math;
 mod math_code;
 mod math_pairing;
@@ -1502,17 +1503,26 @@ fn next_djot_event<'s>(
     Some(event)
 }
 
-/// The jotdown events with offsets, unresolved references rewritten (carve-js#5909).
+/// The jotdown events with offsets: word attributes on the 0.1.17 word (carve#7055),
+/// unresolved references rewritten (carve-js#5909).
 fn djot_events(
     input: &str,
 ) -> Box<dyn Iterator<Item = (crate::jotdown::Event<'_>, std::ops::Range<usize>)> + '_> {
     let offsets = crate::jotdown::Parser::new(input).into_offset_iter();
-    if !input.contains("][") {
-        return Box::new(offsets);
+    let unresolved = input.contains("][");
+    if !djot_words::may_repair(input) {
+        return if unresolved {
+            Box::new(djot_unresolved::Stream::new(offsets, input))
+        } else {
+            Box::new(offsets)
+        };
     }
-    let mut events: Vec<_> = offsets.collect();
-    djot_unresolved::rewrite(&mut events, input);
-    Box::new(events.into_iter())
+    let events = djot_words::repair(offsets.collect(), input).into_iter();
+    if unresolved {
+        Box::new(djot_unresolved::Stream::new(events, input))
+    } else {
+        Box::new(events)
+    }
 }
 
 /// Djot to HTML with jotdown; raw content of every format is carried as in

@@ -5,6 +5,7 @@
 use crate::jotdown::{
     AttributeKind, AttributeValue, Attributes, Container, Event, LinkType, SpanLinkType,
 };
+use std::collections::VecDeque;
 use std::ops::Range;
 
 type Spanned<'s> = (Event<'s>, Range<usize>);
@@ -17,8 +18,55 @@ struct Reference {
     suffix: Option<String>,
 }
 
+/// The events with each unresolved reference rewritten; only a reference is buffered.
+pub(super) struct Stream<'a, 's, I> {
+    events: I,
+    input: &'a str,
+    queue: VecDeque<Spanned<'s>>,
+}
+
+impl<'a, 's, I: Iterator<Item = Spanned<'s>>> Stream<'a, 's, I> {
+    pub(super) fn new(events: I, input: &'a str) -> Self {
+        Self {
+            events,
+            input,
+            queue: VecDeque::new(),
+        }
+    }
+}
+
+impl<'s, I: Iterator<Item = Spanned<'s>>> Iterator for Stream<'_, 's, I> {
+    type Item = Spanned<'s>;
+
+    fn next(&mut self) -> Option<Spanned<'s>> {
+        if let Some(event) = self.queue.pop_front() {
+            return Some(event);
+        }
+        let event = self.events.next()?;
+        if unresolved(&event.0).is_none() {
+            return Some(event);
+        }
+        let mut node = vec![event];
+        let mut depth = 1usize;
+        while depth > 0 {
+            let Some(event) = self.events.next() else {
+                break;
+            };
+            match event.0 {
+                Event::Start(..) => depth += 1,
+                Event::End(..) => depth -= 1,
+                _ => {}
+            }
+            node.push(event);
+        }
+        rewrite(&mut node, self.input);
+        self.queue.extend(node);
+        self.queue.pop_front()
+    }
+}
+
 /// Rewrites every unresolved reference link or image Carve can spell.
-pub(super) fn rewrite(events: &mut Vec<Spanned<'_>>, input: &str) {
+fn rewrite(events: &mut Vec<Spanned<'_>>, input: &str) {
     let mut index = 0;
     while let Some((event, _)) = events.get(index) {
         let Some((image, tag)) = unresolved(event) else {
