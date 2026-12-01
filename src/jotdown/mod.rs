@@ -2631,7 +2631,7 @@ impl<'s> Parser<'s> {
         event
     }
 
-    fn block(&mut self) -> Option<(Event<'s>, std::ops::Range<usize>)> {
+    fn block(&mut self, fed_inline: &mut bool) -> Option<(Event<'s>, std::ops::Range<usize>)> {
         while let Some(ev) = self.blocks.peek() {
             let mut ev_span = ev.span.clone();
             let mut pop = true;
@@ -2817,7 +2817,8 @@ impl<'s> Parser<'s> {
                                 Some(block::EventKind::Inline),
                             ),
                         );
-                        return self.next_span();
+                        *fed_inline = true;
+                        return None;
                     }
                 }
                 block::EventKind::Stale => {
@@ -2834,11 +2835,32 @@ impl<'s> Parser<'s> {
     }
 
     fn next_span(&mut self) -> Option<(Event<'s>, std::ops::Range<usize>)> {
-        self.inline().or_else(|| self.block()).or_else(|| {
-            self.block_attributes
-                .take()
-                .map(|(attrs, span)| (Event::Attributes(attrs), span))
-        })
+        loop {
+            if let Some(event) = self.inline() {
+                return Some(event);
+            }
+            let mut fed_inline = false;
+            if let Some(event) = self.block(&mut fed_inline) {
+                return Some(event);
+            }
+            if !fed_inline {
+                return self
+                    .block_attributes
+                    .take()
+                    .map(|(attrs, span)| (Event::Attributes(attrs), span));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod long_inline_run_test {
+    use super::Parser;
+
+    #[test]
+    fn inline_lines_do_not_nest_iterator_calls() {
+        let input = "[a [a][][x]: /u\n".repeat(32_000);
+        assert!(Parser::new(&input).count() > 32_000);
     }
 }
 
