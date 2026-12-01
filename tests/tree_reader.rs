@@ -25,6 +25,29 @@ fn c2_a_044_reader_replaces_nul_in_ingested_strings() {
     assert_eq!(written["children"][0]["children"][0]["value"], "a\u{fffd}b");
 }
 
+#[test]
+fn c2_a_044_public_decoder_and_writer_see_the_replacement() {
+    let json = r#"{"type":"document","astVersion":"2.0","children":[
+        {"type":"paragraph","children":[{"type":"text","value":"a\u0000b"}]}
+    ]}"#;
+    let tree = carve::api::decode_tree(json).expect("tree");
+    let encoded: Value = serde_json::from_str(&carve::api::encode_tree(&tree)).expect("JSON");
+    assert_eq!(encoded["children"][0]["children"][0]["value"], "a\u{fffd}b");
+    let envelope = format!(r#"{{"astVersion":"2.0","document":{json}}}"#);
+    let tree = carve::api::decode_tree(&envelope).expect("envelope");
+    let encoded: Value = serde_json::from_str(&carve::api::encode_tree(&tree)).expect("JSON");
+    assert_eq!(encoded["children"][0]["children"][0]["value"], "a\u{fffd}b");
+    let xref = r#"{"type":"document","astVersion":"2.0","stages":["referenceResolution","tableAlignment"],
+        "children":[{"type":"paragraph","children":[{"type":"xref","namespace":"heading","key":"a\u0000b"}]}]}"#;
+    let written = carve::api::Carve::default()
+        .write(
+            &carve::api::decode_tree(xref).expect("xref tree"),
+            &carve::api::WriteOptions::default(),
+        )
+        .expect("writes");
+    assert_eq!(written, "</#a\u{fffd}b>\n");
+}
+
 fn block_extension_tree() -> Value {
     let nodes = load("nodes.json");
     nodes["trees"]
