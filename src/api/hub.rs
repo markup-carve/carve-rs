@@ -10,6 +10,7 @@ mod angles;
 pub(crate) mod assess;
 mod backticks;
 mod control_url;
+mod definition_carriers;
 mod djot_frontmatter;
 pub(super) mod djot_notes;
 mod djot_space;
@@ -63,6 +64,8 @@ pub(crate) struct Sink {
     raw: Vec<(String, String)>,
     carrier_admonitions: HashMap<String, Value>,
     carrier_token: String,
+    carrier_list_attrs: HashMap<String, Value>,
+    carrier_list_token: String,
     /// The placeholder prefix, made longer until the input does not hold it, so a
     /// comment of the input is never taken for a placeholder.
     marker: String,
@@ -106,6 +109,7 @@ impl Sink {
 }
 
 pub(crate) fn prepare_carriers(parsed: &mut crate::import::Parsed, input: &str, sink: &mut Sink) {
+    definition_carriers::prepare(parsed, input, sink);
     admonition_carriers::prepare(parsed, input, sink);
 }
 
@@ -2543,6 +2547,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         }
         if !sink.carrier_admonitions.is_empty() {
             admonition_carriers::restore_fields(children, sink);
+        }
+        if !sink.carrier_list_attrs.is_empty() {
+            definition_carriers::restore_attrs(children, sink);
         }
         if sink.gfm {
             attach_list_comments(children);

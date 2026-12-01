@@ -22,7 +22,8 @@ struct Frame {
     children: Vec<Id>,
 }
 
-fn payload(dom: &Dom, id: Id, sink: &Sink) -> Option<String> {
+/// The single-line raw HTML block a placeholder comment stands for, without its surrounding blanks.
+pub(super) fn raw_source<'a>(dom: &Dom, id: Id, sink: &'a Sink) -> Option<&'a str> {
     let Kind::Comment(text) = &dom.node(id).kind else {
         return None;
     };
@@ -34,10 +35,12 @@ fn payload(dom: &Dom, id: Id, sink: &Sink) -> Option<String> {
     let source = source
         .trim_end_matches(['\r', '\n'])
         .trim_matches([' ', '\t']);
+    (!source.contains(['\r', '\n'])).then_some(source)
+}
+
+pub(super) fn payload(dom: &Dom, id: Id, sink: &Sink) -> Option<String> {
+    let source = raw_source(dom, id, sink)?;
     let source = source.strip_prefix("<!-- carve: ")?.strip_suffix(" -->")?;
-    if source.contains(['\r', '\n']) {
-        return None;
-    }
     if !source.contains("--\\") {
         return Some(source.to_owned());
     }
@@ -124,14 +127,14 @@ fn openers(dom: &Dom, siblings: &[Id], sink: &Sink) -> Option<HashMap<Id, (Marke
     opened.is_empty().then_some(out)
 }
 
-fn prelude_gap(dom: &Dom, id: Id) -> bool {
+pub(super) fn prelude_gap(dom: &Dom, id: Id) -> bool {
     let Kind::Text(text) = &dom.node(id).kind else {
         return false;
     };
     matches!(text.trim_matches([' ', '\t']), "" | "\n" | "\r" | "\r\n")
 }
 
-fn attribute_carrier(carried: &str) -> bool {
+pub(super) fn attribute_carrier(carried: &str) -> bool {
     carried
         .strip_prefix('{')
         .and_then(|inner| inner.strip_suffix('}'))
