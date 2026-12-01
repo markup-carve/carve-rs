@@ -975,6 +975,9 @@ impl<'s> MeteredBlock<'s> {
             {
                 lazy.step(&l[span.end.min(l.len())..]);
             }
+            if let Kind::ListItem { code_fence, .. } = &mut kind {
+                *code_fence = code_fence_opener(&l[span.end.min(l.len())..]);
+            }
             let rest = lines.clone();
             let mut line_count = 1 + lines.take_while(|l| kind.continues(l)).count();
             let mut raw_line = None;
@@ -1044,6 +1047,7 @@ enum Kind<'s> {
         ty: ListType,
         last_blankline: bool,
         lazy: Lazy,
+        code_fence: Option<(u8, usize)>,
     },
     Table {
         caption: bool,
@@ -1235,6 +1239,7 @@ impl<'s> IdentifiedBlock<'s> {
                             ty: Task(b as u8),
                             last_blankline: false,
                             lazy: Lazy::default(),
+                            code_fence: None,
                         },
                         indent..(indent + 5),
                     )
@@ -1245,6 +1250,7 @@ impl<'s> IdentifiedBlock<'s> {
                             ty: Unordered(b as u8),
                             last_blankline: false,
                             lazy: Lazy::default(),
+                            code_fence: None,
                         },
                         indent..(indent + 1),
                     )
@@ -1256,6 +1262,7 @@ impl<'s> IdentifiedBlock<'s> {
                     ty: Description,
                     last_blankline: false,
                     lazy: Lazy::default(),
+                    code_fence: None,
                 },
                 indent..(indent + 1),
             )),
@@ -1293,6 +1300,7 @@ impl<'s> IdentifiedBlock<'s> {
                         ty: Ordered(num, style),
                         last_blankline: false,
                         lazy: Lazy::default(),
+                        code_fence: None,
                     },
                     indent..(indent + len),
                 )
@@ -1478,15 +1486,33 @@ impl<'s> Kind<'s> {
                 indent,
                 last_blankline,
                 lazy,
+                code_fence,
                 ..
             } => {
                 let line_t = line.trim_start_matches(|c: char| c.is_ascii_whitespace());
                 let whitespace = line.len() - line_t.len();
                 let next = IdentifiedBlock::new(line).kind;
+                if let Some((marker, width)) = *code_fence {
+                    let inside = whitespace > *indent || matches!(next, Self::Atom(Blankline));
+                    if !inside {
+                        return false;
+                    }
+                    if code_fence_line(line).is_some_and(|(ch, len, empty)| {
+                        ch == marker && len >= width && empty
+                    }) {
+                        *code_fence = None;
+                    }
+                    *last_blankline = matches!(next, Self::Atom(Blankline));
+                    return true;
+                }
                 let para = !*last_blankline && lazy.allows() && matches!(next, Self::Paragraph);
                 lazy.step(line);
                 *last_blankline = matches!(next, Self::Atom(Blankline));
-                *last_blankline || whitespace > *indent || para
+                let inside = *last_blankline || whitespace > *indent || para;
+                if inside {
+                    *code_fence = code_fence_opener(line);
+                }
+                inside
             }
             Self::Definition {
                 indent,
@@ -1539,6 +1565,23 @@ impl<'s> Kind<'s> {
 /// carve-rs: the byte column of `at` on its source line.
 fn column(src: &str, at: usize) -> usize {
     at - src[..at].rfind('\n').map_or(0, |p| p + 1)
+}
+
+/// A Djot code fence in a list item's content, including its marker width.
+fn code_fence_line(line: &str) -> Option<(u8, usize, bool)> {
+    match IdentifiedBlock::new(line).kind {
+        Kind::Fenced {
+            kind: FenceKind::CodeBlock(marker),
+            fence_length,
+            spec,
+            ..
+        } => Some((marker, fence_length, spec.is_empty())),
+        _ => None,
+    }
+}
+
+fn code_fence_opener(line: &str) -> Option<(u8, usize)> {
+    code_fence_line(line).map(|(marker, width, _)| (marker, width))
 }
 
 /// carve-rs: whether the row `line` ends in a `|` outside a code span; an unclosed span takes the

@@ -8,6 +8,7 @@ mod abbreviations;
 mod angles;
 pub(crate) mod assess;
 mod backticks;
+mod djot_frontmatter;
 pub(super) mod djot_notes;
 mod djot_space;
 mod djot_unresolved;
@@ -140,7 +141,13 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
             sink.is_djot = input.contains("[^");
             sink.djot_placed = sink.is_djot && !single_terminal_djot_note(input);
             sink.djot_space = djot_space::marker(input);
-            Ok(djot_html(input, sink))
+            let body = if let Some((masked, value)) = djot_frontmatter::extract(input) {
+                sink.frontmatter = Some(("yaml".into(), value));
+                std::borrow::Cow::Owned(masked)
+            } else {
+                std::borrow::Cow::Borrowed(input)
+            };
+            Ok(djot_html(&body, sink))
         }
     }
 }

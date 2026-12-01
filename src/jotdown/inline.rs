@@ -207,6 +207,7 @@ struct AttributesState {
 #[derive(Clone)]
 enum AttributesElementType {
     Container { e_placeholder: usize },
+    Autolink { enter_index: usize },
     Word,
 }
 
@@ -221,6 +222,8 @@ pub struct Parser<'s> {
     leaf_start: Option<usize>,
     /// carve-rs: the open parentheses inside each open link destination, by its opener.
     destination_parens: Vec<(usize, usize)>,
+    /// End of a rejected attribute run whose inner brace must stay literal.
+    rejected_attribute_until: usize,
     /// Buffer queue for next events. Events are buffered until no modifications due to future
     /// characters are needed.
     events: std::collections::VecDeque<Event<'s>>,
@@ -253,6 +256,7 @@ impl<'s> Parser<'s> {
             openers: Vec::new(),
             opener_classes: Default::default(),
             destination_parens: Vec::new(),
+            rejected_attribute_until: 0,
             leaf_start: None,
             events: std::collections::VecDeque::new(),
             verbatim: None,
@@ -273,6 +277,7 @@ impl<'s> Parser<'s> {
         self.openers.clear();
         self.opener_classes.iter_mut().for_each(Vec::clear);
         self.destination_parens.clear();
+        self.rejected_attribute_until = 0;
         self.leaf_start = None;
         debug_assert!(self.attributes.is_none());
         debug_assert!(self.verbatim.is_none());
@@ -293,6 +298,24 @@ impl<'s> Parser<'s> {
         self.input.reset_span();
 
         if let Some(first) = self.input.eat() {
+            if self.input.span.start < self.rejected_attribute_until
+                && matches!(first.kind, lex::Kind::Open(Delimiter::BraceQuote1 | Delimiter::BraceQuote2))
+            {
+                let brace = self.input.span.start;
+                self.push_sp(EventKind::Str, brace..brace + 1);
+                self.input.span.start = brace + 1;
+                let quote = lex::Token {
+                    kind: lex::Kind::Sym(if matches!(first.kind, lex::Kind::Open(Delimiter::BraceQuote1)) {
+                        Symbol::Quote1
+                    } else {
+                        Symbol::Quote2
+                    }),
+                    len: 1,
+                };
+                return self.parse_container(&quote)
+                    .or_else(|| self.parse_atom(&quote))
+                    .unwrap_or_else(|| self.push(EventKind::Str));
+            }
             self.parse_verbatim(&first)
                 .or_else(|| self.parse_attributes(&first))
                 .or_else(|| self.parse_autolink(&first))
@@ -513,6 +536,9 @@ impl<'s> Parser<'s> {
         }
 
         if start_attr == state.end_attr {
+            self.rejected_attribute_until = self.input.src[start_attr..line_end]
+                .find('}')
+                .map_or(line_end, |n| start_attr + n + 1);
             return None;
         }
         // carve-rs: attributes over several lines at the start of a paragraph are a block attribute the
@@ -560,7 +586,7 @@ impl<'s> Parser<'s> {
             self.store_attributes.push(attrs);
             let attr_event = Event {
                 kind: EventKind::Attributes {
-                    container: matches!(state.elem_ty, AttributesElementType::Container { .. }),
+                    container: matches!(state.elem_ty, AttributesElementType::Container { .. } | AttributesElementType::Autolink { .. }),
                     attrs: attr_index,
                 },
                 span: self.input.span.clone(),
@@ -573,6 +599,11 @@ impl<'s> Parser<'s> {
                         self.events[e_placeholder].kind,
                         EventKind::Attributes { .. }
                     ));
+                    let last = self.events.len() - 1;
+                    self.events[last].span.end = self.input.span.end;
+                }
+                AttributesElementType::Autolink { enter_index } => {
+                    self.events.insert(enter_index, attr_event);
                     let last = self.events.len() - 1;
                     self.events[last].span.end = self.input.span.end;
                 }
@@ -613,11 +644,18 @@ impl<'s> Parser<'s> {
                 self.input.lexer.skip_ahead(len + 1);
                 let span_url = self.input.span.end..(self.input.span.end + len);
                 let url = &self.input.src[span_url.clone()];
+                let enter_index = self.events.len();
                 self.push(EventKind::Enter(Autolink(url)));
                 self.input.span = span_url;
                 self.push(EventKind::Str);
                 self.input.span = self.input.span.end..(self.input.span.end + 1);
-                return Some(self.push(EventKind::Exit(Autolink(url))));
+                self.push(EventKind::Exit(Autolink(url)));
+                if self.input.peek().is_some_and(|t| matches!(t.kind, lex::Kind::Open(Delimiter::Brace))) {
+                    return self
+                        .ahead_attributes(AttributesElementType::Autolink { enter_index }, false)
+                        .or(Some(Continue));
+                }
+                return Some(Continue);
             }
         }
         None
@@ -811,27 +849,35 @@ impl<'s> Parser<'s> {
                         Some(self.push(EventKind::Atom(Quote { ty, left: false })))
                     }
                     DelimEventKind::Span(ty) => {
+                        let refused_link_tail = matches!(
+                            self.input.peek().map(|t| t.kind),
+                            Some(lex::Kind::Open(Delimiter::Paren))
+                        ) && destination_has_bracket(&self.input.src[self.input.span.end..]);
                         if let Some(lex::Kind::Open(d @ (Delimiter::Bracket | Delimiter::Paren))) =
                             self.input.peek().map(|t| t.kind)
                         {
-                            self.push(EventKind::Str); // ]
-                            self.push_opener(
-                                Opener::Link {
-                                    event_span: e_opener,
-                                    image: matches!(ty, SpanType::Image),
-                                    inline: matches!(d, Delimiter::Paren),
-                                },
-                                self.events.len(),
-                            );
-                            self.input.reset_span();
-                            self.input.eat(); // [ or (
-                            return Some(self.push(EventKind::Str));
+                            // Djot refuses an outer destination containing an unescaped `[`. It
+                            // must be refused before the inner link's opener is consumed (#5116).
+                            if !refused_link_tail {
+                                self.push(EventKind::Str); // ]
+                                self.push_opener(
+                                    Opener::Link {
+                                        event_span: e_opener,
+                                        image: matches!(ty, SpanType::Image),
+                                        inline: matches!(d, Delimiter::Paren),
+                                    },
+                                    self.events.len(),
+                                );
+                                self.input.reset_span();
+                                self.input.eat(); // [ or (
+                                return Some(self.push(EventKind::Str));
+                            }
                         }
                         let closed = self.push(EventKind::Str); // ]
                         // carve-rs: a `{` that opens a delimiter (`{=`, `{_`) starts no attribute block, so
                         // `]` closes the span at once (djot.js); a plain `{` makes the span only when its
                         // block is valid (jgm/djot.js 00eb258, as carve-js).
-                        if !matches!(
+                        if !refused_link_tail && !matches!(
                             self.input.peek().map(|t| t.kind),
                             Some(lex::Kind::Open(Delimiter::Brace))
                         ) {
@@ -1153,6 +1199,46 @@ impl<'s> Parser<'s> {
             attr
         }
     }
+}
+
+/// A bracket outside balanced quoted text makes the outer link invalid in djot.js.
+fn destination_has_bracket(source: &str) -> bool {
+    let mut depth = 0usize;
+    let mut escaped = false;
+    let mut quote = None;
+    let mut bracket_in_quote = false;
+    let mut previous = None;
+    for byte in source.bytes() {
+        if escaped {
+            escaped = false;
+            previous = None;
+            continue;
+        }
+        match byte {
+            b'\\' => escaped = true,
+            b'"' | b'\'' | b'`' if depth > 0 && quote.is_none_or(|q| q == byte) => {
+                if quote == Some(byte) {
+                    quote = None;
+                    bracket_in_quote = false;
+                } else {
+                    quote = Some(byte);
+                }
+            }
+            b'(' if quote.is_none() => depth += 1,
+            b'(' if quote != Some(b'`') && previous == Some(b']') => return true,
+            b')' if quote.is_none() => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return false;
+                }
+            }
+            b'[' if depth > 0 && quote.is_none() => return true,
+            b'[' if depth > 0 => bracket_in_quote = true,
+            _ => {}
+        }
+        previous = Some(byte);
+    }
+    bracket_in_quote
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

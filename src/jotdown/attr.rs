@@ -3,10 +3,10 @@ use crate::jotdown::CowStr;
 /// carve-rs: the state after `src`, from `state`, as djot.js feeds an attribute block line by line.
 /// Also gives the bytes read.
 pub(crate) fn resume(mut state: State, src: &str) -> (State, usize) {
-    for (n, c) in src.bytes().enumerate() {
-        state = state.step(c);
+    for (pos, c) in src.char_indices() {
+        state = state.step_char(c);
         if matches!(state, State::Done | State::Invalid) {
-            return (state, n + 1);
+            return (state, pos + c.len_utf8());
         }
     }
     (state, src.len())
@@ -17,9 +17,9 @@ pub(crate) fn valid(src: &str) -> usize {
 
     let mut n = 0;
     let mut state = Start;
-    for c in src.bytes() {
-        n += 1;
-        state = state.step(c);
+    for (pos, c) in src.char_indices() {
+        n = pos + c.len_utf8();
+        state = state.step_char(c);
         match state {
             Done | Invalid => break,
             _ => {}
@@ -731,11 +731,10 @@ impl Validator {
     /// Returns number of valid bytes parsed (0 means invalid) if finished, otherwise more input is
     /// needed.
     pub(crate) fn parse(&mut self, input: &str) -> Option<usize> {
-        let mut bytes = input.bytes();
-        for c in &mut bytes {
-            self.state = self.state.step(c);
+        for (pos, c) in input.char_indices() {
+            self.state = self.state.step_char(c);
             match self.state {
-                State::Done => return Some(input.len() - bytes.len()),
+                State::Done => return Some(pos + c.len_utf8()),
                 State::Invalid => return Some(0),
                 _ => {}
             }
@@ -766,8 +765,8 @@ impl<'s> Parser<'s> {
         use State::*;
 
         let mut pos_prev = 0;
-        for (pos, c) in input.bytes().enumerate() {
-            let state_next = self.state.step(c);
+        for (pos, c) in input.char_indices() {
+            let state_next = self.state.step_char(c);
 
             if matches!(state_next, Invalid) {
                 return Err(pos);
@@ -860,7 +859,22 @@ pub(crate) enum State {
 }
 
 impl State {
-    pub(crate) fn step(self, c: u8) -> State {
+    fn step_char(self, c: char) -> State {
+        if c.is_ascii() {
+            return self.step(c as u8);
+        }
+        match self {
+            Self::IdentifierFirst | Self::Identifier if js_whitespace(c) => Self::Whitespace,
+            Self::IdentifierFirst | Self::Identifier => Self::Identifier,
+            Self::Class | Self::Value if js_whitespace(c) => Self::Whitespace,
+            Self::ValueQuoted | Self::ValueEscape => Self::ValueQuoted,
+            Self::ValueNewline | Self::ValueContinued => Self::ValueContinued,
+            Self::CommentFirst | Self::Comment | Self::CommentNewline => Self::Comment,
+            _ => Self::Invalid,
+        }
+    }
+
+    fn step(self, c: u8) -> State {
         use State::*;
 
         match self {
@@ -883,7 +897,8 @@ impl State {
             ClassFirst => Invalid,
             IdentifierFirst if is_name(c) => Identifier,
             IdentifierFirst => Invalid,
-            s @ (Class | Identifier | Value) if is_name(c) => s,
+            s @ (Class | Value) if is_name(c) => s,
+            Identifier if is_name(c) => Identifier,
             Class | Identifier | Value if c.is_ascii_whitespace() => Whitespace,
             Class | Identifier | Value if c == b'}' => Done,
             Class | Identifier | Value => Invalid,
@@ -901,6 +916,22 @@ impl State {
             Invalid | Done => panic!("{self:?}"),
         }
     }
+}
+
+/// Non-ASCII characters matched by JavaScript's `\s` character class.
+fn js_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        '\u{a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{3000}'
+            | '\u{feff}'
+    )
 }
 
 /// The part of a value that `content`, read in `state`, adds.

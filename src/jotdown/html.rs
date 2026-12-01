@@ -705,6 +705,17 @@ impl<'s> Renderer<'s> {
                 }
             }
             Event::Symbol(sym) => write!(out, ":{sym}:")?,
+            // Image descriptions are authored scalar text, even when Djot would smarten
+            // the same marks in ordinary prose (carve-rs#5117).
+            Event::LeftSingleQuote | Event::RightSingleQuote if self.img_alt_text > 0 => {
+                write_attr("'", out)?;
+            }
+            Event::LeftDoubleQuote | Event::RightDoubleQuote if self.img_alt_text > 0 => {
+                write_attr("\"", out)?;
+            }
+            Event::Ellipsis if self.img_alt_text > 0 => write_attr("...", out)?,
+            Event::EnDash if self.img_alt_text > 0 => write_attr("--", out)?,
+            Event::EmDash if self.img_alt_text > 0 => write_attr("---", out)?,
             Event::LeftSingleQuote => out.write_str("‘")?,
             Event::RightSingleQuote => out.write_str("’")?,
             Event::LeftDoubleQuote => out.write_str("“")?,
