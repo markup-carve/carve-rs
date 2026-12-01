@@ -668,13 +668,14 @@ impl<'s> TreeParser<'s> {
         // carve-rs: djot.js measures a marker's width in UTF-16 units, not bytes (a note label).
         let marker = self
             .src
-            .get(lines[0].start.saturating_sub(outer_len)..lines[0].start)
+            .get(span_start.end.saturating_sub(outer_len)..span_start.end)
             .unwrap_or_default();
         let outer_width = if marker.is_ascii() {
             outer_len
         } else {
             marker.encode_utf16().count()
         };
+        let quote_column = column(self.src, span_start.start);
         // update spans, remove indentation / container prefix
         lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
@@ -689,7 +690,13 @@ impl<'s> TreeParser<'s> {
                     } else if src_t.starts_with('>')
                         && src_t[1..].starts_with(|c: char| c.is_ascii_whitespace())
                     {
-                        whitespace + 2
+                        // carve-rs: djot.js keeps absolute columns, so the content of a shifted `>`
+                        // starts at the first line's content column, as far as spaces allow.
+                        let spaces =
+                            src_t[1..].len() - src_t[1..].trim_start_matches([' ', '\t']).len();
+                        (quote_column + 2)
+                            .saturating_sub(column(self.src, sp.start))
+                            .clamp(whitespace + 1, whitespace + 1 + spaces)
                     } else {
                         0
                     }
