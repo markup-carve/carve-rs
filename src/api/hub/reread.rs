@@ -5,6 +5,7 @@
 
 use comrak::nodes::{AstNode, NodeValue, Sourcepos};
 
+pub(super) mod isolate;
 pub(super) mod pipes;
 mod quote_cap;
 

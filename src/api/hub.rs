@@ -920,6 +920,12 @@ fn read_document<'a>(
     marker: &str,
     gfm: bool,
 ) -> Reread<'a> {
+    let isolate = options
+        .extension
+        .autolink
+        .then(|| reread::isolate::rewrite(input))
+        .flatten();
+    let input = isolate.as_ref().map_or(input, |(text, _)| text.as_str());
     let pipes = reread::pipes::rewrite(input);
     let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
     let mut root = comrak::parse_document(arena, first, options);
@@ -971,9 +977,14 @@ fn read_document<'a>(
     if let Some(mask) = mask {
         mask.restore(root);
     }
+    let mut text = second.or(tilde).or_else(|| pipes.map(|(text, _)| text));
+    if let Some((_, key)) = isolate {
+        reread::isolate::settle(root, key);
+        text = text.map(|text| reread::isolate::restored(&text, key));
+    }
     Reread {
         root,
-        text: second.or(tilde).or_else(|| pipes.map(|(text, _)| text)),
+        text,
         keys,
         pipe,
     }
@@ -1267,16 +1278,6 @@ impl Destinations {
                     NodeValue::Link(_) | NodeValue::Image(_) => data.sourcepos,
                     _ => continue,
                 }
-            };
-            let cell = node.ancestors().find_map(|n| {
-                let data = n.data.borrow();
-                matches!(data.value, NodeValue::TableCell)
-                    .then(|| at(data.sourcepos.start.line, data.sourcepos.start.column))
-                    .flatten()
-            });
-            let at = |line: usize, column: usize| {
-                let logical = at(line, column)?;
-                Some(cell.map_or(logical, |c| angles::cell_offset(read, c, logical)))
             };
             let start = at(pos.start.line, pos.start.column);
             let end = at(pos.end.line, pos.end.column);
@@ -1691,12 +1692,8 @@ fn alert<'a>(arena: &'a comrak::Arena<'a>, quote: comrak::nodes::Node<'a>) {
         }
         Some(_) => return,
     }
-    let block = |literal: String| {
-        arena.alloc(
-            NodeValue::HtmlBlock(NodeHtmlBlock::new(literal))
-            .into(),
-        )
-    };
+    let block =
+        |literal: String| arena.alloc(NodeValue::HtmlBlock(NodeHtmlBlock::new(literal)).into());
     quote.insert_before(block(format!("<aside class=\"admonition {kind}\">\n")));
     let children: Vec<_> = quote.children().collect();
     for child in children {

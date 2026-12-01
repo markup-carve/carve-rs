@@ -49,13 +49,14 @@ pub(in crate::api::hub) fn settle<'a>(root: &'a AstNode<'a>, key: char) {
             };
             *text = unescaped.replace(key, "|");
         };
-        restore(&mut node.data.borrow_mut().value, &mut back);
+        restore(&mut node.data.borrow_mut().value, key, &mut back);
     }
 }
 
-fn restore(value: &mut NodeValue, back: &mut impl FnMut(&mut String)) {
+/// Applies `back` to every string of `value` that can hold `key`.
+pub(super) fn restore(value: &mut NodeValue, key: char, back: &mut impl FnMut(&mut String)) {
     match value {
-        NodeValue::Text(text) if text.contains(KEYS) => {
+        NodeValue::Text(text) if text.contains(key) => {
             let mut owned = text.to_string();
             back(&mut owned);
             *text = owned.into();
