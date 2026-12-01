@@ -55,6 +55,8 @@ struct State<'x, 'v> {
     autolink_line: bool,
     /// Text in a line block uses C2-H-043 column spacing.
     verse: VerseMode,
+    /// A block quote keeps its authored empty lines after raw HTML, as the 0.1 exporter did.
+    quote_depth: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -1853,7 +1855,10 @@ fn block_code_block(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 fn block_block_quote(m: &mut State<'_, '_>, node: &Value) -> R {
-    let written = quote(&blocks(m, children(node))?);
+    m.quote_depth += 1;
+    let inner = blocks(m, children(node));
+    m.quote_depth -= 1;
+    let written = quote(&inner?);
     let caption = m.caption(node);
     captioned(m, node, written, caption, "\n\n")
 }
@@ -1880,10 +1885,13 @@ fn block_raw_block(m: &mut State<'_, '_>, node: &Value) -> R {
         return Ok(String::new());
     }
     m.x.loss(node, "raw-html-escaped", "Escaped raw HTML in Markdown");
-    Ok(format!(
-        "{}\n\n",
-        escape_html(sv(node, "value").unwrap_or(""))
-    ))
+    let text = escape_html(sv(node, "value").unwrap_or(""));
+    let text = if m.quote_depth > 0 {
+        text.strip_suffix('\n').unwrap_or(&text)
+    } else {
+        trim_end_line(&text)
+    };
+    Ok(format!("{text}\n\n"))
 }
 
 fn block_abbreviation_def(_m: &mut State<'_, '_>, node: &Value) -> R {
@@ -2894,6 +2902,7 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         autolinks: None,
         autolink_line: false,
         verse: VerseMode::Regular,
+        quote_depth: 0,
     };
     let written = format!(
         "{}{}",
