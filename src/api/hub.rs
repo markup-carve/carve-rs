@@ -1509,15 +1509,19 @@ fn djot_events(
     input: &str,
 ) -> Box<dyn Iterator<Item = (crate::jotdown::Event<'_>, std::ops::Range<usize>)> + '_> {
     let offsets = crate::jotdown::Parser::new(input).into_offset_iter();
-    let events: Box<dyn Iterator<Item = _>> = if djot_words::may_repair(input) {
-        Box::new(djot_words::repair(offsets.collect(), input).into_iter())
-    } else {
-        Box::new(offsets)
-    };
-    if input.contains("][") {
+    let unresolved = input.contains("][");
+    if !djot_words::may_repair(input) {
+        return if unresolved {
+            Box::new(djot_unresolved::Stream::new(offsets, input))
+        } else {
+            Box::new(offsets)
+        };
+    }
+    let events = djot_words::repair(offsets.collect(), input).into_iter();
+    if unresolved {
         Box::new(djot_unresolved::Stream::new(events, input))
     } else {
-        events
+        Box::new(events)
     }
 }
 

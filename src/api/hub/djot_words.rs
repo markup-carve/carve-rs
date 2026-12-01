@@ -33,22 +33,60 @@ struct Context<'a> {
 /// to the ASCII white space before it holds a character that can end or split
 /// the word, or a non-ASCII one. A cheap superset of [`candidates`].
 pub(super) fn may_repair(input: &str) -> bool {
-    // One pass: the text since the last ASCII white space, and whether it holds such a character.
+    let Some(first) = input.find('{') else {
+        return false;
+    };
+    // One pass from the white space before the first `{`: whether the text since
+    // the last ASCII white space holds such a character.
+    let bytes = input.as_bytes();
+    let start = bytes
+        .get(..first)
+        .and_then(|before| before.iter().rposition(u8::is_ascii_whitespace))
+        .map_or(0, |at| at + 1);
     let mut word = false;
     let mut flagged = false;
-    for &byte in input.as_bytes() {
-        if byte == b'{' && word && flagged {
-            return true;
-        }
-        if byte.is_ascii_whitespace() {
-            word = false;
-            flagged = false;
-        } else {
-            word = true;
-            flagged |= !byte.is_ascii() || b"\\\"'[]`>|{}*_~^".contains(&byte);
+    for &byte in bytes.get(start..).unwrap_or_default() {
+        match byte_class(byte) {
+            SPACE => {
+                word = false;
+                flagged = false;
+            }
+            BRACE if word && flagged => return true,
+            class => {
+                word = true;
+                flagged |= class != PLAIN;
+            }
         }
     }
     false
+}
+
+const PLAIN: u8 = 0;
+const SPACE: u8 = 1;
+const FLAG: u8 = 2;
+const BRACE: u8 = 3;
+
+/// [`may_repair`]'s class of a byte; a non-ASCII byte is flagged.
+const fn byte_class(byte: u8) -> u8 {
+    match byte {
+        b' ' | b'\t' | b'\n' | 0x0c | b'\r' => SPACE,
+        b'{' => BRACE,
+        b'\\'
+        | b'"'
+        | b'\''
+        | b'['
+        | b']'
+        | b'`'
+        | b'>'
+        | b'|'
+        | b'}'
+        | b'*'
+        | b'_'
+        | b'~'
+        | b'^'
+        | 0x80.. => FLAG,
+        _ => PLAIN,
+    }
 }
 
 pub(super) fn repair<'s>(events: Vec<Spanned<'s>>, input: &str) -> Vec<Spanned<'s>> {
