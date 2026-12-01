@@ -213,6 +213,8 @@ struct TreeParser<'s> {
     /// The previous block element was a blank line.
     prev_blankline: bool,
     prev_loose: bool,
+    /// Depth of the previous paragraph, for a blank between paragraphs in one item.
+    prev_paragraph_depth: Option<usize>,
     attr_start: Option<usize>,
     /// Stack of currently open lists.
     open_lists: Vec<OpenList>,
@@ -234,6 +236,7 @@ impl<'s> TreeParser<'s> {
             src,
             prev_blankline: false,
             prev_loose: false,
+            prev_paragraph_depth: None,
             attr_start: None,
             open_lists: Vec::new(),
             alignments: Vec::new(),
@@ -437,7 +440,8 @@ impl<'s> TreeParser<'s> {
                 if self.prev_blankline {
                     if let Some(OpenList { event, depth, .. }) = self.open_lists.last() {
                         if usize::from(*depth) >= self.open.len()
-                            || !matches!(kind, Kind::ListItem { .. })
+                            || (!matches!(kind, Kind::ListItem { .. })
+                                && self.prev_paragraph_depth == Some(self.open.len()))
                         {
                             if let EventKind::Enter(Node::Container(List { tight, .. })) =
                                 &mut self.events[*event].kind
@@ -525,6 +529,9 @@ impl<'s> TreeParser<'s> {
                 self.attr_start = self.attr_start.or_else(|| Some(self.events.len() - 1));
             } else {
                 self.attr_start = None;
+            }
+            if !matches!(kind, Kind::Atom(Blankline)) {
+                self.prev_paragraph_depth = matches!(kind, Kind::Paragraph).then_some(self.open.len());
             }
 
             line_count
