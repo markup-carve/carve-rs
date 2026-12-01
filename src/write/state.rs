@@ -161,6 +161,8 @@ pub struct Writer<'t> {
     pub bracket_kind_reported: bool,
     /// Potential openers placed by a reported kind in the current group.
     pub reported_openers: HashSet<(usize, usize)>,
+    /// C2-W-088, C2-W-091: star escapes of a reported `*` kind outside a reference block, which the prune keeps.
+    pub reported_stars: HashSet<(usize, usize)>,
     /// Trials kept before later repairs that may become idle once the group settles.
     pub kept_trials: Vec<(N<'t>, usize)>,
     /// No text of a JSON tree holds a C2-W-146 mark byte, so no group asks for a pair escape.
@@ -314,6 +316,7 @@ impl<'t> Writer<'t> {
             kind_escapes: true,
             bracket_kind_reported: false,
             reported_openers: HashSet::new(),
+            reported_stars: HashSet::new(),
             kept_trials: Vec::new(),
             no_mark_text: false,
             closer_kinds: false,

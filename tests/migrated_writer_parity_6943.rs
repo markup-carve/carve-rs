@@ -48,3 +48,37 @@ fn bracket_spelling_follows_a_paragraph_into_quotes_and_lists() {
         assert_eq!(output, format!("{prefix}{source}"));
     }
 }
+
+/// CC-2629 (C2-W-088, C2-W-091): the prune keeps the escape of every opener of a reported star kind, the one
+/// after the soft break included; a block holding a reference is left to the prune (carve-js#5796).
+#[test]
+fn reported_star_kind_keeps_the_star_after_a_soft_break() {
+    let paragraph = json!({"type":"paragraph","children":[{"type":"strong","children":[
+        {"type":"emphasis","children":[
+            {"type":"text","value":"*/"},{"type":"soft_break"},{"type":"text","value":"/*"}]}]}]});
+    let quote = json!({"type":"block_quote","children":[paragraph.clone()]});
+    let list = json!({"type":"list","marker":{"kind":"bullet","char":"-"},"spacing":"tight",
+        "children":[{"type":"list_item","children":[paragraph.clone()]}]});
+    let mut referenced = paragraph.clone();
+    referenced["children"].as_array_mut().unwrap().extend([
+        json!({"type":"text","value":" "}),
+        json!({"type":"link","href":"/u","key":"k","namespace":"link","refForm":"collapsed",
+            "children":[{"type":"text","value":"k"}]}),
+    ]);
+    let definition =
+        json!({"type":"link_reference_definition","href":"/u","key":"k","namespace":"link"});
+    for (blocks, expected) in [
+        (vec![paragraph], "{*{/\\*/\n/\\*/}*}\n"),
+        (vec![quote], "> {*{/\\*/\n> /\\*/}*}\n"),
+        (vec![list], "- {*{/\\*/\n  /\\*/}*}\n"),
+        (
+            vec![referenced, definition],
+            "{*{/\\*/\n/*/}*} [k][]\n\n[k]: /u\n",
+        ),
+    ] {
+        let document = json!({"type":"document","astVersion":"2.0","children":blocks});
+        let tree = api::decode_tree(&document.to_string()).unwrap();
+        let output = Carve::new().write(&tree, &WriteOptions::default()).unwrap();
+        assert_eq!(output, expected);
+    }
+}

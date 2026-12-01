@@ -255,7 +255,7 @@ mod prune_candidates_test {
         let arena = crate::Arena::for_input(src);
         let doc =
             crate::parse_resolved_in(src, &crate::Options::default(), &arena).unwrap_or_default();
-        prunable_escapes(src, &[], V::Doc(&doc), &mut |_| NoteCall::Open)
+        prunable_escapes(src, &[], &[], V::Doc(&doc), &mut |_| NoteCall::Open)
     }
 
     #[test]
@@ -2439,6 +2439,7 @@ fn repair_group<'t>(
     w.group_certificate = GroupCertificate::None;
     w.bracket_kind_reported = false;
     w.reported_openers.clear();
+    w.reported_stars.clear();
     w.kept_trials.clear();
     let end = group_end(w, children(doc), from);
     // A loss reported while finding the boundary names a block behind the group (C2-B-137).
@@ -2469,6 +2470,7 @@ fn repair_group<'t>(
     saved.restore(w, reported, group);
     w.bracket_kind_reported = false;
     w.reported_openers.clear();
+    w.reported_stars.clear();
     w.kept_trials.clear();
     let before = SavedGroup::new(w, group);
     // C2-W-005: where that loses a node, the closer repairs give their kind too, the smallest departure that keeps it.
@@ -2488,6 +2490,7 @@ fn repair_group<'t>(
     before.restore(w, reported, group);
     w.bracket_kind_reported = false;
     w.reported_openers.clear();
+    w.reported_stars.clear();
     w.kept_trials.clear();
     let unrepaired = SavedGroup::new(w, group);
     w.kind_escapes = false;
@@ -2547,6 +2550,7 @@ fn trial_rounds<'t>(
         last.restore(w, reported, group);
         w.bracket_kind_reported = false;
         w.reported_openers.clear();
+        w.reported_stars.clear();
         w.kept_trials.clear();
         last = SavedGroup::new(w, group);
         // These rounds repeat the closer rounds, or without the kinds the reported ones, where no decision of those
@@ -4626,8 +4630,12 @@ fn escape_kinds<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, group: Arr<'t>) {
             continue;
         }
         bracket_reported |= key == "[";
+        let star = key == "*" && !blocks.has_reference(block);
         for (n, offset) in blocks.openers(block, &key) {
             w.reported_openers.insert((id(n), offset));
+            if star {
+                w.reported_stars.insert((id(n), offset));
+            }
             escape_at(w, c, n, offset);
         }
     }
@@ -5345,6 +5353,102 @@ fn retire_idle_trials<'t>(w: &mut Writer<'t>, group: Arr<'t>, first: bool) {
     }
 }
 
+/// C2-W-088, C2-W-091 (carve-js `reportedStarPositions`): the backslashes of `source` that the reported star kind
+/// placed, in increasing order; the prune does not take them out.
+fn reported_star_positions(
+    w: &Writer<'_>,
+    group: Arr<'_>,
+    source: &str,
+    parsed: Option<V<'_>>,
+) -> Vec<usize> {
+    if w.reported_stars.is_empty() {
+        return Vec::new();
+    }
+    let inert = parsed.map_or_else(Vec::new, |p| inert_ranges(children(p)));
+    let mut positions = Vec::new();
+    let mut cursor = 0;
+    let mut pending: Vec<(V<'_>, bool)> = group.iter().rev().map(|n| (n, false)).collect();
+    while let Some((node, in_cell)) = pending.pop() {
+        if ty(node) != "text" {
+            let in_cell = in_cell || ty(node) == "table_cell";
+            let mut kids = Vec::new();
+            node::for_each_slot(node, true, &mut |nodes, _, _| kids.extend(nodes.iter()));
+            pending.extend(kids.into_iter().rev().map(|n| (n, in_cell)));
+            continue;
+        }
+        let value = text(node);
+        let flags = if in_cell { inline::IN_CELL } else { 0 };
+        let escapes = inline::escape_offsets(w, node, flags);
+        let mut written = String::with_capacity(value.len() + escapes.len());
+        let (mut from, mut last) = (0, None);
+        for &at in &escapes {
+            if last.is_some_and(|l| at <= l) || at >= value.len() {
+                break;
+            }
+            written.push_str(value.get(from..at).unwrap_or(""));
+            written.push('\\');
+            from = at;
+            last = Some(at);
+        }
+        written.push_str(value.get(from..).unwrap_or(""));
+        let Some((start, len)) = next_text_place(source, &written, cursor, &inert)
+            .map(|s| (s, written.len()))
+            .or_else(|| next_text_place(source, value, cursor, &inert).map(|s| (s, value.len())))
+        else {
+            continue;
+        };
+        cursor = start + len;
+        let placed = w.escapes_of(node);
+        for (before, &at) in escapes.iter().enumerate() {
+            if w.reported_stars.contains(&(id(node), at)) && placed.contains(&at) {
+                positions.push(start + at + before);
+            }
+        }
+    }
+    positions.sort_unstable();
+    positions.dedup();
+    positions
+}
+
+/// The spans of the code, literal and math nodes below `nodes`, in increasing order: no text leaf lies there.
+fn inert_ranges(nodes: Arr<'_>) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut pending: Vec<V<'_>> = nodes.iter().collect();
+    while let Some(n) = pending.pop() {
+        if matches!(ty(n), "code" | "literal_inline" | "math")
+            && let Some(range) = span(n)
+        {
+            ranges.push(range);
+            continue;
+        }
+        node::for_each_slot(n, false, &mut |kids, _, _| pending.extend(kids.iter()));
+    }
+    ranges.sort_unstable();
+    ranges
+}
+
+/// The first place at or after `cursor` where `value` stands in `source` outside `inert`.
+fn next_text_place(
+    source: &str,
+    value: &str,
+    cursor: usize,
+    inert: &[(usize, usize)],
+) -> Option<usize> {
+    if value.is_empty() {
+        return Some(cursor);
+    }
+    let mut from = cursor;
+    while let Some(found) = source.get(from..).and_then(|r| r.find(value)) {
+        let start = from + found;
+        let k = inert.partition_point(|&(s, _)| s <= start);
+        if k == 0 || inert.get(k - 1).is_none_or(|&(_, end)| start >= end) {
+            return Some(start);
+        }
+        from = start + source.get(start..)?.chars().next()?.len_utf8();
+    }
+    None
+}
+
 /// C2-W-088, C2-W-089: test candidate escapes within the group that wrote them.
 /// `round.last` is the last read-back parse of the group, the parse of its source as written.
 fn prune_group_escapes(w: &mut Writer<'_>, group: Arr<'_>, first: bool, round: &Round<'_>) {
@@ -5357,12 +5461,14 @@ fn prune_group_escapes(w: &mut Writer<'_>, group: Arr<'_>, first: bool, round: &
         .collect();
     raws.sort_unstable();
     raws.dedup();
-    let windowed = prune_in_windows(w, group, &source, &raws, round, true)
-        .or_else(|| prune_in_windows(w, group, &source, &raws, round, false));
+    let parsed = round.last.filter(|_| round.source == Some(source.as_str()));
+    let stars = reported_star_positions(w, group, &source, parsed);
+    let windowed = prune_in_windows(w, group, &source, &raws, &stars, round, true)
+        .or_else(|| prune_in_windows(w, group, &source, &raws, &stars, round, false));
     if let Some(pruned) = windowed {
         source = pruned;
     } else {
-        prune_whole_group(w, group, &mut source, &raws, round);
+        prune_whole_group(w, group, &mut source, &raws, stars, round);
     }
     let body = source
         .get(usize::from(!first)..source.len().saturating_sub(1))
@@ -5445,6 +5551,7 @@ fn prune_in_windows(
     group: Arr<'_>,
     source: &str,
     raws: &[String],
+    stars: &[usize],
     round: &Round<'_>,
     split: bool,
 ) -> Option<String> {
@@ -5453,7 +5560,9 @@ fn prune_in_windows(
     }
     let parsed = round.last?;
     let mut notes = NoteEscapes::default();
-    let escapes = prunable_escapes(source, raws, parsed, &mut |p| notes.call(w, source, p));
+    let escapes = prunable_escapes(source, raws, stars, parsed, &mut |p| {
+        notes.call(w, source, p)
+    });
     if escapes.is_empty() {
         return Some(source.to_string());
     }
@@ -5501,6 +5610,7 @@ fn try_prune_all(
 fn prunable_escapes(
     source: &str,
     raws: &[String],
+    stars: &[usize],
     parsed: V<'_>,
     notes: &mut dyn FnMut(usize) -> NoteCall,
 ) -> Vec<usize> {
@@ -5513,6 +5623,9 @@ fn prunable_escapes(
         .match_indices('\\')
         .map(|(p, _)| p)
         .filter(|&p| {
+            if stars.binary_search(&p).is_ok() {
+                return false;
+            }
             let prunable = match notes(p) {
                 NoteCall::Prune => true,
                 NoteCall::Keep => false,
@@ -5643,6 +5756,7 @@ fn prune_whole_group(
     group: Arr<'_>,
     source: &mut String,
     raws: &[String],
+    mut stars: Vec<usize>,
     round: &Round<'_>,
 ) {
     let mut at = source.find('\\');
@@ -5668,9 +5782,10 @@ fn prune_whole_group(
         };
         let mut next = |b, from| memchr_from(source, b, from);
         let call = notes.call(w, source, p);
-        if (call == NoteCall::Prune
-            || (call == NoteCall::Open
-                && prunable_opener(source, p, &mut current, &mut next, &mut others)))
+        if stars.binary_search(&p).is_err()
+            && (call == NoteCall::Prune
+                || (call == NoteCall::Open
+                    && prunable_opener(source, p, &mut current, &mut next, &mut others)))
             && !in_raw(&spans, p)
         {
             let candidate = format!(
@@ -5684,6 +5799,9 @@ fn prune_whole_group(
                 && kids.iter().zip(group).all(|(n, e)| node::trees_equal(n, e))
             {
                 *source = chunk.text().to_string();
+                for star in stars.iter_mut().filter(|star| **star > p) {
+                    *star -= 1;
+                }
                 spans = raw_spans(source, raws);
                 notes = NoteEscapes::default();
                 parsed = None;

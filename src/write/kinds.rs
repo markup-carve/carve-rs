@@ -3,7 +3,7 @@
 //! run of text, as the parser reads them.
 
 use super::blocks::uses_hard_break_opener;
-use super::node::{N, children, id, is_break, is_inline_parent, s, text, ty};
+use super::node::{N, children, has, id, is_break, is_inline_parent, s, text, ty};
 use super::state::Writer;
 use crate::hash::AddrMap;
 use crate::view::Arr;
@@ -57,6 +57,8 @@ pub struct KindBlocks<'t> {
     blocks: Vec<Vec<Run<'t>>>,
     /// The block, run and offset in the run of each text node.
     owners: AddrMap<usize, (usize, usize, usize)>,
+    /// Whether each block holds a reference whose spelling C2-W-075 may restore after the rounds.
+    references: Vec<bool>,
 }
 
 impl<'t> KindBlocks<'t> {
@@ -64,6 +66,7 @@ impl<'t> KindBlocks<'t> {
     pub fn new(w: &Writer<'_>, group: Arr<'t>) -> Self {
         let mut blocks = Vec::new();
         let mut owners = AddrMap::default();
+        let mut references = Vec::new();
         let mut pending: Vec<(N<'t>, bool)> = group.iter().map(|n| (n, false)).collect();
         while let Some((node, bare)) = pending.pop() {
             if !is_inline_parent(node) {
@@ -86,8 +89,13 @@ impl<'t> KindBlocks<'t> {
                 }
             }
             blocks.push(runs);
+            references.push(has_reference(children(node)));
         }
-        Self { blocks, owners }
+        Self {
+            blocks,
+            owners,
+            references,
+        }
     }
 
     /// The text runs of `nodes`, the inline content of one construct inside a
@@ -114,7 +122,12 @@ impl<'t> KindBlocks<'t> {
         Self {
             blocks: vec![runs],
             owners,
+            references: vec![has_reference(nodes.iter().copied())],
         }
+    }
+
+    pub fn has_reference(&self, block: usize) -> bool {
+        self.references.get(block).copied().unwrap_or(false)
     }
 
     pub fn block_of(&self, node: N<'_>) -> Option<usize> {
@@ -159,6 +172,18 @@ impl<'t> KindBlocks<'t> {
         }
         out
     }
+}
+
+/// Whether a link or image below `nodes` names a reference key.
+fn has_reference<'t>(nodes: impl IntoIterator<Item = N<'t>>) -> bool {
+    let mut pending: Vec<N<'t>> = nodes.into_iter().collect();
+    while let Some(node) = pending.pop() {
+        if matches!(ty(node), "link" | "image") && has(node, "key") {
+            return true;
+        }
+        pending.extend(children(node).iter());
+    }
+    false
 }
 
 /// Adds the text runs of `nodes`; `joined` is true while the last leaf was text.
