@@ -1,5 +1,5 @@
 //! Djot import: a reference naming a heading points at the heading's native id
-//! (carve#7221, carve-rs#5164).
+//! (carve#7221, carve-rs#5164); empty code (carve-rs#5218) follows carve-js.
 
 use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
 
@@ -111,4 +111,11 @@ fn a_definition_wins_over_a_heading() {
 fn heading_labels_fold_whitespace_as_djot_js() {
     let (source, _) = import("# A  b\n\n## A b\n\n[A b][]\n");
     assert_eq!(source, "= A  b\n\n== A b\n\n[A b](#A-b)\n");
+}
+
+#[test]
+fn empty_code_in_a_task_item_is_dropped_5218() {
+    let (source, codes) = import("1. [ ] ```\n\n   _e_\n");
+    assert_eq!(source, ". [ ]\n\n  /e/\n");
+    assert!(codes.is_empty(), "{codes:?}");
 }

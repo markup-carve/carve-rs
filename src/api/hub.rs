@@ -1708,7 +1708,8 @@ fn alert<'a>(arena: &'a comrak::Arena<'a>, quote: comrak::nodes::Node<'a>) {
     quote.detach();
 }
 
-/// Keep an unspellable empty Djot code event as its literal marker.
+/// An empty Djot code event has no Carve spelling: a lone backtick stays text,
+/// a longer one is dropped as C2-M-069 drops empty code (carve-js#5823, carve-rs#5218).
 fn next_djot_event<'s>(
     notes: &mut djot_notes::Notes,
     parser: &mut std::iter::Peekable<
@@ -1717,7 +1718,17 @@ fn next_djot_event<'s>(
     source: &'s str,
 ) -> Option<crate::jotdown::Event<'s>> {
     use crate::jotdown::{Container, Event};
-    let (mut event, span) = parser.next()?;
+    let (mut event, span) = loop {
+        let (event, span) = parser.next()?;
+        if matches!(event, Event::Start(Container::Verbatim, _))
+            && matches!(parser.peek(), Some((Event::End(Container::Verbatim), _)))
+            && source.get(span.clone()) != Some("`")
+        {
+            parser.next();
+            continue;
+        }
+        break (event, span);
+    };
     notes.see(&event, &span, source);
     if let Event::Str(text) = &mut event
         && text.starts_with('>')
@@ -1725,8 +1736,6 @@ fn next_djot_event<'s>(
     {
         *text = format!("{prefix}{text}").into();
     }
-    // An empty Djot code event cannot be spelled as a Carve code span. Keep
-    // its source marker as text before the HTML importer drops empty code.
     if matches!(event, Event::Start(Container::Verbatim, _))
         && matches!(parser.peek(), Some((Event::End(Container::Verbatim), _)))
     {
