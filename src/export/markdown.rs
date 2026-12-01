@@ -548,6 +548,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
         None
     };
     let mut out = String::new();
+    let mut last_break = None;
     m.inline_level += 1;
     let mut at = 0;
     while at < list.len() {
@@ -584,6 +585,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             first_character(m, &list, at + 1, node)
         });
         let safe = adjacent_tilde_fallback(node, &out, safe);
+        last_break = hard_break_at(node, &safe, out.len()).or(last_break);
         out.push_str(&safe);
         at += 1;
     }
@@ -593,7 +595,34 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     }
     leave_autolink_line(m, autolink_root);
     m.x.leave();
-    Ok(out)
+    Ok(terminal_break(out, last_break))
+}
+
+/// `at` when `node` is a hard break written as a backslash line end.
+fn hard_break_at(node: &Value, written: &str, at: usize) -> Option<usize> {
+    (ty(node) == "hard_break" && written == "\\\n").then_some(at)
+}
+
+/// A backslash at the end of the content reads as text, so the last hard
+/// break that only whitespace follows in its inline list is `<br>`; with
+/// nothing visible before it, an empty comment keeps a lone `<br>` from
+/// opening an HTML block.
+fn terminal_break(out: String, at: Option<usize>) -> String {
+    let Some(at) = at else {
+        return out;
+    };
+    let visible = |text: &str| text.contains(|c| !matches!(c, ' ' | '\t' | '\r' | '\n'));
+    let rest = &out[at + 2..];
+    if visible(rest) {
+        return out;
+    }
+    let before = &out[..at];
+    let br = if visible(before) {
+        "<br>"
+    } else {
+        "<br><!---->"
+    };
+    format!("{before}{br}{rest}")
 }
 
 fn write_text_run(
