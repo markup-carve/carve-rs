@@ -49341,20 +49341,14 @@
     "C2-W-106",
     "C2-B-119"
    ],
-   "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`. C2-B-119: a name glued to the run, as in `:::note`, makes the line text.",
-   "summary": "a div opener with the name glued to the colon run",
+   "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`. C2-B-119: A name stands glued to the run, as in `:::note`, or after one or more spaces, as in `::: note`, and both open the same div; the writer gives the spaced form (C2-W-039).",
+   "summary": "a div opener with the name glued to the colon run opens the div",
    "kind": "lint",
-   "input": ":::note\nx\n",
+   "input": ":::note\nx\n:::\n",
    "options": {},
    "expected": {
-    "diagnostics": [
-     {
-      "code": "block-marker-as-text",
-      "line": 1,
-      "column": 1,
-      "channel": "lint",
-      "severity": "warning"
-     }
+    "notReported": [
+     "block-marker-as-text"
     ]
    },
    "from": []
@@ -49365,7 +49359,7 @@
     "C2-W-106",
     "C2-B-119"
    ],
-   "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`. C2-B-119: a name glued to the run, as in `:::note`, makes the line text.",
+   "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`. C2-B-119: A name stands glued to the run, as in `:::note`, or after one or more spaces, as in `::: note`, and both open the same div; the writer gives the spaced form (C2-W-039).",
    "summary": "near miss: a div opener with a space before the name",
    "kind": "lint",
    "input": "::: note\nx\n:::\n",
@@ -55363,7 +55357,7 @@
     "C2-B-119",
     "C2-B-090"
    ],
-   "why": "Catalog block-marker-as-text: a paragraph whose first text, after leading spaces and tabs, starts with a run of three or more colons, a run of three or more tildes (a refused code fence candidate under C2-B-108), or with `{.` or `{#`, a div opener or an attribute line that did not open, as `:::note` with the name glued to the run (C2-B-119), once per paragraph on its first line; and, by the row's change, a paragraph line that, after leading spaces and tabs, starts with `{` followed by `.`, `#`, `_` or an ASCII letter and is no valid attribute line, as `{a=}` (C2-B-090), once per line; a colon line that `fence-title-syntax` reports and a line that a list-indent rule reports are left to those rules (C2-B-108, C2-B-119, C2-B-090)",
+   "why": "Catalog block-marker-as-text: a paragraph whose first text, after leading spaces and tabs, starts with a run of three or more colons, a run of three or more tildes (a refused code fence candidate under C2-B-108), or with `{.` or `{#`, a div opener or an attribute line that did not open, as `:::[x]` with the label glued to the run (C2-B-119), once per paragraph on its first line; and, by the row's change, a paragraph line that, after leading spaces and tabs, starts with `{` followed by `.`, `#`, `_` or an ASCII letter and is no valid attribute line, as `{a=}` (C2-B-090), once per line; a colon line that `fence-title-syntax` reports and a line that a list-indent rule reports are left to those rules (C2-B-108, C2-B-119, C2-B-090)",
    "summary": "refused tilde fence candidate is paragraph text",
    "kind": "lint",
    "input": "~~~js\n",
@@ -93068,7 +93062,7 @@
    "C2-H-042",
    "C2-H-157"
   ],
-  "why": "C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a name does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text. C2-H-042: A title on its opener is written as its first child, `<p class=\"admonition-title\">`, as in 0.1. C2-H-157: A plain div writes its title and its label as an admonition does, and carries no name and no generated id.",
+  "why": "C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a sigil does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text. C2-H-042: A title on its opener is written as its first child, `<p class=\"admonition-title\">`, as in 0.1. C2-H-157: A plain div writes its title and its label as an admonition does, and carries no name and no generated id.",
   "summary": "a quoted title two spaces behind the run, with no name, opens a plain div with a title",
   "kind": "render",
   "input": ":::  \"T\"\nx\n:::\n",
@@ -93107,7 +93101,7 @@
    "C2-H-042",
    "C2-H-157"
   ],
-  "why": "C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a name does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text. C2-H-042: A title on its opener is written as its first child, `<p class=\"admonition-title\">`, as in 0.1. C2-H-157: A plain div writes its title and its label as an admonition does, and carries no name and no generated id.",
+  "why": "C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a sigil does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text. C2-H-042: A title on its opener is written as its first child, `<p class=\"admonition-title\">`, as in 0.1. C2-H-157: A plain div writes its title and its label as an admonition does, and carries no name and no generated id.",
   "summary": "a quoted title one space behind the run, with no name, opens a plain div with a title",
   "kind": "render",
   "input": "::: \"T\"\nx\n:::\n",
@@ -93146,7 +93140,7 @@
    "C2-H-154",
    "C2-H-157"
   ],
-  "why": "C2-B-119: After the run, a div opener holds an optional name or sigil, an optional quoted title and an optional label in brackets, in that order. C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a name does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text. C2-H-154: A title on the opener is its first child, `<p class=\"admonition-title\">`, and a label in brackets follows as `<p class=\"div-label\">`. C2-H-157: A plain div writes its title and its label as an admonition does, and carries no name and no generated id.",
+  "why": "C2-B-119: After the run, a div opener holds an optional name or sigil, an optional quoted title and an optional label in brackets, in that order. C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a sigil does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text. C2-H-154: A title on the opener is its first child, `<p class=\"admonition-title\">`, and a label in brackets follows as `<p class=\"div-label\">`. C2-H-157: A plain div writes its title and its label as an admonition does, and carries no name and no generated id.",
   "summary": "a quoted title and a label with no name open a plain div with both paragraphs",
   "kind": "render",
   "input": "::: \"T\" [l]\nx\n:::\n",
@@ -93186,7 +93180,7 @@
    "C2-H-154",
    "C2-H-157"
   ],
-  "why": "C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a name does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text. C2-H-154: A title on the opener is its first child, `<p class=\"admonition-title\">`, and a label in brackets follows as `<p class=\"div-label\">`. C2-H-157: A plain div writes its title and its label as an admonition does, and carries no name and no generated id.",
+  "why": "C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a sigil does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text. C2-H-154: A title on the opener is its first child, `<p class=\"admonition-title\">`, and a label in brackets follows as `<p class=\"div-label\">`. C2-H-157: A plain div writes its title and its label as an admonition does, and carries no name and no generated id.",
   "summary": "a label with no name opens a plain div with a label paragraph",
   "kind": "render",
   "input": "::: [l]\nx\n:::\n",
@@ -93218,7 +93212,7 @@
   "clauses": [
    "C2-B-119"
   ],
-  "why": "C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a name does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text.",
+  "why": "C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a sigil does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text.",
   "summary": "near miss: a label glued to the run makes the line text",
   "kind": "render",
   "input": ":::[x]\n",
@@ -93245,7 +93239,7 @@
    "C2-B-119",
    "C2-I-104"
   ],
-  "why": "C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a name does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text. C2-I-104: Opening punctuation is one of `(`, `[`, `{`, `=`, `:`, `“` and `‘`, or a straight quote that opens.",
+  "why": "C2-B-119: A title or a label may stand with no name before it, after one or more spaces behind the run as a sigil does: `:::  \"T\"` opens a div with a title, and `:::[x]` is text. C2-I-104: Opening punctuation is one of `(`, `[`, `{`, `=`, `:`, `“` and `‘`, or a straight quote that opens.",
   "summary": "near miss: a quoted title glued to the run makes the line text, with smart quotes",
   "kind": "render",
   "input": ":::\"T\"\n",
@@ -102274,6 +102268,1623 @@
    "carve": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[x\\]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]{.a}\n"
   },
   "from": []
- }
+ },
+  {
+   "id": "CC-2638",
+   "clauses": [
+    "C2-M-023",
+    "C2-B-198"
+   ],
+   "why": "C2-M-023: one whose only content is one display `math` node whose value holds no line feed has `role: \"math\"` (C2-A-184). A math block is one display math line (C2-B-198), so a paragraph of one display `math` node whose value holds a line feed is an ordinary paragraph. C2-B-198: A span that closes on a later line is not such a line.",
+   "summary": "import: display math with a line break in a <p> is an ordinary paragraph",
+   "kind": "import",
+   "html": "<p><span class=\"math display\">\\[a\nb\\]</span></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "math",
+        "display": true,
+        "value": "a\nb"
+       }
+      ]
+     }
+    ],
+    "carve": "$$`a\nb`\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2639",
+   "clauses": [
+    "C2-M-023",
+    "C2-B-198"
+   ],
+   "why": "C2-M-023: one whose only content is one display `math` node whose value holds no line feed has `role: \"math\"` (C2-A-184). A math block is one display math line (C2-B-198), so a paragraph of one display `math` node whose value holds a line feed is an ordinary paragraph. C2-B-198: A span that closes on a later line is not such a line.",
+   "summary": "import: a bare display math span with a line break is an ordinary paragraph",
+   "kind": "import",
+   "html": "<span class=\"math display\">\\[a\nb\\]</span>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "math",
+        "display": true,
+        "value": "a\nb"
+       }
+      ]
+     }
+    ],
+    "carve": "$$`a\nb`\n",
+    "notReported": [
+     "field-unspellable"
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2640",
+   "clauses": [
+    "C2-M-023"
+   ],
+   "why": "C2-M-023: one whose only content is one display `math` node whose value holds no line feed has `role: \"math\"` (C2-A-184). A math block is one display math line (C2-B-198), so a paragraph of one display `math` node whose value holds a line feed is an ordinary paragraph.",
+   "summary": "import of display math with a line break writes the paragraph and exits 0",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "html",
+    "-"
+   ],
+   "stdin": "<p><span class=\"math display\">\\[a\nb\\]</span></p>\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "$$`a\nb`\n",
+    "stderrCategory": null
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2641",
+   "clauses": [
+    "C2-M-023",
+    "C2-A-184"
+   ],
+   "why": "C2-M-023: one whose only content is one display `math` node whose value holds no line feed has `role: \"math\"` (C2-A-184). A math block is one display math line (C2-B-198), so a paragraph of one display `math` node whose value holds a line feed is an ordinary paragraph. C2-A-184: A parser sets the role when it closes as one display math line (C2-B-158, C2-B-198); an ordinary paragraph omits it.",
+   "summary": "import: a <p> of one-line display math keeps role math",
+   "kind": "import",
+   "html": "<p><span class=\"math display\">\\[a+b\\]</span></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "role": "math",
+      "children": [
+       {
+        "type": "math",
+        "display": true,
+        "value": "a+b"
+       }
+      ]
+     }
+    ],
+    "carve": "$$`a+b`\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2642",
+   "clauses": [
+    "C2-M-117"
+   ],
+   "why": "C2-M-117: In the value of a `math` node, spaces and tabs directly before or after a line feed are removed. C2-M-117: The removal changes no line of the formula and is reported with `import-whitespace-normalized`.",
+   "summary": "import: indentation of a display math line is removed and reported as a hint",
+   "kind": "import",
+   "html": "<p><span class=\"math display\">\\[\\begin{aligned}\n  a &= b\n\\end{aligned}\\]</span></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "math",
+        "display": true,
+        "value": "\\begin{aligned}\na &= b\n\\end{aligned}"
+       }
+      ]
+     }
+    ],
+    "carve": "$$`\\begin{aligned}\na &= b\n\\end{aligned}`\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2643",
+   "clauses": [
+    "C2-M-117"
+   ],
+   "why": "C2-M-117: In the value of a `math` node, spaces and tabs directly before or after a line feed are removed.",
+   "summary": "import: a space before a line feed of a math value is removed",
+   "kind": "import",
+   "html": "<p><span class=\"math display\">\\[a \nb\\]</span></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "math",
+        "display": true,
+        "value": "a\nb"
+       }
+      ]
+     }
+    ],
+    "carve": "$$`a\nb`\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2644",
+   "clauses": [
+    "C2-M-117"
+   ],
+   "why": "C2-M-117: In the value of a `math` node, spaces and tabs directly before or after a line feed are removed.",
+   "summary": "import: a tab after a line feed of inline math is removed",
+   "kind": "import",
+   "html": "<p>x <span class=\"math inline\">\\(a\n\tb\\)</span> y</p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "x "
+       },
+       {
+        "type": "math",
+        "display": false,
+        "value": "a\nb"
+       },
+       {
+        "type": "text",
+        "value": " y"
+       }
+      ]
+     }
+    ],
+    "carve": "x $`a\nb` y\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2645",
+   "clauses": [
+    "C2-M-117",
+    "C2-M-049"
+   ],
+   "why": "C2-M-117: In the value of a `math` node, spaces and tabs directly before or after a line feed are removed. C2-M-049: `display=\"block\"` makes it display math.",
+   "summary": "import: indentation in the TeX annotation of MathML is removed",
+   "kind": "import",
+   "html": "<p><math display=\"block\"><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">a\n  b</annotation></semantics></math></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "math",
+        "display": true,
+        "value": "a\nb"
+       }
+      ]
+     }
+    ],
+    "carve": "$$`a\nb`\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2646",
+   "clauses": [
+    "C2-M-117"
+   ],
+   "why": "C2-M-117: In the value of a `math` node, spaces and tabs directly before or after a line feed are removed.",
+   "summary": "import: spaces at the ends of a math value stay",
+   "kind": "import",
+   "html": "<p><span class=\"math display\">\\[ a\nb \\]</span></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "math",
+        "display": true,
+        "value": " a\nb "
+       }
+      ]
+     }
+    ],
+    "carve": "$$` a\nb `\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2647",
+   "clauses": [
+    "C2-M-117"
+   ],
+   "why": "C2-M-117: In the value of a `math` node, spaces and tabs directly before or after a line feed are removed. C2-M-117: The removal changes no line of the formula and is reported with `import-whitespace-normalized`.",
+   "summary": "import of an indented aligned environment writes it and exits 0",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "html",
+    "-"
+   ],
+   "stdin": "<p><span class=\"math display\">\\[\\begin{aligned}\n  a &= b\n\\end{aligned}\\]</span></p>\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "$$`\\begin{aligned}\na &= b\n\\end{aligned}`\n",
+    "stderrCategory": null
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2648",
+   "clauses": [
+    "C2-M-117",
+    "C2-I-002"
+   ],
+   "why": "C2-M-117: A space behind an odd run of backslashes directly before a line feed stays: a parse keeps it (C2-I-002). C2-I-002: The test is lexical: a space behind an odd run of backslashes is kept, also inside a form that reads no escapes (C2-I-013).",
+   "summary": "import: a space a backslash escapes before a line feed of a math value stays",
+   "kind": "import",
+   "html": "<p><span class=\"math display\">\\[a\\ \nb\\]</span></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "math",
+        "display": true,
+        "value": "a\\ \nb"
+       }
+      ]
+     }
+    ],
+    "carve": "$$`a\\ \nb`\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2649",
+   "clauses": [
+    "C2-M-117",
+    "C2-I-002"
+   ],
+   "why": "C2-M-117: A space behind an odd run of backslashes directly before a line feed stays: a parse keeps it (C2-I-002). C2-I-002: The test is lexical: a space behind an odd run of backslashes is kept, also inside a form that reads no escapes (C2-I-013).",
+   "summary": "import: a space after an escaped space before a line feed of a math value is removed",
+   "kind": "import",
+   "html": "<p><span class=\"math display\">\\[a\\  \nb\\]</span></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "math",
+        "display": true,
+        "value": "a\\ \nb"
+       }
+      ]
+     }
+    ],
+    "carve": "$$`a\\ \nb`\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2650",
+   "clauses": [
+    "C2-W-109"
+   ],
+   "why": "C2-W-109: `platforms` selects the platform rules. Catalog platform-issue-reference: inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span",
+   "summary": "a hash-number in the destination of a link sample inside a code span is masked",
+   "kind": "lint",
+   "input": "Use `[x](#42)` here.\n",
+   "options": {
+    "platforms": [
+     "github"
+    ]
+   },
+   "expected": {
+    "notReported": [
+     "platform-issue-reference"
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2651",
+   "clauses": [
+    "C2-W-109"
+   ],
+   "why": "C2-W-109: `platforms` selects the platform rules. Catalog platform-issue-reference: inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span",
+   "summary": "a balanced destination after a bracket of the same code span is masked",
+   "kind": "lint",
+   "input": "Use `[a] b ](#12)` here.\n",
+   "options": {
+    "platforms": [
+     "github"
+    ]
+   },
+   "expected": {
+    "notReported": [
+     "platform-issue-reference"
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2652",
+   "clauses": [
+    "C2-W-109"
+   ],
+   "why": "C2-W-109: `platforms` selects the platform rules. Catalog platform-issue-reference: with inline code expressly included ... inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span",
+   "summary": "a destination in prose after a bracket inside a code span is not masked",
+   "kind": "lint",
+   "input": "Use `[x` then ](#12) here.\n",
+   "options": {
+    "platforms": [
+     "github"
+    ]
+   },
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "platform-issue-reference",
+      "line": 1,
+      "column": 17,
+      "endLine": 1,
+      "endColumn": 20
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2653",
+   "clauses": [
+    "C2-W-109"
+   ],
+   "why": "C2-W-109: `platforms` selects the platform rules. Catalog platform-issue-reference: with inline code expressly included ... inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span",
+   "summary": "a destination in a code span after a bracket of another code span is not masked",
+   "kind": "lint",
+   "input": "Use `[x` then `](#12)` here.\n",
+   "options": {
+    "platforms": [
+     "github"
+    ]
+   },
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "platform-issue-reference",
+      "line": 1,
+      "column": 18,
+      "endLine": 1,
+      "endColumn": 21
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2654",
+   "clauses": [
+    "C2-W-109"
+   ],
+   "why": "C2-W-109: `platforms` selects the platform rules. Catalog platform-issue-reference: with inline code expressly included ... inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span",
+   "summary": "a destination in a code span with no bracket before it is not masked",
+   "kind": "lint",
+   "input": "Use `x](#12)` here.\n",
+   "options": {
+    "platforms": [
+     "github"
+    ]
+   },
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "platform-issue-reference",
+      "line": 1,
+      "column": 9,
+      "endLine": 1,
+      "endColumn": 12
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2655",
+   "clauses": [
+    "C2-W-109"
+   ],
+   "why": "C2-W-109: `platforms` selects the platform rules. Catalog platform-mention-token: inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span",
+   "summary": "a mention token in the destination of a link sample inside a code span is masked",
+   "kind": "lint",
+   "input": "Use `[x](@bob)` here.\n",
+   "options": {
+    "platforms": [
+     "github"
+    ]
+   },
+   "expected": {
+    "notReported": [
+     "platform-mention-token"
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2656",
+   "clauses": [
+    "C2-W-109"
+   ],
+   "why": "C2-W-109: `platforms` selects the platform rules. Catalog platform-mention-token: inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span",
+   "summary": "a balanced destination after a bracket of the same code span is masked",
+   "kind": "lint",
+   "input": "Use `[a] b ](@bob)` here.\n",
+   "options": {
+    "platforms": [
+     "github"
+    ]
+   },
+   "expected": {
+    "notReported": [
+     "platform-mention-token"
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2657",
+   "clauses": [
+    "C2-W-109"
+   ],
+   "why": "C2-W-109: `platforms` selects the platform rules. Catalog platform-mention-token: with inline code expressly included ... inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span",
+   "summary": "a destination in prose after a bracket inside a code span is not masked",
+   "kind": "lint",
+   "input": "Use `[x` then ](@bob) here.\n",
+   "options": {
+    "platforms": [
+     "github"
+    ]
+   },
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "platform-mention-token",
+      "line": 1,
+      "column": 17,
+      "endLine": 1,
+      "endColumn": 21
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2658",
+   "clauses": [
+    "C2-W-109"
+   ],
+   "why": "C2-W-109: `platforms` selects the platform rules. Catalog platform-mention-token: with inline code expressly included ... inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span",
+   "summary": "a destination in a code span after a bracket of another code span is not masked",
+   "kind": "lint",
+   "input": "Use `[x` then `](@bob)` here.\n",
+   "options": {
+    "platforms": [
+     "github"
+    ]
+   },
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "platform-mention-token",
+      "line": 1,
+      "column": 18,
+      "endLine": 1,
+      "endColumn": 22
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2659",
+   "clauses": [
+    "C2-W-109"
+   ],
+   "why": "C2-W-109: `platforms` selects the platform rules. Catalog platform-mention-token: with inline code expressly included ... inside a code span, the destination of a balanced `](...)` that follows a `[` of the same span",
+   "summary": "a destination in a code span with no bracket before it is not masked",
+   "kind": "lint",
+   "input": "Use `x](@bob)` here.\n",
+   "options": {
+    "platforms": [
+     "github"
+    ]
+   },
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "platform-mention-token",
+      "line": 1,
+      "column": 9,
+      "endLine": 1,
+      "endColumn": 13
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2660",
+   "clauses": [
+    "C2-M-066",
+    "C2-M-030"
+   ],
+   "why": "C2-M-066: With it off, every comment, every element of the treatment `raw` and every `data-carve-raw` span (C2-H-186) is dropped with its content and attributes, and each is reported with one `import-element-dropped` entry whose `foreignType` is its tag name or `#comment` (C2-M-081).",
+   "summary": "carve#7236: raw script inside code is dropped and reported",
+   "kind": "import",
+   "html": "<pre><code>a<script>secret</script>b</code></pre>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "code_block",
+      "value": "ab\n"
+     }
+    ],
+    "carve": "```\nab\n```\n",
+    "diagnostics": [
+     {
+      "code": "import-element-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2661",
+   "clauses": [
+    "C2-M-066",
+    "C2-M-030"
+   ],
+   "why": "C2-M-066: With it off, every comment, every element of the treatment `raw` and every `data-carve-raw` span (C2-H-186) is dropped with its content and attributes, and each is reported with one `import-element-dropped` entry whose `foreignType` is its tag name or `#comment` (C2-M-081).",
+   "summary": "carve#7236: raw style inside code is dropped and reported",
+   "kind": "import",
+   "html": "<pre><code>a<style>secret</style>b</code></pre>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "code_block",
+      "value": "ab\n"
+     }
+    ],
+    "carve": "```\nab\n```\n",
+    "diagnostics": [
+     {
+      "code": "import-element-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2662",
+   "clauses": [
+    "C2-M-066",
+    "C2-M-030"
+   ],
+   "why": "C2-M-066: With it off, every comment, every element of the treatment `raw` and every `data-carve-raw` span (C2-H-186) is dropped with its content and attributes, and each is reported with one `import-element-dropped` entry whose `foreignType` is its tag name or `#comment` (C2-M-081).",
+   "summary": "carve#7236: raw noscript inside code is dropped and reported",
+   "kind": "import",
+   "html": "<pre><code>a<noscript>secret</noscript>b</code></pre>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "code_block",
+      "value": "ab\n"
+     }
+    ],
+    "carve": "```\nab\n```\n",
+    "diagnostics": [
+     {
+      "code": "import-element-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2663",
+   "clauses": [
+    "C2-M-066",
+    "C2-M-030"
+   ],
+   "why": "C2-M-066: With it off, every comment, every element of the treatment `raw` and every `data-carve-raw` span (C2-H-186) is dropped with its content and attributes, and each is reported with one `import-element-dropped` entry whose `foreignType` is its tag name or `#comment` (C2-M-081).",
+   "summary": "carve#7236: raw script inside code is dropped and reported",
+   "kind": "import",
+   "html": "<pre>a<script>secret</script>b</pre>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "code_block",
+      "value": "ab\n"
+     }
+    ],
+    "carve": "```\nab\n```\n",
+    "diagnostics": [
+     {
+      "code": "import-element-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2664",
+   "clauses": [
+    "C2-M-066",
+    "C2-M-030"
+   ],
+   "why": "C2-M-066: With it off, every comment, every element of the treatment `raw` and every `data-carve-raw` span (C2-H-186) is dropped with its content and attributes, and each is reported with one `import-element-dropped` entry whose `foreignType` is its tag name or `#comment` (C2-M-081).",
+   "summary": "carve#7236: raw style inside code is dropped and reported",
+   "kind": "import",
+   "html": "<p><code>a<style>s</style>b</code></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "code",
+        "value": "ab"
+       }
+      ]
+     }
+    ],
+    "carve": "`ab`\n",
+    "diagnostics": [
+     {
+      "code": "import-element-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2665",
+   "clauses": [
+    "C2-M-066",
+    "C2-M-030"
+   ],
+   "why": "C2-M-066: With it off, every comment, every element of the treatment `raw` and every `data-carve-raw` span (C2-H-186) is dropped with its content and attributes, and each is reported with one `import-element-dropped` entry whose `foreignType` is its tag name or `#comment` (C2-M-081).",
+   "summary": "carve#7236: raw template inside code is dropped and reported",
+   "kind": "import",
+   "html": "<pre><code>a<template>secret</template>b</code></pre>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "code_block",
+      "value": "ab\n"
+     }
+    ],
+    "carve": "```\nab\n```\n",
+    "diagnostics": [
+     {
+      "code": "import-element-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2666",
+   "clauses": [
+    "C2-M-066",
+    "C2-M-030"
+   ],
+   "why": "C2-M-066: With it off, every comment, every element of the treatment `raw` and every `data-carve-raw` span (C2-H-186) is dropped with its content and attributes, and each is reported with one `import-element-dropped` entry whose `foreignType` is its tag name or `#comment` (C2-M-081).",
+   "summary": "carve#7236: raw #comment inside code is dropped and reported",
+   "kind": "import",
+   "html": "<pre><code>a<!-- c -->b</code></pre>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "code_block",
+      "value": "ab\n"
+     }
+    ],
+    "carve": "```\nab\n```\n",
+    "diagnostics": [
+     {
+      "code": "import-element-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  }
+,
+  {
+   "clauses": [
+    "C2-M-066"
+   ],
+   "why": "C2-M-066: With it off, every comment, every element of the treatment `raw` and every `data-carve-raw` span (C2-H-186) is dropped with its content and attributes, and each is reported with one `import-element-dropped` entry whose `foreignType` is its tag name or `#comment` (C2-M-081).",
+   "kind": "import",
+   "from": [],
+   "id": "CC-2667",
+   "summary": "carve#7236: raw script outside code is dropped and reported",
+   "html": "<p>a<script>secret</script>b</p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "ab"
+       }
+      ]
+     }
+    ],
+    "carve": "ab\n",
+    "diagnostics": [
+     {
+      "code": "import-element-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "clauses": [
+    "C2-M-066"
+   ],
+   "why": "C2-M-066: With it off, every comment, every element of the treatment `raw` and every `data-carve-raw` span (C2-H-186) is dropped with its content and attributes, and each is reported with one `import-element-dropped` entry whose `foreignType` is its tag name or `#comment` (C2-M-081).",
+   "kind": "import",
+   "from": [],
+   "id": "CC-2668",
+   "summary": "carve#7236: rawHtml on keeps the former code value without a drop report",
+   "html": "<pre><code>a<script>secret</script>b</code></pre>",
+   "options": {
+    "rawHtml": true
+   },
+   "expected": {
+    "children": [
+     {
+      "type": "code_block",
+      "value": "asecretb\n"
+     }
+    ],
+    "carve": "```\nasecretb\n```\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "CC-2669",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "Djot-unresolved link stays literal when NUL replacement makes its key match heading text",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "--allow-loss",
+    "structure-unspellable",
+    "-"
+   ],
+   "stdin": "# a\u0000\n\n[a�][]",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "= a�\n\n\\[a�]\\[]\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2670",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "Djot-unresolved link reports loss of its link element",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": "# a\u0000\n\n[a�][]",
+   "options": {},
+   "expected": {
+    "status": 1,
+    "stdout": "",
+    "stderrCategory": "writer-refused",
+    "stderrDiagnostics": [
+     {
+      "code": "structure-unspellable",
+      "file": "<stdin>"
+     }
+    ]
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2671",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "Djot-unresolved image reports loss of its image element",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": "# a\u0000\n\n![a�][]",
+   "options": {},
+   "expected": {
+    "status": 1,
+    "stdout": "",
+    "stderrCategory": "writer-refused",
+    "stderrDiagnostics": [
+     {
+      "code": "structure-unspellable",
+      "file": "<stdin>"
+     }
+    ]
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2672",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "Djot import keeps the outer destination around an unresolved inner reference",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "--allow-loss",
+    "structure-unspellable",
+    "-"
+   ],
+   "stdin": "[[a][] y][k]\n\n[k]: outer\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "[[a][] y][k]\n\n[k]: outer\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2673",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "Djot import keeps a resolved inner link inside an outer reference",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": "[a [b](u\nv) c][]\n\n[a b c]: x\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "[a [b](uv) c](x)\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2674",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "Djot import reports a dropped footnote attribute inside a list",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": "- {.c}\n  [^n]: note\n\nx[^n]\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "- %%\n\n[^n]: note\n\nx[^n]\n",
+    "stderrCategory": null,
+    "stderrDiagnostics": [
+     {
+      "code": "import-attribute-dropped",
+      "file": "<stdin>",
+      "line": 1,
+      "column": 3
+     }
+    ]
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2675",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "Djot import reports only the dropped footnote attribute inside a quote",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": "{.a}\n> {.b}\n> [^n]: note\n>\n> x[^n]\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "{.a}\n> x[^n]\n\n[^n]: note\n",
+    "stderrCategory": null,
+    "stderrDiagnostics": [
+     {
+      "code": "import-attribute-dropped",
+      "file": "<stdin>",
+      "line": 2,
+      "column": 3
+     }
+    ]
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2677",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "carve-php#6389: a Djot colon run with an attached attribute block is an attributed span, not a div",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": ":::{.note}\nx\n:::\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "[:::]{.note}\nx\n\\:::\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2678",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "carve-php#6390: each Djot definition marker starts its own item",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": ": a\n: b\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": ":: a\n: %%\n:: b\n: %%\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2679",
+   "clauses": [
+    "C2-M-004",
+    "C2-W-117"
+   ],
+   "why": "C2-M-004: The `lang` of `<body>`, or else of `<html>`, is the `lang` of the document node, and the same holds for a `dir` read as the attribute row `dir` reads it (C2-M-052).",
+   "summary": "carve-php#6392: the lang of a fragment's body opener reaches the document and is reported as unspellable",
+   "kind": "import",
+   "html": "<body lang=\"de\"><p>a</p></body>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "a"
+       }
+      ]
+     }
+    ],
+    "carve": "a\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "path": "/lang"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2680",
+   "clauses": [
+    "C2-W-125",
+    "C2-M-068"
+   ],
+   "why": "C2-W-125: Nine: where a braced opener reads as the key of a valid attribute block, the first character of its content that makes the block valid gets the backslash: an underline of the text `=.` is written `{_\\=._}`.",
+   "summary": "carve-php#6393: an imported underline of `=.` escapes its equals",
+   "kind": "import",
+   "html": "<p><u>=.</u></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "underline",
+        "children": [
+         {
+          "type": "text",
+          "value": "=."
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "carve": "{_\\=._}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2681",
+   "clauses": [
+    "C2-W-088",
+    "C2-B-016"
+   ],
+   "why": "C2-B-016: Interrupter (c): a description mark or a term mark with content at an open description list's column, or a definition line at column 0 while a definition is open.",
+   "summary": "carve-php#6394: a colon paragraph below a description list keeps its escape when a later reference needs repair",
+   "kind": "import",
+   "html": "<dl><dt>t</dt></dl><p>:  a</p><p>[r][]</p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "definition_list",
+      "children": [
+       {
+        "type": "definition_term",
+        "children": [
+         {
+          "type": "text",
+          "value": "t"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": ":  a"
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "[r][]"
+       }
+      ]
+     }
+    ],
+    "carve": ":: t\n\n\\:  a\n\n\\[r]\\[]\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2690",
+   "clauses": [
+    "C2-A-179",
+    "C2-A-180"
+   ],
+   "why": "C2-A-180: A `migration-loss` entry for a stored fact other than spelling that migration could not preserve has the render-loss channel and severity warning. Its path names that fact in the input tree or envelope.",
+   "summary": "a 1.2 inline math label, which a 2.0 inline math node cannot carry, is reported as a migration loss at its input path",
+   "kind": "migrate",
+   "tree": {
+    "type": "document",
+    "astVersion": "1.2",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "math",
+        "display": false,
+        "content": "E",
+        "label": "Eq"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "tree": {
+     "type": "document",
+     "astVersion": "2.0",
+     "children": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "math",
+         "display": false,
+         "value": "E"
+        }
+       ]
+      }
+     ]
+    },
+    "diagnostics": [
+     {
+      "code": "migration-loss",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/label"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2682",
+   "clauses": [
+    "C2-W-040",
+    "C2-B-119"
+   ],
+   "why": "C2-W-040: A title is written with a backslash before each double quote and before each backslash that stands before ASCII punctuation or at its end, since the title reads escapes (C2-I-033, C2-A-073).",
+   "summary": "carve-js#6035: an imported link tooltip in an admonition title keeps its quote escapes",
+   "kind": "import",
+   "html": "<aside class=\"admonition note\"><p class=\"admonition-title\"><a href=\"/x\" title=\"t\">l</a></p><p>b</p></aside>",
+   "options": {},
+   "expected": {
+    "carve": "::: note \"[l](/x \\\"t\\\")\"\nb\n:::\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2683",
+   "clauses": [
+    "C2-W-040"
+   ],
+   "why": "C2-W-040: A title is written with a backslash before each double quote and before each backslash that stands before ASCII punctuation or at its end, since the title reads escapes (C2-I-033, C2-A-073).",
+   "summary": "carve-js#6035: a link tooltip in an admonition title is written with escaped quotes",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "2.0",
+    "children": [
+     {
+      "type": "admonition",
+      "kind": "note",
+      "title": [
+       {
+        "type": "link",
+        "href": "/x",
+        "tooltip": "t",
+        "children": [
+         {
+          "type": "text",
+          "value": "l"
+         }
+        ]
+       }
+      ],
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "b"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "::: note \"[l](/x \\\"t\\\")\"\nb\n:::\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/title/0"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2684",
+   "clauses": [
+    "C2-W-040"
+   ],
+   "why": "C2-W-040: A title is written with a backslash before each double quote and before each backslash that stands before ASCII punctuation or at its end, since the title reads escapes (C2-I-033, C2-A-073).",
+   "summary": "carve-js#6035: a quoted span attribute value in an admonition title is written with escaped quotes",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "2.0",
+    "children": [
+     {
+      "type": "admonition",
+      "kind": "note",
+      "title": [
+       {
+        "type": "span",
+        "attrs": {
+         "keyValues": [
+          [
+           "k",
+           "v w"
+          ]
+         ]
+        },
+        "children": [
+         {
+          "type": "text",
+          "value": "s"
+         }
+        ]
+       }
+      ],
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "b"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "::: note \"[s]{k=\\\"v w\\\"}\"\nb\n:::\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/title/0"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2685",
+   "clauses": [
+    "C2-W-040",
+    "C2-B-119"
+   ],
+   "why": "C2-W-040: A title is written with a backslash before each double quote and before each backslash that stands before ASCII punctuation or at its end, since the title reads escapes (C2-I-033, C2-A-073).",
+   "summary": "carve-js#6035: an admonition title with escaped quotes is a fixed point of fmt",
+   "kind": "format",
+   "input": "::: note \"[l](/x \\\"t\\\")\"\nb\n:::\n",
+   "options": {},
+   "expected": {
+    "carve": "::: note \"[l](/x \\\"t\\\")\"\nb\n:::\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2676",
+   "clauses": [
+    "C2-M-106",
+    "C2-M-110"
+   ],
+   "why": "C2-M-106: A backlink of a note is an `<a>` inside it whose `href` is `#` and the identity of one of its references, whose identity is the fragment of one of its references, or whose classes include `footnote-back`. It leaves the tree with its content, and so does a `<sup>` or `<span>` that it leaves holding only whitespace. C2-M-110: The pass reports nothing. The references, the backlinks, the separator and the elements it empties are the navigation and the layout of the export, and the attributes of the notes and of the replaced references are its ids and its styling.",
+   "summary": "carve#7253: the space a removed Word backlink leaves is not reported",
+   "kind": "import",
+   "html": "<div id=\"note\"><p><a name=\"target\" href=\"#ref\">1</a> The note.</p></div><p>Body<a href=\"#target\" name=\"ref\" class=\"footnote-ref\"><sup>1</sup></a> tail.</p>",
+   "options": {
+    "adapter": "word"
+   },
+   "expected": {
+    "carve": "Body[^1] tail.\n\n[^1]: The note.\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2691",
+   "clauses": [
+    "C2-B-119"
+   ],
+   "why": "C2-B-119: A name stands glued to the run, as in `:::note`, or after one or more spaces, as in `::: note`, and both open the same div; the writer gives the spaced form (C2-W-039).",
+   "summary": "a name glued to the colon run opens an admonition",
+   "kind": "render",
+   "input": ":::note\nx\n:::\n",
+   "options": {},
+   "expected": {
+    "html": "<aside class=\"admonition note\" aria-label=\"Note\">\n  <p>x</p>\n</aside>",
+    "children": [
+     {
+      "type": "admonition",
+      "kind": "note",
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "x"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2692",
+   "clauses": [
+    "C2-B-119"
+   ],
+   "why": "C2-B-119: A name stands glued to the run, as in `:::note`, or after one or more spaces, as in `::: note`, and both open the same div; the writer gives the spaced form (C2-W-039).",
+   "summary": "a name glued to the colon run takes a title and a label",
+   "kind": "render",
+   "input": ":::tip \"T\" [l]\nx\n:::\n",
+   "options": {},
+   "expected": {
+    "html": "<aside class=\"admonition tip\" aria-labelledby=\"adm-1\">\n  <p class=\"admonition-title\" id=\"adm-1\">T</p>\n  <p class=\"div-label\">l</p>\n  <p>x</p>\n</aside>",
+    "children": [
+     {
+      "type": "admonition",
+      "kind": "tip",
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "x"
+         }
+        ]
+       }
+      ],
+      "title": [
+       {
+        "type": "text",
+        "value": "T"
+       }
+      ],
+      "groupLabel": "l"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2693",
+   "clauses": [
+    "C2-B-119"
+   ],
+   "why": "C2-B-119: A name stands glued to the run, as in `:::note`, or after one or more spaces, as in `::: note`, and both open the same div; the writer gives the spaced form (C2-W-039).",
+   "summary": "a glued name on a plain div",
+   "kind": "render",
+   "input": "::::box\nx\n::::\n",
+   "options": {},
+   "expected": {
+    "html": "<div class=\"box\">\n  <p>x</p>\n</div>",
+    "children": [
+     {
+      "type": "div",
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "x"
+         }
+        ]
+       }
+      ],
+      "attrs": {
+       "classes": [
+        "box"
+       ]
+      }
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2694",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "carve-js#6048: GFM import writes a footnote definition nested in another one after its parent",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "gfm",
+    "-"
+   ],
+   "stdin": "x[^a]\n\n[^a]: outer[^b]\n\n    [^b]: inner\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "x[^a]\n\n[^a]: outer[^b]\n\n[^b]: inner\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "GFM import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  }
  ]
 }

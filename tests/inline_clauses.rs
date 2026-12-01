@@ -301,6 +301,10 @@ fn c2_i_040_empty_block_only_after_a_span_pair() {
         p("[s]{}{.b} *a*{} a {} b"),
         "span(attrs={\"classes\":[\"b\"]})[\"s\"] \" \" strong[\"a\"] \"{} a {} b\""
     );
+    assert_eq!(
+        p(":x[a]{}{.b} :x[b]{ } :x[c]{.d}{}"),
+        "inline_extension(attrs={\"classes\":[\"b\"]} name=x)[\"a\"] \" \" inline_extension(name=x)[\"b\"] \" \" inline_extension(attrs={\"classes\":[\"d\"]} name=x)[\"c\"]"
+    );
 }
 
 #[test]
@@ -499,6 +503,11 @@ fn c2_i_094_inline_extension() {
     assert_eq!(
         p(":note[a] :note[b"),
         "inline_extension(name=note)[\"a\"] \" :note[b\""
+    );
+    assert_eq!(p(":a-[x] :a_[x]"), "\":a-[x] :a_[x]\"");
+    assert_eq!(
+        p("::a[x] std::vec[0] \\::a[x] :{%c%}:a[x] \\:{%c%}:a[x]"),
+        "\"::a[x] std::vec[0] :\" inline_extension(name=a)[\"x\"] \" :\" comment(form=braced value=c) \":a[x] :\" comment(form=braced value=c) inline_extension(name=a)[\"x\"]"
     );
 }
 

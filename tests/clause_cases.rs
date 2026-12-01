@@ -1,4 +1,6 @@
+use carve::api::{Carve, WriteOptions};
 use carve::options::{Options, Profile};
+use serde_json::{Value, json};
 
 #[test]
 fn c2_b_105_glued_div_attribute_is_not_applied() {
@@ -101,6 +103,53 @@ fn c2_b_119_tab_after_space_opens_anonymous_div() {
         carve::render(input, &Options::default()),
         "<div>\n  <p>z</p>\n</div>"
     );
+}
+
+#[test]
+fn c2_b_119_glued_name_opens_div_without_lint_warning() {
+    let input = ":::note\nx\n:::\n";
+    assert_eq!(
+        carve::render(input, &Options::default()),
+        "<aside class=\"admonition note\" aria-label=\"Note\">\n  <p>x</p>\n</aside>"
+    );
+    assert!(
+        !carve::lint::lint(input, &carve::lint::LintOptions::default())
+            .iter()
+            .any(|d| d.code == "block-marker-as-text")
+    );
+}
+
+#[test]
+fn c2_b_119_c2_i_094_c2_i_129_writer_spelling() {
+    let writer = Carve::new();
+    let opts = WriteOptions::default();
+    assert_eq!(
+        writer.format(":::note\nx\n:::\n", &opts).unwrap(),
+        "::: note\nx\n:::\n"
+    );
+    for source in [
+        "::name[x]\n",
+        "std::vec[0]\n",
+        ":a-[x]\n",
+        ":a_[x]\n",
+        "\\::name[x]\n",
+    ] {
+        assert_eq!(writer.format(source, &opts).unwrap(), source);
+    }
+    assert_eq!(
+        writer.format("\\:{%c%}:name[x]\n", &opts).unwrap(),
+        "\\:{% c %}:name[x]\n"
+    );
+    let response: Value = serde_json::from_str(&carve::api::json::call(
+        &json!({"call":"writeWithDiagnostics","tree":{
+            "type":"document","astVersion":"2.0","children":[
+                {"type":"paragraph","children":[{"type":"text","value":":::note"}]}
+            ]
+        }})
+        .to_string(),
+    ))
+    .unwrap();
+    assert_eq!(response["ok"]["output"], "\\:::note\n");
 }
 
 #[test]

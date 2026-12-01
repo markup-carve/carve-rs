@@ -1,0 +1,65 @@
+{
+ "cases": [
+  {
+   "id": "import-gfm-escaped-pipe-footnote-6031",
+   "importFormat": "gfm",
+   "input": "| [^a\\|b] |\n|---|\n\n[^a\\|b]: Note.\n",
+   "options": {},
+   "expected": {
+    "carve": "|= [^a\\|b] |\n\n[^a\\|b]: Note.\n"
+   }
+  },
+  {
+   "id": "import-djot-malformed-nested-image-6029",
+   "importFormat": "djot",
+   "input": "![T[^a[b]c]](/i)",
+   "options": {},
+   "expected": {
+    "carve": "!\\[T\\[^a[b\\]c\\]](/i)\n"
+   }
+  },
+  {
+   "id": "import-html-title-quoted-code-span-6041",
+   "importFormat": "html",
+   "input": "<aside class=\"admonition note\"><p class=\"admonition-title\"><code>x\"y</code> <strong>s</strong> tail</p><p>b</p></aside>",
+   "options": {},
+   "expected": {
+    "carve": "::: note \"`x\\\"y` *s* tail\"\nb\n:::\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/title/0/value"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-markdown-angle-autolink-6046",
+   "importFormat": "markdown",
+   "input": "<https://example.org/0>\n",
+   "options": {},
+   "expected": {
+    "carve": "<https://example.org/0>\n"
+   }
+  },
+  {
+   "id": "import-markdown-full-reference-6046",
+   "importFormat": "markdown",
+   "input": "[x][k]\n\n[k]: /u\n",
+   "options": {},
+   "expected": {
+    "carve": "[x][k]\n\n[k]: /u\n"
+   }
+  },
+  {
+   "id": "import-gfm-nested-definition-carriers-6046",
+   "importFormat": "gfm",
+   "input": "<!-- carve: :: Outer -->\n**Outer**\n\n<!-- carve: : -->\nbody\n\n<!-- carve:2 :: Inner -->\n**Inner**\n\n<!-- carve:2 : -->\ninner body\n\n<!-- carve:2 -->\n\n<!-- carve: -->\n",
+   "options": {},
+   "expected": {
+    "carve": ":: Outer\n: body\n\n  :: Inner\n  : inner body\n"
+   }
+  }
+ ]
+}

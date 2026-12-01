@@ -829,6 +829,52 @@ impl Renderer for TocRenderer {
     }
 }
 
+/// The title and label paragraphs of a placed TOC, and the `aria-labelledby` naming that the title gives the nav.
+fn placed_head(
+    node: &Value,
+    title_slot: Option<&Value>,
+    cx: &RenderContext<'_>,
+    depth: usize,
+) -> Result<(String, String), Error> {
+    let mut name = toc_nav_name(node, cx);
+    let title = title_slot.and_then(Value::as_array);
+    let mut head = String::new();
+    if title.is_some_and(|items| !items.is_empty()) {
+        let id = if name.is_empty() {
+            String::new()
+        } else {
+            cx.next_id("toc-title")
+        };
+        if !id.is_empty() {
+            name = format!(" aria-labelledby=\"{}\"", cx.escape_attribute(&id));
+        }
+        let title_html = cx.render_inlines(title_slot.unwrap_or(&Value::Null))?;
+        let _ = writeln!(
+            head,
+            "{}<p class=\"admonition-title\"{}>{title_html}</p>",
+            "  ".repeat(depth + 1),
+            if id.is_empty() {
+                String::new()
+            } else {
+                format!(" id=\"{}\"", cx.escape_attribute(&id))
+            }
+        );
+    }
+    if let Some(label) = node
+        .pointer("/props/label")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        let _ = writeln!(
+            head,
+            "{}<p class=\"div-label\">{}</p>",
+            "  ".repeat(depth + 1),
+            cx.escape(label)
+        );
+    }
+    Ok((head, name))
+}
+
 impl TocRenderer {
     /// `node` gives the attributes, position and props; `slots` the slots.
     fn render_parts(
@@ -844,48 +890,18 @@ impl TocRenderer {
         let list = indent_html(&list, depth + 1);
         let attrs = cx.attributes(node);
         if self.placed {
-            let body = cx.render_blocks(slot("body").unwrap_or(&Value::Null))?;
-            let mut name = toc_nav_name(node, cx);
-            let title = slot("title").and_then(Value::as_array);
-            let mut head = String::new();
-            if title.is_some_and(|items| !items.is_empty()) {
-                let id = if name.is_empty() {
-                    String::new()
-                } else {
-                    cx.next_id("toc-title")
-                };
-                if !id.is_empty() {
-                    name = format!(" aria-labelledby=\"{}\"", cx.escape_attribute(&id));
-                }
-                let title_html = cx.render_inlines(slot("title").unwrap_or(&Value::Null))?;
-                let _ = writeln!(
-                    head,
-                    "{}<p class=\"admonition-title\"{}>{title_html}</p>",
-                    "  ".repeat(depth + 1),
-                    if id.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" id=\"{}\"", cx.escape_attribute(&id))
-                    }
-                );
-            }
-            if let Some(label) = node
-                .pointer("/props/label")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            {
-                let _ = writeln!(
-                    head,
-                    "{}<p class=\"div-label\">{}</p>",
-                    "  ".repeat(depth + 1),
-                    cx.escape(label)
-                );
-            }
+            let (head, name) = placed_head(node, slot("title"), cx, depth)?;
             let nav = match (head.is_empty(), list.is_empty()) {
                 (true, true) => format!("<nav{attrs}{name}></nav>"),
                 (false, true) => format!("<nav{attrs}{name}>\n{head}{lead}</nav>"),
                 _ => format!("<nav{attrs}{name}>\n{head}{list}\n{lead}</nav>"),
             };
+            let nav = if list.is_empty() || cx.charge_toc(nav.len()) {
+                nav
+            } else {
+                format!("<nav{attrs}{name}></nav>")
+            };
+            let body = cx.render_blocks(slot("body").unwrap_or(&Value::Null))?;
             return Ok(if body.is_empty() {
                 nav
             } else {

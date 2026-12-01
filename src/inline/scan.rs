@@ -706,6 +706,10 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
         if let Some((block, end)) = self.attr_block(i) {
             if block.empty {
+                if self.empty_extension_host(i) {
+                    self.push(i, end, K::Attr(Box::new(block)));
+                    return true;
+                }
                 return false;
             }
             self.push(i, end, K::Attr(Box::new(block)));
@@ -730,6 +734,29 @@ impl<'a> Scanner<'_, '_, 'a> {
             }
             _ => false,
         }
+    }
+
+    /// C2-I-040: an empty block advances the host span so later glued blocks still attach.
+    fn empty_extension_host(&self, mut at: usize) -> bool {
+        for tok in self.toks.iter().rev() {
+            if tok.v1 != at {
+                return false;
+            }
+            match &tok.k {
+                K::Attr(_) => at = tok.v0,
+                K::Close { open, .. } => {
+                    return matches!(
+                        self.toks.get(*open).map(|t| &t.k),
+                        Some(K::Open {
+                            kind: Kind::Extension(_),
+                            ..
+                        })
+                    );
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn braced_comment(&mut self) -> bool {
@@ -963,9 +990,36 @@ impl<'a> Scanner<'_, '_, 'a> {
             );
             return true;
         }
-        if let Some(br) = atoms::extension(self.t, i) {
+        if (self.char_before(i) != Some(':') || self.escaped_colon_before(i))
+            && let Some(br) = atoms::extension(self.t, i)
+        {
             let name = self.t.get(i + 1..br).unwrap_or("").to_string();
             return self.push_bracket(i, br + 1, BKind::Ext(name));
+        }
+        false
+    }
+
+    /// C2-I-129: a braced comment erases its bytes, leaving an escaped colon as the preceding token.
+    fn escaped_colon_before(&self, mut i: usize) -> bool {
+        let mut at = self.toks.len();
+        while let Some(tok) = at.checked_sub(1).and_then(|p| self.toks.get(p)) {
+            if tok.v1 != i {
+                break;
+            }
+            if matches!(
+                tok.k,
+                K::Leaf {
+                    transparent: true,
+                    ..
+                }
+            ) {
+                i = tok.v0;
+                at -= 1;
+                continue;
+            }
+            return self.b.get(i.wrapping_sub(1)) == Some(&b':')
+                && matches!(tok.k, K::Text { plain: false, .. })
+                && self.b.get(tok.v0) == Some(&b'\\');
         }
         false
     }
