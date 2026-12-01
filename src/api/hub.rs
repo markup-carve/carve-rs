@@ -20,7 +20,7 @@ mod tildes;
 use super::Error;
 
 mod reread;
-use serde_json::{Value, json};
+use crate::import::value::{Value, arr, obj};
 use std::collections::HashMap;
 
 /// The input formats of `importDocument` (C2-M-001, carve-js#5074).
@@ -1931,7 +1931,7 @@ pub(super) fn import_notes(synthetic: &str, math: bool) -> Option<Value> {
     )
     .ok()?;
     sink.references.notes.clear();
-    Some(finish(imported.tree.into_json(), &sink))
+    Some(finish(imported.tree, &sink))
 }
 
 /// The tree of the HTML importer with the frontmatter in front and each raw
@@ -1962,7 +1962,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
                 0,
-                json!({"type": "frontmatter", "format": format, "value": value}),
+                obj! {"type" => "frontmatter", "format" => format, "value" => value},
             );
         }
     }
@@ -2018,17 +2018,17 @@ fn resolve_abbreviation_children(
             for (start, end, term_index) in hits {
                 if start > from {
                     output.push(
-                        json!({"type": "text", "value": text.get(from..start).unwrap_or("")}),
+                        obj! {"type" => "text", "value" => text.get(from..start).unwrap_or("")},
                     );
                 }
                 let Some((key, expansion)) = definitions.get(term_index) else {
                     continue;
                 };
-                output.push(json!({"type": "abbreviation", "key": key, "expansion": expansion, "namespace": "abbr"}));
+                output.push(obj! {"type" => "abbreviation", "key" => key, "expansion" => expansion, "namespace" => "abbr"});
                 from = end;
             }
             if from < text.len() {
-                output.push(json!({"type": "text", "value": text.get(from..).unwrap_or("")}));
+                output.push(obj! {"type" => "text", "value" => text.get(from..).unwrap_or("")});
             }
         } else {
             if node.get("type").and_then(Value::as_str) == Some("abbreviation")
@@ -2063,18 +2063,21 @@ fn unspellable_abbreviation_as_span(node: &mut Value) {
     m.remove("key");
     m.remove("expansion");
     m.remove("namespace");
-    m.insert("children".into(), json!([{"type": "text", "value": key}]));
+    m.insert(
+        "children".into(),
+        arr![obj! {"type" => "text", "value" => key}],
+    );
     let attrs = m
-        .entry("attrs")
-        .or_insert_with(|| json!({}))
-        .as_object_mut();
+        .entry_or_insert_with("attrs".into(), || {
+            Value::Object(crate::import::value::Map::new())
+        })
+        .and_then(Value::as_object_mut);
     if let Some(attrs) = attrs {
         let key_values = attrs
-            .entry("keyValues")
-            .or_insert_with(|| json!([]))
-            .as_array_mut();
+            .entry_or_insert_with("keyValues".into(), || arr![])
+            .and_then(Value::as_array_mut);
         if let Some(key_values) = key_values {
-            key_values.insert(0, json!(["abbr", expansion]));
+            key_values.insert(0, arr!["abbr", expansion]);
         }
     }
 }
@@ -2240,7 +2243,10 @@ fn comment_empty_djot_notes(children: &mut [Value]) {
                 .and_then(Value::as_array)
                 .is_some_and(Vec::is_empty)
         {
-            node["children"] = json!([{"type": "comment", "form": "line", "value": ""}]);
+            node.set(
+                "children",
+                arr![obj! {"type" => "comment", "form" => "line", "value" => ""}],
+            );
         }
     }
 }
@@ -2257,7 +2263,7 @@ fn fill_empty_items(nodes: &mut [Value]) {
             continue;
         };
         if is_item && children.is_empty() {
-            children.push(json!({"type": "comment", "form": "line", "value": ""}));
+            children.push(obj! {"type" => "comment", "form" => "line", "value" => ""});
         } else {
             fill_empty_items(children);
         }
@@ -2315,7 +2321,7 @@ fn gfm_comment(value: &str) -> Option<Value> {
     } else {
         "line"
     };
-    Some(json!({"type": "comment", "form": form, "value": inner.trim()}))
+    Some(obj! {"type" => "comment", "form" => form, "value" => inner.trim()})
 }
 
 fn attach_list_comments(nodes: &mut Vec<Value>) {

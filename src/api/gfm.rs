@@ -1,7 +1,7 @@
 //! GFM source forms that Comrak's HTML no longer carries (carve#7070).
 
+use crate::import::value::{Value, obj};
 use comrak::nodes::{Node, NodeValue, Sourcepos};
-use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
@@ -802,8 +802,8 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence, math: bool
         if !crate::html::url::allowed(&definition.href, &policy) {
             continue;
         }
-        let mut value = json!({"type":"link_reference_definition", "namespace":"link",
-            "key":definition.key, "href":definition.href});
+        let mut value = obj! {"type" => "link_reference_definition", "namespace" => "link",
+        "key" => &definition.key, "href" => &definition.href};
         if let Some(tooltip) = &definition.tooltip {
             if let Some(map) = value.as_object_mut() {
                 map.insert("tooltip".into(), tooltip.clone().into());
@@ -887,7 +887,7 @@ fn restore_note_labels(children: &mut [Value], evidence: &Evidence) {
             && let Some(key) = node["key"].as_str()
             && let Some(label) = labels.get(&note_fold(&percent_decode(key)))
         {
-            node["key"] = Value::String(label.clone());
+            node.set("key", label.clone());
         }
         match node {
             Value::Array(items) => pending.extend(items.iter_mut()),
@@ -1054,9 +1054,9 @@ fn restore_ordered(node: &mut Value, media: &[Media], queues: &mut MediaQueues) 
         let entry = index.and_then(|index| media.get(index));
         if let Some(entry) = entry.filter(|entry| entry.autolink) {
             let authored = entry.href.clone();
-            *node = json!({"type":"autolink", "href":authored});
+            *node = obj! {"type" => "autolink", "href" => &authored};
             if label != authored {
-                node["text"] = label.into();
+                node.set("text", label);
             }
             return;
         }
@@ -1100,9 +1100,9 @@ fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues)
         {
             if entry.autolink {
                 let authored = entry.href.clone();
-                *node = json!({"type":"autolink", "href":authored});
+                *node = obj! {"type" => "autolink", "href" => &authored};
                 if label != authored {
-                    node["text"] = label.into();
+                    node.set("text", label);
                 }
                 return;
             }
@@ -1128,13 +1128,13 @@ fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues)
 fn restore_authored(node: &mut Value, entry: &Media, kind: &str) {
     if let Some((href, title)) = &entry.authored {
         let field = if kind == "link" { "href" } else { "src" };
-        node[field] = href.clone().into();
+        node.set(field, href.clone());
         if !title.is_empty() {
-            node["tooltip"] = title.clone().into();
+            node.set("tooltip", title.clone());
         }
     }
     if entry.empty_title && node.get("tooltip").is_none() {
-        node["tooltip"] = "".into();
+        node.set("tooltip", "");
     }
 }
 

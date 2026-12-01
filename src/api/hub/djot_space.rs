@@ -3,8 +3,8 @@
 //! input does not spell carries that space through the HTML; the tree then
 //! spells it as an empty braced comment before the space.
 
+use crate::import::value::{Value, obj};
 use crate::jotdown::{Container, Event};
-use serde_json::{Value, json};
 
 /// A marker absent from the input, or `None` when the input has no comment.
 pub(super) fn marker(input: &str) -> Option<String> {
@@ -73,7 +73,7 @@ pub(super) fn restore(nodes: &mut Vec<Value>, marker: &str) {
                 .and_then(Value::as_str)
                 .is_some_and(|v| v.starts_with(marker))
         {
-            restored.push(json!({"type": "comment", "form": "braced", "value": ""}));
+            restored.push(obj! {"type" => "comment", "form" => "braced", "value" => ""});
         }
         strip(&mut node, marker);
         after_break = breaks;

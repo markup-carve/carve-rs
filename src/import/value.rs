@@ -249,6 +249,10 @@ impl Map {
         self.0.len()
     }
 
+    pub(crate) fn contains_key(&self, key: &str) -> bool {
+        self.position(key).is_some()
+    }
+
     pub(crate) fn iter(
         &self,
     ) -> impl DoubleEndedIterator<Item = (&Key, &Value)> + ExactSizeIterator {
@@ -417,6 +421,22 @@ impl Value {
         }
     }
 
+    pub(crate) const fn is_string(&self) -> bool {
+        matches!(self, Self::String(_))
+    }
+
+    /// Sets `key` of an object, as `value[key] = new` on a `serde_json` object.
+    pub(crate) fn set(&mut self, key: &str, new: impl Into<Self>) {
+        if let Self::Object(map) = self {
+            map.insert(Key::of(key), new.into());
+        }
+    }
+
+    /// The value, leaving `Null` in its place.
+    pub(crate) fn take(&mut self) -> Self {
+        std::mem::take(self)
+    }
+
     pub(crate) const fn is_object(&self) -> bool {
         matches!(self, Self::Object(_))
     }
@@ -437,6 +457,24 @@ impl Value {
             at = match at {
                 Self::Object(map) => map.get(&token)?,
                 Self::Array(items) => items.get(parse_index(&token)?)?,
+                _ => return None,
+            };
+        }
+        Some(at)
+    }
+
+    /// [`Value::pointer`], mutable.
+    pub(crate) fn pointer_mut(&mut self, pointer: &str) -> Option<&mut Self> {
+        if pointer.is_empty() {
+            return Some(self);
+        }
+        let rest = pointer.strip_prefix('/')?;
+        let mut at = self;
+        for token in rest.split('/') {
+            let token = token.replace("~1", "/").replace("~0", "~");
+            at = match at {
+                Self::Object(map) => map.get_mut(&token)?,
+                Self::Array(items) => items.get_mut(parse_index(&token)?)?,
                 _ => return None,
             };
         }

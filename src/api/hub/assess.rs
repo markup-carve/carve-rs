@@ -5,8 +5,8 @@
 //! mapped here from comrak's nodes.
 
 use crate::api::record::{Assessment, Entry};
+use crate::import::value::Value;
 use comrak::nodes::{AstNode, NodeValue};
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// One assessment while the import runs.

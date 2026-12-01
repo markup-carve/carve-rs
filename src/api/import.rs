@@ -435,10 +435,10 @@ const INLINE_DEPTH: usize = 64;
 /// before the writer reads it.
 pub(crate) fn import_document_edited(
     html: &str,
-    edit: impl FnOnce(&mut serde_json::Value),
+    edit: impl FnOnce(&mut crate::import::value::Value),
 ) -> Result<Imported, Error> {
     let opts = ImportOptions::default();
-    let imported = run(
+    let mut imported = run(
         html,
         opts.raw_html,
         opts.adapter,
@@ -447,11 +447,9 @@ pub(crate) fn import_document_edited(
         crate::import::Edges::Html,
         None,
     )?;
-    // `edit` rewrites the tree as JSON.
-    let mut tree = imported.tree.into_json();
-    edit(&mut tree);
+    edit(&mut imported.tree);
     let built = Built {
-        tree: BuiltTree::Json(tree),
+        tree: imported.tree,
         diagnostics: imported.diagnostics,
         facts: None,
     };
@@ -607,7 +605,7 @@ impl super::Carve {
         let built = Built {
             diagnostics: imported.diagnostics,
             facts: imported.facts,
-            tree: imported.tree.into(),
+            tree: imported.tree,
         };
         self.finish_import(built, opts, limits, Vec::new())
     }
@@ -695,8 +693,7 @@ impl super::Carve {
             edges,
             None,
         )?;
-        // The hub's passes rewrite the tree as JSON.
-        let mut tree = super::hub::finish(imported.tree.into_json(), &sink);
+        let mut tree = super::hub::finish(imported.tree, &sink);
         let mut diagnostics = imported.diagnostics;
         if let Some(ids) = published_ids {
             heading_ids::apply(&mut tree, ids)?;
@@ -710,7 +707,7 @@ impl super::Carve {
         }
         let assessed = std::mem::take(&mut sink.assessments);
         let built = Built {
-            tree: BuiltTree::Json(tree),
+            tree,
             diagnostics,
             facts: None,
         };
@@ -735,15 +732,11 @@ impl super::Carve {
                 .collect(),
             ..crate::write::Settings::default()
         };
-        let facts = match (&imported.tree, imported.facts) {
-            (_, Some(facts)) => facts,
-            (BuiltTree::Json(tree), None) => crate::write::JsonFacts::of_tree(tree),
-            (BuiltTree::Imp(tree), None) => crate::write::JsonFacts::of_tree(&tree.to_json()),
-        };
-        let (source, writer_diagnostics) = match &imported.tree {
-            BuiltTree::Json(tree) => crate::write::write_value_with(tree, &settings, facts),
-            BuiltTree::Imp(tree) => crate::write::write_imported(tree, &settings, facts),
-        };
+        let facts = imported
+            .facts
+            .unwrap_or_else(|| crate::write::JsonFacts::of_imported(&imported.tree));
+        let (source, writer_diagnostics) =
+            crate::write::write_imported(&imported.tree, &settings, facts);
         let allowed =
             |e: &Entry| e.channel == "render-loss" && limits.allow_losses.contains(&e.code);
         let mut diagnostics = imported.diagnostics;
@@ -754,20 +747,12 @@ impl super::Carve {
             Vec::new()
         } else {
             let counts = |kind: &str| facts.nodes(kind).unwrap_or(0);
-            let tree = match &imported.tree {
-                BuiltTree::Json(tree) => std::borrow::Cow::Borrowed(tree),
-                BuiltTree::Imp(tree) => std::borrow::Cow::Owned(tree.to_json()),
-            };
-            super::hub::assess::finish(assessed, &diagnostics, &tree, &counts)
+            super::hub::assess::finish(assessed, &diagnostics, &imported.tree, &counts)
         };
         diagnostics.retain(|e| !allowed(e));
         entries.append(&mut diagnostics);
         let mut diagnostics = entries;
-        let tree = match imported.tree {
-            BuiltTree::Json(tree) => Tree::trusted_imported(tree),
-            BuiltTree::Imp(tree) => Tree::trusted_imported_value(tree),
-        }
-        .map_err(|e| Error::ImportInput {
+        let tree = Tree::trusted_imported_value(imported.tree).map_err(|e| Error::ImportInput {
             message: format!("the imported tree cannot be decoded: {e}"),
         })?;
         if opts.strict_losses {
@@ -797,22 +782,10 @@ impl super::Carve {
 
 /// An import's tree and record before the write.
 struct Built {
-    tree: BuiltTree,
+    tree: crate::import::value::Value,
     diagnostics: Vec<Entry>,
     /// The writer's facts of `tree`, where the importer gathered them.
     facts: Option<crate::write::JsonFacts>,
-}
-
-/// The importer's own tree, or the JSON a hub pass rewrote.
-enum BuiltTree {
-    Imp(crate::import::value::Value),
-    Json(Value),
-}
-
-impl From<crate::import::value::Value> for BuiltTree {
-    fn from(tree: crate::import::value::Value) -> Self {
-        Self::Imp(tree)
-    }
 }
 
 /// The record of a hub import in terms of the foreign input.
