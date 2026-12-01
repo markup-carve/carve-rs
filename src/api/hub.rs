@@ -1005,12 +1005,14 @@ fn image_note<'a>(
     name: &str,
     read: &str,
     counts: &mut std::collections::HashMap<String, u32>,
+    cell_note_labels: &mut Option<std::collections::HashSet<String>>,
 ) {
     use comrak::nodes::NodeValue;
     let in_image = node
         .ancestors()
         .any(|n| matches!(n.data.borrow().value, NodeValue::Image(_)));
     if !in_image {
+        cell_note(arena, node, name, read, counts, cell_note_labels);
         return;
     }
     let pos = node.data.borrow().sourcepos;
@@ -1022,6 +1024,93 @@ fn image_note<'a>(
     node.insert_before(arena.alloc(NodeValue::Text(text.into()).into()));
     node.detach();
     *counts.entry(name.to_string()).or_default() += 1;
+}
+
+/// Only an escaped pipe puts `|` in a cell's label; the reference stays text
+/// unless a definition outside a paragraph has the label (carve-rs#5181).
+fn cell_note<'a>(
+    arena: &'a comrak::Arena<'a>,
+    node: &'a comrak::nodes::AstNode<'a>,
+    name: &str,
+    read: &str,
+    counts: &mut std::collections::HashMap<String, u32>,
+    cell_note_labels: &mut Option<std::collections::HashSet<String>>,
+) {
+    use comrak::nodes::NodeValue;
+    let in_cell = name.contains('|')
+        && !name.contains("\\|")
+        && node
+            .ancestors()
+            .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell));
+    if !in_cell {
+        return;
+    }
+    let labels = cell_note_labels
+        .get_or_insert_with(|| cell_note_labels_of(read, node.ancestors().last().unwrap_or(node)));
+    if !labels.contains(&label_fold(name))
+        && !labels.contains(&label_fold(&name.replace('|', "\\|")))
+    {
+        node.insert_before(arena.alloc(NodeValue::Text(format!("[^{name}]").into()).into()));
+        node.detach();
+        *counts.entry(name.to_string()).or_default() += 1;
+    }
+}
+
+fn label_fold(label: &str) -> String {
+    label
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The folded labels of the note definitions that do not interrupt a
+/// paragraph, which a table cell's reference can match (carve-js
+/// `gfmTableLabels`).
+fn cell_note_labels_of<'a>(
+    read: &str,
+    root: &'a comrak::nodes::AstNode<'a>,
+) -> std::collections::HashSet<String> {
+    use comrak::nodes::NodeValue;
+    let mut code = std::collections::HashSet::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        if matches!(
+            data.value,
+            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_)
+        ) {
+            code.extend(data.sourcepos.start.line..=data.sourcepos.end.line);
+        }
+    }
+    let mut labels = std::collections::HashSet::new();
+    let mut paragraph = false;
+    for (at, line) in read.lines().enumerate() {
+        if code.contains(&(at + 1)) {
+            paragraph = false;
+            continue;
+        }
+        let mut content = line.trim_start();
+        while let Some(after) = content.strip_prefix('>') {
+            content = after.trim_start();
+        }
+        let content = content.trim_end();
+        if content.is_empty() || content.starts_with('|') {
+            paragraph = false;
+            continue;
+        }
+        let label = content
+            .strip_prefix("[^")
+            .and_then(|rest| rest.split_once("]:"))
+            .map(|(label, _)| label);
+        if let Some(label) = label.filter(|_| !paragraph) {
+            labels.insert(label_fold(label));
+            continue;
+        }
+        paragraph = !(content.starts_with('#')
+            || content.starts_with(['-', '+', '*'])
+            || content.starts_with(|c: char| c.is_ascii_digit()));
+    }
+    labels
 }
 
 /// cmark-gfm writes no note that nothing references.
@@ -1133,7 +1222,8 @@ fn flatten_nested_links<'a>(root: &'a comrak::nodes::AstNode<'a>) {
     }
 }
 
-/// Keeps every footnote reference in image text as the text the author wrote.
+/// Keeps every footnote reference in image text as the text the author wrote,
+/// and one a table cell cannot hold as its text.
 fn keep_image_notes<'a>(
     arena: &'a comrak::Arena<'a>,
     root: &'a comrak::nodes::AstNode<'a>,
@@ -1148,8 +1238,9 @@ fn keep_image_notes<'a>(
         })
         .collect();
     let mut notes = std::collections::HashMap::new();
+    let mut cell_labels = None;
     for (node, name) in refs {
-        image_note(arena, node, &name, read, &mut notes);
+        image_note(arena, node, &name, read, &mut notes, &mut cell_labels);
     }
     drop_image_notes(root, &notes);
 }
