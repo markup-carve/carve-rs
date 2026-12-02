@@ -21,6 +21,7 @@ mod common;
 mod list_table;
 mod markdown;
 mod markdown_autolinks;
+mod markdown_carriers;
 mod profile;
 mod terminal;
 mod text;
@@ -32,6 +33,7 @@ use std::collections::HashMap;
 
 /// The options every export reads.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent export options
 pub struct ExportOptions {
     /// Writes the glyph of smart punctuation (the default), or the characters as typed when false.
     pub smart_typography: bool,
@@ -59,6 +61,8 @@ pub struct ExportOptions {
     /// The losses the record keeps, 100 by default; the rest are only
     /// counted (C2-H-205, carve-js#5834). The output does not change.
     pub max_losses: usize,
+    /// Markdown only: carries flattened Carve containers in comments for GFM reimport.
+    pub roundtrip: bool,
 }
 
 impl Default for ExportOptions {
@@ -75,6 +79,7 @@ impl Default for ExportOptions {
             social: None,
             social_resolvers: None,
             max_losses: crate::options::Options::default().max_losses,
+            roundtrip: false,
         }
     }
 }
@@ -104,6 +109,7 @@ impl ExportOptions {
             social: opts.social.clone(),
             social_resolvers: opts.social_resolvers.clone(),
             max_losses: usize::MAX,
+            roundtrip: false,
         }
     }
 }
@@ -212,6 +218,12 @@ fn check_options(target: Target, options: &ExportOptions) -> Result<(), Error> {
     {
         return Err(Error::option(
             "social",
+            format!("the {} export does not read it", target.name()),
+        ));
+    }
+    if target != Target::Markdown && options.roundtrip {
+        return Err(Error::option(
+            "roundtrip",
             format!("the {} export does not read it", target.name()),
         ));
     }
@@ -411,7 +423,7 @@ pub fn export_with_report(
         x.derived_limit = budget.bytes;
     }
     let output = match target {
-        Target::Markdown => markdown::export_markdown(&mut x)?,
+        Target::Markdown => markdown::export_markdown(&mut x, options.roundtrip)?,
         Target::Plain => text::export_text(&mut x, false, true)?,
         Target::Ansi => text::export_text(&mut x, true, options.use_colors)?,
     };
@@ -468,6 +480,7 @@ impl Writer for ExportWriter {
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
         let mut options = ExportOptions {
             use_colors: opts.ansi_colors.unwrap_or(true),
+            roundtrip: self.0 == Target::Markdown && opts.render.roundtrip,
             ..ExportOptions::from_render(&opts.render)
         };
         // `social` is a render option the HTML render shares; only the Markdown export reads it.

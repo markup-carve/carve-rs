@@ -5,7 +5,9 @@
 //! `import/src/djot-note-attributes.ts`.
 
 use crate::api::{Assessment, Entry, Range};
+use regex::Regex;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 const MESSAGE: &str =
     "Carve cannot represent attributes on a footnote definition; they were dropped.";
@@ -13,13 +15,13 @@ const MESSAGE: &str =
 /// The footnote definitions of a Djot input as its parse goes by.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Notes {
-    /// Per open definition, its line when it carries an attribute that is not a comment.
-    open: Vec<Option<usize>>,
-    /// Per label, the winning definition: as in djot.js, the one that closes
-    /// last, so an outer definition wins over one nested in it.
-    winners: HashMap<String, Option<usize>>,
-    /// The byte offset and 1-based line the line count has reached.
-    counted: (usize, usize),
+    /// Per definition, its span start and the offset of its `[^label]:` marker.
+    definitions: Vec<(usize, usize)>,
+    /// Per open definition, whether it carries an attribute that is not a comment.
+    open: Vec<bool>,
+    /// Per label, whether the winning definition carries one: as in djot.js,
+    /// the one that closes last, so an outer definition wins over a nested one.
+    winners: HashMap<String, bool>,
 }
 
 impl Notes {
@@ -31,52 +33,109 @@ impl Notes {
         input: &str,
     ) {
         use crate::jotdown::{Container, Event};
-        match event {
-            Event::Start(Container::Footnote { .. }, attrs) => {
-                // The span opens at the attribute block and ends after the `[^label]:` marker.
-                let line = self.line_at(input, span.end.saturating_sub(1));
-                let attributed = attrs.unique_pairs().next().is_some();
-                self.open.push(attributed.then_some(line));
-            }
+        let attrs = match event {
+            Event::Start(Container::Footnote { .. }, attrs) => attrs,
             Event::End(Container::Footnote { label }) => {
-                let line = self.open.pop().flatten();
-                self.winners.insert(label.to_string(), line);
+                let attributed = self.open.pop().unwrap_or(false);
+                self.winners.insert(label.to_string(), attributed);
+                return;
             }
-            _ => {}
-        }
+            _ => return,
+        };
+        self.open.push(attrs.unique_pairs().next().is_some());
+        // The span opens at the attribute group the parser gave the
+        // definition and ends after its `[^label]:` marker.
+        let Some(marker) = input
+            .get(span.clone())
+            .and_then(|text| text.rfind("[^"))
+            .map(|at| span.start + at)
+        else {
+            return;
+        };
+        self.definitions.push((span.start, marker));
     }
 
-    /// The 1-based line of `offset`; definitions open in ascending order, so the count only moves forward.
-    fn line_at(&mut self, input: &str, offset: usize) -> usize {
-        let (from, line) = self.counted;
-        let to = offset.max(from);
-        let more = input
-            .get(from..to)
-            .map_or(0, |gap| gap.matches('\n').count());
-        self.counted = (to, line.max(1) + more);
-        self.counted.1
-    }
-
-    /// One `import-attribute-dropped` entry per attribute block above the
-    /// winning definition of each label, at the block's opening line.
+    /// One `import-attribute-dropped` entry per attribute block of a
+    /// footnote definition, at the block's opening line.
     pub(crate) fn losses(&self, input: &str) -> Vec<Entry> {
-        let mut starts: Vec<usize> = self.winners.values().flatten().copied().collect();
-        if starts.is_empty() {
+        if self.definitions.is_empty() || !self.may_lose(input) {
             return Vec::new();
         }
-        starts.sort_unstable();
         let (lines, line_starts) = split_lines(input);
         let mut found = Vec::new();
-        let mut floor = 0usize;
-        for &line in &starts {
-            found.extend(attribute_lines(&lines, line, floor));
-            floor = line;
+        for &(start, marker) in &self.definitions {
+            if marker > start {
+                found.extend(group_blocks(input, start, marker));
+            } else {
+                found.extend(detached_starts(&lines, &line_starts, marker));
+            }
         }
         found
-            .into_iter()
-            .filter_map(|line| entry(&lines, &line_starts, line))
+            .iter()
+            .filter_map(|&offset| {
+                let line = line_starts.partition_point(|&s| s <= offset);
+                entry(&lines, &line_starts, line, offset)
+            })
             .collect()
     }
+}
+
+impl Notes {
+    /// An attached attribute stays on a winning definition; a blank line
+    /// detaches one (carve-js `mayHaveNoteAttributeLoss`).
+    fn may_lose(&self, input: &str) -> bool {
+        input.contains('{')
+            && input.contains("[^")
+            && (self.winners.values().any(|&attributed| attributed)
+                || DETACHED.as_ref().is_some_and(|re| re.is_match(input)))
+    }
+}
+
+static DETACHED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"\}[ \t]*(?:\r?\n)(?:[ \t>]*\r?\n)+[ \t>]*\[\^[^\]\r\n]+\]:").ok()
+});
+
+/// The non-comment attribute blocks of the group `start..end`.
+fn group_blocks(input: &str, start: usize, end: usize) -> Vec<usize> {
+    let bytes = input.as_bytes();
+    let mut found = Vec::new();
+    let mut at = start;
+    while at < end {
+        if bytes.get(at) != Some(&b'{') {
+            at += 1;
+            continue;
+        }
+        match block_end(bytes, at, end) {
+            Ok(Some(close)) => {
+                if !bytes.get(at..=close).is_some_and(comment_only) {
+                    found.push(at);
+                }
+                at = close + 1;
+            }
+            _ => at += 1,
+        }
+    }
+    found
+}
+
+/// Attribute lines a blank line separates from the definition: the parser
+/// detaches them, and the 0.1 importer still reported them.
+fn detached_starts(lines: &[&str], line_starts: &[usize], marker: usize) -> Vec<usize> {
+    let definition_line = line_starts.partition_point(|&s| s <= marker);
+    let mut blank = definition_line - 1;
+    while blank > 0 && lines.get(blank - 1).is_some_and(|l| content(l).is_empty()) {
+        blank -= 1;
+    }
+    if blank == definition_line - 1 {
+        return Vec::new();
+    }
+    attribute_lines(lines, blank + 1, 0)
+        .into_iter()
+        .filter_map(|line| {
+            let text = lines.get(line - 1)?;
+            Some(line_starts.get(line - 1)? + text.find('{')?)
+        })
+        .collect()
 }
 
 fn split_lines(input: &str) -> (Vec<&str>, Vec<usize>) {
@@ -123,12 +182,12 @@ struct Block {
 }
 
 /// The closing brace of the block opening at `open`: `Err(())` at a nested
-/// brace, `Ok(None)` past the end of the text.
-fn block_end(text: &[u8], open: usize) -> Result<Option<usize>, ()> {
+/// brace, `Ok(None)` past `limit`.
+fn block_end(text: &[u8], open: usize, limit: usize) -> Result<Option<usize>, ()> {
     let mut quoted = false;
     let mut comment = false;
     let mut at = open + 1;
-    while let Some(&ch) = text.get(at) {
+    while let Some(&ch) = text.get(at).filter(|_| at < limit) {
         if quoted {
             if ch == b'\\' {
                 at += 1;
@@ -186,7 +245,7 @@ fn line_blocks(text: &str) -> Vec<Block> {
             at += 1;
             continue;
         }
-        match block_end(bytes, at) {
+        match block_end(bytes, at, bytes.len()) {
             // An unclosed block runs to the end, so no later block can close the run.
             Ok(None) => break,
             Err(()) => at += 1,
@@ -245,10 +304,14 @@ fn attribute_lines(lines: &[&str], definition_line: usize, floor: usize) -> Vec<
     found
 }
 
-fn entry(lines: &[&str], line_starts: &[usize], source_line: usize) -> Option<Entry> {
-    let text = lines.get(source_line - 1)?;
+fn entry(
+    lines: &[&str],
+    line_starts: &[usize],
+    source_line: usize,
+    offset: usize,
+) -> Option<Entry> {
+    let text = lines.get(source_line.checked_sub(1)?)?;
     let start = line_starts.get(source_line - 1)?;
-    let lead = text.len() - text.trim_start_matches([' ', '\t', '>']).len();
     Some(Entry {
         code: "import-attribute-dropped".into(),
         severity: "warning".into(),
@@ -256,7 +319,7 @@ fn entry(lines: &[&str], line_starts: &[usize], source_line: usize) -> Option<En
         message: MESSAGE.into(),
         path: None,
         range: Some(Range {
-            start_offset: start + lead,
+            start_offset: offset,
             end_offset: start + text.len(),
         }),
         file: None,

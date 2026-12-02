@@ -974,8 +974,11 @@ fn restore_note_labels(children: &mut [Value], evidence: &Evidence) {
             .join(" ");
         labels.entry(note_fold(key)).or_insert(folded);
     }
-    // A table cell keeps an encoded `|`, which would split the cell.
-    labels.retain(|_, label| !label.contains('|') || !in_table_cell(children, label));
+    // A table cell keeps an encoded bare `|`, which would split the cell; a
+    // label that escapes it stays as written (carve#7255).
+    labels.retain(|_, label| {
+        !label.contains('|') || label.contains("\\|") || !in_table_cell(children, label)
+    });
     if labels.is_empty() {
         return;
     }

@@ -133,6 +133,8 @@ impl Walk {
 #[derive(Default)]
 struct Edits {
     gone: HashSet<Id>,
+    /// Text values changed in place, written at `finish`.
+    texts: HashMap<Id, String>,
 }
 
 impl Edits {
@@ -167,6 +169,12 @@ impl Edits {
             .find(|c| !self.is_gone(*c))
     }
 
+    fn text<'d>(&'d self, dom: &'d Dom, id: Id) -> &'d str {
+        self.texts
+            .get(&id)
+            .map_or_else(|| dom.text(id), String::as_str)
+    }
+
     fn detach(&mut self, dom: &Dom, id: Id) {
         if dom.parent(id).is_some() {
             self.gone.insert(id);
@@ -190,6 +198,9 @@ impl Edits {
     }
 
     fn finish(&self, dom: &mut Dom) {
+        for (&id, value) in &self.texts {
+            dom.set_text(id, value.clone());
+        }
         let parents: HashSet<Id> = self.gone.iter().filter_map(|&g| dom.parent(g)).collect();
         for parent in parents {
             let kept = self.children(dom, parent);
@@ -597,13 +608,63 @@ fn drop_backlinks(dom: &Dom, note: &Note, walk: &Walk, edits: &mut Edits) {
         .collect();
     for backlink in backlinks {
         let parent = edits.parent_of(dom, backlink);
-        edits.detach(dom, backlink);
+        detach_navigation(dom, backlink, edits);
         if let Some(p) = parent
             && (dom.is(p, "sup") || dom.is(p, "span"))
             && edits.children(dom, p).iter().all(|&c| dom.is_blank(c))
         {
-            edits.detach(dom, p);
+            detach_navigation(dom, p, edits);
         }
+    }
+}
+
+/// C2-M-106, C2-M-110: a backlink and the whitespace it leaves at the start
+/// of its block are export layout, so the mapper reports nothing for them.
+fn detach_navigation(dom: &Dom, node: Id, edits: &mut Edits) {
+    let Some(parent) = edits.parent_of(dom, node) else {
+        return;
+    };
+    let leading = at_leading_block_edge(dom, node, edits);
+    edits.detach(dom, node);
+    if !leading {
+        return;
+    }
+    for child in edits.children(dom, parent) {
+        if !dom.is_text(child) {
+            break;
+        }
+        let value = edits
+            .text(dom, child)
+            .trim_start_matches([' ', '\t', '\n', '\x0c', '\r'])
+            .to_string();
+        let empty = value.is_empty();
+        edits.texts.insert(child, value);
+        if !empty {
+            break;
+        }
+        edits.detach(dom, child);
+    }
+}
+
+/// Only a block edge makes the following space layout; inside a kept span it
+/// can separate the span from prose before it.
+fn at_leading_block_edge(dom: &Dom, start: Id, edits: &Edits) -> bool {
+    let mut node = start;
+    loop {
+        let Some(parent) = edits.parent_of(dom, node).filter(|&p| dom.is_element(p)) else {
+            return false;
+        };
+        let mut before = edits.before(dom, node);
+        while let Some(b) = before {
+            if !dom.is_blank(b) {
+                return false;
+            }
+            before = edits.before(dom, b);
+        }
+        if dom.tag(parent).is_some_and(|t| BLOCKS.contains(&t)) {
+            return true;
+        }
+        node = parent;
     }
 }
 

@@ -38,12 +38,13 @@ where
 }
 
 /// Render HTML for the Carve Djot import bridge, retaining authored footnote keys.
-pub(crate) fn render_to_string_for_import<'s, I>(events: I) -> String
+pub(crate) fn render_to_string_for_import<'s, I>(events: I, nested_marker: &str) -> String
 where
     I: Iterator<Item = Event<'s>>,
 {
     let mut s = String::new();
     let mut renderer = Renderer::default();
+    renderer.nested_marker = nested_marker.to_string();
     renderer.carve_footnote_labels = true;
     renderer.footnotes.keep_unreferenced = true;
     renderer.push_events(events, &mut s).unwrap();
@@ -317,6 +318,26 @@ pub struct Renderer<'s> {
     ignore: bool,
     footnotes: Footnotes<'s>,
     carve_footnote_labels: bool,
+    /// Per open link, whether it is written as a span (carve#7237).
+    link_spans: Vec<bool>,
+    /// The attribute that writes a nested link as a span.
+    nested_marker: String,
+}
+
+/// carve#7237: the attribute that writes a nested link as a span, which the
+/// HTML parser does not split; the importer turns it back into a link.
+const NESTED_LINK: &str = "data-carve-djot-nested-link";
+
+/// The marker attribute, one `input` does not spell (carve-js `markerFor`).
+pub(crate) fn nested_link_marker(input: &str) -> String {
+    let lower = input.to_lowercase();
+    if !lower.contains(NESTED_LINK) {
+        return NESTED_LINK.into();
+    }
+    (0usize..)
+        .map(|index| format!("{NESTED_LINK}-{index}"))
+        .find(|name| !lower.contains(name.as_str()))
+        .unwrap_or_default()
 }
 
 impl<'s> Renderer<'s> {
@@ -337,6 +358,8 @@ impl<'s> Renderer<'s> {
             ignore: false,
             footnotes: Footnotes::default(),
             carve_footnote_labels: false,
+            link_spans: Vec::new(),
+            nested_marker: String::new(),
         }
     }
 
@@ -486,10 +509,12 @@ impl<'s> Renderer<'s> {
                     Container::CodeBlock { .. } => out.write_str("<pre")?,
                     Container::Span | Container::Math { .. } => out.write_str("<span")?,
                     Container::Link(dst, ty) => {
-                        if matches!(ty, LinkType::Span(SpanLinkType::Unresolved)) {
-                            out.write_str("<a")?;
-                        } else {
-                            out.write_str(r#"<a href=""#)?;
+                        let span = !self.nested_marker.is_empty()
+                            && attrs.unique_pairs().any(|(a, _)| a == self.nested_marker);
+                        self.link_spans.push(span);
+                        out.write_str(if span { "<span" } else { "<a" })?;
+                        if !matches!(ty, LinkType::Span(SpanLinkType::Unresolved)) {
+                            out.write_str(r#" href=""#)?;
                             if matches!(ty, LinkType::Email) {
                                 out.write_str("mailto:")?;
                             }
@@ -656,7 +681,10 @@ impl<'s> Renderer<'s> {
                     Container::DescriptionTerm => out.write_str("</dt>")?,
                     Container::CodeBlock { .. } => out.write_str("</code></pre>")?,
                     Container::Span => out.write_str("</span>")?,
-                    Container::Link(..) => out.write_str("</a>")?,
+                    Container::Link(..) => {
+                        let span = self.link_spans.pop().unwrap_or(false);
+                        out.write_str(if span { "</span>" } else { "</a>" })?;
+                    }
                     Container::Image(src, ty) => {
                         if self.img_alt_text == 1 && self.img_unresolved {
                             out.write_char('>')?;

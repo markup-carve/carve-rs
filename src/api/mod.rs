@@ -1531,6 +1531,9 @@ impl Carve {
             export_options.quote_glyphs.clone_from(&self.host.quotes);
             export_options.apostrophe.clone_from(&self.host.apostrophe);
             export_options.use_colors = opts.ansi_colors.unwrap_or(true);
+            // The opt-in 0.1 Markdown carriers; the text targets ignore `roundtrip`.
+            export_options.roundtrip =
+                export_target == crate::export::Target::Markdown && opts.render.roundtrip;
             return crate::export::export_to(export_target, tree, &export_options);
         }
         writer.write(tree, &self.with_standard(opts))

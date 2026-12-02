@@ -9,6 +9,7 @@ mod admonition_carriers;
 mod angles;
 pub(crate) mod assess;
 mod backticks;
+mod cell_note_keys;
 mod control_url;
 mod definition_carriers;
 mod djot_frontmatter;
@@ -61,7 +62,10 @@ impl ImportFormat {
 /// What the library HTML cannot hold: the frontmatter and the raw blocks
 /// that placeholder comments stand for.
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // independent facts of one import
 pub(crate) struct Sink {
+    /// carve#7237: the marker of the spans the Djot HTML wrote for nested links.
+    pub(super) djot_nested_links: Option<String>,
     frontmatter: Option<(String, String)>,
     raw: Vec<(String, String)>,
     carrier_admonitions: HashMap<String, Value>,
@@ -113,8 +117,26 @@ impl Sink {
 }
 
 pub(crate) fn prepare_carriers(parsed: &mut crate::import::Parsed, input: &str, sink: &mut Sink) {
+    if let Some(marker) = &sink.djot_nested_links {
+        restore_nested_links(parsed, marker);
+        return;
+    }
     definition_carriers::prepare(parsed, input, sink);
     admonition_carriers::prepare(parsed, input, sink);
+}
+
+/// carve#7237: each span the Djot HTML wrote for a nested link is a link again.
+fn restore_nested_links(parsed: &mut crate::import::Parsed, marker: &str) {
+    use crate::import::dom::Kind;
+    for node in &mut parsed.dom_mut().nodes {
+        if let Kind::Element { name, attrs, .. } = &mut node.kind
+            && &**name == "span"
+            && let Some(at) = attrs.iter().position(|(n, _)| n == marker)
+        {
+            attrs.remove(at);
+            *name = html5ever::LocalName::from("a");
+        }
+    }
 }
 
 const PLACEHOLDER: &str = "carve-hub-raw-";
@@ -927,6 +949,10 @@ fn read_document<'a>(
     marker: &str,
     gfm: bool,
 ) -> Reread<'a> {
+    let cell_notes = gfm
+        .then(|| cell_note_keys::rewrite(input, options))
+        .flatten();
+    let input = cell_notes.as_ref().map_or(input, |(text, _)| text.as_str());
     let isolate = options
         .extension
         .autolink
@@ -988,6 +1014,10 @@ fn read_document<'a>(
     if let Some((_, key)) = isolate {
         reread::isolate::settle(root, key);
         text = text.map(|text| reread::isolate::restored(&text, key));
+    }
+    if let Some((_, key)) = cell_notes {
+        cell_note_keys::settle(root, key);
+        text = text.map(|text| text.replace(key, "\\|"));
     }
     Reread {
         root,
@@ -1071,6 +1101,17 @@ fn cell_note_labels_of<'a>(
     read: &str,
     root: &'a comrak::nodes::AstNode<'a>,
 ) -> std::collections::HashSet<String> {
+    note_definition_labels(read, root)
+        .into_iter()
+        .map(|(start, end)| label_fold(&read[start..end]))
+        .collect()
+}
+
+/// The byte ranges of the labels of those note definitions.
+fn note_definition_labels<'a>(
+    read: &str,
+    root: &'a comrak::nodes::AstNode<'a>,
+) -> Vec<(usize, usize)> {
     use comrak::nodes::NodeValue;
     let mut code = std::collections::HashSet::new();
     for node in root.descendants() {
@@ -1082,7 +1123,8 @@ fn cell_note_labels_of<'a>(
             code.extend(data.sourcepos.start.line..=data.sourcepos.end.line);
         }
     }
-    let mut labels = std::collections::HashSet::new();
+    let base = read.as_ptr() as usize;
+    let mut labels = Vec::new();
     let mut paragraph = false;
     for (at, line) in read.lines().enumerate() {
         if code.contains(&(at + 1)) {
@@ -1103,7 +1145,8 @@ fn cell_note_labels_of<'a>(
             .and_then(|rest| rest.split_once("]:"))
             .map(|(label, _)| label);
         if let Some(label) = label.filter(|_| !paragraph) {
-            labels.insert(label_fold(label));
+            let start = label.as_ptr() as usize - base;
+            labels.push((start, start + label.len()));
             continue;
         }
         paragraph = !(content.starts_with('#')
@@ -2047,7 +2090,10 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     djot_space::mark(&mut events, sink.djot_space.as_deref());
     sink.djot_heading_refs = djot_heading_refs::mark(&mut events, input);
     encode_djot_destinations(&mut events);
-    render_djot_events(events, sink, has_section_carrier, has_image)
+    let marker = crate::jotdown::html::nested_link_marker(input);
+    let html = render_djot_events(events, sink, has_section_carrier, has_image, &marker);
+    sink.djot_nested_links = html.contains(&format!(" {marker}=")).then_some(marker);
+    html
 }
 
 /// Opens the pending section of a heading: whether it is written, and if not, where the heading starts.
@@ -2517,6 +2563,7 @@ fn render_djot_events(
     sink: &mut Sink,
     has_section_carrier: bool,
     has_image: bool,
+    marker: &str,
 ) -> String {
     if sink.djot_placed {
         if has_section_carrier {
@@ -2539,7 +2586,7 @@ fn render_djot_events(
             record_djot_note_positions(events.iter(), sink);
         }
     }
-    crate::jotdown::html::render_to_string_for_import(events.into_iter())
+    crate::jotdown::html::render_to_string_for_import(events.into_iter(), marker)
 }
 
 /// References in alt text call no note (see the jotdown renderer).

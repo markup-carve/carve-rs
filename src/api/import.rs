@@ -734,8 +734,7 @@ impl super::Carve {
             edges,
             RunExtras {
                 labels: None,
-                carrier: (format == super::ImportFormat::Gfm && input.contains("<!-- carve:"))
-                    .then_some((input, &mut sink)),
+                carrier: prepares_dom(format, input, &sink).then_some((input, &mut sink)),
             },
         )?;
         let mut tree = super::hub::finish(imported.tree, &sink);
@@ -887,6 +886,13 @@ fn trimmed_raw_spans(input: &str, lines: &[usize]) -> Vec<Entry> {
             }
         })
         .collect()
+}
+
+/// Whether the parsed HTML of a Markdown or Djot import needs the hub's
+/// preparation: GFM carrier comments, or Djot nested links (carve#7237).
+fn prepares_dom(format: super::ImportFormat, input: &str, sink: &super::hub::Sink) -> bool {
+    (format == super::ImportFormat::Gfm && input.contains("<!-- carve:"))
+        || sink.djot_nested_links.is_some()
 }
 
 fn losses(entries: &[Entry]) -> Vec<String> {

@@ -27,6 +27,8 @@ pub(super) struct Stream<'a, 's, I> {
     /// carve#7232: per unresolved reference that loses its element, whether it is an image.
     losses: Option<&'a RefCell<Vec<bool>>>,
     headings: Headings,
+    /// carve#7237: the attribute that marks a nested link.
+    marker: String,
 }
 
 /// carve#7231: the native heading keys, read once a link needs them.
@@ -76,6 +78,7 @@ impl<'a, 's, I: Iterator<Item = Spanned<'s>>> Stream<'a, 's, I> {
                 texts: headings,
                 keys: None,
             },
+            marker: crate::jotdown::html::nested_link_marker(input),
         }
     }
 }
@@ -109,7 +112,8 @@ impl<'s, I: Iterator<Item = Spanned<'s>>> Iterator for Stream<'_, 's, I> {
             return Some(event);
         }
         let event = self.events.next()?;
-        if unresolved(&event.0).is_none() {
+        let link = matches!(event.0, Event::Start(Container::Link(..), _));
+        if unresolved(&event.0).is_none() && !link {
             return Some(event);
         }
         let mut node = vec![event];
@@ -127,6 +131,7 @@ impl<'s, I: Iterator<Item = Spanned<'s>>> Iterator for Stream<'_, 's, I> {
         }
         let mut losses = Vec::new();
         rewrite(&mut node, self.input, &mut losses, &mut self.headings);
+        nest(&mut node, self.input, &self.marker);
         if let Some(found) = self.losses {
             found.borrow_mut().extend(losses);
         }
@@ -207,6 +212,69 @@ fn shadowed(
         Some(label) if collapsed => headings.shadow(&plain_text(label, input, true)),
         _ => headings.shadow(key),
     }
+}
+
+/// carve#7237: the HTML parser splits nested anchors, so a link inside another
+/// one is written as a span the importer turns back into a link, and a
+/// reference link around an unresolved one carries its key (C2-I-072): Carve
+/// keys a collapsed reference by its written text, which holds the inner brackets.
+fn nest(events: &mut [Spanned<'_>], input: &str, marker: &str) {
+    let mut open: Vec<(usize, bool)> = Vec::new();
+    for index in 0..events.len() {
+        let Some((event, _)) = events.get(index) else {
+            break;
+        };
+        match event {
+            // djot.js writes an autolink or an email as its own node, outside the link override.
+            Event::Start(Container::Link(_, LinkType::Span(_)), _) => open.push((index, false)),
+            Event::End(Container::Link(_, kind @ LinkType::Span(_))) => {
+                let kind = *kind;
+                let Some((start, within)) = open.pop() else {
+                    continue;
+                };
+                let unresolved = kind == LinkType::Span(SpanLinkType::Unresolved);
+                if within && kind == LinkType::Span(SpanLinkType::Reference) {
+                    let key = events
+                        .get(start..=index)
+                        .and_then(|node| reference_key(node, input));
+                    if let (Some(key), Some((Event::Start(_, attrs), _))) =
+                        (key, events.get_mut(start))
+                    {
+                        push_pair(attrs, "data-carve-ref", &key);
+                    }
+                }
+                let Some(parent) = open.last_mut() else {
+                    continue;
+                };
+                parent.1 |= within || unresolved;
+                if let Some((Event::Start(_, attrs), _)) = events.get_mut(start)
+                    && !(unresolved && attrs.is_empty())
+                {
+                    attrs.push((
+                        AttributeKind::Pair {
+                            key: marker.to_string().into(),
+                        },
+                        AttributeValue::from(""),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The reference djot.js reads for the link `node`: its label, or for a
+/// collapsed reference its text.
+fn reference_key(node: &[Spanned<'_>], input: &str) -> Option<String> {
+    let close = node.last()?.1.start;
+    let end = label_close(input.as_bytes(), close)?;
+    let label = input.get(close + 2..end)?;
+    let key = if label.is_empty() {
+        djot_reference(&plain_text(node, input, true))
+    } else {
+        djot_reference(label)
+    };
+    (!key.is_empty()).then_some(key)
 }
 
 /// An unresolved end writes no `src`; the alt text is the one the 0.1 importer wrote.

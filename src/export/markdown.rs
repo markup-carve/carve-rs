@@ -12,6 +12,7 @@ use super::common::{
 };
 use super::list_table::{list_table_as_table, list_table_div_as_table};
 use super::markdown_autolinks::{Escapes, autolink_escapes};
+use super::markdown_carriers::{Markers, markers};
 use crate::api::Error;
 use regex::Regex;
 use serde_json::Value;
@@ -24,6 +25,7 @@ type R = Result<String, Error>;
 /// Underscore positions, in chars of the cleaned value, keyed by node.
 type Pairs = HashMap<*const Value, HashSet<usize>>;
 
+#[allow(clippy::struct_excessive_bools)] // independent switches of one export
 struct State<'x, 'v> {
     x: &'x mut Exporter<'v>,
     /// Heading slugs by the id the document gave each heading: GFM has no id
@@ -57,6 +59,12 @@ struct State<'x, 'v> {
     verse: VerseMode,
     /// A block quote keeps its authored empty lines after raw HTML, as the 0.1 exporter did.
     quote_depth: usize,
+    /// The opt-in 0.1 Markdown carrier mode.
+    roundtrip: bool,
+    /// Carried colon fences around the current block.
+    carrier_depth: usize,
+    /// Admonition carrier pairs the GFM importer can restore around this block.
+    admonition_depth: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -1687,8 +1695,7 @@ fn write_blocks(m: &mut State<'_, '_>, run: &mut BlockRun, nodes: &[Value]) -> R
 
 fn write_block(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<(), Error> {
     if is_flattened(node) {
-        attributes_loss(m, node);
-        return flatten(m, run, node);
+        return write_flat(m, run, node);
     }
     if ty(node) == "list" {
         let mark = list_mark(node);
@@ -1702,6 +1709,29 @@ fn write_block(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Resul
         return Ok(());
     }
     write_text(run, &block(m, node, None)?);
+    Ok(())
+}
+
+/// A flattened container keeps its sibling run, with optional source comments around that run.
+fn write_flat(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<(), Error> {
+    let markers = carrier_markers(m, node);
+    let admonition = ty(node) == "admonition";
+    let Some(markers) = markers else {
+        attributes_loss(m, node);
+        return flatten(m, run, node);
+    };
+    if !admonition {
+        attributes_loss(m, node);
+    }
+    run.out.push_str(&markers.head);
+    m.carrier_depth += 1;
+    m.admonition_depth += usize::from(admonition);
+    let written = flatten(m, run, node);
+    m.carrier_depth -= 1;
+    m.admonition_depth -= usize::from(admonition);
+    written?;
+    run.out.push_str(&markers.tail);
+    run.previous = None;
     Ok(())
 }
 
@@ -1842,13 +1872,21 @@ fn attributes_loss(m: &mut State<'_, '_>, node: &Value) {
 }
 
 fn block(m: &mut State<'_, '_>, node: &Value, mark: Option<&'static str>) -> R {
-    attributes_loss(m, node);
+    if m.roundtrip && ty(node) == "figure_group" {
+        attributes_loss(m, node);
+        return carried_figure(m, node);
+    }
+    if m.roundtrip && ty(node) == "line_block" {
+        attributes_loss(m, node);
+        return carried_line_block(m, node);
+    }
     if is_flattened(node) {
         // A flattened container written on its own, outside a run of its siblings.
         let mut run = BlockRun::default();
-        flatten(m, &mut run, node)?;
+        write_block(m, &mut run, node)?;
         return Ok(run.out);
     }
+    attributes_loss(m, node);
     match ty(node) {
         "list" => list_block(m, node, mark.unwrap_or_else(|| list_mark(node))),
         _ => BLOCKS
@@ -2005,6 +2043,69 @@ fn figure_group(m: &mut State<'_, '_>, node: &Value) -> R {
         out.push_str(&strong_line(&caption_text(m, caption)?));
     }
     Ok(out)
+}
+
+/// A figure group is written as panels, but its source fence still brackets those panels.
+fn carried_figure(m: &mut State<'_, '_>, node: &Value) -> R {
+    let Some(markers) = carrier_markers(m, node) else {
+        if m.admonition_depth > 0 {
+            m.x.loss(
+                node,
+                "markdown-container-flattened",
+                "Flattened a container in Markdown",
+            );
+        }
+        return figure_group(m, node);
+    };
+    m.carrier_depth += 1;
+    let body: R = children(node).iter().map(|child| panel(m, child)).collect();
+    m.carrier_depth -= 1;
+    let body = body?;
+    let caption = match slot(node, "caption") {
+        Some(caption) => {
+            m.x.loss(
+                node,
+                "markdown-caption-flattened",
+                "Flattened a caption in Markdown",
+            );
+            strong_line(&caption_text(m, caption)?)
+        }
+        None => String::new(),
+    };
+    Ok(format!("{}{body}{}{caption}", markers.head, markers.tail))
+}
+
+/// A line block is not flattened by the writer, but its Markdown lines still lose the container.
+fn carried_line_block(m: &mut State<'_, '_>, node: &Value) -> R {
+    let body = line_block(m, node)?;
+    let markers = carrier_markers(m, node);
+    if markers.is_none() && m.admonition_depth > 0 {
+        m.x.loss(
+            node,
+            "markdown-container-flattened",
+            "Flattened a container in Markdown",
+        );
+    }
+    Ok(match markers {
+        Some(markers) => format!("{}{body}{}", markers.head, markers.tail),
+        None => body,
+    })
+}
+
+fn carrier_markers(m: &State<'_, '_>, node: &Value) -> Option<Markers> {
+    if !m.roundtrip {
+        return None;
+    }
+    let carries = match ty(node) {
+        "div" => list_table_div_as_table(node).is_none(),
+        "admonition" | "directive" | "line_block" | "figure_group" => true,
+        _ => false,
+    };
+    // The GFM importer pairs admonitions only; an inner unsupported pair would invalidate its outer pair.
+    if !carries || (m.admonition_depth > 0 && ty(node) != "admonition") {
+        return None;
+    }
+    markers(node, m.carrier_depth)
 }
 
 fn link_definition(m: &mut State<'_, '_>, node: &Value) -> String {
@@ -2910,7 +3011,7 @@ fn collapse_blank_lines(text: &str) -> String {
 }
 
 /// The Markdown of a resolved tree.
-pub fn export_markdown(x: &mut Exporter<'_>) -> R {
+pub fn export_markdown(x: &mut Exporter<'_>, roundtrip: bool) -> R {
     let document = x.document;
     let mut footnotes = HashSet::new();
     let mut referenced = HashSet::new();
@@ -2954,6 +3055,9 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         autolink_line: false,
         verse: VerseMode::Regular,
         quote_depth: 0,
+        roundtrip,
+        carrier_depth: 0,
+        admonition_depth: 0,
     };
     let written = format!(
         "{}{}",

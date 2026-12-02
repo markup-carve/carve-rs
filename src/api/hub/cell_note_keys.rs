@@ -1,0 +1,195 @@
+//! GFM reads `\|` in a table cell as `|` before the cell's inlines, so a note
+//! reference there misses a definition that spells the pipe `\|` in its label
+//! (carve#7255, carve-js `editFootnotes`). Both labels take a stand-in of the
+//! same byte length for the escaped pipe; [`settle`] puts it back.
+
+use comrak::nodes::{AstNode, NodeValue};
+use regex::Regex;
+use std::sync::LazyLock;
+
+/// Two UTF-8 bytes each, the length of `\|`; the first one the input lacks.
+const KEYS: [char; 4] = ['\u{a6}', '\u{a7}', '\u{b6}', '\u{a4}'];
+
+static CELL_NOTE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\[\^([^\]\n]*\\\|[^\]\n]*)\]").ok());
+
+/// Byte ranges of the input.
+type Ranges = Vec<(usize, usize)>;
+
+fn label_key(label: &str) -> String {
+    label
+        .split([' ', '\t', '\n', '\r'])
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn line_starts(input: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(input.match_indices('\n').map(|(at, _)| at + 1))
+        .collect()
+}
+
+fn offset(starts: &[usize], line: usize, column: usize) -> Option<usize> {
+    Some(starts.get(line.checked_sub(1)?)? + column.checked_sub(1)?)
+}
+
+/// The byte ranges of the code spans of `text` (carve-js `codeSpans`).
+fn code_spans(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes.get(at) != Some(&b'`') {
+            at += 1;
+            continue;
+        }
+        let mut end = at + 1;
+        while bytes.get(end) == Some(&b'`') {
+            end += 1;
+        }
+        let run = end - at;
+        let fence = text.get(at..end).unwrap_or_default();
+        let mut from = end;
+        let close = loop {
+            let Some(found) = text.get(from..).and_then(|t| t.find(fence)) else {
+                break None;
+            };
+            let close = from + found;
+            let before = close.checked_sub(1).and_then(|b| bytes.get(b));
+            if before == Some(&b'`') || bytes.get(close + run) == Some(&b'`') {
+                from = close + run;
+                continue;
+            }
+            break Some(close);
+        };
+        match close {
+            Some(close) => {
+                spans.push((at, close + run));
+                at = close + run;
+            }
+            None => at = end,
+        }
+    }
+    spans
+}
+
+/// The labels of the note definitions and the ranges of the table cells.
+fn read(input: &str, options: &comrak::Options<'_>) -> (Ranges, Ranges) {
+    let arena = comrak::Arena::new();
+    let root = comrak::parse_document(&arena, input, options);
+    let starts = line_starts(input);
+    let mut cells = Vec::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        if !matches!(data.value, NodeValue::TableCell) {
+            continue;
+        }
+        let pos = data.sourcepos;
+        let start = offset(&starts, pos.start.line, pos.start.column);
+        let end = offset(&starts, pos.end.line, pos.end.column).map(|e| e + 1);
+        if let (Some(s), Some(e)) = (start, end)
+            && s < e
+        {
+            cells.push((s, e.min(input.len())));
+        }
+    }
+    (super::note_definition_labels(input, root), cells)
+}
+
+/// The input with the escaped pipes of each matched label pair swapped for a key.
+pub(super) fn rewrite(input: &str, options: &comrak::Options<'_>) -> Option<(String, char)> {
+    if !options.extension.footnotes || !input.contains("[^") || !input.contains("\\|") {
+        return None;
+    }
+    let key = KEYS.into_iter().find(|&k| !input.contains(k))?;
+    let pattern = CELL_NOTE.as_ref()?;
+    let (defs, cells) = read(input, options);
+    let mut ranges = Vec::new();
+    for (start, end) in cells {
+        if let Some(content) = input.get(start..end) {
+            cell_ranges(input, pattern, &defs, start, content, &mut ranges);
+        }
+    }
+    if ranges.is_empty() {
+        return None;
+    }
+    ranges.sort_unstable();
+    ranges.dedup();
+    Some((swapped(input, &ranges, key), key))
+}
+
+/// The label of each reference in the cell `content` at `start` that only a
+/// definition spelling `\|` matches, and that definition's label.
+fn cell_ranges(
+    input: &str,
+    pattern: &Regex,
+    defs: &[(usize, usize)],
+    start: usize,
+    content: &str,
+    ranges: &mut Ranges,
+) {
+    let spans = code_spans(content);
+    let key_of = |&(s, e): &(usize, usize)| label_key(input.get(s..e).unwrap_or_default());
+    for found in pattern.captures_iter(content) {
+        let (Some(whole), Some(raw)) = (found.get(0), found.get(1)) else {
+            continue;
+        };
+        if spans
+            .iter()
+            .any(|&(s, e)| whole.start() >= s && whole.start() < e)
+        {
+            continue;
+        }
+        let decoded = label_key(&raw.as_str().replace("\\|", "|"));
+        // comrak already pairs a definition that spells the pipe bare.
+        if defs.iter().any(|d| key_of(d) == decoded) {
+            continue;
+        }
+        let fold = label_key(raw.as_str());
+        if let Some(&def) = defs.iter().find(|d| key_of(d) == fold) {
+            ranges.push((start + raw.start(), start + raw.end()));
+            ranges.push(def);
+        }
+    }
+}
+
+/// `input` with `\|` swapped for `key` inside each of the sorted `ranges`.
+fn swapped(input: &str, ranges: &[(usize, usize)], key: char) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut from = 0;
+    for &(start, end) in ranges {
+        if start < from {
+            continue;
+        }
+        out.push_str(input.get(from..start).unwrap_or_default());
+        out.push_str(
+            &input
+                .get(start..end)
+                .unwrap_or_default()
+                .replace("\\|", &key.to_string()),
+        );
+        from = end;
+    }
+    out.push_str(input.get(from..).unwrap_or_default());
+    out
+}
+
+/// Puts the escaped pipe back into the note names, and a bare pipe into text.
+pub(super) fn settle<'a>(root: &'a AstNode<'a>, key: char) {
+    for node in root.descendants() {
+        match &mut node.data.borrow_mut().value {
+            NodeValue::FootnoteReference(note) if note.name.contains(key) => {
+                note.name = note.name.replace(key, "\\|");
+            }
+            NodeValue::FootnoteDefinition(def) if def.name.contains(key) => {
+                def.name = def.name.replace(key, "\\|");
+            }
+            NodeValue::Text(text) if text.contains(key) => {
+                *text = text.replace(key, "|").into();
+            }
+            _ => {}
+        }
+    }
+}

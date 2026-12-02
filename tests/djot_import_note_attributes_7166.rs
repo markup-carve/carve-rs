@@ -103,13 +103,18 @@ fn skips_a_block_of_djot_comments_only() {
     assert_eq!(lines("{title=\"a\n {b}\n \" .a}\n[^n]: y\n\nx[^n]\n"), [1]);
 }
 
+/// carve#7238 (carve-js#6043): every definition reports its blocks once the
+/// winning definition of a label carries attributes; an outer one still wins.
 #[test]
 fn an_outer_definition_wins_over_one_nested_in_it() {
     assert_eq!(
         lines("{.a}\n[^n]: one\n\n {#a}\n [^n]: two\n\nx[^n]\n"),
-        [1]
+        [1, 4]
     );
-    assert_eq!(lines("{.a}\n[^n]: one\n\n{#a}\n[^n]: two\n\nx[^n]\n"), [4]);
+    assert_eq!(
+        lines("{.a}\n[^n]: one\n\n{#a}\n[^n]: two\n\nx[^n]\n"),
+        [1, 4]
+    );
     assert!(lines("[^n]: one\n\n {#a}\n [^n]: two\n\nx[^n]\n").is_empty());
 }
 
