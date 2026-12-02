@@ -435,8 +435,10 @@ impl Cx {
         }
     }
 
-    /// C2-M-069: an inline node that needs content and has none is dropped,
-    /// except a span with attributes; a drop that loses an attribute is reported.
+    /// C2-M-069: an inline node that needs content and has none is dropped. An
+    /// attributed span and a link with a destination have empty source
+    /// spellings, so neither needs content. A drop that loses an attribute is
+    /// reported.
     fn non_empty(&mut self, nodes: Vec<Value>, id: Id) -> Vec<Value> {
         let mut out = Vec::with_capacity(nodes.len());
         for item in nodes {
@@ -1522,7 +1524,6 @@ const NEEDS_CONTENT: &[&str] = &[
     "subscript",
     "superscript",
     "span",
-    "link",
 ];
 
 fn format_kind(tag: &str) -> Option<&'static str> {

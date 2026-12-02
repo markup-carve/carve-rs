@@ -55,7 +55,8 @@ const CASES: &[(&str, &str, &[&str], bool)] = &[
         &["import-structure-repaired"],
         false,
     ),
-    ("<a href=\"u\"></a>", "{#n#}y\n", &[], false),
+    // carve#7316: a link with a destination is kept empty.
+    ("<a href=\"u\"></a>", "{#n#}[](u)y\n", &[], true),
     (
         "<strong><em title=\"x\"></em></strong>",
         "{#n#}y\n",
@@ -64,9 +65,9 @@ const CASES: &[(&str, &str, &[&str], bool)] = &[
     ),
     (
         "<a data-carve-autolink href=\"u\"><em></em></a>",
-        "{#n#}y\n",
+        "{#n#}[](u)y\n",
         &["import-carrier-ignored"],
-        false,
+        true,
     ),
     (
         "<strong>a<em title=\"x\"></em></strong>",
