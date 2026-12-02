@@ -3657,7 +3657,14 @@ fn after_text_node<'t>(
     {
         closed_early(w, c, es, at.i, 0, owner);
     } else {
-        return respell(w, c, es, at.i) && step_over(w, c, es, as_, at);
+        if es.get(at.i).is_some_and(|&n| w.is_lost(n)) {
+            return step_over(w, c, es, as_, at);
+        }
+        let losses = c.losses.len();
+        if respell(w, c, es, at.i) {
+            return step_over(w, c, es, as_, at);
+        }
+        return c.losses.len() > losses && step_over(w, c, es, as_, at);
     }
     false
 }
@@ -4034,7 +4041,15 @@ fn match_node<'t>(
         if c.cut {
             return false;
         }
-        return respell(w, c, es, at.i) && step_over(w, c, es, as_, at);
+        if w.is_lost(e) {
+            return step_over(w, c, es, as_, at);
+        }
+        let losses = c.losses.len();
+        if respell(w, c, es, at.i) {
+            return step_over(w, c, es, as_, at);
+        }
+        // A confirmed loss may still be followed by another node in the same parsed text.
+        return c.losses.len() > losses && step_over(w, c, es, as_, at);
     }
     if is_lost_code(w, es.get(at.i + 1).copied()) {
         at.i += 1;
