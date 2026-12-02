@@ -280,6 +280,9 @@ fn numbered(delimiter: &str, start: i64, count: usize) -> ListMarkers {
 /// C2-W-044: a bare marker cannot precede a paragraph beginning `. `.
 /// Inspect text nodes together, since their boundaries do not affect spelling.
 fn item_starts_dot_space(item: V<'_>) -> bool {
+    if item.get("task").is_some() {
+        return false;
+    }
     let Some(first) = children(item).first() else {
         return false;
     };
