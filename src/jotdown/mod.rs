@@ -2154,6 +2154,12 @@ pub struct Parser<'s> {
     /// Last parsed block attributes, and its span.
     block_attributes: Option<(Attributes<'s>, std::ops::Range<usize>)>,
 
+    /// Block attributes a container closer released: a blank line no longer drops them.
+    carried_attributes: Option<(Attributes<'s>, std::ops::Range<usize>)>,
+
+    /// Last byte of the last event other than attributes, as djot.js positions it.
+    last_end: Option<usize>,
+
     /// Current table row is a head row.
     table_head_row: bool,
 
@@ -2457,6 +2463,8 @@ impl<'s> Parser<'s> {
             blocks: blocks.into_iter().peekable(),
             pre_pass,
             block_attributes: None,
+            carried_attributes: None,
+            last_end: None,
             table_head_row: false,
             verbatim: false,
             inline_parser,
@@ -2734,9 +2742,18 @@ impl<'s> Parser<'s> {
             let mut pop = true;
             let event = match ev.kind {
                 block::EventKind::Atom(a) => match a {
-                    block::Atom::Blankline => Event::Blankline,
+                    block::Atom::Blankline => {
+                        // jgm/djot.js df32bf3: a blank line no other event touches drops held
+                        // block attributes.
+                        if self.last_end.is_none_or(|end| {
+                            self.src.get(end..ev_span.start).is_some_and(|gap| gap.contains('\n'))
+                        }) {
+                            self.block_attributes = None;
+                        }
+                        Event::Blankline
+                    }
                     block::Atom::ThematicBreak => {
-                        let attrs = if let Some((attrs, span)) = self.block_attributes.take() {
+                        let attrs = if let Some((attrs, span)) = self.take_block_attributes() {
                             ev_span.start = span.start;
                             attrs
                         } else {
@@ -2879,22 +2896,34 @@ impl<'s> Parser<'s> {
                         },
                     };
                     if enter {
-                        let attrs = if let Some((attrs, span)) = self.block_attributes.take() {
+                        let attrs = if let Some((attrs, span)) = self.take_block_attributes() {
                             ev_span.start = span.start;
                             attrs
                         } else {
                             Attributes::new()
                         };
-                        Event::Start(cont, attrs)
+                        if matches!(cont, Container::DescriptionTerm) {
+                            // The term opens the item: djot.js gives the item these attributes
+                            // and renders none of them.
+                            Event::Start(cont, Attributes::new())
+                        } else {
+                            Event::Start(cont, attrs)
+                        }
                     } else if matches!(cont, Container::Document)
-                        && let Some((attrs, sp)) = self.block_attributes.take()
+                        && let Some((attrs, sp)) = self.take_block_attributes()
                     {
                         pop = false;
                         ev_span = sp;
                         Event::Attributes(attrs)
                     } else {
                         // carve-rs: attributes that end any other container pass to the next
-                        // block, as in djot.js.
+                        // block, as in djot.js; past an explicit closer a blank line keeps them
+                        // (carve-js#6045, carve-rs#5304).
+                        if !ev_span.is_empty()
+                            && let Some(held) = self.block_attributes.take()
+                        {
+                            self.carry(held);
+                        }
                         Event::End(cont)
                     }
                 }
@@ -2932,6 +2961,16 @@ impl<'s> Parser<'s> {
     }
 
     fn next_span(&mut self) -> Option<(Event<'s>, std::ops::Range<usize>)> {
+        let next = self.next_event_span();
+        if let Some((event, span)) = &next
+            && !matches!(event, Event::Attributes(..))
+        {
+            self.last_end = Some(span.start.max(span.end.saturating_sub(1)));
+        }
+        next
+    }
+
+    fn next_event_span(&mut self) -> Option<(Event<'s>, std::ops::Range<usize>)> {
         loop {
             if let Some(event) = self.inline() {
                 return Some(event);
@@ -2942,11 +2981,28 @@ impl<'s> Parser<'s> {
             }
             if !fed_inline {
                 return self
-                    .block_attributes
-                    .take()
+                    .take_block_attributes()
                     .map(|(attrs, span)| (Event::Attributes(attrs), span));
             }
         }
+    }
+
+    fn carry(&mut self, (attrs, span): (Attributes<'s>, std::ops::Range<usize>)) {
+        match &mut self.carried_attributes {
+            Some((into, into_span)) => {
+                merge_block_attributes(into, attrs);
+                into_span.end = span.end;
+            }
+            None => self.carried_attributes = Some((attrs, span)),
+        }
+    }
+
+    /// The carried attributes, then the held ones.
+    fn take_block_attributes(&mut self) -> Option<(Attributes<'s>, std::ops::Range<usize>)> {
+        if let Some(held) = self.block_attributes.take() {
+            self.carry(held);
+        }
+        self.carried_attributes.take()
     }
 }
 
@@ -3078,3 +3134,5 @@ fn pending_attributes<'s>(src: &'s str, groups: &[Vec<std::ops::Range<usize>>]) 
     }
     attrs
 }
+
+
