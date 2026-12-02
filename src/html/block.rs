@@ -980,8 +980,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     /// One line of a line block, its whitespace kept (C2-H-043).
     fn line_text(&mut self, children: &'r [Node<'a>]) -> String {
-        // C2-B-130: only spaces the line starts with lead it, not those behind a comment.
-        let lead = matches!(children.first(), Some(Node::Text(_)));
+        // A comment writes no column, so the first visible text still leads the line.
+        let lead = matches!(
+            children
+                .iter()
+                .find(|child| !matches!(child, Node::Comment(_))),
+            Some(Node::Text(_))
+        );
         let outer = self.verse.replace(lead);
         let s = self.leaf(children);
         self.verse = outer;

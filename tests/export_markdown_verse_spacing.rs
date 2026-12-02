@@ -35,11 +35,25 @@ fn keeps_verse_spacing_in_a_quote() {
 
 #[test]
 fn text_node_columns_match_carve_js_across_inline_boundaries() {
-    assert_eq!(markdown("::: |\n{% c %} x\n:::\n"), "x\n");
+    assert_eq!(markdown("::: |\n{% c %} x\n:::\n"), "\u{a0}x\n");
     assert_eq!(
         markdown("::: |\n*ab*\tX\n:::\n"),
         "**ab**\u{a0}\u{a0}\u{a0}\u{a0}X\n"
     );
+}
+
+#[test]
+fn invisible_inline_before_text_does_not_consume_line_lead() {
+    assert_eq!(markdown("::: |\n{%x%} y\n:::\n"), "\u{a0}y\n");
+    assert_eq!(
+        api::render("::: |\n{%x%} y\n:::\n", &Options::default()).unwrap(),
+        "<div class=\"line-block\">\n  <p>&nbsp;y</p>\n</div>"
+    );
+    assert_eq!(
+        markdown("::: |\n{%x%}{%z%}\ty\n:::\n"),
+        "\u{a0}\u{a0}\u{a0}\u{a0}y\n"
+    );
+    assert_eq!(markdown("::: |\n*ab* y\n:::\n"), "**ab** y\n");
 }
 
 #[test]

@@ -564,7 +564,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             break;
         };
         if ty(node) == "text" {
-            let lead = !inside && at == 0;
+            let lead = !inside && out.is_empty();
             write_text_run(m, &list, &mut at, &mut out, lead);
             continue;
         }
