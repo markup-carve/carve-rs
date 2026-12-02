@@ -1189,12 +1189,11 @@ impl Cx {
         let tight = self.dom.has(id, "data-carve-tight");
         let loose = self.dom.has(id, "data-carve-loose");
         if tight && loose {
-            for (name, other) in [
-                ("data-carve-tight", "data-carve-loose"),
-                ("data-carve-loose", "data-carve-tight"),
-            ] {
-                self.ignored_carrier(id, name, &format!("the list also carries {other}"));
-            }
+            self.ignored_carrier(
+                id,
+                "data-carve-tight and data-carve-loose",
+                "the two spacing carriers contradict each other",
+            );
         } else if tight {
             if !self.has_loose_item(id, true) {
                 return "tight";

@@ -2190,6 +2190,43 @@ struct PrePass<'s> {
     headings_lex: Vec<usize>,
 }
 
+#[inline]
+fn djot_id_delimiter(c: char) -> bool {
+    // JavaScript's `\s` includes the byte-order mark and excludes U+0085.
+    // Rust's Unicode White_Space class differs at those two code points.
+    matches!(
+            c,
+            ' ' | '\u{0009}'..='\u{000D}' | '\u{00A0}'
+                | '\u{1680}'
+                | '\u{2000}'..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+        )
+        || matches!(
+            c,
+            ']' | '[' | '~' | '!' | '@' | '#' | '$' | '%' | '^' | '&' | '*' | '(' | ')' | '{'
+                | '}' | '`' | ',' | '.' | '<' | '>' | '\\' | '|' | '=' | '+' | '/' | '?'
+        )
+}
+
+fn push_djot_heading_id(id: &mut String, last_delimiter: &mut bool, part: &str) {
+    for c in part.chars() {
+        if djot_id_delimiter(c) {
+            if !*last_delimiter {
+                id.push('-');
+                *last_delimiter = true;
+            }
+        } else {
+            id.push(c);
+            *last_delimiter = false;
+        }
+    }
+}
+
 impl<'s> PrePass<'s> {
     #[must_use]
     fn new(
@@ -2258,7 +2295,7 @@ impl<'s> PrePass<'s> {
 
                     let mut id_auto = String::new();
                     let mut text = String::new();
-                    let mut last_whitespace = true;
+                    let mut last_delimiter = true;
                     inline_parser.reset();
                     let mut last_end = 0;
                     loop {
@@ -2276,26 +2313,34 @@ impl<'s> PrePass<'s> {
                         );
                         inline_parser.for_each(|ev| match ev.kind {
                             inline::EventKind::Str => {
-                                text.push_str(&src[ev.span.clone()]);
-                                let mut chars = src[ev.span].chars().peekable();
-                                while let Some(c) = chars.next() {
-                                    if c.is_ascii_whitespace() {
-                                        while chars.peek().is_some_and(char::is_ascii_whitespace) {
-                                            chars.next();
-                                        }
-                                        if !last_whitespace {
-                                            last_whitespace = true;
-                                            id_auto.push('-');
-                                        }
-                                    } else if !c.is_ascii_punctuation() || matches!(c, '-' | '_') {
-                                        id_auto.push(c);
-                                        last_whitespace = false;
-                                    }
-                                }
+                                let part = &src[ev.span];
+                                text.push_str(part);
+                                push_djot_heading_id(&mut id_auto, &mut last_delimiter, part);
                             }
                             inline::EventKind::Atom(inline::Atom::Softbreak) => {
                                 text.push(' ');
-                                id_auto.push('-');
+                                push_djot_heading_id(&mut id_auto, &mut last_delimiter, " ");
+                            }
+                            inline::EventKind::Atom(
+                                inline::Atom::Ellipsis | inline::Atom::EnDash | inline::Atom::EmDash,
+                            ) => {
+                                let part = &src[ev.span];
+                                text.push_str(part);
+                                push_djot_heading_id(&mut id_auto, &mut last_delimiter, part);
+                            }
+                            inline::EventKind::Atom(inline::Atom::Quote {
+                                ty, paired: false, ..
+                            }) => {
+                                // djot.js keeps an unpaired source quote in heading text,
+                                // but a paired quote bounds content without adding text.
+                                // An explicit quote event spans its brace too; only the
+                                // represented quote contributes to the text and id.
+                                let quote = match ty {
+                                    inline::QuoteType::Single => "'",
+                                    inline::QuoteType::Double => "\"",
+                                };
+                                text.push_str(quote);
+                                push_djot_heading_id(&mut id_auto, &mut last_delimiter, quote);
                             }
                             _ => {}
                         });

@@ -99,7 +99,8 @@ fn both_carriers_are_both_ignored() {
         .iter()
         .filter(|d| d.code == "import-carrier-ignored")
         .count();
-    assert_eq!(ignored, 2, "{:?}", out.diagnostics);
+    // CC-2452 reports the contradictory pair as one ignored carrier event.
+    assert_eq!(ignored, 1, "{:?}", out.diagnostics);
     // C2-M-033 decides: the items begin with `<p>`.
     assert_eq!(out.source, ". a\n\n. b\n");
 }
