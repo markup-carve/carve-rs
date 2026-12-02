@@ -41,3 +41,21 @@ fn raw_format_rejects_a_backtick() {
         ("[`x`{=a`b}](u)\n", "[`x`{=a`b}](u)`\n"),
     ]);
 }
+
+/// carve-rs#5213: a row cell ends at a pipe outside verbatim; an attribute
+/// being read hides its backticks but not its pipes, as in djot.js.
+#[test]
+fn table_rows_split_cells_like_djot() {
+    check(&[
+        ("| a{title=\"`x|y`\"} |\n", "\\| [a]{title=\"`x|y`\"} |\n"),
+        ("> | a{title=\"`x|y`\"} |\n", "> \\| [a]{title=\"`x|y`\"} |\n"),
+        ("- | a{title=\"`x|y`\"} |\n", "- \\| [a]{title=\"`x|y`\"} |\n"),
+        (
+            "| a |\n| b{title=\"`x|y`\"} |\n",
+            "| a |\n\n\\| [b]{title=\"`x|y`\"} |\n",
+        ),
+        ("| a{title=\"`x\"} |\n", "| [a]{title=`x} |\n"),
+        ("| a{title=\"`x\"} b` |\n", "| [a]{title=`x} b` |`\n"),
+        ("| `x|y` |\n", "| `x|y` |\n"),
+    ]);
+}

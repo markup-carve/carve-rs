@@ -853,65 +853,42 @@ impl<'s> TreeParser<'s> {
                 Node::Container(TableRow { head: false }),
                 row.start..(row.start + 1),
             );
-            let rem = (row.start + 1)..row.end; // |
-            let mut lex = lex::Lexer::new(&self.src.as_bytes()[rem.clone()]);
-            let mut pos = rem.start;
-            let mut cell_start = pos;
+            let (pipes, verbatim) = row_pipes(&self.src[row.clone()]);
+            let mut cell_start = row.start + 1;
             let mut separator_row = true;
-            let mut verbatim = None;
             let mut column_index = 0;
-            while let Some(lex::Token { kind, len }) = lex.next() {
-                if let Some(l) = verbatim {
-                    if matches!(kind, lex::Kind::Seq(lex::Sequence::Backtick)) && len == l {
-                        lex.verbatim = false;
-                        verbatim = None;
+            for pos in pipes.into_iter().map(|p| row.start + p) {
+                let span = self.trim(cell_start..pos);
+                let cell = &self.src[span.clone()];
+                let separator_cell = match cell.len() {
+                    0 => false,
+                    1 => cell == "-",
+                    2 => matches!(cell, ":-" | "--" | "-:"),
+                    l => {
+                        matches!(cell.as_bytes()[0], b'-' | b':')
+                            && matches!(cell.as_bytes()[l - 1], b'-' | b':')
+                            && cell.bytes().skip(1).take(l - 2).all(|c| c == b'-')
                     }
-                } else {
-                    match kind {
-                        // carve-rs: djot.js reads any `|` right after a backslash as cell text.
-                        lex::Kind::Sym(lex::Symbol::Pipe)
-                            if self.src.as_bytes()[pos - 1] != b'\\' =>
-                        {
-                            let span = self.trim(cell_start..pos);
-                            let cell = &self.src[span.clone()];
-                            let separator_cell = match cell.len() {
-                                0 => false,
-                                1 => cell == "-",
-                                2 => matches!(cell, ":-" | "--" | "-:"),
-                                l => {
-                                    matches!(cell.as_bytes()[0], b'-' | b':')
-                                        && matches!(cell.as_bytes()[l - 1], b'-' | b':')
-                                        && cell.bytes().skip(1).take(l - 2).all(|c| c == b'-')
-                                }
-                            };
-                            // djot.js reads a separator only from the byte after the opening `|`.
-                            let padded_first = column_index == 0 && span.start != cell_start;
-                            separator_row &= separator_cell && !padded_first;
-                            self.enter(
-                                Node::Leaf(TableCell(
-                                    self.alignments
-                                        .get(column_index)
-                                        .copied()
-                                        .unwrap_or(Alignment::Unspecified),
-                                )),
-                                cell_start..cell_start,
-                            );
-                            self.inline(span);
-                            self.exit(pos..(pos + 1));
-                            cell_start = pos + len;
-                            column_index += 1;
-                        }
-                        lex::Kind::Seq(lex::Sequence::Backtick) => {
-                            lex.verbatim = true;
-                            verbatim = Some(len);
-                        }
-                        _ => {}
-                    }
-                }
-                pos += len;
+                };
+                // djot.js reads a separator only from the byte after the opening `|`.
+                let padded_first = column_index == 0 && span.start != cell_start;
+                separator_row &= separator_cell && !padded_first;
+                self.enter(
+                    Node::Leaf(TableCell(
+                        self.alignments
+                            .get(column_index)
+                            .copied()
+                            .unwrap_or(Alignment::Unspecified),
+                    )),
+                    cell_start..cell_start,
+                );
+                self.inline(span);
+                self.exit(pos..(pos + 1));
+                cell_start = pos + 1;
+                column_index += 1;
             }
 
-            if separator_row && verbatim.is_none() {
+            if separator_row && !verbatim {
                 self.alignments.clear();
                 self.alignments.extend(
                     self.events[row_event_enter + 1..]
@@ -969,7 +946,7 @@ impl<'s> TreeParser<'s> {
                     }
                 }
             } else {
-                let row_event_exit = self.exit(pos..pos); // table row
+                let row_event_exit = self.exit(row.end..row.end); // table row
                 last_row_event = Some((row_event_enter, row_event_exit));
             }
         }
@@ -1762,27 +1739,56 @@ fn table_candidate(line: &str) -> bool {
 }
 
 fn closes_row(line: &str) -> bool {
-    if !line.ends_with('|') || line.ends_with("\\|") {
+    if !line.ends_with('|') {
         return false;
     }
-    let mut lex = lex::Lexer::new(&line.as_bytes()[1..]);
+    let (pipes, verbatim) = row_pipes(line);
+    !verbatim && pipes.last() == Some(&(line.len() - 1))
+}
+
+/// The offsets of the cell-ending pipes in `row` after its opening `|`, and whether verbatim is
+/// still open at its end. djot.js ends a cell at a `|` unless the cell is in verbatim or a
+/// backslash precedes the pipe; an attribute being read hides its backticks but not its pipes.
+fn row_pipes(row: &str) -> (Vec<usize>, bool) {
+    let b = row.as_bytes();
+    let mut pipes = Vec::new();
+    let mut i = 1;
     let mut verbatim = None;
-    let mut last_pipe = false;
-    while let Some(lex::Token { kind, len }) = lex.next() {
-        last_pipe = false;
-        if let Some(l) = verbatim {
-            if matches!(kind, lex::Kind::Seq(lex::Sequence::Backtick)) && len == l {
-                lex.verbatim = false;
-                verbatim = None;
-            }
-        } else if matches!(kind, lex::Kind::Seq(lex::Sequence::Backtick)) {
-            lex.verbatim = true;
-            verbatim = Some(len);
+    while i < b.len() {
+        let c = b[i];
+        if c == b'`' {
+            let run = b[i..].iter().take_while(|&&c| c == b'`').count();
+            verbatim = match verbatim {
+                None => Some(run),
+                Some(n) if n == run => None,
+                open => open,
+            };
+            i += run;
+        } else if verbatim.is_some() {
+            i += 1;
+        } else if c == b'\\' && b.get(i + 1).is_some_and(u8::is_ascii_punctuation) {
+            i += 2;
+        } else if c == b'{' {
+            i += attribute_skip(&row[i..]);
         } else {
-            last_pipe = matches!(kind, lex::Kind::Sym(lex::Symbol::Pipe));
+            if c == b'|' && b[i - 1] != b'\\' {
+                pipes.push(i);
+            }
+            i += 1;
         }
     }
-    verbatim.is_none() && last_pipe
+    (pipes, verbatim.is_some())
+}
+
+/// The bytes an attribute opening at `{` covers in a row: up to the next `|`, which ends the cell
+/// first, else the whole attribute, else only the `{` when it is no attribute.
+fn attribute_skip(rest: &str) -> usize {
+    let (state, n) = attr::resume(attr::State::Start, rest);
+    match rest[..n].find('|') {
+        Some(pipe) => pipe,
+        None if matches!(state, attr::State::Done) => n,
+        None => 1,
+    }
 }
 
 /// Similar to `std::str::split('\n')` but newline is included and spans are used instead of `str`.
