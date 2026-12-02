@@ -1295,6 +1295,10 @@ impl Cx {
             m.insert("key".into(), key.clone().into());
             m.insert("namespace".into(), "link".into());
             m.insert("refForm".into(), (*form).into());
+            if self.edges == super::Edges::Html && *form != "full" {
+                m.insert("__carrierId".into(), id.into());
+                self.reference_forms += 1;
+            }
         }
         let dropped: &[&str] = if span { &["href"] } else { &["href", "title"] };
         self.attrs(id, dropped, false).apply(&mut m);
@@ -1330,6 +1334,10 @@ impl Cx {
             m.insert("key".into(), key.clone().into());
             m.insert("namespace".into(), "link".into());
             m.insert("refForm".into(), (*form).into());
+            if self.edges == super::Edges::Html && *form != "full" {
+                m.insert("__carrierId".into(), id.into());
+                self.reference_forms += 1;
+            }
         }
         if let Some(l) = long_safe {
             let link = obj! { "type" => "link", "href" => l.clone(), "children" => arr![text(&l)] };
