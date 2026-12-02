@@ -48,8 +48,14 @@ fn raw_format_rejects_a_backtick() {
 fn table_rows_split_cells_like_djot() {
     check(&[
         ("| a{title=\"`x|y`\"} |\n", "\\| [a]{title=\"`x|y`\"} |\n"),
-        ("> | a{title=\"`x|y`\"} |\n", "> \\| [a]{title=\"`x|y`\"} |\n"),
-        ("- | a{title=\"`x|y`\"} |\n", "- \\| [a]{title=\"`x|y`\"} |\n"),
+        (
+            "> | a{title=\"`x|y`\"} |\n",
+            "> \\| [a]{title=\"`x|y`\"} |\n",
+        ),
+        (
+            "- | a{title=\"`x|y`\"} |\n",
+            "- \\| [a]{title=\"`x|y`\"} |\n",
+        ),
         (
             "| a |\n| b{title=\"`x|y`\"} |\n",
             "| a |\n\n\\| [b]{title=\"`x|y`\"} |\n",
@@ -84,7 +90,10 @@ fn nested_notes_keep_their_paragraphs() {
 #[test]
 fn quote_line_after_finished_attributes_continues_the_quote() {
     check(&[
-        ("- > {.c}\n  > [^n]: note\n\nx[^n]\n", "- >\n\n[^n]: note\n\nx[^n]\n"),
+        (
+            "- > {.c}\n  > [^n]: note\n\nx[^n]\n",
+            "- >\n\n[^n]: note\n\nx[^n]\n",
+        ),
         ("- > {.c}\n  > para\n", "- > {.c}\n  > para\n"),
         ("> {.c}\n > para\n", "> {.c}\n> para\n"),
         ("- > {.c}\n  > {.d}\n  > para\n", "- > {.c .d}\n  > para\n"),
@@ -110,14 +119,14 @@ fn form_feed_alt_line_keeps_the_image() {
         "<img src=\"/u\" alt=\"a\n\x0c\nb\">"
     );
     assert!(
-        result.diagnostics.iter().any(|d| d.code == "field-unspellable"),
+        result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "field-unspellable"),
         "{:?}",
         result.diagnostics
     );
-    check(&[
-        ("\x0c# h\n", "\\# h\n"),
-        ("- a\n\x0c\n- b\n", "- a\n- b\n"),
-    ]);
+    check(&[("\x0c# h\n", "\\# h\n"), ("- a\n\x0c\n- b\n", "- a\n- b\n")]);
 }
 
 /// carve-rs#5212: a pending attribute reaches a reference link past a closed
@@ -144,7 +153,13 @@ fn reference_definition_attributes_merge_per_key() {
 #[test]
 fn definition_destination_ends_at_its_line() {
     check(&[
-        ("- [r]:/u_r`d\n  _tail\n\n[x][r]\n", "- _tail\n\n[x](/u_r%60d)\n"),
-        ("- [r]: /u_r`d\n  _tail\n\n[x][r]\n", "- _tail\n\n[x](/u_r%60d)\n"),
+        (
+            "- [r]:/u_r`d\n  _tail\n\n[x][r]\n",
+            "- _tail\n\n[x](/u_r%60d)\n",
+        ),
+        (
+            "- [r]: /u_r`d\n  _tail\n\n[x][r]\n",
+            "- _tail\n\n[x](/u_r%60d)\n",
+        ),
     ]);
 }
