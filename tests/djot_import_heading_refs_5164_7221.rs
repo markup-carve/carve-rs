@@ -79,6 +79,9 @@ fn image_heading_references_use_djot_delimiters_5241() {
 
     let (source, _) = import("# A'b\n\n![A'b][]\n");
     assert_eq!(source, "= A’b\n\n![A'b](#A'b)\n");
+
+    let (source, _) = import("# \"A\"\n\n![A][]\n");
+    assert_eq!(source, "= “A”\n\n![A](#A)\n");
 }
 
 #[test]

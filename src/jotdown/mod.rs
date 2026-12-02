@@ -2304,9 +2304,11 @@ impl<'s> PrePass<'s> {
                                 text.push(' ');
                                 id_auto.push('-');
                             }
-                            inline::EventKind::Atom(inline::Atom::Quote { .. }) => {
-                                // djot.js uses the source quote for heading lookup and ids,
-                                // even though the rendered heading uses a curly quote.
+                            inline::EventKind::Atom(inline::Atom::Quote {
+                                paired: false, ..
+                            }) => {
+                                // djot.js keeps an unpaired source quote in heading text,
+                                // but a paired quote bounds content without adding text.
                                 let quote = &src[ev.span];
                                 text.push_str(quote);
                                 if quote == "'" {
