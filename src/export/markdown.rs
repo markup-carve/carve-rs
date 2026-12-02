@@ -55,6 +55,8 @@ struct State<'x, 'v> {
     autolink_line: bool,
     /// Text in a line block uses C2-H-043 column spacing.
     verse: VerseMode,
+    /// A block quote keeps its authored empty lines after raw HTML, as the 0.1 exporter did.
+    quote_depth: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -319,11 +321,18 @@ fn escape_text_autolinks(
     out
 }
 
+/// A title keeps a literal entity-looking run, which a reader would decode (carve#7248).
 fn escape_title(title: &str) -> String {
+    let value = clean(title);
     let mut out = String::new();
-    for c in clean(title).chars() {
-        if c == '\\' || c == '"' {
-            out.push('\\');
+    for (byte, c) in value.char_indices() {
+        match c {
+            '\\' | '"' => out.push('\\'),
+            '&' if hit(&AMP_REFERENCE, &value[byte..]) => {
+                out.push_str("&amp;");
+                continue;
+            }
+            _ => {}
         }
         out.push(c);
     }
@@ -539,6 +548,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
         None
     };
     let mut out = String::new();
+    let mut last_break = None;
     m.inline_level += 1;
     let mut at = 0;
     while at < list.len() {
@@ -575,6 +585,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             first_character(m, &list, at + 1, node)
         });
         let safe = adjacent_tilde_fallback(node, &out, safe);
+        last_break = hard_break_at(node, &safe, out.len()).or(last_break);
         out.push_str(&safe);
         at += 1;
     }
@@ -584,7 +595,34 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     }
     leave_autolink_line(m, autolink_root);
     m.x.leave();
-    Ok(out)
+    Ok(terminal_break(out, last_break))
+}
+
+/// `at` when `node` is a hard break written as a backslash line end.
+fn hard_break_at(node: &Value, written: &str, at: usize) -> Option<usize> {
+    (ty(node) == "hard_break" && written == "\\\n").then_some(at)
+}
+
+/// A backslash at the end of the content reads as text, so the last hard
+/// break that only whitespace follows in its inline list is `<br>`; with
+/// nothing visible before it, an empty comment keeps a lone `<br>` from
+/// opening an HTML block.
+fn terminal_break(out: String, at: Option<usize>) -> String {
+    let Some(at) = at else {
+        return out;
+    };
+    let visible = |text: &str| text.contains(|c| !matches!(c, ' ' | '\t' | '\r' | '\n'));
+    let rest = &out[at + 2..];
+    if visible(rest) {
+        return out;
+    }
+    let before = &out[..at];
+    let br = if visible(before) {
+        "<br>"
+    } else {
+        "<br><!---->"
+    };
+    format!("{before}{br}{rest}")
 }
 
 fn write_text_run(
@@ -1102,16 +1140,12 @@ fn link_destination(m: &mut State<'_, '_>, href: &str, node: &Value) -> String {
 
 /// The Markdown title of a link or image: its own, its definition's, or its
 /// `title` attribute, as 0.1 wrote it (carve#7144).
-fn tooltip(m: &State<'_, '_>, node: &Value) -> Option<String> {
+fn tooltip<'a>(m: &'a State<'_, '_>, node: &'a Value) -> Option<&'a str> {
+    let definition = m.x.definition_of(node);
     sv(node, "tooltip")
-        .map(str::to_string)
-        .or_else(|| {
-            m.x.definitions
-                .get(sv(node, "key").unwrap_or(""))
-                .cloned()
-                .flatten()
-        })
-        .or_else(|| title_attribute(node).map(str::to_string))
+        .or_else(|| definition.and_then(|d| sv(d, "tooltip")))
+        .or_else(|| title_attribute(node))
+        .or_else(|| definition.and_then(title_attribute))
 }
 
 fn title_attribute(node: &Value) -> Option<&str> {
@@ -1145,7 +1179,7 @@ fn link(m: &mut State<'_, '_>, node: &Value) -> R {
     let text = text?;
     Ok(match tooltip(m, node) {
         None => format!("[{text}]({destination})"),
-        Some(title) => format!("[{text}]({destination} \"{}\")", escape_title(&title)),
+        Some(title) => format!("[{text}]({destination} \"{}\")", escape_title(title)),
     })
 }
 
@@ -1161,7 +1195,7 @@ fn image(m: &mut State<'_, '_>, node: &Value) -> String {
     let src = destination_text(&m.x.allowed_destination(&src, node));
     match tooltip(m, node) {
         None => format!("![{alt}]({src})"),
-        Some(title) => format!("![{alt}]({src} \"{}\")", escape_title(&title)),
+        Some(title) => format!("![{alt}]({src} \"{}\")", escape_title(title)),
     }
 }
 
@@ -1177,6 +1211,14 @@ fn autolink(m: &mut State<'_, '_>, node: &Value) -> String {
         return escape_text(&label, false);
     }
     let href = m.x.allowed_destination(&strip_bidi(&clean(href_raw)), node);
+    if let Some(title) = title_attribute(node) {
+        return format!(
+            "[{}]({} \"{}\")",
+            escape_text(&label, false),
+            destination_text(&href),
+            escape_title(title)
+        );
+    }
     if href == label && hit(&URI, &label) {
         return format!("<{label}>");
     }
@@ -1853,7 +1895,10 @@ fn block_code_block(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 fn block_block_quote(m: &mut State<'_, '_>, node: &Value) -> R {
-    let written = quote(&blocks(m, children(node))?);
+    m.quote_depth += 1;
+    let inner = blocks(m, children(node));
+    m.quote_depth -= 1;
+    let written = quote(&inner?);
     let caption = m.caption(node);
     captioned(m, node, written, caption, "\n\n")
 }
@@ -1880,10 +1925,13 @@ fn block_raw_block(m: &mut State<'_, '_>, node: &Value) -> R {
         return Ok(String::new());
     }
     m.x.loss(node, "raw-html-escaped", "Escaped raw HTML in Markdown");
-    Ok(format!(
-        "{}\n\n",
-        escape_html(sv(node, "value").unwrap_or(""))
-    ))
+    let text = escape_html(sv(node, "value").unwrap_or(""));
+    let text = if m.quote_depth > 0 {
+        text.strip_suffix('\n').unwrap_or(&text)
+    } else {
+        trim_end_line(&text)
+    };
+    Ok(format!("{text}\n\n"))
 }
 
 fn block_abbreviation_def(_m: &mut State<'_, '_>, node: &Value) -> R {
@@ -2469,7 +2517,7 @@ fn body_aligns(node: &Value) -> Vec<Option<&str>> {
 /// The alignment row cell of a column.
 fn align_cell(column: Option<&Value>, fallback: Option<&str>) -> &'static str {
     let value = column
-        .and_then(|c| sv(c, "align").or_else(|| sv(c, "resolvedAlign")))
+        .and_then(|c| sv(c, "resolvedAlign").or_else(|| sv(c, "align")))
         .or(fallback);
     match value {
         Some("left") => ":---",
@@ -2894,6 +2942,7 @@ pub fn export_markdown(x: &mut Exporter<'_>) -> R {
         autolinks: None,
         autolink_line: false,
         verse: VerseMode::Regular,
+        quote_depth: 0,
     };
     let written = format!(
         "{}{}",
