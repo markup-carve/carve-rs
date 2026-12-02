@@ -35,11 +35,25 @@ fn keeps_verse_spacing_in_a_quote() {
 
 #[test]
 fn text_node_columns_match_carve_js_across_inline_boundaries() {
-    assert_eq!(markdown("::: |\n{% c %} x\n:::\n"), "x\n");
+    assert_eq!(markdown("::: |\n{% c %} x\n:::\n"), "\u{a0}x\n");
     assert_eq!(
         markdown("::: |\n*ab*\tX\n:::\n"),
         "**ab**\u{a0}\u{a0}\u{a0}\u{a0}X\n"
     );
+}
+
+#[test]
+fn invisible_inline_before_text_does_not_consume_line_lead() {
+    assert_eq!(markdown("::: |\n{%x%} y\n:::\n"), "\u{a0}y\n");
+    assert_eq!(
+        api::render("::: |\n{%x%} y\n:::\n", &Options::default()).unwrap(),
+        "<div class=\"line-block\">\n  <p>&nbsp;y</p>\n</div>"
+    );
+    assert_eq!(
+        markdown("::: |\n{%x%}{%z%}\ty\n:::\n"),
+        "\u{a0}\u{a0}\u{a0}\u{a0}y\n"
+    );
+    assert_eq!(markdown("::: |\n*ab* y\n:::\n"), "**ab** y\n");
 }
 
 #[test]
@@ -53,5 +67,37 @@ fn adjacent_text_nodes_keep_the_existing_gfm_escapes() {
             .unwrap()
             .output,
         "\\&amp;\n"
+    );
+}
+
+#[test]
+fn dropped_non_comment_inline_does_not_make_following_text_leading() {
+    let tree = api::decode_tree(
+        r#"{"type":"document","astVersion":"2.0","children":[{"type":"line_block","children":[{"type":"line","children":[{"type":"raw_inline","format":"latex","value":"x"},{"type":"text","value":" x"}]}]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        export::to_markdown(&tree, &ExportOptions::default())
+            .unwrap()
+            .output,
+        "x\n"
+    );
+}
+
+#[test]
+fn empty_text_before_the_first_visible_text_keeps_its_lead() {
+    let tree = api::decode_tree(
+        r#"{"type":"document","astVersion":"2.0","children":[{"type":"line_block","children":[{"type":"line","children":[{"type":"text","value":""},{"type":"text","value":" x"}]}]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        export::to_markdown(&tree, &ExportOptions::default())
+            .unwrap()
+            .output,
+        "\u{a0}x\n"
+    );
+    assert_eq!(
+        api::render_tree(&tree, &Options::default()).unwrap(),
+        "<div class=\"line-block\">\n  <p>&nbsp;x</p>\n</div>"
     );
 }

@@ -542,11 +542,26 @@ fn autolinks_of<'s>(m: &'s State<'_, '_>, node: &Value) -> Option<&'s HashSet<us
     m.autolinks.as_ref()?.get(&std::ptr::from_ref(node))
 }
 
+fn verse_lead_text(list: &[&Value]) -> Option<usize> {
+    for (at, node) in list.iter().enumerate() {
+        let kind = ty(node);
+        if kind != "comment" && (kind != "text" || sv(node, "value") != Some("")) {
+            return (kind == "text").then_some(at);
+        }
+    }
+    None
+}
+
 fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     m.x.enter()?;
     let autolink_root = enter_autolink_line(m, nodes);
     let inside = m.inline_level > 0;
     let list = flattened(m, nodes);
+    let lead_text = if matches!(m.verse, VerseMode::Line) && !inside {
+        verse_lead_text(&list)
+    } else {
+        None
+    };
     let prior_pairs = if list.len() > 1 {
         inline_underscore_pairs(&list).map(|local| {
             let merged = merged_underscore_pairs(m.underscore_pairs.as_ref(), local);
@@ -564,8 +579,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             break;
         };
         if ty(node) == "text" {
-            let lead = !inside && at == 0;
-            write_text_run(m, &list, &mut at, &mut out, lead);
+            write_text_run(m, &list, &mut at, &mut out, lead_text);
             continue;
         }
         if matches!(ty(node), "soft_break" | "hard_break") && is_skipped_break(&list, at, inside) {
@@ -638,8 +652,9 @@ fn write_text_run(
     list: &[&Value],
     at: &mut usize,
     out: &mut String,
-    lead: bool,
+    lead_text: Option<usize>,
 ) {
+    let start = *at;
     let Some(&node) = list.get(*at) else {
         return;
     };
@@ -675,6 +690,7 @@ fn write_text_run(
         .as_deref()
         .unwrap_or_else(|| sv(node, "value").unwrap_or(""));
     out.push_str(&if matches!(m.verse, VerseMode::Line) {
+        let lead = lead_text.is_some_and(|first| (start..*at).contains(&first));
         verse_text(value, m.x.link_depth > 0, &paired, escapes.as_ref(), lead)
     } else {
         escape_text_autolinks(value, m.x.link_depth > 0, &paired, escapes.as_ref())

@@ -20,9 +20,9 @@ fn c2_b_190_description_past_the_cap_is_text() {
 }
 
 #[test]
-fn c2_b_130_space_behind_a_comment_does_not_lead_the_line() {
+fn c2_b_130_space_behind_an_invisible_comment_leads_the_rendered_line() {
     let html = carve::render("::: |\n{%%} -\n:::", &Options::default());
-    assert_eq!(html, "<div class=\"line-block\">\n  <p> -</p>\n</div>");
+    assert_eq!(html, "<div class=\"line-block\">\n  <p>&nbsp;-</p>\n</div>");
 }
 
 #[test]
