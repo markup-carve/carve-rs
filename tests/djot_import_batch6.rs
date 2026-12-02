@@ -30,3 +30,14 @@ fn caret_label_is_a_link_label() {
         ("> [^]: /u\n\n[x][^]\n", ">\n\n[x](/u)\n"),
     ]);
 }
+
+/// carve-rs#5217: a raw format holding a backtick is no raw attribute.
+#[test]
+fn raw_format_rejects_a_backtick() {
+    check(&[
+        ("![`x`{=a`b}](u)\n", "![`x`{=a`b}](u)`\n"),
+        ("> ![`x`{=a`b}](u)\n", "> ![`x`{=a`b}](u)`\n"),
+        ("- ![`x`{=a`b}](u)\n", "- ![`x`{=a`b}](u)`\n"),
+        ("[`x`{=a`b}](u)\n", "[`x`{=a`b}](u)`\n"),
+    ]);
+}

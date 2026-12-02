@@ -162,7 +162,8 @@ impl<'s> Input<'s> {
                 .iter()
                 .skip(2) // {=
                 .take_while(|c| {
-                    if **c == b'{' {
+                    // djot.js `\{=[^\s{}`]+\}`
+                    if matches!(**c, b'{' | b'`') {
                         return false;
                     }
                     if **c == b'}' {
