@@ -2,13 +2,13 @@
 use carve::api::json::call;
 use serde_json::{Value, json};
 
-fn api(request: Value) -> Value {
+fn api(request: &Value) -> Value {
     let r: Value = serde_json::from_str(&call(&request.to_string())).unwrap();
     r["ok"].clone()
 }
 
 fn tree(source: &str) -> Value {
-    api(json!({"call": "parse", "source": source}))["tree"].clone()
+    api(&json!({"call": "parse", "source": source}))["tree"].clone()
 }
 
 fn types(source: &str) -> Vec<String> {
@@ -22,7 +22,7 @@ fn types(source: &str) -> Vec<String> {
 
 /// The formatted source, its diagnostic codes, and whether it reads back as the input tree.
 fn reads_back(source: &str) -> (String, Vec<String>, bool) {
-    let r = api(json!({"call": "format", "source": source}));
+    let r = api(&json!({"call": "format", "source": source}));
     let out = r["source"]
         .as_str()
         .unwrap_or_else(|| panic!("{source:?}: {r}"))
