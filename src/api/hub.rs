@@ -87,6 +87,8 @@ pub(crate) struct Sink {
     djot_break: Option<String>,
     /// The marker of a space after a Djot comment (carve#7040).
     djot_space: Option<String>,
+    /// Djot block placeholders can be flattened into tight list paragraphs.
+    djot_block_placeholders: bool,
     is_djot: bool,
     djot_placed: bool,
     /// Lines of the body before the first one comrak reads (the frontmatter).
@@ -179,6 +181,7 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
             markdown_html(input, format == ImportFormat::Gfm, sink)
         }
         ImportFormat::Djot => {
+            sink.djot_block_placeholders = true;
             sink.is_djot = input.contains("[^");
             sink.djot_placed = sink.is_djot && !single_terminal_djot_note(input);
             sink.djot_space = djot_space::marker(input);
@@ -3210,7 +3213,9 @@ fn split_raw_blocks(nodes: &mut Vec<Value>, sink: &Sink) {
 }
 
 fn restore(nodes: &mut Vec<Value>, sink: &Sink) {
-    split_raw_blocks(nodes, sink);
+    if sink.djot_block_placeholders {
+        split_raw_blocks(nodes, sink);
+    }
     for node in nodes {
         // A block after text in a tight list item reaches the tree in inline position.
         let block = node.get("type").and_then(Value::as_str) == Some("raw_block");
