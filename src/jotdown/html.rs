@@ -722,9 +722,11 @@ impl<'s> Renderer<'s> {
                 Raw::Html => out.write_str(&s)?,
                 Raw::Other => {}
             },
-            // carve-rs: a reference in alt text is left out and calls no note, as in carve-js.
+            // A note reference in image alt contributes its label but calls no note.
             Event::FootnoteReference(label) => {
-                if self.img_alt_text == 0 {
+                if self.img_alt_text > 0 {
+                    write_attr(&label, out)?;
+                } else {
                     let number = self.footnotes.reference(label);
                     write!(
                         out,
