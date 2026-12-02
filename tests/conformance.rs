@@ -216,11 +216,31 @@ fn without_include_payload(v: &mut Value) {
     }
 }
 
-fn has_pos(v: &Value) -> bool {
-    match v {
-        Value::Object(m) => m.contains_key("pos") || m.values().any(has_pos),
-        Value::Array(a) => a.iter().any(has_pos),
-        _ => false,
+/// `pos` and `segments` are skipped on each node whose expected value holds no `pos`
+/// (conformance README, "Comparing").
+fn without_unstated_pos(want: &Value, got: &mut Value) {
+    match (want, got) {
+        (Value::Object(w), Value::Object(g)) => {
+            if !w.contains_key("pos") {
+                g.remove("pos");
+                g.remove("segments");
+            }
+            for (k, v) in g.iter_mut() {
+                match w.get(k) {
+                    Some(wv) => without_unstated_pos(wv, v),
+                    None => without_pos(v),
+                }
+            }
+        }
+        (Value::Array(w), Value::Array(g)) => {
+            for (i, v) in g.iter_mut().enumerate() {
+                match w.get(i) {
+                    Some(wv) => without_unstated_pos(wv, v),
+                    None => without_pos(v),
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -345,9 +365,7 @@ fn c2_conformance_clause_cases() {
         if let Some(children) = c["expected"].get("children") {
             let mut got = parse_json(&carve::tree_json(input, &opts));
             let mut want = children.clone();
-            if !has_pos(children) {
-                without_pos(&mut got);
-            }
+            without_unstated_pos(children, &mut got["children"]);
             without_include_payload(&mut got);
             without_include_payload(&mut want);
             let (want, got) = (sorted(&want), sorted(&got["children"]));
