@@ -3,6 +3,7 @@
 
 use carve::api::json::call;
 use serde_json::{Value, json};
+use std::fmt::Write;
 
 fn djot(source: &str) -> Value {
     let response: Value = serde_json::from_str(&call(
@@ -63,4 +64,46 @@ fn keeps_a_quote_attribute_and_reports_each_note_block_once() {
             ("import-attribute-dropped".to_string(), 3),
         ]
     );
+}
+
+#[test]
+fn reports_a_blank_separated_attribute_in_a_nested_note() {
+    let input = "[^a]: a\n\n  {.c}\n\n  [^m]: m\n\nx[^m][^a]\n";
+    assert_eq!(djot(input)["source"], "[^a]: a\n\n[^m]: m\n\nx[^m][^a]\n");
+    assert_eq!(
+        dropped_lines(input),
+        [("import-attribute-dropped".into(), 3)]
+    );
+}
+
+#[test]
+fn reports_blank_separated_attributes_across_nested_note_variants() {
+    let attributes = ["{.c}", "{#id}", "{key=value}", "{.a .b}", "{title=note}"];
+    let mut checked = 0;
+    for depth in 1..=5 {
+        for blanks in 1..=4 {
+            for attribute in attributes {
+                for label in 0..10 {
+                    let mut input = String::new();
+                    for level in 0..depth {
+                        write!(input, "{}[^n{level}]: n\n\n", "  ".repeat(level)).unwrap();
+                    }
+                    let indent = "  ".repeat(depth);
+                    let source_line = depth * 2 + 1;
+                    input.push_str(&indent);
+                    input.push_str(attribute);
+                    input.push('\n');
+                    input.push_str(&"\n".repeat(blanks));
+                    write!(input, "{indent}[^m{label}]: m\n\nx[^m{label}][^n0]\n").unwrap();
+                    assert_eq!(
+                        dropped_lines(&input),
+                        [("import-attribute-dropped".into(), source_line as u64)],
+                        "{input:?}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 1_000);
 }

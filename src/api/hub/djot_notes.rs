@@ -64,10 +64,11 @@ impl Notes {
         let (lines, line_starts) = split_lines(input);
         let mut found = Vec::new();
         for &(start, marker) in &self.definitions {
-            if marker > start {
-                found.extend(group_blocks(input, start, marker));
-            } else {
+            let attached = group_blocks(input, start, marker);
+            if attached.is_empty() {
                 found.extend(detached_starts(&lines, &line_starts, marker));
+            } else {
+                found.extend(attached);
             }
         }
         found
