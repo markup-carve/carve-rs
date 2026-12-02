@@ -4,6 +4,7 @@ use super::attrs::{
     self, Attrs, Mapped, Treatment, class_list, dropped_attribute, is_carrier, is_raw_span,
 };
 use super::dom::{Id, Kind};
+use super::figure_repair::FIGURE_ORIGIN;
 use super::inline::{
     coalesce, footnote_key, node, paragraph, parent, soft_text, ty, with, with_role,
 };
@@ -1482,7 +1483,7 @@ impl Cx {
             self.plain_attrs(id)
                 .without_classes(&["carve-figure-group"])
                 .apply(&mut m);
-            return Value::Object(m);
+            return self.figure_group(id, m);
         }
         let own = self.plain_attrs(id).without_classes(drop);
         if let [only] = children.as_slice()
@@ -1495,12 +1496,22 @@ impl Cx {
             m.remove("lang");
             m.remove("dir");
             merged.apply(&mut m);
+            if ty(only) == "figure_group" {
+                return self.figure_group(id, m);
+            }
             return Value::Object(m);
         }
         let mut m = node("figure_group");
         m.insert("children".into(), Value::Array(children));
         put_caption(&mut m);
         own.apply(&mut m);
+        self.figure_group(id, m)
+    }
+
+    /// C2-M-118: marks a figure group with its `<figure>` for the nested-group repair.
+    fn figure_group(&mut self, id: Id, mut m: Map) -> Value {
+        m.insert(FIGURE_ORIGIN.into(), Value::from(id));
+        self.figure_groups = true;
         Value::Object(m)
     }
 
@@ -2222,11 +2233,13 @@ fn replaces_figure(figure: &Mapped, inner: &Mapped) -> bool {
         .any(|(k, _)| inner.attrs.key_values.iter().any(|(n, _)| n == k))
 }
 
-/// C2-M-043, C2-A-082: the blocks with a caption slot.
+/// C2-M-043, C2-A-082: the blocks with a caption slot; a figure group is one.
 fn takes_caption(block: &Value, captioned: bool) -> bool {
     let kind = ty(block);
-    let slot = matches!(kind, "code_block" | "block_quote" | "table")
-        || (kind == "paragraph" && block.get("role").is_some());
+    let slot = matches!(
+        kind,
+        "code_block" | "block_quote" | "table" | "figure_group"
+    ) || (kind == "paragraph" && block.get("role").is_some());
     slot && (!captioned || block.get("caption").is_none())
 }
 
