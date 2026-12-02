@@ -722,9 +722,11 @@ impl<'s> Renderer<'s> {
                 Raw::Html => out.write_str(&s)?,
                 Raw::Other => {}
             },
-            // carve-rs: a reference in alt text is left out and calls no note, as in carve-js.
+            // Escaped brackets in an alt note label survive as authored scalar text.
             Event::FootnoteReference(label) => {
-                if self.img_alt_text == 0 {
+                if self.img_alt_text > 0 && (label.contains('[') || label.ends_with('\\')) {
+                    write_attr(&label, out)?;
+                } else if self.img_alt_text == 0 {
                     let number = self.footnotes.reference(label);
                     write!(
                         out,

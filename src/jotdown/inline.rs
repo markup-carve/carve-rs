@@ -731,18 +731,25 @@ impl<'s> Parser<'s> {
             )
         {
             let mut end = false;
-            let len = self.input.lexer.ahead()[1..]
-                .iter()
-                .take_while(|c| {
-                    if **c == b'[' {
-                        return false;
-                    }
-                    if **c == b']' {
-                        end = true;
-                    }
-                    !end && **c != b'\n'
-                })
-                .count();
+            let mut escaped = false;
+            let mut len = 0;
+            for &byte in &self.input.lexer.ahead()[1..] {
+                if byte == b'\n' {
+                    break;
+                }
+                if byte == b']' {
+                    end = true;
+                    break;
+                }
+                if escaped {
+                    escaped = false;
+                } else if byte == b'\\' {
+                    escaped = true;
+                } else if byte == b'[' {
+                    break;
+                }
+                len += 1;
+            }
             // djot.js: a note reference needs a label, so `[^]` keeps its caret as text.
             if end && len > 0 {
                 let tok = self.input.eat();
