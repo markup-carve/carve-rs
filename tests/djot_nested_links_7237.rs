@@ -67,7 +67,8 @@ fn keeps_the_outer_destination_in_its_family() {
 fn leaves_an_autolink_inside_a_link_to_the_html_parser() {
     assert_eq!(
         source("[<http://x.y> y][k]\n\n[k]: outer\n"),
-        "[http://x.y](http://x.y) y\n"
+        // carve#7316: the emptied outer link keeps its destination.
+        "[](outer)[http://x.y](http://x.y) y\n"
     );
 }
 
