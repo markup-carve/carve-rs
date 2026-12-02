@@ -3144,22 +3144,16 @@ fn raw_placeholder<'a>(node: &Value, sink: &'a Sink) -> Option<&'a (String, Stri
 }
 
 fn flush_raw_run(out: &mut Vec<Value>, paragraph: &Value, run: &mut Vec<Value>) {
-    while run.first().is_some_and(|node| {
+    let break_node = |node: &Value| {
         matches!(
             node.get("type").and_then(Value::as_str),
             Some("soft_break" | "hard_break")
         )
-    }) {
-        run.remove(0);
-    }
-    while run.last().is_some_and(|node| {
-        matches!(
-            node.get("type").and_then(Value::as_str),
-            Some("soft_break" | "hard_break")
-        )
-    }) {
-        run.pop();
-    }
+    };
+    let leading = run.iter().take_while(|node| break_node(node)).count();
+    let trailing = run.iter().rev().take_while(|node| break_node(node)).count();
+    run.truncate(run.len().saturating_sub(trailing));
+    run.drain(..leading.min(run.len()));
     if !run.is_empty() {
         let mut block = paragraph.clone();
         block.set("children", Value::Array(std::mem::take(run)));
@@ -3184,6 +3178,10 @@ fn split_raw_blocks(nodes: &mut Vec<Value>, sink: &Sink) {
             out.push(node);
             continue;
         }
+        // Clone the paragraph's metadata once. Cloning the original paragraph
+        // for every segment would copy its full inline list repeatedly.
+        let mut base = node.clone();
+        base.set("children", Value::Array(Vec::new()));
         let mut run = Vec::new();
         for inline in inlines {
             let kept = (inline.get("type").and_then(Value::as_str) == Some("raw_inline"))
@@ -3196,7 +3194,7 @@ fn split_raw_blocks(nodes: &mut Vec<Value>, sink: &Sink) {
                         comment.get("form").and_then(Value::as_str) == Some("line")
                     }))
             {
-                flush_raw_run(&mut out, &node, &mut run);
+                flush_raw_run(&mut out, &base, &mut run);
                 let marker = inline
                     .get("value")
                     .and_then(Value::as_str)
@@ -3206,7 +3204,7 @@ fn split_raw_blocks(nodes: &mut Vec<Value>, sink: &Sink) {
                 run.push(inline.clone());
             }
         }
-        flush_raw_run(&mut out, &node, &mut run);
+        flush_raw_run(&mut out, &base, &mut run);
     }
     *nodes = out;
 }
