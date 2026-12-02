@@ -5,6 +5,7 @@ use super::Cx;
 use super::dom::Id;
 use super::inline::ty;
 use super::value::Value;
+use crate::chars::fold_label;
 use std::collections::HashSet;
 
 struct Candidate {
@@ -65,32 +66,65 @@ fn collect(value: &mut Value, found: &mut Vec<Candidate>) {
     }
 }
 
+/// A bare text label with no punctuation has the same spelling in a reference.
+fn exact_text(children: &[serde_json::Value]) -> Option<&str> {
+    let [only] = children else { return None };
+    if only.get("type").and_then(serde_json::Value::as_str) != Some("text") {
+        return None;
+    }
+    let text = only.get("value").and_then(serde_json::Value::as_str)?;
+    safe_label_text(text).then_some(text)
+}
+
+fn safe_label_text(text: &str) -> bool {
+    !text.is_empty()
+        && !text.starts_with(' ')
+        && !text.ends_with(' ')
+        && !text.contains("  ")
+        && text.chars().all(|c| crate::chars::is_word(c) || c == ' ')
+}
+
+/// A single unadorned strong or emphasis node also has an exact spelling.
+fn exact_label(children: &[serde_json::Value]) -> Option<String> {
+    if let Some(bare) = exact_text(children) {
+        return Some(bare.to_string());
+    }
+    let [only] = children else { return None };
+    let mark = match only.get("type").and_then(serde_json::Value::as_str) {
+        Some("strong") => '*',
+        Some("emphasis") => '/',
+        _ => return None,
+    };
+    if ["attrs", "lang", "dir"]
+        .iter()
+        .any(|field| only.get(*field).is_some())
+    {
+        return None;
+    }
+    let inner = exact_text(only.get("children")?.as_array()?)?;
+    Some(format!("{mark}{inner}{mark}"))
+}
+
 fn plain_spelling(candidate: &Candidate, defined: &HashSet<String>) -> bool {
     let node = &candidate.node;
-    let label = if node.get("type").and_then(serde_json::Value::as_str) == Some("image") {
-        node.get("alt").and_then(serde_json::Value::as_str)
-    } else {
-        node.get("children")
-            .and_then(serde_json::Value::as_array)
-            .and_then(|items| {
-                let only = items.as_slice().first()?;
-                (items.len() == 1
-                    && only.get("type").and_then(serde_json::Value::as_str) == Some("text"))
-                .then(|| only.get("value").and_then(serde_json::Value::as_str))
-                .flatten()
-            })
-    };
     let key = node
         .get("key")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
-    label == Some(key)
-        && !key.is_empty()
-        && key.chars().all(|c| c.is_alphanumeric() || c == ' ')
-        && !key.starts_with(' ')
-        && !key.ends_with(' ')
-        && !key.contains("  ")
-        && (candidate.form != "shortcut" || defined.contains(key))
+    if candidate.form == "shortcut" && !defined.contains(key) {
+        return false;
+    }
+    let label = if node.get("type").and_then(serde_json::Value::as_str) == Some("image") {
+        node.get("alt")
+            .and_then(serde_json::Value::as_str)
+            .filter(|alt| safe_label_text(alt))
+            .map(str::to_string)
+    } else {
+        node.get("children")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|children| exact_label(children))
+    };
+    label.is_some_and(|label| label == key || fold_label(&label) == key)
 }
 
 fn probe_node(candidate: &Candidate) -> serde_json::Value {
