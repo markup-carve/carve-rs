@@ -212,6 +212,41 @@ fn append_text(out: &mut Vec<Value>, mut child: Value) -> bool {
     changed || empty
 }
 
+fn math_append_soft(out: &mut Vec<(Value, Id)>, child: Value, source: Id) -> Option<Id> {
+    let mut changed = None;
+    if let Some((previous, previous_source)) = out.last_mut()
+        && ty(previous) == "text"
+    {
+        let value = str_of(previous).trim_end_matches(horizontal).to_string();
+        if value != str_of(previous) {
+            set_str(previous, value);
+            changed = Some(*previous_source);
+        }
+        if str_of(previous).is_empty() {
+            out.pop();
+        }
+    }
+    if out.last().is_some_and(|(value, _)| is_break(Some(value))) {
+        return changed.or(Some(source));
+    }
+    out.push((child, source));
+    changed
+}
+
+fn math_append_text(out: &mut Vec<(Value, Id)>, mut child: Value, source: Id) -> Option<Id> {
+    if !out.last().is_some_and(|(value, _)| is_break(Some(value))) {
+        out.push((child, source));
+        return None;
+    }
+    let value = str_of(&child).trim_start_matches(horizontal).to_string();
+    let changed = value != str_of(&child) || value.is_empty();
+    if !value.is_empty() {
+        set_str(&mut child, value);
+        out.push((child, source));
+    }
+    changed.then_some(source)
+}
+
 impl Cx {
     pub(crate) fn normalize_breaks(&mut self, children: Vec<Value>, host: Id) -> Vec<Value> {
         let mut out = Vec::with_capacity(children.len());
@@ -966,7 +1001,45 @@ impl Cx {
             Code::ElementMapped,
             "MathML without a TeX source read as its text",
         );
-        vec![text(&self.dom.plain(id))]
+        self.math_text(id)
+    }
+
+    /// C2-M-017, C2-M-049: fallback `MathML` text obeys the inline break rules.
+    fn math_text(&mut self, id: Id) -> Vec<Value> {
+        let mut pending = vec![id];
+        let mut sourced = Vec::new();
+        while let Some(next) = pending.pop() {
+            if self.dom.is_text(next) {
+                sourced.extend(
+                    soft_text(self.dom.text(next))
+                        .into_iter()
+                        .map(|v| (v, next)),
+                );
+            } else if self.dom.is_element(next) {
+                pending.extend(self.dom.children(next).iter().rev().copied());
+            }
+        }
+        let mut out = Vec::with_capacity(sourced.len());
+        let mut changed_source = None;
+        for (child, source) in sourced {
+            let changed = match ty(&child) {
+                "soft_break" => math_append_soft(&mut out, child, source),
+                "text" => math_append_text(&mut out, child, source),
+                _ => {
+                    out.push((child, source));
+                    None
+                }
+            };
+            changed_source = changed_source.or(changed);
+        }
+        if let Some(source) = changed_source {
+            self.report(
+                source,
+                Code::WhitespaceNormalized,
+                "HTML whitespace around a line ending removed",
+            );
+        }
+        coalesce(out.into_iter().map(|(value, _)| value).collect())
     }
 
     fn ruby_base(&mut self, id: Id) -> Vec<Value> {
