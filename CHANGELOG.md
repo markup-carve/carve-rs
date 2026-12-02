@@ -55,6 +55,11 @@ Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
 - `fmt --from-ast` and `render --from-ast` check a supplied tree's required extensions against the ones registered for the run (#4989).
 - Performance: the canonical writer shares its repair parses and read-backs across a document and drops repeated escape rounds, HTML import builds a compact tree the writer reads in place, Markdown import of bracket runs is no longer superlinear, and lint with includes walks the expansion once (#4892, #4910, #4912, #4915, #4916, #4917, #4919, #4920, #4921, #4924, #4926, #4928, #4931, #4996, #5008, #5009, #5010, #5012, #5019, #5068, #5081, #5083, #5091).
 
+### Known issues
+
+- `carve fmt` output, including where escapes go, can differ between engines and may change in any 0.2.x release; pin the exact version where CI runs `carve fmt --check` (markup-carve/carve#6579).
+- A task item without text gets an unnamed checkbox (markup-carve/carve#6928).
+
 ## [0.1.14] - 2026-11-12
 
 Carve 0.1.14 follows the current spec pin, improves public parsing, and fixes layout, inline and import behavior.
