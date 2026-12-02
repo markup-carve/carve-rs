@@ -130,6 +130,8 @@ pub struct Writer<'t> {
     pub round_forms: AddrSet<usize>,
     /// C2-W-069: the nodes braced only because their bare mark glued to the same mark before them in the last write.
     pub glued: AddrSet<usize>,
+    /// C2-W-069: the pairs braced for their content or place, which have no bare form to ask for.
+    pub braced_anyway: AddrSet<usize>,
     /// The nodes given a form since the log was last cleared.
     pub new_forms: Vec<usize>,
     pub starts: Vec<(N<'t>, usize)>,
@@ -304,6 +306,7 @@ impl<'t> Writer<'t> {
             forms: AddrMap::default(),
             round_forms: AddrSet::default(),
             glued: AddrSet::default(),
+            braced_anyway: AddrSet::default(),
             new_forms: Vec::new(),
             starts: Vec::new(),
             start_index: AddrMap::default(),

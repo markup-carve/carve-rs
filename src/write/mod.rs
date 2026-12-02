@@ -2767,6 +2767,7 @@ struct SavedGroup<'t> {
     forms: Vec<(usize, u32)>,
     round_forms: Vec<usize>,
     glued: Vec<usize>,
+    braced_anyway: Vec<usize>,
     blank_first: bool,
 }
 
@@ -2827,7 +2828,8 @@ impl<'t> SavedGroup<'t> {
             && w.sp.lost_keys.is_empty()
             && w.forms.is_empty()
             && w.round_forms.is_empty()
-            && w.glued.is_empty();
+            && w.glued.is_empty()
+            && w.braced_anyway.is_empty();
         let mut ids = if nothing_saved {
             Vec::new()
         } else {
@@ -2875,6 +2877,11 @@ impl<'t> SavedGroup<'t> {
                 .copied()
                 .filter(|n| w.glued.contains(n))
                 .collect(),
+            braced_anyway: some(w.braced_anyway.is_empty())
+                .iter()
+                .copied()
+                .filter(|n| w.braced_anyway.contains(n))
+                .collect(),
             blank_first: w.blank_first,
             ids: (!nothing_saved).then_some(ids),
         }
@@ -2913,6 +2920,9 @@ impl<'t> SavedGroup<'t> {
             if !w.glued.is_empty() {
                 w.glued.remove(n);
             }
+            if !w.braced_anyway.is_empty() {
+                w.braced_anyway.remove(n);
+            }
         }
         w.sp.escapes.extend(self.escapes);
         w.sp.attempts.extend(self.attempts);
@@ -2921,6 +2931,7 @@ impl<'t> SavedGroup<'t> {
         w.forms.extend(self.forms);
         w.round_forms.extend(self.round_forms);
         w.glued.extend(self.glued);
+        w.braced_anyway.extend(self.braced_anyway);
         w.lines = self.lines;
         w.sp.losses.truncate(losses);
         w.blank_first = self.blank_first;

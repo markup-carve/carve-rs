@@ -5,8 +5,8 @@
 //! takes its other spelling (C2-W-005). What neither repairs is a loss.
 
 use super::inline::{
-    IN_BRACKET, IN_CELL, IN_EMPHASIS, IN_NOTE, IN_STRONG, escape_offsets, first_from,
-    key_is_content, spelled_end, write_inlines,
+    AT_PAIRED_END, IN_BRACKET, IN_CELL, IN_EMPHASIS, IN_NOTE, IN_STRONG, escape_offsets,
+    first_from, key_is_content, spelled_end, write_inlines,
 };
 use super::kinds::KindBlocks;
 use super::node::{
@@ -499,7 +499,11 @@ fn has_other_form(w: &Writer<'_>, c: &Check<'_>, node: V<'_>) -> bool {
     if w.form(node) > 0 || c.respelled.contains(&id(node)) {
         return false;
     }
-    if matches!(ty(node), "emphasis" | "strong" | "comment") {
+    // C2-W-069: a pair braced for its content or place has no bare form; asking for one would only restart the rounds.
+    if matches!(ty(node), "emphasis" | "strong") {
+        return !w.braced_anyway.contains(&id(node));
+    }
+    if ty(node) == "comment" {
         return true;
     }
     has(node, "key") && w.recorded_raw(node).is_some()
@@ -1557,10 +1561,10 @@ fn holds_bracket(n: V<'_>) -> bool {
 }
 
 fn content_flags(c: &Check<'_>, e: V<'_>) -> u32 {
-    c.flags
+    (c.flags & !AT_PAIRED_END)
         | match ty(e) {
-            "emphasis" => IN_EMPHASIS,
-            "strong" => IN_STRONG,
+            "emphasis" => IN_EMPHASIS | AT_PAIRED_END,
+            "strong" => IN_STRONG | AT_PAIRED_END,
             "link" => IN_BRACKET,
             _ => 0,
         }
@@ -2466,6 +2470,7 @@ fn isolated_probe_writer<'t>(w: &Writer<'t>, probe: &Spelling<'t>) -> Writer<'t>
     trial.forms.clone_from(&w.forms);
     trial.round_forms.clone_from(&w.round_forms);
     trial.glued.clone_from(&w.glued);
+    trial.braced_anyway.clone_from(&w.braced_anyway);
     trial.facts.clone_from(&w.facts);
     trial.wrap_points.clone_from(&w.wrap_points);
     trial.wrap_starts.clone_from(&w.wrap_starts);
@@ -4588,12 +4593,7 @@ fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>)
         }
     }
     let outer = c.flags;
-    c.flags |= match ty(e) {
-        "emphasis" => IN_EMPHASIS,
-        "strong" => IN_STRONG,
-        "link" => IN_BRACKET,
-        _ => 0,
-    };
+    c.flags = content_flags(c, e);
     compare_inlines(w, c, &refs(children(e)), children(a), e);
     c.flags = outer;
 }

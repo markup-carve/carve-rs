@@ -1,0 +1,37 @@
+//! C2-W-069, C2-W-088 (carve-rs#4732): a strong or emphasis whose text starts with its own braced opener keeps the
+//! bare form, as carve-js writes it.
+
+use carve::api::{Carve, Options, WriteOptions};
+
+fn check(source: &str) {
+    let carve = Carve::new();
+    let options = WriteOptions::default();
+    assert_eq!(
+        carve.format(source, &options).unwrap(),
+        source,
+        "{source:?}"
+    );
+    let tree = carve.parse(source, &Options::default()).unwrap();
+    assert_eq!(carve.write(&tree, &options).unwrap(), source, "{source:?}");
+}
+
+#[test]
+fn the_ticket_shapes_stay_bare() {
+    for source in [
+        "*{*a*\n",
+        "/{/a/\n",
+        "x *{*a* y\n",
+        "*{**\n",
+        "/;//{/{//\n",
+        "/*{*a*/*} b*/\n",
+        "_*x\n/*{*a*/*} b*/\n/*{*a*/*} b*/\n/*b*/\n",
+    ] {
+        check(source);
+    }
+}
+
+#[test]
+fn a_brace_before_the_closer_takes_the_backslash_not_the_braced_form() {
+    check("/a\\{/ x/}\n/a\\{/\n");
+    check("/\\_a_\\{t=“/”{.c} b*{t=c/}\n/\\_a_\\{t=“/”{.c} b*{t=c/}\n");
+}

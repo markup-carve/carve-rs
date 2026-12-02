@@ -419,13 +419,14 @@ fn unescaped_len(fragment: &str) -> usize {
 
 /// The content of the first fragment of a cell on its row line: without its header mark and its brace block.
 /// A cell that is no header keeps a leading `=` as text (carve-rs#5185).
-fn content_fragment(fragment: &str, header: bool) -> &str {
+/// A leading brace run is the cell's attribute block only where the cell has attributes; otherwise it is text.
+fn content_fragment(fragment: &str, header: bool, attributed: bool) -> &str {
     let t = if header {
         fragment.strip_prefix('=').unwrap_or(fragment)
     } else {
         fragment
     };
-    let t = if t.starts_with('{') {
+    let t = if attributed && t.starts_with('{') {
         t.find('}').and_then(|p| t.get(p + 1..)).unwrap_or(t)
     } else {
         t
@@ -539,8 +540,11 @@ fn row_facts(
             .filter(|&n| n > 1);
         // Each fragment with its continuation row and covered column.
         let header = super::node::flag(cell, "header");
+        let attributed = cell.get("attrs").is_some();
         let mut parts = vec![(
-            first.get(c).map_or("", |f| content_fragment(f, header)),
+            first
+                .get(c)
+                .map_or("", |f| content_fragment(f, header, attributed)),
             0,
             0,
         )];

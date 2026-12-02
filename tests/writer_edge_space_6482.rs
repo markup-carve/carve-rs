@@ -44,7 +44,7 @@ fn a_pair_beside_braced_ones_stays_bare_where_it_pairs() {
 
 #[test]
 fn a_content_mark_that_could_pair_braces_the_node() {
-    check("/{/e/ x\n", "{/\\{/e/} x\n");
+    check("/{/e/ x\n", "/{/e/ x\n");
     check("{/x/y/}\n", "{/x/y/}\n");
 }
 
