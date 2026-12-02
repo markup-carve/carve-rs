@@ -38,6 +38,11 @@ const CASES: &[(&str, &str)] = &[
         "---\n[^a|b]: Note.\n\n| [^a\\|b] |\n|---|\n",
         "***\n\n|= [^a%7Cb] |\n\n[^a%7Cb]: Note.\n",
     ),
+    // An indented line that continues a paragraph is no definition.
+    (
+        "Para\n    [^a|b]: fake\n\n| T[^a\\|b] |\n|---|\n\n[^a\\|b]: Real\n",
+        "Para\n\\[^a|b]: fake\n\n|= T[^a\\|b] |\n\n[^a\\|b]: Real\n",
+    ),
 ];
 
 #[test]

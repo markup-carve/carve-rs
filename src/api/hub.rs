@@ -1109,28 +1109,30 @@ fn cell_note_labels_of<'a>(
         .collect()
 }
 
-/// The byte ranges of the labels of those note definitions.
+/// The byte ranges of the labels of those note definitions. A note definition
+/// interrupts a paragraph (carve#7386), but a line comrak reads as a
+/// paragraph continuation, code or raw HTML is none.
 fn note_definition_labels<'a>(
     read: &str,
     root: &'a comrak::nodes::AstNode<'a>,
 ) -> Vec<(usize, usize)> {
     use comrak::nodes::NodeValue;
-    let mut code = std::collections::HashSet::new();
+    let mut text = std::collections::HashSet::new();
     for node in root.descendants() {
         let data = node.data.borrow();
-        if matches!(
-            data.value,
-            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_)
-        ) {
-            code.extend(data.sourcepos.start.line..=data.sourcepos.end.line);
+        let pos = data.sourcepos;
+        match data.value {
+            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) => {
+                text.extend(pos.start.line..=pos.end.line);
+            }
+            NodeValue::Paragraph => text.extend(pos.start.line + 1..=pos.end.line),
+            _ => {}
         }
     }
     let base = read.as_ptr() as usize;
     let mut labels = Vec::new();
-    // A note definition interrupts a paragraph (carve#7386), so no paragraph
-    // state is needed here.
     for (at, line) in read.lines().enumerate() {
-        if code.contains(&(at + 1)) {
+        if text.contains(&(at + 1)) {
             continue;
         }
         let mut content = line.trim_start();
