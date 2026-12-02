@@ -314,6 +314,7 @@ const BLOCKS: &[(&str, BlockFn)] = &[
     ("section", block_section),
     ("heading", block_heading),
     ("paragraph", block_paragraph),
+    ("leaf_extension", block_leaf_extension),
     ("code_block", block_code_block),
     ("block_quote", block_block_quote),
     ("list", block_list),
@@ -345,6 +346,13 @@ fn block_paragraph(s: &mut State<'_, '_>, node: &Value) -> R {
     let host = format!("{}\n\n", inlines(s, children(node))?);
     let caption = s.caption(node);
     captioned(s, host, caption, false)
+}
+
+fn block_leaf_extension(s: &mut State<'_, '_>, node: &Value) -> R {
+    if children(node).is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!("{}\n\n", inlines(s, children(node))?))
 }
 
 fn block_code_block(s: &mut State<'_, '_>, node: &Value) -> R {

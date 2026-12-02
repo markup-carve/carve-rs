@@ -415,7 +415,7 @@ impl Filter<'_> {
                 .unwrap_or("")
                 .trim_end_matches('\n')
                 .into(),
-            "paragraph" | "cell_paragraph" | "line" | "definition_term" => {
+            "paragraph" | "cell_paragraph" | "line" | "definition_term" | "leaf_extension" => {
                 self.text.inlines(children(node), true)
             }
             "div" | "admonition" | "directive" => {

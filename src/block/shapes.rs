@@ -705,6 +705,56 @@ pub fn attribute_line(c: &Cursor<'_>) -> Option<AttrBlock> {
     Some(block)
 }
 
+/// The parts of a leaf extension line (C2-B-238), as offsets into the line.
+#[derive(Debug, Clone)]
+pub struct LeafLine {
+    /// The opening bracket of the label; the name is `2..open`.
+    pub open: usize,
+    /// The matching closing bracket.
+    pub close: usize,
+    /// The glued attribute blocks behind the label, merged in source order.
+    pub attrs: AttrBlock,
+}
+
+/// C2-B-238: `::name[label]{attrs}` filling the line, trailing spaces or tabs aside.
+#[must_use]
+pub fn leaf_extension(r: &str) -> Option<LeafLine> {
+    if !r.starts_with("::") {
+        return None;
+    }
+    let open = crate::inline::extension_bracket(r, 1)?;
+    let close = leaf_label_end(r.as_bytes(), open)?;
+    let mut attrs = AttrBlock {
+        empty: true,
+        ..AttrBlock::default()
+    };
+    let mut at = close + 1;
+    while let Some((block, end)) = parse_block(r, at) {
+        attrs.merge(block);
+        at = end;
+    }
+    r.get(at..)
+        .is_some_and(crate::chars::is_blank_line)
+        .then_some(LeafLine { open, close, attrs })
+}
+
+fn leaf_label_end(b: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut at = open + 1;
+    while let Some(&c) = b.get(at) {
+        match c {
+            b'\\' => at += 1,
+            b'[' => depth += 1,
+            b']' if depth == 0 => return Some(at),
+            b']' => depth -= 1,
+            b'\n' | b'\r' => return None,
+            _ => {}
+        }
+        at += 1;
+    }
+    None
+}
+
 /// A caption line (C2-B-146): `^`, spaces, content.
 #[must_use]
 pub fn caption(c: &Cursor<'_>) -> Option<usize> {

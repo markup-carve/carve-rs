@@ -86,6 +86,11 @@ pub enum LeafKind {
     SnippetUse {
         name: String,
     },
+    /// C2-B-238: a leaf extension line; `label` is the inline content between its brackets.
+    LeafExtension {
+        name: String,
+        label: Piece,
+    },
     /// One entry per body line; an empty piece for an empty line (C2-A-069).
     LineBlock {
         entries: Vec<LineBlockEntry>,

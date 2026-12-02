@@ -366,6 +366,7 @@ fn degraded_body(
             degraded_definitions(d, out, depth, src, smart);
             return;
         }
+        Node::LeafExtension(x) => inlines_block_plain(x.children, smart),
         Node::Comment(_)
         | Node::Frontmatter(_)
         | Node::LinkReferenceDefinition(_)

@@ -864,10 +864,36 @@ impl Cx {
         {
             self.ignored_carrier(id, "data-carve-line-block", f);
         }
+        if let Some(leaf) = self.leaf_extension(id) {
+            return Some(vec![leaf]);
+        }
         if self.dom.has(id, "data-carve-div") && self.dom.attrs(id).len() > 1 {
             self.ignored_carrier(id, "data-carve-div", "the div carries other attributes");
         }
         Some(vec![self.div_element(id)])
+    }
+
+    /// C2-B-238: a div whose first class is `ext-` and a leaf name, holding inline content only.
+    fn leaf_extension(&mut self, id: Id) -> Option<Value> {
+        let first = class_list(&self.dom, id).into_iter().next()?;
+        let name = first.strip_prefix("ext-")?;
+        if !crate::write::is_claimable_name("leaf", name, false) || !self.only_inline_content(id) {
+            return None;
+        }
+        let mut m = node("leaf_extension");
+        m.insert("name".into(), name.into());
+        m.insert("children".into(), Value::Array(self.inline_children(id)));
+        self.plain_attrs(id)
+            .without_classes(&[first.as_str()])
+            .apply(&mut m);
+        Some(Value::Object(m))
+    }
+
+    fn only_inline_content(&self, id: Id) -> bool {
+        self.dom.children(id).iter().all(|&c| {
+            !self.dom.is_element(c)
+                || (!attrs::is_block_element(&self.dom, c) && self.only_inline_content(c))
+        })
     }
 
     fn line_block_fault(&self, id: Id) -> Option<&'static str> {

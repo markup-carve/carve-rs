@@ -63,7 +63,7 @@ fn piece_bounds(env: &Env<'_, '_>, p: &Piece, full: &str) -> (usize, usize, usiz
     let b = full.as_bytes();
     let end = p.end.min(full.len());
     let mut start = p.start.min(end);
-    if env.kind != ContentKind::LineBlockLine {
+    if !matches!(env.kind, ContentKind::LineBlockLine | ContentKind::Label) {
         while start < end && b.get(start).copied().is_some_and(is_pad) {
             start += 1;
         }

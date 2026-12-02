@@ -551,7 +551,7 @@ impl Parser<'_> {
             );
             return;
         }
-        if r.starts_with("{{") && self.open_directive(r, start) {
+        if self.open_line_leaf(r, start) {
             return;
         }
         if self.open_snippet_def(k, r, start, e)
@@ -862,6 +862,31 @@ impl Parser<'_> {
             return true;
         }
         false
+    }
+
+    /// A directive line, or a leaf extension line (C2-B-238).
+    fn open_line_leaf(&mut self, r: &str, start: usize) -> bool {
+        (r.starts_with("{{") && self.open_directive(r, start)) || self.open_leaf_extension(r, start)
+    }
+
+    /// C2-B-238: a leaf extension line; its glued blocks merge after the attribute lines.
+    fn open_leaf_extension(&mut self, r: &str, start: usize) -> bool {
+        let Some(line) = shapes::leaf_extension(r) else {
+            return false;
+        };
+        let own = (!line.attrs.empty).then_some(line.attrs);
+        let (s, attrs) = self.take_pending(start, own);
+        let kind = LeafKind::LeafExtension {
+            name: r.get(2..line.open).unwrap_or("").to_string(),
+            label: Piece {
+                start: start + line.open + 1,
+                end: start + line.close,
+                join: Join::Line,
+            },
+        };
+        self.push_leaf_event(kind, s, start + r.len(), attrs);
+        self.closed = None;
+        true
     }
 
     /// C2-B-236: a snippet definition, one line at column 0 outside every container.

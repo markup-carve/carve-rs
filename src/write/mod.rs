@@ -17,6 +17,7 @@ mod facts;
 pub(crate) use facts::locate_wraps;
 mod inline;
 mod kinds;
+mod leaf;
 mod memo;
 mod node;
 mod pairs;
@@ -28,7 +29,7 @@ mod table;
 mod trim;
 mod width_data;
 
-pub(crate) use blocks::include_spelling;
+pub(crate) use blocks::{include_spelling, is_claimable_name};
 pub(crate) use table::display_width;
 
 /// The visible Carve spelling of an inline attribute run, for export fallbacks.
