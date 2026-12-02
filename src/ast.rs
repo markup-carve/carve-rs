@@ -129,6 +129,21 @@ impl Task<'_> {
     }
 }
 
+/// Child nodes as owned values, converted last to first: the arena reads and
+/// the later drop of the owned tree then start at the most recently written
+/// memory, which matters once a tree outgrows the cache (carve-rs#4824).
+pub(crate) fn owned_nodes(nodes: &[Node<'_>], t: &crate::owned_str::Texts<'_>) -> Vec<owned::Node> {
+    match nodes {
+        [] => Vec::new(),
+        [one] => vec![one.owned_with(t)],
+        _ => {
+            let mut out: Vec<owned::Node> = nodes.iter().rev().map(|n| n.owned_with(t)).collect();
+            out.reverse();
+            out
+        }
+    }
+}
+
 /// The owned tree: the same types with owned strings, boxed nodes and `Vec`
 /// child lists, for trees that are kept, cloned or deserialized.
 pub mod owned {
