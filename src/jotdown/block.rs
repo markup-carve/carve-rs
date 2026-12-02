@@ -1147,6 +1147,8 @@ struct Lazy {
     /// The markers before the open paragraph, if one is open, and which of them are quotes.
     para: Option<(u8, u64)>,
     attributes: bool,
+    /// An attribute block still unfinished at the end of the line.
+    unfinished_attributes: bool,
 }
 
 impl Lazy {
@@ -1176,7 +1178,8 @@ impl Lazy {
         let open = self.para.is_some_and(|(d, path)| Self::reaches(depth, quotes, d, path));
         let attributes = matches!(kind, Kind::Atom(Attributes));
         // djot.js has no lazy line for an unfinished attribute block either.
-        self.attributes = (attributes || matches!(kind, Kind::AttributeLines { .. })) && !open;
+        self.unfinished_attributes = matches!(kind, Kind::AttributeLines { .. }) && !open;
+        self.attributes = (attributes || self.unfinished_attributes) && !open;
         self.para = if matches!(kind, Kind::Paragraph) {
             Some((depth, quotes))
         } else if attributes && open {
@@ -1551,7 +1554,10 @@ impl<'s> Kind<'s> {
             Self::Blockquote { lazy, literal, lines_seen } => {
                 let next = IdentifiedBlock::new(line);
                 let indented = line.starts_with([' ', '\t']);
-                if indented && lazy.attributes && matches!(next.kind, Self::Blockquote { .. }) {
+                if indented
+                    && lazy.unfinished_attributes
+                    && matches!(next.kind, Self::Blockquote { .. })
+                {
                     literal.push(*lines_seen);
                 }
                 *lines_seen += 1;

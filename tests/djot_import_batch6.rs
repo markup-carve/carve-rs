@@ -78,3 +78,16 @@ fn nested_notes_keep_their_paragraphs() {
         ),
     ]);
 }
+
+/// carve-rs#5215: an indented quote line after a finished attribute block
+/// continues the quote; only an unfinished block keeps it literal.
+#[test]
+fn quote_line_after_finished_attributes_continues_the_quote() {
+    check(&[
+        ("- > {.c}\n  > [^n]: note\n\nx[^n]\n", "- >\n\n[^n]: note\n\nx[^n]\n"),
+        ("- > {.c}\n  > para\n", "- > {.c}\n  > para\n"),
+        ("> {.c}\n > para\n", "> {.c}\n> para\n"),
+        ("- > {.c}\n  > {.d}\n  > para\n", "- > {.c .d}\n  > para\n"),
+        ("> - {% x\n  > y %}\n", "> - \\{% x\n>   > y %}\n"),
+    ]);
+}
