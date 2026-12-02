@@ -16,11 +16,12 @@ fn source(input: &str) -> String {
 #[test]
 fn definition_attributes_follow_djot_scoping() {
     let cases = [
+        // carve#7402: a group in a quote stays in it.
         (
             "> {.a}\n\n> {.b}\n\n[r]: /u\n\n[x][r]\n",
-            ">\n\n{.a}\n>\n\n[x](/u){.b}\n",
+            ">\n\n>\n\n[x](/u)\n",
         ),
-        ("> {.b}\n\n[r]: /u\n\n[x][r]\n", ">\n\n[x](/u){.b}\n"),
+        ("> {.b}\n\n[r]: /u\n\n[x][r]\n", ">\n\n[x](/u)\n"),
         ("{.b}\n\n[r]: /u\n\n[x][r]\n", "[x](/u)\n"),
         ("{.b}\n[r]: /u\n\n[x][r]\n", "[x](/u){.b}\n"),
         ("{.t}\n> [a]: /x\n\n[l][a]\n", "{.t}\n>\n\n[l](/x)\n"),

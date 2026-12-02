@@ -1916,8 +1916,12 @@ fn rejected_list_comment(previous: &str) -> bool {
 fn djot_events<'a>(
     input: &'a str,
     losses: Option<&'a std::cell::RefCell<Vec<bool>>>,
+    dropped: Option<&'a std::cell::RefCell<Vec<usize>>>,
 ) -> Box<dyn Iterator<Item = (crate::jotdown::Event<'a>, std::ops::Range<usize>)> + 'a> {
-    let parser = crate::jotdown::Parser::new(input);
+    let mut parser = crate::jotdown::Parser::new(input);
+    if let Some(dropped) = dropped {
+        parser.record_dropped_attributes(dropped);
+    }
     let unresolved = input.contains("][") || nested_brackets(input);
     let headings = if unresolved {
         parser.heading_texts()
@@ -2015,7 +2019,8 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let mut raw_image_text_indices = Vec::new();
     let mut raw: Option<(String, String)> = None;
     let unresolved = std::cell::RefCell::new(Vec::new());
-    let mut parser = djot_events(input, Some(&unresolved)).peekable();
+    let dropped = std::cell::RefCell::new(Vec::new());
+    let mut parser = djot_events(input, Some(&unresolved), Some(&dropped)).peekable();
     while let Some(mut event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
         correct_djot_email(&mut event);
         if let Some((format, text)) = raw.as_mut() {
@@ -2099,6 +2104,11 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
             }
         }
     }
+    drop(parser);
+    let mut dropped = dropped.take();
+    dropped.sort_unstable();
+    dropped.dedup();
+    sink.djot_notes.dropped_groups = dropped;
     sink.djot_unresolved_losses = unresolved
         .borrow()
         .iter()
@@ -2218,7 +2228,7 @@ fn reconcile_cr_losses(
     // Jotdown keeps some CR in text and elides attribute metadata.
     // Compare both event walks for reporting without changing the import.
     let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
-    let normalized_events: Vec<_> = djot_events(&normalized, None)
+    let normalized_events: Vec<_> = djot_events(&normalized, None, None)
         .map(|(event, _)| event)
         .collect();
     let normalized_losses = djot_whitespace_loss::report(&normalized_events, &[], false, false);

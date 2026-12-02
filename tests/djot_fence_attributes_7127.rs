@@ -1,7 +1,8 @@
-//! carve#7127: an attribute before a Djot fence closer belongs to the next block.
+//! carve#7127, as carve#7402 rules it: an attribute before a Djot fence closer stays in
+//! the closed container and is dropped with an `import-attribute-dropped` loss.
 use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
 
-fn imported(input: &str) -> (String, String) {
+fn imported(input: &str) -> (String, String, usize) {
     let host = Carve::new();
     let result = host
         .import_from(
@@ -11,31 +12,46 @@ fn imported(input: &str) -> (String, String) {
             &LossOptions::default(),
         )
         .unwrap();
-    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    let dropped = result
+        .diagnostics
+        .iter()
+        .filter(|d| {
+            d.code == "import-attribute-dropped"
+                && d.foreign_type.as_deref() == Some("block_attributes")
+        })
+        .count();
+    assert_eq!(
+        dropped,
+        result.diagnostics.len(),
+        "{:?}",
+        result.diagnostics
+    );
     let html = host.render_tree(&result.tree, &Options::default()).unwrap();
-    (result.source, html)
+    (result.source, html, dropped)
 }
 
 #[test]
-fn attribute_before_list_div_closer_reaches_paragraph_after_list() {
-    let (source, html) = imported("- ::: w\n\n  {.c}\n  :::\ne.g. text\n");
-    assert_eq!(source, "- ::: w\n\n  :::\n\n{.c}\ne.g. text\n");
+fn attribute_before_list_div_closer_stays_in_the_div() {
+    let (source, html, dropped) = imported("- ::: w\n\n  {.c}\n  :::\ne.g. text\n");
+    assert_eq!(source, "- ::: w\n\n  :::\n\ne.g. text\n");
     assert_eq!(
         html,
-        "<ul>\n  <li>\n    <div class=\"w\">\n\n    </div>\n  </li>\n</ul>\n<p class=\"c\">e.g. text</p>"
+        "<ul>\n  <li>\n    <div class=\"w\">\n\n    </div>\n  </li>\n</ul>\n<p>e.g. text</p>"
     );
+    assert_eq!(dropped, 1);
 }
 
 #[test]
-fn top_level_and_quoted_fence_closers_keep_the_attribute() {
+fn top_level_and_quoted_fence_closers_drop_the_attribute() {
+    let (_, html, dropped) = imported("::: w\n{.c}\n:::\nA\n");
+    assert_eq!(html, "<div class=\"w\">\n\n</div>\n<p>A</p>");
+    assert_eq!(dropped, 1);
+    let (_, html, dropped) = imported("> - ::: w\n>   {.c}\n>   :::\n> A\n");
     assert_eq!(
-        imported("::: w\n{.c}\n:::\nA\n").1,
-        "<div class=\"w\">\n\n</div>\n<p class=\"c\">A</p>"
+        html,
+        "<blockquote>\n  <ul>\n    <li>\n      <div class=\"w\">\n\n      </div>\n    </li>\n  </ul>\n  <p>A</p>\n</blockquote>"
     );
-    assert_eq!(
-        imported("> - ::: w\n>   {.c}\n>   :::\n> A\n").1,
-        "<blockquote>\n  <ul>\n    <li>\n      <div class=\"w\">\n\n      </div>\n    </li>\n  </ul>\n  <p class=\"c\">A</p>\n</blockquote>"
-    );
+    assert_eq!(dropped, 1);
 }
 
 #[test]

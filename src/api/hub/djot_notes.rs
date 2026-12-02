@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 
 const MESSAGE: &str =
     "Carve cannot represent attributes on a footnote definition; they were dropped.";
+const BLOCK_MESSAGE: &str = "Block attributes have no following block in their container; dropped.";
 
 /// The footnote definitions of a Djot input as its parse goes by.
 #[derive(Debug, Default, Clone)]
@@ -22,6 +23,8 @@ pub(crate) struct Notes {
     /// Per label, whether the winning definition carries one: as in djot.js,
     /// the one that closes last, so an outer definition wins over a nested one.
     winners: HashMap<String, bool>,
+    /// carve#7402: the `{` offset of each block attribute group the parse dropped.
+    pub(crate) dropped_groups: Vec<usize>,
 }
 
 impl Notes {
@@ -57,7 +60,25 @@ impl Notes {
 
     /// One `import-attribute-dropped` entry per attribute block of a
     /// footnote definition, at the block's opening line.
+    /// Then one per block attribute group the parse dropped (carve#7402),
+    /// unless the footnote entry already reports it.
     pub(crate) fn losses(&self, input: &str) -> Vec<Entry> {
+        let mut out = self.note_losses(input);
+        let taken: Vec<usize> = out
+            .iter()
+            .filter_map(|e| e.range.as_ref().map(|r| r.start_offset))
+            .collect();
+        out.extend(block_entries(
+            input,
+            self.dropped_groups
+                .iter()
+                .copied()
+                .filter(|offset| !taken.contains(offset)),
+        ));
+        out
+    }
+
+    fn note_losses(&self, input: &str) -> Vec<Entry> {
         if self.definitions.is_empty() || !self.may_lose(input) {
             return Vec::new();
         }
@@ -303,6 +324,48 @@ fn attribute_lines(lines: &[&str], definition_line: usize, floor: usize) -> Vec<
         end = block.open.checked_sub(2);
     }
     found
+}
+
+/// From the `{` to the end of its line, as carve-js `djotBlockAttributeLosses`;
+/// `offsets` ascend, so the line count runs once over the input.
+fn block_entries(input: &str, offsets: impl Iterator<Item = usize>) -> Vec<Entry> {
+    let mut line = 1;
+    let mut counted = 0;
+    offsets
+        .map(|offset| {
+            line += input
+                .get(counted..offset)
+                .map_or(0, |gap| gap.matches('\n').count());
+            counted = counted.max(offset);
+            let rest = input.get(offset..).unwrap_or("");
+            let line_end = rest.find('\n').unwrap_or(rest.len());
+            let text = rest.get(..line_end).unwrap_or("");
+            let end = offset + text.strip_suffix('\r').unwrap_or(text).len();
+            block_entry(offset, end, line)
+        })
+        .collect()
+}
+
+fn block_entry(offset: usize, end: usize, source_line: usize) -> Entry {
+    Entry {
+        code: "import-attribute-dropped".into(),
+        severity: "warning".into(),
+        channel: "render-loss".into(),
+        message: BLOCK_MESSAGE.into(),
+        path: None,
+        range: Some(Range {
+            start_offset: offset,
+            end_offset: end,
+        }),
+        file: None,
+        foreign_type: Some("block_attributes".into()),
+        included_by: Vec::new(),
+        assessment: Some(Assessment {
+            source_line,
+            fidelity: "dropped".into(),
+            confidence: "exact".into(),
+        }),
+    }
 }
 
 fn entry(

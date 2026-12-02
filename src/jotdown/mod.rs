@@ -2154,8 +2154,11 @@ pub struct Parser<'s> {
     /// Last parsed block attributes, and its span.
     block_attributes: Option<(Attributes<'s>, std::ops::Range<usize>)>,
 
-    /// Block attributes a container closer released: a blank line no longer drops them.
-    carried_attributes: Option<(Attributes<'s>, std::ops::Range<usize>)>,
+    /// The `{` offset of each pending group that sets a class, id or key.
+    pending_groups: Vec<usize>,
+
+    /// Where dropped groups of `pending_groups` go (carve#7402).
+    dropped_groups: Option<&'s std::cell::RefCell<Vec<usize>>>,
 
     /// Last byte of the last event other than attributes, as djot.js positions it.
     last_end: Option<usize>,
@@ -2396,12 +2399,15 @@ impl<'s> PrePass<'s> {
                     }
                     drop_before_blank(&mut attr_prev, blocks.as_slice());
                 }
-                // As in the event stream: pending attributes pass a container's end and a
-                // blank line, and the next block or container takes them.
+                // As in the event stream: pending attributes pass a section boundary and a
+                // blank line, and the next block or container takes them; a close drops
+                // them (carve#7402).
                 block::EventKind::Enter(block::Node::Container(block::Container::Section {
                     ..
                 }))
-                | block::EventKind::Exit(..)
+                | block::EventKind::Exit(block::Node::Container(block::Container::Section {
+                    ..
+                }))
                 | block::EventKind::Inline
                 | block::EventKind::Stale
                 | block::EventKind::Atom(block::Atom::Blankline) => {}
@@ -2463,7 +2469,8 @@ impl<'s> Parser<'s> {
             blocks: blocks.into_iter().peekable(),
             pre_pass,
             block_attributes: None,
-            carried_attributes: None,
+            pending_groups: Vec::new(),
+            dropped_groups: None,
             last_end: None,
             table_head_row: false,
             verbatim: false,
@@ -2748,7 +2755,7 @@ impl<'s> Parser<'s> {
                         if self.last_end.is_none_or(|end| {
                             self.src.get(end..ev_span.start).is_some_and(|gap| gap.contains('\n'))
                         }) {
-                            self.block_attributes = None;
+                            self.drop_block_attributes();
                         }
                         Event::Blankline
                     }
@@ -2777,12 +2784,17 @@ impl<'s> Parser<'s> {
                         }) {
                             lines.push(more.span);
                         }
-                        merge_block_attributes(&mut attrs, block_attributes(self.src, &lines));
+                        let group = block_attributes(self.src, &lines);
+                        if group.unique_pairs().next().is_some() {
+                            self.pending_groups.push(ev_span.start);
+                        }
+                        merge_block_attributes(&mut attrs, group);
                         span.end = lines[lines.len() - 1].end;
                         if matches!(
                             self.blocks.peek().map(|e| &e.kind),
                             Some(block::EventKind::Atom(block::Atom::Blankline))
                         ) {
+                            self.drop_pending_groups();
                             return Some((Event::Attributes(attrs), span));
                         }
                         self.block_attributes = Some((attrs, span));
@@ -2910,19 +2922,16 @@ impl<'s> Parser<'s> {
                             Event::Start(cont, attrs)
                         }
                     } else if matches!(cont, Container::Document)
-                        && let Some((attrs, sp)) = self.take_block_attributes()
+                        && let Some((attrs, sp)) = self.drop_block_attributes()
                     {
                         pop = false;
                         ev_span = sp;
                         Event::Attributes(attrs)
                     } else {
-                        // carve-rs: attributes that end any other container pass to the next
-                        // block, as in djot.js; past an explicit closer a blank line keeps them
-                        // (carve-js#6045, carve-rs#5304).
-                        if !ev_span.is_empty()
-                            && let Some(held) = self.block_attributes.take()
-                        {
-                            self.carry(held);
+                        // carve#7402: a group stays in its container, so a close drops it where
+                        // djot.js 0.3.2 passes it on. A section has no close in djot.js.
+                        if !matches!(cont, Container::Section { .. }) {
+                            self.drop_block_attributes();
                         }
                         Event::End(cont)
                     }
@@ -2981,28 +2990,35 @@ impl<'s> Parser<'s> {
             }
             if !fed_inline {
                 return self
-                    .take_block_attributes()
+                    .drop_block_attributes()
                     .map(|(attrs, span)| (Event::Attributes(attrs), span));
             }
         }
     }
 
-    fn carry(&mut self, (attrs, span): (Attributes<'s>, std::ops::Range<usize>)) {
-        match &mut self.carried_attributes {
-            Some((into, into_span)) => {
-                merge_block_attributes(into, attrs);
-                into_span.end = span.end;
-            }
-            None => self.carried_attributes = Some((attrs, span)),
+    /// The pending attributes, for the block that takes them.
+    fn take_block_attributes(&mut self) -> Option<(Attributes<'s>, std::ops::Range<usize>)> {
+        self.pending_groups.clear();
+        self.block_attributes.take()
+    }
+
+    /// The pending attributes, which no block takes.
+    fn drop_block_attributes(&mut self) -> Option<(Attributes<'s>, std::ops::Range<usize>)> {
+        self.drop_pending_groups();
+        self.block_attributes.take()
+    }
+
+    fn drop_pending_groups(&mut self) {
+        match self.dropped_groups {
+            Some(into) => into.borrow_mut().append(&mut self.pending_groups),
+            None => self.pending_groups.clear(),
         }
     }
 
-    /// The carried attributes, then the held ones.
-    fn take_block_attributes(&mut self) -> Option<(Attributes<'s>, std::ops::Range<usize>)> {
-        if let Some(held) = self.block_attributes.take() {
-            self.carry(held);
-        }
-        self.carried_attributes.take()
+    /// carve-rs: collects the `{` offset of each block attribute group that sets an
+    /// attribute and that no block takes (carve#7402).
+    pub fn record_dropped_attributes(&mut self, into: &'s std::cell::RefCell<Vec<usize>>) {
+        self.dropped_groups = Some(into);
     }
 }
 
