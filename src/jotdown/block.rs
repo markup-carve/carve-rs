@@ -781,17 +781,33 @@ impl<'s> TreeParser<'s> {
 
         if let Some((empty_term, enter_detail, open_detail)) = dt {
             let enter_term = enter_detail + 1;
-            if let Some(first_child) = self.events.get_mut(enter_term) {
-                if let EventKind::Enter(Node::Leaf(l @ Paragraph)) = &mut first_child.kind {
+            // djot.js 0.3.2 promotes the first child paragraph; blank lines are no children and the
+            // paragraph's block attributes do not reach the term (carve-rs#5305).
+            let term_at = self.events[enter_term..]
+                .iter()
+                .position(|e| {
+                    !matches!(
+                        e.kind,
+                        EventKind::Atom(Blankline | Attributes | AttributesMore) | EventKind::Stale
+                    )
+                })
+                .map(|i| enter_term + i);
+            if let Some(term_at) = term_at {
+                if let EventKind::Enter(Node::Leaf(l @ Paragraph)) = &mut self.events[term_at].kind {
                     // convert paragraph into description term
                     *l = DescriptionTerm;
-                    let Some(inner) = self.events[enter_term + 1..]
+                    for e in &mut self.events[enter_term..term_at] {
+                        if matches!(e.kind, EventKind::Atom(Attributes | AttributesMore)) {
+                            e.kind = EventKind::Stale;
+                        }
+                    }
+                    let Some(inner) = self.events[term_at + 1..]
                         .iter_mut()
                         .position(|e| matches!(e.kind, EventKind::Exit(Node::Leaf(Paragraph))))
                     else {
                         panic!()
                     };
-                    let exit_term = enter_term + 1 + inner;
+                    let exit_term = term_at + 1 + inner;
                     if let EventKind::Exit(Node::Leaf(l)) = &mut self.events[exit_term].kind {
                         *l = DescriptionTerm;
                     } else {
@@ -803,7 +819,7 @@ impl<'s> TreeParser<'s> {
                     self.events[empty_term + 1].kind = EventKind::Stale;
 
                     // move out term before detail
-                    self.events[enter_term].span = self.events[empty_term].span.clone();
+                    self.events[term_at].span = self.events[empty_term].span.clone();
                     let first_detail = self.events[exit_term + 1..]
                         .iter()
                         .position(|e| !matches!(e.kind, EventKind::Atom(Blankline)))

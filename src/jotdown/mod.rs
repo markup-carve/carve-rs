@@ -2902,7 +2902,13 @@ impl<'s> Parser<'s> {
                         } else {
                             Attributes::new()
                         };
-                        Event::Start(cont, attrs)
+                        if matches!(cont, Container::DescriptionTerm) {
+                            // The term opens the item: djot.js gives the item these attributes
+                            // and renders none of them.
+                            Event::Start(cont, Attributes::new())
+                        } else {
+                            Event::Start(cont, attrs)
+                        }
                     } else if matches!(cont, Container::Document)
                         && let Some((attrs, sp)) = self.take_block_attributes()
                     {
