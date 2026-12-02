@@ -738,21 +738,94 @@ pub fn leaf_extension(r: &str) -> Option<LeafLine> {
         .then_some(LeafLine { open, close, attrs })
 }
 
+/// C2-B-238: brackets that are escaped or inside a code span (C2-I-014, C2-I-017) do not count.
 fn leaf_label_end(b: &[u8], open: usize) -> Option<usize> {
+    let end = b
+        .iter()
+        .skip(open)
+        .position(|&c| c == b'\n' || c == b'\r')
+        .map_or(b.len(), |k| open + k);
     let mut depth = 0usize;
+    let mut runs: Option<BacktickRuns> = None;
     let mut at = open + 1;
-    while let Some(&c) = b.get(at) {
-        match c {
+    while at < end {
+        match b[at] {
             b'\\' => at += 1,
+            b'`' => {
+                let run = run_length(b, at, end);
+                let close = match nearby_code_run(b, at, run, end) {
+                    Nearby::Close(close) => Some(close),
+                    Nearby::None => None,
+                    Nearby::Index => runs
+                        .get_or_insert_with(|| BacktickRuns::new(b, at + run, end))
+                        .closer(at + run, run),
+                };
+                at = close.unwrap_or(at) + run - 1;
+            }
             b'[' => depth += 1,
             b']' if depth == 0 => return Some(at),
             b']' => depth -= 1,
-            b'\n' | b'\r' => return None,
             _ => {}
         }
         at += 1;
     }
     None
+}
+
+fn run_length(b: &[u8], at: usize, end: usize) -> usize {
+    b[at..end].iter().take_while(|&&c| c == b'`').count()
+}
+
+enum Nearby {
+    Close(usize),
+    None,
+    /// Another run length comes first: ask the line index.
+    Index,
+}
+
+/// The usual one-span label finds its closer without building the index.
+fn nearby_code_run(b: &[u8], at: usize, run: usize, end: usize) -> Nearby {
+    let Some(next) = b[at + run..end].iter().position(|&c| c == b'`') else {
+        return Nearby::None;
+    };
+    let next = at + run + next;
+    if run_length(b, next, end) == run {
+        Nearby::Close(next)
+    } else {
+        Nearby::Index
+    }
+}
+
+/// The backtick runs of one line by length; each length keeps a forward cursor, so a scan stays
+/// linear in the line.
+struct BacktickRuns {
+    starts: std::collections::HashMap<usize, (Vec<usize>, usize)>,
+}
+
+impl BacktickRuns {
+    fn new(b: &[u8], from: usize, end: usize) -> Self {
+        let mut starts = std::collections::HashMap::<usize, (Vec<usize>, usize)>::new();
+        let mut p = from;
+        while p < end {
+            if b[p] == b'`' {
+                let run = run_length(b, p, end);
+                starts.entry(run).or_default().0.push(p);
+                p += run;
+            } else {
+                p += 1;
+            }
+        }
+        Self { starts }
+    }
+
+    /// Start of the first run of exactly `len` at or after `pos`; calls for one length move forward.
+    fn closer(&mut self, pos: usize, len: usize) -> Option<usize> {
+        let (list, cursor) = self.starts.get_mut(&len)?;
+        while list.get(*cursor).is_some_and(|&s| s < pos) {
+            *cursor += 1;
+        }
+        list.get(*cursor).copied()
+    }
 }
 
 /// A caption line (C2-B-146): `^`, spaces, content.
