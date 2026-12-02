@@ -2594,10 +2594,9 @@ impl<'s> Parser<'s> {
                                 .get(normalize_label(tag.as_ref()).as_ref())
                                 .cloned();
 
-                            let (url_or_tag, ty) = if let Some((url, mut attrs_def)) = link_def {
+                            let (url_or_tag, ty) = if let Some((url, attrs_def)) = link_def {
                                 if enter {
-                                    attrs_def.append(&mut attributes);
-                                    attributes = attrs_def;
+                                    merge_definition_attributes(attrs_def, &mut attributes);
                                 }
                                 (url, SpanLinkType::Reference)
                             } else {
@@ -2948,6 +2947,16 @@ fn block_attributes<'s>(src: &'s str, lines: &[std::ops::Range<usize>]) -> Attri
 }
 
 /// djot.js matches reference labels with surrounding whitespace trimmed and inner runs folded to one space.
+/// djot.js merges a definition's attributes into its link per key, so the link's own class
+/// replaces the definition's.
+fn merge_definition_attributes<'s>(mut definition: Attributes<'s>, link: &mut Attributes<'s>) {
+    if link.contains_key("class") {
+        definition.retain(|(k, _)| k.key() != Some("class"));
+    }
+    definition.append(link);
+    *link = definition;
+}
+
 fn normalize_label(label: &str) -> std::borrow::Cow<'_, str> {
     let ws = |c: char| matches!(c, ' ' | '\t' | '\r' | '\n');
     let trimmed = label.trim_matches(ws);
