@@ -59,24 +59,93 @@ fn run_case(case: &Value) -> Option<String> {
     let out = child.wait_with_output().unwrap();
     writer.join().unwrap();
     let want = &case["expected"];
+    let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut problems = Vec::new();
     if let Some(status) = want["status"].as_i64()
         && out.status.code().map(i64::from) != Some(status)
     {
-        return Some(format!("status {:?}: {stderr}", out.status.code()));
+        problems.push(format!("status {:?}: {stderr}", out.status.code()));
     }
-    if let Some(text) = want["stdout"].as_str() {
-        let got = String::from_utf8_lossy(&out.stdout);
-        if got != text {
-            return Some(format!("stdout\n{got}\nwant\n{text}"));
+    if let Some(text) = want["stdout"].as_str()
+        && stdout != text
+    {
+        problems.push(format!("stdout\n{stdout}\nwant\n{text}"));
+    }
+    if let Some(json) = want.get("stdoutJson")
+        && serde_json::from_str::<Value>(&stdout).ok().as_ref() != Some(json)
+    {
+        problems.push(format!("stdoutJson\n{stdout}\nwant\n{json}"));
+    }
+    // C2-T-039: `null` means no failure line opens standard error.
+    match want["stderrCategory"].as_str() {
+        Some(category) if !stderr.starts_with(&format!("carve[{category}]:")) => {
+            problems.push(format!("stderr {stderr}"));
+        }
+        None if stderr.starts_with("carve[") => problems.push(format!("stderr {stderr}")),
+        _ => {}
+    }
+    for (key, text) in [
+        ("stdoutDiagnostics", &stdout),
+        ("stderrDiagnostics", &stderr),
+    ] {
+        if let Some(lines) = want[key].as_array()
+            && !diagnostics_agree(lines, text)
+        {
+            problems.push(format!("{key}\n{text}\nwant\n{}", want[key]));
         }
     }
-    if let Some(category) = want["stderrCategory"].as_str()
-        && !stderr.starts_with(&format!("carve[{category}]:"))
-    {
-        return Some(format!("stderr {stderr}"));
+    for (name, file) in want["filesAfter"].as_object().into_iter().flatten() {
+        let actual = std::fs::read_to_string(dir.join(name)).ok();
+        let agrees = if file.is_null() {
+            actual.is_none()
+        } else if let Some(json) = file.get("json") {
+            actual
+                .and_then(|a| serde_json::from_str::<Value>(&a).ok())
+                .as_ref()
+                == Some(json)
+        } else {
+            actual.as_deref() == file["text"].as_str()
+        };
+        if !agrees {
+            problems.push(format!("filesAfter {name}"));
+        }
     }
-    None
+    (!problems.is_empty()).then(|| problems.join("\n"))
+}
+
+/// C2-T-019: `FILE:LINE:COLUMN: SEVERITY CODE MESSAGE` or `FILE: SEVERITY CODE MESSAGE`.
+fn diagnostic(line: &str) -> Option<Value> {
+    let (head, rest) = line.split_once(": ")?;
+    let mut parts = rest.splitn(3, ' ');
+    let severity = parts.next()?;
+    let code = parts.next()?;
+    if !matches!(severity, "error" | "warning" | "info" | "hint") {
+        return None;
+    }
+    let mut fields = head.rsplitn(3, ':');
+    let mut d = serde_json::json!({"severity": severity, "code": code});
+    match (fields.next(), fields.next(), fields.next()) {
+        (Some(column), Some(line), Some(file)) if column.parse::<u64>().is_ok() => {
+            d["file"] = file.into();
+            d["line"] = line.parse::<u64>().ok()?.into();
+            d["column"] = column.parse::<u64>().ok()?.into();
+        }
+        _ => d["file"] = head.into(),
+    }
+    Some(d)
+}
+
+/// The message is not compared, and a field the case leaves out is not either.
+fn diagnostics_agree(want: &[Value], text: &str) -> bool {
+    let got: Vec<Value> = text.lines().filter_map(diagnostic).collect();
+    got.len() == want.len()
+        && want.iter().zip(&got).all(|(w, g)| {
+            w.as_object()
+                .into_iter()
+                .flatten()
+                .all(|(k, v)| k == "message" || g.get(k) == Some(v))
+        })
 }
 
 #[test]
@@ -99,4 +168,17 @@ fn every_cli_clause_case() {
     }
     assert!(count > 0, "no cli clause cases");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn diagnostic_lines_parse_with_and_without_a_range() {
+    let text = "a.crv:1:3: warning markdown-strong-double-star Markdown text\n\
+                b.crv: error include-missing No such file\n\
+                carve[render-loss]: a.crv: lost\n";
+    let want = serde_json::json!([
+        {"file": "a.crv", "line": 1, "column": 3, "severity": "warning", "code": "markdown-strong-double-star"},
+        {"file": "b.crv", "severity": "error", "code": "include-missing"},
+    ]);
+    assert!(diagnostics_agree(want.as_array().unwrap(), text));
+    assert!(!diagnostics_agree(&want.as_array().unwrap()[..1], text));
 }
