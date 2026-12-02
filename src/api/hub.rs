@@ -9,6 +9,7 @@ mod admonition_carriers;
 mod angles;
 pub(crate) mod assess;
 mod backticks;
+mod cell_note_keys;
 mod control_url;
 mod definition_carriers;
 mod djot_frontmatter;
@@ -927,6 +928,10 @@ fn read_document<'a>(
     marker: &str,
     gfm: bool,
 ) -> Reread<'a> {
+    let cell_notes = gfm
+        .then(|| cell_note_keys::rewrite(input, options))
+        .flatten();
+    let input = cell_notes.as_ref().map_or(input, |(text, _)| text.as_str());
     let isolate = options
         .extension
         .autolink
@@ -988,6 +993,10 @@ fn read_document<'a>(
     if let Some((_, key)) = isolate {
         reread::isolate::settle(root, key);
         text = text.map(|text| reread::isolate::restored(&text, key));
+    }
+    if let Some((_, key)) = cell_notes {
+        cell_note_keys::settle(root, key);
+        text = text.map(|text| text.replace(key, "\\|"));
     }
     Reread {
         root,
@@ -1071,6 +1080,17 @@ fn cell_note_labels_of<'a>(
     read: &str,
     root: &'a comrak::nodes::AstNode<'a>,
 ) -> std::collections::HashSet<String> {
+    note_definition_labels(read, root)
+        .into_iter()
+        .map(|(start, end)| label_fold(&read[start..end]))
+        .collect()
+}
+
+/// The byte ranges of the labels of those note definitions.
+fn note_definition_labels<'a>(
+    read: &str,
+    root: &'a comrak::nodes::AstNode<'a>,
+) -> Vec<(usize, usize)> {
     use comrak::nodes::NodeValue;
     let mut code = std::collections::HashSet::new();
     for node in root.descendants() {
@@ -1082,7 +1102,8 @@ fn cell_note_labels_of<'a>(
             code.extend(data.sourcepos.start.line..=data.sourcepos.end.line);
         }
     }
-    let mut labels = std::collections::HashSet::new();
+    let base = read.as_ptr() as usize;
+    let mut labels = Vec::new();
     let mut paragraph = false;
     for (at, line) in read.lines().enumerate() {
         if code.contains(&(at + 1)) {
@@ -1103,7 +1124,8 @@ fn cell_note_labels_of<'a>(
             .and_then(|rest| rest.split_once("]:"))
             .map(|(label, _)| label);
         if let Some(label) = label.filter(|_| !paragraph) {
-            labels.insert(label_fold(label));
+            let start = label.as_ptr() as usize - base;
+            labels.push((start, start + label.len()));
             continue;
         }
         paragraph = !(content.starts_with('#')
