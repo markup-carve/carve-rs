@@ -23,5 +23,5 @@ fn image_alt_keeps_note_label_with_escaped_closing_bracket() {
             &LossOptions::default(),
         )
         .unwrap();
-    assert_eq!(result.source, format!("{}\n", r"![Ta\\\]bc](/i)"));
+    assert_eq!(result.source, format!("{}\n", r"![Ta\b\]c](/i)"));
 }

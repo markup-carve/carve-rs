@@ -724,7 +724,7 @@ impl<'s> Renderer<'s> {
             },
             // Escaped brackets in an alt note label survive as authored scalar text.
             Event::FootnoteReference(label) => {
-                if self.img_alt_text > 0 && (label.contains('[') || label.contains(']')) {
+                if self.img_alt_text > 0 && (label.contains('[') || label.ends_with('\\')) {
                     write_attr(&label, out)?;
                 } else if self.img_alt_text == 0 {
                     let number = self.footnotes.reference(label);

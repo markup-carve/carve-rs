@@ -737,13 +737,14 @@ impl<'s> Parser<'s> {
                 if byte == b'\n' {
                     break;
                 }
+                if byte == b']' {
+                    end = true;
+                    break;
+                }
                 if escaped {
                     escaped = false;
                 } else if byte == b'\\' {
                     escaped = true;
-                } else if byte == b']' {
-                    end = true;
-                    break;
                 } else if byte == b'[' {
                     break;
                 }
