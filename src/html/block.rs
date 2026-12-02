@@ -980,11 +980,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     /// One line of a line block, its whitespace kept (C2-H-043).
     fn line_text(&mut self, children: &'r [Node<'a>]) -> String {
-        // A comment writes no column, so the first visible text still leads the line.
+        // Comments and empty text write no column, so the first visible text still leads the line.
         let lead = matches!(
             children
                 .iter()
-                .find(|child| !matches!(child, Node::Comment(_))),
+                .find(|child| !matches!(child, Node::Comment(_))
+                    && !matches!(child, Node::Text(text) if text.value.is_empty())),
             Some(Node::Text(_))
         );
         let outer = self.verse.replace(lead);

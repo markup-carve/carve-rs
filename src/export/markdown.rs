@@ -542,11 +542,28 @@ fn autolinks_of<'s>(m: &'s State<'_, '_>, node: &Value) -> Option<&'s HashSet<us
     m.autolinks.as_ref()?.get(&std::ptr::from_ref(node))
 }
 
+fn verse_lead_text(list: &[&Value]) -> Option<usize> {
+    for (at, node) in list.iter().enumerate() {
+        match ty(node) {
+            "comment" => continue,
+            "text" if sv(node, "value") == Some("") => continue,
+            "text" => return Some(at),
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     m.x.enter()?;
     let autolink_root = enter_autolink_line(m, nodes);
     let inside = m.inline_level > 0;
     let list = flattened(m, nodes);
+    let lead_text = if matches!(m.verse, VerseMode::Line) && !inside {
+        verse_lead_text(&list)
+    } else {
+        None
+    };
     let prior_pairs = if list.len() > 1 {
         inline_underscore_pairs(&list).map(|local| {
             let merged = merged_underscore_pairs(m.underscore_pairs.as_ref(), local);
@@ -564,7 +581,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             break;
         };
         if ty(node) == "text" {
-            let lead = !inside && out.is_empty();
+            let lead = lead_text == Some(at);
             write_text_run(m, &list, &mut at, &mut out, lead);
             continue;
         }

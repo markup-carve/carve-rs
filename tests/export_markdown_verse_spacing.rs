@@ -69,3 +69,17 @@ fn adjacent_text_nodes_keep_the_existing_gfm_escapes() {
         "\\&amp;\n"
     );
 }
+
+#[test]
+fn dropped_non_comment_inline_does_not_make_following_text_leading() {
+    let tree = api::decode_tree(
+        r#"{"type":"document","astVersion":"2.0","children":[{"type":"line_block","children":[{"type":"line","children":[{"type":"raw_inline","format":"latex","value":"x"},{"type":"text","value":" x"}]}]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        export::to_markdown(&tree, &ExportOptions::default())
+            .unwrap()
+            .output,
+        "x\n"
+    );
+}
