@@ -21,6 +21,8 @@ pub const IN_FIGURE_GROUP: u32 = 32;
 pub const IN_NOTE: u32 = 64;
 /// C2-B-169: a cell of a row whose quoted titles pair a backtick across a cell pipe; each such backtick is escaped.
 pub const TICKED_CELL: u32 = 128;
+/// C2-W-125 case one: the list ends at the closing mark of the emphasis or strong around it, not at a nested closer.
+pub const AT_PAIRED_END: u32 = 256;
 
 #[derive(Default)]
 struct BraceQuote {
@@ -204,16 +206,20 @@ pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
 }
 
 pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside: u32) -> bool {
-    flags & inside != 0
+    let mark = if bit == 2 { '*' } else { '/' };
+    let anyway = flags & inside != 0
         || kinds_below(w, node) & bit != 0
-        || w.form(node) > 0
         || edge_comment(node)
-        || edge_mark(node, if bit == 2 { '*' } else { '/' })
-        || lone_nested_mark(node, if bit == 2 { '*' } else { '/' })
-        || nested_combined_run(node, if bit == 2 { '*' } else { '/' })
-        || braced_by_content(node, if bit == 2 { '*' } else { '/' })
-        || (kinds_below(w, node) != 0
-            && nested_pairing_mark(node, if bit == 2 { '*' } else { '/' }))
+        || edge_mark(node, mark)
+        || lone_nested_mark(node, mark)
+        || nested_combined_run(node, mark)
+        || braced_by_content(node, mark)
+        || (kinds_below(w, node) != 0 && nested_pairing_mark(node, mark));
+    if anyway {
+        w.braced_anyway.insert(id(node));
+        return true;
+    }
+    w.form(node) > 0
 }
 
 /// A nested child can expose a pairing mark to its parent's bare closer.
@@ -262,11 +268,7 @@ fn lone_nested_mark(node: V<'_>, mark: char) -> bool {
 
 /// C2-W-069: the node's own mark needs a braced form only where a text child can pair with it.
 pub fn braced_by_content(node: V<'_>, mark: char) -> bool {
-    edge_space(node)
-        || children(node)
-            .first()
-            .is_some_and(|n| ty(n) == "text" && text(n).as_bytes().starts_with(&[b'{', mark as u8]))
-        || holds_pairing_mark(children(node), mark)
+    edge_space(node) || holds_pairing_mark(children(node), mark)
 }
 
 /// A nested pair's content can reach the outer closer when that nested pair itself needs braces.
@@ -401,7 +403,7 @@ fn paired<'t>(
     bit: u8,
     inside: u32,
 ) -> String {
-    let Some(content) = content_of(w, node, flags | inside) else {
+    let Some(content) = content_of(w, node, flags | inside | AT_PAIRED_END) else {
         return String::new();
     };
     if braced_pair(w, node, flags, bit, inside) {
@@ -1484,7 +1486,7 @@ fn own_misc<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
 }
 
 fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
-    let spelled = own_into(w, node, flags, out);
+    let spelled = own_into(w, node, flags & !AT_PAIRED_END, out);
     if !spelled {
         out.push_str(&children_only(w, node, flags));
     }
@@ -1587,7 +1589,7 @@ fn paired_into<'t>(
         return true;
     }
     let start = out.len();
-    write_kids_into(w, c, flags | inside, out);
+    write_kids_into(w, c, flags | inside | AT_PAIRED_END, out);
     if braced_pair(w, node, flags, bit, inside) {
         out.insert(start, mark);
         out.insert(start, '{');
@@ -1837,6 +1839,43 @@ fn span_closing_bracket(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>) 
     }
 }
 
+/// C2-W-069, C2-I-055: a text `{` glued to a bare opener, or to the bare closer of the pair around it, would read
+/// as a braced opener, so it takes a backslash. A pair that the text behind it braces leaves the brace alone.
+fn brace_beside_pair(
+    w: &mut Writer<'_>,
+    node: V<'_>,
+    next: Option<V<'_>>,
+    after: Option<V<'_>>,
+    at_end: bool,
+    flags: u32,
+) {
+    let value = text(node);
+    if !value.ends_with('{') {
+        return;
+    }
+    let paired_next = match next.map(ty) {
+        Some("strong") => {
+            next.is_some_and(|n| !braced_pair(w, n, flags, 2, IN_STRONG)) && !braced_by(after, '*')
+        }
+        Some("emphasis") => {
+            next.is_some_and(|n| !braced_pair(w, n, flags, 1, IN_EMPHASIS))
+                && !braced_by(after, '/')
+        }
+        _ => false,
+    };
+    if paired_next || (at_end && flags & AT_PAIRED_END != 0) {
+        w.add_escape(node, value.len() - 1);
+    }
+}
+
+fn braced_by(after: Option<V<'_>>, mark: char) -> bool {
+    after.is_some_and(|n| {
+        ty(n) == "text"
+            && (text(n).starts_with(mark)
+                || text(n).chars().next().is_some_and(crate::chars::is_word))
+    })
+}
+
 /// C2-W-097: a backslash that ends a text is written as two where what follows
 /// it is ASCII punctuation, a space or the end of a line.
 fn double_last_backslash<'t>(
@@ -1943,7 +1982,14 @@ fn place_escapes<'t>(
             node,
             at.checked_sub(1).and_then(|i| nodes.get(i)).copied(),
         );
-        // The readback rounds decide whether this brace actually opens a pair.
+        brace_beside_pair(
+            w,
+            node,
+            nodes.get(end).copied(),
+            nodes.get(end + 1).copied(),
+            end == nodes.len(),
+            flags,
+        );
     }
     escape_braced_key(w, node);
     // Behind an unescaped `!` the bracket reads as span text whatever the caret starts.

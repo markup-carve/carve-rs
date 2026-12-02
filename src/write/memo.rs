@@ -19,6 +19,7 @@ pub struct Snapshot {
     forms: Vec<(usize, u32)>,
     round_forms: Vec<usize>,
     glued: Vec<usize>,
+    braced_anyway: Vec<usize>,
     colon_runs: Vec<(usize, usize)>,
     kinds_below: Vec<(usize, u8)>,
     below_list: Vec<(usize, Below)>,
@@ -171,6 +172,7 @@ fn snapshot(w: &Writer<'_>, ids: &[usize]) -> Option<Snapshot> {
         forms: entries(&w.forms, ids),
         round_forms: members(&w.round_forms, ids),
         glued: members(&w.glued, ids),
+        braced_anyway: members(&w.braced_anyway, ids),
         colon_runs: entries(&w.colon_runs, ids),
         kinds_below: entries(&w.kinds_below, ids),
         below_list: entries(&w.below_list, ids),
@@ -231,6 +233,7 @@ fn restore<'t>(w: &mut Writer<'t>, ids: &[usize], nodes: &[N<'t>], s: Snapshot) 
     put(&mut w.forms, ids, s.forms);
     put_set(&mut w.round_forms, ids, s.round_forms);
     put_set(&mut w.glued, ids, s.glued);
+    put_set(&mut w.braced_anyway, ids, s.braced_anyway);
     put(&mut w.colon_runs, ids, s.colon_runs);
     put(&mut w.kinds_below, ids, s.kinds_below);
     put(&mut w.below_list, ids, s.below_list);
