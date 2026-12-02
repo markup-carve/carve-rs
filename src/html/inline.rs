@@ -424,7 +424,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     fn link_html(&mut self, n: &'r Node<'a>, l: &'r ast::Link<'a>, out: &mut String) {
         let href = l.href.filter(|href| {
-            l.key.is_none_or(|key| self.links.contains_key(key)) || !self.hidden_heading(href)
+            l.key
+                .is_none_or(|key| self.link_definition(n, key).is_some())
+                || !self.hidden_heading(href)
         });
         // C2-H-085 before C2-H-081: an unresolved reference writes its ordinary text, inside link text too.
         if let (None, Some(key)) = (href, &l.key) {
@@ -462,7 +464,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     fn anchor(&mut self, n: &'r Node<'a>, l: &'r ast::Link<'a>, href: &str, out: &mut String) {
-        let def = l.key.and_then(|k| self.links.get(k)).copied();
+        let def = l.key.and_then(|k| self.link_definition(n, k));
         let merged = merge_def(def.and_then(|d| d.attrs), l.attrs);
         let merged = merged.as_ref().map(Merged::attrs);
         let mut el = El::new(merged.as_ref(), l.lang.or(def.and_then(|d| d.lang))).with_dir(l.dir);
@@ -471,8 +473,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             "href",
             Some(self.destination(href, l.pos, false, file, Some(n))),
         ));
-        if let Some(t) = l.tooltip.as_ref().or(def.and_then(|d| d.tooltip.as_ref())) {
-            el.structural.push(("title", Some((*t).into())));
+        if let Some(t) = l.tooltip.or(def.and_then(|d| d.tooltip)) {
+            el.structural.push(("title", Some(t.into())));
         }
         self.rel(&mut el);
         if let (true, Some(key)) = (self.opts.roundtrip, &l.key) {
@@ -581,7 +583,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             out.push_str(&attr_text(i.attrs, i.lang));
             return;
         };
-        let def = i.key.and_then(|k| self.links.get(k)).copied();
+        let def = i.key.and_then(|k| self.link_definition(n, k));
         let merged = merge_image_attrs(def.and_then(|d| d.attrs), paragraph_attrs, i.attrs);
         let merged = merged.as_ref().map(Merged::attrs);
         let mut el = El::new(merged.as_ref(), i.lang.or(paragraph_lang)).with_dir(i.dir);
@@ -593,8 +595,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if known {
             el.structural.push(("alt", Some(alt.into())));
         }
-        if let Some(t) = i.tooltip.as_ref().or(def.and_then(|d| d.tooltip.as_ref())) {
-            el.structural.push(("title", Some((*t).into())));
+        if let Some(t) = i.tooltip.or(def.and_then(|d| d.tooltip)) {
+            el.structural.push(("title", Some(t.into())));
         }
         if let (true, Some(key)) = (self.opts.roundtrip, &i.key) {
             el.carriers.push(("data-carve-ref", Some((*key).into())));

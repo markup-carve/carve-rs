@@ -2,7 +2,7 @@
 //! each file, the file that includes it, and the file of each reference, so a
 //! reference looks in its own file first and then outward.
 
-use crate::ast::{Document, Node};
+use crate::ast::{Attrs, Document, Node};
 use crate::diagnostic::IncludeSite;
 use crate::hash::AddrMap;
 use std::collections::HashMap;
@@ -25,11 +25,21 @@ pub fn inner(n: &Node<'_>) -> usize {
 struct File<'a> {
     id: Option<&'a str>,
     parent: Option<usize>,
-    links: HashMap<&'a str, super::Definition<'a>>,
+    links: HashMap<&'a str, LinkDefinition<'a>>,
     abbrs: HashMap<&'a str, &'a str>,
     notes: HashMap<&'a str, usize>,
     /// The include node that read this file (C2-N-087).
     site: Option<IncludeSite>,
+}
+
+/// Fields of the definition selected for a reference in this file. HTML uses
+/// the same scoped definition as reference resolution, even after flattening.
+#[derive(Clone, Copy)]
+pub(crate) struct LinkDefinition<'a> {
+    pub href: &'a str,
+    pub tooltip: Option<&'a str>,
+    pub attrs: Option<&'a Attrs<'a>>,
+    pub lang: Option<&'a str>,
 }
 
 /// A snippet copy whose include the walk has not reached: the copy, the include and the depth.
@@ -87,7 +97,12 @@ impl<'a> Files<'a> {
         for c in top {
             match c {
                 Node::LinkReferenceDefinition(d) => {
-                    file.links.entry(d.key).or_insert((d.href, d.tooltip));
+                    file.links.entry(d.key).or_insert(LinkDefinition {
+                        href: d.href,
+                        tooltip: d.tooltip,
+                        attrs: d.attrs,
+                        lang: d.lang,
+                    });
                 }
                 Node::AbbreviationDef(d) => {
                     file.abbrs.entry(d.key).or_insert(d.expansion);
@@ -261,6 +276,12 @@ impl<'a> Files<'a> {
     /// C2-N-054: the destination of a link key, own file first, then outward.
     #[must_use]
     pub fn link(&self, n: &Node<'_>, key: &str) -> Option<super::Definition<'a>> {
+        self.link_definition(n, key).map(|d| (d.href, d.tooltip))
+    }
+
+    /// The scoped definition and its render fields for a link or image.
+    #[must_use]
+    pub(crate) fn link_definition(&self, n: &Node<'_>, key: &str) -> Option<LinkDefinition<'a>> {
         self.chain(n, |f| f.links.get(key).copied())
     }
 

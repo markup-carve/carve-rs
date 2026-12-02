@@ -515,6 +515,25 @@ impl<'r, 'a> Renderer<'r, 'a> {
             .is_some_and(|id| self.hidden_heading_ids.contains(id))
     }
 
+    /// The definition in the reference's file, then its outward include chain.
+    fn link_definition(
+        &self,
+        node: &Node<'a>,
+        key: &str,
+    ) -> Option<crate::resolve::files::LinkDefinition<'a>> {
+        if let Some(files) = self.files {
+            return files.link_definition(node, key);
+        }
+        self.links
+            .get(key)
+            .map(|d| crate::resolve::files::LinkDefinition {
+                href: d.href,
+                tooltip: d.tooltip,
+                attrs: d.attrs,
+                lang: d.lang,
+            })
+    }
+
     fn charge_derived(&mut self, bytes: usize, node: &Node<'_>) -> bool {
         if bytes <= self.derived_remaining {
             self.derived_remaining -= bytes;

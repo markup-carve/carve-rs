@@ -1,6 +1,7 @@
 //! Lint resolves references of an included file against the including files (C2-N-054, C2-N-055).
 use carve::include::{Cause, Includes, Request};
 use carve::lint::{LintOptions, lint};
+use carve::options::Options;
 use std::sync::Arc;
 
 fn options(files: &'static [(&'static str, &'static str)]) -> LintOptions {
@@ -90,4 +91,32 @@ fn the_nearest_definition_wins_and_the_outer_one_stays_unused() {
         &[("c.crv", "Child [t][k].\n\n[k]: /inner\n")],
     );
     assert_eq!(found, ["main.crv:5:1 unused-link-reference-definition"]);
+}
+
+#[test]
+fn html_uses_each_references_file_definition() {
+    let files = &[(
+        "child.crv",
+        "Child [c][k] and ![alt][k].\n\n[k]: /child \"Child title\" {.child}\n",
+    )];
+    let mut opts = Options::default();
+    opts.includes = options(files).includes;
+    let source = "Parent [p][k] and ![alt][k].\n\n{{ child.crv }}\n\n[k]: /parent {.parent}\n";
+    let html = carve::render(source, &opts);
+    assert!(
+        html.contains("<a href=\"/parent\" class=\"parent\">p</a>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<img src=\"/parent\" alt=\"alt\" class=\"parent\">"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<a href=\"/child\" title=\"Child title\" class=\"child\">c</a>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<img src=\"/child\" alt=\"alt\" title=\"Child title\" class=\"child\">"),
+        "{html}"
+    );
 }
