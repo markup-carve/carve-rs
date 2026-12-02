@@ -1293,7 +1293,9 @@ impl<'s> IdentifiedBlock<'s> {
                     let rest = &chars.as_str()[l + 2..];
                     // djot.js: a note definition needs whitespace after `]:`, and a link
                     // definition line holds at most one destination token.
-                    let footnote = label.starts_with('^')
+                    // djot.js `\[\^([^\]]+)\]:`: a bare `^` labels a link definition.
+                    let footnote = label.len() > 1
+                        && label.starts_with('^')
                         && rest
                             .chars()
                             .next()
