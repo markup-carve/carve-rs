@@ -87,6 +87,8 @@ pub(crate) struct Sink {
     djot_break: Option<String>,
     /// The marker of a space after a Djot comment (carve#7040).
     djot_space: Option<String>,
+    /// Djot block placeholders can be flattened into tight list paragraphs.
+    djot_block_placeholders: bool,
     is_djot: bool,
     djot_placed: bool,
     /// Lines of the body before the first one comrak reads (the frontmatter).
@@ -179,6 +181,7 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
             markdown_html(input, format == ImportFormat::Gfm, sink)
         }
         ImportFormat::Djot => {
+            sink.djot_block_placeholders = true;
             sink.is_djot = input.contains("[^");
             sink.djot_placed = sink.is_djot && !single_terminal_djot_note(input);
             sink.djot_space = djot_space::marker(input);
@@ -3131,23 +3134,95 @@ fn fill_empty_items(nodes: &mut [Value]) {
     }
 }
 
-fn restore(nodes: &mut [Value], sink: &Sink) {
+fn raw_placeholder<'a>(node: &Value, sink: &'a Sink) -> Option<&'a (String, String)> {
+    let value = node.get("value")?.as_str()?;
+    let index = value
+        .strip_prefix("<!--")?
+        .strip_prefix(sink.marker.as_str())?
+        .trim_end_matches('\n')
+        .strip_suffix("-->")?
+        .parse::<usize>()
+        .ok()?;
+    sink.raw.get(index)
+}
+
+fn flush_raw_run(out: &mut Vec<Value>, paragraph: &Value, run: &mut Vec<Value>) {
+    let break_node = |node: &Value| {
+        matches!(
+            node.get("type").and_then(Value::as_str),
+            Some("soft_break" | "hard_break")
+        )
+    };
+    let leading = run.iter().take_while(|node| break_node(node)).count();
+    let trailing = run.iter().rev().take_while(|node| break_node(node)).count();
+    run.truncate(run.len().saturating_sub(trailing));
+    run.drain(..leading.min(run.len()));
+    if !run.is_empty() {
+        let mut block = paragraph.clone();
+        block.set("children", Value::Array(std::mem::take(run)));
+        out.push(block);
+    }
+}
+
+fn split_raw_blocks(nodes: &mut Vec<Value>, sink: &Sink) {
+    let mut out = Vec::with_capacity(nodes.len());
+    for node in std::mem::take(nodes) {
+        let Some(inlines) = (node.get("type").and_then(Value::as_str) == Some("paragraph"))
+            .then(|| node.get("children").and_then(Value::as_array))
+            .flatten()
+        else {
+            out.push(node);
+            continue;
+        };
+        if !inlines.iter().any(|inline| {
+            inline.get("type").and_then(Value::as_str) == Some("raw_inline")
+                && raw_placeholder(inline, sink).is_some()
+        }) {
+            out.push(node);
+            continue;
+        }
+        // Clone the paragraph's metadata once. Cloning the original paragraph
+        // for every segment would copy its full inline list repeatedly.
+        let mut base = node.clone();
+        base.set("children", Value::Array(Vec::new()));
+        let mut run = Vec::new();
+        for inline in inlines {
+            let kept = (inline.get("type").and_then(Value::as_str) == Some("raw_inline"))
+                .then(|| raw_placeholder(inline, sink))
+                .flatten();
+            if let Some((format, value)) = kept
+                && !(sink.gfm
+                    && format == "html"
+                    && gfm_comment(value).is_some_and(|comment| {
+                        comment.get("form").and_then(Value::as_str) == Some("line")
+                    }))
+            {
+                flush_raw_run(&mut out, &base, &mut run);
+                let marker = inline
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                out.push(obj! {"type" => "raw_block", "format" => "html", "value" => format!("{marker}\n")});
+            } else {
+                run.push(inline.clone());
+            }
+        }
+        flush_raw_run(&mut out, &base, &mut run);
+    }
+    *nodes = out;
+}
+
+fn restore(nodes: &mut Vec<Value>, sink: &Sink) {
+    if sink.djot_block_placeholders {
+        split_raw_blocks(nodes, sink);
+    }
     for node in nodes {
         // A block after text in a tight list item reaches the tree in inline position.
         let block = node.get("type").and_then(Value::as_str) == Some("raw_block");
         let inline = node.get("type").and_then(Value::as_str) == Some("raw_inline");
         let kept = (block || inline)
-            .then(|| node.get("value").and_then(Value::as_str))
-            .flatten()
-            .and_then(|v| v.strip_prefix("<!--")?.strip_prefix(sink.marker.as_str()))
-            .and_then(|v| {
-                v.strip_suffix('\n')
-                    .unwrap_or(v)
-                    .strip_suffix("-->")?
-                    .parse::<usize>()
-                    .ok()
-            })
-            .and_then(|i| sink.raw.get(i));
+            .then(|| raw_placeholder(node, sink))
+            .flatten();
         if let (Some((format, value)), Some(map)) = (kept, node.as_object_mut()) {
             if sink.gfm
                 && block

@@ -682,6 +682,9 @@ impl<'s> TreeParser<'s> {
                 Kind::Paragraph | Kind::Atom(Blankline)
             )
         });
+        let task_opens_fence = lines
+            .first()
+            .is_some_and(|line| code_fence_line(&self.src[line.clone()]).is_some());
         // update spans, remove indentation / container prefix
         lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
@@ -706,6 +709,14 @@ impl<'s> TreeParser<'s> {
                     } else {
                         0
                     }
+                }
+                // A fence inside a task uses the whole task marker as its
+                // container prefix. Keeping the box's columns here turns
+                // marker padding into literal raw/code payload.
+                Kind::ListItem { ty: Task(..), code_fence, .. }
+                    if code_fence.is_some() || task_opens_fence =>
+                {
+                    whitespace.min(outer_width)
                 }
                 Kind::ListItem { ty: Task(..), indent, .. } => {
                     whitespace.min(indent.saturating_add(2))
