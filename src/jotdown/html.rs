@@ -722,11 +722,11 @@ impl<'s> Renderer<'s> {
                 Raw::Html => out.write_str(&s)?,
                 Raw::Other => {}
             },
-            // A note reference in image alt contributes its label but calls no note.
+            // Escaped brackets in an alt note label survive as authored scalar text.
             Event::FootnoteReference(label) => {
-                if self.img_alt_text > 0 {
+                if self.img_alt_text > 0 && label.contains('[') {
                     write_attr(&label, out)?;
-                } else {
+                } else if self.img_alt_text == 0 {
                     let number = self.footnotes.reference(label);
                     write!(
                         out,
