@@ -104,3 +104,35 @@ fn repaired_lone_image_takes_block_role() {
         ("- ![u]\n\n[u]: /u\n".into(), vec![])
     );
 }
+
+#[test]
+fn simple_wrapped_labels_keep_their_forms() {
+    for (tag, mark) in [("strong", "*"), ("em", "/")] {
+        for form in ["collapsed", "shortcut"] {
+            let html = format!(
+                "<p><a href=\"/u\" data-carve-ref=\"{mark}r 1{mark}\" data-carve-ref-{form}><{tag}>r 1</{tag}></a></p>"
+            );
+            let suffix = if form == "collapsed" { "[]" } else { "" };
+            assert_eq!(
+                import(&html),
+                (
+                    format!("[{mark}r 1{mark}]{suffix}\n\n[{mark}r 1{mark}]: /u\n"),
+                    vec![]
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn mismatched_simple_wrapper_still_repairs() {
+    assert_eq!(
+        import(
+            "<p><a href=\"/u\" data-carve-ref=\"other\" data-carve-ref-collapsed><strong>r 1</strong></a></p>"
+        ),
+        (
+            "[*r 1*][other]\n\n[other]: /u\n".into(),
+            vec!["import-carrier-ignored".into()]
+        )
+    );
+}
