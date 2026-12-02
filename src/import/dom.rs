@@ -163,9 +163,13 @@ impl Dom {
             .collect()
     }
 
-    /// Whitespace text, as JavaScript's `trim` sees it.
+    /// C2-M-016: text of HTML ASCII whitespace only; a no-break space is content.
     pub fn is_blank(&self, id: Id) -> bool {
-        self.is_text(id) && js_trim(self.text(id)).is_empty()
+        self.is_text(id)
+            && self
+                .text(id)
+                .bytes()
+                .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r'))
     }
 
     /// The text of a node and everything below it.
