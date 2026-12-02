@@ -77,3 +77,4 @@
 4318: toolchain lint fixes in the 0.1 engine that #4348 replaced; no behavior moved.
 5014: functions split under the complexity cap and the lizard pin moved; no behavior moved.
 5069: a build fix between #5066 and #5068 inside the same unreleased window; both carry the entries.
+5095: docs only: rustdoc links, a module comment, README and crate metadata; no behavior moved.
