@@ -515,6 +515,9 @@ pub(crate) fn build(
     if matches!(cx.source_ids, SourceTracking::Present) {
         inline::strip_sources(&mut all);
     }
+    if edges == Edges::Html {
+        fill_empty_notes(&mut all);
+    }
     let tree = document_of(&cx, all);
     let nests = |kind: &str| {
         (
@@ -532,6 +535,25 @@ pub(crate) fn build(
         diagnostics: cx.diagnostics,
         facts: Some(facts),
     })
+}
+
+/// C2-M-063: a note left without blocks after the HTML import holds the
+/// spellable paragraph of `[^key]: {%%}`. Run after the source-format hub so
+/// its own empty-note spelling remains intact.
+fn fill_empty_notes(children: &mut [Value]) {
+    for node in children {
+        if node.get("type").and_then(Value::as_str) != Some("footnote") {
+            continue;
+        }
+        if let Some(blocks) = node.get_mut("children").and_then(Value::as_array_mut)
+            && blocks.is_empty()
+        {
+            blocks.push(obj! {
+                "type" => "paragraph",
+                "children" => arr![obj! { "type" => "comment", "form" => "braced", "value" => "" }]
+            });
+        }
+    }
 }
 
 fn document_of(cx: &Cx, children: Vec<Value>) -> Value {
