@@ -226,6 +226,7 @@ pub fn is_inline_parent<'t>(n: impl Into<V<'t>>) -> bool {
             | "link"
             | "inline_footnote"
             | "inline_extension"
+            | "leaf_extension"
             | "small_caps"
     )
 }

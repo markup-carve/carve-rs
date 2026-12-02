@@ -293,8 +293,10 @@ fn block_opener_text<'a>(source: &'a str, opener: usize, kind: &str, opener_rule
 fn holder_flags(kind: &str) -> (bool, bool) {
     match kind {
         "block_quote" => (true, false),
-        "paragraph" | "caption" | "definition_term" | "heading" | "line" | "cell_paragraph"
-        | "code_block" | "raw_block" | "frontmatter" | "comment" | "include" => (false, true),
+        "paragraph" | "caption" | "definition_term" | "heading" | "line" | "leaf_extension"
+        | "cell_paragraph" | "code_block" | "raw_block" | "frontmatter" | "comment" | "include" => {
+            (false, true)
+        }
         _ => (false, false),
     }
 }
@@ -308,7 +310,13 @@ fn text_leaf(kind: &str) -> bool {
 fn inline_leaf_kind(kind: &str) -> bool {
     matches!(
         kind,
-        "paragraph" | "caption" | "definition_term" | "heading" | "line" | "cell_paragraph"
+        "paragraph"
+            | "caption"
+            | "definition_term"
+            | "heading"
+            | "line"
+            | "cell_paragraph"
+            | "leaf_extension"
     )
 }
 fn line_leaf(kind: &str) -> bool {

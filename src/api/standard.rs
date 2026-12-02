@@ -446,6 +446,17 @@ pub(crate) fn inline_body(node: &Map<String, Value>, source: &str) -> Option<Str
         .map(str::to_string)
 }
 
+/// C2-B-238: the label of a leaf extension as its line spells it, without the attribute blocks.
+pub(crate) fn leaf_body(node: &Map<String, Value>, source: &str) -> Option<String> {
+    let core = json!({"type": "leaf_extension", "name": source, "children": node.get("children")?});
+    let doc = json!({"type": "document", "astVersion": "2.0", "children": [core]});
+    let text = write_claim_source(&doc, &crate::write::Settings::default())?;
+    text.trim_end_matches('\n')
+        .strip_prefix(&format!("::{source}["))?
+        .strip_suffix(']')
+        .map(str::to_string)
+}
+
 fn tab_node(node: &Value, source: Value) -> Value {
     let title = at(node, "/title").as_array().cloned().unwrap_or_default();
     let children = at(node, "/children")

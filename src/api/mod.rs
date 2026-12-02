@@ -947,9 +947,13 @@ impl Carve {
 
     /// Whether no matcher of the host can claim a node of any tree.
     fn claims_nothing(&self) -> bool {
-        !(self.standard.tabs || self.matchers.has_form(extensions::Form::Div))
+        let forms = [
+            extensions::Form::Div,
+            extensions::Form::Inline,
+            extensions::Form::Leaf,
+        ];
+        !(self.standard.tabs || forms.into_iter().any(|f| self.matchers.has_form(f)))
             && self.standard.inline_matchers().is_empty()
-            && !self.matchers.has_form(extensions::Form::Inline)
             && self.standard.fence_matchers().is_empty()
             && self
                 .matchers
@@ -998,14 +1002,8 @@ impl Carve {
                     .names(extensions::Form::Fence)
                     .any(|n| n == name)
         };
-        let hit = |node: &crate::ast::owned::Node| match node {
-            crate::ast::owned::Node::Div(_) => div,
-            crate::ast::owned::Node::InlineExtension(_) => inline,
-            crate::ast::owned::Node::CodeBlock(c) => {
-                c.syntax.as_ref().is_some_and(|s| fence(s.as_str()))
-            }
-            _ => false,
-        };
+        let leaf = self.matchers.has_form(extensions::Form::Leaf);
+        let hit = |node: &crate::ast::owned::Node| claimable(node, [div, inline, leaf], &fence);
         // The claims also walk free JSON values, which only the wire form shows.
         let doc = tree.document();
         let mut seen = if doc.data.is_some()
@@ -1044,6 +1042,8 @@ impl Carve {
         (div && json.contains(r#""type":"div""#))
             || fence
             || (inline && json.contains(r#""type":"inline_extension""#))
+            || (self.matchers.has_form(extensions::Form::Leaf)
+                && json.contains(r#""type":"leaf_extension""#))
     }
 
     /// The standard tabs claim; returns `carve.tabs` when its claim source
@@ -2138,6 +2138,24 @@ fn slot_holds_heading(node: &crate::ast::Node<'_>) -> bool {
     let mut found = false;
     node.for_each_child(&mut |child| found = found || slot_holds_heading(child));
     found
+}
+
+/// Whether a claim the host enables reads `node`: the div, inline and leaf
+/// switches in that order, and the fence test of a code block's language.
+fn claimable(
+    node: &crate::ast::owned::Node,
+    [div, inline, leaf]: [bool; 3],
+    fence: &dyn Fn(&str) -> bool,
+) -> bool {
+    match node {
+        crate::ast::owned::Node::Div(_) => div,
+        crate::ast::owned::Node::InlineExtension(_) => inline,
+        crate::ast::owned::Node::LeafExtension(_) => leaf,
+        crate::ast::owned::Node::CodeBlock(c) => {
+            c.syntax.as_ref().is_some_and(|s| fence(s.as_str()))
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

@@ -30,6 +30,11 @@ mod scan;
 mod smart;
 mod token;
 
+/// The bracket behind an inline extension name whose colon is at `i` (C2-I-094).
+pub(crate) fn extension_bracket(t: &str, i: usize) -> Option<usize> {
+    atoms::extension(t, i)
+}
+
 /// A settled inline pair, in byte offsets of the content being scanned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CounterPair {
@@ -161,6 +166,8 @@ pub enum ContentKind {
     Cell,
     /// One line of a line block: leading spaces are content (C2-B-130), `%%` is text (C2-B-144).
     LineBlockLine,
+    /// The label of a leaf extension line (C2-B-238): leading spaces are content.
+    Label,
 }
 
 /// What the inline pass needs from the rest of the document.

@@ -153,6 +153,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
             Node::Table(_) => self.table(n, depth, false),
             Node::FigureGroup(_) => self.figure_group(n, depth),
+            Node::LeafExtension(x) => {
+                let mut el = self.el(x.attrs, x.lang, n);
+                el.base.push(format!("ext-{}", x.name));
+                let mut s = format!("<div{}>", el.write(self.filter()));
+                self.inlines(x.children, &mut s);
+                s.push_str("</div>");
+                self.line(depth, &s);
+            }
             // C2-N-072: an include's own attributes are not written.
             Node::Include(i) => {
                 let s = format!(

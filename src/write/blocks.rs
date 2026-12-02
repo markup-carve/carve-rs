@@ -941,10 +941,11 @@ fn children_only<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) 
 /// C2-X-025: whether a matcher of `form` can claim `name`.
 pub fn is_claimable_name(form: &str, name: &str, titled: bool) -> bool {
     match form {
-        "inline" => {
+        "inline" | "leaf" => {
             let b = name.as_bytes();
             b.first()
                 .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+                && !name.ends_with(['-', '_'])
                 && b.iter()
                     .all(|&c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
         }
@@ -982,6 +983,9 @@ fn extension_spelling(node: V<'_>) -> Option<String> {
         return None;
     }
     let body = s(source, "body").unwrap_or("");
+    if form == "leaf" {
+        return Some(format!("::{name}[{body}]{}\n", plain_block(node)));
+    }
     let lines = source_lines(body);
     let mark = if form == "div" { b':' } else { b'`' };
     let run = char::from(mark)
@@ -1000,6 +1004,10 @@ fn extension_spelling(node: V<'_>) -> Option<String> {
     Some(out.join("\n") + "\n")
 }
 
+fn is_leaf_source(node: V<'_>) -> bool {
+    node.get("source").and_then(|src| s(src, "form")) == Some("leaf")
+}
+
 fn block_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     if let Some(spelling) = extension_spelling(node) {
         let keys = if w.extensions.is_empty() {
@@ -1008,7 +1016,12 @@ fn block_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32
             std::sync::Arc::clone(&w.link_keys)
         };
         if super::extension::canonical_body(node, &keys) {
-            let attrs = plain_block(node);
+            let leaf = is_leaf_source(node);
+            let attrs = if leaf {
+                String::new()
+            } else {
+                plain_block(node)
+            };
             let probe = if attrs.is_empty() {
                 spelling.clone()
             } else {
@@ -1025,7 +1038,9 @@ fn block_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32
                 parsed.is_some_and(|p| super::node::trees_equal(node, p))
             };
             if same {
-                attribute_line(w, node, prefix, &BlockParts::default());
+                if !leaf {
+                    attribute_line(w, node, prefix, &BlockParts::default());
+                }
                 for line in spelling.trim_end().split('\n') {
                     emit(w, prefix, line);
                 }
@@ -1103,6 +1118,7 @@ fn container_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32
         "figure_group" => figure_group(w, node, prefix, flags),
         "line_block" => line_block(w, node, prefix, flags),
         "block_extension" => block_extension(w, node, prefix, flags),
+        "leaf_extension" => super::leaf::leaf_extension(w, node, prefix, flags),
         _ => children_only(w, node, prefix, flags),
     }
 }

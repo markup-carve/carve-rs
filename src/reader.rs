@@ -1342,6 +1342,16 @@ fn check_extension(
     Ok(())
 }
 
+/// C2-I-094, C2-B-238: an inline or leaf source name; a leaf source has no title or group label.
+fn bracketed_source_name(form: &str, name: &str, source: &Value) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && !name.ends_with(['-', '_'])
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        && (form == "inline" || source.get("title").is_none() && source.get("groupLabel").is_none())
+}
+
 fn check_extension_source(node: &Value, path: &str) -> Result<(), TreeError> {
     let Some(source) = node.get("source") else {
         return Ok(());
@@ -1349,12 +1359,7 @@ fn check_extension_source(node: &Value, path: &str) -> Result<(), TreeError> {
     let name = source["name"].as_str().unwrap_or("");
     let form = source["form"].as_str().unwrap_or("");
     let valid = match form {
-        "inline" => {
-            name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        }
+        "inline" | "leaf" => bracketed_source_name(form, name, source),
         "fence" => {
             !name.starts_with('=')
                 && name

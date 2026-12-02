@@ -510,6 +510,20 @@ impl<'a> Builder<'_, 'a> {
                     ..Default::default()
                 }))
             }
+            LeafKind::LeafExtension { name, label } => {
+                let children = self.inline(
+                    ContentKind::Label,
+                    &crate::block::table::Pieces::One(Some(label)),
+                );
+                Node::LeafExtension(self.arena.alloc(ast::LeafExtension {
+                    name: self.s(&name),
+                    children,
+                    attrs: self.at(attrs),
+                    lang,
+                    pos,
+                    ..Default::default()
+                }))
+            }
             other => self.other_leaf(other, attrs, lang, pos, start, end),
         };
         self.children().push(node);
@@ -638,7 +652,8 @@ impl<'a> Builder<'_, 'a> {
             | LeafKind::Heading { .. }
             | LeafKind::Term { .. }
             | LeafKind::Caption { .. }
-            | LeafKind::SnippetDef { .. } => {
+            | LeafKind::SnippetDef { .. }
+            | LeafKind::LeafExtension { .. } => {
                 Node::ThematicBreak(self.arena.alloc(ast::ThematicBreak::default()))
             }
         }

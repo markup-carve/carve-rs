@@ -19,9 +19,14 @@ fn json_kids(v: &Value) -> &[Value] {
 /// Whether the body of the source form of `node` is canonical Carve in a
 /// document with the link keys `keys` (C2-X-026, C2-W-089).
 pub fn canonical_body(node: V<'_>, keys: &Keys) -> bool {
-    let Some(body) = node.get("source").and_then(|src| s(src, "body")) else {
+    let Some(source) = node.get("source") else {
         return false;
     };
+    let body = s(source, "body").unwrap_or("");
+    if s(source, "form") == Some("leaf") {
+        let line = format!("::{}[{body}]\n", s(source, "name").unwrap_or(""));
+        return super::format_plain(&line).is_some_and(|f| f == line);
+    }
     super::format_in_context(body, keys).is_some_and(|f| f == body)
 }
 
@@ -51,6 +56,9 @@ fn block_source_equivalent(expected: V<'_>, actual: V<'_>) -> bool {
         return false;
     }
     let body = s(source, "body").unwrap_or("");
+    if form == "leaf" {
+        return leaf_source_equivalent(name, body, actual);
+    }
     if super::format_plain(body).is_none_or(|f| f != body) {
         return false;
     }
@@ -68,6 +76,23 @@ fn block_source_equivalent(expected: V<'_>, actual: V<'_>) -> bool {
     let mine = children(&parsed);
     let theirs = children(actual);
     mine.len() == theirs.len() && mine.iter().zip(theirs).all(|(x, y)| trees_equal(x, y))
+}
+
+/// C2-B-238: a leaf body is parsed as the label of its own line, where `# hi` or `- a` opens no block.
+fn leaf_source_equivalent(name: &str, body: &str, actual: V<'_>) -> bool {
+    let Some(parsed) = super::parse_plain(&format!("::{name}[{body}]\n")) else {
+        return false;
+    };
+    let [first] = json_kids(&parsed) else {
+        return false;
+    };
+    let mine = json_kids(first);
+    let theirs = children(actual);
+    ty(first) == "leaf_extension"
+        && ty(actual) == "leaf_extension"
+        && s(actual, "name") == Some(name)
+        && mine.len() == theirs.len()
+        && mine.iter().zip(theirs).all(|(x, y)| trees_equal(x, y))
 }
 
 /// C2-X-023: the inline source form reads back as the core inline extension

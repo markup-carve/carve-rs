@@ -8,13 +8,14 @@ use crate::view::V;
 /// C2-I-043: the marks of a braced opener.
 const BRACED_MARKS: &[u8] = b"*/_~=+-^,";
 
-pub(super) const LEAVES: [&str; 6] = [
+pub(super) const LEAVES: [&str; 7] = [
     "paragraph",
     "heading",
     "definition_term",
     "cell_paragraph",
     "line",
     "citation_definition",
+    "leaf_extension",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]

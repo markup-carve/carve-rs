@@ -270,9 +270,21 @@ fn check_string(
             }
             return pattern_match(value, "^[A-Za-z_][A-Za-z0-9_-]*$", path, regexes);
         }
-        pattern_match(value, pattern, path, regexes)?;
+        pattern_match(value, &without_lookahead(pattern), path, regexes)?;
     }
     Ok(())
+}
+
+/// C2-I-094: the extension name patterns use a lookahead the `regex` crate lacks.
+fn without_lookahead(pattern: &str) -> std::borrow::Cow<'_, str> {
+    const NAME: &str = "(?=[A-Za-z_])[A-Za-z0-9_-]*[A-Za-z0-9]";
+    if pattern.contains(NAME) {
+        pattern
+            .replace(NAME, "(?:[A-Za-z]|[A-Za-z_][A-Za-z0-9_-]*[A-Za-z0-9])")
+            .into()
+    } else {
+        pattern.into()
+    }
 }
 
 fn pattern_match(

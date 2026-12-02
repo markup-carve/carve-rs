@@ -1863,6 +1863,7 @@ type BlockFn = fn(m: &mut State<'_, '_>, node: &Value) -> R;
 const BLOCKS: &[(&str, BlockFn)] = &[
     ("heading", block_heading),
     ("paragraph", block_paragraph),
+    ("leaf_extension", block_leaf_extension),
     ("code_block", block_code_block),
     ("block_quote", block_block_quote),
     ("thematic_break", block_thematic_break),
@@ -1886,6 +1887,16 @@ fn block_paragraph(m: &mut State<'_, '_>, node: &Value) -> R {
     }
     let written = format!("{text}\n\n");
     captioned(m, node, written, caption, "\n")
+}
+
+/// C2-A-222: a leaf extension with no handler is its label, as an inline extension is its content.
+fn block_leaf_extension(m: &mut State<'_, '_>, node: &Value) -> R {
+    let text = paragraph_text(&inlines(m, children(node))?);
+    Ok(if text.is_empty() {
+        String::new()
+    } else {
+        format!("{text}\n\n")
+    })
 }
 
 fn block_code_block(m: &mut State<'_, '_>, node: &Value) -> R {

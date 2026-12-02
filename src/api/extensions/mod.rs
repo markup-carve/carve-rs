@@ -76,6 +76,8 @@ pub enum Form {
     Div,
     /// An unqualified inline extension `:name[...]`.
     Inline,
+    /// A leaf extension line `::name[...]` (C2-B-238).
+    Leaf,
 }
 
 impl Form {
@@ -84,6 +86,7 @@ impl Form {
             Self::Fence => "fence",
             Self::Div => "div",
             Self::Inline => "inline",
+            Self::Leaf => "leaf",
         }
     }
 }
@@ -619,6 +622,7 @@ fn claim_candidate(node: &mut OwnedNode, pass: &mut Pass<'_>) -> Result<(), Erro
         OwnedNode::InlineExtension(ext) => {
             ext.version.is_none() && pass.names(Form::Inline, Some(&ext.name))
         }
+        OwnedNode::LeafExtension(ext) => pass.names(Form::Leaf, Some(&ext.name)),
         _ => false,
     };
     // Only a node a matcher takes crosses into JSON for its claimer.
@@ -743,6 +747,7 @@ impl Pass<'_> {
             Node::InlineExtension(ext) => {
                 ext.version.is_none() && self.names(Form::Inline, Some(ext.name))
             }
+            Node::LeafExtension(ext) => self.names(Form::Leaf, Some(ext.name)),
             _ => false,
         }
     }
@@ -861,7 +866,10 @@ impl Pass<'_> {
         whole: Option<&Value>,
     ) -> Option<Map<String, Value>> {
         let ty = map.get("type").and_then(Value::as_str)?;
-        if !matches!(ty, "code_block" | "div" | "inline_extension") {
+        if !matches!(
+            ty,
+            "code_block" | "div" | "inline_extension" | "leaf_extension"
+        ) {
             return None;
         }
         let name = self.source_name(map);
@@ -950,6 +958,10 @@ fn fits(m: &Matcher, ty: &str, name: Option<&str>, map: &Map<String, Value>) -> 
         Form::Inline => {
             ty == "inline_extension"
                 && map.get("version").is_none()
+                && map.get("name").and_then(Value::as_str) == Some(m.name.as_str())
+        }
+        Form::Leaf => {
+            ty == "leaf_extension"
                 && map.get("name").and_then(Value::as_str) == Some(m.name.as_str())
         }
     }
@@ -1122,6 +1134,11 @@ fn source_record(
             "form": "inline",
             "name": name,
             "body": super::standard::inline_body(map, name)?,
+        })),
+        Form::Leaf => Some(json!({
+            "form": "leaf",
+            "name": name,
+            "body": super::standard::leaf_body(map, name)?,
         })),
         Form::Fence => {
             let mut source = Map::new();
