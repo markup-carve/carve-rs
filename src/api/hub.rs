@@ -1060,7 +1060,7 @@ fn image_note<'a>(
 }
 
 /// Only an escaped pipe puts `|` in a cell's label; the reference stays text
-/// unless a definition outside a paragraph has the label (carve-rs#5181).
+/// unless a definition has the label (carve-rs#5181, carve#7386).
 fn cell_note<'a>(
     arena: &'a comrak::Arena<'a>,
     node: &'a comrak::nodes::AstNode<'a>,
@@ -1097,9 +1097,8 @@ fn label_fold(label: &str) -> String {
         .to_lowercase()
 }
 
-/// The folded labels of the note definitions that do not interrupt a
-/// paragraph, which a table cell's reference can match (carve-js
-/// `gfmTableLabels`).
+/// The folded labels of the note definitions, which a table cell's reference
+/// can match (carve-js `gfmTableLabels`).
 fn cell_note_labels_of<'a>(
     read: &str,
     root: &'a comrak::nodes::AstNode<'a>,
@@ -1128,33 +1127,24 @@ fn note_definition_labels<'a>(
     }
     let base = read.as_ptr() as usize;
     let mut labels = Vec::new();
-    let mut paragraph = false;
+    // A note definition interrupts a paragraph (carve#7386), so no paragraph
+    // state is needed here.
     for (at, line) in read.lines().enumerate() {
         if code.contains(&(at + 1)) {
-            paragraph = false;
             continue;
         }
         let mut content = line.trim_start();
         while let Some(after) = content.strip_prefix('>') {
             content = after.trim_start();
         }
-        let content = content.trim_end();
-        if content.is_empty() || content.starts_with('|') {
-            paragraph = false;
-            continue;
-        }
         let label = content
             .strip_prefix("[^")
             .and_then(|rest| rest.split_once("]:"))
             .map(|(label, _)| label);
-        if let Some(label) = label.filter(|_| !paragraph) {
+        if let Some(label) = label {
             let start = label.as_ptr() as usize - base;
             labels.push((start, start + label.len()));
-            continue;
         }
-        paragraph = !(content.starts_with('#')
-            || content.starts_with(['-', '+', '*'])
-            || content.starts_with(|c: char| c.is_ascii_digit()));
     }
     labels
 }
