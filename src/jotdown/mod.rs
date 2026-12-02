@@ -2320,7 +2320,10 @@ impl<'s> PrePass<'s> {
                             }
                             inline::EventKind::Atom(inline::Atom::Softbreak) => {
                                 text.push(' ');
-                                id_auto.push('-');
+                                if !last_delimiter {
+                                    id_auto.push('-');
+                                    last_delimiter = true;
+                                }
                             }
                             inline::EventKind::Atom(inline::Atom::Quote {
                                 ty, paired: false, ..
