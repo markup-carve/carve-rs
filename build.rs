@@ -799,7 +799,7 @@ fn to_owned_expr(f: &Field) -> String {
     }
     let one = |v: &str| -> String {
         match &f.kind {
-            FieldKind::Nodes => format!("{v}.iter().map(|n| n.owned_with(t)).collect()"),
+            FieldKind::Nodes => format!("crate::ast::owned_nodes(&{v}[..], t)"),
             FieldKind::NodeBox => format!("Box::new({v}.owned_with(t))"),
             FieldKind::Str => format!("t.str({v})"),
             FieldKind::Strings => format!("{v}.iter().map(|s| (*s).to_string()).collect()"),
