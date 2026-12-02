@@ -1783,18 +1783,21 @@ fn toml_mapping_shape(first: &str) -> bool {
 /// tight one gets `data-carve-tight` (C2-M-033).
 fn mark_tight(html: &str, tight: &[bool]) -> String {
     let mut out = String::with_capacity(html.len() + tight.len() * 20);
-    let mut rest = html;
     let mut flags = tight.iter();
-    while let Some(at) = rest.find("<ul").into_iter().chain(rest.find("<ol")).min() {
-        let (before, tag) = rest.split_at(at);
-        out.push_str(before);
-        out.push_str(tag.get(..3).unwrap_or(""));
+    let mut done = 0;
+    // One pass: a find per tag kind rescans to the end when that kind never occurs (carve-rs#5288).
+    for (at, _) in html.match_indices('<') {
+        let name = html.as_bytes().get(at + 1..at + 3);
+        if !matches!(name, Some(b"ul" | b"ol")) {
+            continue;
+        }
+        out.push_str(&html[done..at + 3]);
         if flags.next().copied().unwrap_or(false) {
             out.push_str(r#" data-carve-tight="""#);
         }
-        rest = tag.get(3..).unwrap_or("");
+        done = at + 3;
     }
-    out.push_str(rest);
+    out.push_str(&html[done..]);
     out
 }
 
