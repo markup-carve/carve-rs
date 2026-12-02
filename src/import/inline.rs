@@ -40,6 +40,29 @@ pub(crate) fn with_role(kind: &str, role: &str, children: Vec<Value>) -> Value {
     Value::Object(m)
 }
 
+/// The text a reference's label would be spelled from.
+#[derive(Clone, Copy)]
+enum Label<'a> {
+    Inlines(&'a [Value]),
+    Text(Option<&'a str>),
+}
+
+fn blank(s: &str) -> bool {
+    s.bytes().all(|b| matches!(b, b' ' | b'\t' | b'\n'))
+}
+
+/// C2-I-072, C2-I-079: a text that folds to an empty key spells no collapsed or shortcut label.
+fn blank_label(label: Label<'_>) -> bool {
+    match label {
+        Label::Text(t) => blank(t.unwrap_or("")),
+        Label::Inlines(children) => children.iter().all(|c| match ty(c) {
+            "soft_break" => true,
+            "text" => c.get("value").and_then(Value::as_str).is_some_and(blank),
+            _ => false,
+        }),
+    }
+}
+
 pub(crate) fn text(value: &str) -> Value {
     let mut m = node("text");
     let value = if value.contains('\0') {
@@ -985,7 +1008,7 @@ impl Cx {
     }
 
     /// C2-H-114, C2-H-117: the key and form of a reference.
-    fn reference(&mut self, id: Id) -> Option<(String, &'static str)> {
+    fn reference(&mut self, id: Id, label: Label<'_>) -> Option<(String, &'static str)> {
         let key = self.dom.attr(id, "data-carve-ref").map(str::to_string);
         let collapsed = self.dom.has(id, "data-carve-ref-collapsed");
         let shortcut = self.dom.has(id, "data-carve-ref-shortcut");
@@ -1007,7 +1030,26 @@ impl Cx {
             (false, true) => "shortcut",
             (false, false) => "full",
         };
+        let form = self.spelled_form(id, form, label);
         Some((key?, form))
+    }
+
+    /// C2-H-186: the form carrier of a reference whose text has no spelling as its label is ignored.
+    fn spelled_form(&mut self, id: Id, form: &'static str, label: Label<'_>) -> &'static str {
+        if form == "full" || !blank_label(label) {
+            return form;
+        }
+        let name = if form == "collapsed" {
+            "data-carve-ref-collapsed"
+        } else {
+            "data-carve-ref-shortcut"
+        };
+        self.ignored_carrier(
+            id,
+            name,
+            &format!("an empty text spells no {form} reference"),
+        );
+        "full"
     }
 
     fn reference_fault(
@@ -1070,7 +1112,7 @@ impl Cx {
     fn html_link(&mut self, id: Id, children: Vec<Value>) -> Vec<Value> {
         let href = self.dom.attr(id, "href").map(str::to_string);
         let safe = href.and_then(|h| self.safe_url(id, &h));
-        let reference = self.reference(id);
+        let reference = self.reference(id, Label::Inlines(&children));
         if let Some((key, _)) = &reference {
             self.define(key, safe.as_deref(), id);
         }
@@ -1104,7 +1146,8 @@ impl Cx {
         let safe = src.and_then(|s| self.safe_url(id, &s));
         let long = self.dom.attr(id, "longdesc").map(str::to_string);
         let long_safe = long.and_then(|l| self.safe_url(id, &l));
-        let reference = self.reference(id);
+        let alt = self.dom.attr(id, "alt").map(str::to_string);
+        let reference = self.reference(id, Label::Text(alt.as_deref()));
         if let Some((key, _)) = &reference {
             self.define(key, safe.as_deref(), id);
         }
