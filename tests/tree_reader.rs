@@ -181,7 +181,7 @@ fn c2_a_170_imported_corpus_trees_pass_the_reader() {
         });
         checked += 1;
     }
-    assert_eq!(checked, 65);
+    assert_eq!(checked, 69);
     gate.finish();
 }
 

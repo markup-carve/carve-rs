@@ -19,6 +19,17 @@
    }
   },
   {
+   "id": "import-djot-escaped-note-image-alt-7335",
+   "importFormat": "djot",
+   "input": "![T[^a\\[b]c]](/i)",
+   "options": {},
+   "expected": {
+    "carve": "![Ta\\\\[bc]](/i)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
    "id": "import-html-title-quoted-code-span-6041",
    "importFormat": "html",
    "input": "<aside class=\"admonition note\"><p class=\"admonition-title\"><code>x\"y</code> <strong>s</strong> tail</p><p>b</p></aside>",
@@ -59,6 +70,103 @@
    "options": {},
    "expected": {
     "carve": ":: Outer\n: body\n\n  :: Inner\n  : inner body\n"
+   }
+  },
+  {
+   "id": "import-djot-formatted-collapsed-shadow-7298",
+   "importFormat": "djot",
+   "input": "# a\u0000\n\n[_a_�][]\n",
+   "options": {},
+   "expected": {
+    "carve": "= a�\n\n\\[/a/�]\\[]\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-empty-heading-link-7304",
+   "importFormat": "djot",
+   "input": "# [][]",
+   "options": {},
+   "expected": {
+    "carve": "= [][]\n",
+    "diagnostics": [{ "code": "structure-unspellable" }],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-empty-heading-image-7304",
+   "importFormat": "djot",
+   "input": "# ![][]",
+   "options": {},
+   "expected": {
+    "carve": "= ![][]\n",
+    "diagnostics": [{ "code": "structure-unspellable" }],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-blank-heading-image-7304",
+   "importFormat": "djot",
+   "input": "# ![x][ ]",
+   "options": {},
+   "expected": {
+    "carve": "= ![x][ ]\n",
+    "diagnostics": [{ "code": "structure-unspellable" }],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-html-empty-heading-link-7316",
+   "importFormat": "html",
+   "input": "<h1><a href=\"\"></a></h1>",
+   "options": {},
+   "expected": {
+    "carve": "= []()\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "CC-2760",
+   "importFormat": "djot",
+   "input": "# a\n\n[{=a=}][{=a=}]",
+   "options": {},
+   "expected": {
+    "carve": "= a\n\n\\[{=a=}]\\[\\{\\=a=}]\n",
+    "diagnostics": [{ "code": "structure-unspellable" }],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "CC-2762",
+   "importFormat": "djot",
+   "input": "# a\n\n[{=a=}][{=a=}]\n\n[{=a=}]: /u",
+   "options": {},
+   "expected": {
+    "carve": "= a\n\n[{=a=}](/u)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-html-implied-head-range-7346",
+   "importFormat": "html",
+   "input": "<!doctype html><title>x</title> leading <p>x</p>",
+   "options": {},
+   "expected": {
+    "carve": "leading\n\nx\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "foreignType": "#text",
+      "range": { "startOffset": 32, "endOffset": 40 }
+     }
+    ]
    }
   }
  ]
