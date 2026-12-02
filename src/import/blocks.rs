@@ -1015,7 +1015,7 @@ impl Cx {
                 }
             }
             if !ended {
-                let children = self.line_inline(&current, stanza);
+                let children = self.stanza_end(&current, stanza);
                 lines.push(parent("line", children));
             }
         }
@@ -1048,21 +1048,66 @@ impl Cx {
         }
     }
 
+    /// A line block keeps U+000C as line content, so it does not end a stanza.
     fn html_blank(&self, id: Id) -> bool {
         self.dom.is_text(id)
             && self
                 .dom
                 .text(id)
                 .chars()
-                .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}'))
+                .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
     }
 
     fn line_inline(&mut self, nodes: &[Id], host: Id) -> Vec<Value> {
+        let children = self.line_children(nodes);
+        self.line_of(children, host)
+    }
+
+    /// C2-M-018, C2-M-020: the last line of a stanza loses the spaces and tabs that end it (carve#7384), counted
+    /// before C2-M-111 reads no-break spaces as spaces.
+    fn stanza_end(&mut self, nodes: &[Id], host: Id) -> Vec<Value> {
+        let children = self.line_children(nodes);
+        let tail = children.last().filter(|c| ty(c) == "text").map_or(0, |c| {
+            trailing_horizontal(c["value"].as_str().unwrap_or(""))
+        });
+        let mut line = self.line_of(children, host);
+        if tail > 0 {
+            self.trim_stanza_end(&mut line, tail, nodes.last().copied().unwrap_or(host));
+        }
+        line
+    }
+
+    fn trim_stanza_end(&mut self, line: &mut Vec<Value>, tail: usize, fallback: Id) {
+        let Some(end) = line.last_mut().filter(|c| ty(c) == "text") else {
+            return;
+        };
+        let value = end["value"].as_str().unwrap_or("").to_string();
+        let count = tail.min(trailing_horizontal(&value));
+        if count == 0 {
+            return;
+        }
+        let at = self.text_trailing_source(end).unwrap_or(fallback);
+        if count == value.len() {
+            line.pop();
+        } else if let Some(m) = end.as_object_mut() {
+            m.insert("value".into(), value[..value.len() - count].into());
+        }
+        self.report(
+            at,
+            Code::WhitespaceNormalized,
+            "Whitespace at the edge of a block removed",
+        );
+    }
+
+    fn line_children(&mut self, nodes: &[Id]) -> Vec<Value> {
         let mut all = Vec::new();
         for &n in nodes {
             all.extend(self.inline(n));
         }
-        let mut children = self.coalesce_sourced(all);
+        self.coalesce_sourced(all)
+    }
+
+    fn line_of(&mut self, mut children: Vec<Value>, host: Id) -> Vec<Value> {
         if children.first().is_some_and(|c| ty(c) == "soft_break") {
             children.remove(0);
         }
@@ -1074,8 +1119,11 @@ impl Cx {
             children.remove(0);
             spaces.push(' ');
         }
-        let mut lead = children.first().is_some_and(|c| ty(c) == "text");
-        verse_spaces(&mut children, &mut lead);
+        if let Some(first) = children.first_mut().filter(|c| ty(c) == "text")
+            && let Some(Value::String(s)) = first.get_mut("value")
+        {
+            leading_verse_spaces(s);
+        }
         if !spaces.is_empty() {
             if let Some(first) = children.first_mut()
                 && ty(first) == "text"
@@ -1089,7 +1137,10 @@ impl Cx {
             }
         }
         let children = self.coalesce_sourced(children);
-        self.normalize_breaks(children, host)
+        // C2-H-043 runs are restored after the line endings, so C2-M-017 never sees them as spaces.
+        let mut children = self.normalize_breaks(children, host);
+        verse_spaces(&mut children);
+        children
     }
 
     /// C2-H-030, C2-H-031, C2-H-037: the marker of a list.
@@ -2495,31 +2546,44 @@ fn needs_hard_break(children: &[Value]) -> bool {
     }
 }
 
-/// C2-H-043 read back: the renderer writes the whole space and tab run of a
-/// line-block line, as `&nbsp;` per column when it leads the line (`lead`) or
-/// covers two or more columns. Any other U+00A0 run was authored and stays.
-fn verse_spaces(nodes: &mut [Value], lead: &mut bool) {
+/// The spaces and tabs (one byte each) that end `value`.
+fn trailing_horizontal(value: &str) -> usize {
+    value.len() - value.trim_end_matches([' ', '\t']).len()
+}
+
+/// C2-H-043 read back: the renderer writes a space and tab run of two or more
+/// columns as `&nbsp;` per column. Any other U+00A0 run was authored and stays.
+fn verse_spaces(nodes: &mut [Value]) {
     for n in nodes {
         match ty(n) {
             "text" => {
                 if let Some(Value::String(s)) = n.get_mut("value")
                     && s.contains('\u{a0}')
                 {
-                    *s = verse_text(s, *lead);
+                    *s = verse_text(s);
                 }
             }
             "image" | "inline_footnote" => {}
             _ => {
                 if let Some(Value::Array(kids)) = n.get_mut("children") {
-                    verse_spaces(kids, lead);
+                    verse_spaces(kids);
                 }
             }
         }
-        *lead = false;
     }
 }
 
-fn verse_text(s: &str, lead: bool) -> String {
+/// C2-M-111: the no-break spaces that lead a line read as spaces, unless a space or tab follows them.
+fn leading_verse_spaces(s: &mut String) {
+    let rest = s.trim_start_matches('\u{a0}');
+    if rest.len() == s.len() || rest.starts_with([' ', '\t']) {
+        return;
+    }
+    let count = (s.len() - rest.len()) / '\u{a0}'.len_utf8();
+    *s = format!("{}{rest}", " ".repeat(count));
+}
+
+fn verse_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     let mut prev: Option<char> = None;
@@ -2530,8 +2594,7 @@ fn verse_text(s: &str, lead: bool) -> String {
         let after = tail.trim_start_matches('\u{a0}');
         let count = (tail.len() - after.len()) / '\u{a0}'.len_utf8();
         let blank = |c: Option<char>| matches!(c, Some(' ' | '\t'));
-        let first = lead && at == 0 && out.is_empty();
-        if !blank(prev) && !blank(after.chars().next()) && (count > 1 || first) {
+        if !blank(prev) && !blank(after.chars().next()) && count > 1 {
             out.push_str(&" ".repeat(count));
         } else {
             out.push_str(&tail[..tail.len() - after.len()]);
