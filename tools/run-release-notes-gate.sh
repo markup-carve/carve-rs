@@ -28,6 +28,20 @@ fi
 
 release="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
   | jq -cs --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | first // empty')"
+# The REST list can leave out a fresh draft for a long time; GraphQL lists it (carve-rs 0.1.15).
+if [ -z "$release" ]; then
+  owner="${GITHUB_REPOSITORY%%/*}"
+  name="${GITHUB_REPOSITORY#*/}"
+  id="$(gh api graphql -f owner="$owner" -f name="$name" -f query='
+    query($owner: String!, $name: String!) {
+      repository(owner: $owner, name: $name) {
+        releases(first: 20, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName databaseId } }
+      }
+    }' | jq -r --arg tag "$tag" '[.data.repository.releases.nodes[] | select(.tagName == $tag) | .databaseId] | first // empty')"
+  if [ -n "$id" ]; then
+    release="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")"
+  fi
+fi
 if [ -z "$release" ]; then
   echo "::error::No release for $tag. Write its notes first."
   exit 1
