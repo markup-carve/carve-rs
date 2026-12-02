@@ -59,3 +59,22 @@ fn table_rows_split_cells_like_djot() {
         ("| `x|y` |\n", "| `x|y` |\n"),
     ]);
 }
+
+/// carve-rs#5214: nested notes keep their continuation paragraphs.
+#[test]
+fn nested_notes_keep_their_paragraphs() {
+    check(&[
+        (
+            "[^a]: a\n\n  [^m]: m\n\n   {.c}\n   [^n]: note\n\n   more\n\n  tail\n\nx[^n][^m][^a]\n",
+            "[^a]: a\n\n  tail\n\n[^m]: m\n\n  more\n\n[^n]: note\n\nx[^n][^m][^a]\n",
+        ),
+        (
+            "[^a]: a\n\n  [^m]: m\n\n   more\n\n  tail\n\nx[^m][^a]\n",
+            "[^a]: a\n\n  tail\n\n[^m]: m\n\n  more\n\nx[^m][^a]\n",
+        ),
+        (
+            "- [^a]: a\n\n    [^b]: b\n\n     c\n\n   d\n\nz[^a][^b]\n",
+            "- %%\n\n[^a]: a\n\n  d\n\n[^b]: b\n\n  c\n\nz[^a][^b]\n",
+        ),
+    ]);
+}

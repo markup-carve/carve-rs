@@ -676,6 +676,12 @@ impl<'s> TreeParser<'s> {
             marker.encode_utf16().count()
         };
         let quote_column = column(self.src, span_start.start);
+        let first_is_text = lines.first().is_some_and(|first| {
+            matches!(
+                IdentifiedBlock::new(&self.src[first.clone()]).kind,
+                Kind::Paragraph | Kind::Atom(Blankline)
+            )
+        });
         // update spans, remove indentation / container prefix
         lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
@@ -704,7 +710,12 @@ impl<'s> TreeParser<'s> {
                 Kind::ListItem { ty: Task(..), indent, .. } => {
                     whitespace.min(indent.saturating_add(2))
                 }
-                Kind::ListItem { .. } | Kind::Definition { .. } => whitespace.min(outer_width),
+                Kind::ListItem { .. } => whitespace.min(outer_width),
+                // carve-rs: djot.js compares absolute columns. Blocks opened after the marker
+                // sit at its width; otherwise a note strips the same amount from every line it
+                // continues, keeping later nested blocks in their order.
+                Kind::Definition { indent, .. } if first_is_text => whitespace.min(indent + 1),
+                Kind::Definition { .. } => whitespace.min(outer_width),
                 Kind::Fenced { indent, .. } => whitespace.min(*indent),
                 _ => panic!("non-container {k:?}"),
             };
