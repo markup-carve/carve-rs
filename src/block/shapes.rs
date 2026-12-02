@@ -748,8 +748,8 @@ fn leaf_label_end(b: &[u8], open: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut runs: Option<BacktickRuns> = None;
     let mut at = open + 1;
-    while at < end {
-        match b[at] {
+    while let Some(&c) = b.get(at).filter(|_| at < end) {
+        match c {
             b'\\' => at += 1,
             b'`' => {
                 let run = run_length(b, at, end);
@@ -773,7 +773,8 @@ fn leaf_label_end(b: &[u8], open: usize) -> Option<usize> {
 }
 
 fn run_length(b: &[u8], at: usize, end: usize) -> usize {
-    b[at..end].iter().take_while(|&&c| c == b'`').count()
+    b.get(at..end)
+        .map_or(0, |s| s.iter().take_while(|&&c| c == b'`').count())
 }
 
 enum Nearby {
@@ -785,7 +786,10 @@ enum Nearby {
 
 /// The usual one-span label finds its closer without building the index.
 fn nearby_code_run(b: &[u8], at: usize, run: usize, end: usize) -> Nearby {
-    let Some(next) = b[at + run..end].iter().position(|&c| c == b'`') else {
+    let Some(next) = b
+        .get(at + run..end)
+        .and_then(|s| s.iter().position(|&c| c == b'`'))
+    else {
         return Nearby::None;
     };
     let next = at + run + next;
@@ -806,8 +810,8 @@ impl BacktickRuns {
     fn new(b: &[u8], from: usize, end: usize) -> Self {
         let mut starts = std::collections::HashMap::<usize, (Vec<usize>, usize)>::new();
         let mut p = from;
-        while p < end {
-            if b[p] == b'`' {
+        while let Some(&c) = b.get(p).filter(|_| p < end) {
+            if c == b'`' {
                 let run = run_length(b, p, end);
                 starts.entry(run).or_default().0.push(p);
                 p += run;
