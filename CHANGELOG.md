@@ -13,6 +13,7 @@ which the published crate does not carry.
 
 ### Fixes
 
+- With raw HTML off, the heading permalink anchor stays a link instead of being escaped into visible text; only authored raw HTML is escaped, as in carve-js (markup-carve/carve-rs#5292).
 - `to_html` renders a loose bullet list, such as a blank line before a nested list, on its fast path instead of the full parser; a blank before a nested list had made 0.1.14 about 1.7x slower than 0.1.13 on such documents (markup-carve/carve#6026).
 
 ## [0.1.14] - 2026-11-12
