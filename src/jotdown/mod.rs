@@ -2238,6 +2238,8 @@ impl<'s> PrePass<'s> {
         let mut link_definitions = Map::new();
         let mut headings: Vec<Heading> = Vec::new();
         let mut used_ids: Set<String> = Set::new();
+        // Lowest suffix not yet known taken, per base id; `used_ids` only grows.
+        let mut next_suffix: Map<String, usize> = Map::new();
 
         let mut attr_prev: Vec<Vec<std::ops::Range<usize>>> = Vec::new();
         while let Some(e) = blocks.next() {
@@ -2355,7 +2357,8 @@ impl<'s> PrePass<'s> {
                         if id_auto.is_empty() {
                             id_auto.push('s');
                         }
-                        let mut num = 1;
+                        let base_len = id_auto.len();
+                        let mut num = next_suffix.get(id_auto.as_str()).copied().unwrap_or(1);
                         id_auto.push('-');
                         let i_num = id_auto.len();
                         write!(id_auto, "{num}").unwrap();
@@ -2364,6 +2367,7 @@ impl<'s> PrePass<'s> {
                             id_auto.drain(i_num..);
                             write!(id_auto, "{num}").unwrap();
                         }
+                        next_suffix.insert(id_auto[..base_len].to_string(), num);
                     }
 
                     // carve#7053: as djot.js, a heading with an authored id reserves that id, not its own.
@@ -2954,6 +2958,36 @@ mod long_inline_run_test {
     fn inline_lines_do_not_nest_iterator_calls() {
         let input = "[a [a][][x]: /u\n".repeat(32_000);
         assert!(Parser::new(&input).count() > 32_000);
+    }
+}
+
+#[cfg(test)]
+mod heading_id_suffix_test {
+    use super::Parser;
+
+    fn ids(input: &str) -> Vec<String> {
+        let html = super::html::render_to_string(Parser::new(input));
+        html.split("id=\"")
+            .skip(1)
+            .map(|rest| rest[..rest.find('"').unwrap()].to_string())
+            .collect()
+    }
+
+    #[test]
+    fn duplicate_ids_take_the_lowest_free_suffix() {
+        let input = "{#User-2}\n# User\n\n# User\n\n# User\n\n# User\n\n{#x}\n# User\n\n# User\n\n# User-1\n\n#\n\n#\n";
+        assert_eq!(
+            ids(input),
+            ["User-2", "User", "User-1", "User-3", "x", "User-4", "User-1-1", "s-1", "s-2"]
+        );
+    }
+
+    #[test]
+    fn many_duplicate_headings_stay_linear() {
+        let input = "# User\n\n".repeat(20_000);
+        let ids = ids(&input);
+        assert_eq!(ids.len(), 20_000);
+        assert_eq!(ids[19_999], "User-19999");
     }
 }
 
