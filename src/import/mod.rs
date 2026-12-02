@@ -81,6 +81,8 @@ pub(crate) struct Cx {
     source_ids: SourceTracking,
     /// Immediate children of this unwrapped element need their source identity carried.
     unwrapped_parent: Option<Id>,
+    /// carve#7347: the first and last HTML node of each text and soft break, by [`inline::TEXT_SOURCE`].
+    text_sources: Vec<(Id, Id)>,
     /// C2-M-118: the import made a figure group, so the nested-group repair runs.
     figure_groups: bool,
     /// C2-M-101: the caller's `labels`, for the generated admonition names.
@@ -189,6 +191,7 @@ impl Cx {
             break_sources: Vec::new(),
             source_ids: SourceTracking::Empty,
             unwrapped_parent: None,
+            text_sources: Vec::new(),
             figure_groups: false,
             labels: BTreeMap::new(),
         }
@@ -505,6 +508,10 @@ pub(crate) fn build(
         Some(&first) => blocks::flow(&mut cx, &top, first, blocks::Reader::DocumentChild),
         None => Vec::new(),
     };
+    if !cx.text_sources.is_empty() {
+        inline::strip_text_sources(&mut children);
+        inline::strip_text_sources(&mut cx.footnotes);
+    }
     if cx.figure_groups {
         // Before the definition probe, which reads the tree and refuses the origin marks.
         let mut notes = std::mem::take(&mut cx.footnotes);

@@ -201,6 +201,20 @@ impl Map {
         }
     }
 
+    /// Appends `key`, which sorts after every key the map holds.
+    pub(crate) fn push_last(&mut self, key: Key, value: Value) {
+        debug_assert!(self.0.last().is_none_or(|(last, _)| *last < key));
+        self.grow();
+        self.0.push((key, value));
+    }
+
+    /// Removes the last entry where its key is `key`.
+    pub(crate) fn remove_last(&mut self, key: &str) {
+        if self.0.last().is_some_and(|(last, _)| last.as_str() == key) {
+            self.0.pop();
+        }
+    }
+
     /// The index of `key`. A small map is scanned, as `view::json_field` scans a
     /// `serde_json` object: an equality test rejects on length before comparing
     /// bytes, where the binary search's ordering compares bytes at every step.

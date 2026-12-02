@@ -177,7 +177,8 @@ impl Cx {
         for &n in run {
             all.extend(self.inline(n));
         }
-        let children = self.normalize_breaks(coalesce(all), host);
+        let children = self.coalesce_sourced(all);
+        let children = self.normalize_breaks(children, host);
         let children = self.trim_inline_edges_from(children, host, run);
         if !children.is_empty() {
             if self.dom.is(host, "li") {
