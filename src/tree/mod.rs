@@ -369,7 +369,7 @@ impl<'a> Builder<'_, 'a> {
     ) -> Node<'a> {
         let title = info.title.map(|(s, e)| {
             self.inline(
-                ContentKind::Paragraph,
+                ContentKind::Label,
                 &[Piece {
                     start: s,
                     end: e,
