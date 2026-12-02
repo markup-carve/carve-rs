@@ -332,6 +332,10 @@ fn differing_field(w: &Writer<'_>, c: &Check<'_>, e: V<'_>, a: V<'_>) -> Option<
     if !(e.is_object() && a.is_object()) {
         return None;
     }
+    // C2-W-011: empty brackets spell a decorative image without a loss.
+    if ty(e) == "image" && has(e, "decorative") && super::node::trees_equal(e, a) {
+        return None;
+    }
     if ty(e) == "smart_punctuation" && ty(a) == "smart_punctuation" && s(e, "kind") != s(a, "kind")
     {
         return Some("kind".to_string());
@@ -339,6 +343,10 @@ fn differing_field(w: &Writer<'_>, c: &Check<'_>, e: V<'_>, a: V<'_>) -> Option<
     if let Some(name) = differing_node_field(w, c, e, a) {
         return name.map(str::to_string);
     }
+    differing_field_generic(w, c, e, a)
+}
+
+fn differing_field_generic(w: &Writer<'_>, c: &Check<'_>, e: V<'_>, a: V<'_>) -> Option<String> {
     let (ef, af) = (result_fields(e), result_fields(a));
     let mut first = None;
     e.each(&mut |name, field| {
