@@ -45,6 +45,14 @@ which the published crate does not carry.
 - Djot import keeps description paragraphs in tight lists, caption tabs, footnote keys, comment spaces, refused attribute lines, definition openers, note heading ids and unresolved reference links (#5025, #5031, #5033, #5050, #5057, #5075, #5085).
 - Markdown and text exports keep heading whitespace and gaps, caption hashes, heading slugs, title attributes, headerless alignment, list alternation, bare autolinks and unresolved attributes, and write emphasis runs and underscores only where every reader pairs them (#5029, #5032, #5040, #5053, #5062, #5065, #5071, #5074, #5080).
 
+- HTML, GFM, Markdown and Djot import keep spellable references, footnotes, figures, tasks, source ranges, attributes and 0.1-compatible carriers (#5283, #5276, #5278, #5274, #5275, #5272, #5270, #5271, #5266, #5267, #5265, #5264, #5262, #5254, #5258, #5251, #5247, #5248, #5246, #5245, #5240, #5235, #5242, #5237, #5238, #5236, #5233, #5225, #5224, #5187, #5200, #5170, #5173, #5172, #5167, #5135, #5151, #5145, #5139, #5138, #5128, #5129, #5126, #5108, #5112, #5110, #5113, #5111, #5107, #5103, #5097, #5089).
+- Markdown and text exports preserve list boundaries, inline marks, rendered headings and loss reports, with a bounded derived-text walk (#5227, #5171, #5163, #5134, #5102, #5092).
+- The canonical writer keeps escaped labels, list markers, table cells and all sibling loss reports through repair and read-back (#5282, #5263, #5259, #5250, #5165, #5144, #5104, #5106, #5093, #5096).
+- Diagnostics report source-owned import and render losses, including reference destinations and nested hosts (#5158, #5124).
+- Rendering and parsing keep line-block spaces, extension labels, TOC output, table wraps and captions under their owning blocks (#5273, #5269, #5261, #5257, #5252, #5249, #5234, #5232, #5231, #5109, #4316).
+- Tree reading and the command line handle replacement characters, help and invalid file paths without losing diagnostics (#5228, #5132, #5105).
+- MathML fallback text keeps line breaks, include processing terminates on FIFOs, and ordinary loose lists remain on the fast layout path (#5280, #5137, #4309).
+
 ## [0.1.14] - 2026-11-12
 
 Carve 0.1.14 follows the current spec pin, improves public parsing, and fixes layout, inline and import behavior.
