@@ -1,0 +1,269 @@
+//! C2-H-186: a collapsed or shortcut carrier is accepted only if its spelling
+//! reads back with the imported key and form.
+
+use super::Cx;
+use super::dom::Id;
+use super::inline::ty;
+use super::value::Value;
+use std::collections::HashSet;
+
+struct Candidate {
+    id: Id,
+    form: String,
+    node: serde_json::Value,
+}
+
+pub(super) fn strip_carrier_ids(value: &mut Value) {
+    match value {
+        Value::Array(children) => {
+            for child in children {
+                strip_carrier_ids(child);
+            }
+        }
+        Value::Object(map) => {
+            map.remove("__carrierId");
+            for child in map.values_mut() {
+                strip_carrier_ids(child);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The finished imported tree is the source of the probe. A carrier id is a
+/// temporary importer field and is removed before the tree reaches its reader.
+fn collect(value: &mut Value, found: &mut Vec<Candidate>) {
+    match value {
+        Value::Array(children) => {
+            for child in children {
+                collect(child, found);
+            }
+        }
+        Value::Object(map) => {
+            for child in map.values_mut() {
+                collect(child, found);
+            }
+            if let Some(id) = map
+                .get("__carrierId")
+                .and_then(Value::as_u64)
+                .and_then(|id| Id::try_from(id).ok())
+            {
+                let mut copy = map.clone();
+                copy.remove("__carrierId");
+                let mut node = Value::Object(copy);
+                strip_carrier_ids(&mut node);
+                let node = node.to_json();
+                let form = node
+                    .get("refForm")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("full")
+                    .to_string();
+                found.push(Candidate { id, form, node });
+            }
+        }
+        _ => {}
+    }
+}
+
+fn plain_spelling(candidate: &Candidate, defined: &HashSet<String>) -> bool {
+    let node = &candidate.node;
+    let label = if node.get("type").and_then(serde_json::Value::as_str) == Some("image") {
+        node.get("alt").and_then(serde_json::Value::as_str)
+    } else {
+        node.get("children")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|items| {
+                let only = items.as_slice().first()?;
+                (items.len() == 1
+                    && only.get("type").and_then(serde_json::Value::as_str) == Some("text"))
+                .then(|| only.get("value").and_then(serde_json::Value::as_str))
+                .flatten()
+            })
+    };
+    let key = node
+        .get("key")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    label == Some(key)
+        && !key.is_empty()
+        && key.chars().all(|c| c.is_alphanumeric() || c == ' ')
+        && !key.starts_with(' ')
+        && !key.ends_with(' ')
+        && !key.contains("  ")
+        && (candidate.form != "shortcut" || defined.contains(key))
+}
+
+fn probe_node(candidate: &Candidate) -> serde_json::Value {
+    let node = &candidate.node;
+    if node.get("type").and_then(serde_json::Value::as_str) == Some("image") {
+        let mut probe = serde_json::json!({"type":"image","key":node.get("key"),
+            "namespace":"link","refForm":node.get("refForm")});
+        if let (Some(alt), Some(fields)) = (node.get("alt"), probe.as_object_mut()) {
+            fields.insert("alt".into(), alt.clone());
+        }
+        probe
+    } else {
+        serde_json::json!({"type":"link","children":node.get("children"),"key":node.get("key"),
+            "namespace":"link","refForm":node.get("refForm")})
+    }
+}
+
+/// One write and parse for all candidates keeps the check linear in the
+/// document's size. A failed batch falls back to individual probes.
+fn read_back(candidates: &[&Candidate], defined: &HashSet<String>) -> Vec<bool> {
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let mut children: Vec<serde_json::Value> = candidates.iter().map(|candidate| {
+        serde_json::json!({"type":"paragraph","children":[{"type":"text","value":"a "},probe_node(candidate)]})
+    }).collect();
+    children.extend(defined.iter().map(|key| {
+        serde_json::json!({
+            "type":"link_reference_definition","key":key,"namespace":"link","href":"/"
+        })
+    }));
+    let probe = serde_json::json!({"type":"document","astVersion":"2.0","children":children});
+    let (source, losses) = crate::write::write_value(&probe, &crate::write::Settings::default());
+    let Some(parsed) = crate::write::parse_plain(&source) else {
+        return fallback(candidates, defined);
+    };
+    let Some(blocks) = parsed.get("children").and_then(serde_json::Value::as_array) else {
+        return fallback(candidates, defined);
+    };
+    if blocks.len() != children.len() {
+        return fallback(candidates, defined);
+    }
+    let mut lost = HashSet::new();
+    for entry in losses
+        .iter()
+        .filter(|entry| crate::write::has_loss(std::slice::from_ref(entry)))
+    {
+        let Some(index) = entry
+            .path
+            .as_deref()
+            .and_then(|path| path.split('/').nth(2))
+            .and_then(|index| index.parse::<usize>().ok())
+        else {
+            return fallback(candidates, defined);
+        };
+        lost.insert(index);
+    }
+    candidates
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| {
+            let block = blocks.get(index);
+            let read = block
+                .and_then(|block| block.get("children"))
+                .and_then(serde_json::Value::as_array)
+                .and_then(|children| children.get(1));
+            !lost.contains(&index)
+                && block
+                    .and_then(|block| block.get("type"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("paragraph")
+                && read.and_then(|node| node.get("type")) == candidate.node.get("type")
+                && read.and_then(|node| node.get("key")) == candidate.node.get("key")
+                && read.and_then(|node| node.get("refForm")) == candidate.node.get("refForm")
+        })
+        .collect()
+}
+
+fn fallback(candidates: &[&Candidate], defined: &HashSet<String>) -> Vec<bool> {
+    if candidates.len() == 1 {
+        return vec![false];
+    }
+    candidates
+        .iter()
+        .map(|candidate| {
+            read_back(&[*candidate], defined)
+                .first()
+                .copied()
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+/// Repair by carrier id after the probe; return whether this node is a
+/// shortcut image newly made full, so its lone paragraph gets the image role.
+fn repair(value: &mut Value, repaired: &HashSet<Id>) -> bool {
+    match value {
+        Value::Array(children) => {
+            for child in children {
+                repair(child, repaired);
+            }
+            false
+        }
+        Value::Object(map) => {
+            let id = map.remove("__carrierId").and_then(|v| v.as_u64());
+            let mut image_repaired = false;
+            if let Some(children) = map.get_mut("children").and_then(Value::as_array_mut) {
+                for child in children.iter_mut() {
+                    image_repaired |= repair(child, repaired);
+                }
+                if image_repaired
+                    && children.len() == 1
+                    && map.get("role").is_none()
+                    && map.get("type").and_then(Value::as_str) == Some("paragraph")
+                {
+                    map.insert("role".into(), "image".into());
+                }
+            }
+            for (key, child) in map.iter_mut() {
+                if key.as_str() != "children" {
+                    repair(child, repaired);
+                }
+            }
+            if id
+                .and_then(|id| Id::try_from(id).ok())
+                .is_some_and(|id| repaired.contains(&id))
+            {
+                let shortcut_image = map.get("type").and_then(Value::as_str) == Some("image")
+                    && map.get("refForm").and_then(Value::as_str) == Some("shortcut");
+                map.insert("refForm".into(), "full".into());
+                shortcut_image
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn spell_reference_forms(cx: &mut Cx, all: &mut [Value]) {
+    let mut found = Vec::new();
+    for node in all.iter_mut() {
+        collect(node, &mut found);
+    }
+    if found.is_empty() {
+        return;
+    }
+    let defined: HashSet<String> = all
+        .iter()
+        .filter(|node| ty(node) == "link_reference_definition")
+        .filter_map(|node| node["key"].as_str().map(str::to_string))
+        .collect();
+    let tested: Vec<&Candidate> = found
+        .iter()
+        .filter(|candidate| !plain_spelling(candidate, &defined))
+        .collect();
+    let spelled = read_back(&tested, &defined);
+    let mut repaired = HashSet::new();
+    for (candidate, ok) in tested.iter().zip(spelled) {
+        if ok {
+            continue;
+        }
+        cx.ignored_carrier(
+            candidate.id,
+            &format!("data-carve-ref-{}", candidate.form),
+            &format!(
+                "the text does not spell the key as a {} reference",
+                candidate.form
+            ),
+        );
+        repaired.insert(candidate.id);
+    }
+    for node in all.iter_mut() {
+        repair(node, &repaired);
+    }
+}

@@ -7,6 +7,7 @@ pub(crate) mod attrs;
 mod blocks;
 pub(crate) mod dom;
 mod figure_repair;
+mod forms;
 mod inline;
 mod list_table;
 mod notes;
@@ -70,6 +71,8 @@ pub(crate) struct Cx {
     probe_reads: Option<(Id, Vec<Id>)>,
     /// C2-H-186: the `<li>` elements a bare run gave a paragraph.
     bare_items: HashSet<Id>,
+    /// A collapsed or shortcut HTML carrier reached the tree.
+    reference_forms: usize,
     /// C2-M-101: the `tabsGroup` and `codeGroup` labels the HTML was rendered with.
     group_labels: [String; 2],
     /// carve#7250: the `<br>` of each attributed hard break, indexed by its [`inline::BREAK_SOURCE`].
@@ -181,6 +184,7 @@ impl Cx {
             probe_skip: None,
             probe_reads: None,
             bare_items: HashSet::new(),
+            reference_forms: 0,
             group_labels: ["tabsGroup", "codeGroup"].map(|key| label(None, key)),
             break_sources: Vec::new(),
             source_ids: SourceTracking::Empty,
@@ -516,6 +520,9 @@ pub(crate) fn build(
         inline::strip_sources(&mut all);
     }
     if edges == Edges::Html {
+        if cx.reference_forms > 0 {
+            forms::spell_reference_forms(&mut cx, &mut all);
+        }
         fill_empty_notes(&mut all);
     }
     let tree = document_of(&cx, all);

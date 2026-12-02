@@ -2161,12 +2161,10 @@ impl Cx {
         if self.dom.is(id, "img") {
             // A denied `src` leaves the alt text or nothing, no image (C2-M-069).
             let children = self.html_image(id);
-            return match children.as_slice() {
-                [] => Vec::new(),
-                [only] if ty(only) == "image" => {
-                    vec![with_role("paragraph", "image", children)]
-                }
-                _ => vec![run_paragraph(children)],
+            return if children.is_empty() {
+                Vec::new()
+            } else {
+                vec![run_paragraph(children)]
             };
         }
         let children = self.inline(id);
@@ -2434,6 +2432,11 @@ pub(crate) fn rebuilt_definitions(cx: &Cx, children: &[Value]) -> Vec<Value> {
     );
     probe_children.extend(cx.footnotes.iter().cloned());
     super::inline::strip_sources(&mut probe_children);
+    if cx.reference_forms > 0 {
+        for node in &mut probe_children {
+            super::forms::strip_carrier_ids(node);
+        }
+    }
     let probe = super::document_of(cx, probe_children);
     let found = resolve_probe(&probe)
         .map(|resolved| {

@@ -63,6 +63,23 @@ fn blank_label(label: Label<'_>) -> bool {
     }
 }
 
+/// A plain label identical to its key cannot change its fold when written.
+fn plain_key_label(label: Label<'_>, key: &str) -> bool {
+    let text = match label {
+        Label::Text(text) => text,
+        Label::Inlines(children) => match children {
+            [only] if ty(only) == "text" => only.get("value").and_then(Value::as_str),
+            _ => None,
+        },
+    };
+    text == Some(key)
+        && !key.is_empty()
+        && key.chars().all(|c| c.is_alphanumeric() || c == ' ')
+        && !key.starts_with(' ')
+        && !key.ends_with(' ')
+        && !key.contains("  ")
+}
+
 pub(crate) fn text(value: &str) -> Value {
     let mut m = node("text");
     let value = if value.contains('\0') {
@@ -1213,6 +1230,16 @@ impl Cx {
         "full"
     }
 
+    /// A plain exact label needs no probe. A shortcut also needs a definition
+    /// that C2-H-198 cannot omit for a heading lookup.
+    fn plain_reference_form(&self, key: &str, form: &str, label: Label<'_>) -> bool {
+        plain_key_label(label, key)
+            && (form == "collapsed"
+                || (form == "shortcut"
+                    && !self.anchor_keys.contains(key)
+                    && self.definitions.iter().any(|(defined, _)| defined == key)))
+    }
+
     fn reference_fault(
         &self,
         id: Id,
@@ -1277,6 +1304,9 @@ impl Cx {
         if let Some((key, _)) = &reference {
             self.define(key, safe.as_deref(), id);
         }
+        let plain_form = reference.as_ref().is_some_and(|(key, form)| {
+            self.plain_reference_form(key, form, Label::Inlines(&children))
+        });
         // C2-M-051: a link that falls back to a span keeps its `title` as an attribute of the span.
         let span = safe.is_none() && reference.is_none();
         let mut m = node("link");
@@ -1295,6 +1325,10 @@ impl Cx {
             m.insert("key".into(), key.clone().into());
             m.insert("namespace".into(), "link".into());
             m.insert("refForm".into(), (*form).into());
+            if self.edges == super::Edges::Html && *form != "full" && !plain_form {
+                m.insert("__carrierId".into(), id.into());
+                self.reference_forms += 1;
+            }
         }
         let dropped: &[&str] = if span { &["href"] } else { &["href", "title"] };
         self.attrs(id, dropped, false).apply(&mut m);
@@ -1312,6 +1346,9 @@ impl Cx {
         if let Some((key, _)) = &reference {
             self.define(key, safe.as_deref(), id);
         }
+        let plain_form = reference.as_ref().is_some_and(|(key, form)| {
+            self.plain_reference_form(key, form, Label::Text(alt.as_deref()))
+        });
         // C2-M-050: an absent `src` keeps the image; only a denied one falls back to its alt text (C2-M-051).
         if present && safe.is_none() && reference.is_none() {
             return self.denied_image(id, long_safe.is_some());
@@ -1330,6 +1367,10 @@ impl Cx {
             m.insert("key".into(), key.clone().into());
             m.insert("namespace".into(), "link".into());
             m.insert("refForm".into(), (*form).into());
+            if self.edges == super::Edges::Html && *form != "full" && !plain_form {
+                m.insert("__carrierId".into(), id.into());
+                self.reference_forms += 1;
+            }
         }
         if let Some(l) = long_safe {
             let link = obj! { "type" => "link", "href" => l.clone(), "children" => arr![text(&l)] };
