@@ -830,10 +830,14 @@ fn named_div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
 /// C2-W-053: `^`, one space and the content, directly below the block.
 fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flags: u32) {
     let Some(node) = node else { return };
+    let blocks = children(node);
+    if blocks.is_empty() {
+        lose(w, node, None);
+        return;
+    }
     if has(node, "short") {
         lose(w, node, Some("short"));
     }
-    let blocks = children(node);
     if blocks.len() != 1 {
         lose(w, node, None);
     }
@@ -853,6 +857,10 @@ fn trailing_comments(nodes: Arr<'_>) -> usize {
         .count()
 }
 
+fn has_caption(node: V<'_>) -> bool {
+    caption(node).is_some_and(|cap| !children(cap).is_empty())
+}
+
 fn figure_group<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     if flags & IN_FIGURE_GROUP != 0 {
         lose(w, node, None);
@@ -860,10 +868,10 @@ fn figure_group<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     attribute_line(w, node, prefix, &BlockParts::default());
     let kids = children(node);
     let cap = caption(node);
-    let after = if cap.is_none() {
-        0
-    } else {
+    let after = if has_caption(node) {
         trailing_comments(kids)
+    } else {
+        0
     };
     let split = kids.len() - after;
     let (inside, late) = (kids.slice(0, split).unwrap_or(kids), kids.from(split));
@@ -1157,8 +1165,7 @@ const OPEN_CONTAINERS: &[&str] = &[
 /// Whether a comment-only line directly below `node` would be read into it.
 fn takes_line_below(w: &Writer<'_>, node: V<'_>) -> bool {
     let t = ty(node);
-    if matches!(t, "paragraph" | "heading" | "definition_term" | "table") || caption(node).is_some()
-    {
+    if matches!(t, "paragraph" | "heading" | "definition_term" | "table") || has_caption(node) {
         return true;
     }
     if !LAZY_CONTAINERS.contains(&t) || is_fenced(w, node) {
@@ -1195,7 +1202,7 @@ fn last_fence<'t>(
         at = children(at).last()?;
     }
     // A caption line stands below the closer, so the fence is not the last line.
-    if caption(at).is_some() {
+    if has_caption(at) {
         return None;
     }
     (matches!(ty(at), "code_block" | "raw_block")
@@ -1204,7 +1211,7 @@ fn last_fence<'t>(
 }
 
 fn is_open_colon(w: &Writer<'_>, node: V<'_>) -> bool {
-    caption(node).is_none()
+    !has_caption(node)
         && (matches!(ty(node), "div" | "admonition" | "line_block")
             || (ty(node) == "block_quote" && is_fenced(w, node)))
 }
@@ -1230,7 +1237,7 @@ fn is_region_marker(node: V<'_>) -> bool {
 
 fn blank_lines_before_comment(w: &mut Writer<'_>, before: V<'_>, node: V<'_>) -> usize {
     if ty(before) == "code_block"
-        && caption(before).is_some()
+        && has_caption(before)
         && ty(node) == "comment"
         && s(node, "form") == Some("line")
     {
@@ -1594,7 +1601,7 @@ fn write_siblings<'t>(
         );
         mark_fence_before_comment(w, node, nodes.get(at + 1));
         let written = w.lines.len();
-        if ty(node) == "code_block" && caption(node).is_some() {
+        if ty(node) == "code_block" && has_caption(node) {
             at = captioned_code(w, nodes, at, prefix, flags);
         } else if let Some(&column_0) = w.indented.get(&id(node)) {
             // C2-W-155: one space in; an attribute line at column 0 closes the container above. C2-W-122: one written
