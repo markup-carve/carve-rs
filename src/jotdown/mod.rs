@@ -2323,19 +2323,19 @@ impl<'s> PrePass<'s> {
                                 id_auto.push('-');
                             }
                             inline::EventKind::Atom(inline::Atom::Quote {
-                                paired: false, ..
+                                ty, paired: false, ..
                             }) => {
                                 // djot.js keeps an unpaired source quote in heading text,
                                 // but a paired quote bounds content without adding text.
-                                let quote = &src[ev.span];
-                                text.push_str(quote);
-                                if quote == "'" {
-                                    id_auto.push('\'');
-                                    last_delimiter = false;
-                                } else if !last_delimiter {
-                                    id_auto.push('-');
-                                    last_delimiter = true;
-                                }
+                                // An explicit quote event spans its brace too; only the
+                                // represented quote contributes to the text and id.
+                                let quote = match ty {
+                                    inline::QuoteType::Single => '\'',
+                                    inline::QuoteType::Double => '"',
+                                };
+                                text.push(quote);
+                                id_auto.push(quote);
+                                last_delimiter = false;
                             }
                             _ => {}
                         });
