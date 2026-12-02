@@ -42,6 +42,12 @@ pub(super) fn html_span(value: Option<&str>, maximum: i64) -> Option<i64> {
 /// display formula has the role `math`.
 fn run_paragraph(children: Vec<Value>) -> Value {
     if let [only] = children.as_slice()
+        && ty(only) == "image"
+        && only["refForm"] != "shortcut"
+    {
+        return with_role("paragraph", "image", children);
+    }
+    if let [only] = children.as_slice()
         && ty(only) == "math"
         && only["display"] == true
         // C2-B-198: a math block is one display math line, so a formula with a line break stays a plain paragraph.
@@ -494,13 +500,8 @@ impl Cx {
 
     fn paragraph_element(&mut self, id: Id) -> Value {
         let children = self.inline_children(id);
-        // C2-H-020: a block image keeps its `<p>`. C2-B-197: a shortcut never is one.
-        let image = matches!(children.as_slice(), [only] if ty(only) == "image" && only["refForm"] != "shortcut");
-        let mut base = if image {
-            with_role("paragraph", "image", children)
-        } else {
-            run_paragraph(children)
-        };
+        // A transparent inline carrier can leave a single block image (C2-M-050).
+        let mut base = run_paragraph(children);
         let mapped = self.attrs(id, &[], true);
         if let Some(m) = base.as_object_mut() {
             mapped.apply(m);
