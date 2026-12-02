@@ -31,13 +31,16 @@ fn losses(input: &str) -> Vec<(String, usize, usize, usize)> {
         .collect()
 }
 
+/// Input, written Carve, and each loss as (line, start offset, end offset).
+type Case = (&'static str, &'static str, &'static [(usize, usize, usize)]);
+
 fn block(line: usize, start: usize, end: usize) -> (String, usize, usize, usize) {
     ("block_attributes".into(), line, start, end)
 }
 
 #[test]
 fn a_group_stays_in_its_container() {
-    let cases: &[(&str, &str, &[(usize, usize, usize)])] = &[
+    let cases: &[Case] = &[
         (
             "::: box\n{.a}\n:::\n\nnext\n",
             "::: box\n\n:::\n\nnext\n",
