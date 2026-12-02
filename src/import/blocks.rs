@@ -725,12 +725,35 @@ impl Cx {
             let children = self.block_children(item);
             self.footnotes.push(obj! { "type" => "footnote", "key" => key, "namespace" => "footnote", "children" => children });
         }
-        self.notes_directive(id)
+        let parts = self.titled(id);
+        let index = parts
+            .rest
+            .iter()
+            .position(|&c| c == ordered)
+            .unwrap_or(parts.rest.len());
+        let mut before: Vec<Id> = parts
+            .rest
+            .get(..index)
+            .unwrap_or(&[])
+            .iter()
+            .copied()
+            .filter(|&c| self.heading_level(c).is_none())
+            .collect();
+        // The renderer's rule immediately before the list is structural; any earlier rule is ordinary content.
+        if let Some(last) = before.iter().rposition(|&c| !self.dom.is_blank(c))
+            && before.get(last).is_some_and(|&c| self.dom.is(c, "hr"))
+        {
+            before.remove(last);
+        }
+        let after = parts.rest.get(index + 1..).unwrap_or(&[]).to_vec();
+        let mut out = self.flow_of(&before, id, Reader::Block);
+        out.extend(self.notes_directive(id, &parts));
+        out.extend(self.flow_of(&after, id, Reader::Block));
+        out
     }
 
     /// C2-H-093, C2-H-158: a top-level `::: footnotes` directive places the section.
-    fn notes_directive(&mut self, id: Id) -> Vec<Value> {
-        let parts = self.titled(id);
+    fn notes_directive(&mut self, id: Id, parts: &Titled) -> Vec<Value> {
         // C2-H-158, C2-M-082: only a top-level directive places the section, so a nested one moves to the end, reported.
         let Some(behind) = self.placement(id) else {
             self.report(
