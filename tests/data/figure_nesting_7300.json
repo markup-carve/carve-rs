@@ -1,0 +1,947 @@
+{
+ "source": "markup-carve/carve e9b93db76 spec/0.2/conformance (carve#7312)",
+ "cases": [
+  {
+   "id": "CC-2736",
+   "html": "<figure><figure><p>x</p></figure><figcaption>z</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "x"
+         }
+        ]
+       }
+      ],
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "z"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": "::: figure\nx\n:::\n^ z\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "CC-2737",
+   "html": "<figure><figure><p>x</p><figcaption>y</figcaption></figure></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "x"
+         }
+        ]
+       }
+      ],
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "y"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": "::: figure\nx\n:::\n^ y\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "CC-2738",
+   "html": "<figure id=\"o\"><figure class=\"g\"><p>x</p><p>w</p></figure><figcaption>z</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "x"
+         }
+        ]
+       },
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "w"
+         }
+        ]
+       }
+      ],
+      "attrs": {
+       "id": "o",
+       "classes": [
+        "g"
+       ]
+      },
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "z"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": "{#o .g}\n::: figure\nx\n\nw\n:::\n^ z\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "CC-2739",
+   "html": "<figure><figure><img src=\"a.png\" alt=\"a\"><img src=\"b.png\" alt=\"b\"><figcaption>row 1</figcaption></figure><figure><img src=\"c.png\" alt=\"c\"><img src=\"d.png\" alt=\"d\"><figcaption>row 2</figcaption></figure><figcaption>All</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "image",
+            "src": "a.png",
+            "alt": "a"
+           }
+          ],
+          "role": "image"
+         },
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "image",
+            "src": "b.png",
+            "alt": "b"
+           }
+          ],
+          "role": "image"
+         },
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "row 1"
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "figure"
+         ]
+        }
+       },
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "image",
+            "src": "c.png",
+            "alt": "c"
+           }
+          ],
+          "role": "image"
+         },
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "image",
+            "src": "d.png",
+            "alt": "d"
+           }
+          ],
+          "role": "image"
+         },
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "row 2"
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "figure"
+         ]
+        }
+       }
+      ],
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "All"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": ":::: figure\n{.figure}\n:::\n![a](a.png)\n\n![b](b.png)\n\nrow 1\n:::\n\n{.figure}\n:::\n![c](c.png)\n\n![d](d.png)\n\nrow 2\n:::\n::::\n^ All\n",
+    "diagnostics": [
+     {
+      "code": "import-structure-repaired",
+      "line": 1,
+      "column": 9
+     },
+     {
+      "code": "import-structure-repaired",
+      "line": 1,
+      "column": 106
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "CC-2740",
+   "html": "<figure class=\"carve-figure-group\"><figure class=\"carve-figure-panel\"><p>x</p></figure><figcaption>G</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "x"
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "figure"
+         ]
+        }
+       }
+      ],
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "G"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": ":::: figure\n{.figure}\n:::\nx\n:::\n::::\n^ G\n",
+    "diagnostics": [
+     {
+      "code": "import-structure-repaired",
+      "line": 1,
+      "column": 36
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "CC-2741",
+   "html": "<figure class=\"carve-figure-group\"><figure class=\"carve-figure-panel\"><img src=\"a.png\" alt=\"a\"><figcaption>a</figcaption></figure><blockquote><figure><p>x</p><figcaption>y</figcaption></figure></blockquote><figcaption>G</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "image",
+          "src": "a.png",
+          "alt": "a"
+         }
+        ],
+        "role": "image",
+        "caption": {
+         "type": "caption",
+         "children": [
+          {
+           "type": "paragraph",
+           "children": [
+            {
+             "type": "text",
+             "value": "a"
+            }
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "type": "block_quote",
+        "children": [
+         {
+          "type": "div",
+          "children": [
+           {
+            "type": "paragraph",
+            "children": [
+             {
+              "type": "text",
+              "value": "x"
+             }
+            ]
+           },
+           {
+            "type": "paragraph",
+            "children": [
+             {
+              "type": "text",
+              "value": "y"
+             }
+            ]
+           }
+          ],
+          "attrs": {
+           "classes": [
+            "figure"
+           ]
+          }
+         }
+        ]
+       }
+      ],
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "G"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": ":::: figure\n![a](a.png)\n^ a\n\n> {.figure}\n> :::\n> x\n>\n> y\n> :::\n::::\n^ G\n",
+    "diagnostics": [
+     {
+      "code": "import-structure-repaired",
+      "line": 1,
+      "column": 143
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "CC-2742",
+   "html": "<figure><figure><p>x</p><figcaption>y</figcaption></figure><figure><figure><p>u</p><figcaption>v</figcaption></figure><p>w</p></figure><figcaption>z</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "x"
+           }
+          ]
+         },
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "y"
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "figure"
+         ]
+        }
+       },
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "div",
+          "children": [
+           {
+            "type": "paragraph",
+            "children": [
+             {
+              "type": "text",
+              "value": "u"
+             }
+            ]
+           },
+           {
+            "type": "paragraph",
+            "children": [
+             {
+              "type": "text",
+              "value": "v"
+             }
+            ]
+           }
+          ],
+          "attrs": {
+           "classes": [
+            "figure"
+           ]
+          }
+         },
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "w"
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "figure"
+         ]
+        }
+       }
+      ],
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "z"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": "::::: figure\n{.figure}\n:::\nx\n\ny\n:::\n\n{.figure}\n::::\n{.figure}\n:::\nu\n\nv\n:::\n\nw\n::::\n:::::\n^ z\n",
+    "diagnostics": [
+     {
+      "code": "import-structure-repaired",
+      "line": 1,
+      "column": 9
+     },
+     {
+      "code": "import-structure-repaired",
+      "line": 1,
+      "column": 60
+     },
+     {
+      "code": "import-structure-repaired",
+      "line": 1,
+      "column": 68
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "CC-2743",
+   "html": "<figure class=\"carve-figure-group\"><figure id=\"n\" class=\"carve-figure-group k\" lang=\"de\"><figure class=\"carve-figure-panel\"><img src=\"a.png\" alt=\"a\"></figure><figcaption>in</figcaption></figure><p>p</p><figcaption>out</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "image",
+            "src": "a.png",
+            "alt": "a"
+           }
+          ],
+          "role": "image"
+         },
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "in"
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "id": "n",
+         "classes": [
+          "figure",
+          "k"
+         ]
+        },
+        "lang": "de"
+       },
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "p"
+         }
+        ]
+       }
+      ],
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "out"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": ":::: figure\n{#n .figure .k :de}\n:::\n![a](a.png)\n\nin\n:::\n\np\n::::\n^ out\n",
+    "diagnostics": [
+     {
+      "code": "import-structure-repaired",
+      "line": 1,
+      "column": 36
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "CC-2744",
+   "html": "<figure class=\"carve-figure-group\"><figure><figure><p>x</p></figure></figure></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "x"
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "figure"
+         ]
+        }
+       }
+      ]
+     }
+    ],
+    "carve": ":::: figure\n{.figure}\n:::\nx\n:::\n::::\n",
+    "diagnostics": [
+     {
+      "code": "import-structure-repaired",
+      "line": 1,
+      "column": 36
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-html-66",
+   "html": "<figure class=\"wide\"><figure class=\"carve-figure-group\"><figure class=\"carve-figure-panel\"><img src=\"a.png\" alt=\"a\"><figcaption>a</figcaption></figure><figcaption>G</figcaption></figure></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "image",
+          "src": "a.png",
+          "alt": "a"
+         }
+        ],
+        "role": "image",
+        "caption": {
+         "type": "caption",
+         "children": [
+          {
+           "type": "paragraph",
+           "children": [
+            {
+             "type": "text",
+             "value": "a"
+            }
+           ]
+          }
+         ]
+        }
+       }
+      ],
+      "attrs": {
+       "classes": [
+        "wide"
+       ]
+      },
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "G"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": "{.wide}\n::: figure\n![a](a.png)\n^ a\n:::\n^ G\n"
+   }
+  },
+  {
+   "id": "import-html-67",
+   "html": "<figure><figure><p>x</p><figcaption>y</figcaption></figure><figcaption>z</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "x"
+           }
+          ]
+         },
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "y"
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "figure"
+         ]
+        }
+       }
+      ],
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "z"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": ":::: figure\n{.figure}\n:::\nx\n\ny\n:::\n::::\n^ z\n",
+    "diagnostics": [
+     "import-structure-repaired"
+    ]
+   }
+  },
+  {
+   "id": "import-html-68",
+   "html": "<figure class=\"wp-block-gallery\"><figure class=\"wp-block-image\"><a href=\"a.jpg\"><img src=\"a.jpg\" alt=\"a\"></a></figure><figure class=\"wp-block-image\"><img src=\"b.jpg\" alt=\"b\"><figcaption>B</figcaption></figure><figcaption>Gallery</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "link",
+            "href": "a.jpg",
+            "children": [
+             {
+              "type": "image",
+              "src": "a.jpg",
+              "alt": "a"
+             }
+            ]
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "figure",
+          "wp-block-image"
+         ]
+        }
+       },
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "image",
+          "src": "b.jpg",
+          "alt": "b"
+         }
+        ],
+        "role": "image",
+        "attrs": {
+         "classes": [
+          "wp-block-image"
+         ]
+        },
+        "caption": {
+         "type": "caption",
+         "children": [
+          {
+           "type": "paragraph",
+           "children": [
+            {
+             "type": "text",
+             "value": "B"
+            }
+           ]
+          }
+         ]
+        }
+       }
+      ],
+      "attrs": {
+       "classes": [
+        "wp-block-gallery"
+       ]
+      },
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "Gallery"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": "{.wp-block-gallery}\n:::: figure\n{.figure .wp-block-image}\n:::\n[![a](a.jpg)](a.jpg)\n:::\n\n{.wp-block-image}\n![b](b.jpg)\n^ B\n::::\n^ Gallery\n",
+    "diagnostics": [
+     "import-structure-repaired"
+    ]
+   }
+  },
+  {
+   "id": "import-html-69",
+   "html": "<figure class=\"carve-figure-group\"><figure class=\"carve-figure-group\"><figure class=\"carve-figure-panel\"><img src=\"a.png\" alt=\"a\"><figcaption>a</figcaption></figure><figcaption>inner</figcaption></figure><figcaption>outer</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "figure_group",
+      "children": [
+       {
+        "type": "div",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "image",
+            "src": "a.png",
+            "alt": "a"
+           }
+          ],
+          "role": "image",
+          "caption": {
+           "type": "caption",
+           "children": [
+            {
+             "type": "paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "a"
+              }
+             ]
+            }
+           ]
+          }
+         },
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "inner"
+           }
+          ]
+         }
+        ],
+        "attrs": {
+         "classes": [
+          "figure"
+         ]
+        }
+       }
+      ],
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "outer"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ],
+    "carve": ":::: figure\n{.figure}\n:::\n![a](a.png)\n^ a\n\ninner\n:::\n::::\n^ outer\n",
+    "diagnostics": [
+     "import-structure-repaired"
+    ]
+   }
+  }
+ ]
+}

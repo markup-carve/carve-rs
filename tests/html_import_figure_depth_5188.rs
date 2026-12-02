@@ -2,6 +2,8 @@
 
 use carve::api::{self, ImportOptions};
 
+// A bare `<figure>` around one figure collapses into it (carve#7300, C2-M-043), so
+// each level holds a second block to keep the tree deep.
 fn nested(open: &str, close: &str, levels: usize) -> String {
     format!("{}x{}", open.repeat(levels), close.repeat(levels))
 }
@@ -9,7 +11,7 @@ fn nested(open: &str, close: &str, levels: usize) -> String {
 #[test]
 fn figures_beyond_the_block_cap_are_refused() {
     let err = api::import_document(
-        &nested("<figure>", "</figure>", 201),
+        &nested("<figure><p>a</p>", "</figure>", 201),
         &ImportOptions::default(),
     )
     .unwrap_err();
@@ -32,6 +34,7 @@ fn raw_html_figures_beyond_the_block_cap_are_refused() {
         raw_html: true,
         ..ImportOptions::default()
     };
-    let err = api::import_document(&nested("<figure>", "</figure>", 201), &options).unwrap_err();
+    let err =
+        api::import_document(&nested("<figure><p>a</p>", "</figure>", 201), &options).unwrap_err();
     assert_eq!(err.category(), "import-input-invalid");
 }

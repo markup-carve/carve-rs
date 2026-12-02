@@ -6,6 +6,7 @@ mod align;
 pub(crate) mod attrs;
 mod blocks;
 pub(crate) mod dom;
+mod figure_repair;
 mod inline;
 mod list_table;
 mod notes;
@@ -73,6 +74,8 @@ pub(crate) struct Cx {
     group_labels: [String; 2],
     /// carve#7250: the `<br>` of each attributed hard break, indexed by its [`inline::BREAK_SOURCE`].
     break_sources: Vec<Id>,
+    /// C2-M-118: the import made a figure group, so the nested-group repair runs.
+    figure_groups: bool,
     /// C2-M-101: the caller's `labels`, for the generated admonition names.
     labels: BTreeMap<String, String>,
 }
@@ -170,6 +173,7 @@ impl Cx {
             bare_items: HashSet::new(),
             group_labels: ["tabsGroup", "codeGroup"].map(|key| label(None, key)),
             break_sources: Vec::new(),
+            figure_groups: false,
             labels: BTreeMap::new(),
         }
     }
@@ -481,10 +485,17 @@ pub(crate) fn build(
     }
     template::collect(&mut cx, &top);
     cx.ranged = inline::ranged_comments(&mut cx);
-    let children = match top.first() {
+    let mut children = match top.first() {
         Some(&first) => blocks::flow(&mut cx, &top, first, blocks::Reader::DocumentChild),
         None => Vec::new(),
     };
+    if cx.figure_groups {
+        // Before the definition probe, which reads the tree and refuses the origin marks.
+        let mut notes = std::mem::take(&mut cx.footnotes);
+        figure_repair::repair_nested_groups(&mut cx, &mut children);
+        figure_repair::repair_nested_groups(&mut cx, &mut notes);
+        cx.footnotes = notes;
+    }
     let definitions = blocks::rebuilt_definitions(&cx, &children);
     let mut all = children;
     all.extend(definitions);
