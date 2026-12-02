@@ -178,7 +178,7 @@ impl Cx {
             all.extend(self.inline(n));
         }
         let children = self.normalize_breaks(coalesce(all), host);
-        let children = self.trim_inline_edges(children, host);
+        let children = self.trim_inline_edges_from(children, host, run);
         if !children.is_empty() {
             if self.dom.is(host, "li") {
                 self.bare_items.insert(host);
@@ -2433,6 +2433,7 @@ pub(crate) fn rebuilt_definitions(cx: &Cx, children: &[Value]) -> Vec<Value> {
             .map(|(_, d)| d.clone()),
     );
     probe_children.extend(cx.footnotes.iter().cloned());
+    super::inline::strip_sources(&mut probe_children);
     let probe = super::document_of(cx, probe_children);
     let found = resolve_probe(&probe)
         .map(|resolved| {

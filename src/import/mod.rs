@@ -74,6 +74,10 @@ pub(crate) struct Cx {
     group_labels: [String; 2],
     /// carve#7250: the `<br>` of each attributed hard break, indexed by its [`inline::BREAK_SOURCE`].
     break_sources: Vec<Id>,
+    /// Private source IDs were attached to imported inlines and need removing.
+    source_ids: SourceTracking,
+    /// Immediate children of this unwrapped element need their source identity carried.
+    unwrapped_parent: Option<Id>,
     /// C2-M-118: the import made a figure group, so the nested-group repair runs.
     figure_groups: bool,
     /// C2-M-101: the caller's `labels`, for the generated admonition names.
@@ -90,6 +94,12 @@ pub(crate) enum Edges {
     Djot,
     /// `CommonMark` strips spaces and tabs at a block's edges, not U+000C.
     Markdown,
+}
+
+#[derive(Clone, Copy)]
+enum SourceTracking {
+    Empty,
+    Present,
 }
 
 /// The codes of C2-M-083.
@@ -173,6 +183,8 @@ impl Cx {
             bare_items: HashSet::new(),
             group_labels: ["tabsGroup", "codeGroup"].map(|key| label(None, key)),
             break_sources: Vec::new(),
+            source_ids: SourceTracking::Empty,
+            unwrapped_parent: None,
             figure_groups: false,
             labels: BTreeMap::new(),
         }
@@ -500,8 +512,8 @@ pub(crate) fn build(
     let mut all = children;
     all.extend(definitions);
     all.append(&mut cx.footnotes);
-    if !cx.break_sources.is_empty() {
-        inline::strip_break_sources(&mut all);
+    if matches!(cx.source_ids, SourceTracking::Present) {
+        inline::strip_sources(&mut all);
     }
     let tree = document_of(&cx, all);
     let nests = |kind: &str| {

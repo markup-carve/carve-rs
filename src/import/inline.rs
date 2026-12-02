@@ -123,11 +123,41 @@ pub(crate) fn coalesce(children: Vec<Value>) -> Vec<Value> {
             } else {
                 set_str(prev, str_of(&child).to_string());
             }
+            if let Some(m) = prev.as_object_mut() {
+                if let Some(source) = child.get(SOURCE_TRAILING) {
+                    m.insert(SOURCE_TRAILING.into(), source.clone());
+                } else {
+                    m.remove(SOURCE_TRAILING);
+                }
+            }
             continue;
         }
         out.push(child);
     }
     out
+}
+
+fn edge_byte(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r')
+}
+
+fn carries_edge_space(value: &Value) -> bool {
+    match ty(value) {
+        "soft_break" => true,
+        "text" => {
+            let bytes = str_of(value).as_bytes();
+            bytes.first().copied().is_some_and(edge_byte)
+                || bytes.last().copied().is_some_and(edge_byte)
+        }
+        _ => false,
+    }
+}
+
+fn may_trim_edges(children: &[Value]) -> bool {
+    children.first().is_some_and(carries_edge_space)
+        || children
+            .last()
+            .is_some_and(|last| carries_edge_space(last) || ty(last) == "hard_break")
 }
 
 pub(crate) fn paragraph(children: Vec<Value>) -> Value {
@@ -273,7 +303,27 @@ impl Cx {
     }
 
     /// C2-M-018, C2-M-019: whitespace and breaks at the edges of a block.
-    pub(crate) fn trim_inline_edges(&mut self, mut children: Vec<Value>, host: Id) -> Vec<Value> {
+    pub(crate) fn trim_inline_edges(&mut self, children: Vec<Value>, host: Id) -> Vec<Value> {
+        if !may_trim_edges(&children) {
+            return children;
+        }
+        let raw = if self.dom.is_element(host) {
+            self.kids(host)
+        } else {
+            vec![host]
+        };
+        self.trim_inline_edges_from(children, host, &raw)
+    }
+
+    pub(crate) fn trim_inline_edges_from(
+        &mut self,
+        mut children: Vec<Value>,
+        host: Id,
+        raw: &[Id],
+    ) -> Vec<Value> {
+        if !may_trim_edges(&children) {
+            return children;
+        }
         // CommonMark strips spaces and tabs at a block's edges, not U+000C; a
         // GFM table cell strips it (carve#7076).
         let edge: fn(char) -> bool = if self.edges == super::Edges::Markdown
@@ -283,18 +333,29 @@ impl Cx {
         } else {
             edge_space
         };
+        let first_source = children.first().and_then(|v| source_id(v, SOURCE_LEADING));
+        let last = children.last();
+        let last_source = last.and_then(|v| source_id(v, SOURCE_TRAILING));
+        let last_is_text = last.is_some_and(|v| ty(v) == "text");
         let leading = trim_leading(&mut children, edge);
         let mut dropped = Vec::new();
         let trailing = trim_trailing(&mut children, edge, &mut dropped);
         if leading || trailing {
-            let raw: Vec<Id> = if self.dom.is_element(host) {
-                self.kids(host)
+            let first_text = raw.iter().copied().find(|&id| self.dom.is_text(id));
+            let last_text = raw.iter().rev().copied().find(|&id| self.dom.is_text(id));
+            let removed_source = dropped.first().and_then(|v| source_id(v, SOURCE_TRAILING));
+            let at = if leading {
+                first_source.or(first_text).or_else(|| raw.first().copied())
+            } else if last_is_text {
+                last_source.or(last_text).or_else(|| raw.last().copied())
             } else {
-                vec![host]
+                removed_source
+                    .or(last_source)
+                    .or(last_text)
+                    .or_else(|| raw.last().copied())
             };
-            let at = if leading { raw.first() } else { raw.last() };
             self.report(
-                at.copied().unwrap_or(host),
+                at.unwrap_or(host),
                 Code::WhitespaceNormalized,
                 "Whitespace at the edge of a block removed",
             );
@@ -318,7 +379,7 @@ impl Cx {
         }
         let children = self.normalize_breaks(coalesce(all), id);
         if self.dom.tag(id).is_some_and(|t| EDGE_ELEMENTS.contains(&t)) {
-            self.trim_inline_edges(children, id)
+            self.trim_inline_edges_from(children, id, nodes)
         } else {
             children
         }
@@ -334,17 +395,39 @@ impl Cx {
         if self.probe_skip.as_ref().is_some_and(|s| s.contains(&id)) {
             return Vec::new();
         }
-        if self.dom.is_text(id) {
-            return soft_text(self.dom.text(id));
+        let mut result = if self.dom.is_text(id) {
+            soft_text(self.dom.text(id))
+        } else if self.dom.is_comment(id) {
+            self.raw_inline(id)
+        } else if self.dom.is_element(id) {
+            self.inline_element(id)
+        } else {
+            self.report(id, Code::ElementDropped, "Doctype dropped");
+            Vec::new()
+        };
+        // The source run names direct nodes. Children returned through an
+        // unwrapped parent need their identities carried into its caller.
+        if self
+            .unwrapped_parent
+            .is_none_or(|parent| self.dom.parent(id) != Some(parent))
+        {
+            return result;
         }
-        if self.dom.is_comment(id) {
-            return self.raw_inline(id);
+        for value in &mut result {
+            if carries_edge_space(value)
+                && let Some(m) = value.as_object_mut()
+            {
+                self.source_ids = super::SourceTracking::Present;
+                let source = Value::from(id);
+                if m.get(SOURCE_LEADING).is_none() {
+                    m.insert(SOURCE_LEADING.into(), source.clone());
+                }
+                if m.get(SOURCE_TRAILING).is_none() {
+                    m.insert(SOURCE_TRAILING.into(), source);
+                }
+            }
         }
-        if self.dom.is_element(id) {
-            return self.inline_element(id);
-        }
-        self.report(id, Code::ElementDropped, "Doctype dropped");
-        Vec::new()
+        result
     }
 
     /// C2-M-065, C2-M-066: a comment or raw element in inline content.
@@ -396,7 +479,10 @@ impl Cx {
             if &*tag != "html" && &*tag != "body" {
                 self.report(id, Code::ElementMapped, format!("HTML {tag} unwrapped"));
             }
-            return Some(self.inline_children(id));
+            let previous = self.unwrapped_parent.replace(id);
+            let children = self.inline_children(id);
+            self.unwrapped_parent = previous;
+            return Some(children);
         }
         // C2-M-014: a block element in inline content is a span.
         if kind == Treatment::Map && !attrs::is_block_element(&self.dom, id) {
@@ -473,6 +559,8 @@ impl Cx {
             m.insert(BREAK_SOURCE.into(), Value::Number(at));
             self.break_sources.push(id);
         }
+        self.source_ids = super::SourceTracking::Present;
+        m.insert(SOURCE_TRAILING.into(), Value::from(id));
         Value::Object(m)
     }
 
@@ -1717,6 +1805,14 @@ fn trim_trailing(
 
 /// The internal key of an attributed hard break naming its `<br>`, removed before the tree leaves the importer.
 pub(crate) const BREAK_SOURCE: &str = "\u{0}br";
+const SOURCE_LEADING: &str = "\u{0}source-leading";
+const SOURCE_TRAILING: &str = "\u{0}source-trailing";
+
+fn source_id(node: &Value, key: &str) -> Option<Id> {
+    node.get(key)
+        .and_then(Value::as_u64)
+        .and_then(|id| usize::try_from(id).ok())
+}
 
 /// The attribute names C2-M-052 kept on a hard break, in the order carve-js reports them.
 fn break_attribute_names(node: &Value) -> Vec<String> {
@@ -1751,14 +1847,16 @@ fn break_attribute_names(node: &Value) -> Vec<String> {
     names
 }
 
-/// Removes [`BREAK_SOURCE`] from every hard break below `nodes`.
-pub(crate) fn strip_break_sources(nodes: &mut [Value]) {
+/// Removes private source identities before the tree leaves the importer.
+pub(crate) fn strip_sources(nodes: &mut [Value]) {
     let mut pending: Vec<&mut Value> = nodes.iter_mut().collect();
     while let Some(v) = pending.pop() {
         match v {
             Value::Array(items) => pending.extend(items.iter_mut()),
             Value::Object(m) => {
                 m.remove(BREAK_SOURCE);
+                m.remove(SOURCE_LEADING);
+                m.remove(SOURCE_TRAILING);
                 pending.extend(m.values_mut());
             }
             _ => {}

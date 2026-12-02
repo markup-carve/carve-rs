@@ -31,6 +31,8 @@ struct Tracker {
     chunk_spoiled: Cell<bool>,
     tag_start: Cell<Option<usize>>,
     last_end: Cell<usize>,
+    /// Next literal byte in the current character token not assigned to a text node.
+    char_cursor: Cell<usize>,
     current: Cell<Current>,
     current_name: RefCell<Option<LocalName>>,
     /// Located elements no end tag has closed yet, in creation order.
@@ -93,6 +95,68 @@ struct Sink {
     t: Rc<Tracker>,
 }
 
+fn literal_piece_len(raw: &str, value: &str) -> Option<usize> {
+    if raw.starts_with(value) {
+        return Some(value.len());
+    }
+    let mut consumed = 0;
+    for ch in value.chars() {
+        let rest = raw.get(consumed..)?;
+        consumed += if ch == '\n' && rest.starts_with("\r\n") {
+            2
+        } else if (ch == '\n' && rest.starts_with('\r'))
+            || (ch == '\u{fffd}' && rest.starts_with('\0'))
+        {
+            1
+        } else if rest.starts_with(ch) {
+            ch.len_utf8()
+        } else {
+            return None;
+        };
+    }
+    Some(consumed)
+}
+
+fn literal_piece_at(raw: &str, value: &str) -> Option<(usize, usize)> {
+    let mut reference_end = 0;
+    raw.char_indices().find_map(|(skip, ch)| {
+        if skip < reference_end {
+            return None;
+        }
+        let piece = literal_piece_len(raw.get(skip..)?, value).map(|len| (skip, len));
+        if ch == '&' {
+            reference_end = character_reference_end(raw, skip).unwrap_or(0);
+        }
+        piece
+    })
+}
+
+fn character_reference_end(raw: &str, start: usize) -> Option<usize> {
+    let tail = raw.get(start + 1..)?;
+    for (offset, ch) in tail.char_indices().take(65) {
+        if ch == ';' {
+            return (offset > 0).then_some(start + offset + 2);
+        }
+        if !ch.is_ascii_alphanumeric() && ch != '#' {
+            return None;
+        }
+    }
+    None
+}
+
+fn one_character_reference_prefix(raw: &str, value: &str) -> Option<usize> {
+    let end = character_reference_end(raw, 0)?;
+    let name = raw.get(1..end)?;
+    let &(first, second) = html5ever::data::NAMED_ENTITIES.get(name)?;
+    if second != 0
+        || value.chars().count() != 1
+        || char::from_u32(first)? != value.chars().next()?
+    {
+        return None;
+    }
+    Some(end)
+}
+
 #[derive(Debug)]
 struct Name {
     ns: Namespace,
@@ -143,7 +207,41 @@ impl Sink {
             return;
         };
         if let Some(n) = self.nodes.borrow_mut().get_mut(id) {
-            n.span = Some(n.span.map_or((start, end), |(s, e)| (s, e.max(end))));
+            // The tree builder may split a character token between an implied
+            // head and body. Locate each literal piece inside that token.
+            let first_start = match &n.data {
+                Built::Text(value) if n.span.is_none() => {
+                    let cursor = self.t.char_cursor.get().clamp(start, end);
+                    let raw = self.t.input.get(cursor..end).unwrap_or("");
+                    if raw.len() == value.len() {
+                        self.t.char_cursor.set(end);
+                        n.span = Some((cursor, end));
+                        return;
+                    }
+                    if let Some(prefix_len) = one_character_reference_prefix(raw, value) {
+                        self.t.char_cursor.set(cursor + prefix_len);
+                        n.span = Some((cursor, end));
+                        return;
+                    }
+                    let piece = literal_piece_len(raw, value)
+                        .map(|len| (0, len))
+                        .or_else(|| {
+                            if value.chars().all(char::is_whitespace) {
+                                None
+                            } else {
+                                literal_piece_at(raw, value)
+                            }
+                        });
+                    if let Some((skip, len)) = piece {
+                        self.t.char_cursor.set(cursor + skip + len);
+                        cursor + skip
+                    } else {
+                        cursor
+                    }
+                }
+                _ => start,
+            };
+            n.span = Some(n.span.map_or((first_start, end), |(s, e)| (s, e.max(end))));
         }
     }
 
@@ -481,6 +579,7 @@ impl Located {
             end
         };
         t.current.set(Current::Chars(start, end));
+        t.char_cursor.set(start);
         t.last_end.set(end);
         let (chunk_start, _, lt) = t.chunk.get();
         t.tag_start
@@ -495,6 +594,7 @@ fn tracker(input: &str) -> Rc<Tracker> {
         chunk_spoiled: Cell::new(false),
         tag_start: Cell::new(None),
         last_end: Cell::new(0),
+        char_cursor: Cell::new(0),
         current: Cell::new(Current::None),
         current_name: RefCell::new(None),
         open: RefCell::new(Vec::new()),
