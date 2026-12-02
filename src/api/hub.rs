@@ -2793,7 +2793,7 @@ fn inline_container(kind: &str) -> bool {
             | "caption"
             | "definition_term"
             | "line_block_line"
-    ) || crate::import::attrs::is_nesting_inline(kind)
+    ) || crate::reader::is_inline_container(kind)
 }
 
 fn flow_contexts(

@@ -73,6 +73,8 @@ pub(crate) struct Cx {
     group_labels: [String; 2],
     /// carve#7250: the `<br>` of each attributed hard break, indexed by its [`inline::BREAK_SOURCE`].
     break_sources: Vec<Id>,
+    /// C2-M-101: the caller's `labels`, for the generated admonition names.
+    labels: BTreeMap<String, String>,
 }
 
 /// Which edge whitespace a block of the input drops, and whether the HTML
@@ -168,6 +170,7 @@ impl Cx {
             bare_items: HashSet::new(),
             group_labels: ["tabsGroup", "codeGroup"].map(|key| label(None, key)),
             break_sources: Vec::new(),
+            labels: BTreeMap::new(),
         }
     }
 
@@ -224,6 +227,11 @@ impl Cx {
             Code::CarrierIgnored,
             format!("Carrier {name} ignored: {reason}"),
         );
+    }
+
+    /// The string a `labels` key gave the render.
+    fn label(&self, key: &str) -> String {
+        label(Some(&self.labels), key)
     }
 
     fn kids(&self, id: Id) -> Vec<Id> {
@@ -459,6 +467,7 @@ pub(crate) fn build(
     }
     let mut cx = Cx::new(dom, raw_html);
     cx.group_labels = ["tabsGroup", "codeGroup"].map(|key| label(labels, key));
+    cx.labels = labels.cloned().unwrap_or_default();
     cx.list_table = list_table;
     cx.edges = edges;
     if !full {
@@ -486,8 +495,8 @@ pub(crate) fn build(
     let tree = document_of(&cx, all);
     let nests = |kind: &str| {
         (
-            attrs::is_nesting_block(kind),
-            attrs::is_nesting_inline(kind),
+            crate::reader::is_block(kind),
+            crate::reader::is_inline_container(kind),
         )
     };
     let Some(facts) = crate::write::JsonFacts::checked(&tree, MAX_NESTING, nests) else {

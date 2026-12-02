@@ -633,7 +633,7 @@ impl<'a> Host<'a> {
         // C2-X-034: a renderer is trusted host code, and its HTML is written
         // unchanged, so the nodes it renders need no reader checks either.
         // Only the HTML is kept, so the loss record is not built.
-        let files = crate::resolve_tree(&mut doc, self.opts, &arena);
+        let files = crate::resolve_kept(&mut doc, self.opts, &arena);
         crate::html::render_body_parts(&doc, self.opts, files.as_ref(), Some(self), None, depth).0
     }
 }

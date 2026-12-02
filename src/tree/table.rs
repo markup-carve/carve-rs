@@ -307,6 +307,7 @@ impl<'a> Builder<'_, 'a> {
             rowspan: 1,
             ..Resolved::default()
         };
+        let formed_header = formed_header(row, spans);
         let cells = self
             .arena
             .fill(row.cells.iter().enumerate().map(|(i, cell)| {
@@ -321,7 +322,12 @@ impl<'a> Builder<'_, 'a> {
                 // C2-A-158: a cell that holds a span mark spans the text between its pipes.
                 let cell_positioned = !cell.joined;
                 let children = self.cell_children(cell, positioned, marked);
-                let header = (cell.header || force_header) && !marked;
+                let own = if cell.formed {
+                    formed_header
+                } else {
+                    cell.header
+                };
+                let header = (own || force_header) && !marked;
                 let (attrs, lang) = if marked {
                     (None, None)
                 } else {
@@ -444,6 +450,25 @@ fn append_text<'a>(out: &mut Vec<Node<'a>>, arena: &'a Arena, value: &str) {
             ..Default::default()
         })));
     }
+}
+
+/// C2-B-176: a formed cell is a header cell when every other cell of its row
+/// is one, a valid `<` mark counting as the cell it extends and a valid `^` as data.
+fn formed_header(row: &Row, spans: Option<&[Resolved]>) -> bool {
+    let mut others = row
+        .cells
+        .iter()
+        .enumerate()
+        .filter(|(_, cell)| !cell.formed)
+        .peekable();
+    others.peek().is_some()
+        && others.all(
+            |(i, cell)| match spans.and_then(|s| s.get(i)).and_then(|sp| sp.mark) {
+                Some('<') => true,
+                Some(_) => false,
+                None => cell.header,
+            },
+        )
 }
 
 /// C2-B-178: leading rows with a header cell and no other cell.

@@ -22,7 +22,8 @@ fn used_reference_keeps_its_form_and_definition() {
         imported("[x][r]\n\n[r]: https://e\n"),
         "[x][r]\n\n[r]: https://e\n"
     );
-    assert_eq!(imported("[w][r]\n\n[r]: <>\n"), "[w][r]\n\n[r]:\n");
+    // carve-rs#5202: `[r]:` is text in 0.2 (C2-B-083, C2-W-056), so the reference is written inline.
+    assert_eq!(imported("[w][r]\n\n[r]: <>\n"), "[w]()\n");
 }
 
 #[test]

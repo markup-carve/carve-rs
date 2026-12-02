@@ -884,7 +884,9 @@ impl<'s> TreeParser<'s> {
                                         && cell.bytes().skip(1).take(l - 2).all(|c| c == b'-')
                                 }
                             };
-                            separator_row &= separator_cell;
+                            // djot.js reads a separator only from the byte after the opening `|`.
+                            let padded_first = column_index == 0 && span.start != cell_start;
+                            separator_row &= separator_cell && !padded_first;
                             self.enter(
                                 Node::Leaf(TableCell(
                                     self.alignments

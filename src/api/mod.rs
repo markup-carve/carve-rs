@@ -1257,6 +1257,7 @@ impl Carve {
                 self.extensions.has_transforms(),
             );
         }
+        early_slots_resolved(early_claims, claimed.as_ref(), &doc)?;
         let shift_override = early_shift_override.or(late_shift_override);
         let (mut diagnostics, suppressed) = record::cap_includes(&found);
         let changed = match claimed {
@@ -1266,24 +1267,7 @@ impl Carve {
             }
             Err(e) => return Some(Err(e)),
         };
-        let (doc, files) = if early {
-            (doc, None)
-        } else if self.extensions.has_transforms() {
-            // C2-X-053: a transform sees the resolved view, which is resolved again after it.
-            if changed {
-                let _ = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
-            }
-            let mut owned = doc.owned();
-            self.extensions.transform_owned(&mut owned);
-            let mut doc = owned.in_arena(&arena);
-            let files = crate::resolve_tree(&mut doc, opts, &arena);
-            (doc, files)
-        } else if changed {
-            let files = crate::resolve_tree(&mut doc, opts, &arena);
-            (doc, files)
-        } else {
-            (doc, None)
-        };
+        let (doc, files) = self.resolve_claimed(doc, &arena, opts, early, changed);
         Some(
             self.render_arena(
                 &doc,
@@ -1300,6 +1284,39 @@ impl Carve {
                 rendered
             }),
         )
+    }
+
+    /// The one-arena render's tree after its claims: transformed and resolved
+    /// again where a transform or a late claim changed it.
+    fn resolve_claimed<'a>(
+        &self,
+        mut doc: crate::ast::Document<'a>,
+        arena: &'a crate::Arena,
+        opts: &Options,
+        early: bool,
+        changed: bool,
+    ) -> (
+        crate::ast::Document<'a>,
+        Option<crate::resolve::files::Files<'a>>,
+    ) {
+        if early {
+            (doc, None)
+        } else if self.extensions.has_transforms() {
+            // C2-X-053: a transform sees the resolved view, which is resolved again after it.
+            if changed {
+                let _ = crate::resolve_tree_unflattened(&mut doc, opts, arena);
+            }
+            let mut owned = doc.owned();
+            self.extensions.transform_owned(&mut owned);
+            let mut doc = owned.in_arena(arena);
+            let files = crate::resolve_tree(&mut doc, opts, arena);
+            (doc, files)
+        } else if changed {
+            let files = crate::resolve_tree(&mut doc, opts, arena);
+            (doc, files)
+        } else {
+            (doc, None)
+        }
     }
 
     /// `render` of a supplied tree with the registered extensions.
@@ -2087,6 +2104,40 @@ pub fn validate_layout(layout: &Value) -> Result<(), Error> {
 /// As [`migrate_tree_with`].
 pub fn migrate_tree(json: &Value) -> Result<Tree, Error> {
     migrate_tree_with(json, &MigrateOptions::default()).map(|m| m.tree)
+}
+
+/// C2-H-024: a heading an early claim copied into a slot was never given its
+/// document-wide id; `None` sends the render to the general path, which
+/// claims the resolved tree instead.
+fn early_slots_resolved(
+    early_claims: bool,
+    claimed: Result<&(Vec<Entry>, bool), &Error>,
+    doc: &crate::ast::Document<'_>,
+) -> Option<()> {
+    let changed = early_claims && claimed.is_ok_and(|(_, changed)| *changed);
+    (!changed || !doc.children.iter().any(slot_holds_heading)).then_some(())
+}
+
+/// Whether a block extension at or below `node` holds a heading in a slot.
+fn slot_holds_heading(node: &crate::ast::Node<'_>) -> bool {
+    fn json_heading(value: &Value) -> bool {
+        match value {
+            Value::Array(items) => items.iter().any(json_heading),
+            Value::Object(map) => {
+                map.get("type").and_then(Value::as_str) == Some("heading")
+                    || map.values().any(json_heading)
+            }
+            _ => false,
+        }
+    }
+    if let crate::ast::Node::BlockExtension(e) = node
+        && e.slots.is_some_and(json_heading)
+    {
+        return true;
+    }
+    let mut found = false;
+    node.for_each_child(&mut |child| found = found || slot_holds_heading(child));
+    found
 }
 
 #[cfg(test)]

@@ -823,10 +823,21 @@ impl Cx {
         }
         let kind = kind.unwrap_or_default();
         let parts = self.titled(id);
+        // C2-M-101 (carve#1500): only the names the renderer derives are dropped.
+        let mut capitalized = kind.clone();
+        capitalized[..1].make_ascii_uppercase();
+        let generated = self.label(&format!("admonition{capitalized}"));
+        let mut omit = Vec::new();
+        if parts.title.is_some() && self.dom.has(id, "aria-labelledby") {
+            omit.push("aria-labelledby");
+        }
+        if self.dom.attr(id, "aria-label") == Some(generated.as_str()) {
+            omit.push("aria-label");
+        }
         let mapped = self
             .plain_attrs(id)
             .without_classes(&["admonition", &kind])
-            .without_keys(&["aria-label", "aria-labelledby"]);
+            .without_keys(&omit);
         let children = self.flow_of(&parts.rest, id, Reader::Block);
         let mut m = node("admonition");
         m.insert("kind".into(), kind.into());
