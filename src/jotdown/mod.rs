@@ -2192,7 +2192,20 @@ struct PrePass<'s> {
 
 #[inline]
 fn djot_id_delimiter(c: char) -> bool {
-    c.is_whitespace()
+    // JavaScript's `\s` includes the byte-order mark and excludes U+0085.
+    // Rust's Unicode White_Space class differs at those two code points.
+    matches!(
+            c,
+            ' ' | '\u{0009}'..='\u{000D}' | '\u{00A0}'
+                | '\u{1680}'
+                | '\u{2000}'..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+        )
         || matches!(
             c,
             ']' | '[' | '~' | '!' | '@' | '#' | '$' | '%' | '^' | '&' | '*' | '(' | ')' | '{'
