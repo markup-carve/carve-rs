@@ -76,3 +76,17 @@ fn figure_nesting_cases_import_as_the_spec_states() {
         }
     }
 }
+
+#[test]
+fn a_figure_group_keeps_the_heading_reference_probe_working() {
+    let html = concat!(
+        r##"<section id="T"><h2>T</h2><p><a href="#T" data-carve-ref="T">x</a></p></section>"##,
+        r#"<figure class="carve-figure-group"><figure class="carve-figure-panel"><p>p</p>"#,
+        r#"</figure><figcaption>G</figcaption></figure>"#,
+    );
+    let imported = api::import_document(html, &ImportOptions::default()).unwrap();
+    assert_eq!(
+        imported.source,
+        "{#T}\n== T\n\n[x][T]\n\n:::: figure\n{.figure}\n:::\np\n:::\n::::\n^ G\n"
+    );
+}

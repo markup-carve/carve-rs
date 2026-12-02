@@ -485,17 +485,21 @@ pub(crate) fn build(
     }
     template::collect(&mut cx, &top);
     cx.ranged = inline::ranged_comments(&mut cx);
-    let children = match top.first() {
+    let mut children = match top.first() {
         Some(&first) => blocks::flow(&mut cx, &top, first, blocks::Reader::DocumentChild),
         None => Vec::new(),
     };
+    if cx.figure_groups {
+        // Before the definition probe, which reads the tree and refuses the origin marks.
+        let mut notes = std::mem::take(&mut cx.footnotes);
+        figure_repair::repair_nested_groups(&mut cx, &mut children);
+        figure_repair::repair_nested_groups(&mut cx, &mut notes);
+        cx.footnotes = notes;
+    }
     let definitions = blocks::rebuilt_definitions(&cx, &children);
     let mut all = children;
     all.extend(definitions);
     all.append(&mut cx.footnotes);
-    if cx.figure_groups {
-        figure_repair::repair_nested_groups(&mut cx, &mut all);
-    }
     if !cx.break_sources.is_empty() {
         inline::strip_break_sources(&mut all);
     }
