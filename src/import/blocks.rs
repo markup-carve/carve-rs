@@ -2163,6 +2163,15 @@ impl Cx {
         if self.dom.is(id, "img") {
             // A denied `src` leaves the alt text or nothing, no image (C2-M-069).
             let children = self.html_image(id);
+            let children = if let [only] = children.as_slice()
+                && ty(only) == "image"
+            {
+                children
+            } else {
+                let children = self.coalesce_sourced(children);
+                let children = self.normalize_breaks(children, id);
+                self.trim_inline_edges(children, id)
+            };
             return if children.is_empty() {
                 Vec::new()
             } else {

@@ -180,8 +180,13 @@ fn edge_byte(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r')
 }
 
-fn carries_edge_space(value: &Value) -> bool {
+fn carries_edge_space(value: &Value, front: bool) -> bool {
     match ty(value) {
+        "span" => span_kids(value)
+            .and_then(|kids| if front { kids.first() } else { kids.last() })
+            .is_some_and(|edge| {
+                carries_edge_space(edge, front) || (!front && ty(edge) == "hard_break")
+            }),
         "soft_break" => true,
         "text" => {
             let bytes = str_of(value).as_bytes();
@@ -193,10 +198,20 @@ fn carries_edge_space(value: &Value) -> bool {
 }
 
 fn may_trim_edges(children: &[Value]) -> bool {
-    children.first().is_some_and(carries_edge_space)
+    children
+        .first()
+        .is_some_and(|first| carries_edge_space(first, true))
         || children
             .last()
-            .is_some_and(|last| carries_edge_space(last) || ty(last) == "hard_break")
+            .is_some_and(|last| carries_edge_space(last, false) || ty(last) == "hard_break")
+}
+
+fn span_kids(value: &Value) -> Option<&Vec<Value>> {
+    value.get("children").and_then(Value::as_array)
+}
+
+fn span_kids_mut(value: &mut Value) -> Option<&mut Vec<Value>> {
+    value.get_mut("children").and_then(Value::as_array_mut)
 }
 
 pub(crate) fn paragraph(children: Vec<Value>) -> Value {
@@ -543,7 +558,8 @@ impl Cx {
             return result;
         }
         for value in &mut result {
-            if carries_edge_space(value)
+            if ty(value) != "span"
+                && carries_edge_space(value, true)
                 && let Some(m) = value.as_object_mut()
             {
                 self.source_ids = super::SourceTracking::Present;
@@ -1516,7 +1532,16 @@ impl Cx {
             &["src", "alt", "longdesc"]
         };
         self.attrs(id, dropped, false).apply(&mut m);
-        with_destination(Value::Object(m))
+        let mut fallback = with_destination(Value::Object(m));
+        for child in &mut fallback {
+            if ty(child) == "span"
+                && let Some(kids) = child.get_mut("children").and_then(Value::as_array_mut)
+            {
+                let normalized = self.normalize_breaks(std::mem::take(kids), id);
+                *kids = normalized;
+            }
+        }
+        fallback
     }
 }
 
@@ -1902,6 +1927,10 @@ fn trim_leading(children: &mut Vec<Value>, edge_space: fn(char) -> bool) -> bool
     let mut trimmed = false;
     while let Some(first) = children.first_mut() {
         match ty(first) {
+            "span" => {
+                let inner = span_kids_mut(first).is_some_and(|kids| trim_leading(kids, edge_space));
+                return inner || trimmed;
+            }
             "soft_break" => {
                 children.remove(0);
             }
@@ -1933,6 +1962,11 @@ fn trim_trailing(
     let mut trimmed = false;
     while let Some(last) = children.last_mut() {
         match ty(last) {
+            "span" => {
+                let inner = span_kids_mut(last)
+                    .is_some_and(|kids| trim_trailing(kids, edge_space, dropped));
+                return inner || trimmed;
+            }
             "soft_break" | "hard_break" => {
                 dropped.extend(children.pop());
             }
@@ -2134,7 +2168,7 @@ fn with_destination(v: Value) -> Vec<Value> {
     span(if alt.is_empty() {
         Vec::new()
     } else {
-        vec![text(alt)]
+        soft_text(alt)
     })
 }
 
