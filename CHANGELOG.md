@@ -11,6 +11,10 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
+
 ### Breaking
 
 - The crate is now the Carve 0.2 engine: the `carve2` crate moves to the root as `carve-lang` (imported as `carve`), its library is `carve::api`, and the `carve2` binary, including the WASI `carve2 call`, is now `carve` (`carve call`). The 0.1 engine, its API, CLI, docs and the `experimental-event-parser` features are removed; `README.md` and `docs/migrating-from-0.1.md` map the 0.1 calls, root items and flags to their 0.2 counterparts, and the migration page lists the 0.1.14 results that change. The `fs` feature (default on) still removes every code path that opens a file. Rust 1.89 is the new minimum (#4348, #5222).
@@ -18,7 +22,6 @@ which the published crate does not carry.
 
 ### Fixes
 
-- Read glued div names, reject inline extension names ending in `-` or `_` and extensions behind an unescaped colon, and consume empty attribute blocks after inline extensions (carve#7271).
 - Canonical writer: escape rounds read references from the tree, the authored-block fallback of C2-W-088, bracket, brace-line, task-pair and hard-break escapes, nested pair and sibling span spelling, glued attribute-line text, table link destinations, ruby text owners, and metadata fields beside frontmatter (#4895, #4900, #4902, #4906, #4973, #4995, #4997, #4998, #4999, #5026, #5056, #5067).
 - Parsing and rendering: snippet uses take no attribute line, inline footnote pairing, capped strong closers, caption marks in detached attribute text, task labels, unresolved attributes, comment whitespace, degraded smart punctuation, apostrophe kinds, SVG `xmlns:xlink` and foreign children, heading ids of claimed inline extensions, social badges, `colorSwatch` claims, and extension fallbacks that hold no extension node (#4913, #4933, #4956, #4959, #4979, #4981, #4986, #4993, #4994, #5000, #5003, #5004, #5005, #5006, #5070, #5072).
 - Profiles: a snippet definition outside the profile is reported, and tree renders name the profile and the construct (#4894).
@@ -36,13 +39,10 @@ which the published crate does not carry.
 - Rendering and parsing keep line-block spaces, extension labels, TOC output, table wraps and captions under their owning blocks (#5273, #5269, #5261, #5257, #5252, #5249, #5234, #5232, #5231, #5109).
 - Tree reading and the command line handle replacement characters, help and invalid file paths without losing diagnostics (#5228, #5132, #5105).
 - MathML fallback text keeps line breaks, and include processing terminates on FIFOs (#5280, #5137).
-- HTML import names the changed text node in line-ending whitespace losses (`import-whitespace-normalized`), in paragraphs and line blocks (#5281, #5287).
-- HTML import keeps `data-carve-ref`, writes the full reference form and reports `import-carrier-ignored` when a collapsed or shortcut reference would not read back with its key (#5284, #5286).
-- HTML import reads a denied image's alt text as inline text, line feeds as soft breaks, instead of refusing the write (#5299).
-- Djot import follows djot.js on block attributes released by a closer and on the term of a definition item after a bare marker (#5304, #5305, #5308).
 
 ### Improvements
 
+- Read glued div names, reject inline extension names ending in `-` or `_` and extensions behind an unescaped colon, and consume empty attribute blocks after inline extensions (carve#7271).
 - The Markdown, plain-text and ANSI writers are built in as the writer targets `markdown`, `plain` and `ansi`, as `carve::export` and as `render --to markdown|plain|ansi`. The exports read the profile (`ExportOptions::profile`), `render --to ansi --no-color` and `ExportOptions::use_colors` turn styling off, and `export::export_with_report` caps the loss record with `max_losses` (`Error::ExportCapped` under `strict_losses`). They expand snippets, keep custom quote glyphs and link a mention or tag that the social option resolves (#4942, #5028, #5032, #5036, #5054, #5055).
 - GFM import reports one `import-assessment` entry per Markdown construct, with `api::Assessment` (`sourceLine`, `fidelity`, `confidence`) (#5051).
 - Markdown and GFM import read dollar math with the 0.1 rules under `ImportOptions::math`, JSON `math` and `carve import --math`; by default every dollar stays literal (#5066, #5076).
@@ -54,7 +54,6 @@ which the published crate does not carry.
 - `migrate-ast` reads 0.1 trees at the nesting limits and refuses deeper ones early; it accepts comments and soft breaks beside a migrated image role. The tree reader enforces the supplied-tree bounds of C2-A-132 (#4968, #4983, #4992).
 - `fmt --from-ast` and `render --from-ast` check a supplied tree's required extensions against the ones registered for the run (#4989).
 - Performance: the canonical writer shares its repair parses and read-backs across a document and drops repeated escape rounds, HTML import builds a compact tree the writer reads in place, Markdown import of bracket runs is no longer superlinear, and lint with includes walks the expansion once (#4892, #4910, #4912, #4915, #4916, #4917, #4919, #4920, #4921, #4924, #4926, #4928, #4931, #4996, #5008, #5009, #5010, #5012, #5019, #5068, #5081, #5083, #5091).
-- Performance: GFM and Markdown list import and Djot import of repeated heading ids are no longer superlinear (#5296, #5297).
 
 ## [0.1.14] - 2026-11-12
 
