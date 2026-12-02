@@ -138,3 +138,13 @@ fn reference_definition_attributes_merge_per_key() {
         ("{.a}\n[r]: /u\n\n[x][r]{#i}\n", "[x](/u){#i .a}\n"),
     ]);
 }
+
+/// carve-rs#5216: a definition destination ends at its line, so the next
+/// line stays list text (already right on main; locked here).
+#[test]
+fn definition_destination_ends_at_its_line() {
+    check(&[
+        ("- [r]:/u_r`d\n  _tail\n\n[x][r]\n", "- _tail\n\n[x](/u_r%60d)\n"),
+        ("- [r]: /u_r`d\n  _tail\n\n[x][r]\n", "- _tail\n\n[x](/u_r%60d)\n"),
+    ]);
+}
