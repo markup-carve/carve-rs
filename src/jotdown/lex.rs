@@ -151,6 +151,15 @@ impl<'s> Lexer<'s> {
         }
     }
 
+    /// carve-rs: the escaped byte, with a CRLF line end read as LF (carve-js).
+    fn eat_escaped(&mut self) -> Option<u8> {
+        let c = self.eat_byte()?;
+        if c == b'\r' && self.peek_byte() == Some(b'\n') {
+            return self.eat_byte();
+        }
+        Some(c)
+    }
+
     fn eat_while(&mut self, mut predicate: impl FnMut(u8) -> bool) {
         while let Some(c) = self.peek_byte() {
             if predicate(c) {
@@ -169,10 +178,7 @@ impl<'s> Lexer<'s> {
         let rest = &self.src[at..];
         let n = rest.iter().take_while(|c| matches!(c, b' ' | b'\t')).count();
         let after = rest.get(n + 1..)?;
-        (n > 0
-            && rest.get(n) == Some(&b'\\')
-            && after.iter().find(|c| !matches!(c, b' ' | b'\t')) == Some(&b'\n'))
-        .then_some(n)
+        (n > 0 && rest.get(n) == Some(&b'\\') && ends_line_after_space(after)).then_some(n)
     }
 
     fn token(&mut self) -> Option<Token> {
@@ -180,14 +186,9 @@ impl<'s> Lexer<'s> {
 
         let kind = if self.escape {
             self.escape = false;
-            match self.eat_byte()? {
+            match self.eat_escaped()? {
                 b'\n' => Hardbreak,
-                b'\t' | b' '
-                    if self.src[self.pos..]
-                        .iter()
-                        .find(|c| !matches!(c, b' ' | b'\t'))
-                        == Some(&b'\n') =>
-                {
+                b'\t' | b' ' if ends_line_after_space(&self.src[self.pos..]) => {
                     while self.eat_byte() != Some(b'\n') {}
                     Hardbreak
                 }
@@ -360,3 +361,9 @@ fn is_special(c: u8) -> bool {
     )
 }
 
+
+/// Whether `rest` is spaces and tabs up to an LF or CRLF line end.
+fn ends_line_after_space(rest: &[u8]) -> bool {
+    let n = rest.iter().take_while(|c| matches!(c, b' ' | b'\t')).count();
+    matches!(rest.get(n..), Some([b'\n', ..] | [b'\r', b'\n', ..]))
+}

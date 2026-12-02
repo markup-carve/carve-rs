@@ -48,3 +48,18 @@ fn cr_only_input_imports_like_lf() {
         );
     }
 }
+
+/// carve-rs#5239: a backslash before CRLF is a hard break, as before LF.
+#[test]
+fn hard_break_before_crlf_imports_like_lf() {
+    for (lf, expected) in [
+        ("a\\\nb\n", "a\\\nb\n"),
+        ("a \\\nb\n", "a\\\nb\n"),
+        ("a\\ \nb\n", "a\\\nb\n"),
+        ("> a\\\n> b\n", "> a\\\n> b\n"),
+        ("a\\\n", "a\\\n"),
+    ] {
+        assert_eq!(import(lf).0, expected, "{lf:?}");
+        assert_eq!(import(&lf.replace('\n', "\r\n")).0, expected, "{lf:?}");
+    }
+}

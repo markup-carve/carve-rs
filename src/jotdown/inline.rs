@@ -162,7 +162,8 @@ impl<'s> Input<'s> {
                 .iter()
                 .skip(2) // {=
                 .take_while(|c| {
-                    if **c == b'{' {
+                    // djot.js `\{=[^\s{}`]+\}`
+                    if matches!(**c, b'{' | b'`') {
                         return false;
                     }
                     if **c == b'}' {
@@ -729,19 +730,8 @@ impl<'s> Parser<'s> {
                 })
             )
         {
-            let tok = self.input.eat();
-            debug_assert_eq!(
-                tok,
-                Some(lex::Token {
-                    kind: lex::Kind::Sym(Symbol::Caret),
-                    len: 1,
-                })
-            );
             let mut end = false;
-            let len = self
-                .input
-                .lexer
-                .ahead()
+            let len = self.input.lexer.ahead()[1..]
                 .iter()
                 .take_while(|c| {
                     if **c == b'[' {
@@ -753,7 +743,16 @@ impl<'s> Parser<'s> {
                     !end && **c != b'\n'
                 })
                 .count();
-            if end {
+            // djot.js: a note reference needs a label, so `[^]` keeps its caret as text.
+            if end && len > 0 {
+                let tok = self.input.eat();
+                debug_assert_eq!(
+                    tok,
+                    Some(lex::Token {
+                        kind: lex::Kind::Sym(Symbol::Caret),
+                        len: 1,
+                    })
+                );
                 self.input.lexer.skip_ahead(len + 1);
                 let span_label = self.input.span.end..(self.input.span.end + len);
                 let label = &self.input.src[span_label.clone()];
