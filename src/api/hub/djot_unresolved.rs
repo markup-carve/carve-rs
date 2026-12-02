@@ -163,7 +163,9 @@ fn rewrite(
                 ..
             }) => write_suffix(events, input, index..close, image, &suffix),
             // carve#7231: as literal text, so Carve does not link the heading djot.js left alone.
-            Some(Reference { key, .. }) if !image && headings.shadow(&key) => {
+            Some(Reference { key, collapsed, .. })
+                if !image && shadowed(headings, events, index..close, input, &key, collapsed) =>
+            {
                 let suffix = events
                     .get(close)
                     .and_then(|(_, span)| input.get(span.clone()))
@@ -186,6 +188,24 @@ fn rewrite(
             }
         }
         index += 1;
+    }
+}
+
+/// carve#7298: the writer respells a collapsed label's formatting, so its lookup text is the label's plain text.
+fn shadowed(
+    headings: &mut Headings,
+    events: &[Spanned<'_>],
+    node: Range<usize>,
+    input: &str,
+    key: &str,
+    collapsed: bool,
+) -> bool {
+    if headings.texts.is_empty() {
+        return false;
+    }
+    match events.get(node.start..=node.end) {
+        Some(label) if collapsed => headings.shadow(&plain_text(label, input, true)),
+        _ => headings.shadow(key),
     }
 }
 
