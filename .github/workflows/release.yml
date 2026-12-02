@@ -563,15 +563,17 @@ jobs:
         run: |
           set -euo pipefail
           id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate | jq -cs --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)] | first | .id // empty')"
-          [ -n "$id" ]
+          if [ -z "$id" ]; then
+            # The REST list can omit a fresh draft for hours; GraphQL still lists it.
+            # shellcheck disable=SC2016 # $owner/$name are GraphQL variables
+            id="$(gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" \
+              -f query='query($owner:String!,$name:String!){repository(owner:$owner,name:$name){releases(first:20,orderBy:{field:CREATED_AT,direction:DESC}){nodes{tagName databaseId}}}}' \
+              | jq -r --arg tag "$RELEASE_TAG" '[.data.repository.releases.nodes[] | select(.tagName == $tag)] | first | .databaseId // empty')"
+          fi
+          [ -n "$id" ] || { echo "::error::No release for $RELEASE_TAG."; exit 1; }
           gh api "repos/$GITHUB_REPOSITORY/releases/$id" -X PATCH -f tag_name="$RELEASE_TAG" -F draft=false >/dev/null
           state="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")"
           printf '%s' "$state" | jq -e --arg tag "$RELEASE_TAG" '(.tag_name == $tag) and (.draft == false)' >/dev/null
-          target="$(printf '%s' "$state" | jq -r '.target_commitish // empty')"
-          if [ "$target" != "$GITHUB_SHA" ]; then
-            resolved="$(git ls-remote origin "refs/heads/$target" | cut -f1)"
-            [ "$resolved" = "$GITHUB_SHA" ] || {
-              echo "::error::Published release targets $target, not $GITHUB_SHA."
-              exit 1
-            }
-          fi
+          # The draft may target a branch that has moved on; the published tag must be this run's commit.
+          tagged="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
+          [ "$tagged" = "$GITHUB_SHA" ] || { echo "::error::Tag $RELEASE_TAG points at $tagged, not $GITHUB_SHA."; exit 1; }
