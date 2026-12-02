@@ -732,20 +732,17 @@ impl Cx {
             .iter()
             .position(|&c| c == ordered)
             .unwrap_or(parts.rest.len());
-        let mut before: Vec<Id> = parts
-            .rest
-            .get(..index)
-            .unwrap_or(&[])
-            .iter()
-            .copied()
-            .filter(|&c| self.heading_level(c).is_none())
-            .collect();
-        // The renderer's rule immediately before the list is structural; any earlier rule is ordinary content.
+        let mut before: Vec<Id> = parts.rest.get(..index).unwrap_or(&[]).to_vec();
+        // The renderer's bare rule immediately before the list is structural. Check the original order before
+        // discarding pre-list headings, so a break separated from the list by a heading stays ordinary content.
         if let Some(last) = before.iter().rposition(|&c| !self.dom.is_blank(c))
-            && before.get(last).is_some_and(|&c| self.dom.is(c, "hr"))
+            && before
+                .get(last)
+                .is_some_and(|&c| self.dom.is(c, "hr") && self.dom.attrs(c).is_empty())
         {
             before.remove(last);
         }
+        before.retain(|&c| self.heading_level(c).is_none());
         let after = parts.rest.get(index + 1..).unwrap_or(&[]).to_vec();
         let mut out = self.flow_of(&before, id, Reader::Block);
         out.extend(self.notes_directive(id, &parts));
