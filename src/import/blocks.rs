@@ -1062,7 +1062,7 @@ impl Cx {
         for &n in nodes {
             all.extend(self.inline(n));
         }
-        let mut children = coalesce(all);
+        let mut children = self.coalesce_sourced(all);
         if children.first().is_some_and(|c| ty(c) == "soft_break") {
             children.remove(0);
         }
@@ -1088,7 +1088,8 @@ impl Cx {
                 children.insert(0, obj! { "type" => "text", "value" => spaces });
             }
         }
-        self.normalize_breaks(coalesce(children), host)
+        let children = self.coalesce_sourced(children);
+        self.normalize_breaks(children, host)
     }
 
     /// C2-H-030, C2-H-031, C2-H-037: the marker of a list.
