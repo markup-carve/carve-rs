@@ -99,8 +99,10 @@ fn html_uses_each_references_file_definition() {
         "child.crv",
         "Child [c][k] and ![alt][k].\n\n[k]: /child \"Child title\" {.child}\n",
     )];
-    let mut opts = Options::default();
-    opts.includes = options(files).includes;
+    let opts = Options {
+        includes: options(files).includes,
+        ..Options::default()
+    };
     let source = "Parent [p][k] and ![alt][k].\n\n{{ child.crv }}\n\n[k]: /parent {.parent}\n";
     let html = carve::render(source, &opts);
     assert!(
