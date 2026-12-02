@@ -384,6 +384,11 @@ impl Cx {
         self.text_sources.get(usize::try_from(at).ok()?).copied()
     }
 
+    /// The last HTML node of a text or soft break.
+    pub(crate) fn text_trailing_source(&self, v: &Value) -> Option<Id> {
+        self.text_source(v).map(|(_, last)| last)
+    }
+
     fn new_text_source(&mut self, first: Id, last: Id) -> Value {
         let at = serde_json::Number::from(self.text_sources.len());
         self.text_sources.push((first, last));
