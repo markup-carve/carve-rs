@@ -34,7 +34,7 @@ fn ticket_shapes() {
 #[test]
 fn every_empty_inline_is_dropped_silently() {
     // carve#7316: an empty link with a destination is kept (tests/empty_html_link_7316.rs).
-    for tag in NEEDS_CONTENT.iter().copied() {
+    for &tag in NEEDS_CONTENT {
         let name = tag.split(' ').next().unwrap();
         let html = format!("<p>a<{tag}></{name}>b</p>");
         let (src, codes) = import(&html);
