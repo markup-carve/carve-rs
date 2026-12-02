@@ -2213,6 +2213,20 @@ fn djot_id_delimiter(c: char) -> bool {
         )
 }
 
+fn push_djot_heading_id(id: &mut String, last_delimiter: &mut bool, part: &str) {
+    for c in part.chars() {
+        if djot_id_delimiter(c) {
+            if !*last_delimiter {
+                id.push('-');
+                *last_delimiter = true;
+            }
+        } else {
+            id.push(c);
+            *last_delimiter = false;
+        }
+    }
+}
+
 impl<'s> PrePass<'s> {
     #[must_use]
     fn new(
@@ -2299,31 +2313,20 @@ impl<'s> PrePass<'s> {
                         );
                         inline_parser.for_each(|ev| match ev.kind {
                             inline::EventKind::Str => {
-                                text.push_str(&src[ev.span.clone()]);
-                                let mut chars = src[ev.span].chars().peekable();
-                                while let Some(c) = chars.next() {
-                                    // djot.js folds this delimiter class, rather than dropping
-                                    // every ASCII punctuation mark as jotdown does.
-                                    if djot_id_delimiter(c) {
-                                        while chars.peek().is_some_and(|next| djot_id_delimiter(*next)) {
-                                            chars.next();
-                                        }
-                                        if !last_delimiter {
-                                            last_delimiter = true;
-                                            id_auto.push('-');
-                                        }
-                                    } else {
-                                        id_auto.push(c);
-                                        last_delimiter = false;
-                                    }
-                                }
+                                let part = &src[ev.span];
+                                text.push_str(part);
+                                push_djot_heading_id(&mut id_auto, &mut last_delimiter, part);
                             }
                             inline::EventKind::Atom(inline::Atom::Softbreak) => {
                                 text.push(' ');
-                                if !last_delimiter {
-                                    id_auto.push('-');
-                                    last_delimiter = true;
-                                }
+                                push_djot_heading_id(&mut id_auto, &mut last_delimiter, " ");
+                            }
+                            inline::EventKind::Atom(
+                                inline::Atom::Ellipsis | inline::Atom::EnDash | inline::Atom::EmDash,
+                            ) => {
+                                let part = &src[ev.span];
+                                text.push_str(part);
+                                push_djot_heading_id(&mut id_auto, &mut last_delimiter, part);
                             }
                             inline::EventKind::Atom(inline::Atom::Quote {
                                 ty, paired: false, ..
@@ -2333,12 +2336,11 @@ impl<'s> PrePass<'s> {
                                 // An explicit quote event spans its brace too; only the
                                 // represented quote contributes to the text and id.
                                 let quote = match ty {
-                                    inline::QuoteType::Single => '\'',
-                                    inline::QuoteType::Double => '"',
+                                    inline::QuoteType::Single => "'",
+                                    inline::QuoteType::Double => "\"",
                                 };
-                                text.push(quote);
-                                id_auto.push(quote);
-                                last_delimiter = false;
+                                text.push_str(quote);
+                                push_djot_heading_id(&mut id_auto, &mut last_delimiter, quote);
                             }
                             _ => {}
                         });
