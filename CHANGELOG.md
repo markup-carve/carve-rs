@@ -49,9 +49,9 @@ which the published crate does not carry.
 - Markdown and text exports preserve list boundaries, inline marks, rendered headings and loss reports, with a bounded derived-text walk (#5227, #5171, #5163, #5134, #5102, #5092).
 - The canonical writer keeps escaped labels, list markers, table cells and all sibling loss reports through repair and read-back (#5282, #5263, #5259, #5250, #5165, #5144, #5104, #5106, #5093, #5096).
 - Diagnostics report source-owned import and render losses, including reference destinations and nested hosts (#5158, #5124).
-- Rendering and parsing keep line-block spaces, extension labels, TOC output, table wraps and captions under their owning blocks (#5273, #5269, #5261, #5257, #5252, #5249, #5234, #5232, #5231, #5109, #4316).
+- Rendering and parsing keep line-block spaces, extension labels, TOC output, table wraps and captions under their owning blocks (#5273, #5269, #5261, #5257, #5252, #5249, #5234, #5232, #5231, #5109).
 - Tree reading and the command line handle replacement characters, help and invalid file paths without losing diagnostics (#5228, #5132, #5105).
-- MathML fallback text keeps line breaks, include processing terminates on FIFOs, and ordinary loose lists remain on the fast layout path (#5280, #5137, #4309).
+- MathML fallback text keeps line breaks, include processing terminates on FIFOs, and the 0.2 import and writer paths remain bounded (#5280, #5137).
 
 ## [0.1.14] - 2026-11-12
 
