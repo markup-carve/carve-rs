@@ -1048,13 +1048,14 @@ impl Cx {
         }
     }
 
+    /// A line block keeps U+000C as line content, so it does not end a stanza.
     fn html_blank(&self, id: Id) -> bool {
         self.dom.is_text(id)
             && self
                 .dom
                 .text(id)
                 .chars()
-                .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}'))
+                .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
     }
 
     fn line_inline(&mut self, nodes: &[Id], host: Id) -> Vec<Value> {

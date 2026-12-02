@@ -83,6 +83,15 @@ fn reports_the_stanza_end_text_node_across_1000_variants() {
 }
 
 #[test]
+fn form_feed_after_the_last_break_is_a_line() {
+    let input = format!("{OPEN}<p>x<br>&#12;</p></div>");
+    assert_eq!(source(&input), "::: |\nx\n\u{c}\n:::\n");
+    let input = format!("{OPEN}<p>x<br>&#12; </p></div>");
+    assert_eq!(source(&input), "::: |\nx\n\u{c}\n:::\n");
+    assert_eq!(normalized(&input), vec![(Some("#text".into()), 57, 63)]);
+}
+
+#[test]
 fn no_break_runs_are_restored_after_the_line_endings() {
     // C2-M-017 removes only the line feed's whitespace; the U+00A0 run is line content (C2-H-043).
     let input = format!("{OPEN}<p>y&nbsp;&nbsp;<!--c-->\n </p></div>");
