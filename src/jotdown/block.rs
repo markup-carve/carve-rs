@@ -850,7 +850,26 @@ impl<'s> TreeParser<'s> {
             }
         }
 
+        // djot.js reads the line end after a closing div fence as a blank line; in a list
+        // item it loosens the list that continues after it (CC-2802).
+        let fence_closed = matches!(
+            k,
+            Kind::Fenced {
+                kind: FenceKind::Div,
+                ..
+            }
+        ) && !span_end.is_empty();
         self.exit(span_end);
+        if fence_closed
+            && self.open.last().is_some_and(|&at| {
+                matches!(
+                    self.events[at].kind,
+                    EventKind::Enter(Node::Container(ListItem(..)))
+                )
+            })
+        {
+            self.prev_blankline = true;
+        }
     }
 
     fn parse_table(
