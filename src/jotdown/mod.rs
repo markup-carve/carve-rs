@@ -2382,6 +2382,10 @@ impl<'s> PrePass<'s> {
     fn heading_id_by_tag(&self, tag: &str) -> Option<&str> {
         let tag = normalize_label(tag);
         let tag = tag.as_ref();
+        // An empty reference key cannot name a heading (C2-I-084).
+        if tag.is_empty() {
+            return None;
+        }
         let at = self
             .headings_lex
             .partition_point(|i| self.headings[*i].text.as_str() < tag);
