@@ -1236,6 +1236,25 @@ fn is_region_marker(node: V<'_>) -> bool {
 }
 
 fn blank_lines_before_comment(w: &mut Writer<'_>, before: V<'_>, node: V<'_>) -> usize {
+    if is_comment_line(Some(node)) && !is_region_marker(node) && is_open_container(w, before) {
+        if last_fence(w, before, None).is_none() {
+            lose(w, node, None);
+            w.read_comments.insert(id(node));
+        }
+    } else if is_comment_line(Some(node))
+        && !is_region_marker(node)
+        && w.read_comments.contains(&id(before))
+        && w.is_lost(before)
+    {
+        // C2-B-137: a comment line directly below one the container above read in is read into it as well.
+        lose(w, node, None);
+        w.read_comments.insert(id(node));
+    }
+    comment_blank_lines(w, before, node)
+}
+
+/// C2-W-059: the blank lines before the comment `node`, which follows `before`, without reporting anything.
+fn comment_blank_lines(w: &Writer<'_>, before: V<'_>, node: V<'_>) -> usize {
     if ty(before) == "code_block"
         && has_caption(before)
         && ty(node) == "comment"
@@ -1247,22 +1266,9 @@ fn blank_lines_before_comment(w: &mut Writer<'_>, before: V<'_>, node: V<'_>) ->
     if is_region_marker(node) && is_open_container(w, before) {
         return 1;
     }
+    // C2-B-138: the line stays in the container, unless it ends a fence that the container ends with.
     if is_comment_line(Some(node)) && is_open_container(w, before) {
-        if last_fence(w, before, None).is_some() {
-            return 0;
-        }
-        lose(w, node, None);
-        w.read_comments.insert(id(node));
-        return 1;
-    }
-    // C2-B-137: a comment line directly below one the container above read in is read into it as well.
-    if is_comment_line(Some(node))
-        && !is_region_marker(node)
-        && w.read_comments.contains(&id(before))
-        && w.is_lost(before)
-    {
-        lose(w, node, None);
-        w.read_comments.insert(id(node));
+        return usize::from(last_fence(w, before, None).is_none());
     }
     usize::from(takes_line_below(w, before) || w.form(node) > 0)
 }
@@ -1345,6 +1351,32 @@ pub fn blank_lines_between(
     usize::from(!nested)
 }
 
+/// C2-W-154, C2-W-005: whether a column-0 line written directly below `node` fails to stand there as text: it is a lazy
+/// line of the block `node` ends in, or a blank line before the comment lines `node` ends with still separates it.
+fn leaves_no_direct_line(w: &Writer<'_>, node: V<'_>) -> bool {
+    takes_lazy_line(w, node) || blank_among_end_comments(w, node)
+}
+
+/// C2-B-137: whether a blank line stands before or among the comment lines `node` ends with, at any depth.
+fn blank_among_end_comments(w: &Writer<'_>, node: V<'_>) -> bool {
+    let mut at = node;
+    while LAZY_CONTAINERS.contains(&ty(at)) && !has_colon_run(w, at) {
+        let kids = children(at);
+        let Some(last) = kids.iter().rev().find(|k| !is_comment_line(Some(*k))) else {
+            return false;
+        };
+        let mut prev = last;
+        for next in kids.iter().skip_while(|k| id(*k) != id(last)).skip(1) {
+            if comment_blank_lines(w, prev, next) > 0 {
+                return true;
+            }
+            prev = next;
+        }
+        at = last;
+    }
+    false
+}
+
 /// Whether a column-0 line directly below `node` would be a lazy line of a block in it (C2-B-024).
 fn takes_lazy_line(w: &Writer<'_>, node: V<'_>) -> bool {
     match ty(node) {
@@ -1412,7 +1444,7 @@ pub fn below_list(
         {
             continue;
         }
-        let below = if !takes_lazy_line(w, before) {
+        let below = if !leaves_no_direct_line(w, before) {
             // The opener closes the container only on the line directly below it; below a comment line it opens a
             // metadata block (C2-B-232), and indented it joins the item.
             if above.get(at) == Some(&Some(at - 1)) {
