@@ -419,9 +419,9 @@ impl TokenSink for Located {
                 if text.contains('<') {
                     t.chunk_spoiled.set(true);
                 }
-                self.chars(end);
+                self.chars(end, Some(text));
             }
-            Token::NullCharacterToken => self.chars(end),
+            Token::NullCharacterToken => self.chars(end, None),
             Token::EOFToken | Token::ParseError(_) => {}
         }
         // C2-M-003: U+0000 in text is U+FFFD, where the tree builder drops it in body text.
@@ -464,9 +464,22 @@ impl Located {
         }
     }
 
-    fn chars(&self, end: usize) {
+    fn chars(&self, end: usize, text: Option<&str>) {
         let t = &self.t;
         let start = t.last_end.get().min(end);
+        // A character reference may flush when the next `<` chunk is already
+        // being tokenized. A literal `<` in that chunk, however, belongs to it.
+        let (chunk_start, _, tag_chunk) = t.chunk.get();
+        let deferred = t
+            .input
+            .get(start..chunk_start)
+            .is_some_and(|source| source.starts_with('&'));
+        let continuation = start == chunk_start && text.is_some_and(|part| !part.contains('<'));
+        let end = if tag_chunk && (deferred || continuation) {
+            end.min(chunk_start)
+        } else {
+            end
+        };
         t.current.set(Current::Chars(start, end));
         t.last_end.set(end);
         let (chunk_start, _, lt) = t.chunk.get();
