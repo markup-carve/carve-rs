@@ -868,10 +868,10 @@ fn figure_group<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     attribute_line(w, node, prefix, &BlockParts::default());
     let kids = children(node);
     let cap = caption(node);
-    let after = if !has_caption(node) {
-        0
-    } else {
+    let after = if has_caption(node) {
         trailing_comments(kids)
+    } else {
+        0
     };
     let split = kids.len() - after;
     let (inside, late) = (kids.slice(0, split).unwrap_or(kids), kids.from(split));

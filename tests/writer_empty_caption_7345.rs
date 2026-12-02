@@ -46,6 +46,16 @@ fn with_empty_caption(source: &str, kind: &str) -> (String, Vec<String>, String,
     (source, losses, baseline, path)
 }
 
+fn continuation(lines: &[&str], prefix: &str) -> String {
+    let mut result = String::new();
+    for line in lines {
+        result.push('\n');
+        result.push_str(prefix);
+        result.push_str(line);
+    }
+    result
+}
+
 #[test]
 fn imported_empty_figure_caption_loses_only_the_caption() {
     let imported = api::import_document(
@@ -103,23 +113,9 @@ fn thousand_caption_host_variants_keep_their_baseline_source() {
                 .map(|line| format!("> {line}"))
                 .collect::<Vec<_>>()
                 .join("\n"),
-            2 => format!(
-                "- {}{}",
-                lines[0],
-                lines[1..]
-                    .iter()
-                    .map(|line| format!("\n  {line}"))
-                    .collect::<String>()
-            ),
+            2 => format!("- {}{}", lines[0], continuation(&lines[1..], "  ")),
             3 => format!("::: note\n{body}\n:::"),
-            4 => format!(
-                "- > {}{}",
-                lines[0],
-                lines[1..]
-                    .iter()
-                    .map(|line| format!("\n  > {line}"))
-                    .collect::<String>()
-            ),
+            4 => format!("- > {}{}", lines[0], continuation(&lines[1..], "  > ")),
             _ => body,
         };
         let source = format!(
