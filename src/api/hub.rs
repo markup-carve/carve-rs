@@ -1920,7 +1920,7 @@ fn djot_events<'a>(
     losses: Option<&'a std::cell::RefCell<Vec<bool>>>,
 ) -> Box<dyn Iterator<Item = (crate::jotdown::Event<'a>, std::ops::Range<usize>)> + 'a> {
     let parser = crate::jotdown::Parser::new(input);
-    let unresolved = input.contains("][");
+    let unresolved = input.contains("][") || nested_brackets(input);
     let headings = if unresolved {
         parser.heading_texts()
     } else {
@@ -1944,6 +1944,27 @@ fn djot_events<'a>(
     } else {
         Box::new(events)
     }
+}
+
+/// A Djot link can contain another link without a reference tail. Such links
+/// need the same HTML bridge as links with unresolved references.
+fn nested_brackets(input: &str) -> bool {
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for byte in input.bytes() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match byte {
+            b'\\' => escaped = true,
+            b'[' if depth > 0 => return true,
+            b'[' => depth = 1,
+            b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
 }
 
 fn push_djot_raw_inline(
