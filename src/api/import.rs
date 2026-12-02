@@ -4,6 +4,7 @@ use super::{Entry, Error, Tree};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+mod djot_keys;
 mod fragments;
 pub(super) mod heading_ids;
 
@@ -486,7 +487,7 @@ pub(crate) fn import_document_edited(
         diagnostics: imported.diagnostics,
         facts: None,
     };
-    super::Carve::default().finish_import(built, &opts, &LossOptions::default(), Vec::new())
+    super::Carve::default().finish_import(built, &opts, &LossOptions::default(), Vec::new(), false)
 }
 
 fn run(
@@ -646,7 +647,7 @@ impl super::Carve {
             facts: imported.facts,
             tree: imported.tree,
         };
-        self.finish_import(built, opts, limits, Vec::new())
+        self.finish_import(built, opts, limits, Vec::new(), false)
     }
 
     /// `importDocument` of Markdown, GFM, Djot or HTML (carve-js#5074): the
@@ -755,7 +756,13 @@ impl super::Carve {
             diagnostics,
             facts: None,
         };
-        self.finish_import(built, opts, limits, assessed)
+        self.finish_import(
+            built,
+            opts,
+            limits,
+            assessed,
+            format == super::ImportFormat::Djot,
+        )
     }
 
     fn finish_import(
@@ -764,6 +771,7 @@ impl super::Carve {
         opts: &ImportOptions,
         limits: &LossOptions,
         assessed: Vec<super::hub::assess::Assessed>,
+        djot: bool,
     ) -> Result<Imported, Error> {
         // The importer already owns the checked JSON value. The writer reads it
         // directly; the public tree builds its wire form only when requested.
@@ -785,6 +793,10 @@ impl super::Carve {
             |e: &Entry| e.channel == "render-loss" && limits.allow_losses.contains(&e.code);
         let mut diagnostics = imported.diagnostics;
         diagnostics.extend(writer_diagnostics);
+        if djot {
+            let key_losses = djot_keys::missing(&imported.tree, &source, &diagnostics);
+            diagnostics.extend(key_losses);
+        }
         // carve#7059: the construct assessments come first, the losses after them. An allowed
         // loss still lowers the fidelity of its construct, as in carve-js.
         let mut entries = if assessed.is_empty() {

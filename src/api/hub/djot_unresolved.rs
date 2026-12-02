@@ -362,6 +362,32 @@ fn fold_label(source: &str) -> String {
         .join(" ")
 }
 
+/// A nested link contributes its text to the Djot key, not its bracket syntax.
+fn collapsed_label(
+    node: &[Spanned<'_>],
+    input: &str,
+    image: bool,
+    start: usize,
+    end: usize,
+) -> Option<String> {
+    let unresolved_link = node.iter().skip(1).any(|(event, _)| {
+        matches!(
+            event,
+            Event::Start(
+                Container::Link(_, LinkType::Span(SpanLinkType::Unresolved)),
+                _
+            )
+        )
+    });
+    if image || unresolved_link {
+        Some(plain_text(node, input, true))
+    } else {
+        input
+            .get(start + 1..end.checked_sub(2)?)
+            .map(str::to_string)
+    }
+}
+
 /// The written key and form of a reference, from its source span.
 fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option<Reference> {
     let bytes = input.as_bytes();
@@ -370,12 +396,7 @@ fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option
     let collapsed = end > 0 && bytes.get(end - 1) == Some(&b'[');
     // Carve keys a collapsed link by its label as written and a collapsed image by its alt text.
     let key = if collapsed {
-        let label = if image {
-            plain_text(node, input, true)
-        } else {
-            input.get(start + 1..end.checked_sub(2)?)?.to_string()
-        };
-        fold_label(&label)
+        fold_label(&collapsed_label(node, input, image, start, end)?)
     } else {
         djot_reference(tag)
     };
