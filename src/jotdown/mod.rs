@@ -2258,7 +2258,7 @@ impl<'s> PrePass<'s> {
 
                     let mut id_auto = String::new();
                     let mut text = String::new();
-                    let mut last_whitespace = true;
+                    let mut last_delimiter = true;
                     inline_parser.reset();
                     let mut last_end = 0;
                     loop {
@@ -2279,23 +2279,43 @@ impl<'s> PrePass<'s> {
                                 text.push_str(&src[ev.span.clone()]);
                                 let mut chars = src[ev.span].chars().peekable();
                                 while let Some(c) = chars.next() {
-                                    if c.is_ascii_whitespace() {
-                                        while chars.peek().is_some_and(char::is_ascii_whitespace) {
+                                    // djot.js folds this delimiter class, rather than dropping
+                                    // every ASCII punctuation mark as jotdown does.
+                                    if c.is_whitespace()
+                                        || "][~!@#$%^&*(){}`,.<>\\|=+/?".contains(c)
+                                    {
+                                        while chars.peek().is_some_and(|next| {
+                                            next.is_whitespace()
+                                                || "][~!@#$%^&*(){}`,.<>\\|=+/?".contains(*next)
+                                        }) {
                                             chars.next();
                                         }
-                                        if !last_whitespace {
-                                            last_whitespace = true;
+                                        if !last_delimiter {
+                                            last_delimiter = true;
                                             id_auto.push('-');
                                         }
-                                    } else if !c.is_ascii_punctuation() || matches!(c, '-' | '_') {
+                                    } else {
                                         id_auto.push(c);
-                                        last_whitespace = false;
+                                        last_delimiter = false;
                                     }
                                 }
                             }
                             inline::EventKind::Atom(inline::Atom::Softbreak) => {
                                 text.push(' ');
                                 id_auto.push('-');
+                            }
+                            inline::EventKind::Atom(inline::Atom::Quote { .. }) => {
+                                // djot.js uses the source quote for heading lookup and ids,
+                                // even though the rendered heading uses a curly quote.
+                                let quote = &src[ev.span];
+                                text.push_str(quote);
+                                if quote == "'" {
+                                    id_auto.push('\'');
+                                    last_delimiter = false;
+                                } else if !last_delimiter {
+                                    id_auto.push('-');
+                                    last_delimiter = true;
+                                }
                             }
                             _ => {}
                         });

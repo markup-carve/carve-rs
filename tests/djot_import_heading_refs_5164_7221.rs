@@ -70,6 +70,18 @@ fn punctuation_takes_the_native_slug_5164() {
 }
 
 #[test]
+fn image_heading_references_use_djot_delimiters_5241() {
+    let (source, _) = import("![A(b)][]\n\n# A(b)\n");
+    assert_eq!(source, "![A(b)](#A-b)\n\n= A(b)\n");
+
+    let (source, _) = import("# a:b\n\n![a:b][]\n");
+    assert_eq!(source, "= a:b\n\n![a:b](#a:b)\n");
+
+    let (source, _) = import("# A'b\n\n![A'b][]\n");
+    assert_eq!(source, "= A’b\n\n![A'b](#A'b)\n");
+}
+
+#[test]
 fn explicit_links_and_images_keep_their_destination() {
     let (source, _) = import("# A b\0\n\n> # A-b\0\n>\n> [A-b\0][]\n\n[x](#A-b\0-1)\n\n![A-b\0][]");
     assert!(
