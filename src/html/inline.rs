@@ -210,7 +210,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// A text node; in a line-block line it keeps its whitespace (C2-H-043).
     fn text(&mut self, s: &str, out: &mut String) {
         if let Some(lead) = self.verse {
-            self.verse = Some(false);
+            if !s.is_empty() {
+                self.verse = Some(false);
+            }
             esc::verse(s, lead, out);
         } else {
             esc::text(s, out);

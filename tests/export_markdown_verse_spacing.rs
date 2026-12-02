@@ -96,4 +96,8 @@ fn empty_text_before_the_first_visible_text_keeps_its_lead() {
             .output,
         "\u{a0}x\n"
     );
+    assert_eq!(
+        api::render_tree(&tree, &Options::default()).unwrap(),
+        "<div class=\"line-block\">\n  <p>&nbsp;x</p>\n</div>"
+    );
 }
