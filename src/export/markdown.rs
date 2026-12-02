@@ -544,11 +544,9 @@ fn autolinks_of<'s>(m: &'s State<'_, '_>, node: &Value) -> Option<&'s HashSet<us
 
 fn verse_lead_text(list: &[&Value]) -> Option<usize> {
     for (at, node) in list.iter().enumerate() {
-        match ty(node) {
-            "comment" => continue,
-            "text" if sv(node, "value") == Some("") => continue,
-            "text" => return Some(at),
-            _ => return None,
+        let kind = ty(node);
+        if kind != "comment" && (kind != "text" || sv(node, "value") != Some("")) {
+            return (kind == "text").then_some(at);
         }
     }
     None
