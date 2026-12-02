@@ -1,5 +1,5 @@
 //! Djot import batch 6: parity with djot.js 0.3.2 and carve-js main.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
 
 fn source(input: &str) -> String {
     Carve::new()
@@ -89,5 +89,33 @@ fn quote_line_after_finished_attributes_continues_the_quote() {
         ("> {.c}\n > para\n", "> {.c}\n> para\n"),
         ("- > {.c}\n  > {.d}\n  > para\n", "- > {.c .d}\n  > para\n"),
         ("> - {% x\n  > y %}\n", "> - \\{% x\n>   > y %}\n"),
+    ]);
+}
+
+/// carve-rs#5219: a form feed is content in djot.js, so an alt line holding
+/// one keeps the image; the writer cannot spell that alt.
+#[test]
+fn form_feed_alt_line_keeps_the_image() {
+    let host = Carve::new();
+    let result = host
+        .import_from(
+            "![*a*\n\x0c\nb](/u)",
+            ImportFormat::Djot,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        host.render_tree(&result.tree, &Options::default()).unwrap(),
+        "<img src=\"/u\" alt=\"a\n\x0c\nb\">"
+    );
+    assert!(
+        result.diagnostics.iter().any(|d| d.code == "field-unspellable"),
+        "{:?}",
+        result.diagnostics
+    );
+    check(&[
+        ("\x0c# h\n", "\\# h\n"),
+        ("- a\n\x0c\n- b\n", "- a\n- b\n"),
     ]);
 }

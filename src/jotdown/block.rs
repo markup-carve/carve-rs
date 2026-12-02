@@ -382,7 +382,7 @@ impl<'s> TreeParser<'s> {
                         .rev()
                         .take_while(|l| {
                             self.src[(*l).clone()]
-                                .trim_matches(|c: char| c.is_ascii_whitespace())
+                                .trim_matches(is_space)
                                 .is_empty()
                         })
                         .count();
@@ -415,10 +415,10 @@ impl<'s> TreeParser<'s> {
                 Kind::Heading { level, .. } => {
                     for line in lines.iter_mut().skip(1) {
                         let l = &self.src.as_bytes()[line.clone()];
-                        let l = &l[l.iter().take_while(|c| c.is_ascii_whitespace()).count()..];
+                        let l = &l[l.iter().take_while(|c| is_space_byte(**c)).count()..];
                         let hash = l.iter().take_while(|c| **c == b'#').count();
                         let l = &l[hash..];
-                        let post_ws = l.iter().take_while(|c| c.is_ascii_whitespace()).count();
+                        let post_ws = l.iter().take_while(|c| is_space_byte(**c)).count();
                         let l = &l[post_ws..];
                         if post_ws > 0 {
                             debug_assert_eq!(level, hash);
@@ -575,7 +575,7 @@ impl<'s> TreeParser<'s> {
             for line in lines.iter_mut() {
                 let indent_line = self.src.as_bytes()[line.clone()]
                     .iter()
-                    .take_while(|c| *c != &b'\n' && c.is_ascii_whitespace())
+                    .take_while(|c| **c != b'\n' && is_space_byte(**c))
                     .count();
                 line.start += (*indent).min(indent_line);
             }
@@ -685,7 +685,7 @@ impl<'s> TreeParser<'s> {
         // update spans, remove indentation / container prefix
         lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
-            let src_t = src.trim_matches(|c: char| c.is_ascii_whitespace());
+            let src_t = src.trim_matches(is_space);
             let whitespace = src_t.as_ptr() as usize - src.as_ptr() as usize;
             let skip = match k {
                 Kind::Blockquote { literal, .. } => {
@@ -694,7 +694,7 @@ impl<'s> TreeParser<'s> {
                     } else if src_t == ">" {
                         whitespace + 1
                     } else if src_t.starts_with('>')
-                        && src_t[1..].starts_with(|c: char| c.is_ascii_whitespace())
+                        && src_t[1..].starts_with(is_space)
                     {
                         // carve-rs: djot.js keeps absolute columns, so the content of a shifted `>`
                         // starts at the first line's content column, as far as spaces allow.
@@ -762,7 +762,7 @@ impl<'s> TreeParser<'s> {
             matches!(k, Kind::ListItem { .. })
                 && lines
                     .first()
-                    .is_some_and(|line| self.src[line.clone()].trim_ascii().is_empty()),
+                    .is_some_and(|line| self.src[line.clone()].trim_matches(is_space).is_empty()),
         );
         while l < lines.len() {
             l += self.parse_block(&mut lines[l..], false);
@@ -839,7 +839,7 @@ impl<'s> TreeParser<'s> {
             .iter()
             .position(|sp| {
                 self.src[sp.clone()]
-                    .trim_start_matches(|c: char| c.is_ascii_whitespace())
+                    .trim_start_matches(is_space)
                     .starts_with('^')
             })
             .map_or(lines.len(), |caption_line| {
@@ -982,13 +982,13 @@ impl<'s> TreeParser<'s> {
     }
 
     fn trim_start(&self, sp: std::ops::Range<usize>) -> std::ops::Range<usize> {
-        let s = self.src[sp].trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let s = self.src[sp].trim_start_matches(is_space);
         (s.as_ptr() as usize - self.src.as_ptr() as usize)
             ..(s.as_ptr() as usize + s.len() - self.src.as_ptr() as usize)
     }
 
     fn trim_end(&self, sp: std::ops::Range<usize>) -> std::ops::Range<usize> {
-        let s = self.src[sp].trim_end_matches(|c: char| c.is_ascii_whitespace());
+        let s = self.src[sp].trim_end_matches(is_space);
         (s.as_ptr() as usize - self.src.as_ptr() as usize)
             ..(s.as_ptr() as usize + s.len() - self.src.as_ptr() as usize)
     }
@@ -1032,7 +1032,7 @@ impl<'s> MeteredBlock<'s> {
             if let Some(marker) = list_marker
                 && matches!(kind, Kind::Atom(ThematicBreak))
                 && l.as_bytes().get(span.start) == Some(&marker)
-                && l.as_bytes().get(span.start + 1).is_some_and(u8::is_ascii_whitespace)
+                && l.as_bytes().get(span.start + 1).is_some_and(|c| is_space_byte(*c))
             {
                 kind = Kind::ListItem {
                     indent: span.start,
@@ -1210,9 +1210,9 @@ impl<'s> IdentifiedBlock<'s> {
     fn new(line: &'s str) -> Self {
         let l = line.len();
 
-        let line = line.trim_start_matches(|c: char| c.is_ascii_whitespace() && c != '\n');
+        let line = line.trim_start_matches(|c: char| is_space(c) && c != '\n');
         let indent = l - line.len();
-        let line_t = line.trim_end_matches(|c: char| c.is_ascii_whitespace());
+        let line_t = line.trim_end_matches(is_space);
 
         let l = line.len();
         let lt = line_t.len();
@@ -1229,13 +1229,13 @@ impl<'s> IdentifiedBlock<'s> {
             '\n' => Some((Kind::Atom(Blankline), indent..(indent + 1))),
             '#' => chars
                 .find(|c| *c != '#')
-                .is_none_or(|c| c.is_ascii_whitespace())
+                .is_none_or(is_space)
                 .then(|| {
                     let level = line.bytes().take_while(|c| *c == b'#').count();
                     (Kind::Heading { level }, indent..(indent + level))
                 }),
             '>' => {
-                if chars.next().is_none_or(|c| c.is_ascii_whitespace()) {
+                if chars.next().is_none_or(is_space) {
                     Some((
                         Kind::Blockquote {
                             lazy: Lazy::default(),
@@ -1319,7 +1319,7 @@ impl<'s> IdentifiedBlock<'s> {
                         let task_list = separator == Some(' ') && chars.next() == Some('[')
                             && matches!(chars.next(), Some('x' | 'X' | ' '))
                             && chars.next() == Some(']')
-                            && chars.next().is_none_or(|c| c.is_ascii_whitespace());
+                            && chars.next().is_none_or(is_space);
                         if task_list {
                             (
                                 Kind::ListItem {
@@ -1345,7 +1345,7 @@ impl<'s> IdentifiedBlock<'s> {
                         }
                     })
             },
-            ':' if chars.clone().next().is_none_or(|c| c.is_ascii_whitespace()) => Some((
+            ':' if chars.clone().next().is_none_or(is_space) => Some((
                 Kind::ListItem {
                     indent,
                     ty: Description,
@@ -1358,13 +1358,13 @@ impl<'s> IdentifiedBlock<'s> {
             f @ ('`' | ':' | '~') => {
                 let fence_length = 1 + (&mut chars).take_while(|c| *c == f).count();
                 let spec =
-                    &line_t[fence_length..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+                    &line_t[fence_length..].trim_start_matches(is_space);
                 let valid_spec = if f == ':' {
                     spec
                         .bytes()
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
                 } else {
-                    !spec.bytes().any(|c| c.is_ascii_whitespace())
+                    !spec.bytes().any(is_space_byte)
                         && !spec.bytes().any(|c| c == b'`')
                 };
                 (valid_spec && fence_length >= 3).then(|| {
@@ -1417,7 +1417,7 @@ impl<'s> IdentifiedBlock<'s> {
         for c in chars {
             if matches!(c, '-' | '*') {
                 n += 1;
-            } else if !c.is_ascii_whitespace() {
+            } else if !is_space(c) {
                 return false;
             }
         }
@@ -1491,7 +1491,7 @@ impl<'s> IdentifiedBlock<'s> {
         };
         let len_style = usize::from(start_paren) + 1;
 
-        if chars.next().is_none_or(|c| c.is_ascii_whitespace()) {
+        if chars.next().is_none_or(is_space) {
             let len = len_num + len_style;
             Some((
                 ListNumber {
@@ -1528,7 +1528,7 @@ impl<'s> Kind<'s> {
                 if *state == attr::State::Done
                     || (*state == attr::State::Invalid && !*dangling)
                     || ws <= *indent
-                    || line.trim_ascii().is_empty()
+                    || line.trim_matches(is_space).is_empty()
                 {
                     return false;
                 }
@@ -1537,11 +1537,11 @@ impl<'s> Kind<'s> {
                 }
                 let (next, n) = attr::resume(*state, line);
                 // A block that ends before other text on its line is no attribute block.
-                *state = if next == attr::State::Done && !line[n..].trim_ascii().is_empty() {
+                *state = if next == attr::State::Done && !line[n..].trim_matches(is_space).is_empty() {
                     attr::State::Invalid
                 } else {
                     *dangling = next == attr::State::Invalid
-                        && (line.as_bytes()[n - 1] == b'\n' || !line[n..].trim_ascii().is_empty());
+                        && (line.as_bytes()[n - 1] == b'\n' || !line[n..].trim_matches(is_space).is_empty());
                     next
                 };
                 true
@@ -1579,7 +1579,7 @@ impl<'s> Kind<'s> {
                     || matches!(next, Self::Heading { level: l } if l == *level )
             }
             Self::Paragraph | Self::Table { caption: true, .. } => !line
-                .trim_matches(|c: char| c.is_ascii_whitespace())
+                .trim_matches(is_space)
                 .is_empty(),
             Self::ListItem {
                 indent,
@@ -1588,7 +1588,7 @@ impl<'s> Kind<'s> {
                 code_fence,
                 ..
             } => {
-                let line_t = line.trim_start_matches(|c: char| c.is_ascii_whitespace());
+                let line_t = line.trim_start_matches(is_space);
                 let whitespace = line.len() - line_t.len();
                 let next = IdentifiedBlock::new(line).kind;
                 if let Some((marker, width)) = *code_fence {
@@ -1624,7 +1624,7 @@ impl<'s> Kind<'s> {
                 ..
             } => {
                 let next = IdentifiedBlock::new(line).kind;
-                let line_t = line.trim_start_matches(|c: char| c.is_ascii_whitespace());
+                let line_t = line.trim_start_matches(is_space);
                 let whitespace = line.len() - line_t.len();
                 let cont_para =
                     !*last_blankline && lazy.allows() && matches!(next, Self::Paragraph);
@@ -1635,7 +1635,7 @@ impl<'s> Kind<'s> {
             // carve-rs: a destination line continues only right of the definition's `[` (djot.js).
             Self::Definition { indent, .. } => {
                 let blankline = line
-                    .trim_matches(|c: char| c.is_ascii_whitespace())
+                    .trim_matches(is_space)
                     .is_empty();
                 let whitespace = line.len() - line.trim_start_matches([' ', '\t']).len();
                 whitespace > *indent
@@ -1653,7 +1653,7 @@ impl<'s> Kind<'s> {
                 true
             }
             Self::Table { caption, blankline } => {
-                let line_t = line.trim_matches(|c: char| c.is_ascii_whitespace());
+                let line_t = line.trim_matches(is_space);
                 if line_t.is_empty() {
                     *blankline = true;
                     true
@@ -1751,7 +1751,7 @@ fn marked_code_fence(line: &str) -> Option<(u8, usize)> {
 /// A pipe-delimited line opens a Djot table attempt, even if an escaped
 /// closing pipe later makes it paragraph text. It cannot continue a list lazily.
 fn table_candidate(line: &str) -> bool {
-    let trimmed = line.trim_ascii();
+    let trimmed = line.trim_matches(is_space);
     trimmed.starts_with('|') && trimmed.ends_with('|')
 }
 
@@ -1821,4 +1821,13 @@ fn lines(src: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
             if start == end { None } else { Some(start..end) }
         }
     })
+}
+
+/// djot.js block whitespace: a form feed is content, not space.
+fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n')
+}
+
+fn is_space_byte(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\r' | b'\n')
 }
