@@ -2190,6 +2190,16 @@ struct PrePass<'s> {
     headings_lex: Vec<usize>,
 }
 
+#[inline]
+fn djot_id_delimiter(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            ']' | '[' | '~' | '!' | '@' | '#' | '$' | '%' | '^' | '&' | '*' | '(' | ')' | '{'
+                | '}' | '`' | ',' | '.' | '<' | '>' | '\\' | '|' | '=' | '+' | '/' | '?'
+        )
+}
+
 impl<'s> PrePass<'s> {
     #[must_use]
     fn new(
@@ -2281,13 +2291,8 @@ impl<'s> PrePass<'s> {
                                 while let Some(c) = chars.next() {
                                     // djot.js folds this delimiter class, rather than dropping
                                     // every ASCII punctuation mark as jotdown does.
-                                    if c.is_whitespace()
-                                        || "][~!@#$%^&*(){}`,.<>\\|=+/?".contains(c)
-                                    {
-                                        while chars.peek().is_some_and(|next| {
-                                            next.is_whitespace()
-                                                || "][~!@#$%^&*(){}`,.<>\\|=+/?".contains(*next)
-                                        }) {
+                                    if djot_id_delimiter(c) {
+                                        while chars.peek().is_some_and(|next| djot_id_delimiter(*next)) {
                                             chars.next();
                                         }
                                         if !last_delimiter {
