@@ -1,4 +1,5 @@
 use carve::api::ImportOptions;
+use std::fmt::Write;
 
 fn normalized(input: &str) -> Vec<(Option<String>, usize, usize)> {
     carve::api::import_document(input, &ImportOptions::default())
@@ -49,7 +50,7 @@ fn changed_text_range_holds_across_1000_line_block_variants() {
                 body.push('\n');
             }
             let offset = line_block(&body).len() - "</p></div>".len() + tag.len() + 2;
-            body.push_str(&format!("<{tag}>{inner}</{tag}>"));
+            write!(body, "<{tag}>{inner}</{tag}>").unwrap();
             if !leading {
                 body.push('\n');
             }
