@@ -2422,7 +2422,7 @@ fn list_block(m: &mut State<'_, '_>, node: &Value, mark: &str) -> R {
             format!("{mark} ")
         };
         let pad = prefix.chars().count();
-        if !ordered && let Some(task) = item.get("task") {
+        if let Some(task) = item.get("task") {
             prefix.push_str(if matches!(sv(task, "mark"), Some("x" | "X")) {
                 "[x] "
             } else {

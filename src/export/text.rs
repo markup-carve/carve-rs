@@ -589,18 +589,26 @@ fn block_quote(s: &mut State<'_, '_>, nodes: &[Value]) -> R {
     Ok(prefix_lines(&body, &bar))
 }
 
+fn task_box(s: &State<'_, '_>, task: &str) -> String {
+    if matches!(task, "x" | "X") {
+        s.style("☑", FG_GREEN)
+    } else {
+        s.style("☐", FG_BRIGHT_BLACK)
+    }
+}
+
 fn item_marker(s: &State<'_, '_>, ordered: bool, counter: i64, task: Option<&str>) -> String {
     if ordered {
-        return s.style(&format!("{counter}."), FG_YELLOW);
+        let number = s.style(&format!("{counter}."), FG_YELLOW);
+        return match task {
+            Some(task) if s.ansi => format!("{number} {}", task_box(s, task)),
+            _ => number,
+        };
     }
     if !s.ansi {
         return "-".into();
     }
-    match task {
-        None => s.style("•", FG_CYAN),
-        Some("x" | "X") => s.style("☑", FG_GREEN),
-        Some(_) => s.style("☐", FG_BRIGHT_BLACK),
-    }
+    task.map_or_else(|| s.style("•", FG_CYAN), |task| task_box(s, task))
 }
 
 /// The blocks of an item after its first: a sublist under the line above,
