@@ -83,3 +83,17 @@ fn dropped_non_comment_inline_does_not_make_following_text_leading() {
         "x\n"
     );
 }
+
+#[test]
+fn empty_text_before_the_first_visible_text_keeps_its_lead() {
+    let tree = api::decode_tree(
+        r#"{"type":"document","astVersion":"2.0","children":[{"type":"line_block","children":[{"type":"line","children":[{"type":"text","value":""},{"type":"text","value":" x"}]}]}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        export::to_markdown(&tree, &ExportOptions::default())
+            .unwrap()
+            .output,
+        "\u{a0}x\n"
+    );
+}

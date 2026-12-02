@@ -581,8 +581,7 @@ fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             break;
         };
         if ty(node) == "text" {
-            let lead = lead_text == Some(at);
-            write_text_run(m, &list, &mut at, &mut out, lead);
+            write_text_run(m, &list, &mut at, &mut out, lead_text);
             continue;
         }
         if matches!(ty(node), "soft_break" | "hard_break") && is_skipped_break(&list, at, inside) {
@@ -655,8 +654,9 @@ fn write_text_run(
     list: &[&Value],
     at: &mut usize,
     out: &mut String,
-    lead: bool,
+    lead_text: Option<usize>,
 ) {
+    let start = *at;
     let Some(&node) = list.get(*at) else {
         return;
     };
@@ -692,6 +692,7 @@ fn write_text_run(
         .as_deref()
         .unwrap_or_else(|| sv(node, "value").unwrap_or(""));
     out.push_str(&if matches!(m.verse, VerseMode::Line) {
+        let lead = lead_text.is_some_and(|first| (start..*at).contains(&first));
         verse_text(value, m.x.link_depth > 0, &paired, escapes.as_ref(), lead)
     } else {
         escape_text_autolinks(value, m.x.link_depth > 0, &paired, escapes.as_ref())
