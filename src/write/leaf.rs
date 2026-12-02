@@ -15,6 +15,7 @@ type LabelBracket<'t> = (Option<N<'t>>, usize);
 pub fn leaf_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     let kids: Vec<N<'t>> = children(node).iter().collect();
     let name = s(node, "name").unwrap_or("");
+    escape_label_backticks(w, &kids);
     escape_unpaired_brackets(w, &kids, flags);
     let mut label = write_inlines(w, &kids, flags);
     // Another escape rule can take one bracket of a pair, as in `[a](b)`; then every text bracket takes one.
@@ -27,6 +28,31 @@ pub fn leaf_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
     }
     let attrs = brace_block(node, &BlockParts::default());
     emit(w, prefix, &format!("::{name}[{label}]{attrs}"));
+}
+
+/// A text run touching a code opener stays text when the label's closing bracket is scanned.
+fn escape_label_backticks<'t>(w: &mut Writer<'t>, nodes: &[N<'t>]) {
+    for (at, &node) in nodes.iter().enumerate() {
+        let kids: Vec<N<'t>> = children(node).iter().collect();
+        if !kids.is_empty() {
+            escape_label_backticks(w, &kids);
+        }
+        if ty(node) != "text"
+            || !nodes
+                .get(at + 1)
+                .is_some_and(|next| matches!(ty(*next), "code" | "raw_inline"))
+        {
+            continue;
+        }
+        let value = text(node).as_bytes();
+        let start = value
+            .iter()
+            .rposition(|&byte| byte != b'`')
+            .map_or(0, |last| last + 1);
+        for offset in start..value.len() {
+            w.add_escape(node, offset);
+        }
+    }
 }
 
 fn closes_label(name: &str, label: &str) -> bool {
