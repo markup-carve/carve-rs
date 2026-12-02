@@ -411,7 +411,9 @@ fn unescaped_len(fragment: &str) -> usize {
         if b.get(at) == Some(&b'\\') && b.get(at + 1).is_some_and(u8::is_ascii_punctuation) {
             at += 1;
         }
-        len += 1;
+        // C2-B-218: the parser's text child has U+FFFD (three UTF-8 bytes)
+        // where the source has one NUL byte. Wrap offsets address that child.
+        len += if b.get(at) == Some(&0) { 3 } else { 1 };
         at += 1;
     }
     len

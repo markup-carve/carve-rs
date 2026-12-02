@@ -1350,8 +1350,12 @@ fn takes_lazy_line(w: &Writer<'_>, node: V<'_>) -> bool {
     match ty(node) {
         "paragraph" | "definition_term" => true,
         _ if is_open_container(w, node) || (ty(node) == "block_quote" && !is_fenced(w, node)) => {
+            // C2-B-137: a trailing line comment opens and closes nothing. The last
+            // substantive child still decides whether the container takes a lazy line.
             children(node)
-                .last()
+                .iter()
+                .rev()
+                .find(|last| !is_comment_line(Some(*last)))
                 .is_some_and(|last| takes_lazy_line(w, last))
         }
         _ => false,
