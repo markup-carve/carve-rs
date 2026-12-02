@@ -416,8 +416,8 @@ pub(super) fn render_inline_after(
                 }
                 out.push_str("</span>");
             } else if html {
-                // Escape instead of emitting when raw HTML is disabled.
-                if options.allow_raw_html {
+                // Raw HTML off escapes authored content only; an extension's own markup stays (carve-rs#5292).
+                if options.allow_raw_html || r.injected {
                     out.push_str(&r.content);
                 } else {
                     out.push_str(&escape_text(&r.content));
