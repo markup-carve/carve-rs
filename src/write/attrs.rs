@@ -1,7 +1,7 @@
 //! The brace block of a node (C2-W-047 to C2-W-050), the fence runs of C2-W-038
 //! and the list markers of C2-W-044 and C2-W-045.
 
-use super::node::{attrs, classes, key_values, s, ty};
+use super::node::{attrs, children, classes, key_values, s, text, ty};
 use super::state::Writer;
 use crate::view::V;
 
@@ -277,6 +277,33 @@ fn numbered(delimiter: &str, start: i64, count: usize) -> ListMarkers {
     }
 }
 
+/// C2-W-044: a bare marker cannot precede a paragraph beginning `. `.
+/// Inspect text nodes together, since their boundaries do not affect spelling.
+fn item_starts_dot_space(item: V<'_>) -> bool {
+    let Some(first) = children(item).first() else {
+        return false;
+    };
+    if ty(first) != "paragraph" {
+        return false;
+    }
+    let mut seen_dot = false;
+    for inline in children(first) {
+        if ty(inline) != "text" {
+            break;
+        }
+        for ch in text(inline).chars() {
+            if seen_dot {
+                return ch == ' ';
+            }
+            if ch != '.' {
+                return false;
+            }
+            seen_dot = true;
+        }
+    }
+    false
+}
+
 /// The markers of the items of the list `node`, and the start value for its attribute line.
 pub fn list_markers(w: &Writer<'_>, node: V<'_>) -> ListMarkers {
     let count = super::node::children(node).len();
@@ -307,7 +334,11 @@ pub fn list_markers(w: &Writer<'_>, node: V<'_>) -> ListMarkers {
         .is_some_and(|h| w.lead.as_deref().is_some_and(|l| l.ends_with(h)));
     let bare =
         delimiter == "." && !behind_bare_dot && w.fact(node).and_then(|f| f.bare).unwrap_or(true);
-    if !bare {
+    if !bare
+        || super::node::children(node)
+            .iter()
+            .any(item_starts_dot_space)
+    {
         return numbered(delimiter, start, count);
     }
     ListMarkers {
