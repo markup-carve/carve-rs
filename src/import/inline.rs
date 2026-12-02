@@ -81,17 +81,39 @@ fn plain_key_label(label: Label<'_>, key: &str) -> bool {
 }
 
 pub(crate) fn text(value: &str) -> Value {
-    let mut m = node("text");
+    sourced_text(value, None)
+}
+
+fn sourced_text(value: &str, source: Option<&Value>) -> Value {
+    let mut m = Map::with_capacity(2 + usize::from(source.is_some()));
+    m.insert("type".into(), "text".into());
     let value = if value.contains('\0') {
         value.replace('\0', "\u{fffd}")
     } else {
         value.to_string()
     };
     m.insert("value".into(), value.into());
+    if let Some(at) = source {
+        m.push_last(TEXT_SOURCE.into(), at.clone());
+    }
+    Value::Object(m)
+}
+
+fn soft_break(source: Option<&Value>) -> Value {
+    let mut m = Map::with_capacity(1 + usize::from(source.is_some()));
+    m.insert("type".into(), "soft_break".into());
+    if let Some(at) = source {
+        m.push_last(TEXT_SOURCE.into(), at.clone());
+    }
     Value::Object(m)
 }
 
 pub(crate) fn soft_text(value: &str) -> Vec<Value> {
+    sourced_soft_text(value, None)
+}
+
+/// [`soft_text`] with each node tagged with `source`, a [`TEXT_SOURCE`] index.
+fn sourced_soft_text(value: &str, source: Option<&Value>) -> Vec<Value> {
     let mut out = Vec::new();
     let mut start = 0;
     let bytes = value.as_bytes();
@@ -103,9 +125,9 @@ pub(crate) fn soft_text(value: &str) -> Vec<Value> {
             continue;
         }
         if at > start {
-            out.push(text(value.get(start..at).unwrap_or("")));
+            out.push(sourced_text(value.get(start..at).unwrap_or(""), source));
         }
-        out.push(obj! { "type" => "soft_break" });
+        out.push(soft_break(source));
         if b == b'\r' && bytes.get(at + 1) == Some(&b'\n') {
             at += 1;
         }
@@ -113,7 +135,7 @@ pub(crate) fn soft_text(value: &str) -> Vec<Value> {
         start = at;
     }
     if start < bytes.len() {
-        out.push(text(value.get(start..).unwrap_or("")));
+        out.push(sourced_text(value.get(start..).unwrap_or(""), source));
     }
     out
 }
@@ -212,7 +234,9 @@ fn is_break(v: Option<&Value>) -> bool {
     v.is_some_and(|v| matches!(ty(v), "soft_break" | "hard_break"))
 }
 
-fn append_soft(out: &mut Vec<Value>, child: Value) -> bool {
+/// `seen` gets the node whose whitespace a line-ending normalization changed,
+/// before it leaves the run, and whether its leading edge changed.
+fn append_soft(out: &mut Vec<Value>, child: Value, seen: &mut impl FnMut(&Value, bool)) -> bool {
     let mut changed = false;
     if let Some(prev) = out.last_mut()
         && ty(prev) == "text"
@@ -221,6 +245,7 @@ fn append_soft(out: &mut Vec<Value>, child: Value) -> bool {
         let empty = value.is_empty();
         if value != str_of(prev) {
             set_str(prev, value);
+            seen(prev, false);
             changed = true;
         }
         if empty {
@@ -228,6 +253,9 @@ fn append_soft(out: &mut Vec<Value>, child: Value) -> bool {
         }
     }
     if is_break(out.last()) {
+        if !changed {
+            seen(&child, false);
+        }
         return true;
     }
     out.push(child);
@@ -235,16 +263,20 @@ fn append_soft(out: &mut Vec<Value>, child: Value) -> bool {
 }
 
 /// C2-H-045: a render writes a hard break as `<br>` and a line ending.
-fn append_hard(out: &mut Vec<Value>, child: Value) -> bool {
+fn append_hard(out: &mut Vec<Value>, child: Value, seen: &mut impl FnMut(&Value, bool)) -> bool {
     let dropped = out.last().is_some_and(|v| ty(v) == "soft_break");
-    if dropped {
-        out.pop();
+    if dropped && let Some(soft) = out.pop() {
+        seen(&soft, false);
     }
     out.push(child);
     dropped
 }
 
-fn append_text(out: &mut Vec<Value>, mut child: Value) -> bool {
+fn append_text(
+    out: &mut Vec<Value>,
+    mut child: Value,
+    seen: &mut impl FnMut(&Value, bool),
+) -> bool {
     if !is_break(out.last()) {
         out.push(child);
         return false;
@@ -252,6 +284,9 @@ fn append_text(out: &mut Vec<Value>, mut child: Value) -> bool {
     let value = str_of(&child).trim_start_matches(horizontal).to_string();
     let changed = value != str_of(&child);
     let empty = value.is_empty();
+    if changed || empty {
+        seen(&child, true);
+    }
     if !empty {
         set_str(&mut child, value);
         out.push(child);
@@ -298,11 +333,20 @@ impl Cx {
     pub(crate) fn normalize_breaks(&mut self, children: Vec<Value>, host: Id) -> Vec<Value> {
         let mut out = Vec::with_capacity(children.len());
         let mut changed = false;
+        let mut source = None;
+        // carve#7347, C2-M-081: the first text or break whose whitespace changed.
+        let mut seen = |node: &Value, leading: bool| {
+            if source.is_none() {
+                source = self
+                    .text_source(node)
+                    .map(|(first, last)| if leading { first } else { last });
+            }
+        };
         for child in children {
             changed = match ty(&child) {
-                "soft_break" => append_soft(&mut out, child),
-                "hard_break" => append_hard(&mut out, child),
-                "text" => append_text(&mut out, child),
+                "soft_break" => append_soft(&mut out, child, &mut seen),
+                "hard_break" => append_hard(&mut out, child, &mut seen),
+                "text" => append_text(&mut out, child, &mut seen),
                 _ => {
                     out.push(child);
                     false
@@ -311,10 +355,74 @@ impl Cx {
         }
         if changed {
             self.report(
-                host,
+                source.unwrap_or(host),
                 Code::WhitespaceNormalized,
                 "HTML whitespace around a line ending removed",
             );
+        }
+        out
+    }
+
+    /// The first and last HTML node of a text or soft break, see [`TEXT_SOURCE`].
+    fn text_source(&self, v: &Value) -> Option<(Id, Id)> {
+        let at = v.get(TEXT_SOURCE)?.as_u64()?;
+        self.text_sources.get(usize::try_from(at).ok()?).copied()
+    }
+
+    fn new_text_source(&mut self, first: Id, last: Id) -> Value {
+        let at = serde_json::Number::from(self.text_sources.len());
+        self.text_sources.push((first, last));
+        Value::Number(at)
+    }
+
+    /// carve#7347: the texts and soft breaks `id` gave, unless a deeper node gave them.
+    fn sourced(&mut self, mut items: Vec<Value>, id: Id) -> Vec<Value> {
+        let mut at = None;
+        for item in &mut items {
+            if !matches!(ty(item), "text" | "soft_break") || item.get(TEXT_SOURCE).is_some() {
+                continue;
+            }
+            let index = at
+                .get_or_insert_with(|| self.new_text_source(id, id))
+                .clone();
+            if let Some(m) = item.as_object_mut() {
+                m.push_last(TEXT_SOURCE.into(), index);
+            }
+        }
+        items
+    }
+
+    /// [`coalesce`] that keeps the first leading and the last trailing source node.
+    pub(crate) fn coalesce_sourced(&mut self, children: Vec<Value>) -> Vec<Value> {
+        let mut out: Vec<Value> = Vec::with_capacity(children.len());
+        for child in children {
+            if ty(&child) == "text"
+                && let Some(prev) = out.last_mut()
+                && ty(prev) == "text"
+            {
+                if let Some(Value::String(s)) = prev.get_mut("value") {
+                    s.push_str(str_of(&child));
+                } else {
+                    set_str(prev, str_of(&child).to_string());
+                }
+                let joined = out.last().and_then(|p| self.text_source(p));
+                if let Some(m) = out.last_mut().and_then(Value::as_object_mut) {
+                    if let Some(source) = child.get(SOURCE_TRAILING) {
+                        m.insert(SOURCE_TRAILING.into(), source.clone());
+                    } else {
+                        m.remove(SOURCE_TRAILING);
+                    }
+                }
+                if let (Some((first, _)), Some((_, last))) = (joined, self.text_source(&child)) {
+                    let index = self.new_text_source(first, last);
+                    if let Some(m) = out.last_mut().and_then(Value::as_object_mut) {
+                        m.remove_last(TEXT_SOURCE);
+                        m.push_last(TEXT_SOURCE.into(), index);
+                    }
+                }
+                continue;
+            }
+            out.push(child);
         }
         out
     }
@@ -394,7 +502,8 @@ impl Cx {
         for &n in nodes {
             all.extend(self.inline(n));
         }
-        let children = self.normalize_breaks(coalesce(all), id);
+        let children = self.coalesce_sourced(all);
+        let children = self.normalize_breaks(children, id);
         if self.dom.tag(id).is_some_and(|t| EDGE_ELEMENTS.contains(&t)) {
             self.trim_inline_edges_from(children, id, nodes)
         } else {
@@ -413,11 +522,14 @@ impl Cx {
             return Vec::new();
         }
         let mut result = if self.dom.is_text(id) {
-            soft_text(self.dom.text(id))
+            let source = self.new_text_source(id, id);
+            sourced_soft_text(self.dom.text(id), Some(&source))
         } else if self.dom.is_comment(id) {
-            self.raw_inline(id)
+            let items = self.raw_inline(id);
+            self.sourced(items, id)
         } else if self.dom.is_element(id) {
-            self.inline_element(id)
+            let items = self.inline_element(id);
+            self.sourced(items, id)
         } else {
             self.report(id, Code::ElementDropped, "Doctype dropped");
             Vec::new()
@@ -1886,6 +1998,28 @@ fn break_attribute_names(node: &Value) -> Vec<String> {
         }
     }
     names
+}
+
+/// carve#7347: the index of a text or soft break's HTML nodes in `Cx::text_sources`.
+/// It sorts after every schema key, so tagging a node appends to its entries.
+pub(crate) const TEXT_SOURCE: &str = "\u{7f}src";
+
+/// Removes [`TEXT_SOURCE`] from every node below `nodes`.
+pub(crate) fn strip_text_sources(nodes: &mut [Value]) {
+    let mut pending: Vec<&mut Value> = nodes.iter_mut().collect();
+    while let Some(v) = pending.pop() {
+        match v {
+            Value::Array(items) => pending.extend(items.iter_mut()),
+            Value::Object(m) => {
+                m.remove_last(TEXT_SOURCE);
+                pending.extend(
+                    m.values_mut()
+                        .filter(|v| matches!(v, Value::Array(_) | Value::Object(_))),
+                );
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Removes private source identities before the tree leaves the importer.
