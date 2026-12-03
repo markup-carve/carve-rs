@@ -67,35 +67,52 @@ fn a_raw_span_ending_a_line_in_whitespace_is_trimmed_and_reported() {
 }
 
 // Port of tests/a_task_box_is_read_only_where_the_extension_reaches.rs in Rust 0.1.14
-// (carve#7080, carve-rs#5020).
+// (carve#7080, carve-rs#5020), with the container scope ruled out by carve-js#6112:
+// a box is read on a list item in any container (carve#7418).
 #[test]
-fn a_task_box_is_read_only_where_the_extension_reaches() {
+fn a_task_box_is_read_on_a_list_item_in_any_container() {
     let text = |input: &str, source: &str, item: &str| {
         assert_eq!(gfm(input), source, "{input:?}");
         let out = html(input);
         assert!(!out.contains(BOX), "{input:?}: {out}");
         assert!(out.contains(item), "{input:?}: {out}");
     };
-    text("> - [ ] foo\n", "> - \\[ ] foo\n", "<li>[ ] foo</li>");
-    text("> - [x] foo\n", "> - \\[x] foo\n", "<li>[x] foo</li>");
-    text("- - [ ] foo\n", "- - \\[ ] foo\n", "<li>[ ] foo</li>");
-    text("- - [x] foo\n", "- - \\[x] foo\n", "<li>[x] foo</li>");
-    text(
-        "> - a\n>   - [ ] foo\n",
-        "> - a\n>   - \\[ ] foo\n",
-        "<li>[ ] foo</li>",
-    );
-    text("1. - [ ] foo\n", ". - \\[ ] foo\n", "<li>[ ] foo</li>");
+    let boxed = |input: &str, source: &str| {
+        assert_eq!(gfm(input), source, "{input:?}");
+        let out = html(input);
+        assert!(out.contains(BOX), "{input:?}: {out}");
+    };
+    boxed("> - [ ] foo\n", "> - [ ] foo\n");
+    boxed("> - [x] foo\n", "> - [x] foo\n");
+    boxed("- - [ ] foo\n", "- - [ ] foo\n");
+    boxed("- - [x] foo\n", "- - [x] foo\n");
+    boxed("> - a\n>   - [ ] foo\n", "> - a\n>   - [ ] foo\n");
+    boxed("1. - [ ] foo\n", ". - [ ] foo\n");
+    boxed("> 1. [x] foo\n", "> . [x] foo\n");
+    boxed("- > - [x] foo\n", "- > - [x] foo\n");
+    boxed("- > 1. [x] foo\n", "- > . [x] foo\n");
+    boxed("-\n  [x] foo\n", "- [x] foo\n");
+    boxed("> - [x] \u{a0}\n", "> - [x] \u{a0}\n");
     text("- [ ]\n", "- [ ]\n", "<li>[ ]</li>");
     text("- [x]\n", "- [x]\n", "<li>[x]</li>");
+    text("> - [ ] \n", "> - [ ]\n", "<li>[ ]</li>");
+    text("- - [x] \n", "- - [x]\n", "<li>[x]</li>");
     text("- [ ]\n  foo\n", "- [ ]\n  foo\n", "<li>[ ]\nfoo</li>");
+    text(
+        "> - [ ]\n>   foo\n",
+        "> - [ ]\n>   foo\n",
+        "<li>[ ]\nfoo</li>",
+    );
     text("- [\t] foo\n", "- [\t] foo\n", "<li>[\t] foo</li>");
+    text("> - [\t] foo\n", "> - [\t] foo\n", "<li>[\t] foo</li>");
     text("> - foo\n", "> - foo\n", "<li>foo</li>");
     text("> - a [ ] b\n", "> - a [ ] b\n", "<li>a [ ] b</li>");
     assert_eq!(html("- [ ]\n"), "<ul>\n  <li>[ ]</li>\n</ul>");
     assert_eq!(
-        html("> - [ ] foo\n"),
-        "<blockquote>\n  <ul>\n    <li>[ ] foo</li>\n  </ul>\n</blockquote>"
+        html("> - [x] foo\n"),
+        "<blockquote>\n  <ul class=\"task-list\">\n    <li data-task-state=\"x\" class=\"task\" \
+         style=\"list-style: none\"><input type=\"checkbox\" checked disabled aria-label=\"foo\"> \
+         foo</li>\n  </ul>\n</blockquote>"
     );
     for input in [
         "- [ ] foo\n",
@@ -111,14 +128,21 @@ fn a_task_box_is_read_only_where_the_extension_reaches() {
         );
     }
     let leads = [
-        "> - ", "> > - ", "- - ", "1. - ", "- - - ", "- > - ", "* + ", ">  - ",
+        "> - ", "> > - ", "- - ", "1. - ", "- - - ", "- > - ", "* + ", ">  - ", "> 1. ", "- > 1) ",
+        "- ",
     ];
-    for i in 0..500 {
+    for i in 0..550 {
         let lead = leads[i % leads.len()];
         let state = [" ", "x", "X"][i % 3];
-        assert!(!html(&format!("{lead}[{state}] w{i}\n")).contains(BOX));
-        let indent = " ".repeat(i % 4);
-        assert!(html(&format!("{indent}- [{state}] w{i}\n")).contains(BOX));
+        let checked = if state == " " { "" } else { " checked" };
+        let out = html(&format!("{lead}[{state}] w{i}\n"));
+        assert!(
+            out.contains(&format!("{BOX}{checked} disabled aria-label=\"w{i}\">")),
+            "{lead:?} {state:?}: {out}"
+        );
+        assert!(html(&format!("{lead}[{state}]\tw{i}\n")).contains(BOX));
+        assert!(!html(&format!("{lead}[{state}]w{i}\n")).contains(BOX));
+        assert!(!html(&format!("{lead}[\t] w{i}\n")).contains(BOX));
     }
 }
 

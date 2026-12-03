@@ -74,7 +74,7 @@ fn task_boxes_win_over_reference_links() {
                 "- [ ] a\n- [x] b\n\n[X]: /u\n",
             ),
             ("- [x] *d*\n\n[x]: /u\n", "- [x] /d/\n\n[x]: /u\n"),
-            ("> - [x] d\n\n[x]: /u\n", "> - \\[x] d\n\n[x]: /u\n"),
+            ("> - [x] d\n\n[x]: /u\n", "> - [x] d\n\n[x]: /u\n"),
             ("- [x]d\n\n[x]: /u\n", "- [x]d\n\n[x]: /u\n"),
             ("- [x] \n\n[x]: /u\n", "- [x]\n\n[x]: /u\n"),
         ],

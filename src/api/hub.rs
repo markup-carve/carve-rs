@@ -274,7 +274,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     flatten_nested_links(root);
     drop_repeated_notes(root);
     keep_image_notes(&arena, root, read);
-    reference_tasks(&arena, root, read, gfm);
+    reference_tasks(root, read, gfm);
     if gfm && read.contains("*[") {
         sink.abbreviations = abbreviations::evidence(root, read);
         if reread.text.is_some() {
@@ -513,10 +513,9 @@ fn trimmed_raw_span<'t>(sink: &mut Sink, text: &'t str, line: usize) -> std::bor
     out.into()
 }
 
-/// cmark-gfm's tasklist extension reads a box only off a line holding one
-/// container marker, with a space, `x` or `X` in the pair and a space or tab
-/// after it on that line (carve-php#2366, carve#7080); comrak reads more. Out of
-/// that reach the item keeps the pair as text.
+/// A box is read on a list item in any container (carve-js#6112), but only with
+/// a space, `x` or `X` in the pair and a space or tab, then content, after it on
+/// that line (carve-php#2366); comrak reads more. Otherwise the item keeps the pair as text.
 fn scope_task<'a>(
     arena: &'a comrak::Arena<'a>,
     item: comrak::nodes::Node<'a>,
@@ -533,10 +532,7 @@ fn scope_task<'a>(
     if symbol == 0 || bytes.get(symbol - 1) != Some(&b'[') || bytes.get(symbol + 1) != Some(&b']') {
         return;
     }
-    let in_reach = matches!(bytes.get(symbol), Some(b' ' | b'x' | b'X'))
-        && matches!(bytes.get(symbol + 2), Some(b' ' | b'\t'))
-        && line_markers(item, at.line) == 1;
-    if in_reach {
+    if box_shape(line, symbol - 1) {
         return;
     }
     let list = item
@@ -551,12 +547,7 @@ fn scope_task<'a>(
 }
 
 /// Runs before the assessments and the reference evidence, which read the box.
-fn reference_tasks<'a>(
-    arena: &'a comrak::Arena<'a>,
-    root: comrak::nodes::Node<'a>,
-    read: &str,
-    gfm: bool,
-) {
+fn reference_tasks(root: comrak::nodes::Node<'_>, read: &str, gfm: bool) {
     use comrak::nodes::NodeValue;
     if !gfm || !read.contains('[') {
         return;
@@ -570,14 +561,13 @@ fn reference_tasks<'a>(
     }
     let lines: Vec<&str> = read.lines().collect();
     for item in items {
-        reference_task(arena, item, &lines);
+        reference_task(item, &lines);
     }
 }
 
 /// cmark-gfm reads the box before inlines, so a `[x]` that also names a link
-/// definition is still a task box (carve#2273); comrak has made it a link. Out
-/// of the box's reach (see `scope_task`) the pair stays text.
-fn reference_task<'a>(arena: &'a comrak::Arena<'a>, item: comrak::nodes::Node<'a>, lines: &[&str]) {
+/// definition is still a task box (carve#2273); comrak has made it a link.
+fn reference_task(item: comrak::nodes::Node<'_>, lines: &[&str]) {
     use comrak::nodes::NodeValue;
     let Some(link) = item
         .first_child()
@@ -596,14 +586,8 @@ fn reference_task<'a>(arena: &'a comrak::Arena<'a>, item: comrak::nodes::Node<'a
     if !shortcut || !box_shape(line, open) {
         return;
     }
-    if line_markers(item, pos.start.line) == 1 {
-        let symbol = line.as_bytes().get(open + 1).copied().unwrap_or(b' ');
-        box_task(item, link, symbol, pos);
-    } else {
-        let pair = line.get(open..open + 3).unwrap_or("[ ]").to_owned();
-        link.insert_before(arena.alloc(NodeValue::Text(pair.into()).into()));
-        link.detach();
-    }
+    let symbol = line.as_bytes().get(open + 1).copied().unwrap_or(b' ');
+    box_task(item, link, symbol, pos);
 }
 
 /// A `[ ]`, `[x]` or `[X]` at `open`, then a space or tab and more content.
@@ -615,7 +599,7 @@ fn box_shape(line: &str, open: usize) -> bool {
         && matches!(bytes.get(open + 3), Some(b' ' | b'\t'))
         && line
             .get(open + 3..)
-            .is_some_and(|rest| !rest.trim().is_empty())
+            .is_some_and(|rest| !rest.trim_matches([' ', '\t']).is_empty())
 }
 
 /// Turns `item` into the task item comrak reads when no definition matches.
@@ -644,21 +628,6 @@ fn box_task<'a>(
     {
         list.is_task_list = true;
     }
-}
-
-/// The container markers on `line`: each item opened there and each quote around it.
-fn line_markers(item: comrak::nodes::Node<'_>, line: usize) -> usize {
-    use comrak::nodes::NodeValue;
-    item.ancestors()
-        .filter(|node| {
-            let data = node.data.borrow();
-            match data.value {
-                NodeValue::Item(_) | NodeValue::TaskItem(_) => data.sourcepos.start.line == line,
-                NodeValue::BlockQuote => true,
-                _ => false,
-            }
-        })
-        .count()
 }
 
 /// Puts the pair comrak consumed, with what followed it on its line, back in
