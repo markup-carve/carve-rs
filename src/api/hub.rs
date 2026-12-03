@@ -3214,6 +3214,29 @@ fn gfm_comment(value: &str) -> Option<Value> {
     Some(obj! {"type" => "comment", "form" => form, "value" => inner.trim()})
 }
 
+/// The children of the last item of `list`. With `nested`, those of the innermost last item,
+/// which reads a line comment below it (C2-B-138).
+fn comment_item(list: &mut Value, nested: bool) -> Option<&mut Vec<Value>> {
+    let mut children = last_item(list)?;
+    while nested && children.last().is_some_and(is_filled_list) {
+        children = last_item(children.last_mut()?)?;
+    }
+    Some(children)
+}
+
+fn last_item(list: &mut Value) -> Option<&mut Vec<Value>> {
+    let items = list.get_mut("children")?.as_array_mut()?;
+    items.last_mut()?.get_mut("children")?.as_array_mut()
+}
+
+fn is_filled_list(node: &Value) -> bool {
+    node.get("type").and_then(Value::as_str) == Some("list")
+        && node
+            .get("children")
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty())
+}
+
 fn attach_list_comments(nodes: &mut Vec<Value>) {
     for node in nodes.iter_mut() {
         if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
@@ -3222,11 +3245,7 @@ fn attach_list_comments(nodes: &mut Vec<Value>) {
     }
     let mut at = 1;
     while at < nodes.len() {
-        let follows_list = nodes
-            .get(at - 1)
-            .and_then(|node| node.get("type"))
-            .and_then(Value::as_str)
-            == Some("list")
+        let follows_list = nodes.get(at - 1).is_some_and(is_filled_list)
             && nodes
                 .get(at)
                 .and_then(|node| node.get("type"))
@@ -3234,12 +3253,10 @@ fn attach_list_comments(nodes: &mut Vec<Value>) {
                 == Some("comment");
         if follows_list {
             let comment = nodes.remove(at);
-            if let Some(item) = nodes
+            let nested = comment.get("form").and_then(Value::as_str) == Some("line");
+            if let Some(children) = nodes
                 .get_mut(at - 1)
-                .and_then(|node| node.get_mut("children"))
-                .and_then(Value::as_array_mut)
-                .and_then(|v| v.last_mut())
-                && let Some(children) = item.get_mut("children").and_then(Value::as_array_mut)
+                .and_then(|list| comment_item(list, nested))
             {
                 children.push(comment);
             }
