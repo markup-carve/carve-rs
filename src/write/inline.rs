@@ -520,8 +520,8 @@ fn escape_pipes(value: &str) -> String {
 }
 
 /// C2-I-076, C2-I-079: a backslash at the end of a label would take its closing bracket.
-fn label_text(key: &str) -> String {
-    if key.ends_with('\\') {
+pub fn label_text(key: &str) -> String {
+    if crate::pair_marks::escaped(key, key.len()) {
         format!("{key} ")
     } else {
         key.to_string()

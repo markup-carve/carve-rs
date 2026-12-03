@@ -7,7 +7,8 @@ use super::attrs::{
     ordered_style_pair, plain_block, quoted, same_list_kind,
 };
 use super::inline::{
-    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, line_comment_text, write_content, write_inlines,
+    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, label_text, line_comment_text, write_content,
+    write_inlines,
 };
 use super::node::{N, caption, children, classes, has, id, int, list, s, text, ty};
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
@@ -545,11 +546,11 @@ fn link_definition(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     } else {
         " "
     };
-    emit(
-        w,
-        prefix,
-        &format!("[{}]:{gap}{href}{title}", s(node, "key").unwrap_or("")),
-    );
+    let key = s(node, "key").unwrap_or("");
+    // C2-I-078: a label that starts with a caret opens a footnote definition; the space folds away.
+    let lead = if key.starts_with('^') { " " } else { "" };
+    let label = label_text(key);
+    emit(w, prefix, &format!("[{lead}{label}]:{gap}{href}{title}"));
 }
 
 /// C2-W-024, C2-W-027: the blocks of a body behind its marker, the first on the marker line.
@@ -577,7 +578,7 @@ fn body<'t>(
 fn footnote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     attribute_line(w, node, prefix, &BlockParts::default());
     lose_blank_key(w, node);
-    let mark = format!("[^{}]: ", s(node, "key").unwrap_or(""));
+    let mark = format!("[^{}]: ", label_text(s(node, "key").unwrap_or("")));
     let width = if children(node)
         .first()
         .is_some_and(|c| ty(c) == "definition_list")
