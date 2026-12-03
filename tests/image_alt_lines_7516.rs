@@ -75,6 +75,11 @@ fn html_gives_an_ordinary_paragraph() {
         "![x\n%% y][r]\n\n[r]: /o\n",
         &["import-carrier-ignored"],
     );
+    html(
+        "<p><img src=\"/o\" alt=\"x\ny\" data-carve-ref=\"a]b\" data-carve-ref-shortcut></p>",
+        "![x\ny](/o)\n",
+        &["import-carrier-ignored"],
+    );
 }
 
 #[test]

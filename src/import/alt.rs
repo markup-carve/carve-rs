@@ -5,7 +5,7 @@ use super::inline::ty;
 use super::value::Value;
 use super::{Code, Cx};
 
-pub(super) fn wraps(alt: Option<&Value>) -> bool {
+fn wraps(alt: Option<&Value>) -> bool {
     alt.and_then(Value::as_str)
         .is_some_and(|alt| alt.contains('\n'))
 }
