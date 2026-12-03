@@ -83,8 +83,8 @@ fn fallback_key_does_not_claim_an_authored_number() {
 fn comment_label_uses_next_free_number() {
     let (written, html) = imported("n[^a %% b] m[^1]\n\n[^a %% b]: x\n\n[^1]: y\n");
     assert_eq!(written, "n[^2] m[^1]\n\n[^2]: x\n\n[^1]: y\n");
-    assert!(html.contains("x"), "{html}");
-    assert!(html.contains("y"), "{html}");
+    assert!(html.contains('x'), "{html}");
+    assert!(html.contains('y'), "{html}");
 }
 
 #[test]
