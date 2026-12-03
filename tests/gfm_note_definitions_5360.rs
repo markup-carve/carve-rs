@@ -51,6 +51,21 @@ fn text_in_a_note_is_no_definition() {
 }
 
 #[test]
+fn a_label_without_a_destination_is_no_definition() {
+    check(
+        ImportFormat::Gfm,
+        &[
+            ("[r]:\n\n[r]: /y\n", "[r]:\n\n[r]: /y\n"),
+            ("[^n]: [r]:\n\n[r]: /y\n", "[^n]: [r]:\n\n[r]: /y\n"),
+            (
+                "[r]:\n[^m]: \"t\"\n\n[r]: /y\n",
+                "[r]:\n\n[^m]: \\\"t\\\"\n\n[r]: /y\n",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn a_definition_in_nested_containers_is_kept() {
     check(
         ImportFormat::Markdown,

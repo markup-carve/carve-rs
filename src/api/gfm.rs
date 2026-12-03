@@ -130,6 +130,7 @@ pub(super) fn collect<'a>(
     let lines: Vec<_> = source.lines().collect();
     let mut code_lines = HashSet::new();
     let mut literal_lines = HashSet::new();
+    let mut note_lines = HashSet::new();
     for node in noted.unwrap_or(root).descendants() {
         let data = node.data.borrow();
         if matches!(
@@ -137,6 +138,9 @@ pub(super) fn collect<'a>(
             NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) | NodeValue::Code(_)
         ) {
             code_lines.extend(data.sourcepos.start.line..=data.sourcepos.end.line);
+        }
+        if matches!(data.value, NodeValue::FootnoteDefinition(_)) {
+            note_lines.insert(data.sourcepos.start.line);
         }
         if let NodeValue::Text(text) = &data.value {
             mark_literal_lines(text, data.sourcepos, &lines, &mut literal_lines);
@@ -146,7 +150,8 @@ pub(super) fn collect<'a>(
         .filter_map(|outer| media_entry(&outer, source, &starts, shields))
         .collect();
     let text_lines = literal_lines.clone();
-    literal_lines.extend(&code_lines);
+    // A definition continues on none of these lines.
+    literal_lines.extend(code_lines.iter().chain(&note_lines));
     if gfm {
         evidence.notes = note_labels(noted.unwrap_or(root), &lines);
     }
@@ -972,6 +977,9 @@ fn definition_source_line<'a>(
 
 /// The definition and how many lines below the destination line its title takes.
 fn definition_value(key: String, rest: &str, following: &[&str]) -> Option<(Definition, usize)> {
+    if rest.is_empty() {
+        return None;
+    }
     let (href, tail) = if let Some(after) = rest.strip_prefix('<') {
         after.split_once('>')?
     } else {
