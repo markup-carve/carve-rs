@@ -40,13 +40,16 @@ pub(super) fn parts_at_breaks(children: Vec<Value>) -> Vec<Part> {
     parts
 }
 
-/// An inline node whose content stands in its line and holds a break. A note has lines of its own.
+/// The children of an inline node whose content stands in its line. A note has lines of its own.
+pub(super) fn line_children(item: &Value) -> Option<&Vec<Value>> {
+    if matches!(ty(item), "inline_footnote" | "citation_group") {
+        return None;
+    }
+    item.get("children").and_then(Value::as_array)
+}
+
 fn spans_lines(item: &Value) -> bool {
-    !matches!(ty(item), "inline_footnote" | "citation_group")
-        && item
-            .get("children")
-            .and_then(Value::as_array)
-            .is_some_and(|children| children.iter().any(is_break))
+    line_children(item).is_some_and(|children| children.iter().any(is_break))
 }
 
 /// The copy of `item` on one line; an id stays on the first one (C2-M-072).

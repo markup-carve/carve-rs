@@ -2,6 +2,7 @@
 //! which jotdown (like djot.js) splits at escapes and runs over brackets.
 //! Port of carve-js `import/src/djot-word-attributes.ts`; keep the two in step.
 
+use crate::chars::js_space;
 use crate::jotdown::{Container, Event};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -395,11 +396,6 @@ fn split_djot_words(children: &mut Vec<Node<'_>>) {
 /// The character at `index`, NUL past the end.
 fn at_char(text: &[char], index: usize) -> char {
     text.get(index).copied().unwrap_or('\0')
-}
-
-/// JavaScript `\s`: Unicode white space plus U+FEFF, without U+0085.
-fn js_space(c: char) -> bool {
-    c != '\u{85}' && (c.is_whitespace() || c == '\u{FEFF}')
 }
 
 fn repair_word_children<'s>(children: &mut Vec<Node<'s>>, context: Context<'_>) {

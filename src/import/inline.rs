@@ -2,12 +2,12 @@
 //! with the elements and carriers of a 0.2 render (C2-H-072 to C2-H-101).
 
 use super::attrs::{self, Mapped, Treatment, class_list, is_key, is_raw_format, is_raw_span};
-use super::dom::Id;
-use super::line_ends::{CopyBudget, LineEnds};
+use super::dom::{Dom, Id};
+use super::line_ends::{CopyBudget, LineEnds, line_children};
 use super::notes;
 use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
-use crate::chars::fold_label;
+use crate::chars::{fold_label, js_space};
 
 pub(crate) fn ty(v: &Value) -> &str {
     v["type"].as_str().unwrap_or("")
@@ -345,7 +345,58 @@ fn math_append_text(out: &mut Vec<(Value, Id)>, mut child: Value, source: Id) ->
     changed.then_some(source)
 }
 
+/// Whether `item` starts or ends with whitespace or a break, its own or that of the content at its edge.
+fn is_spacing(item: &Value, end: bool) -> bool {
+    let mut edge = item;
+    while let Some(kids) = line_children(edge) {
+        let Some(kid) = (if end { kids.last() } else { kids.first() }) else {
+            return false;
+        };
+        edge = kid;
+    }
+    if ty(edge) == "text" {
+        let value = str_of(edge);
+        let c = if end {
+            value.chars().next_back()
+        } else {
+            value.chars().next()
+        };
+        return c.is_some_and(js_space);
+    }
+    is_break(Some(edge))
+}
+
+const TABLE_PARTS: &[&str] = &["thead", "tbody", "tfoot", "tr", "td", "th"];
+
+/// Whether `id` starts and ends lines of its own; a dropped element such as `<meta>` shows nothing.
+fn separates(dom: &Dom, id: Id) -> bool {
+    dom.is_element(id)
+        && (dom.tag(id).is_some_and(|t| TABLE_PARTS.contains(&t))
+            || (attrs::is_block_element(dom, id) && attrs::treatment(dom, id) != Treatment::Drop))
+}
+
 impl Cx {
+    /// C2-M-014: the inline content of `nodes`, where a space keeps a block element apart from the content beside it.
+    fn separated_content(&mut self, nodes: &[Id]) -> Vec<Value> {
+        let mut out: Vec<Value> = Vec::new();
+        let mut boundary = false;
+        for &n in nodes {
+            let items = self.inline(n);
+            let block = separates(&self.dom, n);
+            boundary |= block;
+            let Some(first) = items.first() else { continue };
+            if boundary
+                && out.last().is_some_and(|last| !is_spacing(last, true))
+                && !is_spacing(first, false)
+            {
+                out.push(sourced_text(" ", None));
+            }
+            out.extend(items);
+            boundary = block;
+        }
+        out
+    }
+
     pub(crate) fn normalize_breaks(&mut self, children: Vec<Value>, host: Id) -> Vec<Value> {
         let mut out = Vec::with_capacity(children.len());
         let mut changed = false;
@@ -524,11 +575,8 @@ impl Cx {
     }
 
     pub(crate) fn inline_of(&mut self, id: Id, nodes: &[Id]) -> Vec<Value> {
-        let mut all = Vec::new();
-        for &n in nodes {
-            all.extend(self.inline(n));
-        }
-        let children = self.coalesce_sourced(all);
+        let children = self.separated_content(nodes);
+        let children = self.coalesce_sourced(children);
         let children = self.normalize_breaks(children, id);
         if self.dom.tag(id).is_some_and(|t| EDGE_ELEMENTS.contains(&t)) {
             self.trim_inline_edges_from(children, id, nodes)
