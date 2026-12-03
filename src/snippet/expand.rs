@@ -525,7 +525,7 @@ impl<'a> Pass<'a, '_> {
         };
         let slice = self.walk_copy(index, nodes);
         let placed = if wraps {
-            vec![self.wrapper(slice, block, attrs.as_ref(), carrier)]
+            vec![self.wrapper(slice, block, pos, attrs.as_ref(), carrier)]
         } else {
             self.unwrapped(slice, single, carrier)
         };
@@ -622,14 +622,17 @@ impl<'a> Pass<'a, '_> {
         &mut self,
         children: &'a mut [Node<'a>],
         block: bool,
+        pos: Option<Pos>,
         attrs: Option<&owned::Attrs>,
         carrier: Carrier,
     ) -> Node<'a> {
         let at = attrs.map(|a| &*self.arena.alloc(a.in_arena(self.arena)));
         let wrapper = if block {
+            // C2-H-214: the paragraph of a block use is the use's own element and carries its line.
             Node::Paragraph(self.arena.alloc(ast::Paragraph {
                 children,
                 attrs: at,
+                pos,
                 ..Default::default()
             }))
         } else {
