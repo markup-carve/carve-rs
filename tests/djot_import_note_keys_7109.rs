@@ -88,6 +88,23 @@ fn comment_label_uses_next_free_number() {
 }
 
 #[test]
+fn comment_label_avoids_authored_numbers_across_variants() {
+    for authored in 1..=1000 {
+        let input = format!("n[^a %% b] m[^{authored}]\n\n[^a %% b]: x\n\n[^{authored}]: y\n");
+        let (written, _) = imported(&input);
+        let fallback = if authored == 1 { 2 } else { 1 };
+        assert!(
+            written.contains(&format!("[^{fallback}]: x")),
+            "{authored}: {written}"
+        );
+        assert!(
+            written.contains(&format!("[^{authored}]: y")),
+            "{authored}: {written}"
+        );
+    }
+}
+
+#[test]
 fn note_first_referenced_inside_another_note_keeps_its_key() {
     let input = "x[^outer]\n\n[^outer]: body[^inner]\n\n[^inner]: inner body\n";
     let (written, html) = imported(input);
