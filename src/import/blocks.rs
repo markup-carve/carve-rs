@@ -1132,6 +1132,7 @@ impl Cx {
                 line
             })
             .collect();
+        keep_inner_breaks(&mut lines);
         if tail > 0
             && let Some(line) = lines.last_mut()
         {
@@ -2672,6 +2673,16 @@ fn split_lines(children: Vec<Value>) -> Vec<Vec<Value>> {
         }
     }
     lines
+}
+
+/// carve#7424, C2-H-195 row 17: a line feed ends the line as a `<br>` does, so a line ending in spaces keeps the break.
+fn keep_inner_breaks(lines: &mut [Vec<Value>]) {
+    let inner = lines.len().saturating_sub(1);
+    for line in lines.iter_mut().take(inner) {
+        if !line.is_empty() && needs_hard_break(line) {
+            line.push(Value::Object(node("hard_break")));
+        }
+    }
 }
 
 /// C2-M-111: the no-break spaces that lead a line read as spaces.
