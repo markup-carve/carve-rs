@@ -3,6 +3,9 @@
 
 use super::attrs::{self, Mapped, Treatment, class_list, is_key, is_raw_format, is_raw_span};
 use super::dom::{Dom, Id};
+use super::keys::{
+    BRACKET_KEY, UNSPELLABLE_KEY, undefinable_key, unspellable_key, unspelled_label,
+};
 use super::line_ends::{CopyBudget, LineEnds, line_children};
 use super::notes;
 use super::value::{Map, Value, arr, obj};
@@ -1393,6 +1396,11 @@ impl Cx {
             self.ignored_carrier(id, name, reason);
             return None;
         }
+        // Only its text could spell such a key (carve#7515).
+        if key.as_deref().is_some_and(unspellable_key) && blank_label(label) {
+            self.ignored_carrier(id, "data-carve-ref", UNSPELLABLE_KEY);
+            return None;
+        }
         let form = match (collapsed, shortcut) {
             (true, true) => {
                 for name in ["data-carve-ref-collapsed", "data-carve-ref-shortcut"] {
@@ -1457,7 +1465,17 @@ impl Cx {
             Some(_) if link_forms(&self.dom, id).len() > 1 => {
                 Some(("data-carve-ref", "the link has one form"))
             }
-            Some(_) => None,
+            Some(k) => {
+                unspelled_label(&self.dom, id, k).then_some(("data-carve-ref", UNSPELLABLE_KEY))
+            }
+        }
+    }
+
+    /// C2-H-185: marks a reference whose key fits no definition label for `inline_bracket_keys`.
+    fn mark_bracket_key(&mut self, m: &mut Map, key: &str, id: Id) {
+        if undefinable_key(key) {
+            m.insert(BRACKET_KEY.into(), id.into());
+            self.bracket_keys += 1;
         }
     }
 
@@ -1480,7 +1498,7 @@ impl Cx {
         self.definitions.push((key.to_string(), Value::Object(m)));
     }
 
-    fn safe_url(&mut self, id: Id, url: &str) -> Option<String> {
+    pub(super) fn safe_url(&mut self, id: Id, url: &str) -> Option<String> {
         if crate::html::url::allowed(url, &crate::options::UrlPolicy::default()) {
             return Some(url.to_string());
         }
@@ -1521,6 +1539,7 @@ impl Cx {
             m.insert("key".into(), key.clone().into());
             m.insert("namespace".into(), "link".into());
             m.insert("refForm".into(), (*form).into());
+            self.mark_bracket_key(&mut m, key, id);
             if self.edges == super::Edges::Html && *form != "full" && !plain_form {
                 m.insert("__carrierId".into(), id.into());
                 self.reference_forms += 1;
@@ -1563,6 +1582,7 @@ impl Cx {
             m.insert("key".into(), key.clone().into());
             m.insert("namespace".into(), "link".into());
             m.insert("refForm".into(), (*form).into());
+            self.mark_bracket_key(&mut m, key, id);
             if self.edges == super::Edges::Html && *form != "full" && !plain_form {
                 m.insert("__carrierId".into(), id.into());
                 self.reference_forms += 1;
@@ -1591,7 +1611,7 @@ impl Cx {
     }
 
     /// C2-M-051: the span of a denied image keeps its `title` and an allowed `longdesc` as attributes.
-    fn denied_image(&mut self, id: Id, long_allowed: bool) -> Vec<Value> {
+    pub(super) fn denied_image(&mut self, id: Id, long_allowed: bool) -> Vec<Value> {
         let mut m = node("image");
         self.image_alt(id, &mut m);
         let dropped: &[&str] = if long_allowed {
@@ -2229,7 +2249,7 @@ pub(crate) fn link_forms(dom: &super::dom::Dom, id: Id) -> Vec<&'static str> {
 }
 
 /// A link with no destination and no key becomes its text; an image its alt.
-fn with_destination(v: Value) -> Vec<Value> {
+pub(super) fn with_destination(v: Value) -> Vec<Value> {
     let kind = ty(&v);
     // The span keeps the attributes, the language and the direction of the node it stands for.
     let span = |children: Vec<Value>| {
