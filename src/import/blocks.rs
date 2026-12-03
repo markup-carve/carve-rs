@@ -998,8 +998,8 @@ impl Cx {
                 }
                 let mut children = self.line_inline(&current, stanza);
                 current.clear();
-                // carve#6785: a final `<br>` is the hard break of the stanza's last line.
-                let last = kids.iter().skip(i + 1).all(|&k| self.html_blank(k));
+                // carve#6785, carve#7412: a `<br>` followed only by what imports to nothing is the stanza's last hard break.
+                let last = kids.iter().skip(i + 1).all(|&k| self.leaves_nothing(k));
                 // carve#6786: keep the break where the line cannot be written without it.
                 if last || needs_hard_break(&children) {
                     let mut br = node("hard_break");
@@ -1010,6 +1010,10 @@ impl Cx {
                 }
                 lines.push(parent("line", children));
                 if last {
+                    // What follows still reports its drop (C2-M-066).
+                    for &rest in kids.iter().skip(i + 1) {
+                        self.inline(rest);
+                    }
                     ended = true;
                     break;
                 }
@@ -1046,6 +1050,15 @@ impl Cx {
                 format!("Attribute {name} of br dropped"),
             );
         }
+    }
+
+    /// Whitespace, and a comment or raw or dropped element that the import drops (C2-M-066).
+    fn leaves_nothing(&self, id: Id) -> bool {
+        if self.dom.is_text(id) {
+            return self.html_blank(id);
+        }
+        (self.dom.is_element(id) && attrs::treatment(&self.dom, id) == Treatment::Drop)
+            || (!self.raw_html && self.is_raw(id))
     }
 
     /// A line block keeps U+000C as line content, so it does not end a stanza.
