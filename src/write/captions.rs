@@ -2,28 +2,23 @@
 //! paragraph may read back as the caption's (carve-js `suppressSurvivingCaptionParagraphs`).
 use super::check::Chunk;
 use super::node::{N, caption, children, id, s, text, trees_equal, ty};
-use super::state::{Writer, lose};
+use super::state::Writer;
 use crate::hash::AddrSet;
 use crate::view::V;
 
-/// The text last written for a caption block that is no paragraph.
+/// The only block of a caption written as its text (`flatten.rs`), and the source last written for that text.
 #[derive(Clone)]
 pub struct Part<'t> {
     pub block: N<'t>,
     pub text: String,
-    /// The block is the whole caption.
-    pub sole: bool,
 }
 
-/// Reports each flattened block and drops the report of a paragraph that reads back.
+/// Drops the report of a paragraph below a flattened block that reads back.
 pub(super) fn report(w: &mut Writer<'_>) {
     if w.caption_parts.is_empty() {
         return;
     }
     let parts: Vec<Part<'_>> = std::mem::take(&mut w.caption_parts).into_values().collect();
-    for part in &parts {
-        lose(w, part.block, None);
-    }
     let lost: AddrSet<usize> =
         w.sp.losses
             .iter()
@@ -32,7 +27,7 @@ pub(super) fn report(w: &mut Writer<'_>) {
             .collect();
     let mut surviving = AddrSet::default();
     for part in &parts {
-        if !part.sole || part.text.trim().is_empty() || !lost.contains(&id(part.block)) {
+        if part.text.trim().is_empty() || !lost.contains(&id(part.block)) {
             continue;
         }
         if let Some(paragraph) = sole_paragraph(part.block)

@@ -7,8 +7,7 @@ use super::attrs::{
     ordered_style_pair, plain_block, quoted, same_list_kind,
 };
 use super::inline::{
-    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, join_blocks, line_comment_text, write_content,
-    write_inlines, write_slot_block,
+    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, line_comment_text, write_content, write_inlines,
 };
 use super::node::{N, caption, children, classes, has, id, int, list, s, text, ty};
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
@@ -832,31 +831,19 @@ fn named_div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
 fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flags: u32) {
     let Some(node) = node else { return };
     let blocks = children(node);
-    if blocks.is_empty() {
+    let Some(block) = blocks.first() else {
         lose(w, node, None);
         return;
-    }
+    };
     if has(node, "short") {
         lose(w, node, Some("short"));
     }
-    if blocks.len() != 1 {
-        lose(w, node, None);
-    }
-    let mut parts = Vec::new();
-    for block in blocks {
-        let text = write_slot_block(w, block, flags, write_content);
-        if ty(block) != "paragraph" {
-            let part = super::captions::Part {
-                block,
-                text: text.clone(),
-                sole: blocks.len() == 1,
-            };
-            w.caption_parts.insert(id(block), part);
-        }
-        parts.push(text);
+    let text = write_content(w, &refs(children(block)), flags);
+    if let Some(part) = w.caption_parts.get_mut(&id(block)) {
+        part.text.clone_from(&text);
     }
     w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + "^ ");
-    emit_lines(w, prefix, "  ", &join_blocks(&parts));
+    emit_lines(w, prefix, "  ", &text);
 }
 
 fn trailing_comments(nodes: Arr<'_>) -> usize {
