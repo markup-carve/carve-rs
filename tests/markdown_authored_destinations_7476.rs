@@ -107,3 +107,9 @@ fn a_non_ascii_space_stays_in_a_definition_destination() {
     check("[f]\n\n[f]: /x\u{a0}z\n", "[f]\n\n[f]: /x\u{a0}z\n");
     check("[f]\n\n[f]: /x\u{85}z\n", "[f]\n\n[f]: /x%C2%85z\n");
 }
+
+#[test]
+fn a_referenced_backslash_stays_before_punctuation() {
+    check("[a](/x&#92;&quot;z)\n", "[a](/x\\\"z)\n");
+    check("[f]\n\n[f]: /x&#92;&quot;z\n", "[f]\n\n[f]: /x\\\"z\n");
+}

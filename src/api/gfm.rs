@@ -29,8 +29,8 @@ struct Media {
     autolink: bool,
     /// An inline `""`, `''` or `()` title, which Comrak's HTML drops (carve#7071).
     empty_title: bool,
-    /// The destination and title as GFM reads them where Comrak decoded an
-    /// escaped `&` (carve#7028).
+    /// The destination and title as GFM reads them where Comrak misread an
+    /// escape (carve#7028).
     authored: Option<(String, String)>,
     /// The written form may have an escape, so it is read back (carve#7458).
     probed: bool,
@@ -184,8 +184,8 @@ fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]
         form,
         autolink,
         empty_title,
-        authored: (form.is_none() && raw.starts_with(['[', '!']) && raw.contains("\\&"))
-            .then(|| escaped_ampersand_link(raw))
+        authored: (form.is_none() && raw.starts_with(['[', '!']) && misread_escapes(raw))
+            .then(|| escaped_reference_link(raw))
             .flatten(),
         probed: false,
     })
@@ -227,8 +227,7 @@ fn resolve_reference_keys(evidence: &mut Evidence) {
         {
             entry.plain_key = Some(unescape(&definition.key));
             definition.key.clone_into(key);
-            // Comrak reads an escaped `&` as the start of a reference here too.
-            if definition.source.contains("\\&") {
+            if misread_escapes(&definition.source) {
                 let title = definition.tooltip.clone().unwrap_or_default();
                 entry.authored = Some((definition.href.clone(), title));
             }
@@ -723,30 +722,51 @@ fn explicit_empty_title(raw: &str, href: &str) -> bool {
     separated || prefix_only
 }
 
-/// Comrak decodes character references after backslash escapes, so `\&lt;`
-/// becomes `<`. An escaped `&` is literal: the destination is read again with
-/// it spelled `&amp;`, which decodes once.
-fn escaped_ampersand_link(raw: &str) -> Option<(String, String)> {
+/// Comrak decodes character references before backslash escapes: `\&lt;`
+/// becomes `<` and `&#92;&quot;` loses its backslash.
+pub(super) fn misread_escapes(text: &str) -> bool {
+    text.match_indices('&').any(|(at, _)| {
+        let escaped = text[..at].ends_with('\\');
+        (escaped || text[at + 1..].starts_with(['#', 'b']))
+            && super::hub::character_reference(text, at)
+                .is_some_and(|(value, _)| escaped || value == "\\")
+    })
+}
+
+/// A destination and title that comrak misreads, read again with an escaped
+/// `&` as `&amp;` and a referenced backslash twice.
+fn escaped_reference_link(raw: &str) -> Option<(String, String)> {
     let arena = comrak::Arena::new();
     let options = super::hub::markdown_options("", true);
     let mut spelled = String::with_capacity(raw.len() + 8);
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            spelled.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('&') => spelled.push_str("&amp;"),
-            Some(next) => {
-                spelled.push(c);
-                spelled.push(next);
+    let mut at = 0;
+    while let Some(c) = raw.get(at..).and_then(|rest| rest.chars().next()) {
+        let end = at + c.len_utf8();
+        let next = raw.get(end..).and_then(|rest| rest.chars().next());
+        at = match (c, next) {
+            ('\\', Some('&')) => {
+                spelled.push_str("&amp;");
+                end + 1
             }
-            None => spelled.push(c),
-        }
-    }
-    if spelled.len() == raw.len() {
-        return None;
+            ('\\', Some(next)) => {
+                spelled.extend([c, next]);
+                end + next.len_utf8()
+            }
+            ('&', _) => match super::hub::character_reference(raw, at) {
+                Some((value, end)) if value == "\\" => {
+                    spelled.push_str("&#92;&#92;");
+                    end
+                }
+                _ => {
+                    spelled.push(c);
+                    end
+                }
+            },
+            _ => {
+                spelled.push(c);
+                end
+            }
+        };
     }
     let root = comrak::parse_document(&arena, &spelled, &options);
     root.descendants()
