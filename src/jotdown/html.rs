@@ -314,6 +314,8 @@ pub struct Renderer<'s> {
     /// The outermost open image has an undefined reference: djot.js writes no alt and no src for it.
     img_unresolved: bool,
     block_context: Vec<BlockContext>,
+    /// The last paragraph is written without its element.
+    bare_paragraph: bool,
     first_line: bool,
     ignore: bool,
     footnotes: Footnotes<'s>,
@@ -354,6 +356,7 @@ impl<'s> Renderer<'s> {
             img_alt_text: 0,
             img_unresolved: false,
             block_context: Vec::new(),
+            bare_paragraph: false,
             first_line: true,
             ignore: false,
             footnotes: Footnotes::default(),
@@ -496,7 +499,10 @@ impl<'s> Renderer<'s> {
                     Container::Section { .. } => out.write_str("<section")?,
                     Container::Div { .. } => out.write_str("<div")?,
                     Container::Paragraph => {
-                        if self.tight_item_paragraph() {
+                        // carve-rs#5306: attributes need the element to reach the importer.
+                        self.bare_paragraph =
+                            self.tight_item_paragraph() && attrs.unique_pairs().next().is_none();
+                        if self.bare_paragraph {
                             return Ok(());
                         }
                         out.write_str("<p")?;
@@ -667,7 +673,7 @@ impl<'s> Renderer<'s> {
                     Container::Section { .. } => out.write_str("</section>")?,
                     Container::Div { .. } => out.write_str("</div>")?,
                     Container::Paragraph => {
-                        if self.tight_item_paragraph() {
+                        if self.bare_paragraph {
                             return Ok(());
                         }
                         if !self.footnotes.in_epilogue() {
@@ -826,7 +832,7 @@ impl<'s> Renderer<'s> {
                     }
                     self.render_event(e.clone(), out)?;
                     unclosed_para = matches!(e, Event::End(Container::Paragraph { .. }))
-                        && !self.tight_item_paragraph();
+                        && !self.bare_paragraph;
                 }
                 if !unclosed_para {
                     // create a new paragraph
