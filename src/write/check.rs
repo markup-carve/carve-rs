@@ -151,6 +151,8 @@ pub struct Check<'t> {
     pub closers: HashSet<(usize, usize)>,
     /// C2-W-088: the escapes of block openers behind the marker of another block on the same line, which give no kind.
     pub own_escapes: HashSet<(usize, usize)>,
+    /// The text whose start the parse read as a task box (`escape_task_box`).
+    pub boxed: Option<usize>,
     /// C2-W-125: a closer inside the content under comparison took a backslash because it ended the content early.
     pub cut: bool,
     /// C2-I-118: the `[` openers this round escaped where the parse read a construct over text, each with its
@@ -4519,6 +4521,29 @@ fn pair_mark<'t>(w: &mut Writer<'t>, pair: N<'t>, mark: &str) -> N<'t> {
     node
 }
 
+/// Where the comparison of `es` starts: the parse holds no text for a task box and the blanks behind it.
+fn behind_box(c: &Check<'_>, es: &[N<'_>]) -> Cursor {
+    let mut at = Cursor::default();
+    if c.boxed.is_none() || es.first().map(|n| id(*n)) != c.boxed {
+        return at;
+    }
+    let mut left = "[x]".len();
+    while let Some(node) = es.get(at.i).filter(|n| ty(**n) == "text") {
+        let value = text(*node).as_bytes();
+        let mut end = left.min(value.len());
+        left -= end;
+        while left == 0 && is_blank(value.get(end)) {
+            end += 1;
+        }
+        if end < value.len() {
+            at.vi = end;
+            break;
+        }
+        at.i += 1;
+    }
+    at
+}
+
 fn compare_written<'t>(
     w: &mut Writer<'t>,
     c: &mut Check<'t>,
@@ -4528,7 +4553,7 @@ fn compare_written<'t>(
 ) {
     let outer = c.owner.replace(owner);
     c.note_scan = None;
-    let mut at = Cursor::default();
+    let mut at = behind_box(c, es);
     let mut done = false;
     while at.i < es.len() {
         set_anchor(es, as_, &mut at);
@@ -4754,33 +4779,23 @@ fn report_consumed_attribute_line<'t>(
     from
 }
 
-/// C2-B-046: the parse read a task box at the start of an item that has none, and no escape inside the item undid
-/// it since `before` (changes, losses), so the opening bracket of its first text takes the backslash, whatever text
-/// follows the box. The box stands behind the marker, so it gives no kind (C2-W-088).
-fn escape_task_box<'t>(
-    w: &Writer<'t>,
-    c: &mut Check<'t>,
-    e: N<'t>,
-    a: V<'_>,
-    (changes, losses): (usize, usize),
-) {
+/// C2-B-046: the parse read a task box at the start of the item `e`, which has none. The opening bracket of its text
+/// takes the backslash and gives the kind `[` (C2-W-088), and the comparison of that text starts behind the box.
+/// False where there is no such box.
+fn escape_task_box<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
     if ty(e) != "list_item" || has(e, "task") || !has(a, "task") {
-        return;
-    }
-    if c.changes() != changes || c.losses.len() <= losses {
-        return;
+        return false;
     }
     let lead = children(e)
         .first()
         .and_then(|block| children(block).first())
         .filter(|t| ty(*t) == "text" && text(*t).starts_with('['));
-    if let Some(lead) = lead
-        && escape_at(w, c, lead, 0)
-    {
-        c.own_escapes.insert((id(lead), 0));
-        c.losses.truncate(losses);
-        c.misaligned = true;
-    }
+    let Some(lead) = lead.filter(|t| escape_at(w, c, *t, 0)) else {
+        return false;
+    };
+    c.boxed = Some(id(lead));
+    c.misaligned = true;
+    true
 }
 
 fn compare_children<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
@@ -4807,9 +4822,10 @@ fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
     if ty(e) == "table_cell" {
         c.flags |= IN_CELL;
     }
-    let (changes, losses) = (c.changes(), c.losses.len());
     let consumed = report_consumed_attribute_line(w, c, e, a);
-    compare_fields(w, c, e, a);
+    if !escape_task_box(w, c, e, a) {
+        compare_fields(w, c, e, a);
+    }
     // A content that ended early in another block keeps nothing of this one from being compared.
     c.cut = false;
     if is_inline_parent(e) {
@@ -4830,7 +4846,6 @@ fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
     } else {
         compare_children(w, c, e, a);
     }
-    escape_task_box(w, c, e, a, (changes, losses));
     compare_slots(w, c, e, a);
     c.span_marks = marks;
     c.flags = flags;
