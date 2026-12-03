@@ -308,7 +308,7 @@ fn an_autolink_carve_cannot_spell_stays_a_link() {
         ("<https://x/`a`>\n", "[https://x/\\`a\\`](https://x/`a`)\n"),
         (
             "<https://x/a](b>\n",
-            "[https://x/a\\](b](https://x/a%5D\\(b)\n",
+            "[https://x/a\\](b](https://x/a]\\(b)\n",
         ),
         ("<https://x/a>\n", "<https://x/a>\n"),
         ("<foo@bar.com>\n", "<foo@bar.com>\n"),

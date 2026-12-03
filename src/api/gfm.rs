@@ -29,8 +29,8 @@ struct Media {
     autolink: bool,
     /// An inline `""`, `''` or `()` title, which Comrak's HTML drops (carve#7071).
     empty_title: bool,
-    /// The destination and title as GFM reads them where Comrak decoded an
-    /// escaped `&` (carve#7028).
+    /// The destination and title as GFM reads them where Comrak misread an
+    /// escape (carve#7028).
     authored: Option<(String, String)>,
     /// The written form may have an escape, so it is read back (carve#7458).
     probed: bool,
@@ -184,8 +184,8 @@ fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]
         form,
         autolink,
         empty_title,
-        authored: (form.is_none() && !autolink && raw.contains("\\&"))
-            .then(|| escaped_ampersand_link(raw))
+        authored: (form.is_none() && raw.starts_with(['[', '!']) && misread_escapes(raw))
+            .then(|| escaped_reference_link(raw))
             .flatten(),
         probed: false,
     })
@@ -219,14 +219,18 @@ fn resolve_reference_keys(evidence: &mut Evidence) {
     let mut keys = HashMap::new();
     for definition in &evidence.definitions {
         keys.entry(label_key(&unescape(&definition.key)))
-            .or_insert(definition.key.as_str());
+            .or_insert(definition);
     }
     for entry in &mut evidence.media {
         if let Some(key) = entry.key.as_mut()
-            && let Some(&written) = keys.get(&label_key(&unescape(key)))
+            && let Some(&definition) = keys.get(&label_key(&unescape(key)))
         {
-            entry.plain_key = Some(unescape(written));
-            written.clone_into(key);
+            entry.plain_key = Some(unescape(&definition.key));
+            definition.key.clone_into(key);
+            if misread_escapes(&definition.source) {
+                let title = definition.tooltip.clone().unwrap_or_default();
+                entry.authored = Some((definition.href.clone(), title));
+            }
         }
     }
 }
@@ -672,15 +676,15 @@ fn node_source<'a>(source: &'a str, starts: &[usize], pos: Sourcepos) -> Option<
     source.get(start..end)
 }
 
-/// An angle autolink whose text reads back as written: no character reference,
-/// backslash or backtick, which Carve's autolink cannot spell (carve-js
-/// `spelledAsAutolink`).
+/// C2-I-124: an angle autolink whose body Carve does not read as one stays a
+/// link (carve-js `spelledAsAutolink`).
 fn spelled_as_autolink(raw: &str, label: &str) -> bool {
     raw.strip_prefix('<')
         .and_then(|r| r.strip_suffix('>'))
         .is_some_and(|inner| inner == label)
-        && !label.contains(['\\', '`'])
         && !label.contains("](")
+        && matches!(crate::inline::angle(raw, 0),
+            Some(crate::inline::Angle::Autolink { end, .. }) if end == raw.len())
 }
 
 fn visible_label(node: Node<'_>) -> String {
@@ -718,36 +722,58 @@ fn explicit_empty_title(raw: &str, href: &str) -> bool {
     separated || prefix_only
 }
 
-/// Comrak decodes character references after backslash escapes, so `\&lt;`
-/// becomes `<`. An escaped `&` is literal: the destination is read again with
-/// it spelled `&amp;`, which decodes once.
-fn escaped_ampersand_link(raw: &str) -> Option<(String, String)> {
+/// Comrak decodes character references before backslash escapes: `\&lt;`
+/// becomes `<` and `&#92;&quot;` loses its backslash.
+pub(super) fn misread_escapes(text: &str) -> bool {
+    text.match_indices('&').any(|(at, _)| {
+        let escaped = text[..at].ends_with('\\');
+        (escaped || text[at + 1..].starts_with(['#', 'b']))
+            && super::hub::character_reference(text, at)
+                .is_some_and(|(value, _)| escaped || value == "\\")
+    })
+}
+
+/// A destination and title that comrak misreads, read again with an escaped
+/// `&` as `&amp;` and a referenced backslash twice.
+fn escaped_reference_link(raw: &str) -> Option<(String, String)> {
     let arena = comrak::Arena::new();
     let options = super::hub::markdown_options("", true);
     let mut spelled = String::with_capacity(raw.len() + 8);
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            spelled.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('&') => spelled.push_str("&amp;"),
-            Some(next) => {
-                spelled.push(c);
-                spelled.push(next);
+    let mut at = 0;
+    while let Some(c) = raw.get(at..).and_then(|rest| rest.chars().next()) {
+        let end = at + c.len_utf8();
+        let next = raw.get(end..).and_then(|rest| rest.chars().next());
+        at = match (c, next) {
+            ('\\', Some('&')) => {
+                spelled.push_str("&amp;");
+                end + 1
             }
-            None => spelled.push(c),
-        }
-    }
-    if spelled.len() == raw.len() {
-        return None;
+            ('\\', Some(next)) => {
+                spelled.extend([c, next]);
+                end + next.len_utf8()
+            }
+            ('&', _) => match super::hub::character_reference(raw, at) {
+                Some((value, end)) if value == "\\" => {
+                    spelled.push_str("&#92;&#92;");
+                    end
+                }
+                _ => {
+                    spelled.push(c);
+                    end
+                }
+            },
+            _ => {
+                spelled.push(c);
+                end
+            }
+        };
     }
     let root = comrak::parse_document(&arena, &spelled, &options);
     root.descendants()
         .find_map(|node| match &node.data.borrow().value {
             NodeValue::Link(link) | NodeValue::Image(link) => {
-                Some((link.url.clone(), link.title.clone()))
+                let url = super::hub::authored_destination(&link.url, false);
+                Some((url, link.title.clone()))
             }
             _ => None,
         })
@@ -858,37 +884,29 @@ fn is_alert_label(label: &str) -> bool {
     )
 }
 
-/// Backslash escapes, then character references, as an HTML text node reads them.
+/// Backslash escapes and character references in one pass, as `CommonMark`
+/// reads them: an escaped `&` stays literal (carve#7028).
 fn decoded(value: &str) -> String {
-    if !value.contains('&') {
-        return unescape(value);
-    }
-    // One pass, as GFM reads them: an escaped `&` stays literal (carve#7028).
-    let mut html = String::with_capacity(value.len() + 8);
-    let mut chars = value.chars();
-    while let Some(c) = chars.next() {
-        let c = match (c, chars.clone().next()) {
-            ('\\', Some(next)) if next.is_ascii_punctuation() => {
-                chars.next();
-                if next == '&' {
-                    html.push_str("&amp;");
-                    continue;
-                }
-                next
-            }
-            _ => c,
-        };
-        if c == '<' {
-            html.push_str("&lt;");
+    let mut out = String::with_capacity(value.len());
+    let mut at = 0;
+    while let Some(c) = value.get(at..).and_then(|rest| rest.chars().next()) {
+        let next = value.as_bytes().get(at + 1);
+        if c == '\\'
+            && let Some(escaped) = next.filter(|next| next.is_ascii_punctuation())
+        {
+            out.push(char::from(*escaped));
+            at += 2;
+        } else if c == '&'
+            && let Some((text, end)) = super::hub::character_reference(value, at)
+        {
+            out.push_str(&text);
+            at = end;
         } else {
-            html.push(c);
+            out.push(c);
+            at += c.len_utf8();
         }
     }
-    let dom = crate::import::parse::fragment(&format!("<span>{html}</span>"));
-    dom.children(dom.root)
-        .iter()
-        .map(|&child| dom.plain(child))
-        .collect()
+    out
 }
 
 /// A Carve key is raw label text: the brackets and backslashes the unescaped label holds are escaped again.
@@ -1029,7 +1047,9 @@ fn definition_value(key: String, rest: &str, following: &[&str]) -> Option<(Defi
     let (href, tail) = if let Some(after) = rest.strip_prefix('<') {
         after.split_once('>')?
     } else {
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let end = rest
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(rest.len());
         rest.split_at(end)
     };
     let (tooltip, title_lines) = if tail.trim().is_empty() {
