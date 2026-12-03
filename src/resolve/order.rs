@@ -183,9 +183,7 @@ impl<'r, 'a> Order<'r, 'a> {
         if depth > crate::resolve::WALK_CAP {
             return;
         }
-        if ctx.note == 0 {
-            self.gather(n, depth);
-        }
+        self.gather(n, depth, ctx.note);
         // No reader of the order looks at these leaves.
         if matches!(
             n,
@@ -248,9 +246,7 @@ impl<'r, 'a> Order<'r, 'a> {
                 );
             }
         }
-        if ctx.note == 0 {
-            self.gather_columns(n, depth);
-        }
+        self.gather_columns(n, depth, ctx.note);
     }
 
     /// C2-N-090: a snippet definition renders nothing; its notes take no number.
@@ -280,8 +276,8 @@ impl<'r, 'a> Order<'r, 'a> {
     }
 
     // C2-A-025: inline note content belongs here, before the later note-numbering walk.
-    fn gather(&mut self, n: &'r Node<'a>, depth: usize) {
-        let Some(found) = self.found.as_mut() else {
+    fn gather(&mut self, n: &'r Node<'a>, depth: usize, note: usize) {
+        let Some(found) = self.found.as_mut().filter(|_| note == 0) else {
             return;
         };
         if crate::resolve::gathered(n) {
@@ -293,8 +289,8 @@ impl<'r, 'a> Order<'r, 'a> {
     }
 
     /// `every_node` reads table columns after the slots; the walk does not.
-    fn gather_columns(&mut self, n: &'r Node<'a>, depth: usize) {
-        if let (Node::Table(t), Some(found)) = (n, self.found.as_mut()) {
+    fn gather_columns(&mut self, n: &'r Node<'a>, depth: usize, note: usize) {
+        if let (Node::Table(t), Some(found), 0) = (n, self.found.as_mut(), note) {
             crate::resolve::every_node(t.columns, found, depth + 1);
         }
     }
