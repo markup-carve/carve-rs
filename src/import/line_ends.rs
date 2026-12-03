@@ -4,7 +4,7 @@ use super::dom::Id;
 use super::inline::ty;
 use super::value::{Map, Value};
 use super::{Code, Cx, Limit, Refused};
-use crate::snippet::expand::{budget_of, copy_cost};
+use crate::snippet::expand::{NODE_COST, budget_of, copy_cost};
 
 /// What a line end inside an inline element does.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -88,6 +88,15 @@ impl CopyBudget {
     }
 }
 
+/// C2-M-119: what a later copy of `item` costs, whose `children` were taken.
+fn later_copy_cost(item: &Value) -> usize {
+    match item {
+        // Only `type` and `children`: most elements, and no tree to convert.
+        Value::Object(m) if m.len() == 2 => NODE_COST + ty(item).len(),
+        _ => copy_cost(&item.to_json()),
+    }
+}
+
 impl Cx {
     /// The inline nodes of element `id` with every break at the top, so that it ends a line of the stanza.
     pub(super) fn split_at_breaks(&mut self, nodes: Vec<Value>, id: Id) -> Vec<Value> {
@@ -119,8 +128,7 @@ impl Cx {
         let mut cost = None;
         for Part { children, end } in parts {
             if !children.is_empty() {
-                if first
-                    || self.draw_copy(*cost.get_or_insert_with(|| copy_cost(&item.to_json())), id)
+                if first || self.draw_copy(*cost.get_or_insert_with(|| later_copy_cost(&item)), id)
                 {
                     out.push(line_copy(&item, children, first));
                 } else {

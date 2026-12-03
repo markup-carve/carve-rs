@@ -165,7 +165,7 @@ pub(crate) fn holds_use(nodes: &[Node<'_>]) -> bool {
     })
 }
 
-const NODE_COST: usize = 32;
+pub(crate) const NODE_COST: usize = 32;
 
 fn opaque_bytes(v: &Value, keys: bool) -> usize {
     match v {
