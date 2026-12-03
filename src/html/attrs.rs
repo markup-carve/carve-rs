@@ -173,13 +173,14 @@ impl<'a> El<'a> {
         for (k, v) in &self.generated {
             attr(out, k, v.as_deref());
         }
+        if let Some(tail) = &self.snippet {
+            out.push_str(tail);
+        }
+        // C2-H-016: the source line stands after the snippet carriers too.
         if let Some(n) = self.source_line {
             out.push_str(" data-source-line=\"");
             let _ = write!(out, "{n}");
             out.push('"');
-        }
-        if let Some(tail) = &self.snippet {
-            out.push_str(tail);
         }
     }
 
