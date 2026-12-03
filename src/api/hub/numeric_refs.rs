@@ -2,9 +2,8 @@
 //! The replacement has the same source width, so Comrak's positions still
 //! identify the authored text. Restore it after Comrak writes HTML.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
-use std::sync::OnceLock;
 
 struct Reference {
     start: usize,
@@ -223,8 +222,8 @@ pub(in crate::api) fn character_reference(source: &str, at: usize) -> Option<(St
     }
     let tail = source.get(at..)?;
     let end = tail.bytes().take(34).position(|byte| byte == b';')? + 1;
-    let value = named_references().get(tail.get(..end)?)?;
-    Some(((*value).to_owned(), at + end))
+    let value = named_reference(tail.get(..end)?)?;
+    Some((value.to_owned(), at + end))
 }
 
 fn numeric_at(source: &str, at: usize) -> Option<Reference> {
@@ -232,14 +231,23 @@ fn numeric_at(source: &str, at: usize) -> Option<Reference> {
     Reference::at(source, at)
 }
 
-fn named_references() -> &'static HashMap<&'static str, &'static str> {
-    static NAMED: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    NAMED.get_or_init(|| {
-        entities::ENTITIES
-            .iter()
-            .map(|entry| (entry.entity, entry.characters))
-            .collect()
-    })
+/// `ENTITIES` is sorted by name without regard to case.
+fn named_reference(entity: &str) -> Option<&'static str> {
+    let first = entities::ENTITIES
+        .partition_point(|entry| folded_name(entry.entity).lt(folded_name(entity)));
+    entities::ENTITIES
+        .get(first..)?
+        .iter()
+        .take_while(|entry| folded_name(entry.entity).eq(folded_name(entity)))
+        .find(|entry| entry.entity == entity)
+        .map(|entry| entry.characters)
+}
+
+fn folded_name(entity: &str) -> impl Iterator<Item = u8> {
+    entity
+        .trim_end_matches(';')
+        .bytes()
+        .map(|byte| byte.to_ascii_lowercase())
 }
 
 /// A marker is unavailable if one decoding pass can make the scalar itself,
@@ -320,5 +328,22 @@ fn hex_digit(nibble: u8) -> char {
         0..=9 => char::from(b'0' + nibble),
         10..=15 => char::from(b'A' + nibble - 10),
         _ => '0',
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_named_reference_is_found() {
+        for entry in &entities::ENTITIES {
+            assert_eq!(
+                super::named_reference(entry.entity),
+                Some(entry.characters),
+                "{}",
+                entry.entity
+            );
+        }
+        assert_eq!(super::named_reference("&notit;"), None);
+        assert_eq!(super::named_reference("&zzzz;"), None);
     }
 }
