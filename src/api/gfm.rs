@@ -215,7 +215,7 @@ fn scan_definitions(
             continue;
         }
         let Some(definition) = definition_at(lines, at - 1, literal_lines, gfm) else {
-            open = true;
+            open = gfm.then(|| note_body(content)).flatten().is_none_or(opens_paragraph);
             continue;
         };
         assessed.push((
@@ -229,6 +229,22 @@ fn scan_definitions(
         }
     }
     (definitions, assessed)
+}
+
+/// The body after a GFM `[^x]:` opener, if `content` is one.
+fn note_body(content: &str) -> Option<&str> {
+    let mut text = content;
+    while let Some(after) = list_marker(text) {
+        text = after.trim_start();
+    }
+    let (key, body) = text.strip_prefix("[^")?.split_once("]:")?;
+    (!key.is_empty()).then(|| body.trim())
+}
+
+/// Whether a block that starts with `text` leaves a paragraph open; a note
+/// body that is empty, a heading, a break or a fence does not (carve-rs#5318).
+fn opens_paragraph(text: &str) -> bool {
+    !text.is_empty() && !closes_block(text) && !interrupts_paragraph(text)
 }
 
 fn quote_depth(line: &str) -> usize {
