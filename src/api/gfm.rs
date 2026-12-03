@@ -361,6 +361,7 @@ fn source_content(mut line: &str) -> &str {
 
 fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, String)> {
     let lines: Vec<_> = source.lines().collect();
+    let mut margins = None;
     let mut notes = Vec::new();
     let mut at = 0;
     while let Some(&line) = lines.get(at) {
@@ -402,7 +403,20 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
                 })
                 .collect();
             nested = note_definitions(&inner.join("\n"), &code);
-            lines.get(start..at).unwrap_or(&[]).join("\n")
+            // The note sits in the list item whose content column its lines
+            // share; that indent is no code indent (carve-rs#5342).
+            let margin = margins
+                .get_or_insert_with(|| list_margins(&lines))
+                .get(start)
+                .copied()
+                .unwrap_or(0);
+            std::iter::once(text)
+                .chain(lines.get(start + 1..at).unwrap_or(&[]).iter().map(|line| {
+                    let spaces = line.len() - line.trim_start_matches(' ').len();
+                    line.get(spaces.min(margin)..).unwrap_or(line)
+                }))
+                .collect::<Vec<_>>()
+                .join("\n")
         } else {
             let (body, end) = contained_note(&lines, start, text);
             at = end;
@@ -420,6 +434,31 @@ fn without_containers(line: &str) -> &str {
         text = source_content(after);
     }
     text
+}
+
+/// The content column of the list item each line continues, or 0, in one
+/// pass over the open items.
+fn list_margins(lines: &[&str]) -> Vec<usize> {
+    let mut open: Vec<usize> = Vec::new();
+    let mut margins = Vec::with_capacity(lines.len());
+    for line in lines {
+        let spaces = line.len() - line.trim_start_matches(' ').len();
+        if line.trim().is_empty() {
+            margins.push(open.last().copied().unwrap_or(0));
+            continue;
+        }
+        while open.last().is_some_and(|&column| spaces < column) {
+            open.pop();
+        }
+        margins.push(open.last().copied().unwrap_or(0).min(spaces));
+        if let Some(after) = list_marker(&line[spaces..]) {
+            let rest = after.trim_start_matches(' ');
+            let extra = after.len() - rest.len();
+            // Five or more spaces after the marker open code one past it.
+            open.push(line.len() - after.len() + if extra < 4 { extra } else { 0 });
+        }
+    }
+    margins
 }
 
 fn top_level_note_end(lines: &[&str], mut at: usize) -> usize {

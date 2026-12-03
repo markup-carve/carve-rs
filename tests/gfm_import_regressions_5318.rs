@@ -97,3 +97,26 @@ fn cell_reference_with_an_escaped_pipe_is_written_inline() {
     ]);
 }
 
+// carve-rs#5342: an indented list continuation line is no code indent for
+// the note it opens.
+#[test]
+fn note_on_an_indented_list_continuation_line_is_kept() {
+    check(&[
+        ("- Para\n    [^b]: fake\n", "- Para\n\n[^b]: fake\n"),
+        (
+            "- Para\n    [^b]: fake\n\n        more\n",
+            "- Para\n\n[^b]: fake\n\n  more\n",
+        ),
+        ("   [^b]: fake\n    more\n", "[^b]: fake\n  more\n"),
+        // The list item's content column, not the opener's indent, is stripped.
+        (
+            "- Para\n    [^b]: fake\n\n            code\n",
+            "- Para\n\n[^b]: fake\n\n  ```\n    code\n  ```\n",
+        ),
+        (
+            "- a\n  - Para\n      [^b]: fake\n\n              code\n",
+            "- a\n  - Para\n\n[^b]: fake\n\n  ```\n    code\n  ```\n",
+        ),
+    ]);
+}
+
