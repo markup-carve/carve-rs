@@ -1089,11 +1089,12 @@ impl<'s> MeteredBlock<'s> {
                 };
                 span.end = span.start + 1;
             }
+            let base = if matches!(kind, Kind::Blockquote { .. }) { 0 } else { span.end.min(l.len()) };
             if let Kind::Blockquote { lazy, .. }
             | Kind::ListItem { lazy, .. }
             | Kind::Definition { lazy, .. } = &mut kind
             {
-                lazy.step(&l[span.end.min(l.len())..]);
+                lazy.step_at(&l[span.end.min(l.len())..], base);
             }
             if let Kind::ListItem { code_fence, .. } = &mut kind {
                 *code_fence = code_fence_opener(&l[span.end.min(l.len())..]);
@@ -1190,8 +1191,9 @@ enum Kind<'s> {
 /// container's content, or follows a blank line, is not lazy.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Lazy {
-    /// The markers before the open paragraph, if one is open, and which of them are quotes.
-    para: Option<(u8, u64)>,
+    /// The markers before the open paragraph, if one is open, which of them are quotes, and the
+    /// column of the innermost one.
+    para: Option<(u8, u64, usize)>,
     attributes: bool,
     /// An attribute block still unfinished at the end of the line.
     unfinished_attributes: bool,
@@ -1201,10 +1203,23 @@ impl Lazy {
     /// Nested markers read on one line; a cap keeps a line of many markers linear.
     const DEPTH: u8 = 16;
 
-    fn step(&mut self, mut content: &str) {
+    fn step(&mut self, content: &str) {
+        self.step_at(content, 0);
+    }
+
+    /// `base` is the column of `content` in the line the container measures.
+    fn step_at(&mut self, mut content: &str, base: usize) {
+        let len = content.len();
         let mut depth = 0;
         let mut quotes = 0u64;
+        let mut col = 0;
         let kind = loop {
+            if self.reached(depth, quotes, base + len - content.len(), content) {
+                // A Djot paragraph is never interrupted: the rest of the line is its text.
+                self.attributes = false;
+                self.unfinished_attributes = false;
+                return;
+            }
             let block = IdentifiedBlock::new(content);
             match block.kind {
                 Kind::Blockquote { .. }
@@ -1215,24 +1230,28 @@ impl Lazy {
                     if matches!(block.kind, Kind::Blockquote { .. }) {
                         quotes |= 1 << depth;
                     }
+                    col = base + len - content.trim_start_matches([' ', '\t']).len();
                     content = &content[block.span.end..];
                     depth += 1;
                 }
                 kind => break kind,
             }
         };
-        let open = self.para.is_some_and(|(d, path)| Self::reaches(depth, quotes, d, path));
-        let attributes = matches!(kind, Kind::Atom(Attributes));
         // djot.js has no lazy line for an unfinished attribute block either.
-        self.unfinished_attributes = matches!(kind, Kind::AttributeLines { .. }) && !open;
-        self.attributes = (attributes || self.unfinished_attributes) && !open;
-        self.para = if matches!(kind, Kind::Paragraph) {
-            Some((depth, quotes))
-        } else if attributes && open {
-            self.para
-        } else {
-            None
-        };
+        self.unfinished_attributes = matches!(kind, Kind::AttributeLines { .. });
+        self.attributes = matches!(kind, Kind::Atom(Attributes)) || self.unfinished_attributes;
+        self.para = matches!(kind, Kind::Paragraph).then_some((depth, quotes, col));
+    }
+
+    /// Whether the rest of a line at column `at`, after `depth` markers, goes on in the open
+    /// paragraph without laziness. A skipped list item or footnote needs indentation past its marker.
+    fn reached(&self, depth: u8, quotes: u64, at: usize, rest: &str) -> bool {
+        let text = rest.trim_start_matches([' ', '\t']);
+        let indent = at + rest.len() - text.len();
+        !text.trim_start_matches(is_space).is_empty()
+            && self.para.is_some_and(|(d, path, c)| {
+                Self::reaches(depth, quotes, d, path) && (depth == d || indent > c)
+            })
     }
 
     /// Whether a line of `depth` markers, all quotes, goes on in the paragraph after `d` markers:
