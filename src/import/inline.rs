@@ -996,6 +996,10 @@ impl Cx {
             );
             return None;
         };
+        if href.contains(URL_SPACE) {
+            self.ignored_carrier(id, "data-carve-autolink", "an autolink holds no whitespace");
+            return None;
+        }
         let label = self.dom.plain(id);
         let mut m = node("autolink");
         m.insert("href".into(), href.clone().into());
@@ -1482,7 +1486,7 @@ impl Cx {
             "href"
         };
         let url = self.dom.attr(id, name);
-        url.is_some_and(|url| url.trim_matches(['\t', '\n', '\r', ' ']).is_empty())
+        url.is_some_and(|url| url.trim_matches(URL_SPACE).is_empty())
             && self.definitions.href(key).is_none()
     }
 
@@ -1520,15 +1524,32 @@ impl Cx {
         m.insert("key".into(), key.into());
         m.insert("namespace".into(), "link".into());
         m.insert("href".into(), href.into());
-        if let Some(t) = self.dom.attr(id, "title") {
+        if let Some(t) = self.link_title(id) {
             m.insert("tooltip".into(), t.into());
         }
         self.definitions.push(key, Value::Object(m));
     }
 
+    /// C2-M-050: a link tail stands on one line (C2-I-069), so each line break in a title is read as a space.
+    pub(super) fn link_title(&mut self, id: Id) -> Option<String> {
+        let title = self.dom.attr(id, "title")?;
+        if self.edges != super::Edges::Html || !title.contains(['\n', '\r']) {
+            return Some(title.to_string());
+        }
+        let joined = title.replace("\r\n", " ").replace(['\n', '\r'], " ");
+        if self.joined_titles.insert(id) {
+            self.report(
+                id,
+                Code::WhitespaceNormalized,
+                "Line break in a title read as a space",
+            );
+        }
+        Some(joined)
+    }
+
     pub(super) fn safe_url(&mut self, id: Id, url: &str) -> Option<String> {
         if crate::html::url::allowed(url, &crate::options::UrlPolicy::default()) {
-            return Some(url.to_string());
+            return Some(spelled_url(url));
         }
         let tag = self.dom.tag_name(id);
         self.report(
@@ -1541,8 +1562,11 @@ impl Cx {
 
     fn html_link(&mut self, id: Id, children: Vec<Value>) -> Vec<Value> {
         let href = self.dom.attr(id, "href").map(str::to_string);
-        let safe = href.and_then(|h| self.safe_url(id, &h));
+        let url = href.as_deref().and_then(|h| self.safe_url(id, h));
         let reference = self.reference(id, Label::Inlines(&children));
+        // C2-H-198: a heading id can hold whitespace, so `#ID` stays as written until the heading lookup.
+        let anchor = href.filter(|h| reference.is_some() && h.starts_with('#'));
+        let safe = anchor.or(url);
         if let Some((key, _)) = &reference {
             self.define(key, safe.as_deref(), id);
         }
@@ -1560,7 +1584,7 @@ impl Cx {
         // C2-H-141: the title of a reference is that of its definition.
         if reference.is_none()
             && !span
-            && let Some(t) = self.dom.attr(id, "title")
+            && let Some(t) = self.link_title(id)
         {
             m.insert("tooltip".into(), t.into());
         }
@@ -1604,7 +1628,7 @@ impl Cx {
         }
         self.image_alt(id, &mut m);
         if reference.is_none()
-            && let Some(t) = self.dom.attr(id, "title")
+            && let Some(t) = self.link_title(id)
         {
             m.insert("tooltip".into(), t.into());
         }
@@ -1923,6 +1947,7 @@ struct Probe {
     definitions: usize,
     footnotes: usize,
     anchor_keys: std::collections::HashSet<String>,
+    joined_titles: std::collections::HashSet<Id>,
     snippet_ordinals: std::collections::HashSet<String>,
     bare_items: std::collections::HashSet<Id>,
     copy_budget: CopyBudget,
@@ -1936,6 +1961,7 @@ impl Probe {
             definitions: cx.definitions.len(),
             footnotes: cx.footnotes.len(),
             anchor_keys: cx.anchor_keys.clone(),
+            joined_titles: cx.joined_titles.clone(),
             snippet_ordinals: cx.snippet_ordinals.clone(),
             bare_items: cx.bare_items.clone(),
             copy_budget: cx.copy_budget,
@@ -1983,6 +2009,7 @@ impl Probe {
         cx.definitions.truncate(self.definitions);
         cx.footnotes.truncate(self.footnotes);
         cx.anchor_keys = self.anchor_keys;
+        cx.joined_titles = self.joined_titles;
         cx.snippet_ordinals = self.snippet_ordinals;
         cx.bare_items = self.bare_items;
         cx.copy_budget = self.copy_budget;
@@ -2276,6 +2303,28 @@ pub(crate) fn link_forms(dom: &super::dom::Dom, id: Id) -> Vec<&'static str> {
         .copied()
         .filter(|n| dom.has(id, n))
         .collect()
+}
+
+/// C2-I-067: the whitespace that no destination holds.
+const URL_SPACE: [char; 4] = ['\t', '\n', '\r', ' '];
+
+/// C2-M-050: whitespace is removed at the edges of a destination and percent-encoded elsewhere.
+pub(super) fn spelled_url(url: &str) -> String {
+    let url = url.trim_matches(URL_SPACE);
+    if !url.contains(URL_SPACE) {
+        return url.to_string();
+    }
+    let mut out = String::with_capacity(url.len() + 8);
+    for c in url.chars() {
+        match c {
+            '\t' => out.push_str("%09"),
+            '\n' => out.push_str("%0A"),
+            '\r' => out.push_str("%0D"),
+            ' ' => out.push_str("%20"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// A link with no destination and no key becomes its text; an image its alt.

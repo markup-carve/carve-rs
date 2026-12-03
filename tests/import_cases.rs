@@ -16,6 +16,9 @@ const HELD: &[(&str, &str)] = &[
     // C2-H-204: `allowLosses` of the importer needs a list on `ImportOptions`,
     // a `Copy` type whose shape this round keeps.
     ("CC-1260", "imported"),
+    // carve#7509: the ruling spells the destination; the case has another input after the pin.
+    ("CC-2764", "children"),
+    ("CC-2764", "diagnostic:structure-unspellable"),
 ];
 
 /// `(entry id, checked field)` of the import examples held.

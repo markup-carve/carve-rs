@@ -2,7 +2,7 @@
 
 use super::Cx;
 use super::dom::{Dom, Id};
-use super::inline::{coalesce, strip_sources, ty, with_destination};
+use super::inline::{coalesce, spelled_url, strip_sources, ty, with_destination};
 use super::value::{Map, Value, obj};
 use crate::chars::fold_label;
 use std::collections::{HashMap, HashSet};
@@ -213,14 +213,14 @@ impl<P: FnMut(&mut Map) -> Option<Id>> Inliner<'_, P> {
         let field = if image { "src" } else { "href" };
         let placed = map.contains_key(field);
         if placed && let Some(own) = self.cx.dom.attr(id, field) {
-            map.insert(field.into(), own.into());
+            map.insert(field.into(), spelled_url(own).into());
         }
-        if let Some(title) = self.cx.dom.attr(id, "title") {
-            if image || placed {
+        if image || placed {
+            if let Some(title) = self.cx.link_title(id) {
                 map.insert("tooltip".into(), title.into());
-            } else {
-                push_title(map, title);
             }
+        } else if let Some(title) = self.cx.dom.attr(id, "title") {
+            push_title(map, title);
         }
         if !placed && (!image || self.cx.dom.has(id, "src")) {
             Outcome::Unwrapped(id)

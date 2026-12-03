@@ -60,6 +60,8 @@ pub(crate) struct Cx {
     abbreviations: HashMap<String, Value>,
     definitions: keys::Definitions,
     anchor_keys: HashSet<String>,
+    /// The elements whose title line breaks are reported.
+    joined_titles: HashSet<Id>,
     templates: HashMap<Id, Vec<Value>>,
     /// C2-H-217: the ordinals of the accepted snippet carriers.
     snippet_ordinals: HashSet<String>,
@@ -190,6 +192,7 @@ impl Cx {
             abbreviations: HashMap::new(),
             definitions: keys::Definitions::default(),
             anchor_keys: HashSet::new(),
+            joined_titles: HashSet::new(),
             templates: HashMap::new(),
             snippet_ordinals: HashSet::new(),
             accepted_snippet_ids: None,
@@ -563,7 +566,8 @@ pub(crate) fn build(
         figure_repair::repair_nested_groups(&mut cx, &mut notes);
         cx.footnotes = notes;
     }
-    let definitions = blocks::rebuilt_definitions(&cx, &children);
+    let mut definitions = blocks::rebuilt_definitions(&cx, &children);
+    blocks::spell_anchors(&mut definitions, [&mut children, &mut cx.footnotes]);
     let definitions = keys::inline_bracket_keys(&mut cx, &mut children, definitions);
     let mut all = children;
     all.extend(definitions);
