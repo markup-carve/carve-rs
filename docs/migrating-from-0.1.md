@@ -128,7 +128,8 @@ The 0.1.14 test suite pins outputs that 0.2 changes on purpose. Each entry gives
 - A Djot `^` with no space after it needs no escape. `| a |\n^cap\n` imported with `\^cap`; 0.2 writes `^cap`, which stays a paragraph because a caption marker needs a space (C2-B-146).
 - An invalid Djot div class remains paragraph text. For `::: :x\nbody\n:::\n`, 0.1.14 made a div with class `:x`; 0.2 writes `\::: :x\nbody\n\:::\n` because Djot div classes cannot start with `:` (C2-B-127).
 - Nested Djot bullet markers remain list items. For `- a\n- - -\n-\n`, 0.1.14 made the middle marker run a thematic break; 0.2 writes `- a\n- - - %%\n- %%\n` (C2-B-058, C2-B-136).
-- An empty Djot reference destination ends before the next image paragraph. In `[r]:\n  ![a \n  ![b](x)](y)\n`, 0.1.14 treated the image syntax as the destination; 0.2 keeps the destination empty and imports the image as its own paragraph (C2-T-003, C2-B-157).
+- An indented line after an empty Djot reference destination is the destination, also when it ends in a space. For `[t][r]\n\n[r]:\n  ![a \n  ![b](x)](y)\n`, 0.1.14 kept an image after the definition; 0.2 writes `[t](![a![b](x)](y))\n` (carve#7495).
+- Spaces and tabs after the destination of a Djot link definition are dropped. `[x][r]\n\n[r]: /u \n` imported as text, with the definition line as `[r]\: /u`; 0.2 writes `[x](/u)\n`, and a destination that goes on in an indented `/v` line gives `[x](/u/v)` (carve#7495).
 
 ### Parsing and HTML
 
