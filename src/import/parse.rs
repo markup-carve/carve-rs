@@ -13,7 +13,7 @@ use html5ever::tree_builder::{
 use html5ever::{Attribute, LocalName, Namespace, QualName, local_name, ns};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,6 +23,35 @@ enum Current {
     End(usize, usize),
     Other(usize, usize),
     Chars(usize, usize),
+}
+
+/// Located elements no end tag has closed yet. An end tag mostly closes one of the last
+/// few, so only the older ones are kept by name.
+#[derive(Default)]
+struct Open {
+    recent: Vec<(Id, LocalName)>,
+    older: HashMap<LocalName, Vec<Id>>,
+}
+
+impl Open {
+    const RECENT: usize = 64;
+
+    fn push(&mut self, id: Id, name: LocalName) {
+        if self.recent.len() >= Self::RECENT {
+            for (id, name) in self.recent.drain(..Self::RECENT / 2) {
+                self.older.entry(name).or_default().push(id);
+            }
+        }
+        self.recent.push((id, name));
+    }
+
+    /// Takes the element opened last under `name`.
+    fn pop(&mut self, name: &LocalName) -> Option<Id> {
+        match self.recent.iter().rposition(|(_, n)| n == name) {
+            Some(at) => Some(self.recent.remove(at).0),
+            None => self.older.get_mut(name)?.pop(),
+        }
+    }
 }
 
 struct Tracker {
@@ -35,8 +64,7 @@ struct Tracker {
     char_cursor: Cell<usize>,
     current: Cell<Current>,
     current_name: RefCell<Option<LocalName>>,
-    /// Located elements no end tag has closed yet, in creation order.
-    open: RefCell<Vec<(Id, LocalName)>>,
+    open: RefCell<Open>,
     input: Rc<str>,
 }
 
@@ -328,7 +356,7 @@ impl TreeSink for Sink {
         {
             self.t.current.set(Current::Start(s, e, true));
             self.set_span(h, (s, e));
-            self.t.open.borrow_mut().push((h, local));
+            self.t.open.borrow_mut().push(h, local);
         }
         h
     }
@@ -549,12 +577,10 @@ impl Located {
     /// The end of an element is that of the end tag that closes it.
     fn close(&self, end: usize) {
         let t = &self.t;
-        let name = t.current_name.borrow().clone();
-        let mut open = t.open.borrow_mut();
-        let Some(i) = open.iter().rposition(|(_, n)| Some(n) == name.as_ref()) else {
+        let name = t.current_name.borrow();
+        let Some(k) = name.as_ref().and_then(|n| t.open.borrow_mut().pop(n)) else {
             return;
         };
-        let (k, _) = open.remove(i);
         if let Some(n) = self.tb.sink.nodes.borrow_mut().get_mut(k)
             && let Some(span) = n.span.as_mut()
         {
@@ -607,7 +633,7 @@ fn tracker(input: &str) -> Rc<Tracker> {
         char_cursor: Cell::new(0),
         current: Cell::new(Current::None),
         current_name: RefCell::new(None),
-        open: RefCell::new(Vec::new()),
+        open: RefCell::new(Open::default()),
         input: Rc::from(input),
     })
 }

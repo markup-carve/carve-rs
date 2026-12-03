@@ -143,7 +143,7 @@ pub(super) fn collect<'a>(
         }
     }
     evidence.media = outer_media(root)
-        .filter_map(|node| media_entry(node, source, &starts, shields))
+        .filter_map(|outer| media_entry(&outer, source, &starts, shields))
         .collect();
     let text_lines = literal_lines.clone();
     literal_lines.extend(&code_lines);
@@ -207,29 +207,57 @@ fn note_blocks(noted: Node<'_>, lines: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// A link or image outside image descriptions, and where it stands.
+pub(super) struct Outer<'a> {
+    pub(super) node: Node<'a>,
+    pub(super) in_cell: bool,
+    /// The block quotes around it.
+    quotes: usize,
+}
+
 /// The links and images outside image descriptions, the only ones that the HTML holds as elements.
-pub(super) fn outer_media(root: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    let mut images = 0usize;
+pub(super) fn outer_media(root: Node<'_>) -> impl Iterator<Item = Outer<'_>> {
+    let (mut images, mut quotes, mut in_cell) = (0usize, 0usize, false);
     root.traverse().filter_map(move |edge| {
-        let (NodeEdge::Start(node) | NodeEdge::End(node)) = edge;
-        let image = match node.data.borrow().value {
-            NodeValue::Image(_) => true,
-            NodeValue::Link(_) => false,
-            _ => return None,
+        let (node, start) = match edge {
+            NodeEdge::Start(node) => (node, true),
+            NodeEdge::End(node) => (node, false),
         };
-        if matches!(edge, NodeEdge::End(_)) {
-            images -= usize::from(image);
-            return None;
+        let step = |count: &mut usize| *count = if start { *count + 1 } else { *count - 1 };
+        let found = Outer {
+            node,
+            in_cell,
+            quotes,
+        };
+        match node.data.borrow().value {
+            NodeValue::Image(_) => {
+                let outer = start && images == 0;
+                step(&mut images);
+                outer.then_some(found)
+            }
+            NodeValue::Link(_) => (start && images == 0).then_some(found),
+            NodeValue::TableCell => {
+                in_cell = start;
+                None
+            }
+            NodeValue::BlockQuote => {
+                step(&mut quotes);
+                None
+            }
+            _ => None,
         }
-        let outer = images == 0;
-        images += usize::from(image);
-        outer.then_some(node)
     })
 }
 
 /// The evidence of a link or image node: its authored reference form, autolink
 /// spelling and title.
-fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]) -> Option<Media> {
+fn media_entry(
+    outer: &Outer<'_>,
+    source: &str,
+    starts: &[usize],
+    shields: &[usize],
+) -> Option<Media> {
+    let node = outer.node;
     let data = node.data.borrow();
     let (kind, href) = match &data.value {
         NodeValue::Link(link) => ("link", &link.url),
@@ -239,10 +267,15 @@ fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]
     let raw = node_source(source, starts, data.sourcepos)?;
     let label = visible_label(node);
     let autolink = kind == "link" && spelled_as_autolink(raw, &label);
-    let (key, form) = if in_cell(node) && cell_pipe_key(raw) {
+    let (key, form) = if outer.in_cell && cell_pipe_key(raw) {
         (None, None)
     } else {
-        reference_form_at(&unquoted(node, raw), data.sourcepos, starts, shields)
+        reference_form_at(
+            &unquoted(outer.quotes, raw),
+            data.sourcepos,
+            starts,
+            shields,
+        )
     };
     let empty_title = form.is_none()
         && (explicit_empty_title(raw, href)
@@ -263,15 +296,11 @@ fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]
     })
 }
 
-/// The source of an inline node without the quote markers of its later lines.
-fn unquoted<'r>(node: Node<'_>, raw: &'r str) -> Cow<'r, str> {
+/// The source of an inline node in `depth` quotes without the quote markers of its later lines.
+fn unquoted(depth: usize, raw: &str) -> Cow<'_, str> {
     let Some((first, rest)) = raw.split_once('\n') else {
         return Cow::Borrowed(raw);
     };
-    let depth = node
-        .ancestors()
-        .filter(|n| matches!(n.data.borrow().value, NodeValue::BlockQuote))
-        .count();
     if depth == 0 {
         return Cow::Borrowed(raw);
     }
@@ -390,11 +419,6 @@ fn thematic_break(text: &str) -> bool {
     marks.len() >= 3
         && matches!(marks.first(), Some('-' | '*' | '_'))
         && marks.iter().all(|&c| Some(&c) == marks.first())
-}
-
-fn in_cell(node: Node<'_>) -> bool {
-    node.ancestors()
-        .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell))
 }
 
 /// A cell reference whose key holds an escaped pipe, which the cell decodes

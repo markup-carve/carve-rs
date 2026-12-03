@@ -12,6 +12,8 @@ struct Join {
 struct Positions<'a> {
     source: &'a str,
     starts: &'a [usize],
+    /// The offsets of `](`.
+    destinations: &'a [usize],
     prefix: usize,
     joins: Vec<Join>,
 }
@@ -249,10 +251,9 @@ fn collect_title(node: &AstNode<'_>, positions: &mut Positions<'_>) {
     );
     let start = start.checked_add_signed(delta).unwrap_or(start);
     let end = end.checked_add_signed(delta).unwrap_or(end);
-    if !source
-        .get(start..=end)
-        .is_some_and(|text| text.contains("]("))
-    {
+    let next = positions.destinations.partition_point(|&at| at < start);
+    let inline = positions.destinations.get(next).is_some_and(|&at| at < end);
+    if !inline || source.get(start..=end).is_none() {
         return;
     }
     let newlines = title_newlines(source.as_bytes(), end);
@@ -289,10 +290,16 @@ fn remap_inline(node: &AstNode<'_>, positions: &Positions<'_>) {
     }
 }
 
-fn restore_block<'a>(block: &'a AstNode<'a>, source: &str, starts: &[usize]) {
+fn restore_block<'a>(
+    block: &'a AstNode<'a>,
+    source: &str,
+    starts: &[usize],
+    destinations: &[usize],
+) {
     let mut positions = Positions {
         source,
         starts,
+        destinations,
         prefix: block.data.borrow().sourcepos.start.column.saturating_sub(1),
         joins: Vec::new(),
     };
@@ -315,12 +322,13 @@ pub(super) fn restore<'a>(root: &'a AstNode<'a>, source: &str) {
     let starts = std::iter::once(0)
         .chain(source.match_indices('\n').map(|(at, _)| at + 1))
         .collect::<Vec<_>>();
+    let destinations: Vec<_> = source.match_indices("](").map(|(at, _)| at).collect();
     for block in root.descendants().filter(|node| {
         matches!(
             node.data.borrow().value,
             NodeValue::Paragraph | NodeValue::Heading(_)
         )
     }) {
-        restore_block(block, source, &starts);
+        restore_block(block, source, &starts, &destinations);
     }
 }

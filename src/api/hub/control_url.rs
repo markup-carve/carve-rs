@@ -1,6 +1,7 @@
 //! Recover cmark-gfm's bare HTTP URL after an invalid pointy autolink (carve#7212).
 //! The ordinary comrak path stays untouched unless the input has a candidate.
 
+use super::enclosing::enclosing;
 use comrak::nodes::{AstNode, NodeLink, NodeValue, Sourcepos};
 use finl_unicode::categories::CharacterCategories;
 
@@ -79,7 +80,7 @@ pub(super) fn mask_split_urls<'a>(input: &str, root: &'a AstNode<'a>) -> Option<
         .chain(input.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
     let mut positions = Vec::new();
-    for (node, in_label) in text_nodes_with_labels(root, input, &starts) {
+    for LabeledText { node, in_label, .. } in text_nodes_with_labels(root, input, &starts) {
         let pos = node.data.borrow().sourcepos;
         let Some((start, end, _)) = source_range(input, &starts, pos) else {
             continue;
@@ -175,7 +176,12 @@ fn recover<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, input: &str)
         .collect();
     unwrap_escaped_host_links(arena, root, input, &starts);
     let nodes = text_nodes_with_labels(root, input, &starts);
-    for (node, in_label) in nodes {
+    for LabeledText {
+        node,
+        in_label,
+        in_table,
+    } in nodes
+    {
         let (text, pos) = {
             let data = node.data.borrow();
             let NodeValue::Text(text) = &data.value else {
@@ -187,9 +193,6 @@ fn recover<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, input: &str)
             continue;
         }
         let raw = source_text(input, &starts, pos);
-        let in_table = node
-            .ancestors()
-            .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell));
         if let Some(parts) = split_urls(&text, raw.map(|(r, _)| r), in_label, in_table) {
             let column = pos
                 .start
@@ -296,11 +299,17 @@ fn source_range(input: &str, starts: &[usize], pos: Sourcepos) -> Option<(usize,
     Some((start, end, leading_escape))
 }
 
+struct LabeledText<'a> {
+    node: &'a AstNode<'a>,
+    in_label: bool,
+    in_table: bool,
+}
+
 fn text_nodes_with_labels<'a>(
     root: &'a AstNode<'a>,
     input: &str,
     starts: &[usize],
-) -> Vec<(&'a AstNode<'a>, bool)> {
+) -> Vec<LabeledText<'a>> {
     let mut nodes = Vec::new();
     for block in root.descendants().filter(|n| {
         matches!(
@@ -308,16 +317,21 @@ fn text_nodes_with_labels<'a>(
             NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell
         )
     }) {
+        let in_table = matches!(block.data.borrow().value, NodeValue::TableCell);
         let mut depth = 0;
-        for node in block.descendants().skip(1) {
-            if inside_link(node, block) {
+        for (node, media) in enclosing(block, is_media).skip(1) {
+            if media.is_some() {
                 continue;
             }
             let data = node.data.borrow();
             let NodeValue::Text(text) = &data.value else {
                 continue;
             };
-            nodes.push((node, depth > 0));
+            nodes.push(LabeledText {
+                node,
+                in_label: depth > 0,
+                in_table,
+            });
             let authored =
                 source_text(input, starts, data.sourcepos).map_or(text.as_ref(), |(raw, _)| raw);
             advance_label_depth(authored, &mut depth);
@@ -326,15 +340,11 @@ fn text_nodes_with_labels<'a>(
     nodes
 }
 
-fn inside_link<'a>(node: &'a AstNode<'a>, block: &'a AstNode<'a>) -> bool {
-    node.ancestors()
-        .take_while(|&ancestor| !std::ptr::eq(ancestor, block))
-        .any(|ancestor| {
-            matches!(
-                ancestor.data.borrow().value,
-                NodeValue::Link(_) | NodeValue::Image(_)
-            )
-        })
+fn is_media<'a>(node: &'a AstNode<'a>) -> bool {
+    matches!(
+        node.data.borrow().value,
+        NodeValue::Link(_) | NodeValue::Image(_)
+    )
 }
 
 fn advance_label_depth(authored: &str, depth: &mut usize) {

@@ -7,6 +7,7 @@
 //! punctuation on both edges, as a dollar has. Every offset stays valid.
 
 use super::dollar_math::{self, Formula, LeafText};
+use super::enclosing::enclosing;
 use comrak::nodes::{Node, NodeMath, NodeValue};
 use comrak::{Arena, Options};
 
@@ -49,19 +50,15 @@ pub(super) fn reread<'a>(
     if diverged.is_empty() {
         return None;
     }
-    for node in root.descendants() {
+    for (node, block) in enclosing(root, |n| n.data.borrow().value.block()) {
         let NodeValue::Math(math) = &node.data.borrow().value else {
             continue;
         };
-        let leaf = node.ancestors().find(|n| is_leaf(n));
-        if leaf.is_some_and(|leaf| diverged.contains(&std::ptr::from_ref(leaf))) {
+        if block.is_some_and(|block| diverged.contains(&std::ptr::from_ref(block))) {
             continue;
         }
         let (start, end) = dollar_math::span(node, &starts)?;
-        let block = node
-            .ancestors()
-            .find(|n| n.data.borrow().value.block())
-            .and_then(|n| dollar_math::span(n, &starts))?;
+        let block = block.and_then(|n| dollar_math::span(n, &starts))?;
         spans.push(Span {
             start,
             end,

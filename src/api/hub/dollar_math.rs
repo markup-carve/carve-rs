@@ -15,13 +15,18 @@ pub(super) enum Formula {
     Text(String),
 }
 
-/// The formula of `node`, read from `text` with its 1-based line `starts`.
-pub(super) fn formula(node: Node<'_>, text: &str, starts: &[usize]) -> Option<Formula> {
+/// The formula of `node` in `block`, read from `text` with its 1-based line `starts`.
+pub(super) fn formula(
+    node: Node<'_>,
+    block: Node<'_>,
+    text: &str,
+    starts: &[usize],
+) -> Option<Formula> {
     let (start, end) = span(node, starts)?;
     let raw = text.get(start..end)?;
-    let source = without_prefixes(raw, node);
+    let source = without_prefixes(raw, block);
     let display = matches!(&node.data.borrow().value, NodeValue::Math(math) if math.display_math);
-    if closer(text.get(start..block_end(node, text, starts)?)?, display) != Some(end - start) {
+    if closer(text.get(start..block_end(block, text, starts)?)?, display) != Some(end - start) {
         return Some(Formula::Text(source));
     }
     let mark = if display { 2 } else { 1 };
@@ -90,15 +95,12 @@ fn loose_dollar(body: &str) -> bool {
     false
 }
 
-/// The end offset of the block holding `node`.
-fn block_end(node: Node<'_>, text: &str, starts: &[usize]) -> Option<usize> {
-    let block = node
-        .ancestors()
-        .find(|n| n.data.borrow().value.block())
-        .map(|n| n.data.borrow().sourcepos)?;
+/// The end offset of `block`.
+fn block_end(block: Node<'_>, text: &str, starts: &[usize]) -> Option<usize> {
+    let pos = block.data.borrow().sourcepos;
     let end = starts
-        .get(block.end.line.checked_sub(1)?)?
-        .checked_add(block.end.column)?;
+        .get(pos.end.line.checked_sub(1)?)?
+        .checked_add(pos.end.column)?;
     Some(end.min(text.len()))
 }
 
@@ -205,11 +207,11 @@ fn containers(node: Node<'_>) -> Vec<Option<usize>> {
 }
 
 /// `raw` with the container prefixes of each line after the first removed.
-fn without_prefixes(raw: &str, node: Node<'_>) -> String {
+fn without_prefixes(raw: &str, block: Node<'_>) -> String {
     if !raw.contains('\n') {
         return raw.to_owned();
     }
-    let containers = containers(node);
+    let containers = containers(block);
     let mut lines = raw.split('\n');
     let mut out = lines.next().unwrap_or_default().to_owned();
     for line in lines {
