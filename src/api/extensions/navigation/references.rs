@@ -76,6 +76,9 @@ impl Targets {
             });
         }
         targets.outer = files.outer;
+        for files in targets.definitions.values_mut() {
+            files.sort_unstable();
+        }
         targets
     }
 
@@ -104,7 +107,7 @@ impl Targets {
         };
         let mut at = Some(file);
         while let Some(file) = at {
-            if files.contains(&file) {
+            if files.binary_search(&file).is_ok() {
                 return true;
             }
             at = self.outer.get(file).copied().flatten();
