@@ -138,10 +138,6 @@ impl Repair {
         &self.source
     }
 
-    pub(super) fn marker(&self) -> char {
-        self.marker
-    }
-
     pub(super) fn restore_text(&self, text: &str) -> Option<String> {
         let has_hash = text.contains('#');
         let has_marker = text.contains(self.marker);
@@ -204,14 +200,8 @@ fn decoded_source(source: &str) -> String {
             continue;
         }
         output.push_str(&source[cursor..at]);
-        if let Some(reference) = Reference::at(source, at) {
-            let ch = char::from_u32(reference.point)
-                .filter(|&ch| ch != '\0')
-                .unwrap_or('\u{FFFD}');
-            output.push(ch);
-            cursor = reference.end;
-        } else if let Some((value, end)) = named_reference(source, at) {
-            output.push_str(value);
+        if let Some((value, end)) = character_reference(source, at) {
+            output.push_str(&value);
             cursor = end;
         } else {
             output.push('&');
@@ -222,14 +212,42 @@ fn decoded_source(source: &str) -> String {
     output
 }
 
-fn named_reference(source: &str, at: usize) -> Option<(&'static str, usize)> {
+/// The text of the `CommonMark` character reference at the `&` at `at`, and its end.
+pub(in crate::api) fn character_reference(source: &str, at: usize) -> Option<(String, usize)> {
+    if let Some(reference) = numeric_at(source, at) {
+        let ch = char::from_u32(reference.point)
+            .filter(|&ch| ch != '\0')
+            .unwrap_or('\u{FFFD}');
+        return Some((ch.to_string(), reference.end));
+    }
     let tail = source.get(at..)?;
     let end = tail.bytes().take(34).position(|byte| byte == b';')? + 1;
-    let entity = tail.get(..end)?;
+    let value = named_reference(tail.get(..end)?)?;
+    Some((value.to_owned(), at + end))
+}
+
+fn numeric_at(source: &str, at: usize) -> Option<Reference> {
+    source.get(at..)?.starts_with("&#").then_some(())?;
+    Reference::at(source, at)
+}
+
+/// `ENTITIES` is sorted by name without regard to case.
+fn named_reference(entity: &str) -> Option<&'static str> {
+    let first = entities::ENTITIES
+        .partition_point(|entry| folded_name(entry.entity).lt(folded_name(entity)));
     entities::ENTITIES
+        .get(first..)?
         .iter()
+        .take_while(|entry| folded_name(entry.entity).eq(folded_name(entity)))
         .find(|entry| entry.entity == entity)
-        .map(|entry| (entry.characters, at + end))
+        .map(|entry| entry.characters)
+}
+
+fn folded_name(entity: &str) -> impl Iterator<Item = u8> {
+    entity
+        .trim_end_matches(';')
+        .bytes()
+        .map(|byte| byte.to_ascii_lowercase())
 }
 
 /// A marker is unavailable if one decoding pass can make the scalar itself,
@@ -294,7 +312,7 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-pub(super) fn percent_encoded(ch: char) -> String {
+fn percent_encoded(ch: char) -> String {
     let mut buffer = [0; 4];
     let mut output = String::with_capacity(ch.len_utf8() * 3);
     for byte in ch.encode_utf8(&mut buffer).bytes() {
@@ -310,5 +328,22 @@ fn hex_digit(nibble: u8) -> char {
         0..=9 => char::from(b'0' + nibble),
         10..=15 => char::from(b'A' + nibble - 10),
         _ => '0',
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_named_reference_is_found() {
+        for entry in &entities::ENTITIES {
+            assert_eq!(
+                super::named_reference(entry.entity),
+                Some(entry.characters),
+                "{}",
+                entry.entity
+            );
+        }
+        assert_eq!(super::named_reference("&notit;"), None);
+        assert_eq!(super::named_reference("&zzzz;"), None);
     }
 }

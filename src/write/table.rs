@@ -2,9 +2,7 @@
 //! a pipe table, with the continuation rows the sidecar records, or a delimited table.
 
 use super::attrs::{BlockParts, brace_block, longest_bare_run, plain_block};
-use super::inline::{
-    IN_CELL, TICKED_CELL, join_blocks, line_comment_text, write_inlines, write_slot_block,
-};
+use super::inline::{IN_CELL, TICKED_CELL, line_comment_text, refs, write_inlines};
 use super::node::{N, children, has, id, list, s, text, ty};
 use super::state::{Writer, emit, lose, lose_key};
 use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WIDE};
@@ -431,15 +429,10 @@ fn table_keys(
 }
 
 fn cell_content<'t>(w: &mut Writer<'t>, cell: N<'t>, flags: u32) -> String {
-    let blocks = children(cell);
-    if blocks.len() > 1 || blocks.first().is_some_and(|b| ty(b) != "cell_paragraph") {
-        lose(w, cell, None);
-    }
-    let mut parts = Vec::new();
-    for block in blocks {
-        parts.push(write_slot_block(w, block, flags | IN_CELL, write_inlines));
-    }
-    let content = join_blocks(&parts);
+    let Some(block) = children(cell).first() else {
+        return String::new();
+    };
+    let content = write_inlines(w, &refs(children(block)), flags | IN_CELL);
     if content == "^" || content == "<" {
         format!("\\{content}")
     } else {

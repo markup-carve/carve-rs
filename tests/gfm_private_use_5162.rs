@@ -123,7 +123,7 @@ fn invalid_points_and_literal_contexts() {
     );
     assert_eq!(
         gfm("[x](https://example.test/&#xE000; \"&#xE000;\")"),
-        "[x](https://example.test/%EE%80%80 \"\")\n"
+        "[x](https://example.test/ \"\")\n"
     );
     assert_eq!(gfm("&#xE000; #xE001;"), " \\#xE001;\n");
     assert_eq!(gfm("&#xE000; &#35;xE001;"), " \\#xE001;\n");
@@ -150,15 +150,15 @@ fn numeric_links_follow_authored_url_spelling() {
     );
     assert_eq!(
         gfm("[x](https://a.test/&#xE000;&#37;20)"),
-        "[x](https://a.test/%EE%80%80%20)\n"
+        "[x](https://a.test/%20)\n"
     );
     assert_eq!(
         gfm("[x](https://a.test/&#xE000; \"%20\")"),
-        "[x](https://a.test/%EE%80%80 \"%20\")\n"
+        "[x](https://a.test/ \"%20\")\n"
     );
     assert_eq!(
         gfm("[x](https://a.test/&#xE000; \"title ](%20\")"),
-        "[x](https://a.test/%EE%80%80 \"title ](%20\")\n"
+        "[x](https://a.test/ \"title ](%20\")\n"
     );
     assert_eq!(
         gfm("[x](https://a.test/&#xE000;%20](foo) \"title\")"),

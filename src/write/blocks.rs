@@ -7,8 +7,8 @@ use super::attrs::{
     ordered_style_pair, plain_block, quoted, same_list_kind,
 };
 use super::inline::{
-    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, join_blocks, line_comment_text, write_content,
-    write_inlines, write_slot_block,
+    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, label_text, line_comment_text, write_content,
+    write_inlines,
 };
 use super::node::{N, caption, children, classes, has, id, int, list, s, text, ty};
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
@@ -546,11 +546,11 @@ fn link_definition(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     } else {
         " "
     };
-    emit(
-        w,
-        prefix,
-        &format!("[{}]:{gap}{href}{title}", s(node, "key").unwrap_or("")),
-    );
+    let key = s(node, "key").unwrap_or("");
+    // C2-I-078: a label that starts with a caret opens a footnote definition; the space folds away.
+    let lead = if key.starts_with('^') { " " } else { "" };
+    let label = label_text(key);
+    emit(w, prefix, &format!("[{lead}{label}]:{gap}{href}{title}"));
 }
 
 /// C2-W-024, C2-W-027: the blocks of a body behind its marker, the first on the marker line.
@@ -578,7 +578,7 @@ fn body<'t>(
 fn footnote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     attribute_line(w, node, prefix, &BlockParts::default());
     lose_blank_key(w, node);
-    let mark = format!("[^{}]: ", s(node, "key").unwrap_or(""));
+    let mark = format!("[^{}]: ", label_text(s(node, "key").unwrap_or("")));
     let width = if children(node)
         .first()
         .is_some_and(|c| ty(c) == "definition_list")
@@ -832,31 +832,19 @@ fn named_div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
 fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flags: u32) {
     let Some(node) = node else { return };
     let blocks = children(node);
-    if blocks.is_empty() {
+    let Some(block) = blocks.first() else {
         lose(w, node, None);
         return;
-    }
+    };
     if has(node, "short") {
         lose(w, node, Some("short"));
     }
-    if blocks.len() != 1 {
-        lose(w, node, None);
-    }
-    let mut parts = Vec::new();
-    for block in blocks {
-        let text = write_slot_block(w, block, flags, write_content);
-        if ty(block) != "paragraph" {
-            let part = super::captions::Part {
-                block,
-                text: text.clone(),
-                sole: blocks.len() == 1,
-            };
-            w.caption_parts.insert(id(block), part);
-        }
-        parts.push(text);
+    let text = write_content(w, &refs(children(block)), flags);
+    if let Some(part) = w.caption_parts.get_mut(&id(block)) {
+        part.text.clone_from(&text);
     }
     w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + "^ ");
-    emit_lines(w, prefix, "  ", &join_blocks(&parts));
+    emit_lines(w, prefix, "  ", &text);
 }
 
 fn trailing_comments(nodes: Arr<'_>) -> usize {
