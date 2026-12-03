@@ -3954,9 +3954,14 @@ pub fn escape_capped_run<'t>(w: &Writer<'t>, c: &mut Check<'t>) -> Vec<(N<'t>, u
     placed
 }
 
+/// Whether the text `next` can read on into the end of the spelling of `node`: a closing backtick run, a name, or a
+/// link tail or label behind a shortcut reference (C2-I-069, C2-I-072).
 fn reads_on(node: V<'_>, next: V<'_>) -> bool {
     if has(node, "attrs") {
         return false;
+    }
+    if matches!(ty(node), "link" | "image") {
+        return s(node, "refForm") == Some("shortcut") && text(next).starts_with(['(', '[']);
     }
     matches!(ty(node), "mention" | "tag")
         || (SPAN_TYPES.contains(&ty(node)) && text(next).starts_with('`'))
