@@ -19,6 +19,7 @@ pub(crate) mod value;
 
 use crate::api::{Entry, Range};
 use dom::{Dom, Id};
+pub(crate) use forms::{probe_reference, spell_references};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use value::{Map, Value, arr, obj};
 

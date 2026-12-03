@@ -9,6 +9,7 @@ mod admonition_carriers;
 mod angles;
 pub(crate) mod assess;
 mod backticks;
+mod caret_images;
 mod cell_note_keys;
 mod control_url;
 mod definition_carriers;
@@ -271,6 +272,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     }
     let shields = mapped_shields(input, read, &shields);
     title_positions::restore(root, read);
+    caret_images::restore(root, read);
     flatten_nested_links(root);
     drop_repeated_notes(root);
     keep_image_notes(&arena, root, read);
@@ -1112,11 +1114,7 @@ fn note_definition_labels<'a>(
         {
             content = after.trim_start();
         }
-        let label = content
-            .strip_prefix("[^")
-            .and_then(|rest| rest.split_once("]:"))
-            .map(|(label, _)| label);
-        if let Some(label) = label {
+        if let Some(label) = super::gfm::note_label(content) {
             let start = label.as_ptr() as usize - base;
             labels.push((start, start + label.len()));
         }

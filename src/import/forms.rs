@@ -274,6 +274,39 @@ fn repair(value: &mut Value, repaired: &HashSet<usize>) -> bool {
     }
 }
 
+/// Marks a reference for `spell_references`.
+pub(crate) fn probe_reference(node: &mut Value) {
+    node.set("__carrierId", 0);
+}
+
+/// Writes each marked reference in full whose written form does not read back with its key.
+pub(crate) fn spell_references(all: &mut [Value], defined: &HashSet<String>) {
+    let mut found = Vec::new();
+    for node in all.iter_mut() {
+        collect(node, &mut found);
+    }
+    let repaired = unspelled(&found, defined)
+        .iter()
+        .map(|candidate| candidate.index)
+        .collect();
+    for node in all.iter_mut() {
+        repair(node, &repaired);
+    }
+}
+
+fn unspelled<'a>(found: &'a [Candidate], defined: &HashSet<String>) -> Vec<&'a Candidate> {
+    let tested: Vec<&Candidate> = found
+        .iter()
+        .filter(|candidate| !plain_spelling(candidate, defined))
+        .collect();
+    let spelled = read_back(&tested, defined);
+    tested
+        .into_iter()
+        .zip(spelled)
+        .filter_map(|(candidate, ok)| (!ok).then_some(candidate))
+        .collect()
+}
+
 pub(super) fn spell_reference_forms(cx: &mut Cx, all: &mut [Value]) {
     let mut found = Vec::new();
     for node in all.iter_mut() {
@@ -287,17 +320,9 @@ pub(super) fn spell_reference_forms(cx: &mut Cx, all: &mut [Value]) {
         .filter(|node| ty(node) == "link_reference_definition")
         .filter_map(|node| node["key"].as_str().map(str::to_string))
         .collect();
-    let tested: Vec<&Candidate> = found
-        .iter()
-        .filter(|candidate| !plain_spelling(candidate, &defined))
-        .collect();
-    let spelled = read_back(&tested, &defined);
     let mut repaired = HashSet::new();
     let mut reported = HashSet::new();
-    for (candidate, ok) in tested.iter().zip(spelled) {
-        if ok {
-            continue;
-        }
+    for candidate in unspelled(&found, &defined) {
         repaired.insert(candidate.index);
         if !reported.insert(candidate.id) {
             continue;
