@@ -76,6 +76,16 @@ pub(super) fn line_edges(value: &str) -> String {
     edged_lines(value).collect::<Vec<_>>().join("\n")
 }
 
+/// Whether whitespace stands next to a line feed, the only place where [`alt_lines`] changes a text.
+fn breaks_at_whitespace(value: &str) -> bool {
+    value.as_bytes().windows(2).any(|pair| {
+        matches!(
+            pair,
+            [b'\n', b' ' | b'\t' | b'\n'] | [b' ' | b'\t' | b'\r', b'\n']
+        )
+    })
+}
+
 /// C2-M-050: an alt text is inline content of its paragraph, so it holds no blank line and no space at a line edge.
 fn alt_lines(value: &str) -> String {
     let value = value.replace("\r\n", "\n");
@@ -96,7 +106,7 @@ impl Cx {
         let Some(alt) = image.get("alt").and_then(Value::as_str) else {
             return;
         };
-        if !alt.contains('\n') {
+        if !breaks_at_whitespace(alt) {
             return;
         }
         let spelled = alt_lines(alt);
