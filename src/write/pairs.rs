@@ -1,5 +1,5 @@
 //! C2-W-146: find lint pairs in the text runs the writer spells.
-use super::node::{N, children, for_each_slot, id, is_inline_parent, text, ty};
+use super::node::{N, children, for_each_slot, id, inline_title, is_inline_parent, text, ty};
 use super::state::Writer;
 use crate::pair_marks::{RULES, pairs};
 use crate::view::Arr;
@@ -59,6 +59,38 @@ struct Run<'t> {
     places: Vec<Place<'t>>,
 }
 
+/// Test the text runs of one inline content.
+fn check_content<'t>(
+    w: &Writer<'t>,
+    content: Arr<'t>,
+    run: &mut Run<'t>,
+    found: &mut Vec<(N<'t>, usize)>,
+) {
+    if !content
+        .iter()
+        .any(|c| ty(c) == "text" && text(c).bytes().any(is_mark_byte))
+    {
+        return;
+    }
+    run.source.clear();
+    run.places.clear();
+    for child in content {
+        match ty(child) {
+            "text" => spell(w, child, &mut run.source, &mut run.places),
+            "soft_break" => {
+                run.source.push(b'\n');
+                run.places.push(None);
+            }
+            _ => {
+                check(&run.source, &run.places, found);
+                run.source.clear();
+                run.places.clear();
+            }
+        }
+    }
+    check(&run.source, &run.places, found);
+}
+
 fn walk<'t>(
     w: &Writer<'t>,
     node: N<'t>,
@@ -68,28 +100,11 @@ fn walk<'t>(
 ) {
     let lines = carets.len();
     super::carets::caret_lines(node, carets);
-    if is_inline_parent(node)
-        && children(node)
-            .iter()
-            .any(|c| ty(c) == "text" && text(c).bytes().any(is_mark_byte))
-    {
-        run.source.clear();
-        run.places.clear();
-        for child in children(node) {
-            match ty(child) {
-                "text" => spell(w, child, &mut run.source, &mut run.places),
-                "soft_break" => {
-                    run.source.push(b'\n');
-                    run.places.push(None);
-                }
-                _ => {
-                    check(&run.source, &run.places, found);
-                    run.source.clear();
-                    run.places.clear();
-                }
-            }
-        }
-        check(&run.source, &run.places, found);
+    if is_inline_parent(node) {
+        check_content(w, children(node), run, found);
+    }
+    if let Some(title) = inline_title(node) {
+        check_content(w, title, run, found);
     }
     for_each_slot(node, true, &mut |kids, _, _| {
         for child in kids {
