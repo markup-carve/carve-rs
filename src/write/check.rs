@@ -10,7 +10,7 @@ use super::inline::{
 };
 use super::kinds::KindBlocks;
 use super::node::{
-    Fields, N, caption, children, has, id, inline_title, is_break, is_inline_parent, result_fields,
+    Fields, N, caption, children, has, id, is_break, is_inline_parent, outer_text, result_fields,
     s, skipped_in, span, text, title, ty, written_inlines,
 };
 use super::state::{Attempt, PLACE_COLUMNS, ProbeResult, Spelling, Writer};
@@ -2634,9 +2634,13 @@ pub fn partner_closers<'t>(nodes: &[N<'t>]) -> Partners<'t> {
     let mut partners = Vec::new();
     let mut pending: Vec<N<'t>> = nodes.to_vec();
     while let Some(node) = pending.pop() {
+        if ty(node) == "text" {
+            continue;
+        }
         if closing_mark(ty(node)) != Some(b']') {
-            pending.extend(inline_title(node).into_iter().flatten());
-            pending.extend(caption(node));
+            let (title, caption) = outer_text(node);
+            pending.extend(title.into_iter().flatten());
+            pending.extend(caption);
             pending.extend(children(node).iter());
             continue;
         }

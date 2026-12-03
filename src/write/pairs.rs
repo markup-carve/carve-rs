@@ -1,5 +1,5 @@
 //! C2-W-146: find lint pairs in the text runs the writer spells.
-use super::node::{N, children, for_each_slot, id, inline_title, is_inline_parent, text, ty};
+use super::node::{N, children, for_each_slot, id, is_inline_parent, outer_text, text, ty};
 use super::state::Writer;
 use crate::pair_marks::{RULES, pairs};
 use crate::view::Arr;
@@ -103,7 +103,7 @@ fn walk<'t>(
     if is_inline_parent(node) {
         check_content(w, children(node), run, found);
     }
-    if let Some(title) = inline_title(node) {
+    if let Some(title) = outer_text(node).0 {
         check_content(w, title, run, found);
     }
     for_each_slot(node, true, &mut |kids, _, _| {

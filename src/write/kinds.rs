@@ -3,9 +3,7 @@
 //! run of text, as the parser reads them.
 
 use super::blocks::uses_hard_break_opener;
-use super::node::{
-    N, caption, children, has, id, inline_title, is_break, is_inline_parent, s, text, ty,
-};
+use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, s, text, ty};
 use super::state::Writer;
 use crate::hash::AddrMap;
 use crate::view::Arr;
@@ -73,11 +71,11 @@ impl<'t> KindBlocks<'t> {
         };
         let mut pending: Vec<(N<'t>, bool)> = group.iter().map(|n| (n, false)).collect();
         while let Some((node, bare)) = pending.pop() {
-            // A title and a caption are written text outside `children`.
-            if let Some(title) = inline_title(node) {
+            let (title, caption) = outer_text(node);
+            if let Some(title) = title {
                 blocks.add(title.iter(), bare);
             }
-            pending.extend(caption(node).map(|n| (n, bare)));
+            pending.extend(caption.map(|n| (n, bare)));
             if is_inline_parent(node) {
                 blocks.add(children(node).iter(), bare);
                 continue;
