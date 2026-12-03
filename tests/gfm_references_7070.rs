@@ -215,7 +215,7 @@ fn denied_definition_is_dropped() {
     assert_eq!(imported("[r]: javascript:x\n"), "\n");
     assert_eq!(
         imported("[^n]: [link][r]\n\n[r]: javascript:x\n"),
-        "[^n]: \\[link]\\[r]\n"
+        "[^n]: link\n"
     );
 }
 
