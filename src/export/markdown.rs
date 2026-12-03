@@ -1887,8 +1887,10 @@ fn flatten(m: &mut State<'_, '_>, run: &mut BlockRun, node: &Value) -> Result<()
                     .and_then(Value::as_str)
                     .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
                 let table = table_with_sources(m, &converted.table, &converted.span_sources)?;
-                for (id, _, _) in &m.inline_note_order[before_notes..] {
-                    m.inline_notes.remove(id);
+                if let Some(notes) = m.inline_note_order.get(before_notes..) {
+                    for (id, _, _) in notes {
+                        m.inline_notes.remove(id);
+                    }
                 }
                 write_text(run, &format!("{label}{table}"));
                 return Ok(());
@@ -2897,7 +2899,7 @@ fn slug_text(
     for node in nodes {
         if ty(node) == "inline_footnote" {
             if let Some(key) = note_keys.get(&std::ptr::from_ref(node)) {
-                out.push_str(&format!("[^{key}]"));
+                let _ = write!(out, "[^{key}]");
             }
         } else if contains_inline_note(children(node)) {
             out.push_str(&slug_text(x, children(node), note_keys));
