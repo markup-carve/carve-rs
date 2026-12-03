@@ -137,6 +137,24 @@ fn note_on_an_indented_list_continuation_line_is_kept() {
             "- a\n  - Para\n      [^b]: fake\n\n              code\n",
             "- a\n  - Para\n\n[^b]: fake\n\n  ```\n    code\n  ```\n",
         ),
+        // The opener line keeps its hard break.
+        (
+            "X[^x]\n\n[^x]: hard  \n    next\n",
+            "X[^x]\n\n[^x]: hard\\\n  next\n",
+        ),
+        (
+            "[^x]: hard  \n    next\n\nX\n",
+            "X\n\n[^x]: hard\\\n  next\n",
+        ),
+        // A tab after the marker counts to the next multiple of four.
+        (
+            "-\tPara\n    [^x]: fake\n\n      more\n",
+            "- Para\n\n  more\n\n[^x]: fake\n",
+        ),
+        (
+            "- Para\n\t[^x]: fake\n\n\t  more\n",
+            "- Para\n\n[^x]: fake\n\n  more\n",
+        ),
     ]);
 }
 

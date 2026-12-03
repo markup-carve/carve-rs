@@ -469,10 +469,12 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
                 .get(start)
                 .copied()
                 .unwrap_or(0);
-            std::iter::once(text)
+            // The first line keeps its trailing spaces, a hard break.
+            std::iter::once(line.trim_start().to_owned())
                 .chain(lines.get(start + 1..at).unwrap_or(&[]).iter().map(|line| {
+                    let line = expand_indent(line);
                     let spaces = line.len() - line.trim_start_matches(' ').len();
-                    line.get(spaces.min(margin)..).unwrap_or(line)
+                    line.get(spaces.min(margin)..).unwrap_or(&line).to_owned()
                 }))
                 .collect::<Vec<_>>()
                 .join("\n")
@@ -496,11 +498,12 @@ fn without_containers(line: &str) -> &str {
 }
 
 /// The content column of the list item each line continues, or 0, in one
-/// pass over the open items.
+/// pass over the open items. Tabs count to the next multiple of four.
 fn list_margins(lines: &[&str]) -> Vec<usize> {
     let mut open: Vec<usize> = Vec::new();
     let mut margins = Vec::with_capacity(lines.len());
     for line in lines {
+        let line = expand_indent(line);
         let spaces = line.len() - line.trim_start_matches(' ').len();
         if line.trim().is_empty() {
             margins.push(open.last().copied().unwrap_or(0));
@@ -510,14 +513,46 @@ fn list_margins(lines: &[&str]) -> Vec<usize> {
             open.pop();
         }
         margins.push(open.last().copied().unwrap_or(0).min(spaces));
-        if let Some(after) = list_marker(&line[spaces..]) {
-            let rest = after.trim_start_matches(' ');
-            let extra = after.len() - rest.len();
-            // Five or more spaces after the marker open code one past it.
-            open.push(line.len() - after.len() + if extra < 4 { extra } else { 0 });
+        if list_marker(&line[spaces..]).is_some() {
+            open.push(item_content_column(&line, spaces));
         }
     }
     margins
+}
+
+/// The leading whitespace of `line` with its tabs expanded to spaces.
+fn expand_indent(line: &str) -> std::borrow::Cow<'_, str> {
+    let lead = line.len() - line.trim_start_matches([' ', '\t']).len();
+    if !line[..lead].contains('\t') {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    let mut out = String::with_capacity(line.len() + 8);
+    for ch in line[..lead].chars() {
+        let width = if ch == '\t' { 4 - out.len() % 4 } else { 1 };
+        out.extend(std::iter::repeat_n(' ', width));
+    }
+    out.push_str(&line[lead..]);
+    std::borrow::Cow::Owned(out)
+}
+
+/// The column after a list marker at `spaces` and the whitespace after it;
+/// five or more columns of it open code one column past the marker.
+fn item_content_column(line: &str, spaces: usize) -> usize {
+    let rest = &line[spaces..];
+    let marker = rest.find([' ', '\t']).unwrap_or(rest.len());
+    let start = spaces + marker;
+    let mut column = start;
+    for ch in rest[marker..]
+        .chars()
+        .take_while(|c| matches!(c, ' ' | '\t'))
+    {
+        column += if ch == '\t' { 4 - column % 4 } else { 1 };
+    }
+    if column - start > 4 {
+        start + 1
+    } else {
+        column
+    }
 }
 
 fn top_level_note_end(lines: &[&str], mut at: usize) -> usize {
