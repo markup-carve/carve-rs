@@ -3,6 +3,7 @@
 
 use super::{heading_id, tree, visit, visit_read};
 use crate::ast::owned::{self, Node};
+use crate::snippet::expand::{copy_files, has_copies};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -111,6 +112,31 @@ impl Targets {
         false
     }
 
+    /// Whether a snippet copy, whose nodes have no position, holds a link to a heading with a key that some file defines.
+    fn copied(&self, doc: &mut owned::Document) -> bool {
+        let open = |key: Option<&str>, href: Option<&str>| {
+            key.is_some_and(|key| self.definitions.contains_key(key))
+                && href
+                    .and_then(|href| href.strip_prefix('#'))
+                    .is_some_and(|id| self.ids.contains(id))
+        };
+        let mut found = false;
+        let mut files = Files::new(HashMap::new());
+        for node in &mut doc.children {
+            files.walk(node, 0, &mut |at, _| match at {
+                At::Node(Node::Link(link)) if link.pos.is_none() => {
+                    found |= open(link.key.as_deref(), link.href.as_deref());
+                }
+                At::Node(_) => {}
+                At::Slots(slots) => visit_read(slots, &mut |node| {
+                    let text = |name: &str| node.get(name).and_then(Value::as_str);
+                    found |= !node.contains_key("pos") && open(text("key"), text("href"));
+                }),
+            });
+        }
+        found
+    }
+
     /// `frozen` is the data of a link that an extension froze before.
     fn heads(
         &self,
@@ -134,8 +160,8 @@ pub(super) fn heading_references(doc: &mut owned::Document, f: &mut dyn FnMut(Re
     if targets.ids.is_empty() {
         return;
     }
-    let copies = if targets.outer.len() > 1 && !targets.definitions.is_empty() {
-        crate::snippet::expand::copy_files(doc)
+    let copies = if targets.outer.len() > 1 && has_copies() && targets.copied(doc) {
+        copy_files(doc)
     } else {
         HashMap::new()
     };

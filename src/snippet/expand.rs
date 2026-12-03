@@ -967,14 +967,16 @@ pub(crate) fn transforming<T>(kept: &mut Kept, run: impl FnOnce() -> T) -> T {
     out
 }
 
+/// Whether the view the running document transforms read holds a snippet copy.
+pub(crate) fn has_copies() -> bool {
+    TRANSFORMING.with_borrow(|kept| kept.nodes.iter().any(|(_, _, c)| c.scope.is_some()))
+}
+
 /// C2-N-092: the file of each snippet copy in a view the document transforms
 /// read, by the place of the copy in a pre-order walk. The includes count from 1.
 pub(crate) fn copy_files(view: &owned::Document) -> std::collections::HashMap<usize, usize> {
     let mut kept = TRANSFORMING.with_borrow(Clone::clone);
     kept.nodes.retain(|(_, _, carried)| carried.scope.is_some());
-    if kept.nodes.is_empty() {
-        return std::collections::HashMap::new();
-    }
     let arena = Arena::new();
     let doc = view.in_arena(&arena);
     let _guard = restore(doc.children, kept);
