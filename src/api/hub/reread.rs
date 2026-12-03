@@ -3,6 +3,7 @@
 //! turns it back into what the 0.1 importer gave. The table pipe rewrite needs
 //! no reading and runs before the first one (`pipes`).
 
+use super::enclosing::enclosing;
 use comrak::nodes::{AstNode, NodeValue, Sourcepos};
 
 pub(super) mod isolate;
@@ -130,13 +131,11 @@ fn text_runs<'a>(starts: &[usize], root: &'a AstNode<'a>, input: &str) -> Vec<(u
             && span(starts, data.sourcepos, len)
                 .is_none_or(|(at, _)| matches!(input.as_bytes().get(at), Some(b'[' | b'!')))
     };
-    let mut spans: Vec<(usize, usize)> = root
-        .descendants()
-        .filter(|&node| {
-            matches!(node.data.borrow().value, NodeValue::Text(_))
-                && !node.ancestors().any(authored)
+    let mut spans: Vec<(usize, usize)> = enclosing(root, authored)
+        .filter(|(node, link)| {
+            link.is_none() && matches!(node.data.borrow().value, NodeValue::Text(_))
         })
-        .filter_map(|node| span(starts, node.data.borrow().sourcepos, len))
+        .filter_map(|(node, _)| span(starts, node.data.borrow().sourcepos, len))
         // comrak starts a text node that opens with an escape after its backslash.
         .map(|(start, end)| {
             let escape =

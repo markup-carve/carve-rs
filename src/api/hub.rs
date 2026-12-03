@@ -21,6 +21,7 @@ mod djot_unresolved;
 mod djot_whitespace_loss;
 mod djot_words;
 mod dollar_math;
+mod enclosing;
 mod lazy_html;
 mod math_code;
 mod math_pairing;
@@ -31,6 +32,7 @@ mod title_positions;
 mod www_hosts;
 
 use super::Error;
+use enclosing::enclosing;
 pub(super) use numeric_refs::character_reference;
 
 mod reread;
@@ -412,7 +414,15 @@ fn transform_markdown_nodes<'a>(
 ) -> Vec<bool> {
     use comrak::nodes::NodeValue;
     let mut tight = Vec::new();
-    let nodes: Vec<_> = root.descendants().collect();
+    let mut in_images = std::collections::HashSet::new();
+    let nodes: Vec<_> = enclosing(root, is_image)
+        .map(|(node, image)| {
+            if image.is_some() {
+                in_images.insert(node_id(node));
+            }
+            node
+        })
+        .collect();
     let source_lines: Vec<_> = if gfm && (input.contains('[') || input.contains("\t ")) {
         input.lines().collect()
     } else {
@@ -426,6 +436,11 @@ fn transform_markdown_nodes<'a>(
     semantic.extend(paired_abbreviation_tags(&nodes, gfm));
     for node in nodes {
         let value = node.data.borrow().value.clone();
+        if matches!(value, NodeValue::HtmlInline(_)) && in_images.contains(&node_id(node)) {
+            // GFM: an image description is its plain string, without raw HTML (carve-js#5815).
+            node.detach();
+            continue;
+        }
         if rewrite_source_node(arena, node, &value, sink, &semantic, &source_lines) {
             continue;
         }
@@ -496,10 +511,6 @@ fn rewrite_source_node<'a>(
             block.literal = literal;
             node.data.borrow_mut().value = NodeValue::HtmlBlock(block);
         }
-        NodeValue::HtmlInline(_) if in_image(node) => {
-            // GFM: an image description is its plain string, without raw HTML (carve-js#5815).
-            node.detach();
-        }
         NodeValue::HtmlInline(text) => {
             if !semantic.contains(&node_id(node)) {
                 let line = node.data.borrow().sourcepos.start.line;
@@ -540,10 +551,8 @@ fn keep_alt_breaks(root: comrak::nodes::Node<'_>) {
     }
 }
 
-fn in_image(node: comrak::nodes::Node<'_>) -> bool {
-    node.ancestors()
-        .skip(1)
-        .any(|a| matches!(a.data.borrow().value, comrak::nodes::NodeValue::Image(_)))
+fn is_image(node: comrak::nodes::Node<'_>) -> bool {
+    matches!(node.data.borrow().value, comrak::nodes::NodeValue::Image(_))
 }
 
 /// A raw span cannot end a content line in whitespace (carve#2804): the span keeps
@@ -1055,25 +1064,28 @@ fn read_document<'a>(
 }
 
 /// A footnote reference in image text is the text the author wrote: the alt
-/// keeps it, as the 0.1 importer kept the image scalar (carve#7052).
+/// keeps it, as the 0.1 importer kept the image scalar (carve#7052). `around` is
+/// the nearest image or table cell around the reference.
 fn image_note<'a>(
     arena: &'a comrak::Arena<'a>,
-    node: &'a comrak::nodes::AstNode<'a>,
+    (node, around): (
+        &'a comrak::nodes::AstNode<'a>,
+        Option<&'a comrak::nodes::AstNode<'a>>,
+    ),
     name: &str,
-    read: &str,
+    (read, lines): (&str, &[&str]),
     counts: &mut std::collections::HashMap<String, u32>,
     cell_note_labels: &mut Option<std::collections::HashSet<String>>,
 ) {
     use comrak::nodes::NodeValue;
-    let in_image = node
-        .ancestors()
-        .any(|n| matches!(n.data.borrow().value, NodeValue::Image(_)));
-    if !in_image {
-        cell_note(arena, node, name, read, counts, cell_note_labels);
+    if !around.is_some_and(is_image) {
+        if around.is_some() {
+            cell_note(arena, node, name, read, counts, cell_note_labels);
+        }
         return;
     }
     let pos = node.data.borrow().sourcepos;
-    let line = read.split('\n').nth(pos.start.line.saturating_sub(1));
+    let line = lines.get(pos.start.line.saturating_sub(1));
     let text = line
         .filter(|_| pos.start.line == pos.end.line)
         .and_then(|l| l.get(pos.start.column.saturating_sub(1)..pos.end.column))
@@ -1094,12 +1106,7 @@ fn cell_note<'a>(
     cell_note_labels: &mut Option<std::collections::HashSet<String>>,
 ) {
     use comrak::nodes::NodeValue;
-    let in_cell = name.contains('|')
-        && !name.contains("\\|")
-        && node
-            .ancestors()
-            .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell));
-    if !in_cell {
+    if !name.contains('|') || name.contains("\\|") {
         return;
     }
     let labels = cell_note_labels
@@ -1269,12 +1276,9 @@ fn flatten_nested_links<'a>(root: &'a comrak::nodes::AstNode<'a>) {
             NodeValue::Link(_) | NodeValue::Image(_)
         )
     };
-    let nested: Vec<_> = root
-        .descendants()
-        .filter(|&n| {
-            matches!(n.data.borrow().value, NodeValue::Link(_))
-                && n.ancestors().skip(1).any(is_media)
-        })
+    let nested: Vec<_> = enclosing(root, is_media)
+        .filter(|(n, media)| media.is_some() && matches!(n.data.borrow().value, NodeValue::Link(_)))
+        .map(|(n, _)| n)
         .collect();
     for link in nested {
         for child in link.children().collect::<Vec<_>>() {
@@ -1292,17 +1296,33 @@ fn keep_image_notes<'a>(
     read: &str,
 ) {
     use comrak::nodes::NodeValue;
-    let refs: Vec<_> = root
-        .descendants()
-        .filter_map(|node| match &node.data.borrow().value {
-            NodeValue::FootnoteReference(note) => Some((node, note.name.clone())),
+    if !read.contains("[^") {
+        return;
+    }
+    let holds_text = |n: &'a comrak::nodes::AstNode<'a>| {
+        matches!(
+            n.data.borrow().value,
+            NodeValue::Image(_) | NodeValue::TableCell
+        )
+    };
+    let refs: Vec<_> = enclosing(root, holds_text)
+        .filter_map(|(node, around)| match &node.data.borrow().value {
+            NodeValue::FootnoteReference(note) => Some(((node, around), note.name.clone())),
             _ => None,
         })
         .collect();
     let mut notes = std::collections::HashMap::new();
     let mut cell_labels = None;
-    for (node, name) in refs {
-        image_note(arena, node, &name, read, &mut notes, &mut cell_labels);
+    let lines: Vec<&str> = read.split('\n').collect();
+    for (place, name) in refs {
+        image_note(
+            arena,
+            place,
+            &name,
+            (read, &lines),
+            &mut notes,
+            &mut cell_labels,
+        );
     }
     drop_image_notes(root, &notes);
 }
@@ -1340,7 +1360,7 @@ impl Destinations {
                 .get(line.checked_sub(1)?)?
                 .checked_add(column.checked_sub(1)?)
         };
-        for node in super::gfm::outer_media(root) {
+        for super::gfm::Outer { node, in_cell, .. } in super::gfm::outer_media(root) {
             let pos = node.data.borrow().sourcepos;
             let start = at(pos.start.line, pos.start.column);
             let end = at(pos.end.line, pos.end.column);
@@ -1355,7 +1375,7 @@ impl Destinations {
             {
                 Self::untrim(node, read, s, e);
             }
-            self.hold(node, autolink);
+            self.hold(node, autolink, in_cell);
         }
         self
     }
@@ -1374,11 +1394,13 @@ impl Destinations {
     }
 
     /// Swaps the node's URL for a key that comrak writes unchanged.
-    fn hold<'a>(&mut self, node: &'a comrak::nodes::AstNode<'a>, autolink: Option<Autolink>) {
+    fn hold<'a>(
+        &mut self,
+        node: &'a comrak::nodes::AstNode<'a>,
+        autolink: Option<Autolink>,
+        in_table: bool,
+    ) {
         use comrak::nodes::NodeValue;
-        let in_table = node
-            .ancestors()
-            .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell));
         let mut data = node.data.borrow_mut();
         let (NodeValue::Link(link) | NodeValue::Image(link)) = &mut data.value else {
             return;
@@ -1517,12 +1539,11 @@ fn rewrite_math<'a>(
     let starts: Vec<usize> = std::iter::once(0)
         .chain(text.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
-    let spans: Vec<_> = root
-        .descendants()
-        .filter(|node| matches!(node.data.borrow().value, NodeValue::Math(_)))
+    let spans: Vec<_> = enclosing(root, |n| n.data.borrow().value.block())
+        .filter(|(node, _)| matches!(node.data.borrow().value, NodeValue::Math(_)))
         .collect();
-    for node in spans {
-        match dollar_math::formula(node, text, &starts) {
+    for (node, block) in spans {
+        match block.and_then(|block| dollar_math::formula(node, block, text, &starts)) {
             // Read again as inline Markdown without math.
             Some(dollar_math::Formula::Text(source)) => {
                 let doc = comrak::parse_document(arena, &source, &plain);
@@ -1805,13 +1826,11 @@ fn next_djot_event<'s>(
 /// Djot keeps the authored indentation of a refused attribute's quoted CRLF
 /// continuation as text. The block reader has already removed that prefix.
 fn rejected_crlf_indent(source: &str, at: usize) -> Option<&str> {
-    let line_start = source.get(..at)?.rfind('\n')? + 1;
-    let prefix = source.get(line_start..at)?;
-    if prefix.is_empty() || !prefix.bytes().all(|c| matches!(c, b' ' | b'\t')) {
-        return None;
-    }
-    let before = source.get(..line_start - 1)?;
-    if !before.ends_with('\r') {
+    let head = source.get(..at)?;
+    let lines = head.trim_end_matches([' ', '\t']);
+    let prefix = head.get(lines.len()..)?;
+    let before = lines.strip_suffix("\r\n")?;
+    if prefix.is_empty() {
         return None;
     }
     let previous = before.rsplit('\n').next()?;

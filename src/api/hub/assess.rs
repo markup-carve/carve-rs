@@ -4,6 +4,7 @@
 //! `hub-constructs.ts`; the construct names are micromark's token types,
 //! mapped here from comrak's nodes.
 
+use super::enclosing::enclosing;
 use crate::api::record::{Assessment, Entry};
 use crate::import::value::Value;
 use comrak::nodes::{AstNode, NodeValue};
@@ -271,13 +272,6 @@ fn node_id(node: &AstNode<'_>) -> usize {
     std::ptr::from_ref(node) as usize
 }
 
-fn nearest_paragraph<'a>(node: &'a AstNode<'a>) -> Option<usize> {
-    node.ancestors()
-        .skip(1)
-        .find(|a| matches!(a.data.borrow().value, NodeValue::Paragraph))
-        .map(node_id)
-}
-
 /// The assessments of one comrak tree, in input order. `definitions` holds each
 /// reference definition's line, column and decoded destination.
 pub(super) fn collect<'a>(
@@ -288,7 +282,8 @@ pub(super) fn collect<'a>(
 ) -> Vec<Assessed> {
     let text = lines.text.as_bytes();
     let mut found: Vec<Found> = Vec::new();
-    for node in root.descendants() {
+    let is_paragraph = |n: &'a AstNode<'a>| matches!(n.data.borrow().value, NodeValue::Paragraph);
+    for (node, paragraph) in enclosing(root, is_paragraph) {
         let data = node.data.borrow();
         let pos = data.sourcepos;
         let at = lines.offset(pos.start.line, pos.start.column);
@@ -323,7 +318,7 @@ pub(super) fn collect<'a>(
         let parent = if kind == "paragraph" {
             None
         } else {
-            nearest_paragraph(node)
+            paragraph.map(node_id)
         };
         found.push(Found {
             key,

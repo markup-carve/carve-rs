@@ -2,6 +2,7 @@
 //! micromark also link a one-label host such as `www.foo`. This links those
 //! spans, with comrak's start and trailing-punctuation rules.
 
+use super::enclosing::enclosing;
 use comrak::nodes::{AstNode, NodeLink, NodeValue, Sourcepos};
 use finl_unicode::categories::CharacterCategories;
 
@@ -12,19 +13,18 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
     let starts: Vec<usize> = std::iter::once(0)
         .chain(read.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
-    let nodes: Vec<_> = root
-        .descendants()
-        .filter(
-            |node| matches!(&node.data.borrow().value, NodeValue::Text(t) if t.contains("www.")),
+    let is_media = |n: &'a AstNode<'a>| {
+        matches!(
+            n.data.borrow().value,
+            NodeValue::Link(_) | NodeValue::Image(_)
         )
-        .filter(|node| {
-            !node.ancestors().skip(1).any(|n| {
-                matches!(
-                    n.data.borrow().value,
-                    NodeValue::Link(_) | NodeValue::Image(_)
-                )
-            })
+    };
+    let nodes: Vec<_> = enclosing(root, is_media)
+        .filter(|(node, media)| {
+            media.is_none()
+                && matches!(&node.data.borrow().value, NodeValue::Text(t) if t.contains("www."))
         })
+        .map(|(node, _)| node)
         .collect();
     for node in nodes {
         let (text, pos) = {

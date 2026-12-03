@@ -5,6 +5,7 @@
 //! a backslash and the key are the pipe, in literal and escaped content alike;
 //! elsewhere the key alone is.
 
+use super::super::enclosing::enclosing;
 use comrak::nodes::{AstNode, NodeValue};
 
 /// Punctuation that stands in for the pipe; the first one the input lacks.
@@ -31,18 +32,13 @@ pub(in crate::api::hub) fn rewrite(input: &str) -> Option<(String, char)> {
 
 pub(in crate::api::hub) fn settle<'a>(root: &'a AstNode<'a>, key: char) {
     let escaped = format!("\\{key}");
-    for node in root.descendants() {
-        let mut in_table = None;
+    let is_cell = |n: &'a AstNode<'a>| matches!(n.data.borrow().value, NodeValue::TableCell);
+    for (node, cell) in enclosing(root, is_cell) {
         let mut back = |text: &mut String| {
             if !text.contains(key) {
                 return;
             }
-            let cell = *in_table.get_or_insert_with(|| {
-                node.ancestors()
-                    .skip(1)
-                    .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell))
-            });
-            let unescaped = if cell {
+            let unescaped = if cell.is_some() {
                 text.replace(&escaped, "|")
             } else {
                 std::mem::take(text)
