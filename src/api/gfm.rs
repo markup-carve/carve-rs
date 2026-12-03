@@ -232,10 +232,13 @@ fn scan_definitions(
             continue;
         }
         let Some(definition) = definition_at(lines, at - 1, literal_lines, gfm) else {
-            open = gfm
-                .then(|| note_body(content))
-                .flatten()
-                .is_none_or(opens_paragraph);
+            let body = gfm.then(|| note_body(content)).flatten();
+            // An unreferenced note leaves no code node behind, so its fence
+            // is skipped here.
+            if let Some(fence) = body.and_then(fence_run) {
+                at = note_fence_end(lines, at, fence);
+            }
+            open = body.is_none_or(opens_paragraph);
             continue;
         };
         assessed.push((
@@ -262,9 +265,26 @@ fn note_body(content: &str) -> Option<&str> {
 }
 
 /// Whether a block that starts with `text` leaves a paragraph open; a note
-/// body that is empty, a heading, a break or a fence does not (carve-rs#5318).
+/// body that is empty, a heading, a break, a fence or an empty item does not
+/// (carve-rs#5318).
 fn opens_paragraph(text: &str) -> bool {
-    !text.is_empty() && !closes_block(text) && !interrupts_paragraph(text)
+    !text.is_empty() && !thematic_break(text) && !interrupts_paragraph(text) && !empty_item(text)
+}
+
+/// A list marker with no content: an empty item, no paragraph.
+fn empty_item(text: &str) -> bool {
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    matches!(text, "-" | "*" | "+")
+        || ((1..=9).contains(&digits) && matches!(&text[digits..], "." | ")"))
+}
+
+/// Three or more of one of `-`, `*`, `_`, with spaces between; a lone `=` or
+/// `--` run opens a paragraph at the start of a block.
+fn thematic_break(text: &str) -> bool {
+    let marks: Vec<char> = text.chars().filter(|c| !matches!(c, ' ' | '\t')).collect();
+    marks.len() >= 3
+        && matches!(marks.first(), Some('-' | '*' | '_'))
+        && marks.iter().all(|&c| Some(&c) == marks.first())
 }
 
 fn in_cell(node: Node<'_>) -> bool {
@@ -277,6 +297,45 @@ fn in_cell(node: Node<'_>) -> bool {
 /// (carve#7422).
 fn cell_pipe_key(raw: &str) -> bool {
     authored_reference(raw).is_some_and(|(key, _)| key.contains("\\|"))
+}
+
+/// The marker and length of a fence opener.
+fn fence_run(text: &str) -> Option<(char, usize)> {
+    let mark = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let run = text.chars().take_while(|&c| c == mark).count();
+    (run >= 3 && (mark == '~' || !text[run..].contains('`'))).then_some((mark, run))
+}
+
+/// The line after the fence a note body opens: the note's indented lines up
+/// to the closing fence, or the first line the note does not hold.
+fn note_fence_end(lines: &[&str], from: usize, (mark, run): (char, usize)) -> usize {
+    let mut at = from;
+    while let Some(line) = lines.get(at) {
+        let mut rest = *line;
+        while let Some(after) = rest.trim_start_matches(' ').strip_prefix('>') {
+            rest = after.strip_prefix(' ').unwrap_or(after);
+        }
+        if rest.trim().is_empty() {
+            at += 1;
+            continue;
+        }
+        let Some(inner) = rest
+            .strip_prefix("    ")
+            .or_else(|| rest.strip_prefix('\t'))
+        else {
+            break;
+        };
+        at += 1;
+        let indent = inner.len() - inner.trim_start_matches(' ').len();
+        let inner = inner.trim();
+        if indent < 4
+            && inner.chars().take_while(|&c| c == mark).count() >= run
+            && inner.trim_start_matches(mark).trim().is_empty()
+        {
+            break;
+        }
+    }
+    at
 }
 
 fn quote_depth(line: &str) -> usize {

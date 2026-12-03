@@ -34,6 +34,26 @@ fn definition_after_a_note_that_opens_no_paragraph() {
         ),
         // A body paragraph takes the line lazily.
         ("[^x]: text\n[a]: /u\n\nX\n", "X\n\n[^x]: text\n  [a]: /u\n"),
+        // The fence an unreferenced note opens holds its indented lines.
+        (
+            "[^x]: ```\n    [a]: /u\n    ```\n[b]: /v\n\nX [a] [b]\n",
+            "X [a] [b]\n\n[^x]: ```\n  [a]: /u\n  ```\n\n[b]: /v\n",
+        ),
+        // A marker run that is no thematic break is paragraph text.
+        (
+            "[^x]: ===\n[a]: /u\n\nX[^x]\n",
+            "X[^x]\n\n[^x]: ===\n  [a]: /u\n",
+        ),
+        ("[^x]: - - -\n[a]: /u\n\nX\n", "X\n\n[^x]: ***\n\n[a]: /u\n"),
+        (
+            "[^x]: -\n[a]: /u\n\nX [a]\n",
+            "X [a]\n\n[^x]: - %%\n\n[a]: /u\n",
+        ),
+        // A fence line indented four more spaces stays code.
+        (
+            "[^x]: ```\n        ```\n    [a]: /u\n    ```\n\nX [a]\n",
+            "X [a]\n\n[^x]: ````\n          ```\n      [a]: /u\n      ````\n",
+        ),
     ]);
 }
 
