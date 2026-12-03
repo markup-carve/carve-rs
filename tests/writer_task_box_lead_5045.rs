@@ -47,14 +47,15 @@ fn keeps_the_spellings_that_already_read_back() {
     }
 }
 
+// carve-js#6112 ruling (carve#7418): a nested or quoted GFM item reads the box too.
 #[test]
-fn escapes_the_pair_in_nested_and_quoted_gfm_items() {
+fn reads_the_box_in_nested_and_quoted_gfm_items() {
     assert_eq!(
         import("- - [X] [ ] w\n", ImportFormat::Gfm),
-        "- - \\[X] [ ] w\n"
+        "- - [x] [ ] w\n"
     );
     assert_eq!(
         import("> - [x] [ ] w\n", ImportFormat::Gfm),
-        "> - \\[x] [ ] w\n"
+        "> - [x] [ ] w\n"
     );
 }
