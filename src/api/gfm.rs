@@ -360,24 +360,24 @@ fn scan_definitions(
             open = false;
             continue;
         }
-        open &= !starts_block(raw, previous);
+        let body = block_start(content, gfm);
+        open &= !(starts_block(raw, previous) || gfm && note_label(content).is_some());
         if open || text_lines.contains(&at) {
             open = true;
             continue;
         }
-        let Some(definition) = definition_at(lines, at - 1, literal_lines, gfm) else {
-            let body = gfm.then(|| note_body(content)).flatten();
+        let Some(definition) = definition_at(lines, at - 1, body, literal_lines) else {
             // An unreferenced note leaves no code node behind, so its fence
             // is skipped here.
-            if let Some(fence) = body.and_then(fence_run) {
+            if let Some(fence) = fence_run(body) {
                 at = note_fence_end(lines, at, fence);
             }
-            open = body.is_none_or(opens_paragraph);
+            open = opens_paragraph(body);
             continue;
         };
         assessed.push((
             at,
-            raw.find('[').map_or(1, |c| c + 1),
+            body.as_ptr() as usize - raw.as_ptr() as usize + 1,
             definition.href.clone(),
         ));
         at += definition.source.lines().count().saturating_sub(1);
@@ -388,14 +388,24 @@ fn scan_definitions(
     (definitions, assessed)
 }
 
-/// The body after a GFM `[^x]:` opener, if `content` is one.
-fn note_body(content: &str) -> Option<&str> {
-    let mut text = content;
-    while let Some(after) = list_marker(text) {
-        text = after.trim_start();
+/// `text` after the quote, list and note markers that open it. `CommonMark` reads
+/// `[^x]:` as a link definition.
+fn block_start(mut text: &str, gfm: bool) -> &str {
+    loop {
+        let inner = text
+            .strip_prefix('>')
+            .or_else(|| list_marker(text))
+            .or_else(|| note_body(text).filter(|_| gfm));
+        match inner {
+            Some(inner) => text = inner.trim_start(),
+            None => return text,
+        }
     }
-    let label = note_label(text)?;
-    text.get(label.len() + "[^]:".len()..).map(str::trim)
+}
+
+/// The text after a GFM `[^x]:` opener.
+fn note_body(text: &str) -> Option<&str> {
+    text.get(note_label(text)?.len() + "[^]:".len()..)
 }
 
 /// Whether a block that starts with `text` leaves a paragraph open; a note
@@ -865,18 +875,14 @@ fn unescape(value: &str) -> String {
     out
 }
 
+/// The definition that `text`, the content of line `at`, opens.
 fn definition_at(
     lines: &[&str],
     at: usize,
+    text: &str,
     literal_lines: &HashSet<usize>,
-    gfm: bool,
 ) -> Option<Definition> {
-    let mut text = source_content(lines.get(at)?);
-    while let Some(after) = list_marker(text) {
-        text = after.trim_start();
-    }
-    // A GFM `[^x]:` line is a note; in `CommonMark` it is a definition.
-    if !text.starts_with('[') || (gfm && note_label(text).is_some()) {
+    if !text.starts_with('[') {
         return None;
     }
     let (candidate, end) = definition_label(lines, at, text, literal_lines)?;
