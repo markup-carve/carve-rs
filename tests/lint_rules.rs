@@ -362,6 +362,31 @@ rule!(
     "non-descriptive-link-text",
     "data/lint-cases.json"
 );
+
+#[test]
+fn lint_non_descriptive_link_text_content_and_exemptions() {
+    let mut options = LintOptions::default();
+    options
+        .rules
+        .insert("non-descriptive-link-text".into(), "on".into());
+    for (source, expected) in [
+        ("[here](x){aria-label=\"Install docs\"}", 0),
+        ("[here](x){ARIA-LABEL=\"Install docs\"}", 0),
+        ("[click /here/](y)", 1),
+        ("[Read  *More*](y)", 1),
+        ("[here](x){aria-label=\"here\"}", 1),
+        ("[here](x){aria-label=\"\"}", 1),
+        ("[here][missing]", 0),
+        ("[here ![i](a.png)](x)", 0),
+    ] {
+        let actual = lint(source, &options)
+            .iter()
+            .filter(|finding| finding.code == "non-descriptive-link-text")
+            .count();
+        assert_eq!(actual, expected, "{source}");
+    }
+}
+
 rule!(
     lint_ordered_list_kind_split,
     "ordered-list-kind-split",
