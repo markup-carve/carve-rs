@@ -3,7 +3,7 @@
 //! run of text, as the parser reads them.
 
 use super::blocks::uses_hard_break_opener;
-use super::node::{N, children, has, id, is_break, is_inline_parent, s, text, ty};
+use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, s, text, ty};
 use super::state::Writer;
 use crate::hash::AddrMap;
 use crate::view::Arr;
@@ -64,66 +64,64 @@ pub struct KindBlocks<'t> {
 impl<'t> KindBlocks<'t> {
     /// The text runs of each leaf block of `group`.
     pub fn new(w: &Writer<'_>, group: Arr<'t>) -> Self {
-        let mut blocks = Vec::new();
-        let mut owners = AddrMap::default();
-        let mut references = Vec::new();
+        let mut blocks = Self {
+            blocks: Vec::new(),
+            owners: AddrMap::default(),
+            references: Vec::new(),
+        };
         let mut pending: Vec<(N<'t>, bool)> = group.iter().map(|n| (n, false)).collect();
         while let Some((node, bare)) = pending.pop() {
-            if !is_inline_parent(node) {
-                // C2-W-080: below a hard-break opener and in a line block a hard break is the bare line ending.
-                let bare = bare
-                    || ty(node) == "line_block"
-                    || (ty(node) == "div" && uses_hard_break_opener(w, node));
-                pending.extend(children(node).iter().map(|n| (n, bare)));
+            let (title, caption) = outer_text(node);
+            if let Some(title) = title {
+                blocks.add(title.iter(), bare);
+            }
+            pending.extend(caption.map(|n| (n, bare)));
+            if is_inline_parent(node) {
+                blocks.add(children(node).iter(), bare);
                 continue;
             }
-            let mut runs = Vec::new();
-            let (mut edge, mut joined) = (Edge::Line, false);
-            collect(children(node), &mut runs, &mut edge, &mut joined, bare);
-            if joined && let Some(last) = runs.last_mut() {
-                last.after = Edge::Line;
-            }
-            for (r, run) in runs.iter().enumerate() {
-                for &(n, start) in &run.nodes {
-                    owners.insert(id(n), (blocks.len(), r, start));
-                }
-            }
-            blocks.push(runs);
-            references.push(has_reference(children(node)));
+            // C2-W-080: below a hard-break opener and in a line block a hard break is the bare line ending.
+            let bare = bare
+                || ty(node) == "line_block"
+                || (ty(node) == "div" && uses_hard_break_opener(w, node));
+            pending.extend(children(node).iter().map(|n| (n, bare)));
         }
-        Self {
-            blocks,
-            owners,
-            references,
-        }
+        blocks
     }
 
     /// The text runs of `nodes`, the inline content of one construct inside a
     /// leaf block: markup stands on either side of it.
     pub fn content(nodes: &[N<'t>]) -> Self {
+        let mut blocks = Self {
+            blocks: Vec::new(),
+            owners: AddrMap::default(),
+            references: Vec::new(),
+        };
+        blocks.add(nodes.iter().copied(), false);
+        blocks
+    }
+
+    /// Adds the inline content `nodes` as one block.
+    fn add(&mut self, nodes: impl Iterator<Item = N<'t>> + Clone, bare_breaks: bool) {
         let mut runs = Vec::new();
         let (mut edge, mut joined) = (Edge::Line, false);
         collect(
-            nodes.iter().copied(),
+            nodes.clone(),
             &mut runs,
             &mut edge,
             &mut joined,
-            false,
+            bare_breaks,
         );
         if joined && let Some(last) = runs.last_mut() {
             last.after = Edge::Line;
         }
-        let mut owners = AddrMap::default();
         for (r, run) in runs.iter().enumerate() {
             for &(n, start) in &run.nodes {
-                owners.insert(id(n), (0, r, start));
+                self.owners.insert(id(n), (self.blocks.len(), r, start));
             }
         }
-        Self {
-            blocks: vec![runs],
-            owners,
-            references: vec![has_reference(nodes.iter().copied())],
-        }
+        self.blocks.push(runs);
+        self.references.push(has_reference(nodes));
     }
 
     pub fn has_reference(&self, block: usize) -> bool {

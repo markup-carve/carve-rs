@@ -37,25 +37,16 @@ fn written(blocks: &Value) -> (String, Vec<String>) {
 
 #[test]
 fn literal_text_keeps_its_escapes() {
-    // The last column is the text in a cell.
-    for (html, text, in_cell) in [
-        ("<ul><li>*a*</li></ul>", r"\*a*", r"\*a*"),
-        ("<p>*a</p><p>b*</p>", r"\*a b*", r"\*a b*"),
-        ("<ul><li>`a</li><li>b`</li></ul>", r"\`a b`", r"\`a b\`"),
-        (
-            "<ul><li>[a</li><li>b](u)</li></ul>",
-            r"\[a b](u)",
-            r"\[a b](u)",
-        ),
-        (
-            "<ul><li><b>a</b></li><li>*b*</li></ul>",
-            r"*a* \*b*",
-            r"*a* \*b*",
-        ),
-        ("<pre>*a*</pre>", r"\*a*", r"\*a*"),
+    for (html, text) in [
+        ("<ul><li>*a*</li></ul>", r"\*a*"),
+        ("<p>*a</p><p>b*</p>", r"\*a b*"),
+        ("<ul><li>`a</li><li>b`</li></ul>", r"\`a b\`"),
+        ("<ul><li>[a</li><li>b](u)</li></ul>", r"\[a b](u)"),
+        ("<ul><li><b>a</b></li><li>*b*</li></ul>", r"*a* \*b*"),
+        ("<pre>*a*</pre>", r"\*a*"),
     ] {
         assert_eq!(figure(html), format!("![x](i)\n^ {text}\n"), "{html}");
-        assert_eq!(cell(html), format!("| {in_cell} |\n"), "{html}");
+        assert_eq!(cell(html), format!("| {text} |\n"), "{html}");
     }
 }
 

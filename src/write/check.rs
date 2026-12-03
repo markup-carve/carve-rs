@@ -10,8 +10,8 @@ use super::inline::{
 };
 use super::kinds::KindBlocks;
 use super::node::{
-    Fields, N, caption, children, has, id, is_break, is_inline_parent, result_fields, s,
-    skipped_in, span, text, title, ty, written_inlines,
+    Fields, N, caption, children, has, id, is_break, is_inline_parent, outer_text, result_fields,
+    s, skipped_in, span, text, title, ty, written_inlines,
 };
 use super::state::{Attempt, PLACE_COLUMNS, ProbeResult, Spelling, Writer};
 use crate::hash::{AddrMap, AddrSet};
@@ -2634,10 +2634,13 @@ pub fn partner_closers<'t>(nodes: &[N<'t>]) -> Partners<'t> {
     let mut partners = Vec::new();
     let mut pending: Vec<N<'t>> = nodes.to_vec();
     while let Some(node) = pending.pop() {
-        if !has(node, "children") {
+        if ty(node) == "text" {
             continue;
         }
         if closing_mark(ty(node)) != Some(b']') {
+            let (title, caption) = outer_text(node);
+            pending.extend(title.into_iter().flatten());
+            pending.extend(caption);
             pending.extend(children(node).iter());
             continue;
         }

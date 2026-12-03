@@ -134,6 +134,19 @@ pub fn title<'t>(n: impl Into<V<'t>>) -> Option<Arr<'t>> {
     list(n, "title")
 }
 
+/// The inline title and the caption of `n`, text written outside `children`. The title of a code block is no inline
+/// content (C2-B-120).
+pub fn outer_text<'t>(n: impl Into<V<'t>>) -> (Option<Arr<'t>>, Option<V<'t>>) {
+    let n: V<'t> = n.into();
+    match ty(n) {
+        "div" | "admonition" | "directive" => (title(n), None),
+        "paragraph" | "block_quote" | "code_block" | "figure_group" | "include" | "table" => {
+            (None, caption(n))
+        }
+        _ => (None, None),
+    }
+}
+
 pub fn is_break(n: Option<V<'_>>) -> bool {
     n.is_some_and(|n| matches!(ty(n), "soft_break" | "hard_break"))
 }
