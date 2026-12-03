@@ -9,6 +9,7 @@ pub(crate) mod dom;
 mod figure_repair;
 mod forms;
 mod inline;
+mod keys;
 mod line_ends;
 mod list_table;
 mod notes;
@@ -20,6 +21,7 @@ pub(crate) mod value;
 use crate::api::{Entry, Range};
 use dom::{Dom, Id};
 pub(crate) use forms::{probe_reference, spell_references};
+pub(crate) use keys::{holds_comment, unspellable_key};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use value::{Map, Value, arr, obj};
 
@@ -75,6 +77,8 @@ pub(crate) struct Cx {
     bare_items: HashSet<Id>,
     /// A collapsed or shortcut HTML carrier reached the tree.
     reference_forms: usize,
+    /// A reference whose key fits no definition label reached the tree.
+    bracket_keys: usize,
     /// C2-M-101: the `tabsGroup` and `codeGroup` labels the HTML was rendered with.
     group_labels: [String; 2],
     /// carve#7250: the `<br>` of each attributed hard break, indexed by its [`inline::BREAK_SOURCE`].
@@ -195,6 +199,7 @@ impl Cx {
             probe_reads: None,
             bare_items: HashSet::new(),
             reference_forms: 0,
+            bracket_keys: 0,
             group_labels: ["tabsGroup", "codeGroup"].map(|key| label(None, key)),
             break_sources: Vec::new(),
             source_ids: SourceTracking::Empty,
@@ -559,6 +564,7 @@ pub(crate) fn build(
         cx.footnotes = notes;
     }
     let definitions = blocks::rebuilt_definitions(&cx, &children);
+    let definitions = keys::inline_bracket_keys(&mut cx, &mut children, definitions);
     let mut all = children;
     all.extend(definitions);
     all.append(&mut cx.footnotes);

@@ -4,9 +4,10 @@
 use super::Cx;
 use super::dom::Id;
 use super::inline::ty;
-use super::value::Value;
+use super::keys::{BRACKET_KEY, Inliner, UNSPELLABLE_KEY, unspellable_key};
+use super::value::{Map, Value};
 use crate::chars::fold_label;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 struct Candidate {
     index: usize,
@@ -24,6 +25,7 @@ pub(super) fn strip_carrier_ids(value: &mut Value) {
         }
         Value::Object(map) => {
             map.remove("__carrierId");
+            map.remove(BRACKET_KEY);
             for child in map.values_mut() {
                 strip_carrier_ids(child);
             }
@@ -322,7 +324,19 @@ pub(super) fn spell_reference_forms(cx: &mut Cx, all: &mut [Value]) {
         .collect();
     let mut repaired = HashSet::new();
     let mut reported = HashSet::new();
+    let mut inlined = HashMap::new();
     for candidate in unspelled(&found, &defined) {
+        let key = candidate
+            .node
+            .get("key")
+            .and_then(serde_json::Value::as_str);
+        if key.is_some_and(unspellable_key) {
+            inlined.insert(candidate.index, candidate.id);
+            if reported.insert(candidate.id) {
+                cx.ignored_carrier(candidate.id, "data-carve-ref", UNSPELLABLE_KEY);
+            }
+            continue;
+        }
         repaired.insert(candidate.index);
         if !reported.insert(candidate.id) {
             continue;
@@ -335,6 +349,17 @@ pub(super) fn spell_reference_forms(cx: &mut Cx, all: &mut [Value]) {
                 candidate.form
             ),
         );
+    }
+    if !inlined.is_empty() {
+        Inliner {
+            cx,
+            reported: &mut reported,
+            pick: |map: &mut Map| {
+                let index = map.get("__carrierId")?.as_u64()?;
+                inlined.get(&usize::try_from(index).ok()?).copied()
+            },
+        }
+        .run(all);
     }
     for node in all.iter_mut() {
         repair(node, &repaired);

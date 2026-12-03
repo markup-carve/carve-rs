@@ -11,8 +11,8 @@ use std::ops::Range;
 
 type Spanned<'s> = (Event<'s>, Range<usize>);
 
-/// `suffix` is set when the key is blank: Carve reads `[x][ ]` as text, so the
-/// brackets stay text around the label.
+/// `suffix` is set when no label spells the key: Carve reads `[x][ ]` as text, so
+/// the brackets stay text around the label.
 struct Reference {
     key: String,
     collapsed: bool,
@@ -29,6 +29,8 @@ pub(super) struct Stream<'a, 's, I> {
     headings: Headings,
     /// carve#7237: the attribute that marks a nested link.
     marker: String,
+    /// The resolved images around the next event.
+    images: usize,
 }
 
 /// carve#7231: the native heading keys, read once a link needs them.
@@ -79,6 +81,7 @@ impl<'a, 's, I: Iterator<Item = Spanned<'s>>> Stream<'a, 's, I> {
                 keys: None,
             },
             marker: crate::jotdown::html::nested_link_marker(input),
+            images: 0,
         }
     }
 }
@@ -114,6 +117,11 @@ impl<'s, I: Iterator<Item = Spanned<'s>>> Iterator for Stream<'_, 's, I> {
         let event = self.events.next()?;
         let link = matches!(event.0, Event::Start(Container::Link(..), _));
         if unresolved(&event.0).is_none() && !link {
+            match event.0 {
+                Event::Start(Container::Image(..), _) => self.images += 1,
+                Event::End(Container::Image(..)) => self.images = self.images.saturating_sub(1),
+                _ => {}
+            }
             return Some(event);
         }
         let mut node = vec![event];
@@ -130,8 +138,14 @@ impl<'s, I: Iterator<Item = Spanned<'s>>> Iterator for Stream<'_, 's, I> {
             node.push(event);
         }
         let mut losses = Vec::new();
-        rewrite(&mut node, self.input, &mut losses, &mut self.headings);
-        nest(&mut node, self.input, &self.marker);
+        let textual = rewrite(
+            &mut node,
+            self.input,
+            &mut losses,
+            &mut self.headings,
+            self.images,
+        );
+        nest(&mut node, self.input, &self.marker, &textual);
         if let Some(found) = self.losses {
             found.borrow_mut().extend(losses);
         }
@@ -140,60 +154,124 @@ impl<'s, I: Iterator<Item = Spanned<'s>>> Iterator for Stream<'_, 's, I> {
     }
 }
 
+/// The containers around the event `rewrite` reads.
+#[derive(Default)]
+struct Around {
+    images: usize,
+    links: Vec<usize>,
+    /// The starts of the links that directly hold a reference written as text.
+    textual: HashSet<usize>,
+}
+
+impl Around {
+    fn step(&mut self, index: usize, event: Option<&Event<'_>>) {
+        match event {
+            Some(Event::Start(Container::Image(..), _)) => self.images += 1,
+            Some(Event::End(Container::Image(..))) => self.images = self.images.saturating_sub(1),
+            Some(Event::Start(Container::Link(..), _)) => self.links.push(index),
+            Some(Event::End(Container::Link(..))) => {
+                self.links.pop();
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Rewrites every unresolved reference link or image Carve can spell. A link always loses its
 /// element; an image loses it when it is spelled as a reference (carve#7232, as carve-js).
+/// Returns the starts of the links that directly hold a reference written as text.
 fn rewrite(
     events: &mut Vec<Spanned<'_>>,
     input: &str,
     losses: &mut Vec<bool>,
     headings: &mut Headings,
-) {
+    images: usize,
+) -> HashSet<usize> {
+    let mut around = Around {
+        images,
+        ..Around::default()
+    };
     let mut index = 0;
     while let Some((event, _)) = events.get(index) {
-        let Some((image, tag)) = unresolved(event) else {
-            index += 1;
-            continue;
-        };
-        let close = closing(events, index);
-        let reference = events
-            .get(index..=close)
-            .and_then(|node| spelling(node, image, &tag, input));
-        if !image || reference.is_some() {
-            losses.push(image);
-        }
-        match reference {
-            None => {}
-            Some(Reference {
-                suffix: Some(suffix),
-                ..
-            }) => write_suffix(events, input, index..close, image, &suffix),
-            // carve#7231: as literal text, so Carve does not link the heading djot.js left alone.
-            Some(Reference { key, collapsed, .. })
-                if !image && shadowed(headings, events, index..close, input, &key, collapsed) =>
-            {
-                let suffix = events
-                    .get(close)
-                    .and_then(|(_, span)| input.get(span.clone()))
-                    .unwrap_or("]")
-                    .to_owned();
-                write_suffix(events, input, index..close, false, &suffix);
+        if let Some((image, tag)) = unresolved(event) {
+            let close = closing(events, index);
+            let reference = events
+                .get(index..=close)
+                .and_then(|node| spelling(node, image, &tag, input));
+            if !image || reference.is_some() {
+                losses.push(image);
             }
-            Some(Reference { key, collapsed, .. }) => {
-                if let Some((Event::Start(_, attrs), _)) = events.get_mut(index)
-                    && !key.is_empty()
-                {
-                    push_pair(attrs, "data-carve-ref", &key);
-                    if collapsed {
-                        push_pair(attrs, "data-carve-ref-collapsed", "");
-                    }
-                }
+            // The alt text of the image around it is the plain text of the reference.
+            if let Some(reference) = reference.filter(|_| around.images == 0) {
                 if image {
-                    write_alt(events, input, index..close);
+                    losses.extend(
+                        events
+                            .get(index + 1..close)
+                            .map(inner_links)
+                            .unwrap_or_default(),
+                    );
+                }
+                let text = write_reference(events, input, index..close, image, reference, headings);
+                if text && let Some(&link) = around.links.last() {
+                    around.textual.insert(link);
                 }
             }
         }
+        around.step(index, events.get(index).map(|(event, _)| event));
         index += 1;
     }
+    around.textual
+}
+
+/// The losses of the references in an image whose events give way to its alt text.
+fn inner_links(events: &[Spanned<'_>]) -> Vec<bool> {
+    let inner = events.iter().filter_map(|(event, _)| unresolved(event));
+    inner
+        .map(|(image, _)| image)
+        .filter(|image| !image)
+        .collect()
+}
+
+/// Writes the reference at `node` with its carriers or as text; returns whether it is text.
+fn write_reference(
+    events: &mut Vec<Spanned<'_>>,
+    input: &str,
+    node: Range<usize>,
+    image: bool,
+    reference: Reference,
+    headings: &mut Headings,
+) -> bool {
+    let Reference {
+        key,
+        collapsed,
+        suffix,
+    } = reference;
+    if let Some(suffix) = suffix {
+        write_suffix(events, input, node, image, &suffix);
+        return true;
+    }
+    // carve#7231: as literal text, so Carve does not link the heading djot.js left alone.
+    if !image && shadowed(headings, events, node.clone(), input, &key, collapsed) {
+        let suffix = events
+            .get(node.end)
+            .and_then(|(_, span)| input.get(span.clone()))
+            .unwrap_or("]")
+            .to_owned();
+        write_suffix(events, input, node, false, &suffix);
+        return true;
+    }
+    if let Some((Event::Start(_, attrs), _)) = events.get_mut(node.start)
+        && !key.is_empty()
+    {
+        push_pair(attrs, "data-carve-ref", &key);
+        if collapsed {
+            push_pair(attrs, "data-carve-ref-collapsed", "");
+        }
+    }
+    if image {
+        write_alt(events, input, node);
+    }
+    false
 }
 
 /// carve#7298: the writer respells a collapsed label's formatting, so its lookup text is the label's plain text.
@@ -218,7 +296,7 @@ fn shadowed(
 /// one is written as a span the importer turns back into a link, and a
 /// reference link around an unresolved one carries its key (C2-I-072): Carve
 /// keys a collapsed reference by its written text, which holds the inner brackets.
-fn nest(events: &mut [Spanned<'_>], input: &str, marker: &str) {
+fn nest(events: &mut [Spanned<'_>], input: &str, marker: &str, textual: &HashSet<usize>) {
     let mut open: Vec<(usize, bool)> = Vec::new();
     for index in 0..events.len() {
         let Some((event, _)) = events.get(index) else {
@@ -232,6 +310,7 @@ fn nest(events: &mut [Spanned<'_>], input: &str, marker: &str) {
                 let Some((start, within)) = open.pop() else {
                     continue;
                 };
+                let within = within || textual.contains(&start);
                 let unresolved = kind == LinkType::Span(SpanLinkType::Unresolved);
                 if within && kind == LinkType::Span(SpanLinkType::Reference) {
                     let key = events
@@ -350,7 +429,11 @@ fn push_pair(attrs: &mut Attributes<'_>, key: &'static str, value: &str) {
 
 /// djot.js keys a reference by its label trimmed, inner whitespace one space.
 fn djot_reference(tag: &str) -> String {
-    tag.split_whitespace().collect::<Vec<_>>().join(" ")
+    tag.trim()
+        .split([' ', '\t', '\r', '\n'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Carve folds a label's runs of space, tab and line feed to one space and trims it.
@@ -401,6 +484,15 @@ fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option
         djot_reference(tag)
     };
     if !key.is_empty() {
+        let written = input.get(start + 1..end.saturating_sub(2));
+        if let Some(suffix) = kept_brackets(&key, written.filter(|_| collapsed), image) {
+            let attributes = input.get(end + 1..node.last()?.1.end).unwrap_or_default();
+            return Some(Reference {
+                key,
+                collapsed,
+                suffix: Some(suffix + attributes),
+            });
+        }
         return (fold_label(&key) == key).then_some(Reference {
             key,
             collapsed,
@@ -422,6 +514,15 @@ fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option
         collapsed,
         suffix: Some(input.get(open..=end)?.to_string()),
     })
+}
+
+/// C2-I-077: where no Carve label holds the key, the brackets stay text.
+fn kept_brackets(key: &str, collapsed: Option<&str>, image: bool) -> Option<String> {
+    if let Some(text) = collapsed {
+        let comment = !image && crate::import::holds_comment(&fold_label(text));
+        return comment.then(|| "][]".to_string());
+    }
+    crate::import::unspellable_key(key).then(|| format!("][{key}]"))
 }
 
 /// The closing `]` of the reference label after the text's `]` at `close`;
