@@ -8,6 +8,7 @@ use super::figure_repair::FIGURE_ORIGIN;
 use super::inline::{
     coalesce, footnote_key, node, paragraph, parent, soft_text, ty, with, with_role,
 };
+use super::line_ends::{LineEnds, Part, parts_at_breaks};
 use super::notes::{has_footnote_marker, is_footnote_section};
 use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
@@ -981,6 +982,7 @@ impl Cx {
     /// C2-H-043: one paragraph per stanza, a line per `<br>`, verse whitespace read back as spaces.
     fn line_block(&mut self, id: Id) -> Value {
         let mut lines: Vec<Value> = Vec::new();
+        self.line_ends = LineEnds::Split;
         for stanza in self.dom.elements(id) {
             if !self.dom.is(stanza, "p") {
                 continue;
@@ -991,6 +993,7 @@ impl Cx {
             let stanza_lines = self.stanza_lines(stanza);
             lines.extend(stanza_lines);
         }
+        self.line_ends = LineEnds::Keep;
         let mut m = node("line_block");
         m.insert("children".into(), Value::Array(lines));
         self.plain_attrs(id)
@@ -1122,23 +1125,49 @@ impl Cx {
             }
             _ => 0,
         };
-        let mut lines: Vec<Vec<Value>> = split_lines(content)
-            .into_iter()
-            .map(|mut line| {
-                leading_spaces(&mut line);
-                let mut line = self.coalesce_sourced(line);
-                // C2-H-043 runs are restored after the line endings, so C2-M-017 never sees them as spaces.
-                verse_spaces(&mut line);
-                line
-            })
-            .collect();
-        keep_inner_breaks(&mut lines);
+        // carve#6785: a `<br>` at the end of an inline element that ends the stanza is the hard break of the last line.
+        let at_end = after == Edge::Stanza && content.last().is_some_and(|c| ty(c) == "hard_break");
+        let mut lines = self.lines_at_breaks(content, at_end, host);
         if tail > 0
             && let Some(line) = lines.last_mut()
         {
             self.trim_stanza_end(line, tail, nodes.last().copied().unwrap_or(host));
         }
         lines
+    }
+
+    fn lines_at_breaks(&mut self, content: Vec<Value>, at_end: bool, host: Id) -> Vec<Vec<Value>> {
+        let mut parts = parts_at_breaks(content);
+        if at_end {
+            parts.pop();
+        }
+        let last = parts.len().saturating_sub(1);
+        let mut lines = Vec::with_capacity(parts.len());
+        for (index, Part { mut children, end }) in parts.into_iter().enumerate() {
+            leading_spaces(&mut children);
+            let mut line = self.coalesce_sourced(children);
+            // C2-H-043 runs are restored after the line endings, so C2-M-017 never sees them as spaces.
+            verse_spaces(&mut line);
+            if let Some(end) = end {
+                self.end_line(&mut line, end, at_end && index == last, host);
+            }
+            lines.push(line);
+        }
+        lines
+    }
+
+    /// carve#7424, C2-H-195 row 17: a line that ends in spaces keeps the break of its line feed or `<br>`, and an
+    /// empty line keeps that of its `<br>`.
+    fn end_line(&mut self, line: &mut Vec<Value>, end: Value, last: bool, host: Id) {
+        if ty(&end) == "hard_break" {
+            if last || needs_hard_break(line) {
+                line.push(end);
+            } else {
+                self.report_dropped_break(&end, host);
+            }
+        } else if !line.is_empty() && needs_hard_break(line) {
+            line.push(Value::Object(node("hard_break")));
+        }
     }
 
     /// C2-M-018, C2-M-020: a soft break at the start or the end of a line-block stanza, reported at the text node of
@@ -2658,31 +2687,6 @@ fn edge_before(lines: &[Value]) -> Edge {
 
 fn str_value(node: &Value) -> &str {
     node["value"].as_str().unwrap_or("")
-}
-
-fn split_lines(children: Vec<Value>) -> Vec<Vec<Value>> {
-    if !children.iter().any(|c| ty(c) == "soft_break") {
-        return vec![children];
-    }
-    let mut lines = vec![Vec::new()];
-    for child in children {
-        if ty(&child) == "soft_break" {
-            lines.push(Vec::new());
-        } else if let Some(line) = lines.last_mut() {
-            line.push(child);
-        }
-    }
-    lines
-}
-
-/// carve#7424, C2-H-195 row 17: a line feed ends the line as a `<br>` does, so a line ending in spaces keeps the break.
-fn keep_inner_breaks(lines: &mut [Vec<Value>]) {
-    let inner = lines.len().saturating_sub(1);
-    for line in lines.iter_mut().take(inner) {
-        if !line.is_empty() && needs_hard_break(line) {
-            line.push(Value::Object(node("hard_break")));
-        }
-    }
 }
 
 /// C2-M-111: the no-break spaces that lead a line read as spaces.

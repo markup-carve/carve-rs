@@ -499,7 +499,12 @@ fn run(
     edges: crate::import::Edges,
     extras: RunExtras<'_>,
 ) -> Result<crate::import::Imported, Error> {
-    let refused = |r: crate::import::Refused| Error::ImportInput { message: r.0 };
+    let limited = |limit| match limit {
+        crate::import::Limit::Nodes => Error::ImportLimit,
+        crate::import::Limit::Depth => Error::ImportDepthLimit,
+    };
+    let refused =
+        |r: crate::import::Refused| r.1.map_or(Error::ImportInput { message: r.0 }, limited);
     // A panic is an error, on the caller as from the thread's join.
     let failed = |_| Error::ImportInput {
         message: "the import failed".into(),
@@ -509,12 +514,8 @@ fn run(
         super::hub::prepare_carriers(&mut parsed, input, sink);
     }
     // The caller's budgets run before the engine's depth guard (carve-js#5846).
-    crate::import::within_budget(&parsed, budget.max_nodes, budget.max_depth).map_err(|limit| {
-        match limit {
-            crate::import::Limit::Nodes => Error::ImportLimit,
-            crate::import::Limit::Depth => Error::ImportDepthLimit,
-        }
-    })?;
+    crate::import::within_budget(&mut parsed, budget.max_nodes, budget.max_depth)
+        .map_err(limited)?;
     let parsed = crate::import::within_engine_depth(parsed).map_err(refused)?;
     // A shallow tree builds on the caller's stack: the thread costs a fresh
     // stack mapping per call. wasm32 targets have no threads at all.

@@ -1,0 +1,149 @@
+//! carve#7425, C2-H-186: an inline element around a line end of a line-block stanza is one copy per line.
+
+use super::dom::Id;
+use super::inline::ty;
+use super::value::{Map, Value};
+use super::{Cx, Limit, Refused};
+
+/// What a line end inside an inline element does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LineEnds {
+    Keep,
+    /// In a stanza of a line block it splits the element (carve#7425).
+    Split,
+}
+
+/// The children between two breaks, and the break that ends them.
+#[derive(Default)]
+pub(super) struct Part {
+    pub children: Vec<Value>,
+    pub end: Option<Value>,
+}
+
+fn is_break(child: &Value) -> bool {
+    matches!(ty(child), "soft_break" | "hard_break")
+}
+
+pub(super) fn parts_at_breaks(children: Vec<Value>) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let mut part = Part::default();
+    for child in children {
+        if is_break(&child) {
+            part.end = Some(child);
+            parts.push(std::mem::take(&mut part));
+        } else {
+            part.children.push(child);
+        }
+    }
+    parts.push(part);
+    parts
+}
+
+/// An inline node whose content stands in its line and holds a break. A note has lines of its own.
+fn spans_lines(item: &Value) -> bool {
+    !matches!(ty(item), "inline_footnote" | "citation_group")
+        && item
+            .get("children")
+            .and_then(Value::as_array)
+            .is_some_and(|children| children.iter().any(is_break))
+}
+
+/// The copy of `item` on one line; an id stays on the first one (C2-M-072).
+fn line_copy(item: &Value, children: Vec<Value>, first: bool) -> Value {
+    let mut copy = item.clone();
+    if let Some(m) = copy.as_object_mut() {
+        m.insert("children".into(), Value::Array(children));
+        if !first {
+            drop_id(m);
+        }
+    }
+    copy
+}
+
+fn drop_id(m: &mut Map) {
+    let Some(attrs) = m.get_mut("attrs").and_then(Value::as_object_mut) else {
+        return;
+    };
+    attrs.remove("id");
+    if attrs.len() == 0 {
+        m.remove("attrs");
+    }
+}
+
+/// The text a copy of `item` repeats: every string but those of its content.
+fn copied_bytes(item: &Value) -> usize {
+    match item {
+        Value::String(s) => s.len(),
+        Value::Array(items) => items.iter().map(copied_bytes).sum(),
+        Value::Object(m) => m
+            .iter()
+            .filter(|(key, _)| **key != "children")
+            .map(|(_, v)| copied_bytes(v))
+            .sum(),
+        _ => 0,
+    }
+}
+
+impl Cx {
+    /// The inline nodes of element `id` with every break at the top, so that it ends a line of the stanza.
+    pub(super) fn split_at_breaks(&mut self, nodes: Vec<Value>, id: Id) -> Vec<Value> {
+        if !nodes.iter().any(spans_lines) {
+            return nodes;
+        }
+        let mut out = Vec::new();
+        for item in nodes {
+            if spans_lines(&item) {
+                self.split_item(item, id, &mut out);
+            } else {
+                out.push(item);
+            }
+        }
+        out
+    }
+
+    /// A copy that holds nothing is not written; when none holds anything, C2-M-069 reads the empty element.
+    fn split_item(&mut self, mut item: Value, id: Id, out: &mut Vec<Value>) {
+        let held = item
+            .get("children")
+            .and_then(Value::as_array)
+            .map_or(0, |c| c.split(is_break).filter(|p| !p.is_empty()).count());
+        if !self.charge_copies(held.saturating_sub(1), &item) {
+            out.push(item);
+            return;
+        }
+        let Some(Value::Array(children)) = item.get_mut("children").map(Value::take) else {
+            return;
+        };
+        let parts = parts_at_breaks(children);
+        if held == 0 {
+            let empty = line_copy(&item, Vec::new(), true);
+            out.extend(self.non_empty(vec![empty], id));
+        }
+        let mut first = true;
+        for Part { children, end } in parts {
+            if !children.is_empty() {
+                out.push(line_copy(&item, children, first));
+                first = false;
+            }
+            out.extend(end);
+        }
+    }
+
+    /// Whether `count` more copies of `item` fit the caller's `maxNodes` and the text budget; [`super::build`] refuses
+    /// the input where they do not.
+    fn charge_copies(&mut self, count: usize, item: &Value) -> bool {
+        let bytes = count.saturating_mul(copied_bytes(item));
+        if self.spare_nodes.is_some_and(|spare| count > spare) {
+            self.refused = Some(Refused(String::new(), Some(Limit::Nodes)));
+        } else if bytes > self.copy_bytes {
+            self.refused = Some(Refused(
+                "Elements split at the line ends of a line block exceed the derived text budget"
+                    .into(),
+                None,
+            ));
+        }
+        self.spare_nodes = self.spare_nodes.map(|spare| spare.saturating_sub(count));
+        self.copy_bytes = self.copy_bytes.saturating_sub(bytes);
+        self.refused.is_none()
+    }
+}

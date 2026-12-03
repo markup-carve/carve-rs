@@ -9,6 +9,7 @@ pub(crate) mod dom;
 mod figure_repair;
 mod forms;
 mod inline;
+mod line_ends;
 mod list_table;
 mod notes;
 pub(crate) mod parse;
@@ -27,9 +28,9 @@ const MAX_FOREIGN_DEPTH: usize = 2 * 200 + 200 + 16;
 /// C2-B-190, C2-I-118: the block and inline nesting a reader accepts.
 const MAX_NESTING: usize = 200;
 
-/// Why an import gives no tree (C2-M-006).
-#[derive(Debug)]
-pub(crate) struct Refused(pub String);
+/// Why an import gives no tree (C2-M-006), and the caller budget that ran out.
+#[derive(Clone, Debug)]
+pub(crate) struct Refused(pub String, pub Option<Limit>);
 
 /// The tree as JSON and the importer's entries, in document order.
 pub(crate) struct Imported {
@@ -87,6 +88,13 @@ pub(crate) struct Cx {
     figure_groups: bool,
     /// C2-M-101: the caller's `labels`, for the generated admonition names.
     labels: BTreeMap<String, String>,
+    line_ends: line_ends::LineEnds,
+    /// What the caller's `maxNodes` leaves.
+    spare_nodes: Option<usize>,
+    /// The text that copies of elements split at line ends may still repeat.
+    copy_bytes: usize,
+    /// A budget ran out while the tree was built.
+    refused: Option<Refused>,
 }
 
 /// Which edge whitespace a block of the input drops, and whether the HTML
@@ -194,6 +202,10 @@ impl Cx {
             text_sources: Vec::new(),
             figure_groups: false,
             labels: BTreeMap::new(),
+            line_ends: line_ends::LineEnds::Keep,
+            spare_nodes: None,
+            copy_bytes: crate::tables::DERIVED_TEXT_BYTES,
+            refused: None,
         }
     }
 
@@ -313,6 +325,8 @@ pub(crate) struct Parsed {
     full: bool,
     /// The deepest node of the parsed tree, which bounds the recursion of [`build`].
     pub depth: usize,
+    /// What the caller's `maxNodes` leaves for the nodes the build adds.
+    spare_nodes: Option<usize>,
 }
 
 impl Parsed {
@@ -335,15 +349,21 @@ pub(crate) fn parse_dom(input: &str) -> Parsed {
         parse::fragment(input)
     };
     let depth = dom.depth(dom.root);
-    Parsed { dom, full, depth }
+    Parsed {
+        dom,
+        full,
+        depth,
+        spare_nodes: None,
+    }
 }
 
 /// The engine's own depth guard of [`parse_html`].
 pub(crate) fn within_engine_depth(parsed: Parsed) -> Result<Parsed, Refused> {
     if parsed.depth > MAX_FOREIGN_DEPTH {
-        return Err(Refused(format!(
-            "Foreign input exceeds the engine tree depth limit of {MAX_FOREIGN_DEPTH}"
-        )));
+        return Err(Refused(
+            format!("Foreign input exceeds the engine tree depth limit of {MAX_FOREIGN_DEPTH}"),
+            None,
+        ));
     }
     Ok(parsed)
 }
@@ -360,7 +380,7 @@ pub(crate) enum Limit {
 /// measure element nesting from the body's top level (`html`, `head` and
 /// `body` do not count; text and comments are leaves).
 pub(crate) fn within_budget(
-    parsed: &Parsed,
+    parsed: &mut Parsed,
     max_nodes: Option<usize>,
     max_depth: Option<usize>,
 ) -> Result<(), Limit> {
@@ -381,6 +401,7 @@ pub(crate) fn within_budget(
             return Err(Limit::Nodes);
         }
     }
+    parsed.spare_nodes = Some(limit.saturating_sub(count));
     Ok(())
 }
 
@@ -484,7 +505,12 @@ pub(crate) fn build(
     edges: Edges,
     labels: Option<&BTreeMap<String, String>>,
 ) -> Result<Imported, Refused> {
-    let Parsed { mut dom, full, .. } = parsed;
+    let Parsed {
+        mut dom,
+        full,
+        spare_nodes,
+        ..
+    } = parsed;
     if note_pass {
         adapter::note_pass(&mut dom);
     }
@@ -493,6 +519,12 @@ pub(crate) fn build(
     cx.labels = labels.cloned().unwrap_or_default();
     cx.list_table = list_table;
     cx.edges = edges;
+    cx.spare_nodes = spare_nodes;
+    cx.copy_bytes = cx.copy_bytes.max(
+        input
+            .len()
+            .saturating_mul(crate::tables::DERIVED_TEXT_FACTOR),
+    );
     if !full {
         fragment_body(input, &mut cx);
     }
@@ -508,6 +540,9 @@ pub(crate) fn build(
         Some(&first) => blocks::flow(&mut cx, &top, first, blocks::Reader::DocumentChild),
         None => Vec::new(),
     };
+    if let Some(refused) = cx.refused.take() {
+        return Err(refused);
+    }
     if !cx.text_sources.is_empty() {
         inline::strip_text_sources(&mut children);
         inline::strip_text_sources(&mut cx.footnotes);
@@ -540,9 +575,10 @@ pub(crate) fn build(
         )
     };
     let Some(facts) = crate::write::JsonFacts::checked(&tree, MAX_NESTING, nests) else {
-        return Err(Refused(format!(
-            "Foreign input exceeds the nesting limit of {MAX_NESTING} levels"
-        )));
+        return Err(Refused(
+            format!("Foreign input exceeds the nesting limit of {MAX_NESTING} levels"),
+            None,
+        ));
     };
     Ok(Imported {
         tree,

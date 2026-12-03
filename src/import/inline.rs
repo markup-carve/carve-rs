@@ -3,6 +3,7 @@
 
 use super::attrs::{self, Mapped, Treatment, class_list, is_key, is_raw_format, is_raw_span};
 use super::dom::Id;
+use super::line_ends::LineEnds;
 use super::notes;
 use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
@@ -658,6 +659,15 @@ impl Cx {
         if let Some(u) = self.inline_snippet(id) {
             return u;
         }
+        let nodes = self.element_inline(id);
+        if self.line_ends == LineEnds::Split {
+            self.split_at_breaks(nodes, id)
+        } else {
+            nodes
+        }
+    }
+
+    fn element_inline(&mut self, id: Id) -> Vec<Value> {
         if let Some(own) = self.carve_inline(id) {
             return own;
         }
@@ -741,7 +751,7 @@ impl Cx {
     /// attributed span and a link with a destination have empty source
     /// spellings, so neither needs content. A drop that loses an attribute is
     /// reported.
-    fn non_empty(&mut self, nodes: Vec<Value>, id: Id) -> Vec<Value> {
+    pub(super) fn non_empty(&mut self, nodes: Vec<Value>, id: Id) -> Vec<Value> {
         let mut out = Vec::with_capacity(nodes.len());
         for item in nodes {
             let kind = ty(&item).to_string();
@@ -900,15 +910,15 @@ impl Cx {
 
     /// C2-H-090: the body of an inline footnote is one paragraph.
     fn note_inline(&mut self, item: Id) -> Vec<Value> {
-        match self
-            .dom
-            .elements(item)
-            .into_iter()
-            .find(|&c| self.dom.is(c, "p"))
-        {
-            Some(p) => self.inline_children(p),
-            None => Vec::new(),
-        }
+        let kids = self.dom.elements(item);
+        let Some(p) = kids.into_iter().find(|&c| self.dom.is(c, "p")) else {
+            return Vec::new();
+        };
+        // The note has lines of its own, also in a line block.
+        let line_ends = std::mem::replace(&mut self.line_ends, LineEnds::Keep);
+        let children = self.inline_children(p);
+        self.line_ends = line_ends;
+        children
     }
 
     fn anchor_carrier(&mut self, id: Id) -> Option<Vec<Value>> {
