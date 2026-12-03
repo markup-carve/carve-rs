@@ -1,5 +1,6 @@
-//! carve#7411: the line feeds of an imported line-block stanza. Port of carve-js#6114; the expected sources and
-//! entries are the Expected section of the ticket and CC-2821 and CC-2822 of markup-carve/carve#7419.
+//! carve#7411 and carve-rs#5320: the line feeds of an imported line-block stanza and the range of a text node that
+//! ends in CRLF. Port of carve-js#6114; the expected sources and entries are the Expected sections of the tickets and
+//! CC-2821 and CC-2822 of markup-carve/carve#7419.
 use carve::api::{self, ImportOptions};
 
 const OPEN: &str = "<div class=\"line-block\" data-carve-line-block=\"\">";
@@ -79,6 +80,14 @@ fn line_feed_before_a_br_and_indentation_after_one() {
     );
     // A render writes `<br>` and a line feed, which stays unreported (CC-2168, CC-2171).
     assert_eq!(import(&stanza("a<br>\n<br>\nb"), false).1, vec![]);
+}
+
+#[test]
+fn text_ending_in_crlf_spans_the_whole_pair() {
+    assert_eq!(import("<p>z\r\n</p>", false).1, vec![ws(3, 6)]);
+    let (source, entries) = import(&stanza("z\r\n"), false);
+    assert_eq!(source, "::: |\nz\n:::\n");
+    assert_eq!(entries, vec![ws(52, 55)]);
 }
 
 #[test]
