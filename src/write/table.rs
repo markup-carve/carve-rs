@@ -2,7 +2,9 @@
 //! a pipe table, with the continuation rows the sidecar records, or a delimited table.
 
 use super::attrs::{BlockParts, brace_block, longest_bare_run, plain_block};
-use super::inline::{IN_CELL, TICKED_CELL, line_comment_text, write_inlines};
+use super::inline::{
+    IN_CELL, TICKED_CELL, join_blocks, line_comment_text, write_inlines, write_slot_block,
+};
 use super::node::{N, children, has, id, list, s, text, ty};
 use super::state::{Writer, emit, lose, lose_key};
 use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WIDE};
@@ -136,10 +138,6 @@ fn consume_plain_cell<'a>(written: &'a str, value: &str) -> Option<&'a str> {
 }
 
 const MIN_RUN: usize = 3;
-
-fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
-    nodes.iter().collect()
-}
 
 fn rows_of<'t>(table: V<'t>, kind: &str) -> Vec<V<'t>> {
     children(table)
@@ -437,13 +435,11 @@ fn cell_content<'t>(w: &mut Writer<'t>, cell: N<'t>, flags: u32) -> String {
     if blocks.len() > 1 || blocks.first().is_some_and(|b| ty(b) != "cell_paragraph") {
         lose(w, cell, None);
     }
-    let mut content = String::new();
-    for (at, b) in blocks.iter().enumerate() {
-        if at > 0 {
-            content.push(' ');
-        }
-        content.push_str(&write_inlines(w, &refs(children(b)), flags | IN_CELL));
+    let mut parts = Vec::new();
+    for block in blocks {
+        parts.push(write_slot_block(w, block, flags | IN_CELL, write_inlines));
     }
+    let content = join_blocks(&parts);
     if content == "^" || content == "<" {
         format!("\\{content}")
     } else {

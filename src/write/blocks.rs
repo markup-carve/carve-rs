@@ -7,7 +7,8 @@ use super::attrs::{
     ordered_style_pair, plain_block, quoted, same_list_kind,
 };
 use super::inline::{
-    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, line_comment_text, write_content, write_inlines,
+    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, join_blocks, line_comment_text, write_content,
+    write_inlines, write_slot_block,
 };
 use super::node::{N, caption, children, classes, has, id, int, list, s, text, ty};
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
@@ -843,7 +844,7 @@ fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flag
     }
     let mut parts = Vec::new();
     for block in blocks {
-        let text = write_content(w, &refs(children(block)), flags);
+        let text = write_slot_block(w, block, flags, write_content);
         if ty(block) != "paragraph" {
             let part = super::captions::Part {
                 block,
@@ -855,7 +856,7 @@ fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flag
         parts.push(text);
     }
     w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + "^ ");
-    emit_lines(w, prefix, "  ", &parts.join(" "));
+    emit_lines(w, prefix, "  ", &join_blocks(&parts));
 }
 
 fn trailing_comments(nodes: Arr<'_>) -> usize {

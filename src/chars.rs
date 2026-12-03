@@ -30,6 +30,12 @@ pub fn is_number(c: char) -> bool {
     }
 }
 
+/// JavaScript `\s`: Unicode white space plus U+FEFF, without U+0085.
+#[must_use]
+pub fn js_space(c: char) -> bool {
+    c != '\u{85}' && (c.is_whitespace() || c == '\u{FEFF}')
+}
+
 /// Whitespace for the tests of the character before or after a position:
 /// space, tab, line break, and the no-break space (inline preliminaries).
 #[must_use]
