@@ -213,11 +213,10 @@ impl OpenList {
 /// Parser for block-level tree structure of entire document.
 struct TreeParser<'s> {
     src: &'s str,
-    /// The previous block element was a blank line.
+    /// A blank line right in the innermost list or one of its items, not yet followed by a block
+    /// there (djot.js `blanklines`).
     prev_blankline: bool,
     prev_loose: bool,
-    /// Depth of the previous paragraph, for a blank between paragraphs in one item.
-    prev_paragraph_depth: Option<usize>,
     attr_start: Option<usize>,
     /// Stack of currently open lists.
     open_lists: Vec<OpenList>,
@@ -239,7 +238,6 @@ impl<'s> TreeParser<'s> {
             src,
             prev_blankline: false,
             prev_loose: false,
-            prev_paragraph_depth: None,
             attr_start: None,
             open_lists: Vec::new(),
             alignments: Vec::new(),
@@ -450,21 +448,26 @@ impl<'s> TreeParser<'s> {
                     };
                     if !continues {
                         let l = self.open_lists.pop().unwrap();
+                        self.prev_blankline = false;
                         self.close_list(&l, span_start.start);
                     }
                 }
             }
 
-            // set list to loose if blankline discovered
+            // set list to loose if blankline discovered; djot.js: only a blank line and a block right in the list or one of its items count; a
+            // nested list opening there does not loosen it.
+            let in_list = self
+                .open_lists
+                .last()
+                .is_some_and(|l| self.open.len() <= usize::from(l.depth) + 1);
             if matches!(kind, Kind::Atom(Atom::Blankline)) {
-                self.prev_blankline = true;
+                self.prev_blankline |= in_list;
             } else {
                 self.prev_loose = false;
                 if self.prev_blankline {
                     if let Some(OpenList { event, depth, .. }) = self.open_lists.last() {
                         if usize::from(*depth) >= self.open.len()
-                            || (!matches!(kind, Kind::ListItem { .. })
-                                && self.prev_paragraph_depth == Some(self.open.len()))
+                            || (in_list && !matches!(kind, Kind::ListItem { .. }))
                         {
                             if let EventKind::Enter(Node::Container(List { tight, .. })) =
                                 &mut self.events[*event].kind
@@ -552,9 +555,6 @@ impl<'s> TreeParser<'s> {
                 self.attr_start = self.attr_start.or_else(|| Some(self.events.len() - 1));
             } else {
                 self.attr_start = None;
-            }
-            if !matches!(kind, Kind::Atom(Blankline)) {
-                self.prev_paragraph_depth = matches!(kind, Kind::Paragraph).then_some(self.open.len());
             }
 
             line_count
