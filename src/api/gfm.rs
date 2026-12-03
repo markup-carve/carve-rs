@@ -2,6 +2,7 @@
 
 use crate::import::value::{Value, obj};
 use comrak::nodes::{Node, NodeValue, Sourcepos};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
@@ -169,7 +170,7 @@ fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]
     let (key, form) = if in_cell(node) && cell_pipe_key(raw) {
         (None, None)
     } else {
-        reference_form_at(raw, data.sourcepos, starts, shields)
+        reference_form_at(&unquoted(node, raw), data.sourcepos, starts, shields)
     };
     let empty_title = form.is_none()
         && (explicit_empty_title(raw, href)
@@ -188,6 +189,29 @@ fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]
             .flatten(),
         probed: false,
     })
+}
+
+/// The source of an inline node without the quote markers of its later lines.
+fn unquoted<'r>(node: Node<'_>, raw: &'r str) -> Cow<'r, str> {
+    let Some((first, rest)) = raw.split_once('\n') else {
+        return Cow::Borrowed(raw);
+    };
+    let depth = node
+        .ancestors()
+        .filter(|n| matches!(n.data.borrow().value, NodeValue::BlockQuote))
+        .count();
+    if depth == 0 {
+        return Cow::Borrowed(raw);
+    }
+    let mut out = String::from(first);
+    for line in rest.split('\n') {
+        let text = (0..depth).try_fold(line, |line, _| {
+            line.trim_start().strip_prefix('>').ok_or(line)
+        });
+        out.push('\n');
+        out.push_str(text.unwrap_or_else(|lazy| lazy));
+    }
+    Cow::Owned(out)
 }
 
 /// GFM resolves labels without case; Carve references use the definition's exact key.
@@ -367,19 +391,25 @@ fn closes_block(content: &str) -> bool {
     marks.is_empty() || (interrupts_paragraph(content) && content.starts_with('#'))
 }
 
-/// C2-W-056, C2-B-083, C2-I-078: a definition needs a destination without whitespace, a title
-/// on one line and a label that starts with neither `^` nor `@`.
+/// C2-I-078, C2-I-077: a reference label starts with neither `^` nor `@` and holds no line
+/// comment, also not in code.
+fn spellable_label(key: &str) -> bool {
+    !key.starts_with(['^', '@']) && !key.contains(" %%") && !key.contains("\u{a0}%%")
+}
+
+/// C2-W-056, C2-B-083: a definition needs a destination without whitespace, a title
+/// on one line and a label that a reference can hold.
 fn spellable_definition(definition: &Definition) -> bool {
     !definition.href.is_empty()
         && !definition.href.contains([' ', '\t', '\n', '\r'])
-        && !definition.key.starts_with(['^', '@'])
+        && spellable_label(&definition.key)
         && !definition
             .tooltip
             .as_ref()
             .is_some_and(|tooltip| tooltip.contains(['\n', '\r']))
 }
 
-/// References to a definition that Carve cannot spell stay inline links (carve#7445).
+/// References to a definition that Carve cannot spell stay inline links (carve#7445, carve#7479).
 fn inline_unspellable_definitions(evidence: &mut Evidence) {
     let mut inline = HashMap::new();
     for definition in &mut evidence.definitions {
