@@ -608,6 +608,9 @@ fn equal_nodes(
         return None;
     };
     let fields = result_fields(a);
+    if fields.is_some_and(Vec::is_empty) {
+        return equal_plain_nodes(x, y, joined, inner, unmarked);
+    }
     let mut same = true;
     let zipped = x.view_zip(y, &mut |k, p, q| {
         if !same {
@@ -615,6 +618,29 @@ fn equal_nodes(
         }
         let p = p.filter(|_| !skipped_in(a, fields, k, inner));
         let q = q.filter(|_| !skipped_in(b, fields, k, inner));
+        same = match (p, q) {
+            (None, None) => true,
+            (Some(p), Some(q)) => equal_field(k, p, q, joined, inner, unmarked),
+            _ => false,
+        };
+    });
+    zipped.then_some(same)
+}
+
+/// A node kind without derived result fields still omits source positions, but
+/// needs no per-field lookup in the result schema during a read-back comparison.
+fn equal_plain_nodes<'a, 'b>(
+    x: &'a crate::ast::Node<'a>,
+    y: &'b crate::ast::Node<'b>,
+    joined: (Option<&str>, Option<&str>),
+    inner: bool,
+    unmarked: bool,
+) -> Option<bool> {
+    let mut same = true;
+    let zipped = x.view_zip(y, &mut |k, p, q| {
+        if !same || matches!(k, "pos" | "segments" | "srcByteLength") {
+            return;
+        }
         same = match (p, q) {
             (None, None) => true,
             (Some(p), Some(q)) => equal_field(k, p, q, joined, inner, unmarked),
