@@ -14,31 +14,40 @@ pub(crate) struct Note {
     pub inline: bool,
 }
 
-fn marked(dom: &Dom, id: Id) -> bool {
-    dom.attr(id, "role") == Some("doc-endnotes")
-        || dom
-            .attr(id, "class")
-            .is_some_and(|c| c.split(' ').any(|n| n == "footnotes"))
+pub(crate) fn is_authored_markup(dom: &Dom, id: Id) -> bool {
+    dom.note_markup.as_ref().is_some_and(|n| !n.contains(&id))
 }
 
 pub(crate) fn has_footnote_marker(dom: &Dom, id: Id) -> bool {
-    marked(dom, id) && !dom.authored.contains(&id)
+    !is_authored_markup(dom, id)
+        && (dom.attr(id, "role") == Some("doc-endnotes")
+            || dom
+                .attr(id, "class")
+                .is_some_and(|c| c.split(' ').any(|n| n == "footnotes")))
 }
 
-/// The Djot note section opens with a rule, and every other section with the
-/// heading whose attributes it carries.
-pub(crate) fn keep_djot_heading_sections(dom: &mut Dom) {
-    let mut pending = dom.children(dom.root).to_vec();
-    while let Some(id) = pending.pop() {
-        if !dom.is(id, "section") {
-            continue;
-        }
-        pending.extend(dom.children(id));
+/// C2-M-062: a note reference, as a render and as GitHub write it.
+pub(crate) fn is_note_ref(dom: &Dom, id: Id) -> bool {
+    dom.is(id, "a")
+        && !is_authored_markup(dom, id)
+        && (dom.attr(id, "role") == Some("doc-noteref") || dom.has(id, "data-footnote-ref"))
+}
+
+/// The Djot renderer opens a note reference with its id, where a link opens with its
+/// destination, and the note section with a rule, where every other one opens with its heading.
+fn is_djot_note_markup(dom: &Dom, id: Id) -> bool {
+    if dom.is(id, "section") {
         let first = dom.children(id).iter().find(|&&c| dom.is_element(c));
-        if marked(dom, id) && !first.is_some_and(|&c| dom.is(c, "hr")) {
-            dom.authored.insert(id);
-        }
+        return first.is_some_and(|&c| dom.is(c, "hr"));
     }
+    dom.is(id, "a")
+        && matches!(dom.attrs(id), [(id, _), (href, _), (_, role), ..]
+            if id == "id" && href == "href" && role == "doc-noteref")
+}
+
+pub(crate) fn settle_djot_notes(dom: &mut Dom) {
+    let generated = (0..dom.nodes.len()).filter(|&id| is_djot_note_markup(dom, id));
+    dom.note_markup = Some(generated.collect());
 }
 
 pub(crate) fn is_footnote_section(dom: &Dom, id: Id) -> bool {
@@ -47,7 +56,9 @@ pub(crate) fn is_footnote_section(dom: &Dom, id: Id) -> bool {
 
 /// C2-M-063: the backlink of a note, as a render and as GitHub write it.
 pub(crate) fn is_backlink(dom: &Dom, id: Id) -> bool {
+    // The bridges settle no generated backlink.
     dom.is(id, "a")
+        && dom.note_markup.is_none()
         && (dom.attr(id, "role") == Some("doc-backlink")
             || dom.has(id, "data-footnote-backref")
             || class_list(dom, id).iter().any(|c| c == "footnote-backref"))
@@ -196,7 +207,10 @@ fn record_reference(dom: &Dom, id: Id, referenced: &mut References) {
     let Some(target) = dom.attr(id, "href").and_then(|h| h.strip_prefix('#')) else {
         return;
     };
-    if !dom.is(id, "a") || dom.attr(id, "role") != Some("doc-noteref") {
+    if !dom.is(id, "a")
+        || dom.attr(id, "role") != Some("doc-noteref")
+        || is_authored_markup(dom, id)
+    {
         return;
     }
     referenced.entry(target.to_string()).or_default().insert(

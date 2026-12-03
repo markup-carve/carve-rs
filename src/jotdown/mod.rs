@@ -256,7 +256,7 @@ pub enum Event<'s> {
     ///         Event::Start(Container::Document, Attributes::new()),
     ///         Event::Start(Container::Paragraph, Attributes::new()),
     ///         Event::Str("txt".into()),
-    ///         Event::FootnoteReference("nb".into()),
+    ///         Event::FootnoteReference("nb".into(), Attributes::new()),
     ///         Event::Str(".".into()),
     ///         Event::End(Container::Paragraph),
     ///         Event::End(Container::Document),
@@ -275,7 +275,7 @@ pub enum Event<'s> {
     /// );
     /// assert_eq!(&html::render_to_string(events.into_iter()), html);
     /// ```
-    FootnoteReference(CowStr<'s>),
+    FootnoteReference(CowStr<'s>, Attributes<'s>),
     /// A symbol, by default rendered literally but may be treated specially.
     ///
     /// # Examples
@@ -964,7 +964,7 @@ pub enum Container<'s> {
     ///         Event::Start(Container::Document, Attributes::new()),
     ///         Event::Start(Container::Paragraph, Attributes::new()),
     ///         Event::Str("txt".into()),
-    ///         Event::FootnoteReference("nb".into()),
+    ///         Event::FootnoteReference("nb".into(), Attributes::new()),
     ///         Event::End(Container::Paragraph),
     ///         Event::Blankline,
     ///         Event::Start(
@@ -2702,7 +2702,7 @@ impl<'s> Parser<'s> {
                 }
                 inline::EventKind::Atom(a) => match a {
                     inline::Atom::FootnoteReference { label } => {
-                        Event::FootnoteReference(label.into())
+                        Event::FootnoteReference(label.into(), attributes.take())
                     }
                     inline::Atom::Symbol(sym) => Event::Symbol(sym.into()),
                     // A quoted container has no text of its own in djot.js alt text.
