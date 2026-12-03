@@ -50,3 +50,25 @@ fn a_quoted_list_stays_loose_behind_a_nested_list() {
         "> - a\n>\n>   - t\n>\n> - z\n"
     );
 }
+
+/// carve#7129.
+#[test]
+fn a_block_that_interrupts_a_tight_item_stays_a_block() {
+    let cases = [
+        ("- a\n  <!-- x -->\n- b\n", "- a\n  %% x\n- b\n"),
+        ("- a\n  <!-- x -->\n  b\n", "- a\n  %% x\n  b\n"),
+        ("- <!-- x -->\n  b\n", "- %% x\n\n  b\n"),
+        (
+            "- a\n  <!-- x\n  y -->\n- b\n",
+            "- a\n\n  %%%\n  x\n  y\n  %%%\n- b\n",
+        ),
+        (
+            "- text\n  <div>\n\nA\n",
+            "- text\n\n  ```=html\n  <div>\n  ```\n\nA\n",
+        ),
+        ("- a <!-- x --> b\n", "- a `<!-- x -->`{=html} b\n"),
+    ];
+    for (input, expected) in cases {
+        assert_eq!(import(input), expected, "{input}");
+    }
+}

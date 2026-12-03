@@ -99,10 +99,10 @@ fn double_dollars_in_text_are_display_math() {
 }
 
 #[test]
-fn a_raw_block_after_text_in_a_tight_item_is_inline_raw() {
+fn a_raw_block_after_text_in_a_tight_item_stays_a_block() {
     assert_eq!(
         carve("- x\n  <div>\n  a\n  </div>\n- y\n"),
-        "- x\n  `<div>\n  a\n  </div>`{=html}\n- y\n"
+        "- x\n\n  ```=html\n  <div>\n  a\n  </div>\n  ```\n- y\n"
     );
 }
 
