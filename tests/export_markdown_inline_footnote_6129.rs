@@ -18,6 +18,32 @@ fn writes_an_inline_note_as_a_reference_and_paragraph_definition() {
 }
 
 #[test]
+fn keeps_a_definition_from_a_converted_list_table() {
+    let output = markdown("::: list-table\n- - a^[note]\n  - b\n:::");
+    assert!(output.contains("a[^1]"), "{output}");
+    assert!(output.contains("[^1]: note"), "{output}");
+}
+
+#[test]
+fn keeps_distinct_definitions_from_two_converted_list_tables() {
+    let output = markdown(
+        "::: list-table\n- - a^[first]\n  - b\n:::\n\n::: list-table\n- - c^[second]\n  - d\n:::"
+    );
+    assert!(output.contains("[^1]: first"), "{output}");
+    assert!(output.contains("[^2]: second"), "{output}");
+}
+
+#[test]
+fn links_to_the_slug_of_a_heading_with_an_inline_note() {
+    let tree = api::parse("{#hi}\n# Head ^[note]\n\nSee </#hi>.", &Options::default()).unwrap();
+    let output = export::to_markdown(&tree, &ExportOptions::default())
+        .unwrap()
+        .output;
+    assert!(output.contains("# Head [^1]"), "{output}");
+    assert!(output.contains("#head-1"), "{output}");
+}
+
+#[test]
 fn skips_keys_already_used_by_reference_definitions() {
     assert_eq!(
         markdown("a[^1] b^[inline]\n\n[^1]: reference"),
