@@ -1001,7 +1001,6 @@ impl Cx {
 
     fn stanza_lines(&mut self, stanza: Id) -> Vec<Value> {
         let kids = self.kids(stanza);
-        let end = kids.iter().rposition(|&k| !self.leaves_nothing(k));
         let mut lines = Vec::new();
         let mut current = Vec::new();
         for (i, &child) in kids.iter().enumerate() {
@@ -1009,10 +1008,10 @@ impl Cx {
                 current.push(child);
                 continue;
             }
-            // carve#6785, carve#7412: a `<br>` followed only by what imports to nothing is the stanza's last hard break.
-            let last = end == Some(i);
             let before = edge_before(&lines);
             let parts = self.line_parts(&current, stanza, before, Edge::Break);
+            // carve#6785, carve#7412: a `<br>` followed only by what imports to nothing is the stanza's last hard break.
+            let last = kids.iter().skip(i + 1).all(|&k| self.leaves_nothing(k));
             lines.extend(self.break_lines(parts, child, last));
             current.clear();
             if last {
