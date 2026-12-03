@@ -134,3 +134,26 @@ fn a_line_break_in_a_markdown_title_is_a_space() {
         }
     }
 }
+
+#[test]
+fn a_djot_destination_wraps_at_any_line_end() {
+    for (input, source) in [
+        ("[t](/o@b)", "[t](/ob)\n"),
+        ("![t](/o@b)", "![t](/ob)\n"),
+        ("> [t](/o@> b)", "> [t](/ob)\n"),
+        ("- [t](/o@  b)", "- [t](/ob)\n"),
+        ("[t][a@b]@@[a b]: /u", "[t](/u)\n"),
+    ] {
+        for end in ["\n", "\r\n", "\r"] {
+            let result = Carve::new()
+                .import_from(
+                    &input.replace('@', end),
+                    ImportFormat::Djot,
+                    &ImportOptions::default(),
+                    &LossOptions::default(),
+                )
+                .expect("import");
+            assert_eq!(result.source, source, "{input:?} {end:?}");
+        }
+    }
+}

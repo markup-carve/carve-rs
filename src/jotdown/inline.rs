@@ -991,6 +991,7 @@ impl<'s> Parser<'s> {
 
                             let mut append = |span: std::ops::Range<usize>| {
                                 self.input.src[span].split('\n').for_each(|s| {
+                                    let s = s.strip_suffix('\r').unwrap_or(s);
                                     if !s.is_empty() {
                                         if !inline && !first_part {
                                             spec.push(' ');
