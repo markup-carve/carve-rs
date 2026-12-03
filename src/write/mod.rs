@@ -2266,7 +2266,7 @@ fn root_metadata_losses(doc: V<'_>, out: &mut Vec<Entry>) {
         if doc.get(name).is_some() {
             out.push(loss_entry(
                 "field-unspellable",
-                format!("Carve source cannot spell document {name}"),
+                format!("Carve source cannot spell the document {name}"),
                 format!("/{name}"),
                 None,
             ));

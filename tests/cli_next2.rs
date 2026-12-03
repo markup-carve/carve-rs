@@ -115,7 +115,10 @@ fn import_writes_the_source_of_an_allowed_writer_loss() {
             r#"<table><tr><td>a</td><td>b</td><td rowspan="2">r</td></tr><tr><td>c</td><td colspan="2">w</td></tr></table>"#,
             "| a | b | r |\n| c | w | < |\n",
         ),
-        (r#"<html lang="en"><body><p>a</p></body></html>"#, "a\n"),
+        (
+            r#"<html lang="en"><body><table><tr><td>a</td><td rowspan="2">r</td></tr><tr><td colspan="2">w</td></tr></table></body></html>"#,
+            "| a | r |\n| w | < |\n",
+        ),
     ];
     for (html, source) in cases {
         let (status, stdout, stderr) = run(&["import", "--from", "html", "-"], html);

@@ -1469,6 +1469,16 @@ fn report_source_bytes(bytes: &[u8], decoded: &str) -> String {
     shown
 }
 
+/// A writer loss of C2-W-134, except the `lang` or `dir` of the document node,
+/// which is reported but never refuses an import (C2-T-034).
+fn is_refusing_loss(entry: &Entry) -> bool {
+    match entry.code.as_str() {
+        "writer-refused" | "structure-unspellable" => true,
+        "field-unspellable" => !matches!(entry.path.as_deref(), Some("/lang" | "/dir")),
+        _ => false,
+    }
+}
+
 /// C2-T-034: the CLI gates the file. Under `--strict-losses` any loss fails
 /// it with `render-loss`; without it a C2-W-134 writer loss fails it with
 /// `writer-refused`. An allowed code is no loss (C2-T-025, carve#6746) and
@@ -1509,12 +1519,7 @@ fn import_file(
         .filter(|e| e.channel != "import-assessment")
         .filter(|e| !(e.channel == "render-loss" && opts.allow_losses.contains(&e.code)))
         .partition(|e| e.channel != "render-loss");
-    let writer_loss = losses.iter().any(|e| {
-        matches!(
-            e.code.as_str(),
-            "writer-refused" | "structure-unspellable" | "field-unspellable"
-        )
-    });
+    let writer_loss = losses.iter().any(is_refusing_loss);
     let lost = !losses.is_empty();
     let suppressed = losses.len().saturating_sub(opts.max_losses);
     let retained: Vec<Entry> = losses
