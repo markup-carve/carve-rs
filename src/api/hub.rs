@@ -21,6 +21,7 @@ mod djot_unresolved;
 mod djot_whitespace_loss;
 mod djot_words;
 mod dollar_math;
+mod lazy_html;
 mod math_code;
 mod math_pairing;
 mod numeric_refs;
@@ -253,18 +254,15 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let input = repair.as_ref().map_or(input, |repair| {
         std::borrow::Cow::Owned(repair.source().to_owned())
     });
-    let recovered = if gfm {
-        recovery::recover_destinations(&input, &options)
-    } else {
-        None
-    };
-    let shields = recovered
-        .as_ref()
-        .map_or_else(Vec::new, |r| r.shields.clone());
-    let input = recovered.map_or(input, |r| std::borrow::Cow::Owned(r.text));
-    let input = input.as_ref();
     let arena = comrak::Arena::new();
-    let reread = read_document(&arena, input, &options, &sink.marker, gfm);
+    let (mut text, mut shields) = recovered_source(&input, &options, gfm);
+    let mut reread = read_document(&arena, &text, &options, &sink.marker, gfm);
+    let lazy = lazy_html::rewrite(reread.root, &input, &options);
+    if let Some(lazy) = &lazy {
+        (text, shields) = recovered_source(lazy, &options, gfm);
+        reread = read_document(&arena, &text, &options, &sink.marker, gfm);
+    }
+    let input = text.as_ref();
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
     control_url::recover_gfm(&arena, root, read, gfm);
@@ -338,6 +336,21 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         .and_then(|r| r.restore_text(&out))
         .unwrap_or(out);
     Ok(mark_tight(&out, &tight))
+}
+
+/// The text comrak reads and the escapes in it that shield an angle destination.
+fn recovered_source<'t>(
+    input: &'t str,
+    options: &comrak::Options<'_>,
+    gfm: bool,
+) -> (std::borrow::Cow<'t, str>, Vec<usize>) {
+    match gfm
+        .then(|| recovery::recover_destinations(input, options))
+        .flatten()
+    {
+        Some(recovered) => (recovered.text.into(), recovered.shields),
+        None => (input.into(), Vec::new()),
+    }
 }
 
 fn restore_numeric_evidence(sink: &mut Sink, repair: Option<&numeric_refs::Repair>) {
