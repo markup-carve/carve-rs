@@ -92,7 +92,7 @@ pub(super) fn freeze_heading_links(doc: &mut owned::Document) {
                 }
             }
             At::Node(Node::LinkReferenceDefinition(d)) => {
-                definitions.insert(d.key.trim().to_lowercase());
+                definitions.insert(d.key.to_string());
             }
             At::Node(_) => {}
             At::Slots(slots) => visit_read(slots, &mut |node| {
@@ -113,7 +113,7 @@ pub(super) fn freeze_heading_links(doc: &mut owned::Document) {
                 let Some(key) = link.key.as_deref() else {
                     return true;
                 };
-                if definitions.contains(&key.trim().to_lowercase())
+                if definitions.contains(key)
                     || !link
                         .href
                         .as_deref()
@@ -131,7 +131,7 @@ pub(super) fn freeze_heading_links(doc: &mut owned::Document) {
             }
             At::Node(_) => {}
             At::Slots(slots) => visit(slots, &mut |node| {
-                freeze_heading_link(node, &ids, &definitions);
+                freeze_heading_link(node, &ids, &definitions, "carve.headingNumbers");
             }),
         }
         true

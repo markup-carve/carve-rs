@@ -289,10 +289,46 @@ impl Default for HeadingPermalinksOptions {
     }
 }
 struct HeadingPermalinks(HeadingPermalinksOptions);
+
+/// Points the links to the generated ids that `lowercase_ids` lowers at the lowered ids.
+fn retarget_lowered_ids(doc: &mut Value, levels: &[u8]) {
+    let mut lowered = BTreeMap::new();
+    visit_read(doc, &mut |node| {
+        if node.get("type").and_then(Value::as_str) != Some("heading")
+            || node.get("attrs").and_then(|a| a.get("id")).is_some()
+            || !node
+                .get("level")
+                .and_then(Value::as_u64)
+                .is_some_and(|n| levels.iter().any(|l| u64::from(*l) == n))
+        {
+            return;
+        }
+        if let Some(id) = heading_id(node) {
+            let to = id.to_lowercase();
+            if to != id {
+                lowered.insert(format!("#{id}"), format!("#{to}"));
+            }
+        }
+    });
+    visit(doc, &mut |node| {
+        if node.get("type").and_then(Value::as_str) == Some("link")
+            && let Some(to) = node
+                .get("href")
+                .and_then(Value::as_str)
+                .and_then(|href| lowered.get(href))
+        {
+            node.insert("href".into(), to.clone().into());
+        }
+    });
+}
 impl DocumentTransform for HeadingPermalinks {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         edit(&view, |doc| {
+            freeze_heading_links(doc, "carve.headingPermalinks");
             freeze_xrefs(doc);
+            if self.0.lowercase_ids {
+                retarget_lowered_ids(doc, &self.0.levels);
+            }
             visit(doc, &mut |node| {
                 if node.get("type").and_then(Value::as_str) != Some("heading") {
                     return;
@@ -383,7 +419,7 @@ fn heading_link_targets(
         }
         Some("link_reference_definition") => {
             if let Some(key) = node.get("key").and_then(Value::as_str) {
-                definitions.insert(key.trim().to_lowercase());
+                definitions.insert(key.to_string());
             }
         }
         _ => {}
@@ -395,6 +431,7 @@ fn freeze_heading_link(
     node: &mut Map<String, Value>,
     heading_ids: &HashSet<String>,
     definitions: &HashSet<String>,
+    owner: &str,
 ) {
     if node.get("type").and_then(Value::as_str) != Some("link")
         || node.get("namespace").and_then(Value::as_str) != Some("link")
@@ -404,7 +441,7 @@ fn freeze_heading_link(
     let Some(key) = node.get("key").and_then(Value::as_str) else {
         return;
     };
-    if definitions.contains(&key.trim().to_lowercase())
+    if definitions.contains(key)
         || !node
             .get("href")
             .and_then(Value::as_str)
@@ -416,10 +453,22 @@ fn freeze_heading_link(
     node.remove("key");
     node.remove("namespace");
     node.remove("refForm");
-    node.insert(
-        "data".into(),
-        json!({"carve.headingNumbers":"heading-reference"}),
-    );
+    node.insert("data".into(), json!({ owner: "heading-reference" }));
+}
+
+/// The render looks a reference up by heading text, so a transform that edits that text freezes the references first.
+fn freeze_heading_links(doc: &mut Value, owner: &str) {
+    let mut ids = HashSet::new();
+    let mut definitions = HashSet::new();
+    visit_read(doc, &mut |node| {
+        heading_link_targets(node, &mut ids, &mut definitions);
+    });
+    if ids.is_empty() {
+        return;
+    }
+    visit(doc, &mut |node| {
+        freeze_heading_link(node, &ids, &definitions, owner);
+    });
 }
 
 /// Advances the depth counter for a heading at `level`; closing deeper headings continues their counter.
@@ -957,7 +1006,11 @@ impl Default for HeadingReferenceOptions {
     }
 }
 struct HeadingReference(HeadingReferenceOptions);
-fn is_heading_reference(node: &Map<String, Value>, ids: &[String], definitions: &[String]) -> bool {
+fn is_heading_reference(
+    node: &Map<String, Value>,
+    ids: &HashSet<String>,
+    definitions: &HashSet<String>,
+) -> bool {
     let marked = node
         .get("data")
         .and_then(Value::as_object)
@@ -969,32 +1022,22 @@ fn is_heading_reference(node: &Map<String, Value>, ids: &[String], definitions: 
         && node
             .get("key")
             .and_then(Value::as_str)
-            .is_some_and(|key| !definitions.contains(&key.trim().to_lowercase()));
+            .is_some_and(|key| !definitions.contains(key));
     node.get("type").and_then(Value::as_str) == Some("link")
         && (original || marked)
         && node
             .get("href")
             .and_then(Value::as_str)
-            .is_some_and(|href| {
-                href.starts_with('#') && ids.iter().any(|id| href == format!("#{id}"))
-            })
+            .and_then(|href| href.strip_prefix('#'))
+            .is_some_and(|id| ids.contains(id))
 }
 impl DocumentTransform for HeadingReference {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         edit(&view, |doc| {
-            let mut ids = Vec::new();
-            let mut definitions = Vec::new();
+            let mut ids = HashSet::new();
+            let mut definitions = HashSet::new();
             visit_read(doc, &mut |node| {
-                if node.get("type").and_then(Value::as_str) == Some("heading") {
-                    if let Some(id) = heading_id(node) {
-                        ids.push(id);
-                    }
-                } else if node.get("type").and_then(Value::as_str)
-                    == Some("link_reference_definition")
-                    && let Some(key) = node.get("key").and_then(Value::as_str)
-                {
-                    definitions.push(key.trim().to_lowercase());
-                }
+                heading_link_targets(node, &mut ids, &mut definitions);
             });
             visit(doc, &mut |node| {
                 if !is_heading_reference(node, &ids, &definitions) {
