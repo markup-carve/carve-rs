@@ -1333,9 +1333,8 @@ impl Destinations {
         }
     }
 
-    /// Holds every link and image destination.
+    /// Holds every link and image destination that the HTML writes.
     fn held<'a>(mut self, root: &'a comrak::nodes::AstNode<'a>, read: &str) -> Self {
-        use comrak::nodes::NodeValue;
         let starts: Vec<usize> = std::iter::once(0)
             .chain(read.match_indices('\n').map(|(at, _)| at + 1))
             .collect();
@@ -1344,14 +1343,8 @@ impl Destinations {
                 .get(line.checked_sub(1)?)?
                 .checked_add(column.checked_sub(1)?)
         };
-        for node in root.descendants() {
-            let pos = {
-                let data = node.data.borrow();
-                match data.value {
-                    NodeValue::Link(_) | NodeValue::Image(_) => data.sourcepos,
-                    _ => continue,
-                }
-            };
+        for node in super::gfm::outer_media(root) {
+            let pos = node.data.borrow().sourcepos;
             let start = at(pos.start.line, pos.start.column);
             let end = at(pos.end.line, pos.end.column);
             let opener = start.and_then(|s| read.as_bytes().get(s));
