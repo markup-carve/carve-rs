@@ -1749,7 +1749,13 @@ impl Cx {
         self.figure(id, drop)
     }
 
-    fn table_cell(&mut self, id: Id, in_head: bool) -> Value {
+    fn table_cell(
+        &mut self,
+        id: Id,
+        in_head: bool,
+        rows_left: usize,
+        html_rows_left: usize,
+    ) -> Value {
         let has_blocks = self.dom.elements(id).into_iter().any(|c| {
             attrs::is_block_element(&self.dom, c)
                 || attrs::treatment(&self.dom, c) == Treatment::Div
@@ -1776,11 +1782,20 @@ impl Cx {
         if let Some(c) = html_span(self.dom.attr(id, "colspan"), 1_000) {
             m.insert("colspan".into(), c.into());
         }
-        let raw = self.dom.attr(id, "rowspan").map(str::to_string);
-        if html_integer(raw.as_deref()) == Some(0) {
-            self.report(id, Code::StructureRepaired, "HTML rowspan=0 gives no span");
-        }
-        if let Some(r) = html_span(raw.as_deref(), 65_534) {
+        let raw = self.dom.attr(id, "rowspan");
+        let rowspan = if html_integer(raw) == Some(0) {
+            if html_rows_left > rows_left {
+                self.report(
+                    id,
+                    Code::StructureRepaired,
+                    "HTML rowspan=0 clamped at the inferred head",
+                );
+            }
+            (rows_left > 1).then(|| i64::try_from(rows_left).unwrap_or(i64::MAX))
+        } else {
+            html_span(raw, 65_534)
+        };
+        if let Some(r) = rowspan {
             m.insert("rowspan".into(), r.into());
         }
         let styled = self.cell_marks(id, &mut m, in_head);
@@ -1884,17 +1899,22 @@ impl Cx {
 
     fn rows(&mut self, id: Id, in_head: bool) -> Vec<Value> {
         let group_rows = self.group_rows(id);
-        self.rows_of(&group_rows, in_head)
+        self.rows_of(&group_rows, in_head, group_rows.len())
     }
 
-    fn rows_of(&mut self, group_rows: &[Id], in_head: bool) -> Vec<Value> {
+    fn rows_of(&mut self, group_rows: &[Id], in_head: bool, html_rows_left: usize) -> Vec<Value> {
         let mut out = Vec::new();
         let mut spanned = false;
-        for &r in group_rows {
+        for (index, &r) in group_rows.iter().enumerate() {
             let mut cells = Vec::new();
             for entry in self.dom.elements(r) {
                 if self.dom.is(entry, "th") || self.dom.is(entry, "td") {
-                    let cell = self.table_cell(entry, in_head);
+                    let cell = self.table_cell(
+                        entry,
+                        in_head,
+                        group_rows.len() - index,
+                        html_rows_left - index,
+                    );
                     spanned |= cell.get("rowspan").is_some();
                     cells.push(cell);
                 } else {
@@ -2042,12 +2062,12 @@ impl Cx {
     /// The rows of a body; `lead` splits its leading column-heading rows off into `head_rows`.
     fn body_rows(&mut self, all: &[Id], lead: bool, head_rows: &mut Vec<Value>) -> Vec<Value> {
         if !lead {
-            return self.rows_of(all, false);
+            return self.rows_of(all, false, all.len());
         }
         let split = all.iter().take_while(|&&r| self.heads_columns(r)).count();
         let (lead_rows, rest) = all.split_at(split);
-        *head_rows = self.rows_of(lead_rows, true);
-        let mut rows = self.rows_of(rest, false);
+        *head_rows = self.rows_of(lead_rows, true, all.len());
+        let mut rows = self.rows_of(rest, false, rest.len());
         // C2-M-037: an unscoped `<th>` of a leading all-`<th>` row that stays in the body heads
         // its column.
         for (&tr, row) in rest.iter().zip(&mut rows) {
