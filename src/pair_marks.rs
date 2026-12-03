@@ -7,7 +7,7 @@ fn next(text: &str, at: usize) -> Option<char> {
 fn before(text: &str, at: usize) -> Option<char> {
     text.get(..at)?.chars().next_back()
 }
-fn escaped(text: &str, at: usize) -> bool {
+pub(crate) fn escaped(text: &str, at: usize) -> bool {
     text.get(..at)
         .unwrap_or("")
         .bytes()
