@@ -58,7 +58,7 @@ pub(crate) struct Cx {
     notes: HashMap<String, notes::Note>,
     footnotes: Vec<Value>,
     abbreviations: HashMap<String, Value>,
-    definitions: Vec<(String, Value)>,
+    definitions: keys::Definitions,
     anchor_keys: HashSet<String>,
     templates: HashMap<Id, Vec<Value>>,
     /// C2-H-217: the ordinals of the accepted snippet carriers.
@@ -188,7 +188,7 @@ impl Cx {
             notes: HashMap::new(),
             footnotes: Vec::new(),
             abbreviations: HashMap::new(),
-            definitions: Vec::new(),
+            definitions: keys::Definitions::default(),
             anchor_keys: HashSet::new(),
             templates: HashMap::new(),
             snippet_ordinals: HashSet::new(),
