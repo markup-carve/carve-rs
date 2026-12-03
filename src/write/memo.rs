@@ -356,6 +356,7 @@ impl<'t> GroupMemo<'t> {
         if end != from + 1
             || w.work_chars > w.work_limit.min(w.work_cap)
             || !w.capped_runs.is_empty()
+            || p.ids.iter().any(|n| w.caption_parts.contains_key(n))
         {
             return;
         }
@@ -428,6 +429,37 @@ mod tests {
             );
             assert_eq!(few_runs, many_runs, "{shape}");
         }
+    }
+
+    /// carve-rs#5338: each equal group records its flattened caption block.
+    #[test]
+    fn equal_flattened_captions_report_the_same_losses() {
+        use serde_json::json;
+        let one = "![x](i)\n^ y";
+        let src = [one; 4].join("\n\n") + "\n";
+        let blocks: Vec<_> = (0..4)
+            .map(|k| {
+                let start = k * (one.len() + 2);
+                json!({"type": "paragraph", "role": "image",
+                    "pos": {"startOffset": start, "endOffset": start + one.len()},
+                    "children": [{"type": "image", "src": "i", "alt": "x"}],
+                    "caption": {"type": "caption", "children": [{"type": "div", "children": [
+                        {"type": "paragraph", "children": [{"type": "text", "value": "y"}]}]}]}})
+            })
+            .collect();
+        let doc = json!({"type": "document", "astVersion": "2.0", "children": blocks});
+        let pool = Pool::new();
+        let settings = Settings {
+            source: Some(src.clone()),
+            ..Settings::default()
+        };
+        let (out, losses) = format_view(V::Json(&doc), &pool, Some(&src), &settings);
+        assert_eq!(out, src);
+        let paths: Vec<_> = losses.iter().filter_map(|e| e.path.clone()).collect();
+        let expected: Vec<_> = (0..4)
+            .map(|k| format!("/children/{k}/caption/children/0"))
+            .collect();
+        assert_eq!(paths, expected);
     }
 
     /// An equal text whose tree differs runs its own rounds.

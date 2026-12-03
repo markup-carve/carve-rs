@@ -8,6 +8,7 @@
 
 mod attrs;
 mod blocks;
+mod captions;
 mod carets;
 mod check;
 mod controls;
@@ -1664,6 +1665,7 @@ fn write_tree_once<'t>(
     let written = write_document(&mut w, doc);
     let source = controls::keep_above(&w, written, settings.source.as_deref());
     reference_href::report(&mut w, doc, &source, settings.link_keys.as_deref());
+    captions::report(&mut w);
     (
         source,
         located(doc, &w, settings.text_at),
