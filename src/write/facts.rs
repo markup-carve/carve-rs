@@ -5,6 +5,7 @@
 use super::node::{N, children, classes, id, list, s, span, text, ty};
 use super::state::{Facts, Wrap, Writer};
 use crate::hash::{AddrMap, AddrSet};
+use crate::inline::{Label, label};
 use crate::view::{Arr, V};
 use std::collections::BTreeMap;
 
@@ -612,6 +613,48 @@ fn offset_in(src: &str, part: &str) -> usize {
     (part.as_ptr() as usize).saturating_sub(src.as_ptr() as usize)
 }
 
+/// The end of the label in `raw`, the source from `start` to the end of the reference `node` (C2-L-049). An
+/// attribute value can hold brackets, so it is read forward from the end of the content.
+fn label_end(node: V<'_>, raw: &str, start: usize) -> Option<usize> {
+    let content = if ty(node) == "image" {
+        alt_end(raw, s(node, "alt").unwrap_or(""))
+    } else {
+        let last = children(node).last().and_then(span);
+        last.map_or(1, |(_, end)| end.saturating_sub(start))
+    };
+    let closed_at = |at| match label(raw, at, false) {
+        Label::Ok(_, end) => Some(end),
+        _ => None,
+    };
+    let close = closed_at(content)?;
+    match s(node, "refForm") {
+        Some("shortcut") => Some(close),
+        _ => closed_at(close + 1),
+    }
+}
+
+/// Where the source of `alt` ends in `raw`, whose first byte is the opening bracket. Container prefixes are no
+/// part of `alt`, so a character that does not match is skipped.
+fn alt_end(raw: &str, alt: &str) -> usize {
+    if !alt.contains('\\') && raw.get(1..).is_some_and(|r| r.starts_with(alt)) {
+        return alt.len() + 1;
+    }
+    let mut left = alt.chars().peekable();
+    let mut source = raw.char_indices().skip(1).peekable();
+    while left.peek().is_some() {
+        let Some((_, mut ch)) = source.next() else {
+            break;
+        };
+        if ch == '\\'
+            && let Some((_, escaped)) = source.next_if(|(_, c)| c.is_ascii_punctuation())
+        {
+            ch = escaped;
+        }
+        left.next_if_eq(&ch);
+    }
+    source.peek().map_or(raw.len(), |&(at, _)| at)
+}
+
 fn raw_ref(node: V<'_>, src: &str, quote_depth: usize) -> Option<String> {
     let (start, end) = span(node)?;
     let start = if ty(node) == "image" {
@@ -622,11 +665,7 @@ fn raw_ref(node: V<'_>, src: &str, quote_depth: usize) -> Option<String> {
     let raw = src.get(start..end)?;
     // The brace block is written from the fields; `{:lang}` alone sets no `attrs` (C2-W-048).
     let raw = if node.get("attrs").is_some() || node.get("lang").is_some() {
-        let b = raw.as_bytes();
-        let cut = (0..b.len())
-            .rev()
-            .find(|&p| b.get(p) == Some(&b']') && b.get(p + 1) == Some(&b'{'))?;
-        raw.get(..=cut)?
+        raw.get(..label_end(node, raw, start)?)?
     } else {
         raw
     };
