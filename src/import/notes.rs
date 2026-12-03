@@ -14,11 +14,31 @@ pub(crate) struct Note {
     pub inline: bool,
 }
 
-pub(crate) fn has_footnote_marker(dom: &Dom, id: Id) -> bool {
+fn marked(dom: &Dom, id: Id) -> bool {
     dom.attr(id, "role") == Some("doc-endnotes")
         || dom
             .attr(id, "class")
             .is_some_and(|c| c.split(' ').any(|n| n == "footnotes"))
+}
+
+pub(crate) fn has_footnote_marker(dom: &Dom, id: Id) -> bool {
+    marked(dom, id) && !dom.authored.contains(&id)
+}
+
+/// The Djot note section opens with a rule, and every other section with the
+/// heading whose attributes it carries.
+pub(crate) fn keep_djot_heading_sections(dom: &mut Dom) {
+    let mut pending = dom.children(dom.root).to_vec();
+    while let Some(id) = pending.pop() {
+        if !dom.is(id, "section") {
+            continue;
+        }
+        pending.extend(dom.children(id));
+        let first = dom.children(id).iter().find(|&&c| dom.is_element(c));
+        if marked(dom, id) && !first.is_some_and(|&c| dom.is(c, "hr")) {
+            dom.authored.insert(id);
+        }
+    }
 }
 
 pub(crate) fn is_footnote_section(dom: &Dom, id: Id) -> bool {
