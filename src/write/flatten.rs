@@ -2,6 +2,7 @@
 //! writes a copy of the tree in which the slot holds that text as one paragraph, which gets the escapes of any other
 //! content (carve-js `write-flatten.ts`), and maps the losses of the copy back.
 
+use super::attrs::plain_block;
 use super::captions::Part;
 use super::inline::is_inline_node;
 use super::node::{
@@ -52,7 +53,50 @@ fn is_table_cell(node: V<'_>) -> bool {
     ty(node) == "table_cell"
 }
 
-/// Whether source can hold the blocks of the slot as they are.
+fn is_blank_text(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+}
+
+/// C2-W-116: formatting needs content.
+fn is_left_out(node: V<'_>) -> bool {
+    let needs_content = matches!(
+        ty(node),
+        "emphasis"
+            | "strong"
+            | "underline"
+            | "strike"
+            | "highlight"
+            | "superscript"
+            | "subscript"
+            | "insert"
+            | "delete"
+    );
+    needs_content && children(node).is_empty() && plain_block(node).is_empty()
+}
+
+/// Whether the writer writes nothing for `node` but a blank.
+fn is_blank(node: V<'_>) -> bool {
+    match ty(node) {
+        "text" => attrs(node).is_none() && is_blank_text(text(node)),
+        "soft_break" => attrs(node).is_none(),
+        "small_caps" => children(node).iter().all(is_blank),
+        _ => is_left_out(node),
+    }
+}
+
+/// [`is_blank`] of a node of the paragraph that stands in a slot.
+fn is_blank_out(node: &Out<'_>) -> bool {
+    match node {
+        Out::Text(value) => is_blank_text(value),
+        Out::Break => true,
+        Out::Kept(node) | Out::Parent(node, _) => is_blank(*node),
+        Out::Raw(_) => false,
+    }
+}
+
+/// Whether source can hold the blocks of the slot as they are. C2-B-146: a caption line needs content.
 fn is_spelled(slot: V<'_>) -> bool {
     let blocks = children(slot);
     let Some(block) = blocks.single() else {
@@ -61,7 +105,7 @@ fn is_spelled(slot: V<'_>) -> bool {
     if is_table_cell(slot) {
         ty(block) == "cell_paragraph"
     } else {
-        ty(block) == "paragraph" && !has(block, "caption")
+        ty(block) == "paragraph" && !has(block, "caption") && !children(block).iter().all(is_blank)
     }
 }
 
@@ -292,11 +336,26 @@ impl<'t> Flat<'t> {
             last.truncate(last.trim_end_matches([' ', '\t']).len());
         }
         content.retain(|node| !is_empty_text(node));
+        if !is_table_cell(slot) && content.iter().all(is_blank_out) {
+            self.lose_blanks(&content);
+            content.clear();
+        }
         self.index.insert(id(slot), self.slots.len());
         self.slots.push(Slot {
             node: slot,
             content,
         });
+    }
+
+    /// Reports the nodes of a caption that is left out because all of it is blank.
+    fn lose_blanks(&mut self, content: &[Out<'t>]) {
+        for node in content {
+            if let Out::Kept(node) | Out::Parent(node, _) = node
+                && ty(*node) != "soft_break"
+            {
+                self.lost.push((*node, None));
+            }
+        }
     }
 
     fn slot(&self, node: V<'_>) -> Option<&Slot<'t>> {
