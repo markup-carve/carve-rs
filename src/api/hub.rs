@@ -444,8 +444,27 @@ fn rewrite_gfm_node<'a>(
         NodeValue::BlockQuote if alert_eligible(node, source_lines) => alert(arena, node),
         NodeValue::TaskItem(task) => scope_task(arena, node, task, source_lines),
         NodeValue::LineBreak => tabbed_break(arena, node, source_lines),
+        NodeValue::Paragraph if follows_tight_paragraph(node) => {
+            node.prepend(arena.alloc(NodeValue::HtmlInline("<p>".into()).into()));
+            node.append(arena.alloc(NodeValue::HtmlInline("</p>".into()).into()));
+        }
         _ => {}
     }
+}
+
+/// A footnote definition stood between this paragraph of a tight item and an earlier
+/// one; comrak moves it away and writes both without tags (carve#7486).
+fn follows_tight_paragraph(node: comrak::nodes::Node<'_>) -> bool {
+    use comrak::nodes::NodeValue;
+    let is_paragraph =
+        |n: comrak::nodes::Node<'_>| matches!(n.data.borrow().value, NodeValue::Paragraph);
+    node.previous_sibling().is_some_and(is_paragraph)
+        && node
+            .parent()
+            .and_then(comrak::arena_tree::Node::parent)
+            .is_some_and(
+                |list| matches!(&list.data.borrow().value, NodeValue::List(list) if list.tight),
+            )
 }
 
 fn rewrite_source_node<'a>(
