@@ -175,3 +175,46 @@ fn an_empty_reference_destination_is_known_5221() {
         );
     }
 }
+
+#[test]
+fn a_referenced_heading_keeps_an_id_beside_other_attributes_5405() {
+    for (attrs, losses) in [
+        ("#second .a", 1),
+        (".a .b #second", 1),
+        ("#second k=v title=t", 2),
+    ] {
+        let (source, codes) = import(&format!(
+            "See [T][] and [t][T].\n\n{{{attrs}}}\n# T\n\n[x](#second)\n"
+        ));
+        assert_eq!(
+            source, "See [T](#second) and [t](#second).\n\n{#second}\n= T\n\n[x](#second)\n",
+            "{attrs}"
+        );
+        assert_eq!(codes, vec!["import-attribute-dropped"; losses], "{attrs}");
+    }
+}
+
+#[test]
+fn several_referenced_headings_keep_their_ids_5405() {
+    let (source, _) = import("{#one .a}\n# T\n\n{#two .b}\n# T\n\n{#u .c}\n# U\n\n[T][] [U][]\n");
+    assert_eq!(
+        source,
+        "{#one}\n= T\n\n{#two}\n= T\n\n{#u}\n= U\n\n[T](#one) [U](#u)\n"
+    );
+}
+
+#[test]
+fn a_reference_to_an_authored_id_with_a_space_is_encoded_5405() {
+    for attrs in ["id=\"a b\"", "id=\"a b\" .c"] {
+        let (source, _) = import(&format!("[T][]\n\n{{{attrs}}}\n# T\n"));
+        assert_eq!(source, "[T](#a%20b)\n\n{id=\"a b\"}\n= T\n");
+    }
+}
+
+#[test]
+fn an_empty_heading_with_a_referenced_id_reports_no_marker_5298() {
+    for empty in ["#", "{#s-1}\n#"] {
+        let (_, codes) = import(&format!("{empty}\n\n{{#s-1}}\n# x\n\n[x][]\n"));
+        assert_eq!(codes, ["structure-unspellable"], "{empty}");
+    }
+}
