@@ -3,7 +3,8 @@
 use super::dom::Id;
 use super::inline::ty;
 use super::value::{Map, Value};
-use super::{Cx, Limit, Refused};
+use super::{Code, Cx, Limit, Refused};
+use crate::snippet::expand::{budget_of, copy_cost};
 
 /// What a line end inside an inline element does.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,17 +71,20 @@ fn drop_id(m: &mut Map) {
     }
 }
 
-/// The text a copy of `item` repeats: every string but those of its content.
-fn copied_bytes(item: &Value) -> usize {
-    match item {
-        Value::String(s) => s.len(),
-        Value::Array(items) => items.iter().map(copied_bytes).sum(),
-        Value::Object(m) => m
-            .iter()
-            .filter(|(key, _)| **key != "children")
-            .map(|(_, v)| copied_bytes(v))
-            .sum(),
-        _ => 0,
+/// C2-M-119: what the copies of inline elements at the line ends of stanzas may still cost in one import.
+#[derive(Clone, Copy)]
+pub(crate) struct CopyBudget {
+    left: usize,
+    reported: bool,
+}
+
+impl CopyBudget {
+    /// The budget of an import of `source_len` bytes.
+    pub(crate) fn of(source_len: usize) -> Self {
+        Self {
+            left: budget_of(source_len),
+            reported: false,
+        }
     }
 }
 
@@ -103,47 +107,55 @@ impl Cx {
 
     /// A copy that holds nothing is not written; when none holds anything, C2-M-069 reads the empty element.
     fn split_item(&mut self, mut item: Value, id: Id, out: &mut Vec<Value>) {
-        let held = item
-            .get("children")
-            .and_then(Value::as_array)
-            .map_or(0, |c| c.split(is_break).filter(|p| !p.is_empty()).count());
-        if !self.charge_copies(held.saturating_sub(1), &item) {
-            out.push(item);
-            return;
-        }
         let Some(Value::Array(children)) = item.get_mut("children").map(Value::take) else {
             return;
         };
         let parts = parts_at_breaks(children);
-        if held == 0 {
+        if parts.iter().all(|part| part.children.is_empty()) {
             let empty = line_copy(&item, Vec::new(), true);
             out.extend(self.non_empty(vec![empty], id));
         }
         let mut first = true;
+        let mut cost = None;
         for Part { children, end } in parts {
             if !children.is_empty() {
-                out.push(line_copy(&item, children, first));
+                if first
+                    || self.draw_copy(*cost.get_or_insert_with(|| copy_cost(&item.to_json())), id)
+                {
+                    out.push(line_copy(&item, children, first));
+                } else {
+                    out.extend(children);
+                }
                 first = false;
             }
             out.extend(end);
         }
     }
 
-    /// Whether `count` more copies of `item` fit the caller's `maxNodes` and the text budget; [`super::build`] refuses
-    /// the input where they do not.
-    fn charge_copies(&mut self, count: usize, item: &Value) -> bool {
-        let bytes = count.saturating_mul(copied_bytes(item));
-        if self.spare_nodes.is_some_and(|spare| count > spare) {
-            self.refused = Some(Refused(String::new(), Some(Limit::Nodes)));
-        } else if bytes > self.copy_bytes {
-            self.refused = Some(Refused(
-                "Elements split at the line ends of a line block exceed the derived text budget"
-                    .into(),
-                None,
-            ));
+    /// C2-M-119: draws one copy on the budget of the import; the first copy that does not fit is reported.
+    fn draw_copy(&mut self, cost: usize, id: Id) -> bool {
+        if let Some(left) = self.copy_budget.left.checked_sub(cost) {
+            self.copy_budget.left = left;
+            return self.charge_node();
         }
-        self.spare_nodes = self.spare_nodes.map(|spare| spare.saturating_sub(count));
-        self.copy_bytes = self.copy_bytes.saturating_sub(bytes);
+        if !self.copy_budget.reported {
+            self.copy_budget.reported = true;
+            let tag = self.dom.tag(id).unwrap_or_default();
+            let message = format!(
+                "A line of a stanza keeps its content without <{tag}>: the copies of elements for the lines reached their budget"
+            );
+            self.report(id, Code::StructureRepaired, message);
+        }
+        false
+    }
+
+    /// C2-M-114: whether one more node fits the caller's `maxNodes`; [`super::build`] refuses the input where not.
+    fn charge_node(&mut self) -> bool {
+        match &mut self.spare_nodes {
+            Some(0) => self.refused = Some(Refused(String::new(), Some(Limit::Nodes))),
+            Some(spare) => *spare -= 1,
+            None => {}
+        }
         self.refused.is_none()
     }
 }

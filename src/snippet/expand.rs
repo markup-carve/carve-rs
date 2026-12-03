@@ -332,6 +332,13 @@ impl Copy {
     }
 }
 
+/// C2-N-094: what a copy of `node` costs.
+pub(crate) fn copy_cost(node: &Value) -> usize {
+    let mut copy = Copy::default();
+    copy.node(node);
+    NODE_COST * copy.count + copy.bytes
+}
+
 /// The settings the pass reads.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Settings {

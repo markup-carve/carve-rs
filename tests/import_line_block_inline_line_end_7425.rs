@@ -113,8 +113,8 @@ fn the_copies_stay_within_the_derived_text_budget() {
         ))
     };
     assert!(import(&html(40)).source.len() > 800_000);
-    let refused = api::import_document(&html(10_000), &ImportOptions::default());
-    assert!(matches!(refused, Err(Error::ImportInput { .. })));
+    // C2-M-119: the copies past the budget are not made.
+    assert!(import(&html(10_000)).source.len() < 1_100_000);
 }
 
 #[test]
