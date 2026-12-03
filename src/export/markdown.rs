@@ -1642,13 +1642,13 @@ fn opens_block(text: &str, first: bool) -> bool {
         || (!first && hit(&SETEXT, text))
 }
 
-fn protect_line(line: &str, first: bool) -> String {
+fn protect_line(line: &str, first: bool, table_header: bool) -> String {
     static ORDERED: Re = LazyLock::new(|| Regex::new(r"^\d{1,9}[.)]([ \t]|$)").ok());
     let mut text = hard_break_end(line.trim_matches([' ', '\t']));
     if text.is_empty() {
         return text;
     }
-    if text.starts_with('|') || opens_block(&text, first) {
+    if (table_header && text.starts_with('|')) || opens_block(&text, first) {
         text.insert(0, '\\');
     }
     if let Some(found) = ORDERED.as_ref().and_then(|r| r.find(&text)) {
@@ -1686,12 +1686,19 @@ fn is_delimiter_row(line: &str, above: &str) -> bool {
         })
 }
 
-fn protect_lines(text: &str, reset_on_blank: bool) -> Vec<String> {
+fn protect_lines(text: &str, reset_on_blank: bool, raw_html: bool) -> Vec<String> {
+    let lines: Vec<_> = text.split('\n').collect();
     let mut previous = "";
     let mut first = true;
-    text.split('\n')
-        .map(|line| {
-            let mut written = protect_line(line, first);
+    lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let table_header = raw_html
+                || lines
+                    .get(index + 1)
+                    .is_some_and(|next| is_delimiter_row(next, line));
+            let mut written = protect_line(line, first, table_header);
             if !first && !written.starts_with('\\') && is_delimiter_row(line, previous) {
                 if let Some(at) = written.find('|') {
                     written.insert(at, '\\');
@@ -1712,7 +1719,7 @@ fn paragraph_text(text: &str) -> String {
         (count % 2 == 1).then(|| format!("{}<br>", line.strip_suffix('\\').unwrap_or(line)))
     });
     let text = terminal.as_deref().unwrap_or(text);
-    let lines = protect_lines(text, false);
+    let lines = protect_lines(text, false, false);
     let last = lines.len().saturating_sub(1);
     lines
         .iter()
@@ -2032,7 +2039,12 @@ fn block_raw_block(m: &mut State<'_, '_>, node: &Value) -> R {
         return Ok(String::new());
     }
     m.x.loss(node, "raw-html-escaped", "Escaped raw HTML in Markdown");
-    let text = protect_lines(&escape_raw_html(sv(node, "value").unwrap_or("")), true).join("\n");
+    let text = protect_lines(
+        &escape_raw_html(sv(node, "value").unwrap_or("")),
+        true,
+        true,
+    )
+    .join("\n");
     let text = if m.quote_depth > 0 {
         text.strip_suffix('\n').unwrap_or(&text)
     } else {
@@ -2250,7 +2262,7 @@ fn captioned(
     Ok(format!(
         "{}{separator}{}\n\n",
         trim_end_line(&written),
-        protect_line(&caption_text(m, caption)?, true)
+        protect_line(&caption_text(m, caption)?, true, false)
     ))
 }
 
