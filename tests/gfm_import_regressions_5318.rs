@@ -120,3 +120,16 @@ fn note_on_an_indented_list_continuation_line_is_kept() {
     ]);
 }
 
+// carve-rs#5341: an empty note holds the paragraph of `[^x]: {%%}` (C2-M-063).
+#[test]
+fn empty_note_is_spelled() {
+    check(&[
+        ("X[^x]\n\n[^x]:\n", "X[^x]\n\n[^x]: {%%}\n"),
+        (
+            "[^x]:\n[a]: /u\n\nX[^x]\n",
+            "X[^x]\n\n[^x]: {%%}\n\n[a]: /u\n",
+        ),
+        ("> [^x]:\n\nX[^x]\n", ">\n\nX[^x]\n\n[^x]: {%%}\n"),
+        ("[^x]:\n", "[^x]: {%%}\n"),
+    ]);
+}

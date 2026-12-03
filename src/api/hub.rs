@@ -2794,6 +2794,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         }
         if sink.is_djot {
             restore_djot_notes(children, sink);
+        } else if sink.gfm {
+            // The evidence restores a note after the HTML import filled the empty ones (carve-rs#5341).
+            crate::import::fill_empty_notes(children);
         }
         if let Some(marker) = &sink.djot_space {
             djot_space::restore(children, marker);
