@@ -303,11 +303,24 @@ pub(crate) fn every_node<'r, 'a>(nodes: &'r [Node<'a>], out: &mut Vec<&'r Node<'
 
 /// A node `every_node` gathers.
 pub(crate) fn gathered(n: &Node<'_>) -> bool {
-    n.attrs().is_some()
-        || matches!(
-            n,
-            Node::Link(_) | Node::Image(_) | Node::Xref(_) | Node::Abbreviation(_) | Node::Table(_)
-        )
+    match n {
+        Node::Text(x) => x.attrs.is_some(),
+        Node::SoftBreak(x) => x.attrs.is_some(),
+        Node::HardBreak(x) => x.attrs.is_some(),
+        Node::NonBreakingSpace(x) => x.attrs.is_some(),
+        Node::SmartPunctuation(x) => x.attrs.is_some(),
+        _ => {
+            n.attrs().is_some()
+                || matches!(
+                    n,
+                    Node::Link(_)
+                        | Node::Image(_)
+                        | Node::Xref(_)
+                        | Node::Abbreviation(_)
+                        | Node::Table(_)
+                )
+        }
+    }
 }
 
 thread_local! {
@@ -719,6 +732,16 @@ fn apply<'a>(n: &mut Node<'a>, res: &AddrMap<usize, Res<'a>>, remaining: &mut us
     if depth > crate::resolve::WALK_CAP {
         return;
     }
+    if matches!(
+        n,
+        Node::Text(_)
+            | Node::SoftBreak(_)
+            | Node::HardBreak(_)
+            | Node::NonBreakingSpace(_)
+            | Node::SmartPunctuation(_)
+    ) {
+        return;
+    }
     if !res.is_empty()
         && takes_result(n)
         && let Some(r) = res.get(&std::ptr::from_ref::<Node>(n).addr())
@@ -734,7 +757,16 @@ fn apply<'a>(n: &mut Node<'a>, res: &AddrMap<usize, Res<'a>>, remaining: &mut us
             abbr.expansion = None;
         }
     }
-    n.for_each_child_mut(&mut |c| apply(c, res, remaining, depth + 1));
+    if let Node::Paragraph(p) = n {
+        for c in p.children.iter_mut() {
+            apply(c, res, remaining, depth + 1);
+        }
+        if let Some(caption) = p.caption.as_deref_mut() {
+            apply(caption, res, remaining, depth + 1);
+        }
+    } else {
+        n.for_each_child_mut(&mut |c| apply(c, res, remaining, depth + 1));
+    }
 }
 
 /// The node types `set` writes.

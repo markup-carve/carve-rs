@@ -386,6 +386,15 @@ pub fn slots<'r, 'a>(n: &'r Node<'a>) -> impl Iterator<Item = &'r Node<'a>> {
 /// The slots of [`slots`] as lists, in the same order.
 #[must_use]
 pub fn slot_lists<'r, 'a>(n: &'r Node<'a>) -> [&'r [Node<'a>]; 5] {
+    if let Node::Paragraph(p) = n {
+        return [
+            &[],
+            &*p.children,
+            p.caption.as_deref().map_or(&[], std::slice::from_ref),
+            &[],
+            &[],
+        ];
+    }
     let title: &[Node<'a>] = match n {
         Node::Admonition(x) => x.title.as_deref(),
         Node::Directive(x) => x.title.as_deref(),
