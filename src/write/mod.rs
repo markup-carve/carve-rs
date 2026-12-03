@@ -1541,9 +1541,9 @@ fn write_tree<'t>(
     budget: usize,
     facts: Option<&JsonFacts>,
 ) -> (String, Vec<Entry>) {
-    let flat = (facts.is_none_or(|f| f.block_slots))
-        .then(|| flatten::flatten(doc, pool))
-        .flatten();
+    // A parse gives no such slot.
+    let may_flatten = !matches!(doc, V::Doc(_)) && facts.is_none_or(|f| f.block_slots);
+    let flat = may_flatten.then(|| flatten::flatten(doc, pool)).flatten();
     // The facts of `doc` are not those of its copy.
     let facts = facts.filter(|_| flat.is_none());
     let tree = (doc, flat.as_ref());
