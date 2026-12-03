@@ -27,7 +27,7 @@ fn keeps_a_definition_from_a_converted_list_table() {
 #[test]
 fn keeps_distinct_definitions_from_two_converted_list_tables() {
     let output = markdown(
-        "::: list-table\n- - a^[first]\n  - b\n:::\n\n::: list-table\n- - c^[second]\n  - d\n:::"
+        "::: list-table\n- - a^[first]\n  - b\n:::\n\n::: list-table\n- - c^[second]\n  - d\n:::",
     );
     assert!(output.contains("[^1]: first"), "{output}");
     assert!(output.contains("[^2]: second"), "{output}");
