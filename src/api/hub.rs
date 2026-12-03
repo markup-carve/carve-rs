@@ -284,12 +284,12 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
             }
         }
     }
+    let noted = if gfm {
+        uncalled_notes(&arena, root, read, &options)
+    } else {
+        None
+    };
     if wants_reference_scan(read, gfm) {
-        let noted = if gfm {
-            uncalled_notes(&arena, root, read, &options)
-        } else {
-            None
-        };
         sink.references = super::gfm::collect(root, noted, read, &shields, gfm);
         if reread.text.is_some() {
             sink.references.read_back(|text| reread.read_back(text));
@@ -317,9 +317,8 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
                 "yaml"
             }
         });
-        let called = called_notes(&arena, root, read, &options, &sink.references.notes);
         sink.assessments = assess::collect(
-            called.unwrap_or(root),
+            noted.unwrap_or(root),
             &lines,
             &sink.references.assessed,
             frontmatter,
@@ -404,41 +403,6 @@ fn uncalled_notes<'a>(
             title_positions::restore(noted, read);
             noted
         })
-}
-
-/// Comrak drops a footnote definition nobody calls; micromark keeps it. The
-/// assessments then read a copy that calls every unused note after the input.
-fn called_notes<'a>(
-    arena: &'a comrak::Arena<'a>,
-    root: comrak::nodes::Node<'a>,
-    input: &str,
-    options: &comrak::Options<'_>,
-    notes: &[String],
-) -> Option<comrak::nodes::Node<'a>> {
-    if notes.is_empty() {
-        return None;
-    }
-    let present: std::collections::HashSet<String> = root
-        .descendants()
-        .filter_map(|node| match &node.data.borrow().value {
-            comrak::nodes::NodeValue::FootnoteDefinition(note) => {
-                Some(super::gfm::case_fold(&note.name))
-            }
-            _ => None,
-        })
-        .collect();
-    let calls: Vec<String> = notes
-        .iter()
-        .filter(|key| !present.contains(&super::gfm::case_fold(key)))
-        .map(|key| format!("[^{key}]"))
-        .collect();
-    if calls.is_empty() {
-        return None;
-    }
-    let called = format!("{input}\n\n{}\n", calls.join(" "));
-    let root = comrak::parse_document(arena, &called, options);
-    title_positions::restore(root, input);
-    Some(root)
 }
 
 fn transform_markdown_nodes<'a>(

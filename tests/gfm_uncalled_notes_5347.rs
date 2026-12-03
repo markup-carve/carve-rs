@@ -44,6 +44,14 @@ fn a_contained_note_keeps_every_block() {
 }
 
 #[test]
+fn a_line_that_continues_a_quoted_note_is_no_definition() {
+    check(&[(
+        "- > [^x]: fake\n  > [a]: /u\n\n[a]: /v\n",
+        "- >\n\n[^x]: fake\n  [a]: /u\n\n[a]: /v\n",
+    )]);
+}
+
+#[test]
 fn a_definition_in_the_fence_of_a_note_is_code() {
     check(&[
         (

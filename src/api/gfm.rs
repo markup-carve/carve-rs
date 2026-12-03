@@ -423,12 +423,20 @@ fn note_fence_end(lines: &[&str], from: usize, (mark, run): (char, usize)) -> us
     at
 }
 
+/// The quote markers that open `line`, also behind a list marker.
 fn quote_depth(line: &str) -> usize {
-    line.trim_start()
-        .bytes()
-        .take_while(|b| matches!(b, b'>' | b' '))
-        .filter(|&b| b == b'>')
-        .count()
+    let mut text = line.trim_start();
+    let mut depth = 0;
+    loop {
+        if let Some(after) = text.strip_prefix('>') {
+            depth += 1;
+            text = after.trim_start();
+        } else if let Some(after) = list_marker(text) {
+            text = after.trim_start();
+        } else {
+            return depth;
+        }
+    }
 }
 
 /// A line that cannot continue the paragraph above it: a new list item, a deeper
