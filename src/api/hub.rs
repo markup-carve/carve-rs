@@ -30,6 +30,7 @@ mod title_positions;
 mod www_hosts;
 
 use super::Error;
+pub(super) use numeric_refs::character_reference;
 
 mod reread;
 use crate::import::value::{Value, arr, obj};
@@ -1261,6 +1262,12 @@ struct Destinations {
     values: Vec<String>,
 }
 
+#[derive(Clone, Copy)]
+enum Autolink {
+    Angle,
+    Literal,
+}
+
 /// A literal percent in the authored URL makes the JS importer keep other
 /// decoded URL scalars literal. Percent signs in labels and titles do not.
 fn inline_destination_has_percent(raw: &str) -> bool {
@@ -1387,8 +1394,14 @@ impl Destinations {
             let start = at(pos.start.line, pos.start.column);
             let end = at(pos.end.line, pos.end.column);
             let opener = start.and_then(|s| read.as_bytes().get(s));
-            let autolink = !matches!(opener, Some(b'[' | b'!'));
-            if !autolink && let Some((s, e)) = start.zip(end) {
+            let autolink = match opener {
+                Some(b'[' | b'!') => None,
+                Some(b'<') => Some(Autolink::Angle),
+                _ => Some(Autolink::Literal),
+            };
+            if autolink.is_none()
+                && let Some((s, e)) = start.zip(end)
+            {
                 Self::untrim(node, read, s, e);
             }
             let raw = start.zip(end).and_then(|(s, e)| read.get(s..=e));
@@ -1422,7 +1435,7 @@ impl Destinations {
     fn hold<'a>(
         &mut self,
         node: &'a comrak::nodes::AstNode<'a>,
-        autolink: bool,
+        autolink: Option<Autolink>,
         reference: bool,
         authored_percent: bool,
         numeric_marker: Option<char>,
@@ -1435,10 +1448,10 @@ impl Destinations {
         let (NodeValue::Link(link) | NodeValue::Image(link)) = &mut data.value else {
             return;
         };
-        let value = if autolink {
-            autolink_destination(&link.url, in_table)
-        } else {
-            authored_destination(&link.url, in_table)
+        let value = match autolink {
+            Some(Autolink::Literal) => literal_autolink_destination(&link.url, in_table),
+            Some(Autolink::Angle) => angle_autolink_destination(&link.url, in_table),
+            None => authored_destination(&link.url, in_table),
         };
         let value = if let Some(marker) = numeric_marker.filter(|_| !reference && !authored_percent)
         {
@@ -1481,24 +1494,38 @@ impl Destinations {
     }
 }
 
-/// An autolink's URL as carve-js writes it: a bracket after an even run of
-/// backslashes, a table pipe and a non-ASCII space are encoded.
-fn autolink_destination(url: &str, in_table: bool) -> String {
+/// A literal autolink's URL as carve-js writes it: a bracket after an even run
+/// of backslashes is encoded too.
+fn literal_autolink_destination(url: &str, in_table: bool) -> String {
     let mut out = String::with_capacity(url.len());
     let mut slashes = 0;
     for ch in url.chars() {
         match ch {
             '[' if slashes % 2 == 0 => out.push_str("%5B"),
             ']' if slashes % 2 == 0 => out.push_str("%5D"),
-            '|' if in_table => out.push_str("%7C"),
-            c if c.is_ascii_control() || (c.is_whitespace() && !c.is_ascii()) => {
-                percent_encode(&mut out, c);
-            }
-            c => out.push(c),
+            c => push_autolink_char(&mut out, c, in_table),
         }
         slashes = if ch == '\\' { slashes + 1 } else { 0 };
     }
     out
+}
+
+/// An angle autolink keeps its authored brackets (carve#7476).
+fn angle_autolink_destination(url: &str, in_table: bool) -> String {
+    let mut out = String::with_capacity(url.len());
+    for ch in url.chars() {
+        push_autolink_char(&mut out, ch, in_table);
+    }
+    out
+}
+
+/// 0.1 encoded every space, a non-ASCII one included (carve-js#5844).
+fn push_autolink_char(out: &mut String, ch: char, in_table: bool) {
+    if ch.is_control() || ch.is_whitespace() || (in_table && ch == '|') {
+        percent_encode(out, ch);
+    } else {
+        out.push(ch);
+    }
 }
 
 fn percent_encode(out: &mut String, ch: char) {

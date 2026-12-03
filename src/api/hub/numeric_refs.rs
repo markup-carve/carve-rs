@@ -2,8 +2,9 @@
 //! The replacement has the same source width, so Comrak's positions still
 //! identify the authored text. Restore it after Comrak writes HTML.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::OnceLock;
 
 struct Reference {
     start: usize,
@@ -204,14 +205,8 @@ fn decoded_source(source: &str) -> String {
             continue;
         }
         output.push_str(&source[cursor..at]);
-        if let Some(reference) = Reference::at(source, at) {
-            let ch = char::from_u32(reference.point)
-                .filter(|&ch| ch != '\0')
-                .unwrap_or('\u{FFFD}');
-            output.push(ch);
-            cursor = reference.end;
-        } else if let Some((value, end)) = named_reference(source, at) {
-            output.push_str(value);
+        if let Some((value, end)) = character_reference(source, at) {
+            output.push_str(&value);
             cursor = end;
         } else {
             output.push('&');
@@ -222,14 +217,33 @@ fn decoded_source(source: &str) -> String {
     output
 }
 
-fn named_reference(source: &str, at: usize) -> Option<(&'static str, usize)> {
+/// The text of the `CommonMark` character reference at the `&` at `at`, and its end.
+pub(in crate::api) fn character_reference(source: &str, at: usize) -> Option<(String, usize)> {
+    if let Some(reference) = numeric_at(source, at) {
+        let ch = char::from_u32(reference.point)
+            .filter(|&ch| ch != '\0')
+            .unwrap_or('\u{FFFD}');
+        return Some((ch.to_string(), reference.end));
+    }
     let tail = source.get(at..)?;
     let end = tail.bytes().take(34).position(|byte| byte == b';')? + 1;
-    let entity = tail.get(..end)?;
-    entities::ENTITIES
-        .iter()
-        .find(|entry| entry.entity == entity)
-        .map(|entry| (entry.characters, at + end))
+    let value = named_references().get(tail.get(..end)?)?;
+    Some(((*value).to_owned(), at + end))
+}
+
+fn numeric_at(source: &str, at: usize) -> Option<Reference> {
+    source.get(at..)?.starts_with("&#").then_some(())?;
+    Reference::at(source, at)
+}
+
+fn named_references() -> &'static HashMap<&'static str, &'static str> {
+    static NAMED: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    NAMED.get_or_init(|| {
+        entities::ENTITIES
+            .iter()
+            .map(|entry| (entry.entity, entry.characters))
+            .collect()
+    })
 }
 
 /// A marker is unavailable if one decoding pass can make the scalar itself,

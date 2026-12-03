@@ -672,15 +672,15 @@ fn node_source<'a>(source: &'a str, starts: &[usize], pos: Sourcepos) -> Option<
     source.get(start..end)
 }
 
-/// An angle autolink whose text reads back as written: no character reference,
-/// backslash or backtick, which Carve's autolink cannot spell (carve-js
-/// `spelledAsAutolink`).
+/// C2-I-124: an angle autolink whose body Carve does not read as one stays a
+/// link (carve-js `spelledAsAutolink`).
 fn spelled_as_autolink(raw: &str, label: &str) -> bool {
     raw.strip_prefix('<')
         .and_then(|r| r.strip_suffix('>'))
         .is_some_and(|inner| inner == label)
-        && !label.contains(['\\', '`'])
         && !label.contains("](")
+        && matches!(crate::inline::angle(raw, 0),
+            Some(crate::inline::Angle::Autolink { end, .. }) if end == raw.len())
 }
 
 fn visible_label(node: Node<'_>) -> String {
@@ -858,37 +858,29 @@ fn is_alert_label(label: &str) -> bool {
     )
 }
 
-/// Backslash escapes, then character references, as an HTML text node reads them.
+/// Backslash escapes and character references in one pass, as `CommonMark`
+/// reads them: an escaped `&` stays literal (carve#7028).
 fn decoded(value: &str) -> String {
-    if !value.contains('&') {
-        return unescape(value);
-    }
-    // One pass, as GFM reads them: an escaped `&` stays literal (carve#7028).
-    let mut html = String::with_capacity(value.len() + 8);
-    let mut chars = value.chars();
-    while let Some(c) = chars.next() {
-        let c = match (c, chars.clone().next()) {
-            ('\\', Some(next)) if next.is_ascii_punctuation() => {
-                chars.next();
-                if next == '&' {
-                    html.push_str("&amp;");
-                    continue;
-                }
-                next
-            }
-            _ => c,
-        };
-        if c == '<' {
-            html.push_str("&lt;");
+    let mut out = String::with_capacity(value.len());
+    let mut at = 0;
+    while let Some(c) = value.get(at..).and_then(|rest| rest.chars().next()) {
+        let next = value.as_bytes().get(at + 1);
+        if c == '\\'
+            && let Some(escaped) = next.filter(|next| next.is_ascii_punctuation())
+        {
+            out.push(char::from(*escaped));
+            at += 2;
+        } else if c == '&'
+            && let Some((text, end)) = super::hub::character_reference(value, at)
+        {
+            out.push_str(&text);
+            at = end;
         } else {
-            html.push(c);
+            out.push(c);
+            at += c.len_utf8();
         }
     }
-    let dom = crate::import::parse::fragment(&format!("<span>{html}</span>"));
-    dom.children(dom.root)
-        .iter()
-        .map(|&child| dom.plain(child))
-        .collect()
+    out
 }
 
 /// A Carve key is raw label text: the brackets and backslashes the unescaped label holds are escaped again.
