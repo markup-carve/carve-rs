@@ -194,12 +194,12 @@ fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]
 fn resolve_reference_keys(evidence: &mut Evidence) {
     let mut keys = HashMap::new();
     for definition in &evidence.definitions {
-        keys.entry(note_fold(&unescape(&definition.key)))
+        keys.entry(label_key(&unescape(&definition.key)))
             .or_insert(definition.key.as_str());
     }
     for entry in &mut evidence.media {
         if let Some(key) = entry.key.as_mut()
-            && let Some(&written) = keys.get(&note_fold(&unescape(key)))
+            && let Some(&written) = keys.get(&label_key(&unescape(key)))
         {
             entry.plain_key = Some(unescape(written));
             written.clone_into(key);
@@ -252,7 +252,7 @@ fn scan_definitions(
             definition.href.clone(),
         ));
         at += definition.source.lines().count().saturating_sub(1);
-        if seen.insert(definition.key.to_lowercase()) {
+        if seen.insert(case_fold(&definition.key)) {
             definitions.push(definition);
         }
     }
@@ -386,7 +386,7 @@ fn inline_unspellable_definitions(evidence: &mut Evidence) {
         if !spellable_definition(definition) {
             definition.inline = true;
             let empty_title = definition.tooltip.as_deref() == Some("");
-            inline.insert(definition.key.to_lowercase(), empty_title);
+            inline.insert(case_fold(&definition.key), empty_title);
         }
     }
     if inline.is_empty() {
@@ -396,7 +396,7 @@ fn inline_unspellable_definitions(evidence: &mut Evidence) {
         let found = entry
             .key
             .as_ref()
-            .and_then(|key| inline.get(&key.to_lowercase()));
+            .and_then(|key| inline.get(&case_fold(key)));
         if let Some(&empty_title) = found {
             entry.key = None;
             entry.form = None;
@@ -1119,15 +1119,23 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence, math: bool
     restore_note_labels(children, evidence);
 }
 
-/// A note label as GFM matches it: whitespace folded, case folded.
-fn note_fold(label: &str) -> String {
-    label
+/// A label as GFM matches it: whitespace folded, case folded.
+pub(super) fn label_key(label: &str) -> String {
+    let label = label
         .split([' ', '\t', '\n', '\r'])
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
-        .join(" ")
-        .to_uppercase()
-        .to_lowercase()
+        .join(" ");
+    case_fold(&label)
+}
+
+/// The full Unicode case fold `CommonMark` matches labels with; `ẞ` folds to `ss`.
+pub(super) fn case_fold(label: &str) -> String {
+    if label.is_ascii() {
+        label.to_ascii_lowercase()
+    } else {
+        caseless::default_case_fold_str(label)
+    }
 }
 
 /// The HTML note section lists notes by first reference; the top-level
@@ -1144,12 +1152,12 @@ fn order_notes_by_source(children: &mut [Value], evidence: &Evidence) {
     }
     let mut ranks: HashMap<String, usize> = HashMap::new();
     for (index, (key, _)) in evidence.notes.iter().enumerate() {
-        ranks.entry(note_fold(key)).or_insert(index);
+        ranks.entry(label_key(key)).or_insert(index);
     }
     let rank = |node: &Value| {
         let key = percent_decode(node["key"].as_str().unwrap_or(""));
         ranks
-            .get(&note_fold(&key))
+            .get(&label_key(&key))
             .copied()
             .unwrap_or(evidence.notes.len())
     };
@@ -1178,7 +1186,7 @@ fn restore_note_labels(children: &mut [Value], evidence: &Evidence) {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
-        labels.entry(note_fold(key)).or_insert(folded);
+        labels.entry(label_key(key)).or_insert(folded);
     }
     // A table cell keeps an encoded bare `|`, which would split the cell; a
     // label that escapes it stays as written (carve#7255).
@@ -1193,7 +1201,7 @@ fn restore_note_labels(children: &mut [Value], evidence: &Evidence) {
         if node.is_object()
             && matches!(node["type"].as_str(), Some("footnote" | "footnote_ref"))
             && let Some(key) = node["key"].as_str()
-            && let Some(label) = labels.get(&note_fold(&percent_decode(key)))
+            && let Some(label) = labels.get(&label_key(&percent_decode(key)))
         {
             node.set("key", label.clone());
         }
@@ -1209,7 +1217,7 @@ fn restore_note_labels(children: &mut [Value], evidence: &Evidence) {
 }
 
 fn in_table_cell(children: &[Value], label: &str) -> bool {
-    let folded = note_fold(label);
+    let folded = label_key(label);
     let mut pending: Vec<(&Value, bool)> = children.iter().map(|child| (child, false)).collect();
     while let Some((node, in_table)) = pending.pop() {
         let in_table = in_table || node["type"] == "table";
@@ -1217,7 +1225,7 @@ fn in_table_cell(children: &[Value], label: &str) -> bool {
             && node["type"] == "footnote_ref"
             && node["key"]
                 .as_str()
-                .is_some_and(|key| note_fold(&percent_decode(key)) == folded)
+                .is_some_and(|key| label_key(&percent_decode(key)) == folded)
         {
             return true;
         }
@@ -1237,13 +1245,13 @@ fn restore_unused_notes(children: &mut Vec<Value>, evidence: &Evidence, math: bo
         .iter()
         .filter(|child| child.get("type").and_then(Value::as_str) == Some("footnote"))
         .filter_map(|child| child.get("key").and_then(Value::as_str))
-        .map(str::to_lowercase)
+        .map(case_fold)
         .collect();
     let missing: Vec<&str> = evidence
         .notes
         .iter()
         .map(|(key, _)| key.as_str())
-        .filter(|key| !present.contains(&key.to_lowercase()))
+        .filter(|key| !present.contains(&case_fold(key)))
         .collect();
     if missing.is_empty() {
         return;
@@ -1275,7 +1283,7 @@ fn restore_unused_notes(children: &mut Vec<Value>, evidence: &Evidence, math: bo
         let fresh = node["type"] == "footnote"
             && node["key"]
                 .as_str()
-                .is_some_and(|key| present.insert(key.to_lowercase()));
+                .is_some_and(|key| present.insert(case_fold(key)));
         if fresh {
             children.push(node.clone());
         }
@@ -1293,14 +1301,14 @@ pub(super) fn restore_expansion_references(children: &mut [Value], source: &str)
     let keys: HashMap<String, &str> = evidence
         .definitions
         .iter()
-        .map(|definition| (definition.key.to_lowercase(), definition.key.as_str()))
+        .map(|definition| (case_fold(&definition.key), definition.key.as_str()))
         .collect();
     let mut media = evidence.media.clone();
     // The key is spelled as its definition writes it; a collapsed reference
     // then spelled otherwise than its label needs the full form.
     for entry in &mut media {
         if let Some(key) = entry.key.as_mut()
-            && let Some(written) = keys.get(&key.to_lowercase())
+            && let Some(written) = keys.get(&case_fold(key))
             && key != written
         {
             (*written).clone_into(key);

@@ -41,7 +41,7 @@ struct Line<'v> {
 struct State<'r> {
     at: usize,
     deferred: Vec<Value>,
-    references: &'r super::super::gfm::Evidence,
+    references: &'r crate::api::gfm::Evidence,
     /// The document's definition sources by label key, read on first use.
     definitions: Option<Definitions>,
 }
@@ -344,18 +344,6 @@ fn definitions_for_line(
     parsed_definitions(&formatted_source(&candidate.raw, line, definitions))
 }
 
-/// A label as micromark identifies it: whitespace collapsed, case folded.
-fn label_key(label: &str) -> String {
-    label
-        .split([' ', '\t', '\n', '\r'])
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-        .to_uppercase()
-        .to_lowercase()
-}
-
 fn definitions_by_label(sources: &[String]) -> Definitions {
     let mut found = Definitions::new();
     for source in sources {
@@ -363,7 +351,9 @@ fn definitions_by_label(sources: &[String]) -> Definitions {
             .as_ref()
             .and_then(|re| re.captures(source))
             .and_then(|c| c.get(1))
-            .map_or_else(String::new, |label| label_key(label.as_str()));
+            .map_or_else(String::new, |label| {
+                crate::api::gfm::label_key(label.as_str())
+            });
         found.entry(key).or_default().push(source.clone());
     }
     found
@@ -377,7 +367,10 @@ fn with_references(source: &str, definitions: &Definitions) -> Option<String> {
         .as_ref()
         .into_iter()
         .flat_map(|re| re.captures_iter(source))
-        .filter_map(|c| c.get(1).map(|label| label_key(label.as_str())));
+        .filter_map(|c| {
+            c.get(1)
+                .map(|label| crate::api::gfm::label_key(label.as_str()))
+        });
     for key in labels.chain(std::iter::once(String::new())) {
         for entry in definitions.get(&key).into_iter().flatten() {
             if !used.contains(&entry.as_str()) {
@@ -502,7 +495,7 @@ fn restore_children(
 pub(crate) fn restore(
     children: &mut Vec<Value>,
     evidence: &[Evidence],
-    references: &super::super::gfm::Evidence,
+    references: &crate::api::gfm::Evidence,
 ) {
     if !evidence
         .iter()
@@ -608,7 +601,7 @@ fn formatted_expansion(value: &str, definitions: &Definitions) -> Option<String>
     let imported = match &referenced {
         Some(source) => super::super::import::import_document_edited(&html, |tree| {
             if let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) {
-                super::super::gfm::restore_expansion_references(children, source);
+                crate::api::gfm::restore_expansion_references(children, source);
             }
         }),
         None => {
