@@ -66,6 +66,7 @@ fn walk<'t>(
     found: &mut Vec<(N<'t>, usize)>,
     carets: &mut Vec<N<'t>>,
 ) {
+    let lines = carets.len();
     super::carets::caret_lines(node, carets);
     if is_inline_parent(node)
         && children(node)
@@ -95,6 +96,9 @@ fn walk<'t>(
             walk(w, child, run, found, carets);
         }
     });
+    if ty(node) == "caption" && super::carets::starts_caption(node, carets.get(lines)) {
+        carets.remove(lines);
+    }
 }
 
 /// Whether a text node below `value` holds a byte of [`is_asked_byte`]; a JSON tree without one asks for no escape.

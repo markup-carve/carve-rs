@@ -191,6 +191,11 @@ impl GroupMarks {
     }
 }
 
+/// A table below a cell or a caption is written as text (`flatten.rs`), so it takes no marks.
+fn is_slot(node: V<'_>) -> bool {
+    matches!(node.ty().as_str(), Some("table_cell" | "caption"))
+}
+
 fn mark_tables(
     node: &mut Value,
     path: &str,
@@ -223,6 +228,9 @@ fn mark_tables(
             }
             rows_out.push((row_path, from));
         }
+    }
+    if is_slot(V::Json(node)) {
+        return;
     }
     match node {
         Value::Object(map) => {
@@ -285,7 +293,7 @@ fn needs_marks(node: V<'_>) -> bool {
     if let Some(items) = node.as_array() {
         return items.iter().any(needs_marks);
     }
-    if !node.is_object() {
+    if !node.is_object() || is_slot(node) {
         return false;
     }
     // A typed node's other views (positions, attrs, markers, scalars) hold no node.

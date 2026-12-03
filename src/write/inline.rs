@@ -3,7 +3,7 @@
 //! content places the lines.
 
 use super::attrs::{BlockParts, brace_block, plain_block, quoted_ticks};
-use super::node::{N, attrs, children, has, id, is_inline_parent, s, text, ty, written_inlines};
+use super::node::{N, attrs, children, has, id, s, text, ty, written_inlines};
 use super::state::{Writer, lose, trim_end};
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
@@ -381,7 +381,7 @@ fn edge_mark(node: V<'_>, mark: char) -> bool {
         })
 }
 
-fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
+pub fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
     nodes.iter().collect()
 }
 
@@ -1359,49 +1359,8 @@ fn children_only<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     if ty(node) == "small_caps" {
         mark_lost_content(w, node);
     }
-    if let Some(fallback) = super::node::list(node, "fallback") {
-        return write_inlines(w, &refs(fallback), flags);
-    }
-    write_slot_block(w, node, flags, write_inlines)
-}
-
-/// The content of `node` in a slot of inline content, where `leaf` writes inline children.
-pub fn write_slot_block<'t>(
-    w: &mut Writer<'t>,
-    node: N<'t>,
-    flags: u32,
-    leaf: fn(&mut Writer<'t>, &[N<'t>], u32) -> String,
-) -> String {
-    if is_inline_parent(node) {
-        leaf(w, &refs(children(node)), flags)
-    } else {
-        write_block_content(w, children(node), flags)
-    }
-}
-
-/// C2-W-012: the contents of former blocks with a space between them. A part that ends a line needs none.
-pub fn join_blocks(parts: &[String]) -> String {
-    let mut out = String::new();
-    for part in parts.iter().filter(|part| !part.is_empty()) {
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push(' ');
-        }
-        out.push_str(part);
-    }
-    out
-}
-
-/// The blocks `nodes` in a slot of inline content. A line comment would take the block behind it, so it is left out.
-fn write_block_content<'t>(w: &mut Writer<'t>, nodes: Arr<'t>, flags: u32) -> String {
-    let mut parts = Vec::new();
-    for node in nodes {
-        if ty(node) == "comment" && s(node, "form") != Some("braced") {
-            lose(w, node, None);
-        } else {
-            parts.push(write_inline(w, node, flags));
-        }
-    }
-    join_blocks(&parts)
+    let kids = super::node::list(node, "fallback").unwrap_or_else(|| children(node));
+    write_inlines(w, &refs(kids), flags)
 }
 
 fn inline_extension<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
@@ -1524,6 +1483,46 @@ fn own_misc<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
         "ruby" => ruby_node(w, node, flags),
         _ => return None,
     })
+}
+
+/// Whether a node of type `kind` has a spelling in inline content.
+pub fn is_inline_node(kind: &str) -> bool {
+    const KINDS: [&str; 33] = [
+        "abbreviation",
+        "autolink",
+        "caption_number",
+        "citation_group",
+        "code",
+        "comment",
+        "critic_comment",
+        "delete",
+        "emphasis",
+        "footnote_ref",
+        "hard_break",
+        "highlight",
+        "image",
+        "inline_extension",
+        "inline_footnote",
+        "insert",
+        "link",
+        "literal_inline",
+        "math",
+        "mention",
+        "non_breaking_space",
+        "raw_inline",
+        "ruby",
+        "small_caps",
+        "smart_punctuation",
+        "snippet_use",
+        "soft_break",
+        "span",
+        "strike",
+        "strong",
+        "subscript",
+        "superscript",
+        "symbol",
+    ];
+    KINDS.binary_search(&kind).is_ok() || matches!(kind, "tag" | "text" | "underline" | "xref")
 }
 
 fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {

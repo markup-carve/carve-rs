@@ -62,7 +62,7 @@ pub fn from_layout(layout: V<'_>) -> Vec<Entry> {
         .collect()
 }
 
-fn node_at<'t>(doc: N<'t>, path: &str) -> Option<N<'t>> {
+pub(super) fn node_at<'t>(doc: N<'t>, path: &str) -> Option<N<'t>> {
     super::node::pointer(doc, path).filter(|v| v.get("type").is_some())
 }
 

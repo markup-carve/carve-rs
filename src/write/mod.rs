@@ -16,6 +16,7 @@ mod counter;
 mod extension;
 mod facts;
 pub(crate) use facts::locate_wraps;
+mod flatten;
 mod inline;
 mod kinds;
 mod leaf;
@@ -811,6 +812,8 @@ pub(crate) struct JsonFacts {
     caret_link: bool,
     /// A table cell has a `span` field.
     span_marks: bool,
+    /// A caption or a table cell holds blocks that source cannot hold ([`flatten::is_block_slot`]).
+    block_slots: bool,
     /// [`json_estimate`]
     estimate: usize,
     /// The count of each [`COUNTED`] node type, for the GFM import assessments (carve#7059).
@@ -917,6 +920,7 @@ impl JsonFacts {
             counts: false,
             caret_link: false,
             span_marks: false,
+            block_slots: false,
             estimate: 0,
             nodes: [0; COUNTED.len()],
         }
@@ -960,6 +964,7 @@ impl JsonFacts {
                         .any(|pair| pair.item(1).as_str().is_some_and(|v| v.contains('\n')))
                 });
         }
+        self.block_slots = self.block_slots || flatten::is_block_slot(node, kind);
         match kind {
             "text" => {
                 if let Some(text) = field("value").and_then(V::as_str) {
@@ -1536,8 +1541,14 @@ fn write_tree<'t>(
     budget: usize,
     facts: Option<&JsonFacts>,
 ) -> (String, Vec<Entry>) {
-    let (source, entries, (verbatim, first_spent)) = write_tree_once(
-        doc,
+    // A parse gives no such slot.
+    let may_flatten = !matches!(doc, V::Doc(_)) && facts.is_none_or(|f| f.block_slots);
+    let flat = may_flatten.then(|| flatten::flatten(doc, pool)).flatten();
+    // The facts of `doc` are not those of its copy.
+    let facts = facts.filter(|_| flat.is_none());
+    let tree = (doc, flat.as_ref());
+    let first = write_tree_once(
+        tree,
         pool,
         settings,
         budget,
@@ -1545,7 +1556,14 @@ fn write_tree<'t>(
         (true, false),
         usize::MAX,
     );
-    if !has_loss(&entries) {
+    let Written {
+        source,
+        entries,
+        lost,
+        verbatim,
+        spent: first_spent,
+    } = first;
+    if !lost {
         return (source, entries);
     }
     // The fallback writes share a repair budget of twice the work the first one spent.
@@ -1560,11 +1578,10 @@ fn write_tree<'t>(
         if left == 0 {
             break;
         }
-        let (again, again_entries, (_, spent)) =
-            write_tree_once(doc, pool, settings, budget, facts, mode, left);
-        left = left.saturating_sub(spent);
-        if !has_loss(&again_entries) && formats_to_itself(&again, settings) {
-            return (again, again_entries);
+        let again = write_tree_once(tree, pool, settings, budget, facts, mode, left);
+        left = left.saturating_sub(again.spent);
+        if !again.lost && formats_to_itself(&again.source, settings) {
+            return (again.source, again.entries);
         }
     }
     (source, entries)
@@ -1602,18 +1619,31 @@ fn formats_to_itself(source: &str, settings: &Settings) -> bool {
     !has_loss(&losses) && again == source
 }
 
-/// One write of `doc`. With `tree_refs` the rounds write each reference from the tree and each group takes the
-/// verbatim texts after them; with `report` they report the constructs behind a stop. Also returned: whether the
-/// sidecar recorded any verbatim text, and the repair work spent.
+/// The result of one write.
+struct Written {
+    source: String,
+    entries: Vec<Entry>,
+    /// The write lost something besides the blocks that were flattened before it.
+    lost: bool,
+    /// The sidecar recorded a verbatim text.
+    verbatim: bool,
+    /// The repair work spent.
+    spent: usize,
+}
+
+/// One write of `supplied`, from its copy in `flat` where there is one. With `tree_refs` the rounds write each
+/// reference from the tree and each group takes the verbatim texts after them; with `report` they report the
+/// constructs behind a stop.
 fn write_tree_once<'t>(
-    doc: V<'t>,
+    (supplied, flat): (V<'t>, Option<&(flatten::Flat<'t>, V<'t>)>),
     pool: &'t Pool,
     settings: &Settings,
     budget: usize,
     facts: Option<&JsonFacts>,
     (tree_refs, report): (bool, bool),
     cap: usize,
-) -> (String, Vec<Entry>, (bool, usize)) {
+) -> Written {
+    let doc = flat.map_or(supplied, |(_, copy)| *copy);
     let mut w = Writer::new(pool, settings.align_tables);
     w.work_limit = budget;
     w.work_cap = cap;
@@ -1646,7 +1676,9 @@ fn write_tree_once<'t>(
     w.track_reference_hrefs = !settings.parsed_source;
     #[cfg(test)]
     WRITTEN_BLOCKS.with(|count| count.set(count.get() + children(doc).len()));
-    if let Some(entries) = &settings.layout {
+    if let Some((flat, copy)) = flat {
+        flat.prepare(&mut w, *copy, supplied, settings.layout.as_deref());
+    } else if let Some(entries) = &settings.layout {
         facts::read(&mut w, doc, entries);
     }
     read_abbreviations(&mut w, doc);
@@ -1665,12 +1697,23 @@ fn write_tree_once<'t>(
     let written = write_document(&mut w, doc);
     let source = controls::keep_above(&w, written, settings.source.as_deref());
     reference_href::report(&mut w, doc, &source, settings.link_keys.as_deref());
-    captions::report(&mut w);
-    (
+    let lost = !w.sp.losses.is_empty();
+    if let Some((flat, copy)) = flat {
+        flat.restore(&mut w, *copy, supplied);
+        captions::report(&mut w);
+    }
+    let entries = located(supplied, &w, settings.text_at);
+    Written {
         source,
-        located(doc, &w, settings.text_at),
-        (verbatim, w.work_chars),
-    )
+        lost: if flat.is_some() {
+            lost
+        } else {
+            has_loss(&entries)
+        },
+        entries,
+        verbatim,
+        spent: w.work_chars,
+    }
 }
 
 /// Past this many references a group whose verbatim texts do not read back together keeps the rest from the tree.
