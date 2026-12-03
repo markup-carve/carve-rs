@@ -4,20 +4,15 @@
 //! finished tree is resolved and the marked links take the native id.
 
 use crate::import::value::{Map, Value};
-use crate::jotdown::{AttributeKind, AttributeValue, Container, Event, LinkType, SpanLinkType};
+use crate::jotdown::{
+    AttributeKind, AttributeValue, Attributes, Container, Event, LinkType, SpanLinkType,
+};
 use std::collections::HashMap;
-
-/// What a marker id resolves to after the import.
-enum Target {
-    /// The heading keeps an authored id.
-    Authored(String),
-    /// The heading takes a generated id; the jotdown id is the fallback.
-    Generated(String),
-}
 
 #[derive(Default)]
 pub(crate) struct Refs {
-    targets: HashMap<String, Target>,
+    /// The jotdown id behind each marker id, the fallback for the generated one.
+    targets: HashMap<String, String>,
 }
 
 fn is_heading_link<'e>(event: &'e Event<'_>) -> Option<&'e str> {
@@ -29,7 +24,15 @@ fn is_heading_link<'e>(event: &'e Event<'_>) -> Option<&'e str> {
     }
 }
 
+/// Whether djot.js reads an id here; an empty one is none.
+fn has_id(attrs: &Attributes<'_>) -> bool {
+    attrs
+        .get_value("id")
+        .is_some_and(|id| id.parts().any(|part| !part.is_empty()))
+}
+
 /// Gives each heading a reference names a marker id and points those links at it.
+/// A heading with an authored id keeps it, and so do its links.
 pub(super) fn mark(events: &mut [Event<'_>], input: &str) -> Option<Refs> {
     let mut by_id: HashMap<String, Option<String>> = events
         .iter()
@@ -44,7 +47,13 @@ pub(super) fn mark(events: &mut [Event<'_>], input: &str) -> Option<Refs> {
         prefix.push('-');
     }
     let mut refs = Refs::default();
+    // A section that opens at a heading holds its id.
+    let mut section = None;
     for event in events.iter_mut() {
+        if let Event::Start(Container::Section { .. }, attrs) = event {
+            section = Some(attrs);
+            continue;
+        }
         let Event::Start(
             Container::Heading {
                 id,
@@ -56,20 +65,19 @@ pub(super) fn mark(events: &mut [Event<'_>], input: &str) -> Option<Refs> {
         else {
             continue;
         };
+        let section = section.take();
+        if has_id(attrs) || section.as_deref().is_some_and(has_id) {
+            continue;
+        }
         let Some(slot @ None) = by_id.get_mut(id.as_ref()) else {
             continue;
         };
         let marker = format!("{prefix}{}", refs.targets.len());
-        let target = if let Some(authored) = attrs.get_value("id") {
-            Target::Authored(authored.to_string())
-        } else {
-            attrs.push((
-                AttributeKind::Pair { key: "id".into() },
-                AttributeValue::from(marker.clone()),
-            ));
-            Target::Generated(id.to_string())
-        };
-        refs.targets.insert(marker.clone(), target);
+        section.unwrap_or(attrs).push((
+            AttributeKind::Pair { key: "id".into() },
+            AttributeValue::from(marker.clone()),
+        ));
+        refs.targets.insert(marker.clone(), id.to_string());
         *slot = Some(marker);
     }
     for event in events.iter_mut() {
@@ -100,13 +108,12 @@ pub(crate) fn restore(tree: &mut Value, refs: &Refs) {
         }
     }
     rewrite_links(tree, &|marker| {
-        Some(match refs.targets.get(marker)? {
-            Target::Authored(id) => id.replace('\0', "\u{FFFD}"),
-            Target::Generated(old) => ids
-                .get(marker)
+        let old = refs.targets.get(marker)?;
+        Some(
+            ids.get(marker)
                 .cloned()
                 .unwrap_or_else(|| old.replace('\0', "\u{FFFD}")),
-        })
+        )
     });
 }
 
