@@ -852,18 +852,15 @@ impl Cx {
         }
     }
 
-    fn is_note_ref(&self, id: Id) -> bool {
-        self.dom.is(id, "a")
-            && (self.dom.attr(id, "role") == Some("doc-noteref")
-                || self.dom.has(id, "data-footnote-ref"))
-    }
-
     /// C2-M-062: a `<sup>` that only holds a note reference, or whose first
     /// class is `footnote-ref`, is that reference alone.
     fn note_sup(&mut self, id: Id) -> Option<Vec<Value>> {
+        if notes::is_authored_markup(&self.dom, id) {
+            return None;
+        }
         let nodes = self.kids(id);
         if let [only] = nodes.as_slice()
-            && self.is_note_ref(*only)
+            && notes::is_note_ref(&self.dom, *only)
         {
             return self.footnote_inline(*only);
         }
@@ -875,7 +872,7 @@ impl Cx {
             .elements(id)
             .into_iter()
             .find(|&c| self.dom.is(c, "a"))?;
-        if self.is_note_ref(anchor) {
+        if notes::is_note_ref(&self.dom, anchor) {
             return self.footnote_inline(anchor);
         }
         let key = footnote_key(self.dom.attr(anchor, "href").unwrap_or(""));
@@ -890,7 +887,7 @@ impl Cx {
         if notes::is_backlink(&self.dom, id) {
             return Some(Vec::new());
         }
-        if !self.is_note_ref(id) {
+        if !notes::is_note_ref(&self.dom, id) {
             return None;
         }
         if self.dropped_mark(id) {

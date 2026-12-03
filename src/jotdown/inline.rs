@@ -218,7 +218,8 @@ struct AttributesState {
 #[derive(Clone)]
 enum AttributesElementType {
     Container { e_placeholder: usize },
-    Autolink { enter_index: usize },
+    /// Attributes of an element whose events are all pushed.
+    Ahead { enter_index: usize },
     Word,
 }
 
@@ -612,7 +613,7 @@ impl<'s> Parser<'s> {
             self.store_attributes.push(attrs);
             let attr_event = Event {
                 kind: EventKind::Attributes {
-                    container: matches!(state.elem_ty, AttributesElementType::Container { .. } | AttributesElementType::Autolink { .. }),
+                    container: matches!(state.elem_ty, AttributesElementType::Container { .. } | AttributesElementType::Ahead { .. }),
                     attrs: attr_index,
                 },
                 span: self.input.span.clone(),
@@ -628,7 +629,7 @@ impl<'s> Parser<'s> {
                     let last = self.events.len() - 1;
                     self.events[last].span.end = self.input.span.end;
                 }
-                AttributesElementType::Autolink { enter_index } => {
+                AttributesElementType::Ahead { enter_index } => {
                     self.events.insert(enter_index, attr_event);
                     let last = self.events.len() - 1;
                     self.events[last].span.end = self.input.span.end;
@@ -678,7 +679,7 @@ impl<'s> Parser<'s> {
                 self.push(EventKind::Exit(Autolink(url)));
                 if self.input.peek().is_some_and(|t| matches!(t.kind, lex::Kind::Open(Delimiter::Brace))) {
                     return self
-                        .ahead_attributes(AttributesElementType::Autolink { enter_index }, false)
+                        .ahead_attributes(AttributesElementType::Ahead { enter_index }, false)
                         .or(Some(Continue));
                 }
                 return Some(Continue);
@@ -769,7 +770,14 @@ impl<'s> Parser<'s> {
                     self.push_sp(EventKind::Str, start..start + 1);
                     self.input.span.start = start + 1;
                 }
-                return Some(self.push(EventKind::Atom(FootnoteReference { label })));
+                let enter_index = self.events.len();
+                self.push(EventKind::Atom(FootnoteReference { label }));
+                if self.input.peek().is_some_and(|t| matches!(t.kind, lex::Kind::Open(Delimiter::Brace))) {
+                    return self
+                        .ahead_attributes(AttributesElementType::Ahead { enter_index }, false)
+                        .or(Some(Continue));
+                }
+                return Some(Continue);
             }
         }
         None

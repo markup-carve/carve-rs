@@ -42,8 +42,9 @@ static EMPTY: NodeData = NodeData {
 pub(crate) struct Dom {
     pub nodes: Vec<NodeData>,
     pub root: Id,
-    /// Djot sections whose footnote marker the author gave the heading (carve#7549).
-    pub authored: HashSet<Id>,
+    /// For a bridged format, the elements its renderer wrote as note markup. The footnote roles, classes
+    /// and data attributes of any other element are the author's (carve#7549, carve#7561).
+    pub note_markup: Option<HashSet<Id>>,
 }
 
 const VOID: &[&str] = &[

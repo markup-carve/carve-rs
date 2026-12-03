@@ -1,6 +1,7 @@
 //! An HTML renderer that takes an iterator of [`Event`]s and emits HTML.
 
 use crate::jotdown::Alignment;
+use crate::jotdown::Attributes;
 use crate::jotdown::Container;
 use crate::jotdown::CowStr;
 use crate::jotdown::Event;
@@ -38,7 +39,8 @@ where
 }
 
 /// Render HTML for the Carve Djot import bridge, retaining authored footnote keys.
-pub(crate) fn render_to_string_for_import<'s, I>(events: I, nested_marker: &str) -> String
+/// Also says whether authored markup in it could be read as note markup (carve#7561).
+pub(crate) fn render_to_string_for_import<'s, I>(events: I, nested_marker: &str) -> (String, bool)
 where
     I: Iterator<Item = Event<'s>>,
 {
@@ -48,7 +50,7 @@ where
     renderer.carve_footnote_labels = true;
     renderer.footnotes.keep_unreferenced = true;
     renderer.push_events(events, &mut s).unwrap();
-    s
+    (s, renderer.note_like)
 }
 
 #[derive(Clone)]
@@ -324,6 +326,19 @@ pub struct Renderer<'s> {
     link_spans: Vec<bool>,
     /// The attribute that writes a nested link as a span.
     nested_marker: String,
+    /// Open superscripts.
+    superscripts: usize,
+    /// The output holds authored markup that could be read as note markup.
+    note_like: bool,
+}
+
+/// Whether an importer could take an element with this attribute for note markup.
+fn is_note_like(key: &str, value: &str) -> bool {
+    (key.eq_ignore_ascii_case("role") && value.contains("doc-"))
+        || (key.eq_ignore_ascii_case("class") && value.contains("footnote"))
+        || key
+            .get(..13)
+            .is_some_and(|k| k.eq_ignore_ascii_case("data-footnote"))
 }
 
 /// carve#7237: the attribute that writes a nested link as a span, which the
@@ -363,6 +378,8 @@ impl<'s> Renderer<'s> {
             carve_footnote_labels: false,
             link_spans: Vec::new(),
             nested_marker: String::new(),
+            superscripts: 0,
+            note_like: false,
         }
     }
 
@@ -497,7 +514,10 @@ impl<'s> Renderer<'s> {
                     Container::Table => out.write_str("<table")?,
                     Container::TableRow { .. } => out.write_str("<tr")?,
                     Container::Section { .. } => out.write_str("<section")?,
-                    Container::Div { .. } => out.write_str("<div")?,
+                    Container::Div { class } => {
+                        self.note_like |= is_note_like("class", class);
+                        out.write_str("<div")?;
+                    }
                     Container::Paragraph => {
                         // carve-rs#5306: attributes need the element to reach the importer.
                         self.bare_paragraph =
@@ -547,7 +567,10 @@ impl<'s> Renderer<'s> {
                         return Ok(());
                     }
                     Container::Subscript => out.write_str("<sub")?,
-                    Container::Superscript => out.write_str("<sup")?,
+                    Container::Superscript => {
+                        self.superscripts += 1;
+                        out.write_str("<sup")?;
+                    }
                     Container::Insert => out.write_str("<ins")?,
                     Container::Delete => out.write_str("<del")?,
                     Container::Strong => out.write_str("<strong")?,
@@ -559,6 +582,7 @@ impl<'s> Renderer<'s> {
                 let mut id_written = false;
                 let mut class_written = false;
                 for (a, v) in attrs.unique_pairs() {
+                    self.note_like = self.note_like || is_note_like(a, &v.to_string());
                     write!(out, r#" {a}=""#)?;
                     v.parts().try_for_each(|part| write_attr(part, out))?;
                     match a {
@@ -676,9 +700,7 @@ impl<'s> Renderer<'s> {
                         if self.bare_paragraph {
                             return Ok(());
                         }
-                        if !self.footnotes.in_epilogue() {
-                            out.write_str("</p>")?;
-                        }
+                        out.write_str("</p>")?;
                     }
                     Container::Heading { level, .. } => write!(out, "</h{level}>")?,
                     Container::TableCell { head: false, .. } => out.write_str("</td>")?,
@@ -713,7 +735,10 @@ impl<'s> Renderer<'s> {
                         self.raw = Raw::None;
                     }
                     Container::Subscript => out.write_str("</sub>")?,
-                    Container::Superscript => out.write_str("</sup>")?,
+                    Container::Superscript => {
+                        self.superscripts = self.superscripts.saturating_sub(1);
+                        out.write_str("</sup>")?;
+                    }
                     Container::Insert => out.write_str("</ins>")?,
                     Container::Delete => out.write_str("</del>")?,
                     Container::Strong => out.write_str("</strong>")?,
@@ -729,16 +754,13 @@ impl<'s> Renderer<'s> {
                 Raw::Other => {}
             },
             // Escaped brackets in an alt note label survive as authored scalar text.
-            Event::FootnoteReference(label) => {
+            Event::FootnoteReference(label, attrs) => {
                 if self.img_alt_text > 0 && (label.contains('[') || label.ends_with('\\')) {
                     write_attr(&label, out)?;
                 } else if self.img_alt_text == 0 {
                     let number = self.footnotes.reference(label);
-                    write!(
-                        out,
-                        r##"<a id="fnref{}" href="#fn{}" role="doc-noteref"><sup>{}</sup></a>"##,
-                        number, number, number
-                    )?;
+                    self.note_like |= self.superscripts > 0;
+                    self.render_reference(number, &attrs, out)?;
                 }
             }
             Event::Symbol(sym) => write!(out, ":{sym}:")?,
@@ -792,6 +814,32 @@ impl<'s> Renderer<'s> {
         Ok(())
     }
 
+    /// An authored id replaces the generated one, which would otherwise win as the first of two.
+    fn render_reference<W>(
+        &mut self,
+        number: usize,
+        attrs: &Attributes<'s>,
+        out: &mut W,
+    ) -> std::fmt::Result
+    where
+        W: std::fmt::Write,
+    {
+        out.write_str("<a id=\"")?;
+        match attrs.get_value("id") {
+            Some(id) => write_attr(&id.to_string(), out)?,
+            None => write!(out, "fnref{number}")?,
+        }
+        write!(out, r##"" href="#fn{number}" role="doc-noteref""##)?;
+        for (key, value) in attrs.unique_pairs().filter(|(key, _)| *key != "id") {
+            let value = value.to_string();
+            self.note_like |= is_note_like(key, &value);
+            write!(out, r#" {key}=""#)?;
+            write_attr(&value, out)?;
+            out.write_char('"')?;
+        }
+        write!(out, "><sup>{number}</sup></a>")
+    }
+
     fn render_epilogue<W>(&mut self, out: &mut W) -> std::fmt::Result
     where
         W: std::fmt::Write,
@@ -821,28 +869,13 @@ impl<'s> Renderer<'s> {
                 }
                 out.write_char('>')?;
 
-                let mut unclosed_para = false;
+                // The importer drops backlinks, so none is written.
                 for e in events.into_iter().flatten() {
                     if matches!(&e, Event::Blankline | Event::Escape) {
                         continue;
                     }
-                    if unclosed_para {
-                        // not a footnote, so no need to add href before para close
-                        out.write_str("</p>")?;
-                    }
-                    self.render_event(e.clone(), out)?;
-                    unclosed_para = matches!(e, Event::End(Container::Paragraph { .. }))
-                        && !self.bare_paragraph;
+                    self.render_event(e, out)?;
                 }
-                if !unclosed_para {
-                    // create a new paragraph
-                    self.block(out, 0)?;
-                    out.write_str("<p>")?;
-                }
-                write!(
-                    out,
-                    "<a href=\"#fnref{number}\" role=\"doc-backlink\">\u{21A9}\u{FE0E}</a></p>",
-                )?;
 
                 self.block(out, 0)?;
                 out.write_str("</li>")?;
@@ -1007,7 +1040,7 @@ impl<'s> Footnotes<'s> {
                         Event::End(Container::Image(..)) => images = images.saturating_sub(1),
                         _ => {}
                     }
-                    if let Event::FootnoteReference(label) = event
+                    if let Event::FootnoteReference(label, _) = event
                         && images == 0
                         && seen.insert(label.clone())
                     {
@@ -1045,11 +1078,6 @@ impl<'s> Footnotes<'s> {
     /// Returns `true` if any reference has been encountered.
     fn reference_encountered(&self) -> bool {
         !self.references.is_empty()
-    }
-
-    /// Returns `true` if within the epilogue, i.e. if any footnotes have been pulled.
-    fn in_epilogue(&self) -> bool {
-        self.number > 0
     }
 
     /// Add a footnote reference.

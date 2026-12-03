@@ -103,6 +103,8 @@ pub(crate) struct Sink {
     /// Dollar math is read, with the 0.1 rules (carve#7155).
     math: Math,
     djot_heading_refs: Option<djot_heading_refs::Refs>,
+    /// The Djot HTML holds authored markup the importer could read as note markup (carve#7561).
+    pub(super) djot_note_like: bool,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +126,11 @@ impl Sink {
 pub(crate) fn prepare_carriers(parsed: &mut crate::import::Parsed, input: &str, sink: &mut Sink) {
     if let Some(marker) = &sink.djot_nested_links {
         restore_nested_links(parsed, marker);
+    }
+    if sink.djot_note_like {
+        crate::import::notes::settle_djot_notes(parsed.dom_mut());
+    }
+    if sink.djot_note_like || sink.djot_nested_links.is_some() {
         return;
     }
     definition_carriers::prepare(parsed, input, sink);
@@ -2559,7 +2566,10 @@ fn render_djot_events(
             record_djot_note_positions(events.iter(), sink);
         }
     }
-    crate::jotdown::html::render_to_string_for_import(events.into_iter(), marker)
+    let (html, note_like) =
+        crate::jotdown::html::render_to_string_for_import(events.into_iter(), marker);
+    sink.djot_note_like = note_like;
+    html
 }
 
 /// References in alt text call no note (see the jotdown renderer).
@@ -2574,7 +2584,7 @@ impl DjotImageState {
         match event {
             Event::Start(Container::Image(..), _) => self.depth += 1,
             Event::End(Container::Image(..)) => self.depth = self.depth.saturating_sub(1),
-            Event::FootnoteReference(_) => return self.depth == 0,
+            Event::FootnoteReference(..) => return self.depth == 0,
             _ => {}
         }
         true
@@ -2632,7 +2642,7 @@ fn record_djot_note_positions<'e, 's>(
             Event::ThematicBreak(_) => {
                 record_djot_break(&mut blocks, flow_depth, &note_stack);
             }
-            Event::FootnoteReference(label) => {
+            Event::FootnoteReference(label, _) => {
                 if let Some(note) = note_stack.last() {
                     note_refs
                         .entry(note.clone())

@@ -550,7 +550,7 @@ fn plain_text(node: &[Spanned<'_>], input: &str, notes: bool) -> String {
     for (index, (event, span)) in inner.iter().enumerate() {
         match event {
             Event::Str(s) => text.push_str(s),
-            Event::FootnoteReference(label) if notes => text.push_str(label),
+            Event::FootnoteReference(label, _) if notes => text.push_str(label),
             Event::Softbreak | Event::Hardbreak => text.push('\n'),
             Event::Ellipsis
             | Event::EnDash
