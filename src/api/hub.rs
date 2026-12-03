@@ -377,13 +377,15 @@ fn called_notes<'a>(
     let present: std::collections::HashSet<String> = root
         .descendants()
         .filter_map(|node| match &node.data.borrow().value {
-            comrak::nodes::NodeValue::FootnoteDefinition(note) => Some(note.name.to_lowercase()),
+            comrak::nodes::NodeValue::FootnoteDefinition(note) => {
+                Some(super::gfm::case_fold(&note.name))
+            }
             _ => None,
         })
         .collect();
     let calls: Vec<String> = notes
         .iter()
-        .filter(|(key, _)| !present.contains(&key.to_lowercase()))
+        .filter(|(key, _)| !present.contains(&super::gfm::case_fold(key)))
         .map(|(key, _)| format!("[^{key}]"))
         .collect();
     if calls.is_empty() {
@@ -1061,11 +1063,7 @@ fn cell_note<'a>(
 }
 
 fn label_fold(label: &str) -> String {
-    label
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
+    super::gfm::case_fold(&label.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// The folded labels of the note definitions, which a table cell's reference
@@ -1156,7 +1154,7 @@ fn drop_repeated_notes<'a>(root: &'a comrak::nodes::AstNode<'a>) {
         let NodeValue::FootnoteDefinition(def) = &node.data.borrow().value else {
             continue;
         };
-        let name = def.name.to_lowercase();
+        let name = super::gfm::case_fold(&def.name);
         if def.total_references == 0 {
             first.entry(name).or_insert(node);
         } else {
@@ -1199,7 +1197,7 @@ fn rename_references<'a>(root: &'a comrak::nodes::AstNode<'a>, folded: &str, lab
     use comrak::nodes::NodeValue;
     for node in root.descendants() {
         if let NodeValue::FootnoteReference(note) = &mut node.data.borrow_mut().value
-            && note.name.to_lowercase() == folded
+            && super::gfm::case_fold(&note.name) == folded
         {
             note.name = label.to_string();
         }

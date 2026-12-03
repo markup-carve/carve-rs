@@ -16,15 +16,6 @@ static CELL_NOTE: LazyLock<Option<Regex>> =
 /// Byte ranges of the input.
 type Ranges = Vec<(usize, usize)>;
 
-fn label_key(label: &str) -> String {
-    label
-        .split([' ', '\t', '\n', '\r'])
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase()
-}
-
 fn line_starts(input: &str) -> Vec<usize> {
     std::iter::once(0)
         .chain(input.match_indices('\n').map(|(at, _)| at + 1))
@@ -131,7 +122,8 @@ fn cell_ranges(
     ranges: &mut Ranges,
 ) {
     let spans = code_spans(content);
-    let key_of = |&(s, e): &(usize, usize)| label_key(input.get(s..e).unwrap_or_default());
+    let key_of =
+        |&(s, e): &(usize, usize)| crate::api::gfm::label_key(input.get(s..e).unwrap_or_default());
     for found in pattern.captures_iter(content) {
         let (Some(whole), Some(raw)) = (found.get(0), found.get(1)) else {
             continue;
@@ -142,12 +134,12 @@ fn cell_ranges(
         {
             continue;
         }
-        let decoded = label_key(&raw.as_str().replace("\\|", "|"));
+        let decoded = crate::api::gfm::label_key(&raw.as_str().replace("\\|", "|"));
         // comrak already pairs a definition that spells the pipe bare.
         if defs.iter().any(|d| key_of(d) == decoded) {
             continue;
         }
-        let fold = label_key(raw.as_str());
+        let fold = crate::api::gfm::label_key(raw.as_str());
         if let Some(&def) = defs.iter().find(|d| key_of(d) == fold) {
             ranges.push((start + raw.start(), start + raw.end()));
             ranges.push(def);
