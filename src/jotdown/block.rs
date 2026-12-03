@@ -1470,11 +1470,13 @@ impl<'s> IdentifiedBlock<'s> {
     }
 
     /// djot.js `\[([^\]\r\n]*)\]:[ \t]*([^ \t\r\n]*)[\r\n]`: the rest of the
-    /// opening line is one destination token at most.
+    /// opening line is one destination token at most. Not upstream (carve#7495): spaces
+    /// and tabs may follow it.
     fn link_definition_line(label: &str, rest: &str) -> bool {
         let token = rest.trim_start_matches([' ', '\t']);
         let end = token.find([' ', '\t', '\r', '\n']).unwrap_or(token.len());
-        !label.contains(['\r', '\n']) && matches!(token[end..].chars().next(), None | Some('\r' | '\n'))
+        let after = token[end..].trim_start_matches([' ', '\t']);
+        !label.contains(['\r', '\n']) && matches!(after.chars().next(), None | Some('\r' | '\n'))
     }
 
     fn is_thematic_break(chars: std::str::Chars) -> bool {
