@@ -1039,11 +1039,7 @@ fn source_form_reads_back(w: &mut Writer<'_>, node: V<'_>, spelling: &str) -> bo
     };
     let chunk = super::check::Chunk::new(probe);
     let parsed = children(chunk.parse(w)).first();
-    if w.extensions.is_empty() {
-        super::extension::source_core_equivalent(w, node, parsed)
-    } else {
-        parsed.is_some_and(|p| super::node::trees_equal(node, p))
-    }
+    super::extension::source_core_equivalent(w, node, parsed)
 }
 
 fn write_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {

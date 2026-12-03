@@ -1045,11 +1045,11 @@ fn finish(
 /// renderer writes for it (C2-A-124). The qualified nodes a claim makes in
 /// its slots, as the tabs of a group, are lowered too.
 pub(crate) fn core_fallbacks(node: &mut Map<String, Value>) {
-    if let Some(fallback) = node
-        .get_mut("fallback")
-        .filter(|fallback| holds_core_extension(fallback))
-    {
-        lower_core_extensions(fallback);
+    if let Some(fallback) = node.get_mut("fallback") {
+        unclaim(fallback);
+        if holds_core_extension(fallback) {
+            lower_core_extensions(fallback);
+        }
     }
     let Some(Value::Object(slots)) = node.get_mut("slots") else {
         return;
@@ -1064,6 +1064,36 @@ pub(crate) fn core_fallbacks(node: &mut Map<String, Value>) {
                 core_fallbacks(child);
             }
         }
+    }
+}
+
+/// Gives each claimed node below `value` as its own fallback: the tabs of a claimed body are claimed after their content.
+pub(crate) fn unclaim(value: &mut Value) {
+    match value {
+        Value::Array(items) => {
+            if items.iter().any(is_claimed) {
+                let nodes = std::mem::take(items).into_iter();
+                *items = nodes.flat_map(own_fallback).collect();
+            }
+            items.iter_mut().for_each(unclaim);
+        }
+        Value::Object(map) => map.values_mut().for_each(unclaim),
+        _ => {}
+    }
+}
+
+fn is_claimed(node: &Value) -> bool {
+    node.as_object().is_some_and(is_extension)
+        && node["name"].as_str().is_some_and(|name| name.contains('.'))
+}
+
+fn own_fallback(mut node: Value) -> Vec<Value> {
+    if !is_claimed(&node) {
+        return vec![node];
+    }
+    match node.get_mut("fallback").map(Value::take) {
+        Some(Value::Array(fallback)) => fallback,
+        _ => Vec::new(),
     }
 }
 

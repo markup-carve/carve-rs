@@ -180,7 +180,9 @@ fn from_json_in(
     out.lint.heading_ids = out.options.heading_ids;
     out.lint.extensions.clone_from(&out.extensions);
     out.write.render = out.options.clone();
-    out.write.extensions.clone_from(&out.extensions);
+    // The host of the call claims every enabled extension; the writer reads back tabs alone.
+    let tabs = |name: &&String| matches!(name.as_str(), "carve.tabs" | "carve.tab");
+    out.write.extensions = out.extensions.iter().filter(tabs).cloned().collect();
     Ok(out)
 }
 

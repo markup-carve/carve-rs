@@ -7,7 +7,10 @@ use super::blocks::is_claimable_name;
 use super::node::{children, classes, has, s, trees_equal, ty};
 use super::state::Writer;
 use super::{Definition, SourceScope};
-use crate::view::{Arr, V};
+use crate::api::standard::plain_text;
+use crate::block::line::Cursor;
+use crate::block::shapes::div_opener;
+use crate::view::V;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -29,6 +32,27 @@ fn source_lines(body: &str) -> Vec<&str> {
     lines
 }
 
+/// The offsets of the title between the quotes of a div opener.
+fn title_span(opener: &str) -> Option<(usize, usize)> {
+    div_opener(&Cursor::new(opener, 0))?.1.title
+}
+
+/// Whether an opener reads the whole of `title` between its quotes.
+fn stands_in_quotes(title: &str) -> bool {
+    let opener = format!("::: \"{title}\"");
+    !title.contains('\n') && title_span(&opener).is_some_and(|(_, end)| end + 1 == opener.len())
+}
+
+/// The title of a block source form on its opener, or `None` where the opener cannot hold it.
+/// C2-B-120: the title of a div is inline content, recorded as it stands between the quotes; a fence title is text.
+fn spelled_title(source: V<'_>, div: bool) -> Option<String> {
+    match s(source, "title") {
+        None => Some(String::new()),
+        Some(title) if !div => Some(format!(" {}", quoted(title, false))),
+        Some(title) => stands_in_quotes(title).then(|| format!(" \"{title}\"")),
+    }
+}
+
 /// C2-X-027: the block source form of `source` without attributes, or `None` where it has none.
 pub fn source_spelling(source: V<'_>) -> Option<String> {
     let form = s(source, "form")?;
@@ -42,16 +66,17 @@ pub fn source_spelling(source: V<'_>) -> Option<String> {
     if form == "leaf" {
         return Some(format!("::{name}[{body}]\n"));
     }
-    let lines = source_lines(body);
-    let (mark, gap) = if form == "div" {
-        (b':', " ")
-    } else {
-        (b'`', "")
-    };
+    let div = form == "div";
+    let title = spelled_title(source, div)?;
+    let mut lines = source_lines(body);
+    // The writer gives an empty div a blank line.
+    if div && lines.is_empty() {
+        lines.push("");
+    }
+    let (mark, gap) = if div { (b':', " ") } else { (b'`', "") };
     let run = char::from(mark)
         .to_string()
         .repeat(MIN_RUN.max(longest_bare_run(lines.iter().copied(), mark) + 1));
-    let title = s(source, "title").map_or(String::new(), |t| format!(" {}", quoted(t, false)));
     let label = s(source, "groupLabel").map_or(String::new(), |l| format!(" [{l}]"));
     let mut out = format!("{run}{gap}{name}{title}{label}\n");
     for line in lines {
@@ -67,14 +92,36 @@ fn is_canonical_text(text: &str, scope: &SourceScope) -> bool {
     super::format_in_scope(text, &scope.of_text(text)).is_some_and(|f| f == text)
 }
 
-/// C2-X-026: whether the writer gives the content of `source` back unchanged. The content of a fence is its text.
+/// Whether `title` is words that no inline construct reads, so their spelling is canonical.
+fn is_plain_title(title: &str) -> bool {
+    let mut words = title
+        .split(' ')
+        .map(|word| word.strip_suffix([',', '.', ':', '?', '!']).unwrap_or(word));
+    words.all(|word| !word.is_empty() && word.chars().all(char::is_alphanumeric))
+}
+
+/// C2-X-026: whether the writer gives the title and the content of `source` back unchanged. The content of a fence is
+/// its text.
 fn is_canonical(source: V<'_>, spelling: &str, scope: &SourceScope) -> bool {
-    match s(source, "form") {
-        Some("fence") => true,
-        Some("div") if is_canonical_text(s(source, "body").unwrap_or(""), scope) => true,
-        // A line that is a definition in a document is text in a div.
-        _ => is_canonical_text(spelling, scope),
+    let form = s(source, "form");
+    if form == Some("fence") {
+        return true;
     }
+    let body = s(source, "body").unwrap_or("");
+    let title = s(source, "title").filter(|title| !is_plain_title(title));
+    if title.is_none() && form == Some("div") && is_canonical_text(body, scope) {
+        return true;
+    }
+    // A line that is a definition in a document is text in a div.
+    if is_canonical_text(spelling, scope) {
+        return true;
+    }
+    // The run of a source form can be longer than the one the writer gives, so a title is checked on its own.
+    title.is_some_and(|title| {
+        let name = s(source, "name").unwrap_or("");
+        is_canonical_text(body, scope)
+            && is_canonical_text(&format!("::: {name} \"{title}\"\n\n:::\n"), scope)
+    })
 }
 
 /// Whether the content of the source form of `node` is canonical Carve in a document that defines `scope`.
@@ -112,12 +159,17 @@ impl CoreSources {
 }
 
 /// C2-X-023: a core readback of the source form is allowed only for its canonical content.
+/// C2-X-005: enabled tabs read back claimed.
 pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<'_>>) -> bool {
     let Some(actual) = actual else { return false };
     match ty(expected) {
         // C2-X-023: the inline form reads back as the core inline extension of that name.
         "inline_extension" => {
             core_inline(w, expected).is_some_and(|core| trees_equal(&core, actual))
+        }
+        "block_extension" if reads_back_claimed(w, expected) => {
+            trees_equal(expected, actual)
+                || with_core_sources(w, expected).is_some_and(|e| trees_equal(&e, actual))
         }
         "block_extension" => core_block(w, expected).is_some_and(|core| {
             let name = expected.get("source").and_then(|x| s(x, "name"));
@@ -153,7 +205,8 @@ fn core_block(w: &Writer<'_>, node: V<'_>) -> Option<Rc<Value>> {
         if !is_canonical(source, &spelling, &scope) {
             return None;
         }
-        let parsed = super::parse_in_scope(&spelling, &scope)?;
+        let mut parsed = super::parse_in_scope(&spelling, &scope)?;
+        apply_claims(&mut parsed, &w.extensions, &spelling, &scope);
         match json_kids(&parsed) {
             [core] => Some(core.clone()),
             _ => None,
@@ -205,13 +258,20 @@ fn core_inline(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     Some(Value::Object(core))
 }
 
+/// Whether the readback of `w` claims `node` (C2-X-005): it claims the enabled tabs, and no other extension.
+fn reads_back_claimed(w: &Writer<'_>, node: V<'_>) -> bool {
+    !w.extensions.is_empty() && matches!(s(node, "name"), Some("carve.tabs" | "carve.tab"))
+}
+
 /// `tree` with each extension that has a source form replaced by the core
 /// node it reads back as, or `None` when it has none.
 pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>) -> Option<Value> {
     fn walk(w: &Writer<'_>, v: &mut Value, changed: &mut bool) {
         let core = match ty(&*v) {
             "inline_extension" => core_inline(w, V::Json(v)),
-            "block_extension" => attributed_core_block(w, V::Json(v)),
+            "block_extension" if !reads_back_claimed(w, V::Json(v)) => {
+                attributed_core_block(w, V::Json(v))
+            }
             _ => None,
         };
         if let Some(core) = core {
@@ -319,10 +379,6 @@ fn claim_tree(v: &mut Value, source: &str, scope: &SourceScope) -> bool {
     used
 }
 
-fn plain(nodes: Arr<'_>) -> String {
-    super::node::plain_text(nodes)
-}
-
 fn remaining_attrs(node: &Value) -> Option<Value> {
     let attrs = node.get("attrs")?.as_object()?;
     let rest: Vec<Value> = attrs
@@ -346,37 +402,39 @@ fn remaining_attrs(node: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
-/// C2-X-026: the body of a div source form, written in its context.
-fn source_body(node: &Value, scope: &SourceScope) -> String {
+/// C2-X-024, C2-X-026: the source record of the div `node`, its title and its body as the written `text` spells them.
+pub(crate) fn div_record(text: &str, node: V<'_>, name: &str) -> Option<Value> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let open = lines.iter().position(|l| l.starts_with(":::"))?;
+    let opener = lines.get(open)?;
+    let run = opener.get(..opener.bytes().take_while(|&b| b == b':').count())?;
+    let close = lines.iter().rposition(|l| *l == run)?;
+    let mut body = lines.get(open + 1..close)?.join("\n");
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    let mut source = serde_json::Map::new();
+    source.insert("form".into(), "div".into());
+    source.insert("name".into(), name.into());
+    if has(node, "title") {
+        let title = title_span(opener).and_then(|(start, end)| opener.get(start..end));
+        source.insert("title".into(), title.unwrap_or("").into());
+    }
+    if let Some(label) = s(node, "groupLabel") {
+        source.insert("groupLabel".into(), label.into());
+    }
+    source.insert("body".into(), body.into());
+    Some(Value::Object(source))
+}
+
+/// The source record of a div, written in its context.
+fn div_source(node: &Value, name: &str, scope: &SourceScope) -> Option<Value> {
     let doc = serde_json::json!({"type": "document", "astVersion": "2.0", "children": [node]});
     let text = super::write_value(&doc, &scope.of_tree(V::Json(node)).settings()).0;
-    let lines: Vec<&str> = text.split('\n').collect();
-    let Some(opener) = lines.iter().position(|l| l.starts_with(":::")) else {
-        return String::new();
-    };
-    let run: String = lines.get(opener).map_or(":::".into(), |l| {
-        l.chars().take_while(|&c| c == ':').collect()
-    });
-    let close = lines.iter().rposition(|l| *l == run).unwrap_or(opener);
-    let body = lines
-        .get(opener + 1..close)
-        .map_or(String::new(), |b| b.join("\n"));
-    if body.is_empty() { body } else { body + "\n" }
+    div_record(&text, V::Json(node), name)
 }
 
-fn div_source(node: &Value, name: &str, scope: &SourceScope) -> Value {
-    let mut src =
-        serde_json::json!({"form": "div", "name": name, "body": source_body(node, scope)});
-    if let (Some(t), Some(m)) = (super::node::title(node), src.as_object_mut()) {
-        m.insert("title".into(), Value::String(plain(t)));
-    }
-    if let (Some(l), Some(m)) = (s(node, "groupLabel"), src.as_object_mut()) {
-        m.insert("groupLabel".into(), Value::String(l.into()));
-    }
-    src
-}
-
-fn tab_node(node: &Value, scope: &SourceScope) -> Value {
+fn tab_node(node: &Value, scope: &SourceScope) -> Option<Value> {
     let title = node
         .get("title")
         .and_then(Value::as_array)
@@ -390,7 +448,7 @@ fn tab_node(node: &Value, scope: &SourceScope) -> Value {
     let mut out = serde_json::json!({
         "type": "block_extension", "name": "carve.tab", "version": "1", "children": [],
         "slots": {"title": title, "body": json_kids(node)}, "fallback": fallback,
-        "source": div_source(node, "tab", scope),
+        "source": div_source(node, "tab", scope)?,
     });
     if let Some(m) = out.as_object_mut() {
         if let Some(pos) = node.get("pos") {
@@ -400,7 +458,7 @@ fn tab_node(node: &Value, scope: &SourceScope) -> Value {
             m.insert("attrs".into(), a);
         }
     }
-    out
+    Some(out)
 }
 
 fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
@@ -408,12 +466,17 @@ fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
     let is_tab = |n: &Value| {
         ty(n) == "div"
             && opener_name(n, source) == Some("tab")
-            && super::node::title(n).is_some_and(|t| !plain(t).trim().is_empty())
+            && n.get("title")
+                .and_then(Value::as_array)
+                .is_some_and(|t| !plain_text(t).trim().is_empty())
     };
     if body.is_empty() || !body.iter().all(is_tab) {
         return None;
     }
-    let tabs: Vec<Value> = body.iter().map(|t| tab_node(t, scope)).collect();
+    let tabs: Vec<Value> = body
+        .iter()
+        .map(|t| tab_node(t, scope))
+        .collect::<Option<_>>()?;
     let fallback: Vec<Value> = tabs
         .iter()
         .flat_map(|t| {
@@ -426,7 +489,7 @@ fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
     let mut out = serde_json::json!({
         "type": "block_extension", "name": "carve.tabs", "version": "1", "children": [],
         "slots": {"tabs": tabs}, "fallback": fallback,
-        "source": div_source(node, "tabs", scope),
+        "source": div_source(node, "tabs", scope)?,
     });
     if let Some(m) = out.as_object_mut() {
         if let Some(pos) = node.get("pos") {
@@ -435,6 +498,7 @@ fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
         if let Some(a) = remaining_attrs(node) {
             m.insert("attrs".into(), a);
         }
+        crate::api::extensions::core_fallbacks(m);
     }
     Some(out)
 }

@@ -233,13 +233,15 @@ fn inline_node(
 /// C2-X-039 to C2-X-042: claims each `tabs` div whose body is one or more
 /// `tab` divs with a nonempty quoted title. `opener` gives the source name of
 /// the div at a file id and byte offset; `false` means the claim source could not be
-/// written and the core node stays (C2-X-051).
+/// written and the core node stays (C2-X-051). The content of a div that `outer` names is left alone.
 pub(crate) fn claim_tabs(
     doc: &mut Value,
     opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
+    outer: &dyn Fn(&str) -> bool,
 ) -> bool {
     let cx = Claim {
         opener,
+        outer,
         failed: RefCell::new(false),
     };
     let scope = document_scope(doc);
@@ -255,6 +257,7 @@ pub(crate) fn claim_tabs(
 
 struct Claim<'a> {
     opener: &'a dyn Fn(Option<&str>, usize) -> Option<String>,
+    outer: &'a dyn Fn(&str) -> bool,
     failed: RefCell<bool>,
 }
 
@@ -272,9 +275,13 @@ impl Claim<'_> {
 
     fn is_tab(&self, node: &Value) -> bool {
         self.name(node).as_deref() == Some("tab")
-            && at(node, "/title")
-                .as_array()
-                .is_some_and(|t| !plain_text(t).trim().is_empty())
+            && node.get("title").is_some_and(|title| {
+                let mut title = title.clone();
+                super::extensions::unclaim(&mut title);
+                title
+                    .as_array()
+                    .is_some_and(|t| !plain_text(t).trim().is_empty())
+            })
     }
 
     /// Claims in every block list below `v`; true when a claim was made.
@@ -287,7 +294,9 @@ impl Claim<'_> {
                         *item = next;
                         claimed = true;
                     }
-                    claimed |= self.visit(item, scope);
+                    if !self.name(item).is_some_and(|name| (self.outer)(&name)) {
+                        claimed |= self.visit(item, scope);
+                    }
                 }
             }
             Value::Object(map) => {
@@ -367,8 +376,7 @@ fn write_claimed(node: Value, scope: &SourceScope) -> Option<String> {
 /// in the scope of the document around it.
 pub(crate) fn div_source(node: &Value, name: &str, scope: &SourceScope) -> Option<Value> {
     let text = write_claimed(node.clone(), scope)?;
-    let title = at(node, "/title").as_array().map(|title| plain_text(title));
-    div_record(&text, name, title, node.get("groupLabel").cloned())
+    crate::write::div_record(&text, V::Json(node), name)
 }
 
 /// [`div_source`] of a div in an arena, written from a typed copy of it; the
@@ -378,9 +386,6 @@ pub(crate) fn div_source_typed(
     name: &str,
     scope: &SourceScope,
 ) -> Option<Value> {
-    let crate::ast::Node::Div(div) = node else {
-        return None;
-    };
     let children = vec![node.owned()];
     let arena = crate::Arena::new();
     let doc = crate::ast::owned::Document {
@@ -389,44 +394,15 @@ pub(crate) fn div_source_typed(
         ..Default::default()
     }
     .in_arena(&arena);
-    let doc = V::Doc(arena.alloc(doc));
+    let doc = arena.alloc(doc);
+    let node = V::Node(doc.children.first()?);
+    let doc = V::Doc(doc);
     let pool = crate::write::Pool::new();
     let (text, entries) = crate::write::write_view(doc, &pool, &scope.of_tree(doc).settings());
     if crate::write::has_loss(&entries) {
         return None;
     }
-    let title = match &div.title {
-        Some(title) => Some(plain_text(serde_json::to_value(&**title).ok()?.as_array()?)),
-        None => None,
-    };
-    div_record(&text, name, title, div.group_label.map(Value::from))
-}
-
-/// The source record of a claimed div from the written document.
-fn div_record(
-    text: &str,
-    name: &str,
-    title: Option<String>,
-    group_label: Option<Value>,
-) -> Option<Value> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let open = lines.iter().position(|l| l.starts_with(":::"))?;
-    let opener = lines.get(open)?;
-    let run = opener.get(..opener.bytes().take_while(|&b| b == b':').count())?;
-    let close = lines.iter().rposition(|l| *l == run)?;
-    let body = lines.get(open + 1..close)?.join("\n");
-    let mut source = Map::new();
-    source.insert("form".into(), "div".into());
-    source.insert("name".into(), name.into());
-    if let Some(title) = title {
-        source.insert("title".into(), title.into());
-    }
-    if let Some(label) = group_label {
-        source.insert("groupLabel".into(), label);
-    }
-    let body = if body.is_empty() { body } else { body + "\n" };
-    source.insert("body".into(), body.into());
-    Some(Value::Object(source))
+    crate::write::div_record(&text, node, name)
 }
 
 /// The body of the source form `:name[body]` of an inline extension node.

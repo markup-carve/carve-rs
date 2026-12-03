@@ -52,7 +52,7 @@ mod options;
 mod patch;
 pub mod prosemirror;
 mod record;
-mod standard;
+pub(crate) mod standard;
 pub mod stream;
 pub mod writer;
 
@@ -912,6 +912,14 @@ impl Carve {
         let claimed = if self.matchers.is_empty() {
             Vec::new()
         } else {
+            // C2-X-005: an outer tabs div is claimed before its content.
+            if self.standard.tabs {
+                let claims = |name: &str| {
+                    let mut names = self.matchers.names(extensions::Form::Div);
+                    names.any(|n| n == name)
+                };
+                standard::claim_tabs(&mut value, &opener, &claims);
+            }
             self.matchers.apply(&mut value, &opener, &|name| {
                 self.extensions.declaration(name)
             })
@@ -1053,7 +1061,7 @@ impl Carve {
         value: &mut Value,
         opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
     ) -> Vec<&'static str> {
-        if self.standard.tabs && !standard::claim_tabs(value, opener) {
+        if self.standard.tabs && !standard::claim_tabs(value, opener, &|_| false) {
             vec!["carve.tabs"]
         } else {
             Vec::new()
