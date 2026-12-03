@@ -285,6 +285,11 @@ impl Mapped {
         }
     }
 
+    /// Whether a `lang` is there, as the field or as a key.
+    pub fn has_language(&self) -> bool {
+        self.lang.is_some() || self.attrs.key_values.iter().any(|(k, _)| k == "lang")
+    }
+
     /// Removes the classes a render adds to every element of a kind.
     pub fn without_classes(mut self, drop: &[&str]) -> Self {
         self.attrs.classes.retain(|c| !drop.contains(&c.as_str()));
@@ -325,9 +330,20 @@ fn align_style(style: Option<&str>) -> Option<&'static str> {
     ALIGN_VALUES.iter().copied().find(|v| *v == value)
 }
 
+/// C2-I-030: the values `{:tag}` spells. Any other `lang` is an ordinary key (C2-M-052).
+fn is_language_tag(value: &str) -> bool {
+    value.is_empty()
+        || value
+            .split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
 fn is_authored(name: &str, value: &str, omit: &[&str]) -> bool {
-    if omit.contains(&name) || name == "lang" || name == "dir" {
+    if omit.contains(&name) || name == "dir" {
         return false;
+    }
+    if name == "lang" {
+        return !is_language_tag(value);
     }
     !is_carrier(name) && dropped_attribute(name, value).is_none()
 }
@@ -371,7 +387,11 @@ impl Cx {
         }
         Mapped {
             attrs: attrs_of(entries),
-            lang: self.dom.attr(id, "lang").map(str::to_string),
+            lang: self
+                .dom
+                .attr(id, "lang")
+                .filter(|lang| is_language_tag(lang))
+                .map(str::to_string),
             dir: direction_of(self.dom.attr(id, "dir")).map(str::to_string),
         }
     }

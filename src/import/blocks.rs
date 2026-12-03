@@ -1742,6 +1742,7 @@ impl Cx {
                 "A figure attribute that the captioned block replaces dropped",
             );
         }
+        let replaced = inner.has_language();
         let mut attrs = Attrs {
             id: inner.attrs.id.clone().or_else(|| figure.attrs.id.clone()),
             classes: figure.attrs.classes.clone(),
@@ -1752,6 +1753,7 @@ impl Cx {
             .attrs
             .key_values
             .iter()
+            .filter(|(k, _)| !replaced || k != "lang")
             .chain(&inner.attrs.key_values)
         {
             match attrs.key_values.iter_mut().find(|(key, _)| key == k) {
@@ -1761,7 +1763,11 @@ impl Cx {
         }
         Mapped {
             attrs,
-            lang: inner.lang.or_else(|| figure.lang.clone()),
+            lang: if replaced {
+                inner.lang
+            } else {
+                figure.lang.clone()
+            },
             dir: inner.dir.or_else(|| figure.dir.clone()),
         }
     }
@@ -2457,7 +2463,7 @@ fn without_style(mut mapped: Mapped) -> Mapped {
 }
 
 fn replaces_figure(figure: &Mapped, inner: &Mapped) -> bool {
-    if figure.lang.is_some() && inner.lang.is_some() {
+    if figure.has_language() && inner.has_language() {
         return true;
     }
     if figure.dir.is_some() && inner.dir.is_some() {
