@@ -484,7 +484,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "kind": {
@@ -614,7 +630,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "groupLabel": {
@@ -1019,7 +1051,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "name": {
@@ -1295,7 +1343,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "payload": {
@@ -1750,7 +1814,23 @@
                         {
                           "$ref": "#/$defs/xref"
                         }
-                      ]
+                      ],
+                      "not": {
+                        "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "const": "snippet_use"
+                          },
+                          "mode": {
+                            "const": "block"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "mode"
+                        ]
+                      }
                     }
                   },
                   "body": {
@@ -1817,7 +1897,23 @@
                         {
                           "$ref": "#/$defs/thematic_break"
                         }
-                      ]
+                      ],
+                      "not": {
+                        "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "const": "snippet_use"
+                          },
+                          "mode": {
+                            "const": "inline"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "mode"
+                        ]
+                      }
                     }
                   }
                 }
@@ -1913,7 +2009,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "caption": {
@@ -2147,7 +2259,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "short": {
@@ -2265,7 +2393,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -2715,7 +2859,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -3000,7 +3160,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "locator": {
@@ -3124,7 +3300,23 @@
                   {
                     "$ref": "#/$defs/xref"
                   }
-                ]
+                ],
+                "not": {
+                  "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "snippet_use"
+                    },
+                    "mode": {
+                      "const": "block"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "mode"
+                  ]
+                }
               }
             }
           },
@@ -3248,7 +3440,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "mode": {
@@ -3549,7 +3757,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "key": {
@@ -4193,7 +4417,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "groupLabel": {
@@ -4769,7 +5009,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -5231,7 +5487,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -5513,7 +5785,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -5744,7 +6032,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "kind": {
@@ -5872,7 +6176,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "groupLabel": {
@@ -6115,7 +6435,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "title": {
@@ -6233,7 +6569,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "groupLabel": {
@@ -6485,7 +6837,23 @@
               {
                 "$ref": "#/$defs/citation_definition"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "astVersion": {
@@ -6852,7 +7220,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -7083,7 +7467,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "caption": {
@@ -7317,7 +7717,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "key": {
@@ -8117,7 +8533,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "level": {
@@ -8408,7 +8840,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -8830,7 +9278,23 @@
               {
                 "$ref": "#/$defs/cell_paragraph"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         }
       },
@@ -9057,7 +9521,23 @@
               {
                 "$ref": "#/$defs/citation_definition"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           },
           "$comment": "resolution result"
         },
@@ -9346,7 +9826,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "name": {
@@ -9479,7 +9975,23 @@
                 {
                   "$ref": "#/$defs/xref"
                 }
-              ]
+              ],
+              "not": {
+                "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "const": "snippet_use"
+                  },
+                  "mode": {
+                    "const": "block"
+                  }
+                },
+                "required": [
+                  "type",
+                  "mode"
+                ]
+              }
             }
           },
           "propertyNames": {
@@ -9598,7 +10110,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "payload": {
@@ -9994,7 +10522,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "number": {
@@ -10281,7 +10825,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -10563,7 +11123,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "name": {
@@ -10850,7 +11426,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -11309,7 +11901,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "href": {
@@ -12003,7 +12611,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "task": {
@@ -13039,7 +13663,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "caption": {
@@ -13906,7 +14546,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "level": {
@@ -14192,7 +14848,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -14673,7 +15345,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           },
           "minItems": 1
         },
@@ -15243,7 +15931,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -15525,7 +16229,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -15807,7 +16527,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -16089,7 +16825,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -16371,7 +17123,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -17146,7 +17914,23 @@
               {
                 "$ref": "#/$defs/cell_paragraph"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "header": {
@@ -18702,7 +19486,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -19173,7 +19973,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "annotation": {
@@ -19291,7 +20107,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "attrs": {
@@ -19572,7 +20404,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "subtitle": {
@@ -19690,7 +20538,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "authors": {
@@ -19820,7 +20684,23 @@
                   {
                     "$ref": "#/$defs/xref"
                   }
-                ]
+                ],
+                "not": {
+                  "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "snippet_use"
+                    },
+                    "mode": {
+                      "const": "block"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "mode"
+                  ]
+                }
               }
             },
             "containerTitle": {
@@ -19938,7 +20818,23 @@
                   {
                     "$ref": "#/$defs/xref"
                   }
-                ]
+                ],
+                "not": {
+                  "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "snippet_use"
+                    },
+                    "mode": {
+                      "const": "block"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "mode"
+                  ]
+                }
               }
             },
             "authors": {
@@ -20337,7 +21233,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "subtitle": {
@@ -20455,7 +21367,23 @@
               {
                 "$ref": "#/$defs/xref"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "block"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "authors": {
@@ -20585,7 +21513,23 @@
                   {
                     "$ref": "#/$defs/xref"
                   }
-                ]
+                ],
+                "not": {
+                  "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "snippet_use"
+                    },
+                    "mode": {
+                      "const": "block"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "mode"
+                  ]
+                }
               }
             },
             "containerTitle": {
@@ -20703,7 +21647,23 @@
                   {
                     "$ref": "#/$defs/xref"
                   }
-                ]
+                ],
+                "not": {
+                  "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "snippet_use"
+                    },
+                    "mode": {
+                      "const": "block"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "mode"
+                  ]
+                }
               }
             },
             "authors": {
@@ -20805,7 +21765,23 @@
                     {
                       "$ref": "#/$defs/thematic_break"
                     }
-                  ]
+                  ],
+                  "not": {
+                    "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "snippet_use"
+                      },
+                      "mode": {
+                        "const": "inline"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "mode"
+                    ]
+                  }
                 }
               }
             }
@@ -20892,7 +21868,23 @@
                     {
                       "$ref": "#/$defs/thematic_break"
                     }
-                  ]
+                  ],
+                  "not": {
+                    "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "snippet_use"
+                      },
+                      "mode": {
+                        "const": "inline"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "mode"
+                    ]
+                  }
                 }
               }
             }
@@ -20962,7 +21954,23 @@
               {
                 "$ref": "#/$defs/thematic_break"
               }
-            ]
+            ],
+            "not": {
+              "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "snippet_use"
+                },
+                "mode": {
+                  "const": "inline"
+                }
+              },
+              "required": [
+                "type",
+                "mode"
+              ]
+            }
           }
         },
         "keywords": {
@@ -21159,7 +22167,23 @@
                   {
                     "$ref": "#/$defs/xref"
                   }
-                ]
+                ],
+                "not": {
+                  "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "snippet_use"
+                    },
+                    "mode": {
+                      "const": "block"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "mode"
+                  ]
+                }
               }
             }
           },
@@ -21239,7 +22263,23 @@
                   {
                     "$ref": "#/$defs/thematic_break"
                   }
-                ]
+                ],
+                "not": {
+                  "$comment": "C2-A-221: a snippet use takes the mode of its slot",
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "snippet_use"
+                    },
+                    "mode": {
+                      "const": "inline"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "mode"
+                  ]
+                }
               }
             }
           },

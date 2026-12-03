@@ -25,21 +25,19 @@ fn check(cases: &[(&str, &str)]) {
     }
 }
 
+/// carve#7402: a closer drops the group instead of passing it on.
 #[test]
-fn attributes_past_a_closer_survive_a_dropped_group_and_blank_lines() {
+fn attributes_before_a_closer_stay_in_their_container() {
     check(&[
         (
             "::: box\n{.a}\n:::\n\n{% c %}\n\nnext\n",
-            "::: box\n\n:::\n\n{.a}\nnext\n",
+            "::: box\n\n:::\n\nnext\n",
         ),
         (
             "::: box\n{.a}\n:::\n\n{.b}\n\nnext\n",
-            "::: box\n\n:::\n\n{.a}\nnext\n",
+            "::: box\n\n:::\n\nnext\n",
         ),
-        (
-            "::: box\n{.a}\n:::\n\n\nnext\n",
-            "::: box\n\n:::\n\n{.a}\nnext\n",
-        ),
+        ("::: box\n{.a}\n:::\n\n\nnext\n", "::: box\n\n:::\n\nnext\n"),
     ]);
 }
 
@@ -48,7 +46,7 @@ fn a_blank_line_drops_held_attributes_unless_it_closes_their_container() {
     check(&[
         ("{.a}\n\nnext\n", "next\n"),
         ("{.a}\n{% c %}\n\nnext\n", "next\n"),
-        ("> {.a}\n\nnext\n", ">\n\n{.a}\nnext\n"),
+        ("> {.a}\n\nnext\n", ">\n\nnext\n"),
         ("> {.a}\n\n\nnext\n", ">\n\nnext\n"),
         ("- {.a}\n\nnext\n", "- %%\n\nnext\n"),
     ]);

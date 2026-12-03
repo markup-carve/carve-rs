@@ -55,19 +55,21 @@ fn a_note_reference_after_a_bang_keeps_its_note() {
 #[test]
 fn a_list_item_with_an_invisible_lead_keeps_its_class_and_body() {
     let (source, html) = imported("- a\n\n- b\n\n- [^n]: {.c}\n  foo\n");
-    assert_eq!(source, "- a\n\n- b\n\n- {.c}\n  foo\n\n[^n]: %%\n");
+    // carve#7402: the note closes before `foo`, so `{.c}` stays in it and is dropped.
+    assert_eq!(source, "- a\n\n- b\n\n- foo\n\n[^n]: %%\n");
     assert_eq!(
         html,
-        "<ul>\n  <li><p>a</p></li>\n  <li><p>b</p></li>\n  <li><p class=\"c\">foo</p></li>\n</ul>"
+        "<ul>\n  <li><p>a</p></li>\n  <li><p>b</p></li>\n  <li><p>foo</p></li>\n</ul>"
     );
 }
 
+/// carve#7402: attributes ending a container stay in it and are dropped.
 #[test]
-fn attributes_ending_a_container_go_to_the_next_block() {
-    assert_eq!(imported("[^n]: {.c}\nfoo\n").0, "[^n]: %%\n\n{.c}\nfoo\n");
-    assert_eq!(imported("> {.c}\nfoo\n").0, ">\n\n{.c}\nfoo\n");
-    assert_eq!(imported("- {.c}\n- foo\n").0, "- %%\n-{.c} foo\n");
-    assert_eq!(imported("[^n]: {.c}\n# h\n").0, "[^n]: %%\n\n{.c}\n= h\n");
+fn attributes_ending_a_container_are_dropped() {
+    assert_eq!(imported("[^n]: {.c}\nfoo\n").0, "[^n]: %%\n\nfoo\n");
+    assert_eq!(imported("> {.c}\nfoo\n").0, ">\n\nfoo\n");
+    assert_eq!(imported("- {.c}\n- foo\n").0, "- %%\n- foo\n");
+    assert_eq!(imported("[^n]: {.c}\n# h\n").0, "[^n]: %%\n\n= h\n");
 }
 
 #[test]
@@ -78,8 +80,8 @@ fn a_paragraph_in_a_container_still_takes_a_lazy_line() {
 
 #[test]
 fn nested_containers_follow_the_innermost_open_block() {
-    assert_eq!(imported("- > {.c}\nfoo\n").0, "- >\n\n{.c}\nfoo\n");
-    assert_eq!(imported("- > a\n    {.c}\nfoo\n").0, "- > a\n\n{.c}\nfoo\n");
+    assert_eq!(imported("- > {.c}\nfoo\n").0, "- >\n\nfoo\n");
+    assert_eq!(imported("- > a\n    {.c}\nfoo\n").0, "- > a\n\nfoo\n");
     assert_eq!(imported("> > a\n> > {.c}\nfoo\n").0, "> > a\n> > foo\n");
     assert_eq!(
         imported("- [^n]: a\n        {.c}\nfoo\n\nr[^n]\n").0,

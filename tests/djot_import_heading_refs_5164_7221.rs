@@ -49,7 +49,8 @@ fn nul_replacement_keeps_the_selected_heading_7221() {
 #[test]
 fn authored_id_on_a_quote_before_the_heading_5164() {
     let (source, _) = import("> {#x}\n# H\0x\n\n[H\0x][]");
-    assert_eq!(source, ">\n\n{#x}\n= H\u{FFFD}x\n\n[H\u{FFFD}x](#x)\n");
+    // carve#7402: the quote closes before the heading, so `{#x}` is dropped.
+    assert_eq!(source, ">\n\n= H\u{FFFD}x\n\n[H\u{FFFD}x](#H\u{FFFD}x)\n");
 }
 
 #[test]

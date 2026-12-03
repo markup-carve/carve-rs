@@ -129,14 +129,14 @@ fn form_feed_alt_line_keeps_the_image() {
     check(&[("\x0c# h\n", "\\# h\n"), ("- a\n\x0c\n- b\n", "- a\n- b\n")]);
 }
 
-/// carve-rs#5212: a pending attribute reaches a reference link past a closed
-/// div, and the link's own class replaces the definition's (djot.js merges per key).
+/// carve-rs#5212: the link's own class replaces the definition's (djot.js merges
+/// per key). A group closed into a div no longer reaches the link (carve#7402, REG-RS5212).
 #[test]
 fn reference_definition_attributes_merge_per_key() {
     check(&[
         (
             "::: box\n{.a}\n:::\n[r]: /u\n\n[x][r]\n",
-            "::: box\n\n:::\n\n[x](/u){.a}\n",
+            "::: box\n\n:::\n\n[x](/u)\n",
         ),
         (
             "{.a title=\"a|b\"}\n[^n]:/u\n\n[x][^n]{.b}\n",
