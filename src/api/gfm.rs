@@ -115,8 +115,12 @@ pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize], gfm: bool
     let lines: Vec<_> = source.lines().collect();
     let mut code_lines = HashSet::new();
     let mut literal_lines = HashSet::new();
+    let mut continued_lines = HashSet::new();
     for node in root.descendants() {
         let data = node.data.borrow();
+        if matches!(data.value, NodeValue::Paragraph) {
+            continued_lines.extend(data.sourcepos.start.line + 1..=data.sourcepos.end.line);
+        }
         if matches!(
             data.value,
             NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) | NodeValue::Code(_)
@@ -126,38 +130,16 @@ pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize], gfm: bool
         if let NodeValue::Text(text) = &data.value {
             mark_literal_lines(text, data.sourcepos, &lines, &mut literal_lines);
         }
-        let (kind, href) = match &data.value {
-            NodeValue::Link(link) => ("link", &link.url),
-            NodeValue::Image(link) => ("image", &link.url),
-            _ => continue,
-        };
-        let Some(raw) = node_source(source, &starts, data.sourcepos) else {
-            continue;
-        };
-        let label = visible_label(node);
-        let autolink = kind == "link" && spelled_as_autolink(raw, &label);
-        let (key, form) = reference_form_at(raw, data.sourcepos, &starts, shields);
-        let empty_title = form.is_none()
-            && (explicit_empty_title(raw, href)
-                || continued_title(source, &starts, data.sourcepos, raw, href));
-        evidence.media.push(Media {
-            kind,
-            href: href.to_owned(),
-            label,
-            key,
-            plain_key: None,
-            form,
-            autolink,
-            empty_title,
-            authored: (form.is_none() && !autolink && raw.contains("\\&"))
-                .then(|| escaped_ampersand_link(raw))
-                .flatten(),
-        });
+        if let Some(entry) = media_entry(node, source, &starts, shields) {
+            evidence.media.push(entry);
+        }
     }
     let text_lines = literal_lines.clone();
     literal_lines.extend(&code_lines);
     if gfm {
-        evidence.notes = note_definitions(source, &literal_lines);
+        // A line that continues a paragraph opens no note (carve-rs#5319).
+        continued_lines.extend(&literal_lines);
+        evidence.notes = note_definitions(source, &continued_lines);
     }
     let (definitions, assessed) =
         scan_definitions(&lines, &code_lines, &text_lines, &literal_lines, gfm);
@@ -166,6 +148,41 @@ pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize], gfm: bool
     resolve_reference_keys(&mut evidence);
     drop_unspellable_definitions(&mut evidence, gfm);
     evidence
+}
+
+/// The evidence of a link or image node: its authored reference form, autolink
+/// spelling and title.
+fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]) -> Option<Media> {
+    let data = node.data.borrow();
+    let (kind, href) = match &data.value {
+        NodeValue::Link(link) => ("link", &link.url),
+        NodeValue::Image(link) => ("image", &link.url),
+        _ => return None,
+    };
+    let raw = node_source(source, starts, data.sourcepos)?;
+    let label = visible_label(node);
+    let autolink = kind == "link" && spelled_as_autolink(raw, &label);
+    let (key, form) = if in_cell(node) && cell_pipe_key(raw) {
+        (None, None)
+    } else {
+        reference_form_at(raw, data.sourcepos, starts, shields)
+    };
+    let empty_title = form.is_none()
+        && (explicit_empty_title(raw, href)
+            || continued_title(source, starts, data.sourcepos, raw, href));
+    Some(Media {
+        kind,
+        href: href.to_owned(),
+        label,
+        key,
+        plain_key: None,
+        form,
+        autolink,
+        empty_title,
+        authored: (form.is_none() && !autolink && raw.contains("\\&"))
+            .then(|| escaped_ampersand_link(raw))
+            .flatten(),
+    })
 }
 
 /// GFM resolves labels without case; Carve references use the definition's exact key.
@@ -215,7 +232,13 @@ fn scan_definitions(
             continue;
         }
         let Some(definition) = definition_at(lines, at - 1, literal_lines, gfm) else {
-            open = true;
+            let body = gfm.then(|| note_body(content)).flatten();
+            // An unreferenced note leaves no code node behind, so its fence
+            // is skipped here.
+            if let Some(fence) = body.and_then(fence_run) {
+                at = note_fence_end(lines, at, fence);
+            }
+            open = body.is_none_or(opens_paragraph);
             continue;
         };
         assessed.push((
@@ -229,6 +252,90 @@ fn scan_definitions(
         }
     }
     (definitions, assessed)
+}
+
+/// The body after a GFM `[^x]:` opener, if `content` is one.
+fn note_body(content: &str) -> Option<&str> {
+    let mut text = content;
+    while let Some(after) = list_marker(text) {
+        text = after.trim_start();
+    }
+    let (key, body) = text.strip_prefix("[^")?.split_once("]:")?;
+    (!key.is_empty()).then(|| body.trim())
+}
+
+/// Whether a block that starts with `text` leaves a paragraph open; a note
+/// body that is empty, a heading, a break, a fence or an empty item does not
+/// (carve-rs#5318).
+fn opens_paragraph(text: &str) -> bool {
+    !text.is_empty() && !thematic_break(text) && !interrupts_paragraph(text) && !empty_item(text)
+}
+
+/// A list marker with no content: an empty item, no paragraph.
+fn empty_item(text: &str) -> bool {
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    matches!(text, "-" | "*" | "+")
+        || ((1..=9).contains(&digits) && matches!(&text[digits..], "." | ")"))
+}
+
+/// Three or more of one of `-`, `*`, `_`, with spaces between; a lone `=` or
+/// `--` run opens a paragraph at the start of a block.
+fn thematic_break(text: &str) -> bool {
+    let marks: Vec<char> = text.chars().filter(|c| !matches!(c, ' ' | '\t')).collect();
+    marks.len() >= 3
+        && matches!(marks.first(), Some('-' | '*' | '_'))
+        && marks.iter().all(|&c| Some(&c) == marks.first())
+}
+
+fn in_cell(node: Node<'_>) -> bool {
+    node.ancestors()
+        .any(|n| matches!(n.data.borrow().value, NodeValue::TableCell))
+}
+
+/// A cell reference whose key holds an escaped pipe, which the cell decodes
+/// before the reference resolves; it is written inline, as 0.1 wrote it
+/// (carve#7422).
+fn cell_pipe_key(raw: &str) -> bool {
+    authored_reference(raw).is_some_and(|(key, _)| key.contains("\\|"))
+}
+
+/// The marker and length of a fence opener.
+fn fence_run(text: &str) -> Option<(char, usize)> {
+    let mark = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let run = text.chars().take_while(|&c| c == mark).count();
+    (run >= 3 && (mark == '~' || !text[run..].contains('`'))).then_some((mark, run))
+}
+
+/// The line after the fence a note body opens: the note's indented lines up
+/// to the closing fence, or the first line the note does not hold.
+fn note_fence_end(lines: &[&str], from: usize, (mark, run): (char, usize)) -> usize {
+    let mut at = from;
+    while let Some(line) = lines.get(at) {
+        let mut rest = *line;
+        while let Some(after) = rest.trim_start_matches(' ').strip_prefix('>') {
+            rest = after.strip_prefix(' ').unwrap_or(after);
+        }
+        if rest.trim().is_empty() {
+            at += 1;
+            continue;
+        }
+        let Some(inner) = rest
+            .strip_prefix("    ")
+            .or_else(|| rest.strip_prefix('\t'))
+        else {
+            break;
+        };
+        at += 1;
+        let indent = inner.len() - inner.trim_start_matches(' ').len();
+        let inner = inner.trim();
+        if indent < 4
+            && inner.chars().take_while(|&c| c == mark).count() >= run
+            && inner.trim_start_matches(mark).trim().is_empty()
+        {
+            break;
+        }
+    }
+    at
 }
 
 fn quote_depth(line: &str) -> usize {
@@ -313,6 +420,7 @@ fn source_content(mut line: &str) -> &str {
 
 fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, String)> {
     let lines: Vec<_> = source.lines().collect();
+    let mut margins = None;
     let mut notes = Vec::new();
     let mut at = 0;
     while let Some(&line) = lines.get(at) {
@@ -354,7 +462,22 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
                 })
                 .collect();
             nested = note_definitions(&inner.join("\n"), &code);
-            lines.get(start..at).unwrap_or(&[]).join("\n")
+            // The note sits in the list item whose content column its lines
+            // share; that indent is no code indent (carve-rs#5342).
+            let margin = margins
+                .get_or_insert_with(|| list_margins(&lines))
+                .get(start)
+                .copied()
+                .unwrap_or(0);
+            // The first line keeps its trailing spaces, a hard break.
+            std::iter::once(line.trim_start().to_owned())
+                .chain(lines.get(start + 1..at).unwrap_or(&[]).iter().map(|line| {
+                    let line = expand_indent(line);
+                    let spaces = line.len() - line.trim_start_matches(' ').len();
+                    line.get(spaces.min(margin)..).unwrap_or(&line).to_owned()
+                }))
+                .collect::<Vec<_>>()
+                .join("\n")
         } else {
             let (body, end) = contained_note(&lines, start, text);
             at = end;
@@ -372,6 +495,64 @@ fn without_containers(line: &str) -> &str {
         text = source_content(after);
     }
     text
+}
+
+/// The content column of the list item each line continues, or 0, in one
+/// pass over the open items. Tabs count to the next multiple of four.
+fn list_margins(lines: &[&str]) -> Vec<usize> {
+    let mut open: Vec<usize> = Vec::new();
+    let mut margins = Vec::with_capacity(lines.len());
+    for line in lines {
+        let line = expand_indent(line);
+        let spaces = line.len() - line.trim_start_matches(' ').len();
+        if line.trim().is_empty() {
+            margins.push(open.last().copied().unwrap_or(0));
+            continue;
+        }
+        while open.last().is_some_and(|&column| spaces < column) {
+            open.pop();
+        }
+        margins.push(open.last().copied().unwrap_or(0).min(spaces));
+        if list_marker(&line[spaces..]).is_some() {
+            open.push(item_content_column(&line, spaces));
+        }
+    }
+    margins
+}
+
+/// The leading whitespace of `line` with its tabs expanded to spaces.
+fn expand_indent(line: &str) -> std::borrow::Cow<'_, str> {
+    let lead = line.len() - line.trim_start_matches([' ', '\t']).len();
+    if !line[..lead].contains('\t') {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    let mut out = String::with_capacity(line.len() + 8);
+    for ch in line[..lead].chars() {
+        let width = if ch == '\t' { 4 - out.len() % 4 } else { 1 };
+        out.extend(std::iter::repeat_n(' ', width));
+    }
+    out.push_str(&line[lead..]);
+    std::borrow::Cow::Owned(out)
+}
+
+/// The column after a list marker at `spaces` and the whitespace after it;
+/// five or more columns of it open code one column past the marker.
+fn item_content_column(line: &str, spaces: usize) -> usize {
+    let rest = &line[spaces..];
+    let marker = rest.find([' ', '\t']).unwrap_or(rest.len());
+    let start = spaces + marker;
+    let mut column = start;
+    for ch in rest[marker..]
+        .chars()
+        .take_while(|c| matches!(c, ' ' | '\t'))
+    {
+        column += if ch == '\t' { 4 - column % 4 } else { 1 };
+    }
+    if column - start > 4 {
+        start + 1
+    } else {
+        column
+    }
 }
 
 fn top_level_note_end(lines: &[&str], mut at: usize) -> usize {
@@ -552,30 +733,33 @@ fn continued_title(source: &str, starts: &[usize], pos: Sourcepos, raw: &str, hr
         .any(|whole| explicit_empty_title(whole, href))
 }
 
-fn reference_form(raw: &str) -> (Option<String>, Option<&'static str>) {
+/// The authored key of a reference and its form.
+fn authored_reference(raw: &str) -> Option<(&str, &'static str)> {
     let text = raw.strip_prefix('!').unwrap_or(raw);
     if !text.starts_with('[') || !text.ends_with(']') {
-        return (None, None);
+        return None;
     }
-    let Some(label_end) = closing_bracket(text) else {
-        return (None, None);
-    };
+    let label_end = closing_bracket(text)?;
     let label = text.get(1..label_end).unwrap_or("");
     let suffix = text.get(label_end + 1..).unwrap_or("");
-    let (key, form) = if suffix == "[]" {
-        (label, "collapsed")
+    if suffix == "[]" {
+        Some((label, "collapsed"))
     } else if let Some(key) = suffix.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        (key, "full")
+        Some((key, "full"))
     } else if suffix.is_empty() {
-        (
-            label,
-            if is_alert_label(label) {
-                "collapsed"
-            } else {
-                "shortcut"
-            },
-        )
+        let form = if is_alert_label(label) {
+            "collapsed"
+        } else {
+            "shortcut"
+        };
+        Some((label, form))
     } else {
+        None
+    }
+}
+
+fn reference_form(raw: &str) -> (Option<String>, Option<&'static str>) {
+    let Some((key, form)) = authored_reference(raw) else {
         return (None, None);
     };
     let key = spellable_key(&crate::chars::fold_label(&decoded(key)));
@@ -821,7 +1005,7 @@ fn definition_value(key: String, rest: &str, following: &[&str]) -> Option<(Defi
     ))
 }
 
-fn list_marker(text: &str) -> Option<&str> {
+pub(super) fn list_marker(text: &str) -> Option<&str> {
     let rest = if let Some(rest) = text
         .strip_prefix(['-', '+', '*'])
         .filter(|rest| rest.starts_with([' ', '\t']))

@@ -590,7 +590,7 @@ pub(crate) fn build(
 /// C2-M-063: a note left without blocks after the HTML import holds the
 /// spellable paragraph of `[^key]: {%%}`. Run after the source-format hub so
 /// its own empty-note spelling remains intact.
-fn fill_empty_notes(children: &mut [Value]) {
+pub(crate) fn fill_empty_notes(children: &mut [Value]) {
     for node in children {
         if node.get("type").and_then(Value::as_str) != Some("footnote") {
             continue;
