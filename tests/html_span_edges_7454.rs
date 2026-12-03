@@ -48,3 +48,13 @@ fn the_block_edge_and_a_denied_image_are_still_trimmed() {
         "<p><span class=\"c\"><img src=\"javascript:x\" alt=\"\na\" title=\"t\"></span></p>";
     assert_eq!(html(image).0, "[[a]{title=t}]{.c}\n");
 }
+
+#[test]
+fn a_break_at_a_span_edge_stays_as_in_emphasis() {
+    for text in ["a<br>", "\na", "a\n"] {
+        let span = html(&format!("<p><span class=\"c\">{text}</span></p>"));
+        let em = html(&format!("<p><em>{text}</em></p>"));
+        assert_eq!(span.0, em.0.replace("{/", "[").replace("/}", "]{.c}"));
+        assert_eq!(span.1, em.1);
+    }
+}
