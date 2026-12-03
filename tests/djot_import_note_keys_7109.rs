@@ -71,14 +71,36 @@ fn folded_djot_key_collision_keeps_both_notes_distinct() {
 fn fallback_key_does_not_claim_an_authored_number() {
     let input = "x[^a  b] y[^a b] z[^1]\n\n[^a  b]: one\n\n[^a b]: two\n\n[^1]: three\n";
     let (written, html) = imported(input);
-    assert!(
-        written.contains("[^carve-djot-note-1-0]: one"),
-        "{written:?}"
-    );
-    assert!(written.contains("[^2]: two"), "{written:?}");
+    assert!(written.contains("[^2]: one"), "{written:?}");
+    assert!(written.contains("[^3]: two"), "{written:?}");
     assert!(written.contains("[^1]: three"), "{written:?}");
     for word in ["one", "two", "three"] {
         assert!(html.contains(word), "{html}");
+    }
+}
+
+#[test]
+fn comment_label_uses_next_free_number() {
+    let (written, html) = imported("n[^a %% b] m[^1]\n\n[^a %% b]: x\n\n[^1]: y\n");
+    assert_eq!(written, "n[^2] m[^1]\n\n[^2]: x\n\n[^1]: y\n");
+    assert!(html.contains('x'), "{html}");
+    assert!(html.contains('y'), "{html}");
+}
+
+#[test]
+fn comment_label_avoids_authored_numbers_across_variants() {
+    for authored in 1..=1000 {
+        let input = format!("n[^a %% b] m[^{authored}]\n\n[^a %% b]: x\n\n[^{authored}]: y\n");
+        let (written, _) = imported(&input);
+        let fallback = if authored == 1 { 2 } else { 1 };
+        assert!(
+            written.contains(&format!("[^{fallback}]: x")),
+            "{authored}: {written}"
+        );
+        assert!(
+            written.contains(&format!("[^{authored}]: y")),
+            "{authored}: {written}"
+        );
     }
 }
 

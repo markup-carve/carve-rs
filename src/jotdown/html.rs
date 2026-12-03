@@ -1118,18 +1118,14 @@ fn representable_note_key(key: &str) -> bool {
     crate::block::shapes::footnote_marker_len(&marker) == Some(key.len() + 4)
 }
 
-/// Use the old numbered key unless it would collide with an authored one.
+/// Use the next available numbered key when an authored one cannot be kept.
 fn fallback_note_key(number: usize, used: &mut Set<String>) -> String {
-    let numeric = number.to_string();
-    if used.insert(numeric.clone()) {
-        return numeric;
-    }
-    let mut extra = 0;
+    let mut candidate = number;
     loop {
-        let key = format!("carve-djot-note-{number}-{extra}");
+        let key = candidate.to_string();
         if used.insert(key.clone()) {
             return key;
         }
-        extra += 1;
+        candidate += 1;
     }
 }
