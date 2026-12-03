@@ -1105,7 +1105,11 @@ fn note_definition_labels<'a>(
             continue;
         }
         let mut content = line.trim_start();
-        while let Some(after) = content.strip_prefix('>') {
+        // A definition may stand on a quote or list marker line.
+        while let Some(after) = content
+            .strip_prefix('>')
+            .or_else(|| super::gfm::list_marker(content))
+        {
             content = after.trim_start();
         }
         let label = content
