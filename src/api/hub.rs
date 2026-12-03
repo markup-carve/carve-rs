@@ -330,6 +330,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     if sink.math == Math::On {
         rewrite_math(&arena, root, read, &options);
     }
+    keep_alt_breaks(root);
     let mut out = String::new();
     comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
         message: e.to_string(),
@@ -514,6 +515,32 @@ fn rewrite_source_node<'a>(
         _ => return false,
     }
     true
+}
+
+/// comrak writes a break in an image description as a space; the alt text keeps its lines (carve#7516).
+fn keep_alt_breaks(root: comrak::nodes::Node<'_>) {
+    use comrak::arena_tree::NodeEdge;
+    use comrak::nodes::NodeValue;
+    let mut images = 0usize;
+    for edge in root.traverse() {
+        match edge {
+            NodeEdge::Start(node) => {
+                let value = &mut node.data.borrow_mut().value;
+                match value {
+                    NodeValue::Image(_) => images += 1,
+                    NodeValue::SoftBreak | NodeValue::LineBreak if images > 0 => {
+                        *value = NodeValue::Text("\n".into());
+                    }
+                    _ => {}
+                }
+            }
+            NodeEdge::End(node) => {
+                if matches!(node.data.borrow().value, NodeValue::Image(_)) {
+                    images -= 1;
+                }
+            }
+        }
+    }
 }
 
 fn in_image(node: comrak::nodes::Node<'_>) -> bool {
@@ -1306,9 +1333,8 @@ impl Destinations {
         }
     }
 
-    /// Holds every link and image destination.
+    /// Holds every link and image destination that the HTML writes.
     fn held<'a>(mut self, root: &'a comrak::nodes::AstNode<'a>, read: &str) -> Self {
-        use comrak::nodes::NodeValue;
         let starts: Vec<usize> = std::iter::once(0)
             .chain(read.match_indices('\n').map(|(at, _)| at + 1))
             .collect();
@@ -1317,14 +1343,8 @@ impl Destinations {
                 .get(line.checked_sub(1)?)?
                 .checked_add(column.checked_sub(1)?)
         };
-        for node in root.descendants() {
-            let pos = {
-                let data = node.data.borrow();
-                match data.value {
-                    NodeValue::Link(_) | NodeValue::Image(_) => data.sourcepos,
-                    _ => continue,
-                }
-            };
+        for node in super::gfm::outer_media(root) {
+            let pos = node.data.borrow().sourcepos;
             let start = at(pos.start.line, pos.start.column);
             let end = at(pos.end.line, pos.end.column);
             let opener = start.and_then(|s| read.as_bytes().get(s));

@@ -1181,24 +1181,7 @@ impl Cx {
 
     /// C2-M-117: a line edge of a math value keeps only the whitespace a parse keeps there (C2-I-002).
     fn math_value(&mut self, value: &str, id: Id) -> String {
-        let last = value.split('\n').count() - 1;
-        let trimmed = value
-            .split('\n')
-            .enumerate()
-            .map(|(index, line)| {
-                let start = if index == 0 {
-                    line
-                } else {
-                    line.trim_start_matches([' ', '\t'])
-                };
-                if index == last {
-                    start
-                } else {
-                    math_line_end(start)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let trimmed = super::alt::line_edges(value);
         if trimmed != value {
             self.report(
                 id,
@@ -1627,6 +1610,7 @@ impl Cx {
             m.insert("src".into(), s.clone().into());
         }
         self.image_alt(id, &mut m);
+        self.spell_alt(id, &mut m);
         if reference.is_none()
             && let Some(t) = self.link_title(id)
         {
@@ -2363,18 +2347,4 @@ pub(super) fn with_destination(v: Value) -> Vec<Value> {
     } else {
         soft_text(alt)
     })
-}
-
-/// C2-I-002, as the parser's line end: trailing spaces and tabs go, except a space behind an odd run of backslashes.
-fn math_line_end(line: &str) -> &str {
-    let kept = line.trim_end_matches([' ', '\t']);
-    if !line[kept.len()..].starts_with(' ') {
-        return kept;
-    }
-    let slashes = kept.len() - kept.trim_end_matches('\\').len();
-    if slashes % 2 == 1 {
-        line.get(..=kept.len()).unwrap_or(kept)
-    } else {
-        kept
-    }
 }

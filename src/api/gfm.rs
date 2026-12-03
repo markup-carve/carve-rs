@@ -1,6 +1,7 @@
 //! GFM source forms that Comrak's HTML no longer carries (carve#7070).
 
 use crate::import::value::{Value, obj};
+use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{Node, NodeValue, Sourcepos};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -141,8 +142,7 @@ pub(super) fn collect<'a>(
             mark_literal_lines(text, data.sourcepos, &lines, &mut literal_lines);
         }
     }
-    evidence.media = root
-        .descendants()
+    evidence.media = outer_media(root)
         .filter_map(|node| media_entry(node, source, &starts, shields))
         .collect();
     let text_lines = literal_lines.clone();
@@ -205,6 +205,26 @@ fn note_blocks(noted: Node<'_>, lines: &[&str]) -> Vec<String> {
             Some(lines.get(line(block) - 1..end)?.join("\n"))
         })
         .collect()
+}
+
+/// The links and images outside image descriptions, the only ones that the HTML holds as elements.
+pub(super) fn outer_media(root: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let mut images = 0usize;
+    root.traverse().filter_map(move |edge| {
+        let (NodeEdge::Start(node) | NodeEdge::End(node)) = edge;
+        let image = match node.data.borrow().value {
+            NodeValue::Image(_) => true,
+            NodeValue::Link(_) => false,
+            _ => return None,
+        };
+        if matches!(edge, NodeEdge::End(_)) {
+            images -= usize::from(image);
+            return None;
+        }
+        let outer = images == 0;
+        images += usize::from(image);
+        outer.then_some(node)
+    })
 }
 
 /// The evidence of a link or image node: its authored reference form, autolink

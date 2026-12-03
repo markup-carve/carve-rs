@@ -1,6 +1,7 @@
 //! C2-H-185, carve#7492: the carrier of a reference whose key no label spells is ignored.
 
 use super::Cx;
+use super::alt::is_block_image;
 use super::dom::{Dom, Id};
 use super::inline::{coalesce, spelled_url, strip_sources, ty, with_destination};
 use super::value::{Map, Value, obj};
@@ -236,7 +237,13 @@ impl<P: FnMut(&mut Map) -> Option<Id>> Inliner<'_, P> {
 /// spell (C2-B-197). The alt text of a denied one is none, and a figure group holds it with its caption.
 fn settle_role(paragraph: &mut Map, only: &Outcome) {
     match only {
-        Outcome::Image if !paragraph.contains_key("role") => {
+        Outcome::Image
+            if !paragraph.contains_key("role")
+                && paragraph
+                    .get("children")
+                    .and_then(Value::as_array)
+                    .is_some_and(|children| is_block_image(children)) =>
+        {
             paragraph.insert("role".into(), "image".into());
         }
         Outcome::Unwrapped(_) if paragraph.remove("role").is_some() => {
