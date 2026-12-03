@@ -30,6 +30,21 @@ fn parse(value: &str) -> Option<Carrier> {
 }
 
 impl Cx {
+    /// An inline carrier `accepted` would take, which imports to a use whatever the element's treatment.
+    pub(crate) fn carries_inline_snippet(&self, id: Id) -> bool {
+        self.dom
+            .attr(id, "data-carve-snippet")
+            .and_then(parse)
+            .is_some_and(|c| !c.block && !self.taken_ordinal(id, &c))
+    }
+
+    fn taken_ordinal(&self, id: Id, carrier: &Carrier) -> bool {
+        self.probe_accepted.as_ref().map_or_else(
+            || self.snippet_ordinals.contains(&carrier.n),
+            |accepted| !accepted.contains(&id),
+        )
+    }
+
     /// C2-H-217: the scope carrier beside an accepted carrier reports the lost include.
     pub(crate) fn snippet_scope(&mut self, id: Id) {
         let Some(scope) = self.dom.attr(id, "data-carve-snippet-scope") else {
@@ -60,12 +75,7 @@ impl Cx {
                 if c.block { "block" } else { "inline" },
                 if block { "blocks" } else { "inline content" }
             )),
-            Some(c)
-                if self.probe_accepted.as_ref().map_or_else(
-                    || self.snippet_ordinals.contains(&c.n),
-                    |accepted| !accepted.contains(&id),
-                ) =>
-            {
+            Some(c) if self.taken_ordinal(id, c) => {
                 Some("another carrier holds the same ordinal".to_string())
             }
             Some(_) => None,
