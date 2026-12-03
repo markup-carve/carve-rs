@@ -5,12 +5,45 @@ use super::dom::{Dom, Id};
 use super::inline::{coalesce, strip_sources, ty, with_destination};
 use super::value::{Map, Value, obj};
 use crate::chars::fold_label;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(super) const UNSPELLABLE_KEY: &str = "no label spells the key";
 
 /// Marks a link or image whose key fits no definition label with its element.
 pub(super) const BRACKET_KEY: &str = "__bracketKey";
+
+/// The rebuilt definitions in document order, found by key.
+#[derive(Clone, Default)]
+pub(super) struct Definitions {
+    all: Vec<(String, Value)>,
+    places: HashMap<String, usize>,
+}
+
+impl Definitions {
+    pub fn href(&self, key: &str) -> Option<&str> {
+        let &at = self.places.get(key)?;
+        self.all.get(at)?.1.get("href")?.as_str()
+    }
+
+    pub fn push(&mut self, key: &str, definition: Value) {
+        self.places.insert(key.to_string(), self.all.len());
+        self.all.push((key.to_string(), definition));
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, (String, Value)> {
+        self.all.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.all.len()
+    }
+
+    pub fn truncate(&mut self, len: usize) {
+        for (key, _) in self.all.drain(len.min(self.all.len())..) {
+            self.places.remove(&key);
+        }
+    }
+}
 
 /// Whether one of `brackets` has no backslash before it; a backslash stays in the key (C2-I-079).
 fn holds_bracket(key: &str, brackets: &[char]) -> bool {
@@ -177,7 +210,11 @@ impl<P: FnMut(&mut Map) -> Option<Id>> Inliner<'_, P> {
         for field in ["__carrierId", "key", "namespace", "refForm"] {
             map.remove(field);
         }
-        let placed = map.contains_key(if image { "src" } else { "href" });
+        let field = if image { "src" } else { "href" };
+        let placed = map.contains_key(field);
+        if placed && let Some(own) = self.cx.dom.attr(id, field) {
+            map.insert(field.into(), own.into());
+        }
         if let Some(title) = self.cx.dom.attr(id, "title") {
             if image || placed {
                 map.insert("tooltip".into(), title.into());

@@ -1441,7 +1441,7 @@ impl Cx {
             && (form == "collapsed"
                 || (form == "shortcut"
                     && !self.anchor_keys.contains(key)
-                    && self.definitions.iter().any(|(defined, _)| defined == key)))
+                    && self.definitions.href(key).is_some()))
     }
 
     fn reference_fault(
@@ -1465,9 +1465,37 @@ impl Cx {
             Some(_) if link_forms(&self.dom, id).len() > 1 => {
                 Some(("data-carve-ref", "the link has one form"))
             }
-            Some(k) => {
-                unspelled_label(&self.dom, id, k).then_some(("data-carve-ref", UNSPELLABLE_KEY))
+            Some(k) if unspelled_label(&self.dom, id, k) => {
+                Some(("data-carve-ref", UNSPELLABLE_KEY))
             }
+            Some(k) => self
+                .defines_nothing(id, k)
+                .then_some(("data-carve-ref", "a definition needs a destination")),
+        }
+    }
+
+    /// C2-B-083: the first element of a key gives its definition (C2-H-191), and no definition has an empty destination.
+    fn defines_nothing(&self, id: Id, key: &str) -> bool {
+        let name = if self.dom.is(id, "img") {
+            "src"
+        } else {
+            "href"
+        };
+        let url = self.dom.attr(id, name);
+        url.is_some_and(|url| url.trim_matches(['\t', '\n', '\r', ' ']).is_empty())
+            && self.definitions.href(key).is_none()
+    }
+
+    /// C2-H-192: a later element of a key resolves through the definition, so its own destination is not read.
+    fn resolved_url(
+        &self,
+        reference: Option<&(String, &str)>,
+        url: Option<String>,
+    ) -> Option<String> {
+        let defined = reference.and_then(|(key, _)| self.definitions.href(key));
+        match (url, defined) {
+            (Some(url), Some(href)) if url != href => Some(href.to_string()),
+            (url, _) => url,
         }
     }
 
@@ -1482,7 +1510,7 @@ impl Cx {
     /// C2-H-019, C2-H-191: the first reference of each key gives back its definition.
     fn define(&mut self, key: &str, href: Option<&str>, id: Id) {
         let Some(href) = href else { return };
-        if self.definitions.iter().any(|(k, _)| k == key) {
+        if self.definitions.href(key).is_some() {
             return;
         }
         if self.dom.is(id, "a") && href.starts_with('#') {
@@ -1495,7 +1523,7 @@ impl Cx {
         if let Some(t) = self.dom.attr(id, "title") {
             m.insert("tooltip".into(), t.into());
         }
-        self.definitions.push((key.to_string(), Value::Object(m)));
+        self.definitions.push(key, Value::Object(m));
     }
 
     pub(super) fn safe_url(&mut self, id: Id, url: &str) -> Option<String> {
@@ -1518,6 +1546,7 @@ impl Cx {
         if let Some((key, _)) = &reference {
             self.define(key, safe.as_deref(), id);
         }
+        let safe = self.resolved_url(reference.as_ref(), safe);
         let plain_form = reference.as_ref().is_some_and(|(key, form)| {
             self.plain_reference_form(key, form, Label::Inlines(&children))
         });
@@ -1561,6 +1590,7 @@ impl Cx {
         if let Some((key, _)) = &reference {
             self.define(key, safe.as_deref(), id);
         }
+        let safe = self.resolved_url(reference.as_ref(), safe);
         let plain_form = reference.as_ref().is_some_and(|(key, form)| {
             self.plain_reference_form(key, form, Label::Text(alt.as_deref()))
         });
