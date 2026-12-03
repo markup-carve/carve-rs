@@ -34,3 +34,15 @@ fn definition_after_a_note_that_opens_no_paragraph() {
         ("[^x]: text\n[a]: /u\n\nX\n", "X\n\n[^x]: text\n  [a]: /u\n"),
     ]);
 }
+
+// carve-rs#5319: a line that continues a paragraph opens no note, however
+// its label is spelled.
+#[test]
+fn indented_note_line_in_a_quoted_paragraph_is_text() {
+    check(&[
+        ("> Para\n>     [^a\\|b]: fake\n", "> Para\n> \\[^a|b]: fake\n"),
+        ("> Para\n>     [^b]: fake\n", "> Para\n> \\[^b]: fake\n"),
+        (">> Para\n>>     [^a\\|b]: fake\n", "> > Para\n> > \\[^a|b]: fake\n"),
+        ("Para\n    [^a\\|b]: fake\n", "Para\n\\[^a|b]: fake\n"),
+    ]);
+}

@@ -115,8 +115,12 @@ pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize], gfm: bool
     let lines: Vec<_> = source.lines().collect();
     let mut code_lines = HashSet::new();
     let mut literal_lines = HashSet::new();
+    let mut continued_lines = HashSet::new();
     for node in root.descendants() {
         let data = node.data.borrow();
+        if matches!(data.value, NodeValue::Paragraph) {
+            continued_lines.extend(data.sourcepos.start.line + 1..=data.sourcepos.end.line);
+        }
         if matches!(
             data.value,
             NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) | NodeValue::Code(_)
@@ -157,7 +161,9 @@ pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize], gfm: bool
     let text_lines = literal_lines.clone();
     literal_lines.extend(&code_lines);
     if gfm {
-        evidence.notes = note_definitions(source, &literal_lines);
+        // A line that continues a paragraph opens no note (carve-rs#5319).
+        continued_lines.extend(&literal_lines);
+        evidence.notes = note_definitions(source, &continued_lines);
     }
     let (definitions, assessed) =
         scan_definitions(&lines, &code_lines, &text_lines, &literal_lines, gfm);
