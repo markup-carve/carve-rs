@@ -27,20 +27,35 @@ pub(super) fn rewrite(
     input: &str,
     options: &comrak::Options<'_>,
 ) -> Option<String> {
-    let mut blocks = tag_blocks(root);
-    if blocks.is_empty() {
+    let hidden = options.extension.footnotes && input.contains("[^") && hides_note(root, input);
+    if !hidden && tag_blocks(root).is_empty() {
         return None;
     }
     let lines: Vec<&str> = input.split('\n').collect();
-    let mut names = HashMap::new();
     // An uncalled footnote definition has no node otherwise.
     let mut options = options.clone();
     options.parse.leave_footnote_definitions = true;
-    let mut found = lazy_tags(&blocks, &leaves(root, lines.len()), &lines, &mut names);
+    let mut names = HashMap::new();
+    let found = if hidden {
+        let arena = comrak::Arena::new();
+        let whole = comrak::parse_document(&arena, input, &options);
+        lazy_tags(whole, &leaves(whole, lines.len()), &lines, &mut names)
+    } else {
+        lazy_tags(root, &leaves(root, lines.len()), &lines, &mut names)
+    };
     if found.is_empty() {
         return None;
     }
-    let widths = prefix_widths(&lines);
+    settle(found, &lines, &options, &mut names)
+}
+
+fn settle(
+    mut found: Vec<usize>,
+    lines: &[&str],
+    options: &comrak::Options<'_>,
+    names: &mut HashMap<String, bool>,
+) -> Option<String> {
+    let widths = prefix_widths(lines);
     let mut tries = vec![0u8; lines.len()];
     let mut marked = BTreeSet::new();
     for round in 0..ROUNDS {
@@ -50,13 +65,12 @@ pub(super) fn rewrite(
                 marked.insert(line);
             }
         }
-        let text = indented(&lines, &marked, &widths);
+        let text = indented(lines, &marked, &widths);
         let arena = comrak::Arena::new();
-        let root = comrak::parse_document(&arena, &text, &options);
+        let root = comrak::parse_document(&arena, &text, options);
         let leaves = leaves(root, lines.len());
-        blocks = tag_blocks(root);
-        found = lazy_tags(&blocks, &leaves, &lines, &mut names);
-        found.retain(|line| round < ROUNDS / 2 && tries.get(*line).is_some_and(|&n| n < 2));
+        found = lazy_tags(root, &leaves, lines, names);
+        found.retain(|&line| round < ROUNDS / 2 && tries.get(line).is_some_and(|&n| n < 2));
         let before = marked.len();
         marked.retain(|&line| matches!(leaves.get(line), Some(Leaf::Paragraph | Leaf::Heading)));
         if found.is_empty() && marked.len() == before {
@@ -64,6 +78,27 @@ pub(super) fn rewrite(
         }
     }
     None
+}
+
+/// Whether `root` lacks a footnote definition of an input that has a tag line
+/// right below text.
+fn hides_note(root: Node<'_>, input: &str) -> bool {
+    let definition = |line: &&str| line.contains("[^") && line.contains("]:");
+    let tag = |line: &str| {
+        line.get(tag_start(line)..)
+            .is_some_and(|text| text.starts_with('<') && text.trim_end().ends_with('>'))
+    };
+    let below_text = input
+        .lines()
+        .zip(input.lines().skip(1))
+        .any(|(above, line)| !above.trim().is_empty() && tag(line));
+    if !below_text {
+        return false;
+    }
+    let kept = root
+        .descendants()
+        .filter(|node| matches!(node.data.borrow().value, NodeValue::FootnoteDefinition(_)));
+    input.lines().filter(definition).count() > kept.count()
 }
 
 /// The first and last line of each HTML block of start condition 7 that may
@@ -111,16 +146,16 @@ fn leaves(root: Node<'_>, count: usize) -> Vec<Leaf> {
     leaves
 }
 
-/// The tag lines of the blocks that start below an open paragraph. The lines
+/// The tag lines of the blocks in `root` that start below an open paragraph. The lines
 /// after the first one are marked with it, so a run of tags takes one round.
 fn lazy_tags(
-    blocks: &[(usize, usize)],
+    root: Node<'_>,
     leaves: &[Leaf],
     lines: &[&str],
     names: &mut HashMap<String, bool>,
 ) -> Vec<usize> {
     let mut found = Vec::new();
-    for &(start, end) in blocks {
+    for (start, end) in tag_blocks(root) {
         if !below_paragraph(start, leaves, lines) {
             continue;
         }

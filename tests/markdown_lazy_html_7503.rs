@@ -24,6 +24,10 @@ fn a_lazy_tag_line_continues_the_paragraph() {
         ),
         ("[^x]: text\n</b>\n", "[^x]: text\n  `</b>`{=html}\n"),
         (
+            "[^x]: - text\n    <br>\nmore\n",
+            "[^x]: - text\n        `<br>`{=html}\n        more\n",
+        ),
+        (
             "> # H\n<br>\nmore\n",
             "> = H\n\n```=html\n<br>\nmore\n```\n",
         ),
