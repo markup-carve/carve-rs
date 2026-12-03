@@ -22,13 +22,13 @@ fn html(item: &str) -> String {
 #[test]
 fn escapes_the_lead_pair_before_another_bracket() {
     for (item, want) in [
-        ("[x] [ ] w", "- \\[x] [ ] w\n"),
-        ("[x] [", "- \\[x] [\n"),
-        ("[x] [y", "- \\[x] [y\n"),
-        ("[x] [y] w", "- \\[x] [y] w\n"),
-        ("[x]  [y] w", "- \\[x]  [y] w\n"),
-        ("[ ] [x] w", "- \\[ ] [x] w\n"),
-        ("[X] [ ]", "- \\[X] [ ]\n"),
+        ("[x] [ ] w", "- \\[x] \\[ ] w\n"),
+        ("[x] [", "- \\[x] \\[\n"),
+        ("[x] [y", "- \\[x] \\[y\n"),
+        ("[x] [y] w", "- \\[x] \\[y] w\n"),
+        ("[x]  [y] w", "- \\[x]  \\[y] w\n"),
+        ("[ ] [x] w", "- \\[ ] \\[x] w\n"),
+        ("[X] [ ]", "- \\[X] \\[ ]\n"),
     ] {
         assert_eq!(html(item), want, "{item}");
     }
