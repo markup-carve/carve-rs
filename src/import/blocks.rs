@@ -1098,7 +1098,10 @@ impl Cx {
             self.drop_render_break(&mut children, host);
         }
         // C2-M-017: a line feed directly before a `<br>` is removed with the break, in the same report.
-        let sentinel = after == Edge::Break && children.iter().any(|c| ty(c) == "soft_break");
+        let sentinel = after == Edge::Break
+            && children
+                .last()
+                .is_some_and(|c| ty(c) == "soft_break" || str_value(c).ends_with([' ', '\t']));
         if sentinel {
             children.push(Value::Object(node("hard_break")));
         }
@@ -1167,6 +1170,15 @@ impl Cx {
     /// C2-H-043: a render writes `<br>` and one line feed, which is removed silently. Further line feeds and the
     /// spaces and tabs around them are removed by C2-M-017 and reported once.
     fn drop_render_break(&mut self, children: &mut Vec<Value>, fallback: Id) {
+        // The line feed of a render, with content right after it.
+        if let [first, next, ..] = children.as_slice()
+            && ty(first) == "soft_break"
+            && ty(next) == "text"
+            && !str_value(next).starts_with([' ', '\t'])
+        {
+            children.remove(0);
+            return;
+        }
         let blank = |c: &Value| {
             ty(c) == "soft_break"
                 || (ty(c) == "text" && trailing_horizontal(str_value(c)) == str_value(c).len())
@@ -1184,16 +1196,16 @@ impl Cx {
             .flatten();
         let mut changed = last > 0;
         children.drain(..=last);
-        if let Some(first) = children.first_mut().filter(|c| ty(c) == "text") {
+        if let Some(first) = children.first_mut().filter(|c| ty(c) == "text")
+            && str_value(first).starts_with([' ', '\t'])
+        {
             let trimmed = str_value(first).trim_start_matches([' ', '\t']).to_string();
-            if trimmed.len() != str_value(first).len() {
-                changed = true;
-                at = at.or_else(|| self.text_leading_source(first));
-                if trimmed.is_empty() {
-                    children.remove(0);
-                } else if let Some(m) = first.as_object_mut() {
-                    m.insert("value".into(), trimmed.into());
-                }
+            changed = true;
+            at = at.or_else(|| self.text_leading_source(first));
+            if trimmed.is_empty() {
+                children.remove(0);
+            } else if let Some(m) = first.as_object_mut() {
+                m.insert("value".into(), trimmed.into());
             }
         }
         if changed {
