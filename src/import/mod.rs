@@ -91,8 +91,7 @@ pub(crate) struct Cx {
     line_ends: line_ends::LineEnds,
     /// What the caller's `maxNodes` leaves.
     spare_nodes: Option<usize>,
-    /// The text that copies of elements split at line ends may still repeat.
-    copy_bytes: usize,
+    copy_budget: line_ends::CopyBudget,
     /// A budget ran out while the tree was built.
     refused: Option<Refused>,
 }
@@ -204,7 +203,7 @@ impl Cx {
             labels: BTreeMap::new(),
             line_ends: line_ends::LineEnds::Keep,
             spare_nodes: None,
-            copy_bytes: crate::tables::DERIVED_TEXT_BYTES,
+            copy_budget: line_ends::CopyBudget::of(0),
             refused: None,
         }
     }
@@ -327,9 +326,15 @@ pub(crate) struct Parsed {
     pub depth: usize,
     /// What the caller's `maxNodes` leaves for the nodes the build adds.
     spare_nodes: Option<usize>,
+    copy_budget: line_ends::CopyBudget,
 }
 
 impl Parsed {
+    /// C2-M-119: the copy budget follows `source`, the text the caller imports, not the HTML made from it.
+    pub(crate) fn draw_on(&mut self, source: &str) {
+        self.copy_budget = line_ends::CopyBudget::of(source.len());
+    }
+
     pub(crate) fn dom_mut(&mut self) -> &mut Dom {
         &mut self.dom
     }
@@ -354,6 +359,7 @@ pub(crate) fn parse_dom(input: &str) -> Parsed {
         full,
         depth,
         spare_nodes: None,
+        copy_budget: line_ends::CopyBudget::of(input.len()),
     }
 }
 
@@ -509,6 +515,7 @@ pub(crate) fn build(
         mut dom,
         full,
         spare_nodes,
+        copy_budget,
         ..
     } = parsed;
     if note_pass {
@@ -520,11 +527,7 @@ pub(crate) fn build(
     cx.list_table = list_table;
     cx.edges = edges;
     cx.spare_nodes = spare_nodes;
-    cx.copy_bytes = cx.copy_bytes.max(
-        input
-            .len()
-            .saturating_mul(crate::tables::DERIVED_TEXT_FACTOR),
-    );
+    cx.copy_budget = copy_budget;
     if !full {
         fragment_body(input, &mut cx);
     }

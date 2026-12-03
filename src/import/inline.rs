@@ -3,7 +3,7 @@
 
 use super::attrs::{self, Mapped, Treatment, class_list, is_key, is_raw_format, is_raw_span};
 use super::dom::Id;
-use super::line_ends::LineEnds;
+use super::line_ends::{CopyBudget, LineEnds};
 use super::notes;
 use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
@@ -1827,6 +1827,7 @@ struct Probe {
     anchor_keys: std::collections::HashSet<String>,
     snippet_ordinals: std::collections::HashSet<String>,
     bare_items: std::collections::HashSet<Id>,
+    copy_budget: CopyBudget,
 }
 
 impl Probe {
@@ -1839,6 +1840,7 @@ impl Probe {
             anchor_keys: cx.anchor_keys.clone(),
             snippet_ordinals: cx.snippet_ordinals.clone(),
             bare_items: cx.bare_items.clone(),
+            copy_budget: cx.copy_budget,
         }
     }
 
@@ -1885,6 +1887,7 @@ impl Probe {
         cx.anchor_keys = self.anchor_keys;
         cx.snippet_ordinals = self.snippet_ordinals;
         cx.bare_items = self.bare_items;
+        cx.copy_budget = self.copy_budget;
     }
 }
 

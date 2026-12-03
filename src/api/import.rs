@@ -458,6 +458,8 @@ fn collect_destinations(value: &Value, out: &mut std::collections::HashMap<Strin
 const INLINE_DEPTH: usize = 64;
 
 struct RunExtras<'a> {
+    /// The text the caller imports.
+    source: &'a str,
     labels: Option<&'a BTreeMap<String, String>>,
     carrier: Option<(&'a str, &'a mut super::hub::Sink)>,
 }
@@ -477,6 +479,7 @@ pub(crate) fn import_document_edited(
         ImportBudget::default(),
         crate::import::Edges::Html,
         RunExtras {
+            source: html,
             labels: None,
             carrier: None,
         },
@@ -510,6 +513,7 @@ fn run(
         message: "the import failed".into(),
     };
     let mut parsed = std::panic::catch_unwind(|| crate::import::parse_dom(html)).map_err(failed)?;
+    parsed.draw_on(extras.source);
     if let Some((input, sink)) = extras.carrier {
         super::hub::prepare_carriers(&mut parsed, input, sink);
     }
@@ -639,6 +643,7 @@ impl super::Carve {
             budget,
             crate::import::Edges::Html,
             RunExtras {
+                source: html,
                 labels: Some(&opts.labels),
                 carrier: None,
             },
@@ -735,6 +740,7 @@ impl super::Carve {
             ImportBudget::default(),
             edges,
             RunExtras {
+                source: input,
                 labels: None,
                 carrier: prepares_dom(format, input, &sink).then_some((input, &mut sink)),
             },

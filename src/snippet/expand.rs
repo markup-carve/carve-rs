@@ -165,7 +165,7 @@ pub(crate) fn holds_use(nodes: &[Node<'_>]) -> bool {
     })
 }
 
-const NODE_COST: usize = 32;
+pub(crate) const NODE_COST: usize = 32;
 
 fn opaque_bytes(v: &Value, keys: bool) -> usize {
     match v {
@@ -330,6 +330,13 @@ impl Copy {
             _ => v.clone(),
         }
     }
+}
+
+/// C2-N-094: what a copy of `node` costs.
+pub(crate) fn copy_cost(node: &Value) -> usize {
+    let mut copy = Copy::default();
+    copy.node(node);
+    NODE_COST * copy.count + copy.bytes
 }
 
 /// The settings the pass reads.
