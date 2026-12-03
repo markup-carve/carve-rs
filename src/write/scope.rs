@@ -3,8 +3,9 @@
 
 use super::node::{children, for_each_slot, has, s, text, ty};
 use crate::ast::{Node, owned};
-use crate::view::V;
+use crate::view::{V, json_any};
 use serde_json::Value;
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -104,21 +105,10 @@ impl SourceScope {
         if self.is_empty() {
             return Self::default();
         }
-        let (mut terms, mut keys) = (false, false);
-        let mut pending = vec![root];
-        while let Some(node) = pending.pop() {
-            match ty(node) {
-                "abbreviation" => terms = true,
-                "text" => keys = keys || text(node).contains('['),
-                "link" | "image" => keys = keys || has(node, "key"),
-                "document" => pending.extend(children(node)),
-                _ => {}
-            }
-            if terms && keys {
-                break;
-            }
-            for_each_slot(node, false, &mut |kids, _, _| pending.extend(kids));
-        }
+        let (terms, keys) = match root {
+            V::Json(value) => json_reads(value),
+            _ => view_reads(root),
+        };
         self.narrowed(terms, keys)
     }
 
@@ -155,6 +145,50 @@ impl SourceScope {
             ..super::Settings::default()
         }
     }
+}
+
+/// Whether an abbreviation stands below `root`, and whether a bracket does that a link key decides.
+fn view_reads(root: V<'_>) -> (bool, bool) {
+    let (mut terms, mut keys) = (false, false);
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        match ty(node) {
+            "abbreviation" => terms = true,
+            "text" => keys = keys || text(node).contains('['),
+            "link" | "image" => keys = keys || has(node, "key"),
+            "document" => pending.extend(children(node)),
+            _ => {}
+        }
+        if terms && keys {
+            break;
+        }
+        for_each_slot(node, false, &mut |kids, _, _| pending.extend(kids));
+    }
+    (terms, keys)
+}
+
+/// [`view_reads`] in one pass over the objects, without the slot table.
+fn json_reads(root: &Value) -> (bool, bool) {
+    let (terms, keys) = (Cell::new(false), Cell::new(false));
+    json_any(
+        root,
+        &|(kind, bracket, key): &mut (&str, bool, bool), name, v| match name {
+            "type" => *kind = v.as_str().unwrap_or(""),
+            "value" => *bracket = v.as_str().is_some_and(|text| text.contains('[')),
+            "key" => *key = true,
+            _ => {}
+        },
+        &|(kind, bracket, key)| {
+            match *kind {
+                "abbreviation" => terms.set(true),
+                "text" if *bracket => keys.set(true),
+                "link" | "image" if *key => keys.set(true),
+                _ => {}
+            }
+            terms.get() && keys.get()
+        },
+    );
+    (terms.get(), keys.get())
 }
 
 fn expansion<'t>(terms: &'t [(String, String)], term: &str) -> Option<&'t str> {

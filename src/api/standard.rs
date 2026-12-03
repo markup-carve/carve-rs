@@ -354,16 +354,19 @@ fn document_scope(doc: &Value) -> SourceScope {
 /// C2-X-026, C2-W-089: the source of a claimed node, written in its context, so
 /// what its document defines for it keeps its form. The engine's own claim input
 /// skips the reader checks and the typed decode (carve-rs#4366).
-fn write_claimed(node: &Value, scope: &SourceScope) -> Option<String> {
-    let doc = json!({"type": "document", "astVersion": "2.0", "children": [node]});
-    let (text, entries) = crate::write::write_value(&doc, &scope.of_tree(V::Json(node)).settings());
+fn write_claimed(node: Value, scope: &SourceScope) -> Option<String> {
+    let mut doc = json!({"type": "document", "astVersion": "2.0"});
+    // `json!` would serialize the node again.
+    doc.as_object_mut()?
+        .insert("children".into(), Value::Array(vec![node]));
+    let (text, entries) = crate::write::write_value(&doc, &scope.of_tree(V::Json(&doc)).settings());
     (!crate::write::has_loss(&entries)).then_some(text)
 }
 
 /// C2-X-026, C2-W-089: the source record of a claimed div, its body written
 /// in the scope of the document around it.
 pub(crate) fn div_source(node: &Value, name: &str, scope: &SourceScope) -> Option<Value> {
-    let text = write_claimed(node, scope)?;
+    let text = write_claimed(node.clone(), scope)?;
     let title = at(node, "/title").as_array().map(|title| plain_text(title));
     div_record(&text, name, title, node.get("groupLabel").cloned())
 }
@@ -435,7 +438,7 @@ pub(crate) fn inline_body(
     let mut bare = node.clone();
     bare.remove("attrs");
     let paragraph = json!({"type": "paragraph", "children": [Value::Object(bare)]});
-    let text = write_claimed(&paragraph, scope)?;
+    let text = write_claimed(paragraph, scope)?;
     text.trim_end_matches('\n')
         .strip_prefix(&format!(":{source}["))?
         .strip_suffix(']')
@@ -449,7 +452,7 @@ pub(crate) fn leaf_body(
     scope: &SourceScope,
 ) -> Option<String> {
     let core = json!({"type": "leaf_extension", "name": source, "children": node.get("children")?});
-    let text = write_claimed(&core, scope)?;
+    let text = write_claimed(core, scope)?;
     text.trim_end_matches('\n')
         .strip_prefix(&format!("::{source}["))?
         .strip_suffix(']')

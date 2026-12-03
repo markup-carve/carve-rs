@@ -162,3 +162,36 @@ fn c2_n_023_c2_n_054_claims_an_included_node_in_the_scope_of_its_files() {
         );
     }
 }
+
+/// The cases CC-2960 to CC-2962 of the spec repository.
+#[test]
+fn c2_x_051_cc_2960_to_cc_2962() {
+    for (source, options, html) in [
+        (
+            "*[API]: exp\n\nSee :term[API].\n",
+            json!({"extensions": ["carve.term"], "renderers": {"carve.term": "standard"}}),
+            r#"<p>See <span class="term"><abbr title="exp">API</abbr></span>.</p>"#,
+        ),
+        (
+            "*[doe]: exp\n\nSee :cite[doe].\n\n::: references\n:: doe\n: Doe.\n:::\n",
+            json!({"extensions": ["carve.cite"], "renderers": {"carve.cite": "standard"}}),
+            "<p>See [<a href=\"#ref-doe\" data-cite-key=\"doe\">1</a>].</p>\n<div class=\"references\">\n  <ol class=\"references\">\n    <li id=\"ref-doe\">Doe.</li>\n  </ol>\n</div>",
+        ),
+        (
+            "*[API]: exp\n\n:wiki[API]\n",
+            json!({"extensions": ["carve.wiki"]}),
+            "<p>API</p>",
+        ),
+    ] {
+        let request =
+            json!({"call": "renderWithDiagnostics", "source": source, "options": options});
+        let answer: Value =
+            serde_json::from_str(&carve::api::json::call(&request.to_string())).unwrap();
+        assert_eq!(answer["ok"]["html"], html, "{answer}");
+        let reported = answer["ok"]["diagnostics"].to_string();
+        assert!(
+            !reported.contains("extension-transform-failed"),
+            "{reported}"
+        );
+    }
+}
