@@ -84,7 +84,7 @@ fn a_copy_that_is_not_made_is_no_node() {
 
 #[test]
 fn the_ranged_comment_scan_draws_on_a_budget_of_its_own() {
-    let comment = "<p>x<span class=\"comment-start\" id=\"c1\">n</span>y<span class=\"comment-end\" id=\"c1\"></span></p>";
+    let comment = "<p>x<span class=\"comment-start\" data-comment-id=\"1\">n</span>y<span class=\"comment-end\" data-comment-id=\"1\"></span></p>";
     let html = stanza("<em>a\nb</em>") + comment;
     let (source, _) = import(&html, Some(40));
     assert!(source.starts_with("::: |\n/a/\n/b/\n:::\n"), "{source}");
