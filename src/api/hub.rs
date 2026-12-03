@@ -284,8 +284,13 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
             }
         }
     }
+    let noted = if gfm {
+        uncalled_notes(&arena, root, read, &options)
+    } else {
+        None
+    };
     if wants_reference_scan(read, gfm) {
-        sink.references = super::gfm::collect(root, read, &shields, gfm);
+        sink.references = super::gfm::collect(root, noted, read, &shields, gfm);
         if reread.text.is_some() {
             sink.references.read_back(|text| reread.read_back(text));
         }
@@ -312,9 +317,8 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
                 "yaml"
             }
         });
-        let called = called_notes(&arena, root, read, &options, &sink.references.notes);
         sink.assessments = assess::collect(
-            called.unwrap_or(root),
+            noted.unwrap_or(root),
             &lines,
             &sink.references.assessed,
             frontmatter,
@@ -371,39 +375,34 @@ fn restore_numeric_evidence(sink: &mut Sink, repair: Option<&numeric_refs::Repai
     }
 }
 
-/// Comrak drops a footnote definition nobody calls; micromark keeps it. The
-/// assessments then read a copy that calls every unused note after the input.
-fn called_notes<'a>(
+/// The tree with every note definition in its place, when `root` misses one: comrak
+/// drops a note nobody calls, and with it the blocks that say where it ends.
+fn uncalled_notes<'a>(
     arena: &'a comrak::Arena<'a>,
     root: comrak::nodes::Node<'a>,
-    input: &str,
+    read: &str,
     options: &comrak::Options<'_>,
-    notes: &[(String, String)],
 ) -> Option<comrak::nodes::Node<'a>> {
-    if notes.is_empty() {
+    if !read.contains("[^") || !read.contains("]:") {
         return None;
     }
     let present: std::collections::HashSet<String> = root
         .descendants()
         .filter_map(|node| match &node.data.borrow().value {
-            comrak::nodes::NodeValue::FootnoteDefinition(note) => {
-                Some(super::gfm::case_fold(&note.name))
-            }
+            comrak::nodes::NodeValue::FootnoteDefinition(note) => Some(label_fold(&note.name)),
             _ => None,
         })
         .collect();
-    let calls: Vec<String> = notes
-        .iter()
-        .filter(|(key, _)| !present.contains(&super::gfm::case_fold(key)))
-        .map(|(key, _)| format!("[^{key}]"))
-        .collect();
-    if calls.is_empty() {
-        return None;
-    }
-    let called = format!("{input}\n\n{}\n", calls.join(" "));
-    let root = comrak::parse_document(arena, &called, options);
-    title_positions::restore(root, input);
-    Some(root)
+    note_definition_labels(read, root)
+        .into_iter()
+        .any(|(start, end)| !present.contains(&label_fold(&read[start..end])))
+        .then(|| {
+            let mut options = options.clone();
+            options.parse.leave_footnote_definitions = true;
+            let noted = comrak::parse_document(arena, read, &options);
+            title_positions::restore(noted, read);
+            noted
+        })
 }
 
 fn transform_markdown_nodes<'a>(
@@ -1133,16 +1132,20 @@ fn note_definition_labels<'a>(
             continue;
         }
         let mut content = line.trim_start();
-        // A definition may stand on a quote or list marker line.
-        while let Some(after) = content
-            .strip_prefix('>')
-            .or_else(|| super::gfm::list_marker(content))
-        {
-            content = after.trim_start();
-        }
-        if let Some(label) = super::gfm::note_label(content) {
-            let start = label.as_ptr() as usize - base;
-            labels.push((start, start + label.len()));
+        // A definition may stand on a quote, list or note marker line.
+        loop {
+            if let Some(after) = content
+                .strip_prefix('>')
+                .or_else(|| super::gfm::list_marker(content))
+            {
+                content = after.trim_start();
+            } else if let Some(label) = super::gfm::note_label(content) {
+                let start = label.as_ptr() as usize - base;
+                labels.push((start, start + label.len()));
+                content = content[label.len() + "[^]:".len()..].trim_start();
+            } else {
+                break;
+            }
         }
     }
     labels
@@ -2680,8 +2683,14 @@ fn open_section<'s>(
     }
 }
 
-/// The finished GFM tree of the unused-note document; its own notes are all called.
-pub(super) fn import_notes(synthetic: &str, math: bool) -> Option<Value> {
+/// The finished GFM tree of the unused-note document; its own notes are all called, the
+/// first `notes` of them by its first line. The losses in those go to `losses`.
+pub(super) fn import_notes(
+    synthetic: &str,
+    notes: usize,
+    math: bool,
+    losses: &mut Vec<super::Entry>,
+) -> Option<Value> {
     let mut sink = Sink::with_math(math);
     let html = to_html(synthetic, ImportFormat::Gfm, &mut sink).ok()?;
     let parsed = crate::import::parse_html(&html).ok()?;
@@ -2695,13 +2704,23 @@ pub(super) fn import_notes(synthetic: &str, math: bool) -> Option<Value> {
         None,
     )
     .ok()?;
+    let mut items = html.match_indices("<li id=\"fn-").map(|(at, _)| at);
+    let start = items.next().unwrap_or(html.len());
+    let end = items.nth(notes.saturating_sub(1)).unwrap_or(html.len());
+    losses.extend(imported.diagnostics.into_iter().filter(|entry| {
+        entry
+            .range
+            .as_ref()
+            .is_some_and(|range| (start..end).contains(&range.start_offset))
+    }));
     sink.references.notes.clear();
-    Some(finish(imported.tree, &sink))
+    Some(finish(imported.tree, &sink, losses))
 }
 
 /// The tree of the HTML importer with the frontmatter in front and each raw
-/// placeholder swapped back for the block it stands for.
-pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
+/// placeholder swapped back for the block it stands for. The losses in the notes it
+/// restores go to `losses`.
+pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::Entry>) -> Value {
     if let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) {
         if !sink.raw.is_empty() {
             restore(children, sink);
@@ -2715,7 +2734,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink) -> Value {
         if sink.gfm {
             attach_list_comments(children);
         }
-        super::gfm::restore(children, &sink.references, sink.math == Math::On);
+        super::gfm::restore(children, &sink.references, sink.math == Math::On, losses);
         if sink.math == Math::On {
             math_code::separate(children);
         }

@@ -11,7 +11,10 @@ type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
 pub(super) struct Evidence {
     media: Vec<Media>,
     definitions: Vec<Definition>,
-    pub(super) notes: Vec<(String, String)>,
+    /// The labels of the note definitions in source order.
+    pub(super) notes: Vec<String>,
+    /// The top-level blocks that hold a note definition, each once.
+    note_blocks: Vec<String>,
     /// Every definition the scan reads, duplicates included: its line, the column of
     /// its `[`, and its decoded destination (carve#7059).
     pub(super) assessed: Vec<(usize, usize, String)>,
@@ -81,9 +84,8 @@ impl Evidence {
                 apply(tooltip);
             }
         }
-        for (key, source) in &mut self.notes {
-            apply(key);
-            apply(source);
+        for text in self.notes.iter_mut().chain(&mut self.note_blocks) {
+            apply(text);
         }
         for (_, _, href) in &mut self.assessed {
             apply(href);
@@ -108,8 +110,15 @@ impl Evidence {
     }
 }
 
-/// `gfm` false reads `CommonMark`, which has no notes.
-pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize], gfm: bool) -> Evidence {
+/// `gfm` false reads `CommonMark`, which has no notes. `noted` is the tree that keeps the
+/// notes nobody calls, when the source has any.
+pub(super) fn collect<'a>(
+    root: Node<'a>,
+    noted: Option<Node<'a>>,
+    source: &str,
+    shields: &[usize],
+    gfm: bool,
+) -> Evidence {
     let mut evidence = Evidence::default();
     let mut starts = vec![0];
     for (at, byte) in source.bytes().enumerate() {
@@ -120,12 +129,8 @@ pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize], gfm: bool
     let lines: Vec<_> = source.lines().collect();
     let mut code_lines = HashSet::new();
     let mut literal_lines = HashSet::new();
-    let mut continued_lines = HashSet::new();
-    for node in root.descendants() {
+    for node in noted.unwrap_or(root).descendants() {
         let data = node.data.borrow();
-        if matches!(data.value, NodeValue::Paragraph) {
-            continued_lines.extend(data.sourcepos.start.line + 1..=data.sourcepos.end.line);
-        }
         if matches!(
             data.value,
             NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) | NodeValue::Code(_)
@@ -135,24 +140,71 @@ pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize], gfm: bool
         if let NodeValue::Text(text) = &data.value {
             mark_literal_lines(text, data.sourcepos, &lines, &mut literal_lines);
         }
-        if let Some(entry) = media_entry(node, source, &starts, shields) {
-            evidence.media.push(entry);
-        }
     }
+    evidence.media = root
+        .descendants()
+        .filter_map(|node| media_entry(node, source, &starts, shields))
+        .collect();
     let text_lines = literal_lines.clone();
     literal_lines.extend(&code_lines);
     if gfm {
-        // A line that continues a paragraph opens no note (carve-rs#5319).
-        continued_lines.extend(&literal_lines);
-        evidence.notes = note_definitions(source, &continued_lines);
+        evidence.notes = note_labels(noted.unwrap_or(root), &lines);
     }
     let (definitions, assessed) =
         scan_definitions(&lines, &code_lines, &text_lines, &literal_lines, gfm);
     evidence.definitions = definitions;
     evidence.assessed = assessed;
+    if let Some(noted) = noted {
+        evidence.note_blocks = note_blocks(noted, &lines);
+    }
     resolve_reference_keys(&mut evidence);
     inline_unspellable_definitions(&mut evidence);
     evidence
+}
+
+/// The labels of the note definitions as written, in source order.
+fn note_labels(root: Node<'_>, lines: &[&str]) -> Vec<String> {
+    let mut notes: Vec<_> = root
+        .descendants()
+        .filter_map(|node| {
+            let data = node.data.borrow();
+            let NodeValue::FootnoteDefinition(note) = &data.value else {
+                return None;
+            };
+            let start = data.sourcepos.start;
+            let written = lines
+                .get(start.line.saturating_sub(1))
+                .and_then(|line| line.get(start.column.saturating_sub(1)..))
+                .and_then(note_label);
+            Some((
+                (start.line, start.column),
+                written.unwrap_or(&note.name).to_owned(),
+            ))
+        })
+        .collect();
+    notes.sort_by_key(|(start, _)| *start);
+    notes.into_iter().map(|(_, label)| label).collect()
+}
+
+/// The source of each top-level block that holds a note, up to the next block.
+fn note_blocks(noted: Node<'_>, lines: &[&str]) -> Vec<String> {
+    let blocks: Vec<_> = noted.children().collect();
+    let line = |node: &Node<'_>| node.data.borrow().sourcepos.start.line;
+    blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, block)| {
+            block
+                .descendants()
+                .any(|node| matches!(node.data.borrow().value, NodeValue::FootnoteDefinition(_)))
+        })
+        .filter_map(|(at, block)| {
+            let end = blocks
+                .get(at + 1)
+                .map_or(lines.len(), |next| line(next) - 1);
+            Some(lines.get(line(block) - 1..end)?.join("\n"))
+        })
+        .collect()
 }
 
 /// The evidence of a link or image node: its authored reference form, autolink
@@ -371,12 +423,20 @@ fn note_fence_end(lines: &[&str], from: usize, (mark, run): (char, usize)) -> us
     at
 }
 
+/// The quote markers that open `line`, also behind a list marker.
 fn quote_depth(line: &str) -> usize {
-    line.trim_start()
-        .bytes()
-        .take_while(|b| matches!(b, b'>' | b' '))
-        .filter(|&b| b == b'>')
-        .count()
+    let mut text = line.trim_start();
+    let mut depth = 0;
+    loop {
+        if let Some(after) = text.strip_prefix('>') {
+            depth += 1;
+            text = after.trim_start();
+        } else if let Some(after) = list_marker(text) {
+            text = after.trim_start();
+        } else {
+            return depth;
+        }
+    }
 }
 
 /// A line that cannot continue the paragraph above it: a new list item, a deeper
@@ -465,188 +525,6 @@ fn source_content(mut line: &str) -> &str {
 pub(super) fn note_label(text: &str) -> Option<&str> {
     let (label, after) = text.strip_prefix("[^")?.split_once(']')?;
     (after.starts_with(':') && !label.is_empty() && !label.contains([' ', '\t'])).then_some(label)
-}
-
-fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, String)> {
-    let lines: Vec<_> = source.lines().collect();
-    let mut margins = None;
-    let mut notes = Vec::new();
-    let mut at = 0;
-    while let Some(&line) = lines.get(at) {
-        at += 1;
-        if code_lines.contains(&at) {
-            continue;
-        }
-        let text = without_containers(line);
-        let Some(key) = note_label(text) else {
-            continue;
-        };
-        let start = at - 1;
-        let mut nested = Vec::new();
-        let body = if std::ptr::eq(text.as_ptr(), line.trim_start().as_ptr()) {
-            at = top_level_note_end(&lines, at);
-            // A definition indented into this note is a note of its own.
-            let inner: Vec<&str> = lines
-                .get(start + 1..at)
-                .unwrap_or(&[])
-                .iter()
-                .map(|line| {
-                    line.strip_prefix("    ")
-                        .or_else(|| line.strip_prefix('\t'))
-                        .unwrap_or(line)
-                })
-                .collect();
-            // A line indented again is code in the note, not a definition.
-            let code: HashSet<usize> = (1..=inner.len())
-                .filter(|&n| {
-                    inner
-                        .get(n - 1)
-                        .is_some_and(|line| line.starts_with("    ") || line.starts_with('\t'))
-                })
-                .collect();
-            nested = note_definitions(&inner.join("\n"), &code);
-            // The note sits in the list item whose content column its lines
-            // share; that indent is no code indent (carve-rs#5342).
-            let margin = margins
-                .get_or_insert_with(|| list_margins(&lines))
-                .get(start)
-                .copied()
-                .unwrap_or(0);
-            // The first line keeps its trailing spaces, a hard break.
-            std::iter::once(line.trim_start().to_owned())
-                .chain(lines.get(start + 1..at).unwrap_or(&[]).iter().map(|line| {
-                    let line = expand_indent(line);
-                    let spaces = line.len() - line.trim_start_matches(' ').len();
-                    line.get(spaces.min(margin)..).unwrap_or(&line).to_owned()
-                }))
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else {
-            let (body, end) = contained_note(&lines, start, text);
-            at = end;
-            body
-        };
-        notes.push((key.to_owned(), body));
-        notes.append(&mut nested);
-    }
-    notes
-}
-
-fn without_containers(line: &str) -> &str {
-    let mut text = source_content(line);
-    while let Some(after) = list_marker(text) {
-        text = source_content(after);
-    }
-    text
-}
-
-/// The content column of the list item each line continues, or 0, in one
-/// pass over the open items. Tabs count to the next multiple of four.
-fn list_margins(lines: &[&str]) -> Vec<usize> {
-    let mut open: Vec<usize> = Vec::new();
-    let mut margins = Vec::with_capacity(lines.len());
-    for line in lines {
-        let line = expand_indent(line);
-        let spaces = line.len() - line.trim_start_matches(' ').len();
-        if line.trim().is_empty() {
-            margins.push(open.last().copied().unwrap_or(0));
-            continue;
-        }
-        while open.last().is_some_and(|&column| spaces < column) {
-            open.pop();
-        }
-        margins.push(open.last().copied().unwrap_or(0).min(spaces));
-        if list_marker(&line[spaces..]).is_some() {
-            open.push(item_content_column(&line, spaces));
-        }
-    }
-    margins
-}
-
-/// The leading whitespace of `line` with its tabs expanded to spaces.
-fn expand_indent(line: &str) -> std::borrow::Cow<'_, str> {
-    let lead = line.len() - line.trim_start_matches([' ', '\t']).len();
-    if !line[..lead].contains('\t') {
-        return std::borrow::Cow::Borrowed(line);
-    }
-    let mut out = String::with_capacity(line.len() + 8);
-    for ch in line[..lead].chars() {
-        let width = if ch == '\t' { 4 - out.len() % 4 } else { 1 };
-        out.extend(std::iter::repeat_n(' ', width));
-    }
-    out.push_str(&line[lead..]);
-    std::borrow::Cow::Owned(out)
-}
-
-/// The column after a list marker at `spaces` and the whitespace after it;
-/// five or more columns of it open code one column past the marker.
-fn item_content_column(line: &str, spaces: usize) -> usize {
-    let rest = &line[spaces..];
-    let marker = rest.find([' ', '\t']).unwrap_or(rest.len());
-    let start = spaces + marker;
-    let mut column = start;
-    for ch in rest[marker..]
-        .chars()
-        .take_while(|c| matches!(c, ' ' | '\t'))
-    {
-        column += if ch == '\t' { 4 - column % 4 } else { 1 };
-    }
-    if column - start > 4 {
-        start + 1
-    } else {
-        column
-    }
-}
-
-fn top_level_note_end(lines: &[&str], mut at: usize) -> usize {
-    while lines.get(at).is_some_and(|line| {
-        line.trim().is_empty()
-            || line.starts_with("    ")
-            || line.starts_with('\t')
-            || lazy_line(lines.get(at - 1).copied().unwrap_or(""), line)
-    }) {
-        at += 1;
-    }
-    at
-}
-
-/// A note inside a quote or list item, without its container prefixes: its
-/// paragraph runs over the lines that continue it.
-fn contained_note(lines: &[&str], start: usize, first: &str) -> (String, usize) {
-    let mut body = first.to_owned();
-    let mut previous = first;
-    let depth = lines.get(start).map_or(0, |line| {
-        let offset = (first.as_ptr() as usize).saturating_sub(line.as_ptr() as usize);
-        line.get(..offset)
-            .map_or(0, |prefix| prefix.matches('>').count())
-    });
-    let mut at = start + 1;
-    while let Some(&line) = lines.get(at) {
-        let content = source_content(line);
-        if content.is_empty()
-            || quote_depth(line) > depth
-            || list_marker(content).is_some()
-            || !lazy_line(previous, content)
-        {
-            break;
-        }
-        body.push('\n');
-        body.push_str(content);
-        previous = content;
-        at += 1;
-    }
-    (body, at)
-}
-
-/// A paragraph continuation line that no block start interrupts.
-fn lazy_line(previous: &str, line: &str) -> bool {
-    let text = line.trim_start();
-    !previous.trim().is_empty()
-        && note_label(text).is_none()
-        && !text.starts_with('>')
-        && !interrupts_paragraph(text)
-        && list_marker(text).is_none()
-        && !matches!(text, "-" | "*" | "+")
 }
 
 /// An ATX heading or a code fence opener, the block starts that end a paragraph.
@@ -1130,7 +1008,12 @@ fn title(first: &str, more: &[&str]) -> Option<(String, usize)> {
     None
 }
 
-pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence, math: bool) {
+pub(super) fn restore(
+    children: &mut Vec<Value>,
+    evidence: &Evidence,
+    math: bool,
+    losses: &mut Vec<super::Entry>,
+) {
     if evidence.media.is_empty() && evidence.definitions.is_empty() && evidence.notes.is_empty() {
         return;
     }
@@ -1150,7 +1033,7 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence, math: bool
         restore_node(child, &mut media, &mut queues);
     }
     spell_references(children, &media);
-    restore_unused_notes(children, evidence, math);
+    restore_unused_notes(children, evidence, math, losses);
     order_notes_by_source(children, evidence);
     let policy = crate::options::UrlPolicy::default();
     for definition in &evidence.definitions {
@@ -1201,7 +1084,7 @@ fn order_notes_by_source(children: &mut [Value], evidence: &Evidence) {
         return;
     }
     let mut ranks: HashMap<String, usize> = HashMap::new();
-    for (index, (key, _)) in evidence.notes.iter().enumerate() {
+    for (index, key) in evidence.notes.iter().enumerate() {
         ranks.entry(label_key(key)).or_insert(index);
     }
     let rank = |node: &Value| {
@@ -1230,7 +1113,7 @@ fn restore_note_labels(children: &mut [Value], evidence: &Evidence) {
         return;
     }
     let mut labels: HashMap<String, String> = HashMap::new();
-    for (key, _) in &evidence.notes {
+    for key in &evidence.notes {
         let folded = key
             .split([' ', '\t', '\n', '\r'])
             .filter(|part| !part.is_empty())
@@ -1290,38 +1173,41 @@ fn in_table_cell(children: &[Value], label: &str) -> bool {
 
 /// Comrak renders a footnote only after a call; an unused note is imported from a
 /// synthetic document that calls it, with every note and allowed definition.
-fn restore_unused_notes(children: &mut Vec<Value>, evidence: &Evidence, math: bool) {
+fn restore_unused_notes(
+    children: &mut Vec<Value>,
+    evidence: &Evidence,
+    math: bool,
+    losses: &mut Vec<super::Entry>,
+) {
     let mut present: HashSet<String> = children
         .iter()
         .filter(|child| child.get("type").and_then(Value::as_str) == Some("footnote"))
         .filter_map(|child| child.get("key").and_then(Value::as_str))
         .map(case_fold)
         .collect();
+    let mut called = present.clone();
     let missing: Vec<&str> = evidence
         .notes
         .iter()
-        .map(|(key, _)| key.as_str())
-        .filter(|key| !present.contains(&case_fold(key)))
+        .map(String::as_str)
+        .filter(|key| called.insert(case_fold(key)))
         .collect();
     if missing.is_empty() {
         return;
     }
     let calls: Vec<String> = missing.iter().map(|key| format!("[^{key}]")).collect();
-    let policy = crate::options::UrlPolicy::default();
-    let sources: Vec<&str> = evidence
-        .notes
-        .iter()
-        .map(|(_, source)| source.as_str())
-        .chain(
-            evidence
-                .definitions
-                .iter()
-                .filter(|definition| crate::html::url::allowed(&definition.href, &policy))
-                .map(|definition| definition.source.as_str()),
-        )
-        .collect();
-    let synthetic = format!("{}\n\n{}\n", calls.join(" "), sources.join("\n\n"));
-    let Some(tree) = super::hub::import_notes(&synthetic, math) else {
+    let mut synthetic = calls.join(" ");
+    for definition in &evidence.definitions {
+        synthetic.push_str("\n\n");
+        synthetic.push_str(&definition.source);
+    }
+    // A break closes every container, and a fence or HTML block in it, without a blank line.
+    synthetic.push_str("\n\n***\n");
+    for block in &evidence.note_blocks {
+        synthetic.push_str(block);
+        synthetic.push_str("\n***\n");
+    }
+    let Some(tree) = super::hub::import_notes(&synthetic, missing.len(), math, losses) else {
         return;
     };
     for node in tree
@@ -1347,7 +1233,7 @@ pub(super) fn restore_expansion_references(children: &mut [Value], source: &str)
     let arena = comrak::Arena::new();
     let options = super::hub::markdown_options(source, true);
     let root = comrak::parse_document(&arena, source, &options);
-    let evidence = collect(root, source, &[], true);
+    let evidence = collect(root, None, source, &[], true);
     let keys: HashMap<String, &str> = evidence
         .definitions
         .iter()

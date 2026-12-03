@@ -745,8 +745,8 @@ impl super::Carve {
                 carrier: prepares_dom(format, input, &sink).then_some((input, &mut sink)),
             },
         )?;
-        let mut tree = super::hub::finish(imported.tree, &sink);
         let mut diagnostics = imported.diagnostics;
+        let mut tree = super::hub::finish(imported.tree, &sink, &mut diagnostics);
         if let Some(ids) = published_ids {
             heading_ids::apply(&mut tree, ids)?;
         }
@@ -861,6 +861,12 @@ fn hub_diagnostics(
     // The library's own line breaks are no whitespace of the input, and a
     // range would index the intermediate HTML.
     diagnostics.retain(|e| e.code != "import-whitespace-normalized");
+    if format != super::ImportFormat::Djot {
+        // The hub writes this carrier itself.
+        diagnostics.retain(|e| {
+            e.code != "import-carrier-ignored" || !e.message.contains("data-carve-tight")
+        });
+    }
     for e in diagnostics.iter_mut() {
         if e.code.starts_with("import-") {
             e.range = None;
