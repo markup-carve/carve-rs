@@ -2,6 +2,7 @@
 //! parser located.
 
 use html5ever::LocalName;
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 pub(crate) type Id = usize;
@@ -41,6 +42,8 @@ static EMPTY: NodeData = NodeData {
 pub(crate) struct Dom {
     pub nodes: Vec<NodeData>,
     pub root: Id,
+    /// Djot sections whose footnote marker the author gave the heading (carve#7549).
+    pub authored: HashSet<Id>,
 }
 
 const VOID: &[&str] = &[

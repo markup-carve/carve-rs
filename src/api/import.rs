@@ -514,6 +514,9 @@ fn run(
     };
     let mut parsed = std::panic::catch_unwind(|| crate::import::parse_dom(html)).map_err(failed)?;
     parsed.draw_on(extras.source);
+    if edges == crate::import::Edges::Djot && extras.source.contains('{') {
+        crate::import::notes::keep_djot_heading_sections(parsed.dom_mut());
+    }
     if let Some((input, sink)) = extras.carrier {
         super::hub::prepare_carriers(&mut parsed, input, sink);
     }

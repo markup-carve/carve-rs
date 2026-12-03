@@ -13,7 +13,7 @@ mod inline;
 mod keys;
 mod line_ends;
 mod list_table;
-mod notes;
+pub(crate) mod notes;
 pub(crate) mod parse;
 mod snippets;
 mod template;
