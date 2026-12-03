@@ -90,14 +90,7 @@ impl Chunk {
         if let Some(m) = v.as_object_mut() {
             m.insert("type".into(), "document".into());
         }
-        let outer = keys.map(|k| {
-            if std::ptr::eq(k, std::sync::Arc::as_ptr(&w.link_keys)) {
-                std::sync::Arc::clone(&w.link_keys)
-            } else {
-                std::sync::Arc::new(k.clone())
-            }
-        });
-        super::extension::apply_claims(&mut v, &w.extensions, &self.text, outer.as_ref());
+        super::extension::apply_claims(&mut v, &w.extensions, &self.text, &w.scope());
         V::Json(self.arena.json(v))
     }
 
@@ -2486,6 +2479,7 @@ fn isolated_probe_writer<'t>(w: &Writer<'t>, probe: &Spelling<'t>) -> Writer<'t>
     trial.wrap_starts.clone_from(&w.wrap_starts);
     trial.abbreviations.clone_from(&w.abbreviations);
     trial.link_keys = w.link_keys.clone();
+    trial.core_sources.clone_from(&w.core_sources);
     trial.kind_escapes = w.kind_escapes;
     trial.closer_kinds = w.closer_kinds;
     trial.whole_trials = w.whole_trials;
@@ -4255,7 +4249,13 @@ fn step_over_lost_text(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) -> bool {
 
 /// A failed comparison on one line cannot hide constructs on a later line of
 /// the same paragraph. Resume only at breaks whose source lines still align.
-fn resync_next_line<'t>(c: &mut Check<'t>, es: &[N<'t>], as_: Arr<'_>, at: &mut Cursor) -> bool {
+fn resync_next_line<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    as_: Arr<'_>,
+    at: &mut Cursor,
+) -> bool {
     let mut i = at.i + 1;
     while i < es.len() && !is_break(es.get(i).copied()) {
         i += 1;
@@ -4297,7 +4297,7 @@ fn resync_next_line<'t>(c: &mut Check<'t>, es: &[N<'t>], as_: Arr<'_>, at: &mut 
         for &node in es.get(at.i..i).unwrap_or_default() {
             if let Some(found) = (actual_at..j).find(|&candidate| {
                 as_.get(candidate)
-                    .is_some_and(|a| super::writer_equal(node, a))
+                    .is_some_and(|a| super::writer_equal(w, node, a))
             }) {
                 actual_at = found + 1;
             } else {
@@ -4574,7 +4574,7 @@ fn compare_written<'t>(
         if !more
             && !resync(w, c, es, as_, &mut at)
             && !step_over_lost_text(es, as_, &mut at)
-            && !resync_next_line(c, es, as_, &mut at)
+            && !resync_next_line(w, c, es, as_, &mut at)
         {
             if c.stop_node.is_none() {
                 c.stop_node = Some(e);
@@ -4622,7 +4622,7 @@ fn compare_fields<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
 }
 
 fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
-    if super::extension::source_core_equivalent(e, Some(a)) {
+    if super::extension::source_core_equivalent(w, e, Some(a)) {
         return;
     }
     if has(e, "key") && has_other_form(w, c, e) {
@@ -4815,7 +4815,7 @@ fn compare_children<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_
 }
 
 fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
-    if w.is_lost(e) || super::extension::source_core_equivalent(e, Some(a)) {
+    if w.is_lost(e) || super::extension::source_core_equivalent(w, e, Some(a)) {
         return true;
     }
     if ty(e) != ty(a) {

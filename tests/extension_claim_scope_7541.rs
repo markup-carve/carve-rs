@@ -1,0 +1,164 @@
+//! carve#7541: a claimed node is written and read back with the terms and link keys its document defines.
+
+use carve::api::extensions::{Bundle, Claim, Form, Matcher};
+use carve::api::{Carve, Extension, ExtensionDeclaration, Options, WriteOptions};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const DEFINITIONS: &str = "*[API]: exp\n\n*[SQL]: lang\n\n[r]: https://x.org\n\n";
+
+#[allow(clippy::unnecessary_wraps)] // the signature of a claimer
+fn leaf_claim(claim: &Claim<'_>) -> Option<Value> {
+    Some(
+        json!({"type": "block_extension", "name": "test.leaf", "version": "1", "children": [],
+        "fallback": [{"type": "leaf_extension", "name": claim.name, "children": claim.node["children"]}]}),
+    )
+}
+
+fn host(render: bool) -> Carve {
+    let mut host = Carve::new();
+    for name in [
+        "carve.glossary",
+        "carve.wiki",
+        "carve.details",
+        "carve.tabs",
+        "carve.fencedRender.mermaid",
+    ] {
+        host.enable_standard(name, render).unwrap();
+    }
+    host.enable_standard("carve.cite", false).unwrap();
+    host.register(Bundle {
+        extensions: vec![Extension {
+            declaration: ExtensionDeclaration {
+                name: "test.leaf".into(),
+                version: "1".into(),
+                required: false,
+                slots: Vec::new(),
+            },
+            renderers: Vec::new(),
+            transform: None,
+        }],
+        matchers: vec![Matcher {
+            extension: "test.leaf".into(),
+            form: Form::Leaf,
+            name: "lf".into(),
+            claimer: Box::new(leaf_claim),
+        }],
+        ..Bundle::default()
+    })
+    .unwrap();
+    host
+}
+
+fn format(source: &str) -> String {
+    Carve::new()
+        .format(source, &WriteOptions::default())
+        .unwrap()
+}
+
+/// The source a writer without the extensions gives back, and the codes of both passes.
+fn round_trip(host: &Carve, source: &str) -> (String, Vec<String>) {
+    let parsed = host
+        .parse_with_diagnostics(source, &Options::default())
+        .unwrap();
+    let written = Carve::new()
+        .write_with_diagnostics(&parsed.tree, &WriteOptions::default())
+        .unwrap();
+    let codes = parsed.diagnostics.iter().chain(&written.diagnostics);
+    (written.output, codes.map(|e| e.code.clone()).collect())
+}
+
+#[test]
+fn c2_x_051_links_a_glossary_term_that_is_also_an_abbreviation() {
+    let source = "*[API]: exp\n\nSee :term[API].\n\n::: glossary\n:: API\n: An interface.\n:::\n";
+    let rendered = host(true)
+        .render_with_diagnostics(source, &Options::default())
+        .unwrap();
+    assert!(
+        rendered.diagnostics.is_empty(),
+        "{:?}",
+        rendered.diagnostics
+    );
+    assert_eq!(
+        rendered.html,
+        r##"<p>See <a href="#gloss-API" class="term"><abbr title="exp">API</abbr></a>.</p>
+<div class="glossary">
+  <dl class="glossary">
+    <dt id="gloss-API"><abbr title="exp">API</abbr></dt>
+    <dd>An interface.</dd>
+  </dl>
+</div>"##
+    );
+}
+
+#[test]
+fn c2_x_023_c2_x_026_claims_each_content_and_writes_it_back_without_a_loss() {
+    let host = host(false);
+    let contents = [
+        "API",
+        "the API call",
+        "API and SQL",
+        "*API* x",
+        "[API](https://a.b)",
+        "[r]",
+        "[API][r]",
+        "\\[r\\]",
+        ":wiki[API] x",
+    ];
+    for content in contents {
+        for form in [
+            format!("See :term[{content}].\n"),
+            format!("See :wiki[{content}].\n"),
+            format!("See :cite[{content}].\n"),
+            format!("::lf[{content}]\n"),
+            format!("::: details \"The API\"\n{content}\n:::\n"),
+            format!("> ::: details\n> {content}\n> :::\n"),
+            format!("- ::: details\n  {content}\n  :::\n"),
+            format!(":::: tabs\n::: tab \"API\"\n{content}\n:::\n::::\n"),
+        ] {
+            let source = format(&(DEFINITIONS.to_string() + &form));
+            assert_eq!(round_trip(&host, &source), (source, Vec::new()));
+        }
+    }
+}
+
+#[test]
+fn c2_x_023_a_source_form_reads_back_in_its_block() {
+    let host = host(false);
+    for source in [
+        "::: details\n*[Z]: no\n:::\n",
+        "::: details\n[^n]: x\n:::\n",
+        "[r]: https://x.org\n\n::: details\n*[Z]: \\[r\\]\n:::\n",
+        "```mermaid\ngraph TD\n  A-->B\n```\n",
+        "> ::: details\n> x\n> :::\n",
+        "::::\n::: details\nx\n:::\n::::\n",
+    ] {
+        assert_eq!(round_trip(&host, source), (format(source), Vec::new()));
+    }
+}
+
+#[test]
+fn c2_n_023_c2_n_054_claims_an_included_node_in_the_scope_of_its_files() {
+    let resolver = Arc::new(|request: &carve::include::Request<'_>| {
+        let text = match request.path {
+            "outer.crv" => "See :term[API] and :term[[r]].\n\n::: details\nAPI\n:::\n",
+            _ => {
+                "*[API]: other\n\n*[Own]: own\n\n[q]: /q\n\nSee :term[API Own] and :wiki[Own [q]].\n\n:::: tabs\n::: tab \"Own\"\nOwn [q]\n:::\n::::\n"
+            }
+        };
+        Ok((text.as_bytes().to_vec(), request.path.to_string()))
+    });
+    let opts = Options {
+        includes: Some(carve::include::Includes::new(resolver)),
+        ..Options::default()
+    };
+    for file in ["outer.crv", "own.crv"] {
+        let source = format!("{DEFINITIONS}{{{{ {file} }}}}\n\n:term[API]\n");
+        let rendered = host(true).render_with_diagnostics(&source, &opts).unwrap();
+        assert!(
+            rendered.diagnostics.is_empty(),
+            "{:?}",
+            rendered.diagnostics
+        );
+    }
+}

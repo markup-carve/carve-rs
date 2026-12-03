@@ -57,17 +57,26 @@ fn has_colon_run(w: &Writer<'_>, node: V<'_>) -> bool {
     }
 }
 
+/// The colon run of the source form of `node`, or 0 where that form has none.
+fn extension_run(node: V<'_>) -> usize {
+    node.get("source")
+        .filter(|source| s(*source, "form") == Some("div"))
+        .and_then(super::extension::source_spelling)
+        .map_or(0, |spelling| {
+            spelling.bytes().take_while(|&b| b == b':').count()
+        })
+}
+
 fn runs_below(w: &mut Writer<'_>, node: V<'_>) -> usize {
     if let Some(&k) = w.colon_runs.get(&id(node)) {
         return k;
     }
     let mut longest = 0;
     for c in children(node) {
-        let below = runs_below(w, c);
-        longest = longest.max(if has_colon_run(w, c) {
-            below + 1
+        longest = longest.max(if ty(c) == "block_extension" {
+            extension_run(c)
         } else {
-            below
+            runs_below(w, c) + usize::from(has_colon_run(w, c))
         });
     }
     if longest > 0 && longest < MIN_RUN {
@@ -981,93 +990,31 @@ pub fn is_claimable_name(form: &str, name: &str, titled: bool) -> bool {
     }
 }
 
-fn source_lines(body: &str) -> Vec<&str> {
-    let mut lines: Vec<&str> = body.split('\n').collect();
-    if lines.last() == Some(&"") {
-        lines.pop();
-    }
-    lines
-}
-
-fn extension_spelling(node: V<'_>) -> Option<String> {
-    let source = node.get("source")?;
-    let form = s(source, "form")?;
-    if form == "inline" {
-        return None;
-    }
-    let name = s(source, "name").unwrap_or("");
-    if !is_claimable_name(
-        form,
-        name,
-        has(source, "title") || has(source, "groupLabel"),
-    ) {
-        return None;
-    }
-    let body = s(source, "body").unwrap_or("");
-    if form == "leaf" {
-        return Some(format!("::{name}[{body}]{}\n", plain_block(node)));
-    }
-    let lines = source_lines(body);
-    let mark = if form == "div" { b':' } else { b'`' };
-    let run = char::from(mark)
-        .to_string()
-        .repeat(MIN_RUN.max(longest_bare_run(lines.iter().copied(), mark) + 1));
-    let title = s(source, "title").map_or(String::new(), |t| format!(" {}", quoted(t, false)));
-    let label = s(source, "groupLabel").map_or(String::new(), |l| format!(" [{l}]"));
-    let opener = if form == "div" {
-        format!("{run} {name}{title}{label}")
-    } else {
-        format!("{run}{name}{title}{label}")
-    };
-    let mut out = vec![opener];
-    out.extend(lines.into_iter().map(str::to_string));
-    out.push(run);
-    Some(out.join("\n") + "\n")
-}
-
 fn is_leaf_source(node: V<'_>) -> bool {
     node.get("source").and_then(|src| s(src, "form")) == Some("leaf")
 }
 
+fn extension_spelling(node: V<'_>) -> Option<String> {
+    let spelling = super::extension::source_spelling(node.get("source")?)?;
+    Some(if is_leaf_source(node) {
+        format!("{}{}\n", spelling.trim_end(), plain_block(node))
+    } else {
+        spelling
+    })
+}
+
 fn block_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
-    if let Some(spelling) = extension_spelling(node) {
-        let keys = if w.extensions.is_empty() {
-            super::LinkKeys::default()
-        } else {
-            std::sync::Arc::clone(&w.link_keys)
-        };
-        if super::extension::canonical_body(node, &keys) {
-            let leaf = is_leaf_source(node);
-            let attrs = if leaf {
-                String::new()
-            } else {
-                plain_block(node)
-            };
-            let probe = if attrs.is_empty() {
-                spelling.clone()
-            } else {
-                format!("{attrs}\n{spelling}")
-            };
-            let chunk = super::check::Chunk::new(probe);
-            let same = if w.extensions.is_empty() {
-                let parsed = children(chunk.parse_keys(w, None)).first();
-                super::extension::source_core_equivalent(node, parsed)
-            } else {
-                // C2-X-026: the body was written in the document's context, so a
-                // shortcut reference in it reads back with the document's keys.
-                let parsed = children(chunk.parse(w)).first();
-                parsed.is_some_and(|p| super::node::trees_equal(node, p))
-            };
-            if same {
-                if !leaf {
-                    attribute_line(w, node, prefix, &BlockParts::default());
-                }
-                for line in spelling.trim_end().split('\n') {
-                    emit(w, prefix, line);
-                }
-                return;
-            }
+    if let Some(spelling) = extension_spelling(node)
+        && super::extension::canonical_body(node, &w.scope())
+        && source_form_reads_back(w, node, &spelling)
+    {
+        if !is_leaf_source(node) {
+            attribute_line(w, node, prefix, &BlockParts::default());
         }
+        for line in spelling.trim_end().split('\n') {
+            emit(w, prefix, line);
+        }
+        return;
     }
     lose(w, node, None);
     write_blocks(
@@ -1077,6 +1024,26 @@ fn block_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32
         flags,
         false,
     );
+}
+
+fn source_form_reads_back(w: &mut Writer<'_>, node: V<'_>, spelling: &str) -> bool {
+    let attrs = if is_leaf_source(node) {
+        String::new()
+    } else {
+        plain_block(node)
+    };
+    let probe = if attrs.is_empty() {
+        spelling.to_string()
+    } else {
+        format!("{attrs}\n{spelling}")
+    };
+    let chunk = super::check::Chunk::new(probe);
+    let parsed = children(chunk.parse(w)).first();
+    if w.extensions.is_empty() {
+        super::extension::source_core_equivalent(w, node, parsed)
+    } else {
+        parsed.is_some_and(|p| super::node::trees_equal(node, p))
+    }
 }
 
 fn write_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {

@@ -1597,7 +1597,7 @@ impl Carve {
             extensions: opts.extensions.clone(),
             layout: None,
             source: valid.then(|| input.text().to_string()),
-            link_keys: None,
+            scope: None,
             fallback_source: None,
             text_at: false,
             parsed_source: valid,
