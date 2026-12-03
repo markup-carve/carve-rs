@@ -102,7 +102,7 @@ fn quote_line_after_finished_attributes_continues_the_quote() {
 }
 
 /// carve-rs#5219: a form feed is content in djot.js, so an alt line holding
-/// one keeps the image; the writer cannot spell that alt.
+/// one keeps the image, in an ordinary paragraph (C2-M-023).
 #[test]
 fn form_feed_alt_line_keeps_the_image() {
     let host = Carve::new();
@@ -116,16 +116,10 @@ fn form_feed_alt_line_keeps_the_image() {
         .unwrap();
     assert_eq!(
         host.render_tree(&result.tree, &Options::default()).unwrap(),
-        "<img src=\"/u\" alt=\"a\n\x0c\nb\">"
+        "<p><img src=\"/u\" alt=\"a\n\x0c\nb\"></p>"
     );
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.code == "field-unspellable"),
-        "{:?}",
-        result.diagnostics
-    );
+    assert_eq!(result.source, "![a\n\x0c\nb](/u)\n");
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     check(&[("\x0c# h\n", "\\# h\n"), ("- a\n\x0c\n- b\n", "- a\n- b\n")]);
 }
 

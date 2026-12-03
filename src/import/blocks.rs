@@ -1,5 +1,6 @@
 //! Blocks of HTML to block nodes (C2-M-011 to C2-M-043, C2-M-059 to C2-M-064).
 
+use super::alt::{is_block_image, is_wrapped_image, join_alt_lines};
 use super::attrs::{
     self, Attrs, Mapped, Treatment, class_list, dropped_attribute, is_carrier, is_raw_span,
 };
@@ -42,10 +43,7 @@ pub(super) fn html_span(value: Option<&str>, maximum: i64) -> Option<i64> {
 /// C2-H-020: a bare image is a block image; C2-H-102: a paragraph of one
 /// display formula has the role `math`.
 fn run_paragraph(children: Vec<Value>) -> Value {
-    if let [only] = children.as_slice()
-        && ty(only) == "image"
-        && only["refForm"] != "shortcut"
-    {
+    if is_block_image(&children) {
         return with_role("paragraph", "image", children);
     }
     if let [only] = children.as_slice()
@@ -1663,7 +1661,7 @@ impl Cx {
             .into_iter()
             .filter(|&c| Some(c) != caption)
             .collect();
-        let children = if group {
+        let mut children = if group {
             let mut out = Vec::new();
             for n in nodes {
                 if self.dom.is(n, "figure") {
@@ -1692,6 +1690,9 @@ impl Cx {
             return self.figure_group(id, m);
         }
         let own = self.plain_attrs(id).without_classes(drop);
+        if caption.is_some() {
+            self.join_captioned_alt(&mut children, id);
+        }
         if let [only] = children.as_slice()
             && takes_caption(only, caption.is_some())
         {
@@ -2468,6 +2469,9 @@ fn replaces_figure(figure: &Mapped, inner: &Mapped) -> bool {
 
 /// C2-M-043, C2-A-082: the blocks with a caption slot; a figure group is one.
 fn takes_caption(block: &Value, captioned: bool) -> bool {
+    if !captioned && is_wrapped_image(block) {
+        return true;
+    }
     let kind = ty(block);
     let slot = matches!(
         kind,
@@ -2587,6 +2591,7 @@ fn flatten_breaks(children: &mut [Value], dropped: &mut Vec<Value>) -> bool {
                     }
                 }
                 "citation_group" => {}
+                "image" => changed |= join_alt_lines(child),
                 _ => {
                     if let Some(list) = child.get_mut("children").and_then(Value::as_array_mut) {
                         pending.push(list.as_mut_slice());

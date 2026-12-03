@@ -141,9 +141,9 @@ fn reports_parent_breaks_before_nested_breaks() {
 }
 
 #[test]
-fn raw_image_text_keeps_its_space_without_a_false_loss() {
+fn raw_image_text_is_read_in_lines_without_a_false_loss() {
     let preserved = imported("![`x `{=html}\nnext](url)");
-    assert_eq!(preserved.source, "![x \nnext](url)\n");
+    assert_eq!(preserved.source, "![x\nnext](url)\n");
     assert!(
         preserved
             .diagnostics
@@ -152,7 +152,7 @@ fn raw_image_text_keeps_its_space_without_a_false_loss() {
     );
 
     let extra = imported("![`x `{=html}\n{}\nnext](url)");
-    assert_eq!(extra.source, "![x \n\nnext](url)\n");
+    assert_eq!(extra.source, "![x\nnext](url)\n");
     let messages: Vec<_> = extra
         .diagnostics
         .iter()

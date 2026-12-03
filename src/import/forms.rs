@@ -248,7 +248,7 @@ fn repair(value: &mut Value, repaired: &HashSet<usize>) -> bool {
                     image_repaired |= repair(child, repaired);
                 }
                 if image_repaired
-                    && children.len() == 1
+                    && super::alt::is_block_image(children)
                     && map.get("role").is_none()
                     && map.get("type").and_then(Value::as_str) == Some("paragraph")
                 {

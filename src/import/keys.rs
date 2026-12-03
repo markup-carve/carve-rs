@@ -1,6 +1,7 @@
 //! C2-H-185, carve#7492: the carrier of a reference whose key no label spells is ignored.
 
 use super::Cx;
+use super::alt::wraps;
 use super::dom::{Dom, Id};
 use super::inline::{coalesce, spelled_url, strip_sources, ty, with_destination};
 use super::value::{Map, Value, obj};
@@ -224,7 +225,7 @@ impl<P: FnMut(&mut Map) -> Option<Id>> Inliner<'_, P> {
         }
         if !placed && (!image || self.cx.dom.has(id, "src")) {
             Outcome::Unwrapped(id)
-        } else if image && shortcut {
+        } else if image && shortcut && !wraps(map.get("alt")) {
             Outcome::Image
         } else {
             Outcome::Kept
