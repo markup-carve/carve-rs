@@ -1060,7 +1060,7 @@ fn image_note<'a>(
 }
 
 /// Only an escaped pipe puts `|` in a cell's label; the reference stays text
-/// unless a definition outside a paragraph has the label (carve-rs#5181).
+/// unless a definition has the label (carve-rs#5181, carve#7386).
 fn cell_note<'a>(
     arena: &'a comrak::Arena<'a>,
     node: &'a comrak::nodes::AstNode<'a>,
@@ -1097,9 +1097,8 @@ fn label_fold(label: &str) -> String {
         .to_lowercase()
 }
 
-/// The folded labels of the note definitions that do not interrupt a
-/// paragraph, which a table cell's reference can match (carve-js
-/// `gfmTableLabels`).
+/// The folded labels of the note definitions, which a table cell's reference
+/// can match (carve-js `gfmTableLabels`).
 fn cell_note_labels_of<'a>(
     read: &str,
     root: &'a comrak::nodes::AstNode<'a>,
@@ -1110,51 +1109,44 @@ fn cell_note_labels_of<'a>(
         .collect()
 }
 
-/// The byte ranges of the labels of those note definitions.
+/// The byte ranges of the labels of those note definitions. A note definition
+/// interrupts a paragraph (carve#7386), but a line comrak reads as a
+/// paragraph continuation, code or raw HTML is none.
 fn note_definition_labels<'a>(
     read: &str,
     root: &'a comrak::nodes::AstNode<'a>,
 ) -> Vec<(usize, usize)> {
     use comrak::nodes::NodeValue;
-    let mut code = std::collections::HashSet::new();
+    let mut text = std::collections::HashSet::new();
     for node in root.descendants() {
         let data = node.data.borrow();
-        if matches!(
-            data.value,
-            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_)
-        ) {
-            code.extend(data.sourcepos.start.line..=data.sourcepos.end.line);
+        let pos = data.sourcepos;
+        match data.value {
+            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) => {
+                text.extend(pos.start.line..=pos.end.line);
+            }
+            NodeValue::Paragraph => text.extend(pos.start.line + 1..=pos.end.line),
+            _ => {}
         }
     }
     let base = read.as_ptr() as usize;
     let mut labels = Vec::new();
-    let mut paragraph = false;
     for (at, line) in read.lines().enumerate() {
-        if code.contains(&(at + 1)) {
-            paragraph = false;
+        if text.contains(&(at + 1)) {
             continue;
         }
         let mut content = line.trim_start();
         while let Some(after) = content.strip_prefix('>') {
             content = after.trim_start();
         }
-        let content = content.trim_end();
-        if content.is_empty() || content.starts_with('|') {
-            paragraph = false;
-            continue;
-        }
         let label = content
             .strip_prefix("[^")
             .and_then(|rest| rest.split_once("]:"))
             .map(|(label, _)| label);
-        if let Some(label) = label.filter(|_| !paragraph) {
+        if let Some(label) = label {
             let start = label.as_ptr() as usize - base;
             labels.push((start, start + label.len()));
-            continue;
         }
-        paragraph = !(content.starts_with('#')
-            || content.starts_with(['-', '+', '*'])
-            || content.starts_with(|c: char| c.is_ascii_digit()));
     }
     labels
 }

@@ -1,6 +1,6 @@
 //! GFM note labels match as written: a character reference keeps a label apart
 //! (carve-rs#5178), and an escaped pipe in a table cell keeps the reference
-//! text unless a definition has the label (carve-rs#5181).
+//! text unless a definition has the label (carve-rs#5181, carve#7386).
 
 use carve::api::{self, Options, json::call};
 use serde_json::{Value, json};
@@ -56,19 +56,20 @@ fn character_reference_labels_in_family() {
     }
 }
 
+// carve#7386 ruling: a note definition that interrupts a paragraph matches the cell call.
 #[test]
-fn escaped_pipe_cell_reference_stays_text() {
+fn escaped_pipe_cell_reference_meets_an_interrupting_definition() {
     assert_eq!(
         import("Para[^a|b]\n[^a|b]: Note.\n\n| T[^a\\|b] |\n|---|\n"),
-        "Para[^a|b]\n\n|= T\\[^a\\|b] |\n\n[^a|b]: Note.\n"
+        "Para[^a%7Cb]\n\n|= T[^a%7Cb] |\n\n[^a%7Cb]: Note.\n"
     );
 }
 
 #[test]
-fn a_definition_line_in_code_does_not_keep_the_cell_reference_live() {
+fn a_definition_line_in_code_is_not_a_definition() {
     assert_eq!(
         import("Para[^a|b]\n[^a|b]: Note.\n\n# H\n\n    [^a|b]: fake\n\n| T[^a\\|b] |\n|---|\n"),
-        "Para[^a|b]\n\n= H\n\n```\n[^a|b]: fake\n```\n\n|= T\\[^a\\|b] |\n\n[^a|b]: Note.\n"
+        "Para[^a%7Cb]\n\n= H\n\n```\n[^a|b]: fake\n```\n\n|= T[^a%7Cb] |\n\n[^a%7Cb]: Note.\n"
     );
 }
 
