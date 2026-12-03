@@ -1057,6 +1057,9 @@ impl Cx {
         if self.dom.is_text(id) {
             return self.html_blank(id);
         }
+        if self.carries_inline_snippet(id) {
+            return false;
+        }
         (self.dom.is_element(id) && attrs::treatment(&self.dom, id) == Treatment::Drop)
             || (!self.raw_html && self.is_raw(id))
     }

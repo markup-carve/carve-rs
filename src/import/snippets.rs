@@ -30,6 +30,14 @@ fn parse(value: &str) -> Option<Carrier> {
 }
 
 impl Cx {
+    /// A well-formed inline carrier, which imports to a use whatever the element's treatment.
+    pub(crate) fn carries_inline_snippet(&self, id: Id) -> bool {
+        self.dom
+            .attr(id, "data-carve-snippet")
+            .and_then(parse)
+            .is_some_and(|c| !c.block)
+    }
+
     /// C2-H-217: the scope carrier beside an accepted carrier reports the lost include.
     pub(crate) fn snippet_scope(&mut self, id: Id) {
         let Some(scope) = self.dom.attr(id, "data-carve-snippet-scope") else {

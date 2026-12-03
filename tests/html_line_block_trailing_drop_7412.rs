@@ -53,3 +53,18 @@ fn keeps_a_comment_kept_with_raw_html_as_the_next_line() {
         "::: |\nz\n`<!--c-->`{=html}\n:::\n"
     );
 }
+
+#[test]
+fn keeps_a_snippet_carrier_on_a_dropped_or_raw_element_as_the_next_line() {
+    for tag in ["wbr", "script"] {
+        let close = if tag == "wbr" { "" } else { "X</script>" };
+        let input = format!(
+            "<template data-carve-snippets>{{$v}}: X</template>{OPEN}<p>z<br><{tag} data-carve-snippet=\"1:inline:$v\">{close}</p></div>"
+        );
+        assert_eq!(
+            import(&input, false).source,
+            "{$v}: X\n\n::: |\nz\n{{ $v }}\n:::\n",
+            "{tag}"
+        );
+    }
+}
