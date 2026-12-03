@@ -94,8 +94,15 @@ fn form_feed_after_the_last_break_is_a_line() {
 #[test]
 fn no_break_runs_are_restored_after_the_line_endings() {
     // C2-M-017 removes only the line feed's whitespace; the U+00A0 run is line content (C2-H-043).
+    // carve#7411: the line feed ending the stanza adds its C2-M-018 entry.
     let input = format!("{OPEN}<p>y&nbsp;&nbsp;<!--c-->\n </p></div>");
-    assert_eq!(normalized(&input), vec![(Some("#text".into()), 73, 75)]);
+    assert_eq!(
+        normalized(&input),
+        vec![
+            (Some("#text".into()), 73, 75),
+            (Some("#text".into()), 73, 75)
+        ]
+    );
     let input = format!("{OPEN}<p>y&nbsp;&nbsp;<!--c-->\n</p></div>");
-    assert_eq!(normalized(&input), vec![]);
+    assert_eq!(normalized(&input), vec![(Some("#text".into()), 73, 74)]);
 }

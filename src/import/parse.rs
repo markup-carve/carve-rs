@@ -578,6 +578,16 @@ impl Located {
         } else {
             end
         };
+        // The tokenizer emits a CR as a line feed before it reads the LF of the pair, which belongs to this token too.
+        let bytes = t.input.as_bytes();
+        let end = if end > start
+            && bytes.get(end - 1) == Some(&b'\r')
+            && bytes.get(end) == Some(&b'\n')
+        {
+            end + 1
+        } else {
+            end
+        };
         t.current.set(Current::Chars(start, end));
         t.char_cursor.set(start);
         t.last_end.set(end);

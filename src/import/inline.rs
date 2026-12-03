@@ -384,6 +384,11 @@ impl Cx {
         self.text_sources.get(usize::try_from(at).ok()?).copied()
     }
 
+    /// The first HTML node of a text or soft break.
+    pub(crate) fn text_leading_source(&self, v: &Value) -> Option<Id> {
+        self.text_source(v).map(|(first, _)| first)
+    }
+
     /// The last HTML node of a text or soft break.
     pub(crate) fn text_trailing_source(&self, v: &Value) -> Option<Id> {
         self.text_source(v).map(|(_, last)| last)
