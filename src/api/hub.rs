@@ -206,7 +206,13 @@ fn wants_reference_scan(read: &str, gfm: bool) -> bool {
     } else {
         read.contains("]:") || read.contains("\"\"") || read.contains("''") || read.contains("()")
     };
-    scan || read.contains('<') || read.contains("\\&")
+    scan || read.contains('<') || escapes_reference(read)
+}
+
+/// Comrak decodes the reference after an escaped `&`.
+fn escapes_reference(read: &str) -> bool {
+    read.match_indices("\\&")
+        .any(|(at, _)| character_reference(read, at + 1).is_some())
 }
 
 pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'static> {
