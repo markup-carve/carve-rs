@@ -1,5 +1,5 @@
-//! carve-rs#5303: a Djot span keeps its edge whitespace at a block edge; the
-//! carve#7363 trim applies only to a denied-image fallback span and to HTML.
+//! carve-rs#5303, carve#7454: a span keeps its edge whitespace at a block edge; the
+//! carve#7363 trim applies only to a denied-image fallback span.
 use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
 
 fn import(input: &str, from: ImportFormat) -> (String, Vec<String>) {
@@ -55,13 +55,10 @@ fn a_denied_image_fallback_span_is_still_trimmed() {
 }
 
 #[test]
-fn an_html_span_at_a_block_edge_is_still_trimmed() {
+fn an_html_span_at_a_block_edge_keeps_its_spaces() {
     assert_eq!(
         import("<p><span class=\"c\"> a </span> b</p>", ImportFormat::Html),
-        (
-            "[a ]{.c} b\n".into(),
-            vec!["import-whitespace-normalized".to_string()]
-        )
+        ("[ a ]{.c} b\n".into(), vec![])
     );
 }
 
