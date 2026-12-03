@@ -1,6 +1,9 @@
 //! carve#7558: the source record of a claimed div holds its title as it is spelled (C2-X-026).
 
-use carve::api::{Carve, Options, WriteOptions, decode_tree, encode_tree};
+use carve::api::extensions::{Bundle, Claim, Form, Matcher};
+use carve::api::{
+    Carve, Extension, ExtensionDeclaration, Options, WriteOptions, decode_tree, encode_tree,
+};
 use serde_json::{Value, json};
 
 const DEFINITIONS: &str = "*[API]: exp\n\n[r]: https://x.org\n\n";
@@ -179,4 +182,37 @@ fn c2_x_005_claims_a_tabs_div_before_its_content() {
         assert_eq!(host.format(source, &options).unwrap(), source);
         assert_eq!(write(&parse(source)), (source.to_string(), Vec::new()));
     }
+}
+
+#[test]
+fn c2_x_005_a_host_matcher_for_tabs_comes_before_the_standard_one() {
+    let mut host = Carve::new();
+    host.enable_standard("carve.tabs", false).unwrap();
+    host.register(Bundle {
+        extensions: vec![Extension {
+            declaration: ExtensionDeclaration {
+                name: "test.tabs".into(),
+                version: "1".into(),
+                required: false,
+                slots: Vec::new(),
+            },
+            renderers: Vec::new(),
+            transform: None,
+        }],
+        matchers: vec![Matcher {
+            extension: "test.tabs".into(),
+            form: Form::Div,
+            name: "tabs".into(),
+            claimer: Box::new(|_: &Claim<'_>| {
+                Some(json!({"type": "block_extension", "name": "test.tabs", "version": "1", "children": [],
+                    "fallback": [{"type": "paragraph", "children": [{"type": "text", "value": "x"}]}]}))
+            }),
+        }],
+        ..Bundle::default()
+    })
+    .unwrap();
+    let source = ":::: tabs\n::: tab \"A\"\nx\n:::\n::::\n";
+    let tree = host.parse(source, &Options::default()).unwrap();
+    let tree: Value = serde_json::from_str(&encode_tree(&tree)).unwrap();
+    assert_eq!(tree["children"][0]["name"], "test.tabs");
 }

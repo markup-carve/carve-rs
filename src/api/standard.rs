@@ -233,7 +233,7 @@ fn inline_node(
 /// C2-X-039 to C2-X-042: claims each `tabs` div whose body is one or more
 /// `tab` divs with a nonempty quoted title. `opener` gives the source name of
 /// the div at a file id and byte offset; `false` means the claim source could not be
-/// written and the core node stays (C2-X-051). The content of a div that `outer` names is left alone.
+/// written and the core node stays (C2-X-051). A div that `outer` names is left alone, with its content.
 pub(crate) fn claim_tabs(
     doc: &mut Value,
     opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
@@ -274,13 +274,19 @@ impl Claim<'_> {
     }
 
     fn is_tab(&self, node: &Value) -> bool {
+        let has_text = |title: &Value| {
+            title
+                .as_array()
+                .is_some_and(|t| !plain_text(t).trim().is_empty())
+        };
         self.name(node).as_deref() == Some("tab")
             && node.get("title").is_some_and(|title| {
-                let mut title = title.clone();
-                super::extensions::unclaim(&mut title);
-                title
-                    .as_array()
-                    .is_some_and(|t| !plain_text(t).trim().is_empty())
+                has_text(title) || {
+                    // The text of a node that is already claimed stands in its fallback.
+                    let mut title = title.clone();
+                    super::extensions::unclaim(&mut title);
+                    has_text(&title)
+                }
             })
     }
 
@@ -290,13 +296,17 @@ impl Claim<'_> {
         match v {
             Value::Array(items) => {
                 for item in items.iter_mut() {
-                    if let Some(next) = self.tabs(item, scope) {
+                    let name = self.name(item);
+                    if name.as_deref().is_some_and(self.outer) {
+                        continue;
+                    }
+                    if name.as_deref() == Some("tabs")
+                        && let Some(next) = self.tabs(item, scope)
+                    {
                         *item = next;
                         claimed = true;
                     }
-                    if !self.name(item).is_some_and(|name| (self.outer)(&name)) {
-                        claimed |= self.visit(item, scope);
-                    }
+                    claimed |= self.visit(item, scope);
                 }
             }
             Value::Object(map) => {
@@ -318,9 +328,6 @@ impl Claim<'_> {
     }
 
     fn tabs(&self, node: &Value, scope: &SourceScope) -> Option<Value> {
-        if self.name(node).as_deref() != Some("tabs") {
-            return None;
-        }
         let body = at(node, "/children").as_array()?;
         if body.is_empty() || !body.iter().all(|n| self.is_tab(n)) {
             return None;
