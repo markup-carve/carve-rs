@@ -1398,7 +1398,9 @@ impl Carve {
                 crate::resolved_owned_expanded(tree.document(), opts, &mut snippets);
             authored = Some(marks);
             kept = carried;
-            self.extensions.transform_owned(&mut resolved);
+            crate::snippet::expand::transforming(&mut kept, || {
+                self.extensions.transform_owned(&mut resolved);
+            });
             (Tree::render_view(resolved, tree.top), Vec::new())
         } else if self.extensions.has_transforms() {
             let (resolved, marks, carried) =
@@ -1406,7 +1408,7 @@ impl Carve {
             authored = Some(marks);
             kept = carried;
             let view = Tree::lazy_view(resolved, tree.top);
-            self.extensions.transform(view)
+            crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view))
         } else {
             (tree, Vec::new())
         };

@@ -535,3 +535,67 @@ fn permalinks_keep_heading_references() {
         "{out}"
     );
 }
+
+/// The heading extensions on `source`, whose includes read `files`: numbers, permalinks and references.
+fn with_files(source: &str, files: &'static [(&'static str, &'static str)]) -> [String; 3] {
+    let resolver = move |request: &carve::include::Request<'_>| {
+        files
+            .iter()
+            .find(|(name, _)| *name == request.path)
+            .map(|(name, text)| (text.as_bytes().to_vec(), (*name).to_string()))
+            .ok_or(carve::include::Cause::NotFound)
+    };
+    let options = Options {
+        includes: Some(carve::include::Includes::new(std::sync::Arc::new(resolver))),
+        ..Options::default()
+    };
+    [
+        extensions::heading_numbers(extensions::HeadingNumbersOptions::default()),
+        extensions::heading_permalinks(extensions::HeadingPermalinksOptions::default()),
+        extensions::heading_reference(extensions::HeadingReferenceOptions::default()),
+    ]
+    .map(|bundle| {
+        let mut host = Carve::new();
+        host.register(bundle).unwrap();
+        host.render(source, &options).unwrap()
+    })
+}
+
+/// markup-carve/carve#7571: a key is looked up in the file of the reference, then outward (C2-N-054).
+#[test]
+fn a_definition_counts_for_its_file_and_the_files_it_includes() {
+    let outs = with_files(
+        "= Foo\n\nSee [Foo][].\n\n{{ own }}\n\n{{ bare }}\n\n[Bar]: #bar\n",
+        &[
+            ("own", "In [Foo][].\n\n[Foo]: #own\n"),
+            ("bare", "Out [Foo][] [Bar][].\n"),
+        ],
+    );
+    for (out, class) in outs.iter().zip(["", "", " class=\"heading-ref\""]) {
+        let link = format!("<a href=\"#Foo\"{class}>Foo</a>");
+        for line in [
+            format!("<p>See {link}.</p>"),
+            "<p>In <a href=\"#own\">Foo</a>.</p>".to_string(),
+            format!("<p>Out {link} <a href=\"#bar\">Bar</a>.</p>"),
+        ] {
+            assert!(out.contains(&line), "{line}\n{out}");
+        }
+    }
+}
+
+/// C2-N-092: a copy sees the definitions of the file its snippet stands in, before or behind the include.
+#[test]
+fn a_snippet_copy_is_read_in_the_file_of_its_snippet() {
+    const FILES: &[(&str, &str)] = &[("a", "{$s}: In [x][Foo].\n\n[Foo]: #Foo\n")];
+    for source in [
+        "= Foo\n\n{{ a }}\n\n{{ $s }}\n\n[Foo][]\n",
+        "= Foo\n\n{{ $s }}\n\n{{ a }}\n\n[Foo][]\n",
+    ] {
+        let [_, _, out] = with_files(source, FILES);
+        assert!(out.contains("<p>In <a href=\"#Foo\">x</a>.</p>"), "{out}");
+        assert!(
+            out.contains("<p><a href=\"#Foo\" class=\"heading-ref\">Foo</a></p>"),
+            "{out}"
+        );
+    }
+}

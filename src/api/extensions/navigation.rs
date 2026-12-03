@@ -2,10 +2,12 @@
 
 use super::{Bundle, declaration};
 use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Renderer, Tree};
+use references::Reference;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+mod references;
 mod tree;
 
 fn bundle(name: &str, transform: impl DocumentTransform + 'static) -> Bundle {
@@ -323,8 +325,10 @@ fn retarget_lowered_ids(doc: &mut Value, levels: &[u8]) {
 }
 impl DocumentTransform for HeadingPermalinks {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
-        edit(&view, |doc| {
-            freeze_heading_links(doc, "carve.headingPermalinks");
+        let top = view.top.clone();
+        let mut doc = view.into_document();
+        references::freeze(&mut doc, "carve.headingPermalinks");
+        edit(&Tree::lazy_view(doc, top), |doc| {
             freeze_xrefs(doc);
             if self.0.lowercase_ids {
                 retarget_lowered_ids(doc, &self.0.levels);
@@ -404,72 +408,6 @@ impl Default for HeadingNumbersOptions {
     }
 }
 struct HeadingNumbers(HeadingNumbersOptions);
-
-/// Collects the heading ids and link definition keys a heading reference is checked against.
-fn heading_link_targets(
-    node: &Map<String, Value>,
-    heading_ids: &mut HashSet<String>,
-    definitions: &mut HashSet<String>,
-) {
-    match node.get("type").and_then(Value::as_str) {
-        Some("heading") => {
-            if let Some(id) = heading_id(node) {
-                heading_ids.insert(id);
-            }
-        }
-        Some("link_reference_definition") => {
-            if let Some(key) = node.get("key").and_then(Value::as_str) {
-                definitions.insert(key.to_string());
-            }
-        }
-        _ => {}
-    }
-}
-
-/// A reference link that resolved to a heading, with no definition of its own, becomes a heading reference.
-fn freeze_heading_link(
-    node: &mut Map<String, Value>,
-    heading_ids: &HashSet<String>,
-    definitions: &HashSet<String>,
-    owner: &str,
-) {
-    if node.get("type").and_then(Value::as_str) != Some("link")
-        || node.get("namespace").and_then(Value::as_str) != Some("link")
-    {
-        return;
-    }
-    let Some(key) = node.get("key").and_then(Value::as_str) else {
-        return;
-    };
-    if definitions.contains(key)
-        || !node
-            .get("href")
-            .and_then(Value::as_str)
-            .and_then(|h| h.strip_prefix('#'))
-            .is_some_and(|id| heading_ids.contains(id))
-    {
-        return;
-    }
-    node.remove("key");
-    node.remove("namespace");
-    node.remove("refForm");
-    node.insert("data".into(), json!({ owner: "heading-reference" }));
-}
-
-/// The render looks a reference up by heading text, so a transform that edits that text freezes the references first.
-fn freeze_heading_links(doc: &mut Value, owner: &str) {
-    let mut ids = HashSet::new();
-    let mut definitions = HashSet::new();
-    visit_read(doc, &mut |node| {
-        heading_link_targets(node, &mut ids, &mut definitions);
-    });
-    if ids.is_empty() {
-        return;
-    }
-    visit(doc, &mut |node| {
-        freeze_heading_link(node, &ids, &definitions, owner);
-    });
-}
 
 /// Advances the depth counter for a heading at `level`; closing deeper headings continues their counter.
 fn count_heading(levels: &mut Vec<usize>, counts: &mut Vec<usize>, level: usize) -> String {
@@ -576,7 +514,7 @@ impl DocumentTransform for HeadingNumbers {
     }
 
     fn transform_owned(&self, doc: &mut crate::ast::owned::Document) {
-        tree::freeze_heading_links(doc);
+        references::freeze(doc, "carve.headingNumbers");
         let mut titles = tree::heading_texts(doc);
         let labels = tree::number_headings(doc, self.0.min_level);
         tree::number_xrefs(doc, &labels, &mut titles, &self.0);
@@ -1006,60 +944,38 @@ impl Default for HeadingReferenceOptions {
     }
 }
 struct HeadingReference(HeadingReferenceOptions);
-fn is_heading_reference(
-    node: &Map<String, Value>,
-    ids: &HashSet<String>,
-    definitions: &HashSet<String>,
-) -> bool {
-    let marked = node
-        .get("data")
-        .and_then(Value::as_object)
-        .is_some_and(|data| {
-            data.values()
-                .any(|v| v.as_str() == Some("heading-reference"))
-        });
-    let original = node.get("namespace").and_then(Value::as_str) == Some("link")
-        && node
-            .get("key")
-            .and_then(Value::as_str)
-            .is_some_and(|key| !definitions.contains(key));
-    node.get("type").and_then(Value::as_str) == Some("link")
-        && (original || marked)
-        && node
-            .get("href")
-            .and_then(Value::as_str)
-            .and_then(|href| href.strip_prefix('#'))
-            .is_some_and(|id| ids.contains(id))
-}
 impl DocumentTransform for HeadingReference {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
-        edit(&view, |doc| {
-            let mut ids = HashSet::new();
-            let mut definitions = HashSet::new();
-            visit_read(doc, &mut |node| {
-                heading_link_targets(node, &mut ids, &mut definitions);
-            });
-            visit(doc, &mut |node| {
-                if !is_heading_reference(node, &ids, &definitions) {
-                    return;
-                }
-                let Some(a) = attrs(node) else {
-                    return;
-                };
-                let Some(classes) = a
-                    .entry("classes")
-                    .or_insert_with(|| json!([]))
-                    .as_array_mut()
-                else {
-                    return;
-                };
+        let top = view.top.clone();
+        let mut doc = view.into_document();
+        references::heading_references(&mut doc, &mut |reference| match reference {
+            Reference::Link(link) => {
+                let attrs = link.attrs.get_or_insert_default();
                 for class in self.0.css_class.split_whitespace() {
-                    if !classes.iter().any(|c| c.as_str() == Some(class)) {
-                        classes.push(class.into());
+                    if !attrs.classes.iter().any(|c| c == class) {
+                        attrs.classes.push(class.into());
                     }
                 }
-            });
-        })
+            }
+            Reference::Slot(node) => self.slot(node),
+        });
+        Ok(Tree::lazy_view(doc, top))
+    }
+}
+impl HeadingReference {
+    fn slot(&self, node: &mut Map<String, Value>) {
+        let Some(classes) = attrs(node).and_then(|a| {
+            a.entry("classes")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+        }) else {
+            return;
+        };
+        for class in self.0.css_class.split_whitespace() {
+            if !classes.iter().any(|c| c.as_str() == Some(class)) {
+                classes.push(class.into());
+            }
+        }
     }
 }
 #[must_use]

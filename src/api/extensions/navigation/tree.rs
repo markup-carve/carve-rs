@@ -3,14 +3,14 @@
 //! visit; extension slots stay JSON there and take the JSON forms.
 
 use super::{
-    CrossrefStyle, HeadingNumbersOptions, count_heading, freeze_heading_link, heading_link_targets,
-    heading_title, nest, number_xrefs_json, rewrite, title_xref_key, visit, visit_read,
+    CrossrefStyle, HeadingNumbersOptions, count_heading, heading_title, nest, number_xrefs_json,
+    rewrite, title_xref_key, visit_read,
 };
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Attrs, Node};
 use crate::ast::{DirectiveKind, XrefDisplay, XrefNamespace};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 enum At<'x> {
     Node(&'x mut Node),
@@ -29,22 +29,29 @@ fn walk_node(node: &mut Node, fallback: bool, f: &mut dyn FnMut(At<'_>) -> bool)
     if !f(At::Node(node)) {
         return;
     }
-    match node {
-        Node::BlockExtension(e) if !fallback => walk(&mut e.children, fallback, f),
-        Node::InlineExtension(e) if !fallback => walk(&mut e.children, fallback, f),
-        _ => node.for_each_child_mut(&mut |child| walk_node(child, fallback, f)),
-    }
-    let slots = match node {
-        Node::BlockExtension(e) => e.slots.as_mut(),
-        Node::InlineExtension(e) => e.slots.as_mut(),
-        _ => None,
-    };
-    if let Some(slots) = slots {
+    each_child(node, fallback, &mut |child| walk_node(child, fallback, f));
+    if let Some(slots) = slots(node) {
         f(At::Slots(slots));
     }
 }
 
-fn heading_id(h: &owned::Heading) -> Option<String> {
+pub(super) fn each_child(node: &mut Node, fallback: bool, f: &mut dyn FnMut(&mut Node)) {
+    match node {
+        Node::BlockExtension(e) if !fallback => e.children.iter_mut().for_each(f),
+        Node::InlineExtension(e) if !fallback => e.children.iter_mut().for_each(f),
+        _ => node.for_each_child_mut(f),
+    }
+}
+
+pub(super) fn slots(node: &mut Node) -> Option<&mut Value> {
+    match node {
+        Node::BlockExtension(e) => e.slots.as_mut(),
+        Node::InlineExtension(e) => e.slots.as_mut(),
+        _ => None,
+    }
+}
+
+pub(super) fn heading_id(h: &owned::Heading) -> Option<String> {
     h.attrs
         .as_ref()
         .and_then(|a| a.id.clone())
@@ -79,63 +86,6 @@ fn to_json(nodes: &[Node]) -> Vec<Value> {
         .iter()
         .filter_map(|n| serde_json::to_value(n).ok())
         .collect()
-}
-
-pub(super) fn freeze_heading_links(doc: &mut owned::Document) {
-    let mut ids = HashSet::new();
-    let mut definitions = HashSet::new();
-    walk(&mut doc.children, false, &mut |at| {
-        match at {
-            At::Node(Node::Heading(h)) => {
-                if let Some(id) = heading_id(h) {
-                    ids.insert(id);
-                }
-            }
-            At::Node(Node::LinkReferenceDefinition(d)) => {
-                definitions.insert(d.key.to_string());
-            }
-            At::Node(_) => {}
-            At::Slots(slots) => visit_read(slots, &mut |node| {
-                heading_link_targets(node, &mut ids, &mut definitions);
-            }),
-        }
-        true
-    });
-    if ids.is_empty() {
-        return;
-    }
-    walk(&mut doc.children, false, &mut |at| {
-        match at {
-            At::Node(Node::Link(link)) => {
-                if link.namespace.as_deref() != Some("link") {
-                    return true;
-                }
-                let Some(key) = link.key.as_deref() else {
-                    return true;
-                };
-                if definitions.contains(key)
-                    || !link
-                        .href
-                        .as_deref()
-                        .and_then(|h| h.strip_prefix('#'))
-                        .is_some_and(|id| ids.contains(id))
-                {
-                    return true;
-                }
-                link.key = None;
-                link.namespace = None;
-                link.ref_form = None;
-                link.data = Some(Box::new(
-                    json!({"carve.headingNumbers":"heading-reference"}),
-                ));
-            }
-            At::Node(_) => {}
-            At::Slots(slots) => visit(slots, &mut |node| {
-                freeze_heading_link(node, &ids, &definitions, "carve.headingNumbers");
-            }),
-        }
-        true
-    });
 }
 
 pub(super) fn number_headings(
