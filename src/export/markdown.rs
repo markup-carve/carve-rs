@@ -32,6 +32,9 @@ struct State<'x, 'v> {
     /// syntax, so a link uses the GFM slug.
     slugs: HashMap<String, String>,
     footnotes: HashSet<&'v str>,
+    reserved_footnote_keys: HashSet<String>,
+    inline_notes: HashMap<*const Value, (String, String)>,
+    next_inline_note: usize,
     referenced: HashSet<&'v str>,
     abbr_depth: usize,
     /// Above 0 while the children of an inline node are written.
@@ -1470,12 +1473,27 @@ fn inline_footnote_ref(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 fn inline_inline_footnote(m: &mut State<'_, '_>, node: &Value) -> R {
-    Ok({
-        let depth = std::mem::take(&mut m.x.link_depth);
-        let inner = inlines(m, children(node));
-        m.x.link_depth = depth;
-        format!("^[{}]", inner?)
-    })
+    let id = std::ptr::from_ref(node);
+    if let Some((key, _)) = m.inline_notes.get(&id) {
+        return Ok(format!("[^{key}]"));
+    }
+    while m
+        .reserved_footnote_keys
+        .contains(&m.next_inline_note.to_string())
+    {
+        m.next_inline_note += 1;
+    }
+    let key = m.next_inline_note.to_string();
+    m.next_inline_note += 1;
+    m.reserved_footnote_keys.insert(key.clone());
+    let depth = std::mem::take(&mut m.x.link_depth);
+    let unwrap = std::mem::take(&mut m.unwrap_strong);
+    let inner = inlines(m, children(node));
+    m.unwrap_strong = unwrap;
+    m.x.link_depth = depth;
+    let definition = with_marker(&format!("[^{key}]: "), &paragraph_text(&inner?), 4);
+    m.inline_notes.insert(id, (key.clone(), definition));
+    Ok(format!("[^{key}]"))
 }
 
 fn inline_abbreviation(m: &mut State<'_, '_>, node: &Value) -> R {
@@ -1644,6 +1662,7 @@ fn opens_block(text: &str, first: bool) -> bool {
 
 fn protect_line(line: &str, first: bool, table_header: bool) -> String {
     static ORDERED: Re = LazyLock::new(|| Regex::new(r"^\d{1,9}[.)]([ \t]|$)").ok());
+    static FOOTNOTE: Re = LazyLock::new(|| Regex::new(r"^\[\^(?:[^\]\\]|\\.)+\]:").ok());
     let mut text = hard_break_end(line.trim_matches([' ', '\t']));
     if text.is_empty() {
         return text;
@@ -1654,6 +1673,9 @@ fn protect_line(line: &str, first: bool, table_header: bool) -> String {
     if let Some(found) = ORDERED.as_ref().and_then(|r| r.find(&text)) {
         let digits = text[..found.end()].find(['.', ')']).unwrap_or(0);
         text.insert(digits, '\\');
+    }
+    if let Some(found) = FOOTNOTE.as_ref().and_then(|r| r.find(&text)) {
+        text.insert(found.end() - 1, '\\');
     }
     text
 }
@@ -2780,16 +2802,51 @@ fn table_with_sources(
 }
 
 fn footnote_section(m: &mut State<'_, '_>, document: &Value) -> R {
-    let mut out = String::new();
+    let mut definitions = HashMap::new();
     let live = m.x.live_notes.clone();
     for child in footnote_definitions(document, live.as_ref()) {
         let depth = std::mem::take(&mut m.x.link_depth);
         let body = blocks(m, children(child));
         m.x.link_depth = depth;
         let marker = format!("[^{}]: ", escape_html(sv(child, "key").unwrap_or("")));
-        out.push_str(&with_marker(&marker, &body?, 4));
+        definitions.insert(std::ptr::from_ref(child), with_marker(&marker, &body?, 4));
+    }
+    if definitions.is_empty() && m.inline_notes.is_empty() {
+        return Ok(String::new());
+    }
+    let mut out = String::new();
+    let mut pending = vec![document];
+    while let Some(node) = pending.pop() {
+        let id = std::ptr::from_ref(node);
+        if let Some(definition) = definitions.get(&id) {
+            out.push_str(definition);
+        } else if let Some((_, definition)) = m.inline_notes.get(&id) {
+            out.push_str(definition);
+        }
+        let mut next = Vec::new();
+        if let Some(map) = node.as_object() {
+            for key in ["title", "children"] {
+                if let Some(value) = map.get(key) {
+                    note_children(value, &mut next);
+                }
+            }
+            for (key, value) in map {
+                if !matches!(key.as_str(), "title" | "children" | "pos" | "attrs") {
+                    note_children(value, &mut next);
+                }
+            }
+        }
+        pending.extend(next.into_iter().rev());
     }
     Ok(out)
+}
+
+fn note_children<'v>(value: &'v Value, out: &mut Vec<&'v Value>) {
+    match value {
+        Value::Array(items) => out.extend(items.iter().filter(|item| item.is_object())),
+        Value::Object(_) => out.push(value),
+        _ => {}
+    }
 }
 
 fn frontmatter(document: &Value) -> String {
@@ -3084,15 +3141,22 @@ fn collapse_blank_lines(text: &str) -> String {
 pub fn export_markdown(x: &mut Exporter<'_>, roundtrip: bool) -> R {
     let document = x.document;
     let mut footnotes = HashSet::new();
+    let mut reserved_footnote_keys = HashSet::new();
     let mut referenced = HashSet::new();
     let mut notes_hold_headings = false;
     let mut note_refs = Vec::new();
     each_owned_node(document, &mut |node, owner| match ty(node) {
         "footnote" => {
-            footnotes.insert(sv(node, "key").unwrap_or(""));
+            let key = sv(node, "key").unwrap_or("");
+            footnotes.insert(key);
+            reserved_footnote_keys.insert(key.to_string());
             notes_hold_headings = notes_hold_headings || holds_slug_heading(children(node));
         }
-        "footnote_ref" => note_refs.push((owner, sv(node, "key").unwrap_or(""))),
+        "footnote_ref" => {
+            let key = sv(node, "key").unwrap_or("");
+            note_refs.push((owner, key));
+            reserved_footnote_keys.insert(key.to_string());
+        }
         "link" | "image" => {
             if let Some(key) = sv(node, "key").filter(|_| !is_unresolved(node)) {
                 referenced.insert(key);
@@ -3111,6 +3175,9 @@ pub fn export_markdown(x: &mut Exporter<'_>, roundtrip: bool) -> R {
         x,
         slugs,
         footnotes,
+        reserved_footnote_keys,
+        inline_notes: HashMap::new(),
+        next_inline_note: 1,
         referenced,
         abbr_depth: 0,
         inline_level: 0,
