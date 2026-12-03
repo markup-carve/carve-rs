@@ -2,6 +2,7 @@
 
 use crate::import::value::{Value, obj};
 use comrak::nodes::{Node, NodeValue, Sourcepos};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
@@ -169,7 +170,7 @@ fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]
     let (key, form) = if in_cell(node) && cell_pipe_key(raw) {
         (None, None)
     } else {
-        reference_form_at(raw, data.sourcepos, starts, shields)
+        reference_form_at(&unquoted(node, raw), data.sourcepos, starts, shields)
     };
     let empty_title = form.is_none()
         && (explicit_empty_title(raw, href)
@@ -188,6 +189,29 @@ fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]
             .flatten(),
         probed: false,
     })
+}
+
+/// The source of an inline node without the quote markers of its later lines.
+fn unquoted<'r>(node: Node<'_>, raw: &'r str) -> Cow<'r, str> {
+    let Some((first, rest)) = raw.split_once('\n') else {
+        return Cow::Borrowed(raw);
+    };
+    let depth = node
+        .ancestors()
+        .filter(|n| matches!(n.data.borrow().value, NodeValue::BlockQuote))
+        .count();
+    if depth == 0 {
+        return Cow::Borrowed(raw);
+    }
+    let mut out = String::from(first);
+    for line in rest.split('\n') {
+        let text = (0..depth).try_fold(line, |line, _| {
+            line.trim_start().strip_prefix('>').ok_or(line)
+        });
+        out.push('\n');
+        out.push_str(text.unwrap_or_else(|lazy| lazy));
+    }
+    Cow::Owned(out)
 }
 
 /// GFM resolves labels without case; Carve references use the definition's exact key.

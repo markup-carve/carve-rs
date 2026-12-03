@@ -69,3 +69,28 @@ fn references_in_notes_and_tables_are_inline() {
         assert_eq!(import(input, ImportFormat::Gfm), expected, "{input:?}");
     }
 }
+
+#[test]
+fn a_reference_that_wraps_inside_a_quote_keeps_its_definition() {
+    for (input, expected) in [
+        ("> [t][a\n> b]\n\n[a b]: /o\n", "> [t][a b]\n\n[a b]: /o\n"),
+        (
+            "> > [t][a\n> > b]\n\n[a b]: /o\n",
+            "> > [t][a b]\n\n[a b]: /o\n",
+        ),
+        ("> [t][a\nb]\n\n[a b]: /o\n", "> [t][a b]\n\n[a b]: /o\n"),
+        (
+            "> - [t][a\n>   b]\n\n[a b]: /o\n",
+            "> - [t][a b]\n\n[a b]: /o\n",
+        ),
+        (
+            "> [a\n> b]\n\n[a b]: /o\n",
+            "> [a\n> b][a b]\n\n[a b]: /o\n",
+        ),
+        ("> [t][a\n> %% b]\n\n[a %% b]: /o\n", "> [t](/o)\n"),
+    ] {
+        for from in [ImportFormat::Gfm, ImportFormat::Markdown] {
+            assert_eq!(import(input, from), expected, "{input:?}");
+        }
+    }
+}
