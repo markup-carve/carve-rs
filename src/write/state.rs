@@ -143,8 +143,10 @@ pub struct Writer<'t> {
     pub blank_first: bool,
     pub colon_runs: AddrMap<usize, usize>,
     pub kinds_below: AddrMap<usize, u8>,
-    pub abbreviations: Vec<(String, String)>,
-    pub link_keys: std::sync::Arc<HashSet<String>>,
+    pub abbreviations: super::scope::Terms,
+    pub link_keys: super::scope::LinkKeys,
+    /// The core readbacks of the extension sources, shared with the probe writers.
+    pub core_sources: super::extension::CoreSources,
     pub track_reference_hrefs: bool,
     /// One keyed link per recent key, href, and reference form for the href readback check.
     pub reference_href_sample: HashMap<&'t str, (&'t str, Option<&'t str>)>,
@@ -279,6 +281,14 @@ pub struct Writer<'t> {
 }
 
 impl<'t> Writer<'t> {
+    /// What the document defines for a content read on its own.
+    pub fn scope(&self) -> super::SourceScope {
+        super::SourceScope {
+            abbreviations: std::sync::Arc::clone(&self.abbreviations),
+            link_keys: std::sync::Arc::clone(&self.link_keys),
+        }
+    }
+
     /// The reads of `closer_kinds` and `whole_trials` noted so far, which start again from none.
     pub fn take_asked(&mut self) -> Asked {
         (
@@ -319,8 +329,9 @@ impl<'t> Writer<'t> {
             blank_first: false,
             colon_runs: AddrMap::default(),
             kinds_below: AddrMap::default(),
-            abbreviations: Vec::new(),
+            abbreviations: std::sync::Arc::default(),
             link_keys: std::sync::Arc::default(),
+            core_sources: super::extension::CoreSources::default(),
             track_reference_hrefs: true,
             reference_href_sample: HashMap::new(),
             keyed_link_hrefs: Vec::new(),

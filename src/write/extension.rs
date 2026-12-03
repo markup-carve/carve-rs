@@ -2,12 +2,17 @@
 //! (C2-X-023, C2-X-026) and the claims the readback parse makes for the
 //! standard extensions a write enables (C2-X-005).
 
-use super::LinkKeys as Keys;
+use super::attrs::{longest_bare_run, quoted};
 use super::blocks::is_claimable_name;
 use super::node::{children, classes, has, s, trees_equal, ty};
+use super::state::Writer;
+use super::{Definition, SourceScope};
 use crate::view::{Arr, V};
 use serde_json::Value;
-use std::sync::Arc;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+const MIN_RUN: usize = 3;
 
 /// The children of a parsed JSON node.
 fn json_kids(v: &Value) -> &[Value] {
@@ -16,149 +21,207 @@ fn json_kids(v: &Value) -> &[Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-/// Whether the body of the source form of `node` is canonical Carve in a
-/// document with the link keys `keys` (C2-X-026, C2-W-089).
-pub fn canonical_body(node: V<'_>, keys: &Keys) -> bool {
-    let Some(source) = node.get("source") else {
-        return false;
-    };
-    let body = s(source, "body").unwrap_or("");
-    if s(source, "form") == Some("leaf") {
-        let line = format!("::{}[{body}]\n", s(source, "name").unwrap_or(""));
-        return super::format_plain(&line).is_some_and(|f| f == line);
+fn source_lines(body: &str) -> Vec<&str> {
+    let mut lines: Vec<&str> = body.split('\n').collect();
+    if lines.last() == Some(&"") {
+        lines.pop();
     }
-    super::format_in_context(body, keys).is_some_and(|f| f == body)
+    lines
+}
+
+/// C2-X-027: the block source form of `source` without attributes, or `None` where it has none.
+pub fn source_spelling(source: V<'_>) -> Option<String> {
+    let form = s(source, "form")?;
+    let name = s(source, "name").unwrap_or("");
+    let titled = has(source, "title") || has(source, "groupLabel");
+    // C2-X-023: a name no matcher claims reads back as another core node, so only the fallback is written.
+    if form == "inline" || !is_claimable_name(form, name, titled) {
+        return None;
+    }
+    let body = s(source, "body").unwrap_or("");
+    if form == "leaf" {
+        return Some(format!("::{name}[{body}]\n"));
+    }
+    let lines = source_lines(body);
+    let (mark, gap) = if form == "div" {
+        (b':', " ")
+    } else {
+        (b'`', "")
+    };
+    let run = char::from(mark)
+        .to_string()
+        .repeat(MIN_RUN.max(longest_bare_run(lines.iter().copied(), mark) + 1));
+    let title = s(source, "title").map_or(String::new(), |t| format!(" {}", quoted(t, false)));
+    let label = s(source, "groupLabel").map_or(String::new(), |l| format!(" [{l}]"));
+    let mut out = format!("{run}{gap}{name}{title}{label}\n");
+    for line in lines {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str(&run);
+    out.push('\n');
+    Some(out)
+}
+
+fn is_canonical_text(text: &str, scope: &SourceScope) -> bool {
+    super::format_in_scope(text, &scope.of_text(text)).is_some_and(|f| f == text)
+}
+
+/// C2-X-026: whether the writer gives the content of `source` back unchanged. The content of a fence is its text.
+fn is_canonical(source: V<'_>, spelling: &str, scope: &SourceScope) -> bool {
+    match s(source, "form") {
+        Some("fence") => true,
+        Some("div") if is_canonical_text(s(source, "body").unwrap_or(""), scope) => true,
+        // A line that is a definition in a document is text in a div.
+        _ => is_canonical_text(spelling, scope),
+    }
+}
+
+/// Whether the content of the source form of `node` is canonical Carve in a document that defines `scope`.
+pub fn canonical_body(node: V<'_>, scope: &SourceScope) -> bool {
+    node.get("source").is_some_and(|source| {
+        source_spelling(source).is_some_and(|spelling| is_canonical(source, &spelling, scope))
+    })
+}
+
+/// The last core nodes read from source texts in the scope of one write: a readback asks for one text many times.
+#[derive(Clone, Default)]
+pub struct CoreSources(Rc<RefCell<Vec<CoreSource>>>);
+
+/// A source text and what it reads back as.
+type CoreSource = (String, Option<Rc<Value>>);
+
+impl CoreSources {
+    fn read(&self, text: &str, make: impl FnOnce() -> Option<Value>) -> Option<Rc<Value>> {
+        let known = self
+            .0
+            .borrow()
+            .iter()
+            .find(|(known, _)| known == text)
+            .map(|(_, core)| core.clone());
+        known.unwrap_or_else(|| {
+            let core = make().map(Rc::new);
+            let mut recent = self.0.borrow_mut();
+            if recent.len() == 64 {
+                recent.remove(0);
+            }
+            recent.push((text.to_string(), core.clone()));
+            core
+        })
+    }
 }
 
 /// C2-X-023: a core readback of the source form is allowed only for its canonical content.
-pub fn source_core_equivalent(expected: V<'_>, actual: Option<V<'_>>) -> bool {
+pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<'_>>) -> bool {
     let Some(actual) = actual else { return false };
     match ty(expected) {
-        "inline_extension" => inline_source_equivalent(expected, actual),
-        "block_extension" => block_source_equivalent(expected, actual),
+        // C2-X-023: the inline form reads back as the core inline extension of that name.
+        "inline_extension" => {
+            core_inline(w, expected).is_some_and(|core| trees_equal(&core, actual))
+        }
+        "block_extension" => core_block(w, expected).is_some_and(|core| {
+            let name = expected.get("source").and_then(|x| s(x, "name"));
+            same_core_node(&core, actual, name.unwrap_or(""))
+        }),
         _ => false,
     }
 }
 
-fn block_source_equivalent(expected: V<'_>, actual: V<'_>) -> bool {
-    let Some(source) = expected.get("source") else {
+fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {
+    if ty(core) != ty(actual) {
         return false;
+    }
+    let named = match ty(actual) {
+        "code_block" => {
+            return s(actual, "syntax") == Some(name) && s(actual, "value") == s(core, "value");
+        }
+        "leaf_extension" => s(actual, "name") == Some(name),
+        "div" => classes(actual).contains(&name),
+        _ => false,
     };
-    let form = s(source, "form").unwrap_or("");
-    let name = s(source, "name").unwrap_or("");
-    if form == "inline"
-        || !is_claimable_name(
-            form,
-            name,
-            has(source, "title") || has(source, "groupLabel"),
-        )
-    {
-        return false;
-    }
-    let body = s(source, "body").unwrap_or("");
-    if form == "leaf" {
-        return leaf_source_equivalent(name, body, actual);
-    }
-    if super::format_plain(body).is_none_or(|f| f != body) {
-        return false;
-    }
-    if form != "div" {
-        return ty(actual) == "code_block"
-            && s(actual, "syntax") == Some(name)
-            && s(actual, "value") == Some(body);
-    }
-    if ty(actual) != "div" || !classes(actual).contains(&name) {
-        return false;
-    }
-    let Some(parsed) = super::parse_plain(body) else {
-        return false;
-    };
-    let mine = children(&parsed);
+    let mine = json_kids(core);
     let theirs = children(actual);
-    mine.len() == theirs.len() && mine.iter().zip(theirs).all(|(x, y)| trees_equal(x, y))
+    named && mine.len() == theirs.len() && mine.iter().zip(theirs).all(|(x, y)| trees_equal(x, y))
 }
 
-/// C2-B-238: a leaf body is parsed as the label of its own line, where `# hi` or `- a` opens no block.
-fn leaf_source_equivalent(name: &str, body: &str, actual: V<'_>) -> bool {
-    let Some(parsed) = super::parse_plain(&format!("::{name}[{body}]\n")) else {
-        return false;
-    };
-    let [first] = json_kids(&parsed) else {
-        return false;
-    };
-    let mine = json_kids(first);
-    let theirs = children(actual);
-    ty(first) == "leaf_extension"
-        && ty(actual) == "leaf_extension"
-        && s(actual, "name") == Some(name)
-        && mine.len() == theirs.len()
-        && mine.iter().zip(theirs).all(|(x, y)| trees_equal(x, y))
+/// The core node the block source form of `node` reads back as, without its attributes, if its content is canonical.
+fn core_block(w: &Writer<'_>, node: V<'_>) -> Option<Rc<Value>> {
+    let source = node.get("source")?;
+    let spelling = source_spelling(source)?;
+    w.core_sources.read(&spelling, || {
+        let scope = w.scope().of_text(&spelling);
+        if !is_canonical(source, &spelling, &scope) {
+            return None;
+        }
+        let parsed = super::parse_in_scope(&spelling, &scope)?;
+        match json_kids(&parsed) {
+            [core] => Some(core.clone()),
+            _ => None,
+        }
+    })
 }
 
-/// C2-X-023: the inline source form reads back as the core inline extension
-/// of that name, attributes and canonical content `body`.
-fn inline_source_equivalent(expected: V<'_>, actual: V<'_>) -> bool {
-    core_inline(expected).is_some_and(|core| trees_equal(&core, actual))
+/// [`core_block`] with the attributes of `node`.
+fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
+    let mut core = (*core_block(w, node)?).clone();
+    let mut attrs = node.get("attrs").map(V::to_value);
+    if ty(&core) == "div" {
+        let mut names = vec![s(node.get("source")?, "name")?];
+        names.extend(classes(node));
+        let names = serde_json::json!(names);
+        attrs
+            .get_or_insert_with(|| serde_json::json!({}))
+            .as_object_mut()?
+            .insert("classes".into(), names);
+    }
+    if let Some(attrs) = attrs {
+        core.as_object_mut()?.insert("attrs".into(), attrs);
+    }
+    Some(core)
 }
 
-/// The core node the inline source form of `node` reads back as.
-fn core_inline(node: V<'_>) -> Option<Value> {
+/// The core node the inline source form of `node` reads back as, with the attributes and the body.
+fn core_inline(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     let source = node
         .get("source")
         .filter(|x| s(x, "form") == Some("inline"))?;
-    let content = body_inlines(s(source, "body").unwrap_or(""))?;
+    let body = s(source, "body").unwrap_or("");
+    // No block source form has a text without a final line feed, so the keys of the two do not meet.
+    let content = w.core_sources.read(body, || {
+        let parsed = super::parse_in_scope(body, &w.scope().of_text(body))?;
+        match json_kids(&parsed) {
+            [p] if ty(p) == "paragraph" => Some(Value::Array(json_kids(p).to_vec())),
+            [] => Some(Value::Array(Vec::new())),
+            _ => None,
+        }
+    })?;
     let mut core = serde_json::Map::new();
     core.insert("type".into(), "inline_extension".into());
     core.insert("name".into(), s(source, "name")?.into());
     if let Some(attrs) = node.get("attrs") {
         core.insert("attrs".into(), attrs.to_value());
     }
-    core.insert("children".into(), Value::Array(content));
+    core.insert("children".into(), (*content).clone());
     Some(Value::Object(core))
 }
 
-/// The inline content `body` parses to; the readback asks for one body many
-/// times, so the last few are kept.
-fn body_inlines(body: &str) -> Option<Vec<Value>> {
-    thread_local! {
-        static SEEN: std::cell::RefCell<Vec<(String, Option<Vec<Value>>)>> =
-            const { std::cell::RefCell::new(Vec::new()) };
-    }
-    if let Some(hit) = SEEN.with_borrow(|seen| {
-        seen.iter()
-            .find(|(b, _)| b == body)
-            .map(|(_, content)| content.clone())
-    }) {
-        return hit;
-    }
-    let content = super::parse_plain(body).and_then(|parsed| match json_kids(&parsed) {
-        [p] if ty(p) == "paragraph" => Some(json_kids(p).to_vec()),
-        [] => Some(Vec::new()),
-        _ => None,
-    });
-    SEEN.with_borrow_mut(|seen| {
-        if seen.len() == 64 {
-            seen.remove(0);
-        }
-        seen.push((body.to_string(), content.clone()));
-    });
-    content
-}
-
-/// `tree` with each inline extension that carries an inline source form
-/// replaced by the core node it reads back as, or `None` when it has none.
-pub fn with_core_inlines(tree: V<'_>) -> Option<Value> {
-    fn walk(v: &mut Value, changed: &mut bool) {
-        if ty(&*v) == "inline_extension"
-            && let Some(core) = core_inline(V::Json(v))
-        {
+/// `tree` with each extension that has a source form replaced by the core
+/// node it reads back as, or `None` when it has none.
+pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>) -> Option<Value> {
+    fn walk(w: &Writer<'_>, v: &mut Value, changed: &mut bool) {
+        let core = match ty(&*v) {
+            "inline_extension" => core_inline(w, V::Json(v)),
+            "block_extension" => attributed_core_block(w, V::Json(v)),
+            _ => None,
+        };
+        if let Some(core) = core {
             *v = core;
             *changed = true;
             return;
         }
         match v {
-            Value::Object(map) => map.values_mut().for_each(|x| walk(x, changed)),
-            Value::Array(items) => items.iter_mut().for_each(|x| walk(x, changed)),
+            Value::Object(map) => map.values_mut().for_each(|x| walk(w, x, changed)),
+            Value::Array(items) => items.iter_mut().for_each(|x| walk(w, x, changed)),
             _ => {}
         }
     }
@@ -169,7 +232,7 @@ pub fn with_core_inlines(tree: V<'_>) -> Option<Value> {
         if !v.is_object() {
             return false;
         }
-        let mut found = ty(v) == "inline_extension";
+        let mut found = matches!(ty(v), "inline_extension" | "block_extension");
         v.each(&mut |_, x| found = found || holds_extension(x));
         found
     }
@@ -178,25 +241,20 @@ pub fn with_core_inlines(tree: V<'_>) -> Option<Value> {
     }
     let mut out = tree.to_value();
     let mut changed = false;
-    walk(&mut out, &mut changed);
+    walk(w, &mut out, &mut changed);
     changed.then_some(out)
 }
 
 /// C2-X-005: the claims of the enabled standard extensions on a parsed chunk,
-/// read in a document with the link keys `outer`.
-pub fn apply_claims(doc: &mut Value, extensions: &[String], source: &str, outer: Option<&Keys>) {
+/// read in a document that defines `outer`.
+pub fn apply_claims(doc: &mut Value, extensions: &[String], source: &str, outer: &SourceScope) {
     if !extensions.iter().any(|e| e == "carve.tabs") {
         return;
     }
-    let own = super::link_keys(json_kids(doc));
-    let keys = match outer {
-        Some(o) if own.iter().all(|k| o.contains(k)) => Arc::clone(o),
-        Some(o) => Arc::new(own.iter().chain(o.iter()).cloned().collect()),
-        None => own,
-    };
+    let scope = outer.with(json_kids(doc).iter().filter_map(Definition::of_json));
     let used = doc
         .get_mut("children")
-        .is_some_and(|kids| claim_tree(kids, source, &keys));
+        .is_some_and(|kids| claim_tree(kids, source, &scope));
     if used && let Some(m) = doc.as_object_mut() {
         m.insert(
                 "extensions".into(),
@@ -229,19 +287,19 @@ fn opener_name<'s>(node: &Value, source: &'s str) -> Option<&'s str> {
 }
 
 /// Claims in every block list below `v`, the slots of a claimed group included (C2-X-045).
-fn claim_tree(v: &mut Value, source: &str, keys: &Keys) -> bool {
+fn claim_tree(v: &mut Value, source: &str, scope: &SourceScope) -> bool {
     let mut used = false;
     match v {
         Value::Array(items) => {
             for item in items.iter_mut() {
                 if ty(&*item) == "div"
                     && opener_name(item, source) == Some("tabs")
-                    && let Some(claimed) = tabs(item, source, keys)
+                    && let Some(claimed) = tabs(item, source, scope)
                 {
                     *item = claimed;
                     used = true;
                 }
-                used |= claim_tree(item, source, keys);
+                used |= claim_tree(item, source, scope);
             }
         }
         Value::Object(map) => {
@@ -253,7 +311,7 @@ fn claim_tree(v: &mut Value, source: &str, keys: &Keys) -> bool {
                 if (extension && key == "fallback") || key == "source" || key == "pos" {
                     continue;
                 }
-                used |= claim_tree(child, source, keys);
+                used |= claim_tree(child, source, scope);
             }
         }
         _ => {}
@@ -288,16 +346,10 @@ fn remaining_attrs(node: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
-/// C2-X-026: the body of a div source form, written in its context: the link
-/// keys of the document stand in for its definitions, which a copy per body
-/// would make quadratic.
-fn source_body(node: &Value, keys: &Keys) -> String {
+/// C2-X-026: the body of a div source form, written in its context.
+fn source_body(node: &Value, scope: &SourceScope) -> String {
     let doc = serde_json::json!({"type": "document", "astVersion": "2.0", "children": [node]});
-    let settings = super::Settings {
-        link_keys: Some(Arc::clone(keys)),
-        ..super::Settings::default()
-    };
-    let text = super::write_value(&doc, &settings).0;
+    let text = super::write_value(&doc, &scope.of_tree(V::Json(node)).settings()).0;
     let lines: Vec<&str> = text.split('\n').collect();
     let Some(opener) = lines.iter().position(|l| l.starts_with(":::")) else {
         return String::new();
@@ -312,8 +364,9 @@ fn source_body(node: &Value, keys: &Keys) -> String {
     if body.is_empty() { body } else { body + "\n" }
 }
 
-fn div_source(node: &Value, name: &str, keys: &Keys) -> Value {
-    let mut src = serde_json::json!({"form": "div", "name": name, "body": source_body(node, keys)});
+fn div_source(node: &Value, name: &str, scope: &SourceScope) -> Value {
+    let mut src =
+        serde_json::json!({"form": "div", "name": name, "body": source_body(node, scope)});
     if let (Some(t), Some(m)) = (super::node::title(node), src.as_object_mut()) {
         m.insert("title".into(), Value::String(plain(t)));
     }
@@ -323,7 +376,7 @@ fn div_source(node: &Value, name: &str, keys: &Keys) -> Value {
     src
 }
 
-fn tab_node(node: &Value, keys: &Keys) -> Value {
+fn tab_node(node: &Value, scope: &SourceScope) -> Value {
     let title = node
         .get("title")
         .and_then(Value::as_array)
@@ -337,7 +390,7 @@ fn tab_node(node: &Value, keys: &Keys) -> Value {
     let mut out = serde_json::json!({
         "type": "block_extension", "name": "carve.tab", "version": "1", "children": [],
         "slots": {"title": title, "body": json_kids(node)}, "fallback": fallback,
-        "source": div_source(node, "tab", keys),
+        "source": div_source(node, "tab", scope),
     });
     if let Some(m) = out.as_object_mut() {
         if let Some(pos) = node.get("pos") {
@@ -350,7 +403,7 @@ fn tab_node(node: &Value, keys: &Keys) -> Value {
     out
 }
 
-fn tabs(node: &Value, source: &str, keys: &Keys) -> Option<Value> {
+fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
     let body = json_kids(node);
     let is_tab = |n: &Value| {
         ty(n) == "div"
@@ -360,7 +413,7 @@ fn tabs(node: &Value, source: &str, keys: &Keys) -> Option<Value> {
     if body.is_empty() || !body.iter().all(is_tab) {
         return None;
     }
-    let tabs: Vec<Value> = body.iter().map(|t| tab_node(t, keys)).collect();
+    let tabs: Vec<Value> = body.iter().map(|t| tab_node(t, scope)).collect();
     let fallback: Vec<Value> = tabs
         .iter()
         .flat_map(|t| {
@@ -373,7 +426,7 @@ fn tabs(node: &Value, source: &str, keys: &Keys) -> Option<Value> {
     let mut out = serde_json::json!({
         "type": "block_extension", "name": "carve.tabs", "version": "1", "children": [],
         "slots": {"tabs": tabs}, "fallback": fallback,
-        "source": div_source(node, "tabs", keys),
+        "source": div_source(node, "tabs", scope),
     });
     if let Some(m) = out.as_object_mut() {
         if let Some(pos) = node.get("pos") {

@@ -578,10 +578,11 @@ fn contextual_source(imported: &super::super::import::Imported) -> Option<String
     if keys.is_empty() {
         return None;
     }
-    let settings = crate::write::Settings {
-        link_keys: Some(std::sync::Arc::new(keys)),
-        ..crate::write::Settings::default()
-    };
+    let settings = crate::write::SourceScope {
+        link_keys: std::sync::Arc::new(keys),
+        ..crate::write::SourceScope::default()
+    }
+    .settings();
     let (source, diagnostics) = crate::write::write_value(&doc, &settings);
     (!crate::write::has_loss(&diagnostics)).then_some(source)
 }

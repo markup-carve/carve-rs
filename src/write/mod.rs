@@ -24,6 +24,7 @@ mod memo;
 mod node;
 mod pairs;
 mod reference_href;
+mod scope;
 mod spans;
 pub(crate) use spans::{RowSlot, table_slots};
 mod state;
@@ -49,20 +50,7 @@ use serde_json::Value;
 use state::{GroupCertificate, Writer, lose};
 use std::collections::HashSet;
 
-/// The link keys of a document, shared by the nested writes of its source bodies.
-pub(crate) type LinkKeys = std::sync::Arc<HashSet<String>>;
-
-/// The keys of the link reference definitions among `nodes`, as the writer reads them.
-pub(crate) fn link_keys<'n>(nodes: impl IntoIterator<Item = &'n Value>) -> LinkKeys {
-    std::sync::Arc::new(
-        nodes
-            .into_iter()
-            .filter(|n| ty(*n) == "link_reference_definition")
-            .filter_map(|n| node::s(n, "key"))
-            .map(str::to_string)
-            .collect(),
-    )
-}
+pub(crate) use scope::{Definition, SourceScope};
 
 /// How one write runs.
 #[derive(Debug, Clone, Default)]
@@ -75,8 +63,8 @@ pub struct Settings {
     pub layout: Option<Vec<facts::Entry>>,
     /// The source of the tree, for C2-W-144; `None` for a supplied tree.
     pub source: Option<String>,
-    /// The link keys of the document around a nested write, in place of its definitions.
-    pub link_keys: Option<LinkKeys>,
+    /// What the document around a nested write defines, in place of its definitions.
+    pub scope: Option<SourceScope>,
     /// C2-W-088, C2-W-127: the source only the authored-block fallback reads, where `source` is withheld.
     pub fallback_source: Option<String>,
     /// The paths of the record carry the offset of a lost text value behind [`TEXT_AT`], for
@@ -150,19 +138,23 @@ pub(crate) fn format_plain(body: &str) -> Option<String> {
     (!has_loss(&losses)).then_some(out)
 }
 
-/// [`format_plain`] in the context of a document with the link keys `keys`:
-/// an escape or a shortcut reference in `body` is read as it reads there.
-pub(crate) fn format_in_context(body: &str, keys: &LinkKeys) -> Option<String> {
-    if keys.is_empty() {
+/// [`format_plain`] inside `scope`: an escape, a term or a shortcut reference
+/// in `body` is read as it reads there.
+pub(crate) fn format_in_scope(body: &str, scope: &SourceScope) -> Option<String> {
+    if scope.is_empty() {
         return format_plain(body);
     }
-    let doc = crate::tree_value_in_context(body, keys)?;
-    let settings = Settings {
-        link_keys: Some(std::sync::Arc::clone(keys)),
-        ..Settings::default()
-    };
-    let (out, losses) = format_tree(&doc, Some(body), &settings);
+    let doc = parse_in_scope(body, scope)?;
+    let (out, losses) = format_tree(&doc, Some(body), &scope.settings());
     (!has_loss(&losses)).then_some(out)
+}
+
+/// [`parse_plain`] of a part of a document that defines `scope`.
+pub(crate) fn parse_in_scope(body: &str, scope: &SourceScope) -> Option<Value> {
+    if scope.is_empty() {
+        return parse_plain(body);
+    }
+    crate::tree_value_in_context(body, &scope.link_keys, &scope.abbreviations)
 }
 
 pub(crate) fn parse_plain(body: &str) -> Option<Value> {
@@ -1594,16 +1586,16 @@ thread_local! {
     static CHECKING_FIXED_POINT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// C2-W-003: a form the fallback rounds give is kept only where `fmt` of it gives the same bytes, read with the link
-/// keys of the write. A write inside that check, and one with extensions the plain parse does not read, are not
+/// C2-W-003: a form the fallback rounds give is kept only where `fmt` of it gives the same bytes, read in the
+/// scope of the write. A write inside that check, and one with extensions the plain parse does not read, are not
 /// checked again.
 fn formats_to_itself(source: &str, settings: &Settings) -> bool {
     if !settings.extensions.is_empty() || CHECKING_FIXED_POINT.with(std::cell::Cell::get) {
         return true;
     }
-    let parsed = match &settings.link_keys {
-        Some(keys) if !keys.is_empty() => crate::tree_value_in_context(source, keys),
-        _ => parse_plain(source),
+    let parsed = match &settings.scope {
+        Some(scope) => parse_in_scope(source, scope),
+        None => parse_plain(source),
     };
     let Some(doc) = parsed else {
         return false;
@@ -1662,8 +1654,8 @@ fn write_tree_once<'t>(
             name: "tabs".into(),
         });
     }
-    w.link_keys = match &settings.link_keys {
-        Some(keys) => std::sync::Arc::clone(keys),
+    w.link_keys = match &settings.scope {
+        Some(scope) => std::sync::Arc::clone(&scope.link_keys),
         None => std::sync::Arc::new(
             children(doc)
                 .iter()
@@ -1681,7 +1673,12 @@ fn write_tree_once<'t>(
     } else if let Some(entries) = &settings.layout {
         facts::read(&mut w, doc, entries);
     }
-    read_abbreviations(&mut w, doc);
+    w.abbreviations = match &settings.scope {
+        Some(scope) if !scope.abbreviations.is_empty() => {
+            std::sync::Arc::clone(&scope.abbreviations)
+        }
+        _ => read_abbreviations(doc),
+    };
     let verbatim = w
         .facts
         .as_ref()
@@ -1696,7 +1693,8 @@ fn write_tree_once<'t>(
     w.report_behind = report;
     let written = write_document(&mut w, doc);
     let source = controls::keep_above(&w, written, settings.source.as_deref());
-    reference_href::report(&mut w, doc, &source, settings.link_keys.as_deref());
+    let outer_keys = settings.scope.as_ref().map(|scope| &*scope.link_keys);
+    reference_href::report(&mut w, doc, &source, outer_keys);
     let lost = !w.sp.losses.is_empty();
     if let Some((flat, copy)) = flat {
         flat.restore(&mut w, *copy, supplied);
@@ -1747,7 +1745,7 @@ fn take_verbatim_references<'t>(
             return true;
         }
         let text = written_text(w, group, first);
-        cache.read(w, text, |_, doc| reads_as(group, doc))
+        cache.read(w, text, |w, doc| reads_as(w, group, doc))
     };
     w.tree_refs = false;
     w.tree_ref_ids.clear();
@@ -1826,7 +1824,7 @@ fn verbatim_settles<'t>(
     reset_lines(w);
     blocks::write_blocks(w, group, "", 0, false);
     let source = group_source(w, first);
-    let reads_back = cache.read(w, source, |_, doc| reads_as(group, doc)) && !exhausted(w);
+    let reads_back = cache.read(w, source, |w, doc| reads_as(w, group, doc)) && !exhausted(w);
     saved.restore(w, losses, group);
     w.lead = lead;
     w.lead_skip = lead_skip;
@@ -1919,7 +1917,7 @@ fn authored_reads_back<'t>(
         *tested = Some(w.lines.clone());
         trials += 1;
         let text = written_text(w, group, first);
-        if cache.read(w, text, |_, doc| reads_as(group, doc)) {
+        if cache.read(w, text, |w, doc| reads_as(w, group, doc)) {
             return true;
         }
     }
@@ -2094,19 +2092,20 @@ fn verbatim_references<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<N<'t>> {
 }
 
 /// C2-B-085: the first definition of a term wins.
-fn read_abbreviations(w: &mut Writer<'_>, doc: V<'_>) {
+fn read_abbreviations(doc: V<'_>) -> scope::Terms {
     let mut seen = HashSet::new();
+    let mut terms = Vec::new();
     for c in children(doc) {
         if ty(c) != "abbreviation_def" {
             continue;
         }
         let key = node::s(c, "key").unwrap_or("").to_string();
         if seen.insert(key.clone()) {
-            w.abbreviations
-                .push((key, node::s(c, "expansion").unwrap_or("").to_string()));
+            terms.push((key, node::s(c, "expansion").unwrap_or("").to_string()));
         }
     }
-    w.abbreviations.sort_by(|a, b| a.0.cmp(&b.0));
+    terms.sort_by(|a: &(String, String), b| a.0.cmp(&b.0));
+    std::sync::Arc::new(terms)
 }
 
 const UNKNOWN_ALT: &str =
@@ -4349,9 +4348,9 @@ fn written_text<'t>(w: &mut Writer<'t>, group: Arr<'t>, first: bool) -> String {
 }
 
 /// Whether the parse `doc` holds the blocks of `group`.
-fn reads_as(group: Arr<'_>, doc: V<'_>) -> bool {
+fn reads_as(w: &Writer<'_>, group: Arr<'_>, doc: V<'_>) -> bool {
     let parsed = children(doc);
-    parsed.len() == group.len() && group.iter().zip(parsed).all(|(e, a)| writer_equal(e, a))
+    parsed.len() == group.len() && group.iter().zip(parsed).all(|(e, a)| writer_equal(w, e, a))
 }
 
 /// C2-W-088, C2-W-091: whether the test asks for the escape `at` of `node`.
@@ -4407,7 +4406,7 @@ fn gives_tree<'t>(
     }
     parsed.len() == group.len()
         && group.iter().zip(parsed).all(|(expected, block)| {
-            writer_equal(expected, block)
+            writer_equal(w, expected, block)
                 || check::with_lost_content_read(w, expected)
                     .is_some_and(|read| node::trees_equal(&read, block))
         })
@@ -5038,20 +5037,26 @@ fn holds_mark(n: V<'_>, mark: char) -> bool {
 }
 
 /// C2-W-002: whether `actual` is `expected` for the readback check (C2-A-193).
-fn writer_equal(expected: V<'_>, actual: V<'_>) -> bool {
+fn writer_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
     if node::trees_equal(expected, actual)
-        || extension::source_core_equivalent(expected, Some(actual))
+        || extension::source_core_equivalent(w, expected, Some(actual))
     {
         return true;
     }
     // C2-I-036, C2-W-117: the writer leaves the attributes of a no-host atom out and reports them.
     if node::holds_atom_attributes(expected) {
         let bare = node::without_atom_attributes(expected);
-        return writer_equal((&bare).into(), actual);
+        return writer_equal(w, (&bare).into(), actual);
     }
-    (node::holds_standard_data(expected)
-        && node::trees_equal(&node::without_standard_data(expected), actual))
-        || extension::with_core_inlines(expected).is_some_and(|e| node::trees_equal(&e, actual))
+    if !node::holds_standard_data(expected) {
+        return cores_equal(w, expected, actual);
+    }
+    let plain = node::without_standard_data(expected);
+    node::trees_equal(&plain, actual) || cores_equal(w, (&plain).into(), actual)
+}
+
+fn cores_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
+    extension::with_core_sources(w, expected).is_some_and(|e| node::trees_equal(&e, actual))
 }
 
 /// C2-W-011: a block that the rounds let pass and that reads back as another tree is reported.
@@ -5059,7 +5064,7 @@ fn writer_equal(expected: V<'_>, actual: V<'_>) -> bool {
 fn report_unread(w: &mut Writer<'_>, group: Arr<'_>, parsed: Option<V<'_>>) {
     let parsed: Arr<'_> = parsed.map_or_else(Arr::empty, children);
     let unread = (0..group.len().max(parsed.len())).find(|&at| {
-        !matches!((parsed.get(at), group.get(at)), (Some(block), Some(e)) if writer_equal(e, block))
+        !matches!((parsed.get(at), group.get(at)), (Some(block), Some(e)) if writer_equal(w, e, block))
     });
     if let Some(n) = unread.and_then(|at| group.get(at.min(group.len().saturating_sub(1)))) {
         lose(w, n, None);
@@ -5494,7 +5499,8 @@ fn retire_idle_trials<'t>(w: &mut Writer<'t>, group: Arr<'t>, first: bool) {
         remove_escape(w, key.0, at);
         tested = true;
         let chunk = written_chunk(w, group, first);
-        let equal = reads_as(group, chunk.parse(w));
+        let parsed = chunk.parse(w);
+        let equal = reads_as(w, group, parsed);
         if !equal {
             w.add_escape(node, at);
         }

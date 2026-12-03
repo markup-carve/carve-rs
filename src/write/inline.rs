@@ -1315,7 +1315,7 @@ fn comment_node(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
 fn abbreviation_node(w: &mut Writer<'_>, node: V<'_>) -> String {
     let key = s(node, "key").unwrap_or("");
     // C2-W-117: without a definition of its key the word reads back as text.
-    if !w.abbreviations.iter().any(|(k, _)| k == key) {
+    if !super::scope::defines(&w.abbreviations, key) {
         lose(w, node, None);
     }
     key.to_string()

@@ -3,7 +3,10 @@
 //! claim runs as a separate pass over the parsed tree (C2-X-005).
 
 use super::Error;
+use super::extensions::included_scope;
 use crate::ast::owned;
+use crate::view::V;
+use crate::write::{Definition, SourceScope};
 use serde::Deserialize as _;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
@@ -109,13 +112,15 @@ pub(crate) fn claim_inline(
 ) -> Vec<&'static str> {
     let mut claimed = Vec::new();
     let mut failed = Vec::new();
-    let mut pending: Vec<&mut Value> = vec![doc];
-    while let Some(v) = pending.pop() {
+    let root = document_scope(doc);
+    let mut pending: Vec<(&mut Value, SourceScope)> = vec![(doc, root)];
+    while let Some((v, scope)) = pending.pop() {
         match v {
-            Value::Array(items) => pending.extend(items.iter_mut()),
+            Value::Array(items) => pending.extend(items.iter_mut().map(|v| (v, scope.clone()))),
             Value::Object(map) => {
+                let scope = included_scope(map, &scope);
                 if let Some(&(source, qualified)) = inline_matcher(map, matchers) {
-                    match inline_node(map, source, qualified) {
+                    match inline_node(map, source, qualified, &scope) {
                         Some(node) => {
                             *map = node;
                             if !claimed.contains(&qualified) {
@@ -135,7 +140,7 @@ pub(crate) fn claim_inline(
                     if (extension && key == "fallback") || key == "source" || key == "pos" {
                         continue;
                     }
-                    pending.push(child);
+                    pending.push((child, scope.clone()));
                 }
             }
             _ => {}
@@ -177,13 +182,14 @@ fn inline_node(
     node: &Map<String, Value>,
     source: &str,
     qualified: &str,
+    scope: &SourceScope,
 ) -> Option<Map<String, Value>> {
     let children = node
         .get("children")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let body = inline_body(node, source)?;
+    let body = inline_body(node, source, scope)?;
     let mut out = Map::new();
     out.insert("type".into(), "inline_extension".into());
     out.insert("name".into(), qualified.into());
@@ -234,12 +240,12 @@ pub(crate) fn claim_tabs(
 ) -> bool {
     let cx = Claim {
         opener,
-        keys: crate::write::link_keys(at(doc, "/children").as_array().into_iter().flatten()),
         failed: RefCell::new(false),
     };
+    let scope = document_scope(doc);
     let mut claimed = false;
     if let Some(children) = doc.get_mut("children") {
-        claimed = cx.visit(children);
+        claimed = cx.visit(children, &scope);
     }
     if claimed {
         declare(doc);
@@ -249,7 +255,6 @@ pub(crate) fn claim_tabs(
 
 struct Claim<'a> {
     opener: &'a dyn Fn(Option<&str>, usize) -> Option<String>,
-    keys: crate::write::LinkKeys,
     failed: RefCell<bool>,
 }
 
@@ -273,19 +278,20 @@ impl Claim<'_> {
     }
 
     /// Claims in every block list below `v`; true when a claim was made.
-    fn visit(&self, v: &mut Value) -> bool {
+    fn visit(&self, v: &mut Value, scope: &SourceScope) -> bool {
         let mut claimed = false;
         match v {
             Value::Array(items) => {
                 for item in items.iter_mut() {
-                    if let Some(next) = self.tabs(item) {
+                    if let Some(next) = self.tabs(item, scope) {
                         *item = next;
                         claimed = true;
                     }
-                    claimed |= self.visit(item);
+                    claimed |= self.visit(item, scope);
                 }
             }
             Value::Object(map) => {
+                let scope = included_scope(map, scope);
                 let extension = matches!(
                     map.get("type").and_then(Value::as_str),
                     Some("block_extension" | "inline_extension")
@@ -294,7 +300,7 @@ impl Claim<'_> {
                     if (extension && key == "fallback") || key == "source" || key == "pos" {
                         continue;
                     }
-                    claimed |= self.visit(child);
+                    claimed |= self.visit(child, &scope);
                 }
             }
             _ => {}
@@ -302,7 +308,7 @@ impl Claim<'_> {
         claimed
     }
 
-    fn tabs(&self, node: &Value) -> Option<Value> {
+    fn tabs(&self, node: &Value, scope: &SourceScope) -> Option<Value> {
         if self.name(node).as_deref() != Some("tabs") {
             return None;
         }
@@ -310,13 +316,13 @@ impl Claim<'_> {
         if body.is_empty() || !body.iter().all(|n| self.is_tab(n)) {
             return None;
         }
-        let Some(source) = self.source(node, "tabs") else {
+        let Some(source) = div_source(node, "tabs", scope) else {
             *self.failed.borrow_mut() = true;
             return None;
         };
         let mut tabs = Vec::new();
         for tab in body {
-            let Some(source) = self.source(tab, "tab") else {
+            let Some(source) = div_source(tab, "tab", scope) else {
                 *self.failed.borrow_mut() = true;
                 return None;
             };
@@ -338,37 +344,29 @@ impl Claim<'_> {
         super::extensions::core_fallbacks(&mut out);
         Some(Value::Object(out))
     }
-
-    /// C2-X-026, C2-W-089: the canonical body of the div, written with the
-    /// link reference definitions of the document around it.
-    fn source(&self, node: &Value, name: &str) -> Option<Value> {
-        div_source(node, name, &self.keys)
-    }
 }
 
-/// `Carve::default().write` of a document of the engine's own claim input,
-/// as its JSON value: the reader checks and the typed decode are skipped,
-/// the writer reads the value (carve-rs#4366).
-fn write_claim_source(doc: &Value, settings: &crate::write::Settings) -> Option<String> {
-    let (text, entries) = crate::write::write_value(doc, settings);
+fn document_scope(doc: &Value) -> SourceScope {
+    let children = at(doc, "/children").as_array().into_iter().flatten();
+    SourceScope::new(children.filter_map(Definition::of_json))
+}
+
+/// C2-X-026, C2-W-089: the source of a claimed node, written in its context, so
+/// what its document defines for it keeps its form. The engine's own claim input
+/// skips the reader checks and the typed decode (carve-rs#4366).
+fn write_claimed(node: Value, scope: &SourceScope) -> Option<String> {
+    let mut doc = json!({"type": "document", "astVersion": "2.0"});
+    // `json!` would serialize the node again.
+    doc.as_object_mut()?
+        .insert("children".into(), Value::Array(vec![node]));
+    let (text, entries) = crate::write::write_value(&doc, &scope.of_tree(V::Json(&doc)).settings());
     (!crate::write::has_loss(&entries)).then_some(text)
 }
 
-/// The settings of the write of a source body: the link keys of the document
-/// around it stand in for its definitions, which a copy per body would make
-/// quadratic (carve-rs#4564).
-fn nested_settings(keys: &crate::write::LinkKeys) -> crate::write::Settings {
-    crate::write::Settings {
-        link_keys: Some(std::sync::Arc::clone(keys)),
-        ..crate::write::Settings::default()
-    }
-}
-
 /// C2-X-026, C2-W-089: the source record of a claimed div, its body written
-/// with the link reference definitions of the document around it.
-pub(crate) fn div_source(node: &Value, name: &str, keys: &crate::write::LinkKeys) -> Option<Value> {
-    let doc = json!({"type": "document", "astVersion": "2.0", "children": [node]});
-    let text = write_claim_source(&doc, &nested_settings(keys))?;
+/// in the scope of the document around it.
+pub(crate) fn div_source(node: &Value, name: &str, scope: &SourceScope) -> Option<Value> {
+    let text = write_claimed(node.clone(), scope)?;
     let title = at(node, "/title").as_array().map(|title| plain_text(title));
     div_record(&text, name, title, node.get("groupLabel").cloned())
 }
@@ -378,7 +376,7 @@ pub(crate) fn div_source(node: &Value, name: &str, keys: &crate::write::LinkKeys
 pub(crate) fn div_source_typed(
     node: &crate::ast::Node<'_>,
     name: &str,
-    keys: &crate::write::LinkKeys,
+    scope: &SourceScope,
 ) -> Option<Value> {
     let crate::ast::Node::Div(div) = node else {
         return None;
@@ -391,10 +389,9 @@ pub(crate) fn div_source_typed(
         ..Default::default()
     }
     .in_arena(&arena);
-    let doc = &*arena.alloc(doc);
+    let doc = V::Doc(arena.alloc(doc));
     let pool = crate::write::Pool::new();
-    let (text, entries) =
-        crate::write::write_view(crate::view::V::Doc(doc), &pool, &nested_settings(keys));
+    let (text, entries) = crate::write::write_view(doc, &pool, &scope.of_tree(doc).settings());
     if crate::write::has_loss(&entries) {
         return None;
     }
@@ -433,13 +430,15 @@ fn div_record(
 }
 
 /// The body of the source form `:name[body]` of an inline extension node.
-pub(crate) fn inline_body(node: &Map<String, Value>, source: &str) -> Option<String> {
+pub(crate) fn inline_body(
+    node: &Map<String, Value>,
+    source: &str,
+    scope: &SourceScope,
+) -> Option<String> {
     let mut bare = node.clone();
     bare.remove("attrs");
-    let doc = json!({"type": "document", "astVersion": "2.0", "children": [
-        {"type": "paragraph", "children": [Value::Object(bare)]},
-    ]});
-    let text = write_claim_source(&doc, &crate::write::Settings::default())?;
+    let paragraph = json!({"type": "paragraph", "children": [Value::Object(bare)]});
+    let text = write_claimed(paragraph, scope)?;
     text.trim_end_matches('\n')
         .strip_prefix(&format!(":{source}["))?
         .strip_suffix(']')
@@ -447,10 +446,13 @@ pub(crate) fn inline_body(node: &Map<String, Value>, source: &str) -> Option<Str
 }
 
 /// C2-B-238: the label of a leaf extension as its line spells it, without the attribute blocks.
-pub(crate) fn leaf_body(node: &Map<String, Value>, source: &str) -> Option<String> {
+pub(crate) fn leaf_body(
+    node: &Map<String, Value>,
+    source: &str,
+    scope: &SourceScope,
+) -> Option<String> {
     let core = json!({"type": "leaf_extension", "name": source, "children": node.get("children")?});
-    let doc = json!({"type": "document", "astVersion": "2.0", "children": [core]});
-    let text = write_claim_source(&doc, &crate::write::Settings::default())?;
+    let text = write_claimed(core, scope)?;
     text.trim_end_matches('\n')
         .strip_prefix(&format!("::{source}["))?
         .strip_suffix(']')

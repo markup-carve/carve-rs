@@ -84,7 +84,7 @@ impl Writer for CarveWriter {
             extensions: opts.extensions.clone(),
             layout: None,
             source: None,
-            link_keys: None,
+            scope: None,
             fallback_source: None,
             text_at: false,
             parsed_source: false,

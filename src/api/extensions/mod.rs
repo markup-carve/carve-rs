@@ -64,6 +64,7 @@ pub use transforms::{
 pub use wikilinks::{UrlGenerator, WikilinksOptions, wikilinks};
 
 use super::{Entry, Error, Extension, ExtensionDeclaration};
+use crate::write::{Definition, SourceScope};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -380,20 +381,12 @@ impl Matchers {
         opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
         declared: &dyn Fn(&str) -> Option<ExtensionDeclaration>,
     ) -> Result<Vec<Entry>, Error> {
-        let keys = std::sync::Arc::new(
-            doc.children
-                .iter()
-                .filter_map(|node| match node {
-                    crate::ast::owned::Node::LinkReferenceDefinition(d) => Some(d.key.to_string()),
-                    _ => None,
-                })
-                .collect(),
-        );
+        let scope = SourceScope::new(doc.children.iter().filter_map(Definition::of_owned));
         let mut pass = Pass {
             matchers: self,
             opener,
             declared,
-            keys,
+            scope,
             used: Vec::new(),
             entries: Vec::new(),
         };
@@ -462,20 +455,12 @@ impl Matchers {
             }
             failure.map_or(Ok(()), Err)
         }
-        let keys = std::sync::Arc::new(
-            doc.children
-                .iter()
-                .filter_map(|node| match node {
-                    Node::LinkReferenceDefinition(d) => Some(d.key.to_string()),
-                    _ => None,
-                })
-                .collect(),
-        );
+        let scope = SourceScope::new(doc.children.iter().filter_map(Definition::of_arena));
         let mut pass = Pass {
             matchers: self,
             opener,
             declared,
-            keys,
+            scope,
             used: Vec::new(),
             entries: Vec::new(),
         };
@@ -548,20 +533,24 @@ impl Matchers {
             matchers: self,
             opener,
             declared,
-            keys: crate::write::link_keys(
-                doc.get("children")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten(),
-            ),
+            scope: SourceScope::new(definitions(doc.get("children"))),
             used: Vec::new(),
             entries: Vec::new(),
         };
-        let mut pending: Vec<&mut Value> = doc.get_mut("children").into_iter().collect();
-        while let Some(v) = pending.pop() {
+        let root = pass.scope.clone();
+        let mut pending: Vec<(&mut Value, SourceScope)> = doc
+            .get_mut("children")
+            .into_iter()
+            .map(|children| (children, root.clone()))
+            .collect();
+        while let Some((v, scope)) = pending.pop() {
             match v {
-                Value::Array(items) => pending.extend(items.iter_mut().rev()),
+                Value::Array(items) => {
+                    pending.extend(items.iter_mut().rev().map(|v| (v, scope.clone())));
+                }
                 Value::Object(map) => {
+                    let scope = included_scope(map, &scope);
+                    pass.scope.clone_from(&scope);
                     if let Some(next) = pass.claim(map) {
                         *map = next;
                     }
@@ -569,7 +558,7 @@ impl Matchers {
                     pending.extend(
                         map.iter_mut()
                             .filter(|(key, _)| descends(key, extension))
-                            .map(|(_, child)| child),
+                            .map(|(_, child)| (child, scope.clone())),
                     );
                 }
                 _ => {}
@@ -588,6 +577,23 @@ impl Matchers {
 }
 
 type OwnedNode = crate::ast::owned::Node;
+
+fn definitions(children: Option<&Value>) -> impl Iterator<Item = Definition> {
+    children
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Definition::of_json)
+}
+
+/// The scope of the content of `node`: an include holds a file of its own (C2-N-023, C2-N-054).
+pub(crate) fn included_scope(node: &Map<String, Value>, scope: &SourceScope) -> SourceScope {
+    if node.get("type").and_then(Value::as_str) == Some("include") {
+        scope.with(definitions(node.get("children")))
+    } else {
+        scope.clone()
+    }
+}
 
 /// The claims inside the JSON slots of an extension node.
 fn slot(value: &mut Value, pass: &mut Pass<'_>, depth: usize) {
@@ -645,6 +651,23 @@ fn owned_walk(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Result
         return Ok(());
     }
     claim_candidate(node, pass)?;
+    if let OwnedNode::Include(include) = node {
+        let inner = pass.scope.with(
+            include
+                .children
+                .iter()
+                .flatten()
+                .filter_map(Definition::of_owned),
+        );
+        let outer = std::mem::replace(&mut pass.scope, inner);
+        let walked = owned_children(node, pass, depth);
+        pass.scope = outer;
+        return walked;
+    }
+    owned_children(node, pass, depth)
+}
+
+fn owned_children(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Result<(), Error> {
     match node {
         OwnedNode::BlockExtension(ext) => {
             for child in &mut ext.children {
@@ -713,8 +736,8 @@ struct Pass<'a> {
     matchers: &'a Matchers,
     opener: &'a dyn Fn(Option<&str>, usize) -> Option<String>,
     declared: &'a dyn Fn(&str) -> Option<ExtensionDeclaration>,
-    /// The keys of the link reference definitions of the document.
-    keys: crate::write::LinkKeys,
+    /// What the file of the visited node defines.
+    scope: SourceScope,
     used: Vec<ExtensionDeclaration>,
     entries: Vec<Entry>,
 }
@@ -785,7 +808,7 @@ impl Pass<'_> {
         };
         let source = match node {
             Node::CodeBlock(code) => Some(typed_fence_source(&m.name, code)?),
-            _ => super::standard::div_source_typed(node, &m.name, &self.keys),
+            _ => super::standard::div_source_typed(node, &m.name, &self.scope),
         };
         let Some(source) = source else {
             self.fail(
@@ -893,7 +916,7 @@ impl Pass<'_> {
     }
 
     fn try_claim(&mut self, m: &Matcher, map: &Map<String, Value>, node: &Value) -> Attempt {
-        let Some(source) = source_record(m.form, &m.name, map, &self.keys) else {
+        let Some(source) = source_record(m.form, &m.name, map, &self.scope) else {
             self.fail(
                 "extension-transform-failed",
                 &format!(
@@ -1126,19 +1149,19 @@ fn source_record(
     form: Form,
     name: &str,
     map: &Map<String, Value>,
-    keys: &crate::write::LinkKeys,
+    scope: &SourceScope,
 ) -> Option<Value> {
     match form {
-        Form::Div => super::standard::div_source(&Value::Object(map.clone()), name, keys),
+        Form::Div => super::standard::div_source(&Value::Object(map.clone()), name, scope),
         Form::Inline => Some(json!({
             "form": "inline",
             "name": name,
-            "body": super::standard::inline_body(map, name)?,
+            "body": super::standard::inline_body(map, name, scope)?,
         })),
         Form::Leaf => Some(json!({
             "form": "leaf",
             "name": name,
-            "body": super::standard::leaf_body(map, name)?,
+            "body": super::standard::leaf_body(map, name, scope)?,
         })),
         Form::Fence => {
             let mut source = Map::new();
