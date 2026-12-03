@@ -42,6 +42,8 @@ pub(crate) struct Side {
 
 thread_local! {
     static SIDE: RefCell<Option<Side>> = const { RefCell::new(None) };
+    /// The side tables of the view the running document transforms read.
+    static TRANSFORMING: RefCell<Kept> = RefCell::default();
     static LIMITS: Cell<Limits> = const { Cell::new(Limits { depth: None, nodes: None, derived: None }) };
 }
 
@@ -833,7 +835,7 @@ struct Carried {
 
 /// The side tables of an expanded view as tree JSON, to find again in the view a
 /// document transform returns: its nodes have new addresses there (C2-H-215, C2-N-092).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Kept {
     /// Each carrying node: its place, its JSON and what it carries.
     nodes: Vec<(Vec<usize>, Value, Carried)>,
@@ -955,6 +957,65 @@ pub(crate) fn restore(nodes: &[Node<'_>], kept: Kept) -> Option<Guard> {
         }
     }
     install(Some(side))
+}
+
+/// Runs the document transforms of a view with its side tables in reach of [`copy_files`].
+pub(crate) fn transforming<T>(kept: &mut Kept, run: impl FnOnce() -> T) -> T {
+    let outer = TRANSFORMING.replace(std::mem::take(kept));
+    let out = run();
+    *kept = TRANSFORMING.replace(outer);
+    out
+}
+
+/// C2-N-092: the file of each snippet copy in a view the document transforms
+/// read, by the place of the copy in a pre-order walk. The includes count from 1.
+pub(crate) fn copy_files(view: &owned::Document) -> std::collections::HashMap<usize, usize> {
+    let mut kept = TRANSFORMING.with_borrow(Clone::clone);
+    kept.nodes.retain(|(_, _, carried)| carried.scope.is_some());
+    if kept.nodes.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    let arena = Arena::new();
+    let doc = view.in_arena(&arena);
+    let _guard = restore(doc.children, kept);
+    let mut places = Places::default();
+    for n in &*doc.children {
+        places.walk(n);
+    }
+    let Places {
+        copies, includes, ..
+    } = places;
+    copies
+        .into_iter()
+        .map(|(place, include)| (place, includes.get(&include).copied().unwrap_or(0)))
+        .collect()
+}
+
+/// The places of the copies and the numbers of the includes in a pre-order walk.
+#[derive(Default)]
+struct Places {
+    next: usize,
+    copies: Vec<(usize, usize)>,
+    includes: AddrMap<usize, usize>,
+}
+
+impl Places {
+    fn walk(&mut self, n: &Node<'_>) {
+        if let Some(include) = copy_scope(n) {
+            self.copies.push((self.next, include));
+        }
+        self.next += 1;
+        match n {
+            Node::Include(_) => {
+                let number = self.includes.len() + 1;
+                self.includes.insert(n.payload_addr(), number);
+                n.for_each_child(&mut |c| self.walk(c));
+            }
+            Node::BlockExtension(e) => e.children.iter().for_each(|c| self.walk(c)),
+            Node::InlineExtension(e) => e.children.iter().for_each(|c| self.walk(c)),
+            _ => n.for_each_child(&mut |c| self.walk(c)),
+        }
+    }
 }
 
 /// A node of the view a transform returned: its address, place and JSON.

@@ -1,0 +1,189 @@
+//! The references that a heading resolved (C2-H-083), with each definition
+//! looked up as the resolver does: own file first, then outward (C2-N-054).
+
+use super::{heading_id, tree, visit, visit_read};
+use crate::ast::owned::{self, Node};
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+
+/// A reference link in the tree or in an extension slot.
+pub(super) enum Reference<'x> {
+    Link(&'x mut owned::Link),
+    Slot(&'x mut Map<String, Value>),
+}
+
+enum At<'x> {
+    Node(&'x mut Node),
+    Slots(&'x mut Value),
+}
+
+/// A pre-order walk with the file of each node; file 0 is the document.
+#[derive(Default)]
+struct Files {
+    /// The including file of each file.
+    outer: Vec<Option<usize>>,
+    /// The nodes walked so far.
+    place: usize,
+    /// The file of each snippet copy, by its place (C2-N-092).
+    copies: HashMap<usize, usize>,
+}
+
+impl Files {
+    fn new(copies: HashMap<usize, usize>) -> Self {
+        Self {
+            outer: vec![None],
+            place: 0,
+            copies,
+        }
+    }
+
+    fn walk(&mut self, node: &mut Node, file: usize, f: &mut dyn FnMut(At<'_>, usize)) {
+        let file = self.copies.get(&self.place).copied().unwrap_or(file);
+        self.place += 1;
+        f(At::Node(node), file);
+        let inside = if matches!(node, Node::Include(_)) {
+            self.outer.push(Some(file));
+            self.outer.len() - 1
+        } else {
+            file
+        };
+        tree::each_child(node, false, &mut |child| self.walk(child, inside, f));
+        if let Some(slots) = tree::slots(node) {
+            f(At::Slots(slots), file);
+        }
+    }
+}
+
+/// The heading ids and the files that define each key.
+#[derive(Default)]
+struct Targets {
+    ids: HashSet<String>,
+    definitions: HashMap<String, Vec<usize>>,
+    outer: Vec<Option<usize>>,
+}
+
+impl Targets {
+    fn read(doc: &mut owned::Document) -> Self {
+        let mut targets = Self::default();
+        let mut files = Files::new(HashMap::new());
+        for node in &mut doc.children {
+            files.walk(node, 0, &mut |at, file| match at {
+                At::Node(Node::Heading(h)) => targets.ids.extend(tree::heading_id(h)),
+                At::Node(Node::LinkReferenceDefinition(d)) => targets.define(&d.key, file),
+                At::Node(_) => {}
+                At::Slots(slots) => visit_read(slots, &mut |node| targets.slot(node, file)),
+            });
+        }
+        targets.outer = files.outer;
+        targets
+    }
+
+    fn slot(&mut self, node: &Map<String, Value>, file: usize) {
+        match node.get("type").and_then(Value::as_str) {
+            Some("heading") => self.ids.extend(heading_id(node)),
+            Some("link_reference_definition") => {
+                if let Some(key) = node.get("key").and_then(Value::as_str) {
+                    self.define(key, file);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn define(&mut self, key: &str, file: usize) {
+        let files = self.definitions.entry(key.to_string()).or_default();
+        if files.last() != Some(&file) {
+            files.push(file);
+        }
+    }
+
+    fn defines(&self, key: &str, file: usize) -> bool {
+        let Some(files) = self.definitions.get(key) else {
+            return false;
+        };
+        let mut at = Some(file);
+        while let Some(file) = at {
+            if files.contains(&file) {
+                return true;
+            }
+            at = self.outer.get(file).copied().flatten();
+        }
+        false
+    }
+
+    /// `frozen` is the data of a link that an extension froze before.
+    fn heads(
+        &self,
+        (namespace, key, href): (Option<&str>, Option<&str>, Option<&str>),
+        frozen: Option<&Value>,
+        file: usize,
+    ) -> bool {
+        href.and_then(|href| href.strip_prefix('#'))
+            .is_some_and(|id| self.ids.contains(id))
+            && (key.is_some_and(|key| namespace == Some("link") && !self.defines(key, file))
+                || frozen.and_then(Value::as_object).is_some_and(|data| {
+                    data.values()
+                        .any(|v| v.as_str() == Some("heading-reference"))
+                }))
+    }
+}
+
+/// Visits each reference that a heading resolved, frozen or not.
+pub(super) fn heading_references(doc: &mut owned::Document, f: &mut dyn FnMut(Reference<'_>)) {
+    let targets = Targets::read(doc);
+    if targets.ids.is_empty() {
+        return;
+    }
+    let copies = if targets.outer.len() > 1 && !targets.definitions.is_empty() {
+        crate::snippet::expand::copy_files(doc)
+    } else {
+        HashMap::new()
+    };
+    let mut files = Files::new(copies);
+    for node in &mut doc.children {
+        files.walk(node, 0, &mut |at, file| match at {
+            At::Node(Node::Link(link)) => {
+                let parts = (
+                    link.namespace.as_deref(),
+                    link.key.as_deref(),
+                    link.href.as_deref(),
+                );
+                if targets.heads(parts, link.data.as_deref(), file) {
+                    f(Reference::Link(link));
+                }
+            }
+            At::Node(_) => {}
+            At::Slots(slots) => visit(slots, &mut |node| {
+                let text = |name: &str| node.get(name).and_then(Value::as_str);
+                if text("type") == Some("link")
+                    && targets.heads(
+                        (text("namespace"), text("key"), text("href")),
+                        node.get("data"),
+                        file,
+                    )
+                {
+                    f(Reference::Slot(node));
+                }
+            }),
+        });
+    }
+}
+
+/// The render looks a reference up by heading text, so a transform that edits that text freezes the references first.
+pub(super) fn freeze(doc: &mut owned::Document, owner: &str) {
+    heading_references(doc, &mut |reference| match reference {
+        Reference::Link(link) if link.key.is_some() => {
+            link.key = None;
+            link.namespace = None;
+            link.ref_form = None;
+            link.data = Some(Box::new(json!({ owner: "heading-reference" })));
+        }
+        Reference::Slot(node) if node.contains_key("key") => {
+            node.remove("key");
+            node.remove("namespace");
+            node.remove("refForm");
+            node.insert("data".into(), json!({ owner: "heading-reference" }));
+        }
+        _ => {}
+    });
+}
