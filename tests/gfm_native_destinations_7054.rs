@@ -179,7 +179,7 @@ fn recovers_unmatched_destination_openers_before_titles() {
     assert!(html("[a\nb](/x( \"t\")").contains("href=\"/x(\" title=\"t\""));
     assert!(!html("[a\n\nb](/x( \"t\")").contains("href=\"/x(\""));
     assert!(imported("`[a](/x( \"t\")`").contains("`[a](/x( \"t\")`"));
-    assert!(html("[a](/x( \"hello\n  world\")").contains("href=\"/x(\" title=\"hello\nworld\""));
+    assert!(html("[a](/x( \"hello\n  world\")").contains("href=\"/x(\" title=\"hello world\""));
 }
 
 #[test]

@@ -216,12 +216,12 @@ impl<P: FnMut(&mut Map) -> Option<Id>> Inliner<'_, P> {
         if placed && let Some(own) = self.cx.dom.attr(id, field) {
             map.insert(field.into(), spelled_url(own).into());
         }
-        if image || placed {
-            if let Some(title) = self.cx.link_title(id) {
+        if let Some(title) = self.cx.link_title(id) {
+            if image || placed {
                 map.insert("tooltip".into(), title.into());
+            } else {
+                push_title(map, &title);
             }
-        } else if let Some(title) = self.cx.dom.attr(id, "title") {
-            push_title(map, title);
         }
         if !placed && (!image || self.cx.dom.has(id, "src")) {
             Outcome::Unwrapped(id)

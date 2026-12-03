@@ -858,15 +858,13 @@ fn hub_diagnostics(
     format: super::ImportFormat,
     sink: &super::hub::Sink,
 ) {
-    // The library's own line breaks are no whitespace of the input, and a
-    // range would index the intermediate HTML.
-    diagnostics.retain(|e| e.code != "import-whitespace-normalized");
     if format != super::ImportFormat::Djot {
         // The hub writes this carrier itself.
         diagnostics.retain(|e| {
             e.code != "import-carrier-ignored" || !e.message.contains("data-carve-tight")
         });
     }
+    // A range would index the intermediate HTML.
     for e in diagnostics.iter_mut() {
         if e.code.starts_with("import-") {
             e.range = None;

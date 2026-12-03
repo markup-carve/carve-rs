@@ -19,6 +19,9 @@ const HELD: &[(&str, &str)] = &[
     // carve#7509: the ruling spells the destination; the case has another input after the pin.
     ("CC-2764", "children"),
     ("CC-2764", "diagnostic:structure-unspellable"),
+    // carve#7519: the ruling reports the import hint; the cases follow after the pin.
+    ("CC-2010", "diagnostic:field-unspellable"),
+    ("CC-2011", "diagnostic:field-unspellable"),
 ];
 
 /// `(entry id, checked field)` of the import examples held.

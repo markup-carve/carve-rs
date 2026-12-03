@@ -1136,9 +1136,8 @@ impl Cx {
                 let mut m = node("critic_comment");
                 m.insert("value".into(), self.dom.plain(id).into());
                 let mut mapped = self
-                    .plain_attrs(id)
-                    .without_classes(&["comment-start"])
-                    .without_keys(&["data-comment-id"]);
+                    .attrs(id, &["data-comment-id"], false)
+                    .without_classes(&["comment-start"]);
                 revision_keys(
                     &mut mapped,
                     &[("data-author", "author"), ("data-date", "datetime")],
@@ -1250,6 +1249,7 @@ impl Cx {
             .and_then(|t| self.dom.attr(id, t))
             .unwrap_or("")
             .to_string();
+        let value = self.one_line(id, target.unwrap_or(""), value);
         let omit: Vec<&str> = target.into_iter().collect();
         let mut mapped = self.attrs(id, &omit, false);
         // C2-M-047: an authored attribute named like the key keeps its place, in upper case.
@@ -1513,21 +1513,10 @@ impl Cx {
         self.definitions.push(key, Value::Object(m));
     }
 
-    /// C2-M-050: a link tail stands on one line (C2-I-069), so each line break in a title is read as a space.
+    /// C2-M-050: the title of a link, an image or a code block, which stands on one line (C2-I-069).
     pub(super) fn link_title(&mut self, id: Id) -> Option<String> {
-        let title = self.dom.attr(id, "title")?;
-        if self.edges != super::Edges::Html || !title.contains(['\n', '\r']) {
-            return Some(title.to_string());
-        }
-        let joined = title.replace("\r\n", " ").replace(['\n', '\r'], " ");
-        if self.joined_titles.insert(id) {
-            self.report(
-                id,
-                Code::WhitespaceNormalized,
-                "Line break in a title read as a space",
-            );
-        }
-        Some(joined)
+        let title = self.dom.attr(id, "title")?.to_string();
+        Some(self.one_line(id, "title", title))
     }
 
     pub(super) fn safe_url(&mut self, id: Id, url: &str) -> Option<String> {
@@ -1931,7 +1920,7 @@ struct Probe {
     definitions: usize,
     footnotes: usize,
     anchor_keys: std::collections::HashSet<String>,
-    joined_titles: std::collections::HashSet<Id>,
+    joined_values: std::collections::HashSet<(Id, String)>,
     snippet_ordinals: std::collections::HashSet<String>,
     bare_items: std::collections::HashSet<Id>,
     copy_budget: CopyBudget,
@@ -1945,7 +1934,7 @@ impl Probe {
             definitions: cx.definitions.len(),
             footnotes: cx.footnotes.len(),
             anchor_keys: cx.anchor_keys.clone(),
-            joined_titles: cx.joined_titles.clone(),
+            joined_values: cx.joined_values.clone(),
             snippet_ordinals: cx.snippet_ordinals.clone(),
             bare_items: cx.bare_items.clone(),
             copy_budget: cx.copy_budget,
@@ -1993,7 +1982,7 @@ impl Probe {
         cx.definitions.truncate(self.definitions);
         cx.footnotes.truncate(self.footnotes);
         cx.anchor_keys = self.anchor_keys;
-        cx.joined_titles = self.joined_titles;
+        cx.joined_values = self.joined_values;
         cx.snippet_ordinals = self.snippet_ordinals;
         cx.bare_items = self.bare_items;
         cx.copy_budget = self.copy_budget;

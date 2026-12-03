@@ -49,7 +49,7 @@ fn a_title_with_line_breaks_keeps_its_link() {
     for (format, source, expected) in cases {
         let (written, codes) = import(source, format);
         assert_eq!(written, expected, "{source:?}");
-        assert_eq!(codes, ["field-unspellable"], "{source:?}");
+        assert_eq!(codes, ["import-whitespace-normalized"], "{source:?}");
     }
 }
 
