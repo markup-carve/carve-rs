@@ -9,6 +9,7 @@ use crate::chars::fold_label;
 use std::collections::HashSet;
 
 struct Candidate {
+    index: usize,
     id: Id,
     form: String,
     node: serde_json::Value,
@@ -33,6 +34,8 @@ pub(super) fn strip_carrier_ids(value: &mut Value) {
 
 /// The finished imported tree is the source of the probe. A carrier id is a
 /// temporary importer field and is removed before the tree reaches its reader.
+/// The copies of a reference split at line ends (carve#7425) share the id, so
+/// it gives way to the index of the candidate.
 fn collect(value: &mut Value, found: &mut Vec<Candidate>) {
     match value {
         Value::Array(children) => {
@@ -59,7 +62,14 @@ fn collect(value: &mut Value, found: &mut Vec<Candidate>) {
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("full")
                     .to_string();
-                found.push(Candidate { id, form, node });
+                let index = found.len();
+                map.insert("__carrierId".into(), index.into());
+                found.push(Candidate {
+                    index,
+                    id,
+                    form,
+                    node,
+                });
             }
         }
         _ => {}
@@ -218,9 +228,9 @@ fn fallback(candidates: &[&Candidate], defined: &HashSet<String>) -> Vec<bool> {
         .collect()
 }
 
-/// Repair by carrier id after the probe; return whether this node is a
+/// Repair by candidate index after the probe; return whether this node is a
 /// shortcut image newly made full, so its lone paragraph gets the image role.
-fn repair(value: &mut Value, repaired: &HashSet<Id>) -> bool {
+fn repair(value: &mut Value, repaired: &HashSet<usize>) -> bool {
     match value {
         Value::Array(children) => {
             for child in children {
@@ -229,7 +239,7 @@ fn repair(value: &mut Value, repaired: &HashSet<Id>) -> bool {
             false
         }
         Value::Object(map) => {
-            let id = map.remove("__carrierId").and_then(|v| v.as_u64());
+            let index = map.remove("__carrierId").and_then(|v| v.as_u64());
             let mut image_repaired = false;
             if let Some(children) = map.get_mut("children").and_then(Value::as_array_mut) {
                 for child in children.iter_mut() {
@@ -248,9 +258,9 @@ fn repair(value: &mut Value, repaired: &HashSet<Id>) -> bool {
                     repair(child, repaired);
                 }
             }
-            if id
-                .and_then(|id| Id::try_from(id).ok())
-                .is_some_and(|id| repaired.contains(&id))
+            if index
+                .and_then(|index| usize::try_from(index).ok())
+                .is_some_and(|index| repaired.contains(&index))
             {
                 let shortcut_image = map.get("type").and_then(Value::as_str) == Some("image")
                     && map.get("refForm").and_then(Value::as_str) == Some("shortcut");
@@ -283,8 +293,13 @@ pub(super) fn spell_reference_forms(cx: &mut Cx, all: &mut [Value]) {
         .collect();
     let spelled = read_back(&tested, &defined);
     let mut repaired = HashSet::new();
+    let mut reported = HashSet::new();
     for (candidate, ok) in tested.iter().zip(spelled) {
         if ok {
+            continue;
+        }
+        repaired.insert(candidate.index);
+        if !reported.insert(candidate.id) {
             continue;
         }
         cx.ignored_carrier(
@@ -295,7 +310,6 @@ pub(super) fn spell_reference_forms(cx: &mut Cx, all: &mut [Value]) {
                 candidate.form
             ),
         );
-        repaired.insert(candidate.id);
     }
     for node in all.iter_mut() {
         repair(node, &repaired);
