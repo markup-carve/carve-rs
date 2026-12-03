@@ -843,7 +843,16 @@ fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flag
     }
     let mut parts = Vec::new();
     for block in blocks {
-        parts.push(write_content(w, &refs(children(block)), flags));
+        let text = write_content(w, &refs(children(block)), flags);
+        if ty(block) != "paragraph" {
+            let part = super::captions::Part {
+                block,
+                text: text.clone(),
+                sole: blocks.len() == 1,
+            };
+            w.caption_parts.insert(id(block), part);
+        }
+        parts.push(text);
     }
     w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + "^ ");
     emit_lines(w, prefix, "  ", &parts.join(" "));
