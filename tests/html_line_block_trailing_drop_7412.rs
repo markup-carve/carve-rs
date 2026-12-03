@@ -68,3 +68,14 @@ fn keeps_a_snippet_carrier_on_a_dropped_or_raw_element_as_the_next_line() {
         );
     }
 }
+
+#[test]
+fn ends_the_stanza_at_a_carrier_the_import_ignores() {
+    let input = format!(
+        "<template data-carve-snippets>{{$v}}: X</template>{OPEN}<p><span data-carve-snippet=\"1:inline:$v\">X</span>z<br><wbr data-carve-snippet=\"1:inline:$v\"></p></div>"
+    );
+    assert_eq!(
+        import(&input, false).source,
+        "{$v}: X\n\n::: |\n{{ $v }}z\\\n:::\n"
+    );
+}
