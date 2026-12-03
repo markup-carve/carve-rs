@@ -44,7 +44,7 @@ pub struct Order<'r, 'a> {
     /// The note of each definition, by the address of the definition.
     note_of_def: AddrMap<usize, usize>,
     /// With [`Order::build_collecting`]: the nodes of `every_node`, gathered
-    /// on the walk; dropped once the walk leaves document order.
+    /// on the walk in document order.
     found: Option<Vec<&'r Node<'a>>>,
     /// Inside a snippet definition, whose notes take no number (C2-N-090).
     in_snippet: usize,
@@ -123,8 +123,7 @@ impl<'r, 'a> Order<'r, 'a> {
         Self::build_inner(doc, files, true)
     }
 
-    /// The nodes `every_node` gives, where the walk met them in the same
-    /// order: no note, no skipped definition and no expanded include.
+    /// The nodes `every_node` gives, where the walk met them in document order.
     pub(crate) fn take_found(&mut self) -> Option<Vec<&'r Node<'a>>> {
         self.found.take()
     }
@@ -153,7 +152,9 @@ impl<'r, 'a> Order<'r, 'a> {
         };
         for c in doc.children.iter() {
             if matches!(c, Node::Footnote(_)) {
-                o.found = None;
+                if let Some(found) = o.found.as_mut() {
+                    crate::resolve::every_node(std::slice::from_ref(c), found, 1);
+                }
             } else {
                 o.walk(c, &defs, top, 1);
             }
@@ -182,7 +183,9 @@ impl<'r, 'a> Order<'r, 'a> {
         if depth > crate::resolve::WALK_CAP {
             return;
         }
-        self.gather(n);
+        if ctx.note == 0 {
+            self.gather(n, depth);
+        }
         // No reader of the order looks at these leaves.
         if matches!(
             n,
@@ -245,7 +248,9 @@ impl<'r, 'a> Order<'r, 'a> {
                 );
             }
         }
-        self.gather_columns(n, depth);
+        if ctx.note == 0 {
+            self.gather_columns(n, depth);
+        }
     }
 
     /// C2-N-090: a snippet definition renders nothing; its notes take no number.
@@ -274,19 +279,16 @@ impl<'r, 'a> Order<'r, 'a> {
         }
     }
 
-    /// Adds `n` to the gathered nodes. A note leaves document order: the
-    /// gathered list is dropped and `every_node` runs instead.
-    fn gather(&mut self, n: &'r Node<'a>) {
+    // C2-A-025: inline note content belongs here, before the later note-numbering walk.
+    fn gather(&mut self, n: &'r Node<'a>, depth: usize) {
         let Some(found) = self.found.as_mut() else {
             return;
         };
-        if matches!(
-            n,
-            Node::FootnoteRef(_) | Node::Footnote(_) | Node::InlineFootnote(_)
-        ) {
-            self.found = None;
-        } else if crate::resolve::gathered(n) {
+        if crate::resolve::gathered(n) {
             found.push(n);
+        }
+        if let Node::InlineFootnote(note) = n {
+            crate::resolve::every_node(note.children, found, depth + 1);
         }
     }
 
@@ -411,4 +413,76 @@ pub fn slot_lists<'r, 'a>(n: &'r Node<'a>) -> [&'r [Node<'a>]; 5] {
     };
     let caption = caption_of(n).map_or(&[][..], std::slice::from_ref);
     [title, main, caption, a, b]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Order;
+    use serde::Deserialize as _;
+
+    fn assert_gathered(input: &str, name: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let arena = crate::Arena::new();
+        let doc = crate::parse_in(input, &arena)?;
+        let mut order = Order::build_collecting(&doc, None);
+        let Some(found) = order.take_found() else {
+            return Err(std::io::Error::other(format!("{name}: no gathered nodes")).into());
+        };
+        let mut expected = Vec::new();
+        crate::resolve::every_node(doc.children, &mut expected, 1);
+        assert_eq!(found.len(), expected.len(), "{name}");
+        for (index, (got, want)) in found.iter().zip(expected).enumerate() {
+            assert!(std::ptr::eq(*got, want), "{name}: node {index}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn gathered_nodes_match_document_order() -> Result<(), Box<dyn std::error::Error>> {
+        let mut note_inputs = Vec::new();
+        for (file, field, text) in [
+            (
+                "clause-cases",
+                "cases",
+                include_str!("../../spec-conformance/clause-cases.json"),
+            ),
+            (
+                "examples",
+                "examples",
+                include_str!("../../spec-conformance/examples.json"),
+            ),
+        ] {
+            let mut reader = serde_json::Deserializer::from_str(text);
+            reader.disable_recursion_limit();
+            let corpus = serde_json::Value::deserialize(&mut reader)?;
+            let cases = corpus
+                .get(field)
+                .and_then(serde_json::Value::as_array)
+                .ok_or_else(|| std::io::Error::other(file))?;
+            for case in cases {
+                if let Some(input) = case.get("input").and_then(serde_json::Value::as_str) {
+                    let name = case
+                        .get("id")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(file);
+                    assert_gathered(input, name)?;
+                    if input.contains("[^") {
+                        note_inputs.push(input.to_owned());
+                    }
+                }
+            }
+        }
+        for (name, input) in [
+            ("note in quote", "a[^n]\n\n> [^n]: quoted *note*\n"),
+            ("note in list", "a[^n]\n\n- [^n]: listed *note*\n"),
+            ("reused note", "a[^n] b[^n]\n\n[^n]: *once*\n"),
+            ("unused note", "a\n\n[^n]: *never*\n"),
+            ("note before use", "[^n]: *first*\n\na[^n]\n"),
+            ("nested notes", "a[^x]\n\n[^x]: b[^y]\n\n[^y]: *c*\n"),
+            ("inline note", "a^[inline *note*] b\n"),
+        ] {
+            assert_gathered(input, name)?;
+        }
+        assert_gathered(&note_inputs.join("\n"), "joined footnote corpus")?;
+        Ok(())
+    }
 }
