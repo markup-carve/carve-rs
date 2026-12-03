@@ -184,7 +184,7 @@ fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]
         form,
         autolink,
         empty_title,
-        authored: (form.is_none() && !autolink && raw.contains("\\&"))
+        authored: (form.is_none() && raw.starts_with(['[', '!']) && raw.contains("\\&"))
             .then(|| escaped_ampersand_link(raw))
             .flatten(),
         probed: false,
@@ -219,14 +219,19 @@ fn resolve_reference_keys(evidence: &mut Evidence) {
     let mut keys = HashMap::new();
     for definition in &evidence.definitions {
         keys.entry(label_key(&unescape(&definition.key)))
-            .or_insert(definition.key.as_str());
+            .or_insert(definition);
     }
     for entry in &mut evidence.media {
         if let Some(key) = entry.key.as_mut()
-            && let Some(&written) = keys.get(&label_key(&unescape(key)))
+            && let Some(&definition) = keys.get(&label_key(&unescape(key)))
         {
-            entry.plain_key = Some(unescape(written));
-            written.clone_into(key);
+            entry.plain_key = Some(unescape(&definition.key));
+            definition.key.clone_into(key);
+            // Comrak reads an escaped `&` as the start of a reference here too.
+            if definition.source.contains("\\&") {
+                let title = definition.tooltip.clone().unwrap_or_default();
+                entry.authored = Some((definition.href.clone(), title));
+            }
         }
     }
 }
@@ -747,7 +752,8 @@ fn escaped_ampersand_link(raw: &str) -> Option<(String, String)> {
     root.descendants()
         .find_map(|node| match &node.data.borrow().value {
             NodeValue::Link(link) | NodeValue::Image(link) => {
-                Some((link.url.clone(), link.title.clone()))
+                let url = super::hub::authored_destination(&link.url, false);
+                Some((url, link.title.clone()))
             }
             _ => None,
         })
@@ -1021,7 +1027,9 @@ fn definition_value(key: String, rest: &str, following: &[&str]) -> Option<(Defi
     let (href, tail) = if let Some(after) = rest.strip_prefix('<') {
         after.split_once('>')?
     } else {
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let end = rest
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(rest.len());
         rest.split_at(end)
     };
     let (tooltip, title_lines) = if tail.trim().is_empty() {

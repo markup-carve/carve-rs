@@ -94,3 +94,16 @@ fn an_angle_autolink_encodes_a_decoded_space() {
         "[https://x/a b](https://x/a%20b)\n",
     );
 }
+
+#[test]
+fn an_escaped_ampersand_starts_no_character_reference() {
+    check("[a](/x\\&lt;z)\n", "[a](/x&lt;z)\n");
+    check("[a](</x \\&lt;>)\n", "[a](/x%20&lt;)\n");
+    check("[f]\n\n[f]: /x\\&lt;z\n", "[f]\n\n[f]: /x&lt;z\n");
+}
+
+#[test]
+fn a_non_ascii_space_stays_in_a_definition_destination() {
+    check("[f]\n\n[f]: /x\u{a0}z\n", "[f]\n\n[f]: /x\u{a0}z\n");
+    check("[f]\n\n[f]: /x\u{85}z\n", "[f]\n\n[f]: /x%C2%85z\n");
+}

@@ -139,10 +139,6 @@ impl Repair {
         &self.source
     }
 
-    pub(super) fn marker(&self) -> char {
-        self.marker
-    }
-
     pub(super) fn restore_text(&self, text: &str) -> Option<String> {
         let has_hash = text.contains('#');
         let has_marker = text.contains(self.marker);
@@ -308,7 +304,7 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-pub(super) fn percent_encoded(ch: char) -> String {
+fn percent_encoded(ch: char) -> String {
     let mut buffer = [0; 4];
     let mut output = String::with_capacity(ch.len_utf8() * 3);
     for byte in ch.encode_utf8(&mut buffer).bytes() {

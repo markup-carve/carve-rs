@@ -206,7 +206,7 @@ fn wants_reference_scan(read: &str, gfm: bool) -> bool {
     } else {
         read.contains("]:") || read.contains("\"\"") || read.contains("''") || read.contains("()")
     };
-    scan || read.contains('<')
+    scan || read.contains('<') || read.contains("\\&")
 }
 
 pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'static> {
@@ -322,12 +322,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
             frontmatter,
         );
     }
-    let destinations = Destinations::new(&sink.marker).held(
-        root,
-        read,
-        repair.as_ref().map(numeric_refs::Repair::marker),
-        &shields,
-    );
+    let destinations = Destinations::new(&sink.marker).held(root, read);
     let tight = transform_markdown_nodes(&arena, root, read, gfm, sink);
     restore_numeric_evidence(sink, repair.as_ref());
     if sink.math == Math::On {
@@ -1268,96 +1263,6 @@ enum Autolink {
     Literal,
 }
 
-/// A literal percent in the authored URL makes the JS importer keep other
-/// decoded URL scalars literal. Percent signs in labels and titles do not.
-fn inline_destination_has_percent(raw: &str) -> bool {
-    if !raw.contains('%') {
-        return false;
-    }
-    let inline = inline_destination_tail(raw);
-    let tail = inline.unwrap_or(raw);
-    let url = if let Some(angle) = tail.strip_prefix('<') {
-        angle_destination_body(angle)
-    } else if inline.is_none() {
-        tail
-    } else {
-        tail.split(char::is_whitespace).next().unwrap_or_default()
-    };
-    url.contains('%')
-}
-
-fn angle_destination_body(angle: &str) -> &str {
-    let mut escaped = false;
-    for (at, ch) in angle.char_indices() {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == '>' {
-            return angle.get(..at).unwrap_or(angle);
-        }
-    }
-    angle
-}
-
-fn inline_destination_tail(raw: &str) -> Option<&str> {
-    let bytes = raw.as_bytes();
-    let code_ends = code_span_ends(bytes);
-    let mut depth = 0;
-    let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
-        match byte {
-            b'\\' => at += 1,
-            b'`' => {
-                if let Some(&end) = code_ends.get(&at) {
-                    at = end;
-                    continue;
-                }
-            }
-            b'[' => depth += 1,
-            b']' if depth > 0 => {
-                depth -= 1;
-                if depth == 0 && bytes.get(at + 1) == Some(&b'(') {
-                    return raw.get(at + 2..);
-                }
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    None
-}
-
-fn code_span_ends(bytes: &[u8]) -> HashMap<usize, usize> {
-    let mut runs = Vec::new();
-    let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
-        if byte == b'\\' {
-            at += 2;
-        } else if byte == b'`' {
-            let width = bytes
-                .get(at..)
-                .unwrap_or_default()
-                .iter()
-                .take_while(|&&b| b == b'`')
-                .count();
-            runs.push((at, width));
-            at += width;
-        } else {
-            at += 1;
-        }
-    }
-    let mut next = HashMap::new();
-    let mut ends = HashMap::new();
-    for (start, width) in runs.into_iter().rev() {
-        if let Some(&end) = next.get(&width) {
-            ends.insert(start, end);
-        }
-        next.insert(width, start + width);
-    }
-    ends
-}
-
 impl Destinations {
     fn new(marker: &str) -> Self {
         Self {
@@ -1367,13 +1272,7 @@ impl Destinations {
     }
 
     /// Holds every link and image destination.
-    fn held<'a>(
-        mut self,
-        root: &'a comrak::nodes::AstNode<'a>,
-        read: &str,
-        numeric_marker: Option<char>,
-        shields: &[usize],
-    ) -> Self {
+    fn held<'a>(mut self, root: &'a comrak::nodes::AstNode<'a>, read: &str) -> Self {
         use comrak::nodes::NodeValue;
         let starts: Vec<usize> = std::iter::once(0)
             .chain(read.match_indices('\n').map(|(at, _)| at + 1))
@@ -1404,16 +1303,7 @@ impl Destinations {
             {
                 Self::untrim(node, read, s, e);
             }
-            let raw = start.zip(end).and_then(|(s, e)| read.get(s..=e));
-            let reference = numeric_marker.is_some()
-                && raw.is_some_and(|raw| {
-                    super::gfm::reference_form_at(raw, pos, &starts, shields)
-                        .1
-                        .is_some()
-                });
-            let authored_percent =
-                numeric_marker.is_some() && raw.is_some_and(inline_destination_has_percent);
-            self.hold(node, autolink, reference, authored_percent, numeric_marker);
+            self.hold(node, autolink);
         }
         self
     }
@@ -1432,14 +1322,7 @@ impl Destinations {
     }
 
     /// Swaps the node's URL for a key that comrak writes unchanged.
-    fn hold<'a>(
-        &mut self,
-        node: &'a comrak::nodes::AstNode<'a>,
-        autolink: Option<Autolink>,
-        reference: bool,
-        authored_percent: bool,
-        numeric_marker: Option<char>,
-    ) {
+    fn hold<'a>(&mut self, node: &'a comrak::nodes::AstNode<'a>, autolink: Option<Autolink>) {
         use comrak::nodes::NodeValue;
         let in_table = node
             .ancestors()
@@ -1452,12 +1335,6 @@ impl Destinations {
             Some(Autolink::Literal) => literal_autolink_destination(&link.url, in_table),
             Some(Autolink::Angle) => angle_autolink_destination(&link.url, in_table),
             None => authored_destination(&link.url, in_table),
-        };
-        let value = if let Some(marker) = numeric_marker.filter(|_| !reference && !authored_percent)
-        {
-            value.replace(marker, &numeric_refs::percent_encoded(marker))
-        } else {
-            value
         };
         link.url = format!("{}{}z", self.key, self.values.len());
         let escaped = if value.contains(['&', '<', '>', '"']) {
