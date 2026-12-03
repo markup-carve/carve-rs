@@ -362,7 +362,11 @@ impl Cx {
             };
             match align {
                 Some(a) => entries.push(("align".to_string(), a.to_string())),
-                None => entries.push((name, value)),
+                None if name == "class" => entries.push((name, value)),
+                None => {
+                    let value = self.one_line(id, &name, value);
+                    entries.push((name, value));
+                }
             }
         }
         Mapped {
@@ -370,6 +374,21 @@ impl Cx {
             lang: self.dom.attr(id, "lang").map(str::to_string),
             dir: direction_of(self.dom.attr(id, "dir")).map(str::to_string),
         }
+    }
+
+    /// C2-M-052: an attribute block and a link tail stand on one line, so each line break in a value is read as a space.
+    pub(crate) fn one_line(&mut self, id: Id, name: &str, value: String) -> String {
+        if !value.contains(['\n', '\r']) {
+            return value;
+        }
+        if self.joined_values.insert((id, name.to_string())) {
+            self.report(
+                id,
+                Code::ValueLineBreak,
+                format!("Line break in the attribute {name} read as a space"),
+            );
+        }
+        value.replace("\r\n", " ").replace(['\n', '\r'], " ")
     }
 
     pub(crate) fn plain_attrs(&mut self, id: Id) -> Mapped {

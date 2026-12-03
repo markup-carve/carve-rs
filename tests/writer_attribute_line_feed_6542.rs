@@ -17,17 +17,12 @@ fn supplied_attribute_line_feeds_keep_the_span_and_report_the_value() {
 
 #[test]
 fn imported_attribute_line_feeds_keep_span_and_paragraph_attributes() {
-    for (html, expected, path) in [
+    for (html, expected) in [
         (
             "<p><span title=\"a\nb\">[ x</span></p>",
             "[\\[ x]{title=\"a b\"}\n",
-            "/children/0/children/0/attrs/keyValues/0/1",
         ),
-        (
-            "<p title=\"a\nb\">x</p>",
-            "{title=\"a b\"}\nx\n",
-            "/children/0/attrs/keyValues/0/1",
-        ),
+        ("<p title=\"a\nb\">x</p>", "{title=\"a b\"}\nx\n"),
     ] {
         let imported =
             carve::api::import_document(html, &carve::api::ImportOptions::default()).unwrap();
@@ -35,11 +30,13 @@ fn imported_attribute_line_feeds_keep_span_and_paragraph_attributes() {
             .write_with_diagnostics(&imported.tree, &WriteOptions::default())
             .unwrap();
         assert_eq!(written.output, expected);
-        assert!(
-            written
-                .diagnostics
-                .iter()
-                .any(|d| d.code == "field-unspellable" && d.path.as_deref() == Some(path))
-        );
+        // carve#7519: the import reads the line break as a space.
+        assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
+        let codes: Vec<&str> = imported
+            .diagnostics
+            .iter()
+            .map(|d| d.code.as_str())
+            .collect();
+        assert_eq!(codes, ["import-whitespace-normalized"]);
     }
 }

@@ -411,14 +411,14 @@ impl Cx {
         if !value.is_empty() && !value.ends_with('\n') {
             value.push('\n');
         }
-        let title = self.dom.attr(id, "title").map(str::to_string);
+        let titled = self.dom.has(id, "title");
         let label = self.code_label(id, code);
         let mut m = node("code_block");
         m.insert("value".into(), value.into());
         if let Some(l) = language.filter(|l| !l.is_empty()) {
             m.insert("syntax".into(), l.into());
         }
-        if let Some(t) = &title {
+        if let Some(t) = self.link_title(id) {
             m.insert(
                 "title".into(),
                 arr![obj! { "type" => "text", "value" => t }],
@@ -427,7 +427,7 @@ impl Cx {
         if let Some(l) = label {
             m.insert("groupLabel".into(), l.into());
         }
-        let omit: &[&str] = if title.is_some() { &["title"] } else { &[] };
+        let omit: &[&str] = if titled { &["title"] } else { &[] };
         self.attrs(id, omit, false).apply(&mut m);
         Value::Object(m)
     }
@@ -559,7 +559,7 @@ impl Cx {
                 "data-carve-explicit-id",
                 "an id is authored or generated, not both",
             );
-            return HeadingId { authored: own };
+            return self.authored_id(id, own);
         }
         if (explicit || generated) && own.as_deref().is_none_or(str::is_empty) {
             let name = if explicit {
@@ -573,7 +573,13 @@ impl Cx {
         if generated {
             return HeadingId::default();
         }
-        HeadingId { authored: own }
+        self.authored_id(id, own)
+    }
+
+    fn authored_id(&mut self, id: Id, own: Option<String>) -> HeadingId {
+        HeadingId {
+            authored: own.map(|own| self.one_line(id, "id", own)),
+        }
     }
 
     pub(super) fn heading_level(&self, id: Id) -> Option<u64> {

@@ -251,8 +251,7 @@ fn definition_scan_follows_commonmark_definition_syntax() {
         multiline
             .diagnostics
             .iter()
-            .any(|entry| entry.code == "field-unspellable"
-                && entry.path.as_deref() == Some("/children/0/children/0/tooltip")),
+            .any(|entry| entry.code == "import-whitespace-normalized"),
         "{:?}",
         multiline.diagnostics
     );

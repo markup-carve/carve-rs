@@ -61,8 +61,8 @@ pub(crate) struct Cx {
     abbreviations: HashMap<String, Value>,
     definitions: keys::Definitions,
     anchor_keys: HashSet<String>,
-    /// The elements whose title line breaks are reported.
-    joined_titles: HashSet<Id>,
+    /// The attribute values whose line breaks are reported.
+    joined_values: HashSet<(Id, String)>,
     templates: HashMap<Id, Vec<Value>>,
     /// C2-H-217: the ordinals of the accepted snippet carriers.
     snippet_ordinals: HashSet<String>,
@@ -132,6 +132,8 @@ pub(crate) enum Code {
     ElementMapped,
     StructureRepaired,
     WhitespaceNormalized,
+    /// A line break in an attribute value, which a source format authors as a title.
+    ValueLineBreak,
     SnippetScopeLoss,
 }
 
@@ -144,7 +146,7 @@ impl Code {
             Self::ElementDropped => "import-element-dropped",
             Self::ElementMapped => "import-element-mapped",
             Self::StructureRepaired => "import-structure-repaired",
-            Self::WhitespaceNormalized => "import-whitespace-normalized",
+            Self::WhitespaceNormalized | Self::ValueLineBreak => "import-whitespace-normalized",
             Self::SnippetScopeLoss => "snippet-scope-loss",
         }
     }
@@ -193,7 +195,7 @@ impl Cx {
             abbreviations: HashMap::new(),
             definitions: keys::Definitions::default(),
             anchor_keys: HashSet::new(),
-            joined_titles: HashSet::new(),
+            joined_values: HashSet::new(),
             templates: HashMap::new(),
             snippet_ordinals: HashSet::new(),
             accepted_snippet_ids: None,
@@ -241,8 +243,12 @@ impl Cx {
         message: String,
         span: Option<(usize, usize)>,
     ) {
+        // The library's own line breaks are no whitespace of a source format.
+        if code == Code::WhitespaceNormalized && self.edges != Edges::Html {
+            return;
+        }
         // C2-M-020: whitespace normalization changes no visible text.
-        let severity = if code == Code::WhitespaceNormalized {
+        let severity = if matches!(code, Code::WhitespaceNormalized | Code::ValueLineBreak) {
             "hint"
         } else {
             "warning"
