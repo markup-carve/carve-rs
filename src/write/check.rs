@@ -4658,6 +4658,41 @@ fn has_span_marks(table: V<'_>) -> bool {
     })
 }
 
+fn table_rows(table: V<'_>) -> impl Iterator<Item = V<'_>> {
+    children(table)
+        .iter()
+        .filter(|g| ty(*g) != "comment")
+        .flat_map(|g| children(g).iter())
+        .filter(|r| ty(*r) == "table_row")
+}
+
+fn same_groups(e: V<'_>, a: V<'_>) -> bool {
+    let (es, as_) = (children(e), children(a));
+    es.len() == as_.len()
+        && es
+            .iter()
+            .zip(as_)
+            .all(|(g, o)| ty(g) == ty(o) && children(g).len() == children(o).len())
+}
+
+/// C2-B-169, C2-B-178: a text backtick can split a header row at a pipe of a code span, which takes the row out of
+/// the head. Its cells then ask for the escape. False, with nothing asked for, where they ask for none.
+fn compare_regrouped<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
+    if same_groups(e, a) {
+        return false;
+    }
+    let (changes, losses, misaligned) = (c.changes(), c.losses.len(), c.misaligned);
+    for (row, parsed) in table_rows(e).zip(table_rows(a)) {
+        compare_block(w, c, row, parsed);
+    }
+    if c.changes() > changes {
+        return true;
+    }
+    c.losses.truncate(losses);
+    c.misaligned = misaligned;
+    false
+}
+
 fn compare_slots<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
     match (title(e), title(a)) {
         (Some(t), parsed) => compare_inlines(w, c, &refs(t), parsed.unwrap_or_else(Arr::empty), e),
@@ -4748,6 +4783,14 @@ fn escape_task_box<'t>(
     }
 }
 
+fn compare_children<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+    // C2-N-081: the children of an include are a result of its expansion, which the source does not hold.
+    if ty(e) == "include" || (ty(e) == "table" && compare_regrouped(w, c, e, a)) {
+        return;
+    }
+    compare_blocks(w, c, children(e), children(a), e);
+}
+
 fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
     if w.is_lost(e) || super::extension::source_core_equivalent(e, Some(a)) {
         return true;
@@ -4784,8 +4827,8 @@ fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
             report_unheld(w, c, e, a);
         }
         c.stop_node = outer_node.or(c.stop_node);
-    } else if ty(e) != "include" {
-        compare_blocks(w, c, children(e), children(a), e);
+    } else {
+        compare_children(w, c, e, a);
     }
     escape_task_box(w, c, e, a, (changes, losses));
     compare_slots(w, c, e, a);
