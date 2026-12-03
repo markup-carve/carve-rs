@@ -31,6 +31,8 @@ struct Media {
     /// The destination and title as GFM reads them where Comrak decoded an
     /// escaped `&` (carve#7028).
     authored: Option<(String, String)>,
+    /// The written form may have an escape, so it is read back (carve#7458).
+    probed: bool,
 }
 
 struct Definition {
@@ -39,6 +41,8 @@ struct Definition {
     tooltip: Option<String>,
     /// The definition without its container prefixes, for the unused-note pass.
     source: String,
+    /// Carve cannot spell this definition, so references to it are inline.
+    inline: bool,
 }
 
 impl Evidence {
@@ -146,7 +150,7 @@ pub(super) fn collect(root: Node<'_>, source: &str, shields: &[usize], gfm: bool
     evidence.definitions = definitions;
     evidence.assessed = assessed;
     resolve_reference_keys(&mut evidence);
-    drop_unspellable_definitions(&mut evidence, gfm);
+    inline_unspellable_definitions(&mut evidence);
     evidence
 }
 
@@ -182,6 +186,7 @@ fn media_entry(node: Node<'_>, source: &str, starts: &[usize], shields: &[usize]
         authored: (form.is_none() && !autolink && raw.contains("\\&"))
             .then(|| escaped_ampersand_link(raw))
             .flatten(),
+        probed: false,
     })
 }
 
@@ -260,8 +265,8 @@ fn note_body(content: &str) -> Option<&str> {
     while let Some(after) = list_marker(text) {
         text = after.trim_start();
     }
-    let (key, body) = text.strip_prefix("[^")?.split_once("]:")?;
-    (!key.is_empty()).then(|| body.trim())
+    let label = note_label(text)?;
+    text.get(label.len() + "[^]:".len()..).map(str::trim)
 }
 
 /// Whether a block that starts with `text` leaves a paragraph open; a note
@@ -362,36 +367,40 @@ fn closes_block(content: &str) -> bool {
     marks.is_empty() || (interrupts_paragraph(content) && content.starts_with('#'))
 }
 
-/// An empty destination or one with whitespace has no definition spelling; its references stay inline links.
-fn drop_unspellable_definitions(evidence: &mut Evidence, gfm: bool) {
-    let mut dropped = HashSet::new();
-    evidence.definitions.retain(|definition| {
-        // C2-W-056: a title spans one line. A `CommonMark` `[^x]:` definition would
-        // read back as a Carve note. References to either stay inline.
-        // C2-B-083: a native definition needs a destination.
-        let keep = !definition.href.is_empty()
-            && !definition.href.contains([' ', '\t', '\n', '\r'])
-            && !definition
-                .tooltip
-                .as_ref()
-                .is_some_and(|tooltip| tooltip.contains(['\n', '\r']))
-            && (gfm || !definition.key.starts_with('^'));
-        if !keep {
-            dropped.insert(definition.key.to_lowercase());
+/// C2-W-056, C2-B-083, C2-I-078: a definition needs a destination without whitespace, a title
+/// on one line and a label that starts with neither `^` nor `@`.
+fn spellable_definition(definition: &Definition) -> bool {
+    !definition.href.is_empty()
+        && !definition.href.contains([' ', '\t', '\n', '\r'])
+        && !definition.key.starts_with(['^', '@'])
+        && !definition
+            .tooltip
+            .as_ref()
+            .is_some_and(|tooltip| tooltip.contains(['\n', '\r']))
+}
+
+/// References to a definition that Carve cannot spell stay inline links (carve#7445).
+fn inline_unspellable_definitions(evidence: &mut Evidence) {
+    let mut inline = HashMap::new();
+    for definition in &mut evidence.definitions {
+        if !spellable_definition(definition) {
+            definition.inline = true;
+            let empty_title = definition.tooltip.as_deref() == Some("");
+            inline.insert(definition.key.to_lowercase(), empty_title);
         }
-        keep
-    });
-    if dropped.is_empty() {
+    }
+    if inline.is_empty() {
         return;
     }
     for entry in &mut evidence.media {
-        if entry
+        let found = entry
             .key
             .as_ref()
-            .is_some_and(|key| dropped.contains(&key.to_lowercase()))
-        {
+            .and_then(|key| inline.get(&key.to_lowercase()));
+        if let Some(&empty_title) = found {
             entry.key = None;
             entry.form = None;
+            entry.empty_title = empty_title;
         }
     }
 }
@@ -418,6 +427,12 @@ fn source_content(mut line: &str) -> &str {
     line.trim_end()
 }
 
+/// The label of a GFM note definition, which holds no whitespace.
+pub(super) fn note_label(text: &str) -> Option<&str> {
+    let (label, after) = text.strip_prefix("[^")?.split_once(']')?;
+    (after.starts_with(':') && !label.is_empty() && !label.contains([' ', '\t'])).then_some(label)
+}
+
 fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, String)> {
     let lines: Vec<_> = source.lines().collect();
     let mut margins = None;
@@ -429,15 +444,9 @@ fn note_definitions(source: &str, code_lines: &HashSet<usize>) -> Vec<(String, S
             continue;
         }
         let text = without_containers(line);
-        let Some((key, _)) = text
-            .strip_prefix("[^")
-            .and_then(|after| after.split_once("]:"))
-        else {
+        let Some(key) = note_label(text) else {
             continue;
         };
-        if key.is_empty() {
-            continue;
-        }
         let start = at - 1;
         let mut nested = Vec::new();
         let body = if std::ptr::eq(text.as_ptr(), line.trim_start().as_ptr()) {
@@ -599,7 +608,7 @@ fn contained_note(lines: &[&str], start: usize, first: &str) -> (String, usize) 
 fn lazy_line(previous: &str, line: &str) -> bool {
     let text = line.trim_start();
     !previous.trim().is_empty()
-        && !text.starts_with("[^")
+        && note_label(text).is_none()
         && !text.starts_with('>')
         && !interrupts_paragraph(text)
         && list_marker(text).is_none()
@@ -897,14 +906,14 @@ fn definition_at(
         text = after.trim_start();
     }
     // A GFM `[^x]:` line is a note; in `CommonMark` it is a definition.
-    if !text.starts_with('[') || (gfm && text.starts_with("[^")) {
+    if !text.starts_with('[') || (gfm && note_label(text).is_some()) {
         return None;
     }
     let (candidate, end) = definition_label(lines, at, text, literal_lines)?;
     let close = closing_bracket(&candidate)?;
     let key = candidate.get(1..close)?;
     let rest = candidate.get(close + 1..)?.strip_prefix(':')?.trim_start();
-    if key.is_empty() {
+    if !link_label(key) {
         return None;
     }
     let key = spellable_key(&crate::chars::fold_label(&decoded(key)));
@@ -938,6 +947,17 @@ fn title_lines<'a>(lines: &[&'a str], from: usize, literal_lines: &HashSet<usize
             !line.is_empty() && list_marker(line).is_none() && !interrupts_paragraph(line)
         })
         .collect()
+}
+
+/// A link label holds text and no unescaped bracket.
+fn link_label(label: &str) -> bool {
+    let mut escaped = false;
+    !label.is_empty()
+        && label.bytes().all(|b| {
+            let literal = b != b'[' || escaped;
+            escaped = b == b'\\' && !escaped;
+            literal
+        })
 }
 
 fn definition_label(
@@ -1000,6 +1020,7 @@ fn definition_value(key: String, rest: &str, following: &[&str]) -> Option<(Defi
             href: super::hub::authored_destination(&decoded(href), false),
             tooltip,
             source: String::new(),
+            inline: false,
         },
         title_lines,
     ))
@@ -1078,11 +1099,12 @@ pub(super) fn restore(children: &mut Vec<Value>, evidence: &Evidence, math: bool
     for child in children.iter_mut() {
         restore_node(child, &mut media, &mut queues);
     }
+    spell_references(children, &media);
     restore_unused_notes(children, evidence, math);
     order_notes_by_source(children, evidence);
     let policy = crate::options::UrlPolicy::default();
     for definition in &evidence.definitions {
-        if !crate::html::url::allowed(&definition.href, &policy) {
+        if definition.inline || !crate::html::url::allowed(&definition.href, &policy) {
             continue;
         }
         let mut value = obj! {"type" => "link_reference_definition", "namespace" => "link",
@@ -1395,11 +1417,15 @@ fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues)
             restore_authored(node, entry, kind);
             if let (Some(key), Some(form)) = (&entry.key, entry.form) {
                 let form = spelled_form(node, entry, kind, form);
+                entry.probed = form != "full" && !bare_reference(node, kind, key);
                 if let Some(map) = node.as_object_mut() {
                     map.insert("key".into(), key.clone().into());
                     map.insert("namespace".into(), "link".into());
                     map.insert("refForm".into(), form.into());
                     map.remove("tooltip");
+                }
+                if entry.probed {
+                    crate::import::probe_reference(node);
                 }
             }
         }
@@ -1409,6 +1435,66 @@ fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues)
             restore_node(child, media, queues);
         }
     }
+    unset_shortcut_role(node);
+}
+
+/// C2-B-197: a shortcut alone in a paragraph is no block image.
+fn unset_shortcut_role(node: &mut Value) {
+    let shortcut = node["type"] == "paragraph"
+        && node["role"] == "image"
+        && node["children"]
+            .as_array()
+            .and_then(|children| children.first())
+            .is_some_and(|child| child["type"] == "image" && child["refForm"] == "shortcut");
+    if shortcut && let Some(map) = node.as_object_mut() {
+        map.remove("role");
+    }
+}
+
+/// C2-I-079: an escape in the written text, as in `What\'s new`, changes the key, so that
+/// reference is written in full (carve#7458).
+fn spell_references(children: &mut [Value], media: &[Media]) {
+    if media.iter().any(|entry| entry.probed) {
+        let keys = media.iter().filter_map(|entry| entry.key.clone()).collect();
+        crate::import::spell_references(children, &keys);
+    }
+}
+
+/// Text of these characters is written without an escape, as `PR #12` and `v1.0.0`.
+fn bare_text(text: &str) -> bool {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let bare = match c {
+            ' ' | '.' | '-' => !matches!(chars.peek(), Some(' ' | '.' | '-')),
+            '#' => {
+                let mut digits = false;
+                while chars.next_if(char::is_ascii_digit).is_some() {
+                    digits = true;
+                }
+                digits
+                    && !chars
+                        .peek()
+                        .is_some_and(|&c| matches!(c, '_' | '.' | '-') || crate::chars::is_word(c))
+            }
+            _ => c == '_' || crate::chars::is_word(c),
+        };
+        if !bare {
+            return false;
+        }
+    }
+    !text.is_empty()
+}
+
+fn bare_reference(node: &Value, kind: &str, key: &str) -> bool {
+    let text = if kind == "image" {
+        node["alt"].as_str()
+    } else {
+        match node["children"].as_array().map(Vec::as_slice) {
+            Some([child]) if child["type"] == "text" => child["value"].as_str(),
+            _ => None,
+        }
+    };
+    text.is_some_and(|text| bare_text(text) && crate::chars::fold_label(text) == key)
 }
 
 /// A shortcut or collapsed reference needs the full form when its visible text
