@@ -1094,10 +1094,8 @@ impl Cx {
     /// line, as the canonical source spells it (CC-2797, carve#7411).
     fn line_parts(&mut self, nodes: &[Id], host: Id, before: Edge, after: Edge) -> Vec<Vec<Value>> {
         let mut children = self.line_children(nodes);
-        // C2-H-043: a render writes `<br>` and a line feed, and C2-M-017 removes the spaces and tabs after it.
-        if before == Edge::Break && children.first().is_some_and(|c| ty(c) == "soft_break") {
-            children.remove(0);
-            self.trim_line_start(&mut children, host);
+        if before == Edge::Break {
+            self.drop_render_break(&mut children, host);
         }
         // C2-M-017: a line feed directly before a `<br>` is removed with the break, in the same report.
         let sentinel = after == Edge::Break && children.iter().any(|c| ty(c) == "soft_break");
@@ -1166,30 +1164,45 @@ impl Cx {
         );
     }
 
-    /// C2-M-017, C2-M-020: the spaces and tabs after the line feed that starts a line-block line.
-    fn trim_line_start(&mut self, children: &mut Vec<Value>, fallback: Id) {
-        let Some(first) = children.first_mut().filter(|c| ty(c) == "text") else {
+    /// C2-H-043: a render writes `<br>` and one line feed, which is removed silently. Further line feeds and the
+    /// spaces and tabs around them are removed by C2-M-017 and reported once.
+    fn drop_render_break(&mut self, children: &mut Vec<Value>, fallback: Id) {
+        let blank = |c: &Value| {
+            ty(c) == "soft_break"
+                || (ty(c) == "text" && trailing_horizontal(str_value(c)) == str_value(c).len())
+        };
+        let lead = children.iter().take_while(|c| blank(c)).count();
+        let Some(last) = children
+            .iter()
+            .take(lead)
+            .rposition(|c| ty(c) == "soft_break")
+        else {
             return;
         };
-        let value = first["value"].as_str().unwrap_or("");
-        let trimmed = value.trim_start_matches([' ', '\t']);
-        if trimmed.len() == value.len() {
-            return;
-        }
-        let at = self.text_leading_source(first).unwrap_or(fallback);
-        if trimmed.is_empty() {
-            children.remove(0);
-        } else {
-            let trimmed = trimmed.to_string();
-            if let Some(m) = first.as_object_mut() {
-                m.insert("value".into(), trimmed.into());
+        let mut at = (last > 0)
+            .then(|| children.first().and_then(|c| self.text_leading_source(c)))
+            .flatten();
+        let mut changed = last > 0;
+        children.drain(..=last);
+        if let Some(first) = children.first_mut().filter(|c| ty(c) == "text") {
+            let trimmed = str_value(first).trim_start_matches([' ', '\t']).to_string();
+            if trimmed.len() != str_value(first).len() {
+                changed = true;
+                at = at.or_else(|| self.text_leading_source(first));
+                if trimmed.is_empty() {
+                    children.remove(0);
+                } else if let Some(m) = first.as_object_mut() {
+                    m.insert("value".into(), trimmed.into());
+                }
             }
         }
-        self.report(
-            at,
-            Code::WhitespaceNormalized,
-            "HTML whitespace around a line ending removed",
-        );
+        if changed {
+            self.report(
+                at.unwrap_or(fallback),
+                Code::WhitespaceNormalized,
+                "HTML whitespace around a line ending removed",
+            );
+        }
     }
 
     fn trim_stanza_end(&mut self, line: &mut Vec<Value>, tail: usize, fallback: Id) {
@@ -2629,6 +2642,10 @@ fn edge_before(lines: &[Value]) -> Edge {
     } else {
         Edge::Break
     }
+}
+
+fn str_value(node: &Value) -> &str {
+    node["value"].as_str().unwrap_or("")
 }
 
 fn split_lines(children: Vec<Value>) -> Vec<Vec<Value>> {

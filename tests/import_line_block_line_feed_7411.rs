@@ -5,7 +5,10 @@ use carve::api::{self, ImportOptions};
 
 const OPEN: &str = "<div class=\"line-block\" data-carve-line-block=\"\">";
 
-fn import(html: &str, raw_html: bool) -> (String, Vec<(String, Option<(usize, usize)>)>) {
+/// The code and the range of a diagnostic.
+type Found = (String, Option<(usize, usize)>);
+
+fn import(html: &str, raw_html: bool) -> (String, Vec<Found>) {
     let options = ImportOptions {
         raw_html,
         ..ImportOptions::default()
@@ -28,7 +31,7 @@ fn stanza(body: &str) -> String {
     format!("{OPEN}<p>{body}</p></div>")
 }
 
-fn ws(start: usize, end: usize) -> (String, Option<(usize, usize)>) {
+fn ws(start: usize, end: usize) -> Found {
     (
         "import-whitespace-normalized".to_string(),
         Some((start, end)),
@@ -80,6 +83,16 @@ fn line_feed_before_a_br_and_indentation_after_one() {
     );
     // A render writes `<br>` and a line feed, which stays unreported (CC-2168, CC-2171).
     assert_eq!(import(&stanza("a<br>\n<br>\nb"), false).1, vec![]);
+}
+
+#[test]
+fn whitespace_around_the_line_feed_after_a_br_adds_no_line() {
+    for body in ["a<br> \nb", "a<br> \n b", "a<br>\n\n b", "a<br>\t\n \nb"] {
+        let (source, entries) = import(&stanza(body), false);
+        assert_eq!(source, "::: |\na\nb\n:::\n", "{body:?}");
+        assert_eq!(entries.len(), 1, "{body:?}");
+    }
+    assert_eq!(import(&stanza("a<br> b"), false).0, "::: |\na\n b\n:::\n");
 }
 
 #[test]
