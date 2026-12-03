@@ -1295,7 +1295,7 @@ fn lint_file(
     opts: &Options,
     diagnostics: &mut Vec<Value>,
 ) -> Result<i32, i32> {
-    let lint_opts = lint_options(args, standard, opts);
+    let lint_opts = lint_options(args, standard, opts)?;
     // C2-T-049: under `--fix` every rule keeps the state it has under `lint`.
     let fixed = args.command == "fix" || bool_value(args, "fix", false);
     let FixedSource { source, counts } = if fixed {
@@ -2080,7 +2080,11 @@ fn collect_fix_candidates(
     Ok((candidates, order))
 }
 
-fn lint_options(args: &Args, standard: &StandardExtensions, opts: &Options) -> LintOptions {
+fn lint_options(
+    args: &Args,
+    standard: &StandardExtensions,
+    opts: &Options,
+) -> Result<LintOptions, i32> {
     let mut lint_opts = LintOptions {
         includes: opts.includes.clone(),
         heading_ids: opts.heading_ids,
@@ -2088,21 +2092,38 @@ fn lint_options(args: &Args, standard: &StandardExtensions, opts: &Options) -> L
         extensions: standard.names.clone(),
         ..Default::default()
     };
-    if let Some(map) = value(args, "rules").and_then(Value::as_object) {
-        lint_opts.rules = map
-            .iter()
-            .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.into())))
-            .collect();
+    if let Some(rules) = value(args, "rules") {
+        lint_opts.rules = rule_states(rules)?;
     }
-    if let Some(list) = value(args, "platforms").and_then(Value::as_array) {
-        lint_opts.platforms = list
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
+    if let Some(platforms) = value(args, "platforms") {
+        lint_opts.platforms = platform_names(platforms)?;
     }
     lint_opts.upgrade = bool_value(args, "upgrade", false);
-    lint_opts
+    Ok(lint_opts)
+}
+
+/// C2-T-010: a value of the wrong type is refused; `api::lint` checks the ids and states.
+fn rule_states(v: &Value) -> Result<std::collections::HashMap<String, String>, i32> {
+    let Some(map) = v.as_object() else {
+        return Err(usage("option rules: not a map"));
+    };
+    map.iter()
+        .map(|(id, state)| match state.as_str() {
+            Some(state) => Ok((id.clone(), state.to_owned())),
+            None => Err(usage(format!("option rules: invalid rule {id}"))),
+        })
+        .collect()
+}
+
+fn platform_names(v: &Value) -> Result<Vec<String>, i32> {
+    v.as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        })
+        .ok_or_else(|| usage("option platforms: not a list of supported platform names"))
 }
 
 fn stage_output(args: &Args) -> Result<Vec<Option<Vec<u8>>>, i32> {
