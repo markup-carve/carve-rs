@@ -81,24 +81,29 @@ fn settle(
 }
 
 /// Whether `root` lacks a footnote definition of an input that has a tag line
-/// right below text.
+/// below the text of a note.
 fn hides_note(root: Node<'_>, input: &str) -> bool {
-    let definition = |line: &&str| line.contains("[^") && line.contains("]:");
+    let definition = |line: &str| line.contains("[^") && line.contains("]:");
     let tag = |line: &str| {
         line.get(tag_start(line)..)
             .is_some_and(|text| text.starts_with('<') && text.trim_end().ends_with('>'))
     };
-    let below_text = input
-        .lines()
-        .zip(input.lines().skip(1))
-        .any(|(above, line)| !above.trim().is_empty() && tag(line));
-    if !below_text {
+    // A note's paragraph starts behind its label or on a line indented as note text.
+    let (mut blank, mut note) = (true, false);
+    let below_note = input.lines().any(|line| {
+        let below = note && tag(line);
+        let indented = blank && line.starts_with(['\t', ' ']);
+        blank = line.trim().is_empty();
+        note = !blank && (note || indented || definition(line));
+        below
+    });
+    if !below_note {
         return false;
     }
     let kept = root
         .descendants()
         .filter(|node| matches!(node.data.borrow().value, NodeValue::FootnoteDefinition(_)));
-    input.lines().filter(definition).count() > kept.count()
+    input.lines().filter(|line| definition(line)).count() > kept.count()
 }
 
 /// The first and last line of each HTML block of start condition 7 that may
