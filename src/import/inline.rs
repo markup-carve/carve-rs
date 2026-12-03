@@ -488,10 +488,9 @@ impl Cx {
         let last = children.last();
         let last_source = last.and_then(|v| source_id(v, SOURCE_TRAILING));
         let last_is_text = last.is_some_and(|v| ty(v) == "text");
-        let authored = self.edges != super::Edges::Html;
-        let leading = trim_leading(&mut children, edge, authored, false);
+        let leading = trim_leading(&mut children, edge, false);
         let mut dropped = Vec::new();
-        let trailing = trim_trailing(&mut children, edge, &mut dropped, authored, false);
+        let trailing = trim_trailing(&mut children, edge, &mut dropped, false);
         if leading || trailing {
             let first_text = raw.iter().copied().find(|&id| self.dom.is_text(id));
             let last_text = raw.iter().rev().copied().find(|&id| self.dom.is_text(id));
@@ -1560,9 +1559,7 @@ impl Cx {
             {
                 let normalized = self.normalize_breaks(std::mem::take(kids), id);
                 *kids = normalized;
-                if self.edges != super::Edges::Html
-                    && let Some(m) = child.as_object_mut()
-                {
+                if let Some(m) = child.as_object_mut() {
                     self.source_ids = super::SourceTracking::Present;
                     m.insert(FALLBACK_SPAN.into(), true.into());
                 }
@@ -1950,25 +1947,19 @@ fn format_kind(tag: &str) -> Option<&'static str> {
     })
 }
 
-/// A Djot or Markdown span spells its edge whitespace (carve-rs#5303): with `authored`, the trim passes
-/// through such a span to reach a denied-image fallback span, and changes text only at the block level
-/// and inside the fallback.
-fn keeps_edges(span: &Value, authored: bool) -> bool {
-    authored && span.get(FALLBACK_SPAN).is_none()
+/// An authored span keeps its edge whitespace (carve#7454): the trim only passes through it to reach the
+/// span a denied image falls back to.
+fn keeps_edges(span: &Value) -> bool {
+    span.get(FALLBACK_SPAN).is_none()
 }
 
-fn trim_leading(
-    children: &mut Vec<Value>,
-    edge_space: fn(char) -> bool,
-    authored: bool,
-    keep: bool,
-) -> bool {
+fn trim_leading(children: &mut Vec<Value>, edge_space: fn(char) -> bool, keep: bool) -> bool {
     let mut trimmed = false;
     while let Some(first) = children.first_mut() {
         if ty(first) == "span" {
-            let keep = keeps_edges(first, authored);
-            let inner = span_kids_mut(first)
-                .is_some_and(|kids| trim_leading(kids, edge_space, authored, keep));
+            let keep = keeps_edges(first);
+            let inner =
+                span_kids_mut(first).is_some_and(|kids| trim_leading(kids, edge_space, keep));
             return inner || trimmed;
         }
         if keep {
@@ -2002,15 +1993,14 @@ fn trim_trailing(
     children: &mut Vec<Value>,
     edge_space: fn(char) -> bool,
     dropped: &mut Vec<Value>,
-    authored: bool,
     keep: bool,
 ) -> bool {
     let mut trimmed = false;
     while let Some(last) = children.last_mut() {
         if ty(last) == "span" {
-            let keep = keeps_edges(last, authored);
+            let keep = keeps_edges(last);
             let inner = span_kids_mut(last)
-                .is_some_and(|kids| trim_trailing(kids, edge_space, dropped, authored, keep));
+                .is_some_and(|kids| trim_trailing(kids, edge_space, dropped, keep));
             return inner || trimmed;
         }
         if keep {
@@ -2043,7 +2033,7 @@ fn trim_trailing(
 /// The internal key of an attributed hard break naming its `<br>`, removed before the tree leaves the importer.
 pub(crate) const BREAK_SOURCE: &str = "\u{0}br";
 const SOURCE_LEADING: &str = "\u{0}source-leading";
-/// Marks the span a denied image falls back to in a hub import, whose alt edges are trimmed.
+/// Marks the span a denied image falls back to, whose alt edges are trimmed.
 const FALLBACK_SPAN: &str = "\u{0}fallback-span";
 const SOURCE_TRAILING: &str = "\u{0}source-trailing";
 
