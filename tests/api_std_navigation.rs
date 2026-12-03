@@ -486,3 +486,52 @@ fn heading_number_copied_title_rows_of_the_spec() {
         "{out}"
     );
 }
+
+/// markup-carve/carve#7556: a definition key that differs only in case is another key (C2-I-079, C2-I-081).
+#[test]
+fn a_definition_in_another_case_leaves_heading_references() {
+    let source = "= Foo\n\nSee [Foo][] and [foo][].\n\n[foo]: https://e.com\n";
+    let linked = "<p>See <a href=\"#Foo\">Foo</a> and <a href=\"https://e.com\">foo</a>.</p>";
+    for bundle in [
+        extensions::heading_numbers(extensions::HeadingNumbersOptions::default()),
+        extensions::heading_permalinks(extensions::HeadingPermalinksOptions::default()),
+    ] {
+        let out = html(source, bundle);
+        assert!(out.contains(linked), "{out}");
+    }
+    let out = html(
+        source,
+        extensions::heading_reference(extensions::HeadingReferenceOptions::default()),
+    );
+    assert!(
+        out.contains("See <a href=\"#Foo\" class=\"heading-ref\">Foo</a> and"),
+        "{out}"
+    );
+}
+
+/// carve-rs#5408
+#[test]
+fn permalinks_keep_heading_references() {
+    let out = html(
+        "= Foo\n\n[Foo][] [x][Foo] </#Foo> [bar][]\n\n[bar]: #Foo\n",
+        extensions::heading_permalinks(extensions::HeadingPermalinksOptions::default()),
+    );
+    assert!(
+        out.contains(
+            "<p><a href=\"#Foo\">Foo</a> <a href=\"#Foo\">x</a> <a href=\"#Foo\">Foo</a> <a href=\"#Foo\">bar</a></p>"
+        ),
+        "{out}"
+    );
+    let out = html(
+        "= Foo\n\n[Foo][] </#Foo>\n",
+        extensions::heading_permalinks(extensions::HeadingPermalinksOptions {
+            lowercase_ids: true,
+            ..Default::default()
+        }),
+    );
+    assert!(out.contains("<section id=\"foo\">"), "{out}");
+    assert!(
+        out.contains("<p><a href=\"#foo\">Foo</a> <a href=\"#foo\">Foo</a></p>"),
+        "{out}"
+    );
+}
