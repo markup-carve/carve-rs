@@ -1,8 +1,8 @@
 //! Checks tied to parsed nodes and their source positions (C2-W-107).
 
-use super::braced;
 use super::walk::{PathNode, Walk, path_text};
 use super::{LintOptions, active, drop_replaced};
+use super::{braced, data_model};
 use crate::diagnostic::Diagnostic;
 use crate::source::Source;
 use crate::view::V;
@@ -234,42 +234,55 @@ fn check_inline_node(item: &Item<'_>, sink: &mut Sink<'_>) {
 
 fn link(item: &Item<'_>, sink: &mut Sink<'_>) {
     let node = item.node;
-    let label = node
-        .at("children")
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|child| child.at("value").as_str())
-                .collect::<String>()
-        })
-        .unwrap_or_default();
-    let folded = label
-        .split_ascii_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase();
-    let aria = field(node, "/attrs/keyValues")
-        .as_array()
-        .and_then(|pairs| {
-            pairs.iter().find_map(|pair| {
-                (pair
-                    .item(0)
-                    .as_str()
-                    .is_some_and(|key| key.eq_ignore_ascii_case("aria-label")))
-                .then(|| pair.item(1).as_str())
-                .flatten()
-            })
-        })
-        .unwrap_or("")
-        .split_ascii_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase();
+    if node.get("href").is_none() || link_has_image(node) {
+        return;
+    }
+    let folded = fold_link_text(&data_model::plain_children(node));
     if ["click here", "here", "read more"].contains(&folded.as_str())
-        && (aria.is_empty() || ["click here", "here", "read more"].contains(&aria.as_str()))
+        && !has_descriptive_aria_label(node)
     {
         sink.emit("non-descriptive-link-text", item, &[], 0);
     }
+}
+
+fn fold_link_text(text: &str) -> String {
+    text.split_ascii_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn has_descriptive_aria_label(node: V<'_>) -> bool {
+    field(node, "/attrs/keyValues")
+        .as_array()
+        .is_some_and(|pairs| {
+            pairs.iter().any(|pair| {
+                pair.item(0)
+                    .as_str()
+                    .is_some_and(|key| key.eq_ignore_ascii_case("aria-label"))
+                    && pair.item(1).as_str().is_some_and(|value| {
+                        let folded = fold_link_text(value);
+                        !folded.is_empty()
+                            && !["click here", "here", "read more"].contains(&folded.as_str())
+                    })
+            })
+        })
+}
+
+fn link_has_image(node: V<'_>) -> bool {
+    let mut pending = Vec::new();
+    if let Some(children) = node.at("children").as_array() {
+        pending.extend(children.iter());
+    }
+    while let Some(child) = pending.pop() {
+        if child.ty().as_str() == Some("image") {
+            return true;
+        }
+        if let Some(children) = child.at("children").as_array() {
+            pending.extend(children.iter());
+        }
+    }
+    false
 }
 
 fn text_node(item: &Item<'_>, sink: &mut Sink<'_>) {
