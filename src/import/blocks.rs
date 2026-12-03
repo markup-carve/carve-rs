@@ -988,40 +988,8 @@ impl Cx {
             if !lines.is_empty() {
                 lines.push(obj! { "type" => "line", "children" => Vec::<Value>::new() });
             }
-            let kids = self.kids(stanza);
-            let mut current = Vec::new();
-            let mut ended = false;
-            for (i, &child) in kids.iter().enumerate() {
-                if !self.dom.is(child, "br") {
-                    current.push(child);
-                    continue;
-                }
-                let mut children = self.line_inline(&current, stanza);
-                current.clear();
-                // carve#6785, carve#7412: a `<br>` followed only by what imports to nothing is the stanza's last hard break.
-                let last = kids.iter().skip(i + 1).all(|&k| self.leaves_nothing(k));
-                // carve#6786: keep the break where the line cannot be written without it.
-                if last || needs_hard_break(&children) {
-                    let mut br = node("hard_break");
-                    self.plain_attrs(child).apply(&mut br);
-                    children.push(Value::Object(br));
-                } else {
-                    self.report_break_attributes(child);
-                }
-                lines.push(parent("line", children));
-                if last {
-                    // What follows still reports its drop (C2-M-066).
-                    for &rest in kids.iter().skip(i + 1) {
-                        self.inline(rest);
-                    }
-                    ended = true;
-                    break;
-                }
-            }
-            if !ended {
-                let children = self.stanza_end(&current, stanza);
-                lines.push(parent("line", children));
-            }
+            let stanza_lines = self.stanza_lines(stanza);
+            lines.extend(stanza_lines);
         }
         let mut m = node("line_block");
         m.insert("children".into(), Value::Array(lines));
@@ -1029,6 +997,53 @@ impl Cx {
             .without_classes(&["line-block"])
             .apply(&mut m);
         Value::Object(m)
+    }
+
+    fn stanza_lines(&mut self, stanza: Id) -> Vec<Value> {
+        let kids = self.kids(stanza);
+        let end = kids.iter().rposition(|&k| !self.leaves_nothing(k));
+        let mut lines = Vec::new();
+        let mut current = Vec::new();
+        for (i, &child) in kids.iter().enumerate() {
+            if !self.dom.is(child, "br") {
+                current.push(child);
+                continue;
+            }
+            // carve#6785, carve#7412: a `<br>` followed only by what imports to nothing is the stanza's last hard break.
+            let last = end == Some(i);
+            let before = edge_before(&lines);
+            let parts = self.line_parts(&current, stanza, before, Edge::Break);
+            lines.extend(self.break_lines(parts, child, last));
+            current.clear();
+            if last {
+                // What follows still reports its drop (C2-M-066).
+                for &rest in kids.iter().skip(i + 1) {
+                    self.inline(rest);
+                }
+                return lines;
+            }
+        }
+        let before = edge_before(&lines);
+        let parts = self.line_parts(&current, stanza, before, Edge::Stanza);
+        lines.extend(parts.into_iter().map(|children| parent("line", children)));
+        lines
+    }
+
+    fn break_lines(&mut self, mut parts: Vec<Vec<Value>>, br: Id, last: bool) -> Vec<Value> {
+        if let Some(children) = parts.last_mut() {
+            // carve#6786: keep the break where the line cannot be written without it.
+            if last || needs_hard_break(children) {
+                let mut hard = node("hard_break");
+                self.plain_attrs(br).apply(&mut hard);
+                children.push(Value::Object(hard));
+            } else {
+                self.report_break_attributes(br);
+            }
+        }
+        parts
+            .into_iter()
+            .map(|children| parent("line", children))
+            .collect()
     }
 
     /// carve#7250: a `<br>` the import leaves no hard break for drops what C2-M-052 would have kept on it.
@@ -1074,23 +1089,107 @@ impl Cx {
                 .all(|c| matches!(c, ' ' | '\t' | '\n' | '\r'))
     }
 
-    fn line_inline(&mut self, nodes: &[Id], host: Id) -> Vec<Value> {
-        let children = self.line_children(nodes);
-        self.line_of(children, host)
+    /// The lines of the content between two edges of a stanza. A line feed is read by C2-M-015 and C2-M-017 first: at
+    /// the stanza's edges it is C2-M-018, after a `<br>` it is the layout of a render, and inside the content it ends a
+    /// line, as the canonical source spells it (CC-2797, carve#7411).
+    fn line_parts(&mut self, nodes: &[Id], host: Id, before: Edge, after: Edge) -> Vec<Vec<Value>> {
+        let mut children = self.line_children(nodes);
+        // C2-H-043: a render writes `<br>` and a line feed, and C2-M-017 removes the spaces and tabs after it.
+        if before == Edge::Break && children.first().is_some_and(|c| ty(c) == "soft_break") {
+            children.remove(0);
+            self.trim_line_start(&mut children, host);
+        }
+        // C2-M-017: a line feed directly before a `<br>` is removed with the break, in the same report.
+        let sentinel = after == Edge::Break && children.iter().any(|c| ty(c) == "soft_break");
+        if sentinel {
+            children.push(Value::Object(node("hard_break")));
+        }
+        let mut content = self.normalize_breaks(children, host);
+        if sentinel {
+            content.pop();
+        }
+        if before == Edge::Stanza {
+            self.drop_edge_break(&mut content, false, host);
+        }
+        if after == Edge::Stanza {
+            self.drop_edge_break(&mut content, true, host);
+        }
+        // C2-M-018, C2-M-020: counted after the line endings, which own the whitespace around them, and before C2-M-111
+        // reads no-break spaces as spaces (carve#7384).
+        let tail = match content.last() {
+            Some(c) if after == Edge::Stanza && ty(c) == "text" => {
+                trailing_horizontal(c["value"].as_str().unwrap_or(""))
+            }
+            _ => 0,
+        };
+        let mut lines: Vec<Vec<Value>> = split_lines(content)
+            .into_iter()
+            .map(|mut line| {
+                leading_spaces(&mut line);
+                let mut line = self.coalesce_sourced(line);
+                // C2-H-043 runs are restored after the line endings, so C2-M-017 never sees them as spaces.
+                verse_spaces(&mut line);
+                line
+            })
+            .collect();
+        if tail > 0
+            && let Some(line) = lines.last_mut()
+        {
+            self.trim_stanza_end(line, tail, nodes.last().copied().unwrap_or(host));
+        }
+        lines
     }
 
-    /// C2-M-018, C2-M-020: the last line of a stanza loses the spaces and tabs that end it (carve#7384), counted
-    /// before C2-M-111 reads no-break spaces as spaces.
-    fn stanza_end(&mut self, nodes: &[Id], host: Id) -> Vec<Value> {
-        let children = self.line_children(nodes);
-        let tail = children.last().filter(|c| ty(c) == "text").map_or(0, |c| {
-            trailing_horizontal(c["value"].as_str().unwrap_or(""))
-        });
-        let mut line = self.line_of(children, host);
-        if tail > 0 {
-            self.trim_stanza_end(&mut line, tail, nodes.last().copied().unwrap_or(host));
+    /// C2-M-018, C2-M-020: a soft break at the start or the end of a line-block stanza, reported at the text node of
+    /// its line feed.
+    fn drop_edge_break(&mut self, children: &mut Vec<Value>, end: bool, fallback: Id) {
+        let edge = if end {
+            children.last()
+        } else {
+            children.first()
+        };
+        if edge.is_none_or(|c| ty(c) != "soft_break") {
+            return;
         }
-        line
+        let edge = if end {
+            children.pop()
+        } else {
+            Some(children.remove(0))
+        };
+        let at = edge
+            .and_then(|e| self.text_trailing_source(&e))
+            .unwrap_or(fallback);
+        self.report(
+            at,
+            Code::WhitespaceNormalized,
+            "Whitespace at the edge of a block removed",
+        );
+    }
+
+    /// C2-M-017, C2-M-020: the spaces and tabs after the line feed that starts a line-block line.
+    fn trim_line_start(&mut self, children: &mut Vec<Value>, fallback: Id) {
+        let Some(first) = children.first_mut().filter(|c| ty(c) == "text") else {
+            return;
+        };
+        let value = first["value"].as_str().unwrap_or("");
+        let trimmed = value.trim_start_matches([' ', '\t']);
+        if trimmed.len() == value.len() {
+            return;
+        }
+        let at = self.text_leading_source(first).unwrap_or(fallback);
+        if trimmed.is_empty() {
+            children.remove(0);
+        } else {
+            let trimmed = trimmed.to_string();
+            if let Some(m) = first.as_object_mut() {
+                m.insert("value".into(), trimmed.into());
+            }
+        }
+        self.report(
+            at,
+            Code::WhitespaceNormalized,
+            "HTML whitespace around a line ending removed",
+        );
     }
 
     fn trim_stanza_end(&mut self, line: &mut Vec<Value>, tail: usize, fallback: Id) {
@@ -1121,42 +1220,6 @@ impl Cx {
             all.extend(self.inline(n));
         }
         self.coalesce_sourced(all)
-    }
-
-    fn line_of(&mut self, mut children: Vec<Value>, host: Id) -> Vec<Value> {
-        if children.first().is_some_and(|c| ty(c) == "soft_break") {
-            children.remove(0);
-        }
-        let mut spaces = String::new();
-        while children
-            .first()
-            .is_some_and(|c| ty(c) == "non_breaking_space")
-        {
-            children.remove(0);
-            spaces.push(' ');
-        }
-        if let Some(first) = children.first_mut().filter(|c| ty(c) == "text")
-            && let Some(Value::String(s)) = first.get_mut("value")
-        {
-            leading_verse_spaces(s);
-        }
-        if !spaces.is_empty() {
-            if let Some(first) = children.first_mut()
-                && ty(first) == "text"
-            {
-                let value = format!("{spaces}{}", first["value"].as_str().unwrap_or(""));
-                if let Some(m) = first.as_object_mut() {
-                    m.insert("value".into(), value.into());
-                }
-            } else {
-                children.insert(0, obj! { "type" => "text", "value" => spaces });
-            }
-        }
-        let children = self.coalesce_sourced(children);
-        // C2-H-043 runs are restored after the line endings, so C2-M-017 never sees them as spaces.
-        let mut children = self.normalize_breaks(children, host);
-        verse_spaces(&mut children);
-        children
     }
 
     /// C2-H-030, C2-H-031, C2-H-037: the marker of a list.
@@ -2553,6 +2616,66 @@ pub(crate) fn flow(cx: &mut Cx, nodes: &[Id], host: Id, reader: Reader) -> Vec<V
 }
 
 /// C2-I-002, C2-I-102: an empty line, or one ending in a space or tab, needs its backslash.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Edge {
+    Stanza,
+    Break,
+}
+
+/// The edge before the next segment of a stanza: its start, or the `<br>` that ended the last line.
+fn edge_before(lines: &[Value]) -> Edge {
+    if lines.is_empty() {
+        Edge::Stanza
+    } else {
+        Edge::Break
+    }
+}
+
+fn split_lines(children: Vec<Value>) -> Vec<Vec<Value>> {
+    if !children.iter().any(|c| ty(c) == "soft_break") {
+        return vec![children];
+    }
+    let mut lines = vec![Vec::new()];
+    for child in children {
+        if ty(&child) == "soft_break" {
+            lines.push(Vec::new());
+        } else if let Some(line) = lines.last_mut() {
+            line.push(child);
+        }
+    }
+    lines
+}
+
+/// C2-M-111: the no-break spaces that lead a line read as spaces.
+fn leading_spaces(children: &mut Vec<Value>) {
+    let mut spaces = String::new();
+    while children
+        .first()
+        .is_some_and(|c| ty(c) == "non_breaking_space")
+    {
+        children.remove(0);
+        spaces.push(' ');
+    }
+    if let Some(first) = children.first_mut().filter(|c| ty(c) == "text")
+        && let Some(Value::String(s)) = first.get_mut("value")
+    {
+        leading_verse_spaces(s);
+    }
+    if spaces.is_empty() {
+        return;
+    }
+    if let Some(first) = children.first_mut()
+        && ty(first) == "text"
+    {
+        let value = format!("{spaces}{}", first["value"].as_str().unwrap_or(""));
+        if let Some(m) = first.as_object_mut() {
+            m.insert("value".into(), value.into());
+        }
+    } else {
+        children.insert(0, obj! { "type" => "text", "value" => spaces });
+    }
+}
+
 fn needs_hard_break(children: &[Value]) -> bool {
     match children.last() {
         None => true,
