@@ -367,19 +367,25 @@ fn closes_block(content: &str) -> bool {
     marks.is_empty() || (interrupts_paragraph(content) && content.starts_with('#'))
 }
 
-/// C2-W-056, C2-B-083, C2-I-078: a definition needs a destination without whitespace, a title
-/// on one line and a label that starts with neither `^` nor `@`.
+/// C2-I-078, C2-I-077: a reference label starts with neither `^` nor `@` and holds no line
+/// comment, also not in code.
+fn spellable_label(key: &str) -> bool {
+    !key.starts_with(['^', '@']) && !key.contains(" %%") && !key.contains("\u{a0}%%")
+}
+
+/// C2-W-056, C2-B-083: a definition needs a destination without whitespace, a title
+/// on one line and a label that a reference can hold.
 fn spellable_definition(definition: &Definition) -> bool {
     !definition.href.is_empty()
         && !definition.href.contains([' ', '\t', '\n', '\r'])
-        && !definition.key.starts_with(['^', '@'])
+        && spellable_label(&definition.key)
         && !definition
             .tooltip
             .as_ref()
             .is_some_and(|tooltip| tooltip.contains(['\n', '\r']))
 }
 
-/// References to a definition that Carve cannot spell stay inline links (carve#7445).
+/// References to a definition that Carve cannot spell stay inline links (carve#7445, carve#7479).
 fn inline_unspellable_definitions(evidence: &mut Evidence) {
     let mut inline = HashMap::new();
     for definition in &mut evidence.definitions {
