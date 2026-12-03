@@ -1,13 +1,20 @@
-use carve::api::{Carve, ImportOptions};
+use carve::api::{self, Carve, Entry, ImportOptions, WriteOptions};
+
+/// The writer's record of the imported tree with the destination `x y`, which an import spells (C2-M-050).
+fn written(html: &str) -> Vec<Entry> {
+    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+    let json = api::encode_tree(&imported.tree).replace("x%20y", "x y");
+    let tree = api::decode_tree(&json).expect("tree");
+    Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .expect("written")
+        .diagnostics
+}
 
 #[test]
 fn reports_each_unspellable_link_in_one_paragraph() {
     let html = "<p><a href=\"x y\"> </a><a href=\"x y\"> </a></p>";
-    let imported = Carve::new()
-        .import_document(html, &ImportOptions::default())
-        .expect("HTML import");
-    let losses: Vec<_> = imported
-        .diagnostics
+    let losses: Vec<_> = written(html)
         .iter()
         .map(|entry| format!("{} {}", entry.code, entry.path.as_deref().unwrap_or("")))
         .collect();
@@ -40,14 +47,10 @@ fn reports_each_link_with_text_and_container_context() {
         ),
     ];
     for (html, paths) in cases {
-        let imported = Carve::new()
-            .import_document(html, &ImportOptions::default())
-            .expect("HTML import");
-        let actual: Vec<_> = imported
-            .diagnostics
-            .iter()
+        let actual: Vec<_> = written(html)
+            .into_iter()
             .filter(|entry| entry.code == "structure-unspellable")
-            .map(|entry| entry.path.as_deref().unwrap_or(""))
+            .map(|entry| entry.path.unwrap_or_default())
             .collect();
         assert_eq!(actual, paths, "{html}");
     }

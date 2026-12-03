@@ -2674,6 +2674,55 @@ pub(crate) fn rebuilt_definitions(cx: &Cx, children: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+/// C2-M-050: the `#ID` of a definition that stays is a destination, so it is spelled as one in each of its references.
+pub(crate) fn spell_anchors(definitions: &mut [Value], trees: [&mut Vec<Value>; 2]) {
+    let mut spelled = std::collections::HashMap::new();
+    for definition in definitions {
+        let Some(href) = definition["href"].as_str() else {
+            continue;
+        };
+        let url = super::inline::spelled_url(href);
+        if url != href {
+            let key = definition["key"].as_str().unwrap_or("").to_string();
+            definition.set("href", url.clone());
+            spelled.insert(key, url);
+        }
+    }
+    if spelled.is_empty() {
+        return;
+    }
+    for node in trees.into_iter().flatten() {
+        spell_references(node, &spelled);
+    }
+}
+
+fn spell_references(value: &mut Value, spelled: &std::collections::HashMap<String, String>) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                spell_references(item, spelled);
+            }
+        }
+        Value::Object(map) => {
+            let field = match map.get("type").and_then(Value::as_str) {
+                Some("link") => "href",
+                Some("image") => "src",
+                _ => "",
+            };
+            let key = map.get("key").and_then(Value::as_str);
+            if let Some(url) = key.and_then(|key| spelled.get(key))
+                && let Some(destination) = map.get_mut(field)
+            {
+                *destination = url.clone().into();
+            }
+            for child in map.values_mut() {
+                spell_references(child, spelled);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn resolve_probe(probe: &Value) -> Option<Value> {
     let read = crate::reader::read_tree_value(probe.to_json()).ok()?;
     let arena = crate::Arena::new();
