@@ -28,12 +28,17 @@ pub(super) fn recover_destinations(
     input: &str,
     options: &comrak::Options<'_>,
 ) -> Option<Recovered> {
+    let title_source = shield_invalid_titles(input, options);
+    let input = title_source.as_deref().unwrap_or(input);
     let maybe_native = native_candidate(input.as_bytes());
     let maybe_angle = input
         .match_indices("](")
         .any(|(at, _)| angle_line_break_at(input.as_bytes(), at));
     if !maybe_native && !maybe_angle {
-        return None;
+        return title_source.map(|text| Recovered {
+            text,
+            shields: Vec::new(),
+        });
     }
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, input, options);
@@ -50,10 +55,20 @@ pub(super) fn recover_destinations(
         maybe_native
     };
     if !recover_native {
-        return shielded.map(|s| Recovered {
-            text: s.text,
-            shields: s.positions,
-        });
+        return shielded.map_or_else(
+            || {
+                title_source.map(|text| Recovered {
+                    text,
+                    shields: Vec::new(),
+                })
+            },
+            |s| {
+                Some(Recovered {
+                    text: s.text,
+                    shields: s.positions,
+                })
+            },
+        );
     }
     let reparsed = comrak::Arena::new();
     let root = if shielded.is_some() {
@@ -70,10 +85,255 @@ pub(super) fn recover_destinations(
         });
         return Some(Recovered { text, shields });
     }
-    shielded.map(|s| Recovered {
-        text: s.text,
-        shields: s.positions,
-    })
+    shielded.map_or_else(
+        || {
+            title_source.map(|text| Recovered {
+                text,
+                shields: Vec::new(),
+            })
+        },
+        |s| {
+            Some(Recovered {
+                text: s.text,
+                shields: s.positions,
+            })
+        },
+    )
+}
+
+/// A title's escaped closing delimiter is text, even when Comrak accepts it as
+/// a link or silently consumes its definition. Hide that candidate's opener
+/// from Comrak so the original characters are read as ordinary text.
+fn shield_invalid_titles(input: &str, options: &comrak::Options<'_>) -> Option<String> {
+    let escaped_closer = input.contains("\\\"") || input.contains("\\'") || input.contains("\\)");
+    if !escaped_closer || (!input.contains("](") && !input.contains("]:")) {
+        return None;
+    }
+    let arena = comrak::Arena::new();
+    let root = comrak::parse_document(&arena, input, options);
+    let starts = line_starts(input);
+    let mut positions = inline_title_shields(input, root, &starts);
+    positions.extend(definition_title_shields(input, root, &starts));
+    insert_shields(input, positions)
+}
+
+fn inline_title_shields<'a>(input: &str, root: &'a AstNode<'a>, starts: &[usize]) -> Vec<usize> {
+    let links = indexed_ranges(
+        root.descendants()
+            .filter_map(|node| {
+                let data = node.data.borrow();
+                matches!(data.value, NodeValue::Link(_) | NodeValue::Image(_))
+                    .then(|| range(starts, data.sourcepos))
+                    .flatten()
+            })
+            .collect(),
+    );
+    link_candidates(input, root)
+        .into_iter()
+        .filter(|candidate| {
+            candidate.eligible
+                && invalid_title(input.as_bytes(), candidate.at + 2, false)
+                && range_contains(&links, candidate.at, candidate.at + 2)
+        })
+        .map(|candidate| candidate.at + 1)
+        .collect()
+}
+
+fn definition_title_shields<'a>(
+    input: &str,
+    root: &'a AstNode<'a>,
+    starts: &[usize],
+) -> Vec<usize> {
+    let hidden = indexed_ranges(excluded(input, root, starts));
+    let paragraph_continuations: std::collections::HashSet<usize> = paragraph_lines(root)
+        .into_iter()
+        .flat_map(|(start, end)| start + 1..=end)
+        .collect();
+    let mut positions = Vec::new();
+    for (line_number, (line, start)) in input
+        .split_inclusive('\n')
+        .scan(0usize, |at, line| {
+            let start = *at;
+            *at += line.len();
+            Some((line, start))
+        })
+        .enumerate()
+    {
+        let body = super::super::gfm::block_start(line.trim_start(), true);
+        let body_start = start + (body.as_ptr() as usize - line.as_ptr() as usize);
+        let close = Some(body)
+            .filter(|text| text.starts_with('[') && !text.starts_with("[^"))
+            .and_then(super::super::gfm::closing_bracket)
+            .filter(|&at| body.get(1..at).is_some_and(super::super::gfm::link_label))
+            .filter(|&at| body.as_bytes().get(at + 1) == Some(&b':'))
+            .map(|at| body_start + at);
+        if let Some(close) = close
+            && !paragraph_continuations.contains(&(line_number + 1))
+            && !range_contains(&hidden, body_start, body_start)
+        {
+            let next_line = next_line_title_shield(input, close + 2)
+                .filter(|&at| !range_contains(&hidden, at, at));
+            if let Some(at) = next_line
+                .or_else(|| invalid_title(input.as_bytes(), close + 2, true).then_some(body_start))
+            {
+                positions.push(at);
+            }
+        }
+    }
+    positions
+}
+
+/// Sorted ranges whose ends also include every preceding range's end.
+fn indexed_ranges(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    ranges.sort_unstable();
+    let mut max_end = 0;
+    for (_, end) in &mut ranges {
+        max_end = max_end.max(*end);
+        *end = max_end;
+    }
+    ranges
+}
+
+fn range_contains(ranges: &[(usize, usize)], start: usize, end: usize) -> bool {
+    let before = ranges.partition_point(|&(at, _)| at <= start);
+    before
+        .checked_sub(1)
+        .and_then(|at| ranges.get(at))
+        .is_some_and(|&(_, max_end)| max_end > end)
+}
+
+fn insert_shields(input: &str, mut positions: Vec<usize>) -> Option<String> {
+    if positions.is_empty() {
+        return None;
+    }
+    positions.sort_unstable();
+    positions.dedup();
+    let mut out = String::with_capacity(input.len() + positions.len());
+    let mut from = 0;
+    for at in positions {
+        out.push_str(input.get(from..at)?);
+        out.push('\\');
+        from = at;
+    }
+    out.push_str(input.get(from..)?);
+    Some(out)
+}
+
+/// Whether a destination is followed by a title with no unescaped closing
+/// delimiter. A valid title may continue onto later lines.
+fn invalid_title(b: &[u8], after_marker: usize, definition: bool) -> bool {
+    let at = destination_end(b, after_marker);
+    if !space(b.get(at)) || definition && matches!(b.get(at), Some(b'\n' | b'\r')) {
+        return false;
+    }
+    let title = after_spaces(b, at);
+    if definition
+        && b.get(at..title)
+            .is_some_and(|gap| gap.contains(&b'\n') || gap.contains(&b'\r'))
+    {
+        return false;
+    }
+    let close = match b.get(title) {
+        Some(&q @ (b'"' | b'\'')) => q,
+        Some(b'(') => b')',
+        _ => return false,
+    };
+    let (end, escaped_close) = closing_title(b, title + 1, close);
+    let Some(end) = end else {
+        return escaped_close;
+    };
+    if !escaped_close {
+        return false;
+    }
+    if definition {
+        let mut tail = end + 1;
+        while matches!(b.get(tail), Some(b' ' | b'\t')) {
+            tail += 1;
+        }
+        !matches!(b.get(tail), None | Some(b'\n' | b'\r'))
+    } else {
+        b.get(after_spaces(b, end + 1)) != Some(&b')')
+    }
+}
+
+/// A malformed title on the line after a valid definition leaves that
+/// definition intact; only the title opener needs shielding from Comrak.
+fn next_line_title_shield(input: &str, after_marker: usize) -> Option<usize> {
+    let b = input.as_bytes();
+    let mut end = destination_end(b, after_marker);
+    while matches!(b.get(end), Some(b' ' | b'\t')) {
+        end += 1;
+    }
+    if b.get(end) == Some(&b'\r') {
+        end += 1;
+    }
+    if b.get(end) != Some(&b'\n') {
+        return None;
+    }
+    let line = input.get(end + 1..)?.split('\n').next()?;
+    let body = super::super::gfm::source_content(line);
+    let at = end + 1 + (body.as_ptr() as usize - line.as_ptr() as usize);
+    let close = match b.get(at) {
+        Some(&q @ (b'"' | b'\'')) => q,
+        Some(b'(') => b')',
+        _ => return None,
+    };
+    let (closing, escaped) = closing_title(b, at + 1, close);
+    (closing.is_none() && escaped).then_some(at)
+}
+
+fn destination_end(b: &[u8], after_marker: usize) -> usize {
+    let mut at = after_spaces(b, after_marker);
+    if b.get(at) == Some(&b'<') {
+        at += 1;
+        while let Some(&c) = b.get(at) {
+            if c == b'>' {
+                at += 1;
+                break;
+            }
+            if c == b'\\' {
+                at += 1;
+            }
+            at += 1;
+        }
+    } else {
+        at = plain_destination_end(b, at);
+    }
+    at
+}
+
+fn plain_destination_end(b: &[u8], mut at: usize) -> usize {
+    let mut depth = 0usize;
+    while let Some(&c) = b.get(at) {
+        if space(Some(&c)) || c == b')' && depth == 0 {
+            break;
+        }
+        match c {
+            b'\\' => at += 1,
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ => {}
+        }
+        at += 1;
+    }
+    at
+}
+
+fn closing_title(b: &[u8], mut at: usize, close: u8) -> (Option<usize>, bool) {
+    let mut escaped_close = false;
+    let end = loop {
+        match b.get(at) {
+            Some(b'\\') => {
+                escaped_close |= b.get(at + 1) == Some(&close);
+                at += 2;
+            }
+            Some(&c) if c == close => break Some(at),
+            Some(b'\n') if b.get(at + 1) == Some(&b'\n') => break None,
+            None => break None,
+            _ => at += 1,
+        }
+    };
+    (end, escaped_close)
 }
 
 fn shield_multiline_angles<'a>(input: &str, root: &'a AstNode<'a>) -> Option<Shielded> {

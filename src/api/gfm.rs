@@ -395,7 +395,7 @@ fn scan_definitions(
 
 /// `text` after the quote, list and note markers that open it. `CommonMark` reads
 /// `[^x]:` as a link definition.
-fn block_start(mut text: &str, gfm: bool) -> &str {
+pub(super) fn block_start(mut text: &str, gfm: bool) -> &str {
     loop {
         let inner = text
             .strip_prefix('>')
@@ -572,7 +572,7 @@ fn mark_literal_lines(text: &str, pos: Sourcepos, lines: &[&str], marked: &mut H
     }
 }
 
-fn source_content(mut line: &str) -> &str {
+pub(super) fn source_content(mut line: &str) -> &str {
     line = line.trim_start();
     while let Some(after) = line.strip_prefix('>') {
         line = after.trim_start();
@@ -789,7 +789,7 @@ pub(super) fn reference_form_at(
     }
 }
 
-fn closing_bracket(text: &str) -> Option<usize> {
+pub(super) fn closing_bracket(text: &str) -> Option<usize> {
     let mut depth = 0usize;
     let mut escaped = false;
     for (at, c) in text.char_indices() {
@@ -931,7 +931,7 @@ fn title_lines<'a>(lines: &[&'a str], from: usize, literal_lines: &HashSet<usize
 }
 
 /// A link label holds text and no unescaped bracket.
-fn link_label(label: &str) -> bool {
+pub(super) fn link_label(label: &str) -> bool {
     let mut escaped = false;
     !label.is_empty()
         && label.bytes().all(|b| {
