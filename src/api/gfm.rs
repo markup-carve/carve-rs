@@ -789,7 +789,7 @@ pub(super) fn reference_form_at(
     }
 }
 
-fn closing_bracket(text: &str) -> Option<usize> {
+pub(super) fn closing_bracket(text: &str) -> Option<usize> {
     let mut depth = 0usize;
     let mut escaped = false;
     for (at, c) in text.char_indices() {
@@ -931,7 +931,7 @@ fn title_lines<'a>(lines: &[&'a str], from: usize, literal_lines: &HashSet<usize
 }
 
 /// A link label holds text and no unescaped bracket.
-fn link_label(label: &str) -> bool {
+pub(super) fn link_label(label: &str) -> bool {
     let mut escaped = false;
     !label.is_empty()
         && label.bytes().all(|b| {

@@ -146,19 +146,30 @@ fn definition_title_shields<'a>(
     starts: &[usize],
 ) -> Vec<usize> {
     let hidden = excluded(input, root, starts);
+    let paragraph_continuations: std::collections::HashSet<usize> = paragraph_lines(root)
+        .into_iter()
+        .flat_map(|(start, end)| start + 1..=end)
+        .collect();
     let mut positions = Vec::new();
-    for (line, start) in input.split_inclusive('\n').scan(0usize, |at, line| {
-        let start = *at;
-        *at += line.len();
-        Some((line, start))
-    }) {
+    for (line_number, (line, start)) in input
+        .split_inclusive('\n')
+        .scan(0usize, |at, line| {
+            let start = *at;
+            *at += line.len();
+            Some((line, start))
+        })
+        .enumerate()
+    {
         let body = super::super::gfm::block_start(line.trim_start(), true);
         let body_start = start + (body.as_ptr() as usize - line.as_ptr() as usize);
         let close = Some(body)
             .filter(|text| text.starts_with('[') && !text.starts_with("[^"))
-            .and_then(|text| text.find("]:"))
+            .and_then(super::super::gfm::closing_bracket)
+            .filter(|&at| body.get(1..at).is_some_and(super::super::gfm::link_label))
+            .filter(|&at| body.as_bytes().get(at + 1) == Some(&b':'))
             .map(|at| body_start + at);
         if let Some(close) = close
+            && !paragraph_continuations.contains(&(line_number + 1))
             && !hidden
                 .iter()
                 .any(|&(first, end)| first <= body_start && body_start < end)

@@ -67,3 +67,19 @@ fn valid_titles_and_code_stay_unchanged() {
         assert_eq!(imported(source), expected, "{source:?}");
     }
 }
+
+#[test]
+fn a_later_label_on_the_line_does_not_hide_an_earlier_link() {
+    assert_eq!(
+        imported("[a](/v) [b]: /u \"x\\\"\n"),
+        "[a](/v) [b]: /u \\\"x\\\"\n"
+    );
+}
+
+#[test]
+fn a_paragraph_continuation_does_not_open_a_definition() {
+    assert_eq!(
+        imported("[a]: /v\n\ntext\n[a]: /u \"x\\\"\n"),
+        "text\n[a]: /u \\\"x\\\"\n\n[a]: /v\n"
+    );
+}
