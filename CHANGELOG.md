@@ -41,8 +41,8 @@ Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
 - MathML fallback text keeps line breaks, and include processing terminates on FIFOs (#5280, #5137).
 
 - Import and writer paths bound repeated work on deep or large documents (#5286, #5296, #5297, #5352, #5412, #5424).
-- HTML line-block import retains hard breaks, spaces, and accurate whitespace losses (#5287, #5299, #5315, #5321, #5323, #5329, #5332, #5432).
-- GFM and Markdown import and export preserve references, footnotes, tasks, tables, links, and escaped text (#5314, #5317, #5327, #5328, #5343, #5344, #5357, #5359, #5362, #5367, #5368, #5373, #5378, #5384, #5386, #5392, #5399, #5401, #5402, #5415, #5419, #5423, #5431).
+- Line-block and HTML import retain hard breaks, spaces, and accurate whitespace losses (#5287, #5299, #5315, #5321, #5323, #5329, #5332, #5432).
+- Import and export preserve references, footnotes, tasks, tables, links, and escaped text (#5314, #5317, #5327, #5328, #5343, #5344, #5357, #5359, #5362, #5367, #5368, #5373, #5378, #5384, #5386, #5392, #5399, #5401, #5402, #5415, #5419, #5423, #5431).
 - Djot import retains attributes, headings, references, loose lists, and authored whitespace (#5308, #5311, #5313, #5326, #5356, #5410, #5413, #5427, #5428).
 - HTML import retains image captions, language attributes, links, and authored spaces (#5336, #5337, #5383, #5395, #5403, #5411, #5429, #5430).
 - Extensions keep claimed captions, marked titles, heading references, and document scope (#5409, #5416, #5420, #5421, #5426).
