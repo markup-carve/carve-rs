@@ -1129,8 +1129,7 @@ fn own_fallback(mut node: Value) -> Vec<Value> {
         core.insert(
             "children".into(),
             node.get_mut("fallback")
-                .map(Value::take)
-                .unwrap_or_else(|| json!([])),
+                .map_or_else(|| json!([]), Value::take),
         );
         for key in ["attrs", "pos"] {
             if let Some(value) = node.get(key) {
