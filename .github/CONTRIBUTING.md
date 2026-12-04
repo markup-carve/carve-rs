@@ -21,7 +21,7 @@ The minimum supported Rust version is **1.89** (edition 2024), set as
 
 ```bash
 cargo test -- --skip c2_fixed_oracle_corpus_and_clause_differences
-cargo test --test corpus
+cargo test --test conformance -- conformance::
 ```
 
 The README examples run as doctests, so `cargo test --doc` covers them.

@@ -1,0 +1,23 @@
+// Integration tests grouped by area to share one Cargo test executable.
+mod cli_4969_4970;
+mod cli_candidate18;
+mod cli_clause_cases;
+mod cli_extension_parity;
+mod cli_fix_counts_6931;
+mod cli_fix_pass_next2;
+mod cli_fmt_invalid_bytes_5133;
+mod cli_import_assessments_7059;
+mod cli_import_help_6930;
+mod cli_lint_option_types_5334;
+mod cli_next2;
+mod cli_non_utf8_argument;
+mod cli_parity_4934_4937;
+mod cli_quote_locale;
+mod cli_render_to_carve;
+mod cli_standard_extensions;
+mod cli_top_level_help_5101;
+#[path = "../support/common.rs"]
+mod common;
+mod fix_keeps_lint_default_6523;
+#[path = "../support/holds.rs"]
+mod holds;
