@@ -415,7 +415,13 @@ fn opener_offsets(value: &str) -> Vec<usize> {
     offsets.push(lead);
     let b = value.as_bytes();
     let end = b.iter().take_while(|c| c.is_ascii_alphanumeric()).count();
-    if end > 0 && matches!(b.get(end), Some(b'.' | b')')) {
+    if end > 0
+        && b.get(end).is_some_and(|c| {
+            crate::tables::WRITER_ORDERED_DELIMITERS
+                .as_bytes()
+                .contains(c)
+        })
+    {
         offsets.push(lead + end);
     }
     offsets
@@ -1124,10 +1130,11 @@ impl<'t> SeedLevel<'t> {
             .filter(|k| ty(*k) == "text")
             .and_then(|k| text(k).as_bytes().first().copied());
         let braced = |at: usize| {
-            b.get(at + 1)
-                .copied()
-                .or(after)
-                .is_some_and(|m| crate::tables::BRACED_MARKS.as_bytes().contains(&m))
+            b.get(at + 1).copied().or(after).is_some_and(|m| {
+                crate::tables::WRITER_BRACED_CLOSER_MARKS
+                    .as_bytes()
+                    .contains(&m)
+            })
         };
         for (at, &x) in b.iter().enumerate() {
             if !matches!(x, b'[' | b']' | b'{') || is_escaped(w, c, n, at) {
