@@ -1114,6 +1114,32 @@ fn own_fallback(mut node: Value) -> Vec<Value> {
     if !is_claimed(&node) {
         return vec![node];
     }
+    if node.get("type").and_then(Value::as_str) == Some("inline_extension")
+        && node.pointer("/source/form").and_then(Value::as_str) == Some("inline")
+        && node
+            .get("fallback")
+            .and_then(Value::as_array)
+            .is_some_and(|fallback| !fallback.is_empty())
+        && let Some(name) = node.pointer("/source/name").and_then(Value::as_str)
+    {
+        let name = name.to_string();
+        let mut core = Map::new();
+        core.insert("type".into(), "inline_extension".into());
+        core.insert("name".into(), name.into());
+        core.insert(
+            "children".into(),
+            node.get_mut("fallback")
+                .map_or_else(|| json!([]), Value::take),
+        );
+        for key in ["attrs", "pos"] {
+            if let Some(value) = node.get(key) {
+                core.insert(key.into(), value.clone());
+            }
+        }
+        let mut core = Value::Object(core);
+        lower_core_extensions(&mut core);
+        return vec![core];
+    }
     match node.get_mut("fallback").map(Value::take) {
         Some(Value::Array(fallback)) => fallback,
         _ => Vec::new(),

@@ -185,6 +185,48 @@ fn c2_x_005_claims_a_tabs_div_before_its_content() {
 }
 
 #[test]
+fn c2_x_022_tabs_fallback_keeps_the_core_inline_span_after_a_parent_claim() {
+    fn without_positions(value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(without_positions),
+            Value::Object(map) => {
+                map.remove("pos");
+                map.values_mut().for_each(without_positions);
+            }
+            _ => {}
+        }
+    }
+    for (standalone, nested) in [
+        (
+            ":::: tabs\n::: tab \":term[x]\"\nx\n:::\n::::\n",
+            "::::: details\n:::: tabs\n::: tab \":term[x]\"\nx\n:::\n::::\n:::::\n",
+        ),
+        (
+            ":::: tabs\n::: tab \"A\"\n:term[x]\n:::\n::::\n",
+            "::::: details\n:::: tabs\n::: tab \"A\"\n:term[x]\n:::\n::::\n:::::\n",
+        ),
+    ] {
+        let mut expected = parse(standalone)["children"][0]["fallback"].clone();
+        let mut actual = parse(nested)["children"][0]["slots"]["body"][0]["fallback"].clone();
+        without_positions(&mut expected);
+        without_positions(&mut actual);
+        assert_eq!(actual, expected, "{nested}");
+        assert!(actual.to_string().contains("ext-term"), "{actual}");
+    }
+}
+
+#[test]
+fn c2_x_022_does_not_make_a_span_for_an_empty_inline_fallback() {
+    let mut host = host();
+    host.enable_standard("carve.indexTerm", false).unwrap();
+    let source = "::::: details\n:::: tabs\n::: tab \"A\"\n:index[x]\n:::\n::::\n:::::\n";
+    let tree = host.parse(source, &Options::default()).unwrap();
+    let tree: Value = serde_json::from_str(&encode_tree(&tree)).unwrap();
+    let fallback = &tree["children"][0]["slots"]["body"][0]["fallback"];
+    assert!(!fallback.to_string().contains("ext-index"), "{fallback}");
+}
+
+#[test]
 fn c2_x_005_a_host_matcher_for_tabs_comes_before_the_standard_one() {
     let mut host = Carve::new();
     host.enable_standard("carve.tabs", false).unwrap();
