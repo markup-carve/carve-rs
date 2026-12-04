@@ -74,6 +74,16 @@ Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
 - Render and fmt on documents with many `::: details` blocks remain 9 to 13 times slower than carve-lang 0.1.14, with the same output (#5434).
 - Markdown import refuses a code block language containing a comma, such as `rust,no_run`; `--allow-loss field-unspellable` allows the import (markup-carve/carve#7524).
 
+## [0.1.15] - 2026-12-02
+
+Carve 0.1.15 fixes a heading permalink that raw HTML off turned into text, comment runs in list items, and a slowdown on loose bullet lists.
+
+### Fixes
+
+- With raw HTML off, the heading permalink anchor stays a link instead of being escaped into visible text; only authored raw HTML is escaped, as in carve-js (#5293, #5292).
+- A valid `{%` comment run inside a list item holds its block-shaped lines as comment text instead of reading them as list items or other blocks (#4316, #4259, markup-carve/carve#5844).
+- `to_html` renders a loose bullet list, such as a blank line before a nested list, on its fast path instead of the full parser; a blank before a nested list had made 0.1.14 about 1.7x slower than 0.1.13 on such documents (#4309, markup-carve/carve#6026).
+
 ## [0.1.14] - 2026-11-12
 
 Carve 0.1.14 follows the current spec pin, improves public parsing, and fixes layout, inline and import behavior.
