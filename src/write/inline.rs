@@ -1199,7 +1199,7 @@ enum AltForm {
 
 /// C2-W-097: alt text doubles a backslash before ASCII punctuation or at its
 /// end, and escapes the brackets that `form` names.
-fn alt_source(alt: &str, form: AltForm) -> String {
+fn alt_source(alt: &str, form: AltForm, escape_markers: bool) -> String {
     let bytes = alt.as_bytes();
     let mut lone = AddrSet::default();
     let raw = raw_atoms(alt, &mut lone);
@@ -1215,7 +1215,9 @@ fn alt_source(alt: &str, form: AltForm) -> String {
         ),
         AltForm::Bare => {}
     }
-    alt_list_markers(alt, &mut lone);
+    if escape_markers {
+        alt_list_markers(alt, &mut lone);
+    }
     let mut out = String::with_capacity(alt.len() + 4);
     for (at, ch) in alt.char_indices() {
         let next = bytes.get(at + 1);
@@ -1251,9 +1253,10 @@ fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
 /// of the bare, unswapped and every-bracket forms that does is taken.
 fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
     let alt = s(node, "alt").unwrap_or("");
-    let spelled = alt_source(alt, AltForm::Clause);
     // C2-W-075: a collapsed or shortcut alt is checked against its key by `collapsed_alt`.
     let keyed = matches!(s(node, "refForm"), Some("collapsed" | "shortcut"));
+    // The folded alt itself is the key for these forms; an added escape changes lookup.
+    let spelled = alt_source(alt, AltForm::Clause, !keyed);
     if keyed || !may_misread(alt) {
         return spelled;
     }
@@ -1262,7 +1265,7 @@ fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
         return spelled;
     }
     for form in [AltForm::Bare, AltForm::Unswapped, AltForm::Every] {
-        let candidate = alt_source(alt, form);
+        let candidate = alt_source(alt, form, !keyed);
         if candidate != spelled && reads_back_alt(w, &candidate, alt, tail) {
             return candidate;
         }
