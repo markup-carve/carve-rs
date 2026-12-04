@@ -11,6 +11,10 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+### Fixes
+
+- Keep the core inline span in a tabs fallback inside a claimed div (#5422).
+
 ## [0.2.0] - 2026-12-04
 
 Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
