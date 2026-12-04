@@ -37,6 +37,7 @@ mod writer_edge_space_6482;
 mod writer_empty_caption_7345;
 mod writer_empty_text_4609;
 mod writer_escape_rounds_7196;
+mod writer_escape_table_6579;
 mod writer_extension_follow_4750;
 mod writer_flattened_caption_5338;
 mod writer_fmt_cost_4849;

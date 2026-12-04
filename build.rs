@@ -1403,6 +1403,13 @@ fn gen_writer_escape(out: &mut String, table: &Value) {
             }
         }
     }
+    // Block images and display math are parser line-first predicates even though
+    // their escape contexts are not in the generic block group.
+    for predicate in arr(kind("line_first"), "predicates") {
+        if let Some(first) = s(predicate, "opener").bytes().next().filter(|&b| b < 128) {
+            line[usize::from(first)] = 1;
+        }
+    }
     let mut sources = BTreeSet::new();
     for name in ["smart_dash", "smart_punctuation_run", "smart_quote"] {
         for predicate in arr(kind(name), "predicates") {

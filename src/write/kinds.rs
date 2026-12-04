@@ -347,11 +347,13 @@ fn line_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
             })
             .map_or_else(Vec::new, |_| vec![at]);
     }
-    if value
-        .as_bytes()
-        .first()
-        .is_none_or(|&b| b >= 128 || crate::tables::WRITER_LINE_TRIGGERS[usize::from(b)] == 0)
-    {
+    if value.as_bytes().first().is_none_or(|&b| {
+        crate::tables::WRITER_LINE_TRIGGERS
+            .get(usize::from(b))
+            .copied()
+            .unwrap_or(0)
+            == 0
+    }) {
         return Vec::new();
     }
     vec![usize::from(value.starts_with("--"))]
@@ -377,7 +379,12 @@ fn mark_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
     let Some(&ch) = key.as_bytes().first() else {
         return Vec::new();
     };
-    if ch >= 128 || crate::tables::WRITER_INLINE_TRIGGERS[usize::from(ch)] == 0 {
+    if crate::tables::WRITER_INLINE_TRIGGERS
+        .get(usize::from(ch))
+        .copied()
+        .unwrap_or(0)
+        == 0
+    {
         return Vec::new();
     }
     let mark = key.get(1..).filter(|m| !m.is_empty());
