@@ -17,7 +17,11 @@ fn written(tree: &Value) -> (String, Vec<(String, Option<String>)>) {
 
 fn parsed(source: &str) -> Value {
     let tree = Carve::new().parse(source, &Options::default()).unwrap();
-    let opts = api::EncodeOptions { positions: false };
+    let opts = {
+        let mut value = api::EncodeOptions::default();
+        value.positions = false;
+        value
+    };
     serde_json::from_str(&api::encode_tree_with(&tree, opts)).unwrap()
 }
 

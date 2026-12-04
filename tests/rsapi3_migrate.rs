@@ -34,8 +34,12 @@ fn c2_a_178_migrate_clause_cases() {
         let id = c["id"].as_str().unwrap_or("");
         gate.case(id, || {
             let source = c["options"]["source"].as_str().map(str::to_string);
-            let migrated = api::migrate_tree_with(&c["tree"], &MigrateOptions { source })
-                .unwrap_or_else(|e| panic!("{}: {e}", c["id"]));
+            let migrated = api::migrate_tree_with(&c["tree"], &{
+                let mut value = MigrateOptions::default();
+                value.source = source;
+                value
+            })
+            .unwrap_or_else(|e| panic!("{}: {e}", c["id"]));
             let mut got: Value = serde_json::from_str(&api::encode_tree(&migrated.tree)).unwrap();
             let mut want = c["expected"]["tree"].clone();
             // C2-A-162: equality skips srcByteLength, and pos where the case states none.

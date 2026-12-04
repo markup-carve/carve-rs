@@ -99,9 +99,10 @@ fn c2_a_073_code_title_is_one_literal_text_node_even_when_empty() {
 
 #[test]
 fn c2_h_016_table_panel_carries_source_line() {
-    let opts = Options {
-        source_lines: true,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.source_lines = true;
+        value
     };
     let html = render(
         ":::: figure\n![a](a.png)\n^ First\n\n| t |\n^ Second\n::::",
@@ -262,9 +263,10 @@ fn c2_h_165_whole_block_degradation_uses_code_and_math_values() {
 #[test]
 fn c2_h_126_social_template_respects_profile_and_encoding() {
     let mut options = Options::default();
-    options.social = Some(carve::options::Social {
-        mention_url: Some("https://x.org/u/{name}".into()),
-        ..Default::default()
+    options.social = Some({
+        let mut value = carve::options::Social::default();
+        value.mention_url = Some("https://x.org/u/{name}".into());
+        value
     });
     assert_eq!(
         render("@ann.b and #topic", &options),
@@ -302,9 +304,10 @@ fn c2_i_118_capped_bracket_opener_never_takes_a_closer() {
 
 #[test]
 fn c2_h_178_roundtrip_abbreviation_runs_keep_every_definition() {
-    let options = Options {
-        roundtrip: true,
-        ..Options::default()
+    let options = {
+        let mut value = Options::default();
+        value.roundtrip = true;
+        value
     };
     let src = "*[A]: First\n*[A]: Second\n*[U]: Unused\n\nA.";
     let html = render(src, &options);
@@ -316,9 +319,10 @@ fn c2_h_178_roundtrip_abbreviation_runs_keep_every_definition() {
 
 #[test]
 fn c2_h_179_abbreviation_template_writes_attrs_and_escapes_text() {
-    let options = Options {
-        roundtrip: true,
-        ..Options::default()
+    let options = {
+        let mut value = Options::default();
+        value.roundtrip = true;
+        value
     };
     let html = render("{#x .c}\n*[A]: R&D <research> \"and\"\n\nA.", &options);
     assert!(html.starts_with(
@@ -562,17 +566,19 @@ fn c2_b_040_uppercase_roman_marker_needs_two_spaces() {
 #[test]
 fn c2_a_109_heading_ids_are_read_by_resolution() {
     let arena = carve::Arena::new();
-    let off = Options {
-        heading_ids: carve::options::HeadingIds::Off,
-        ..Options::default()
+    let off = {
+        let mut value = Options::default();
+        value.heading_ids = carve::options::HeadingIds::Off;
+        value
     };
     let doc = carve::parse_resolved_in("# Mixed Name", &off, &arena).unwrap();
     let t: serde_json::Value = serde_json::from_str(&carve::to_json(&doc)).unwrap();
     assert!(t["children"][0].get("generatedId").is_none());
 
-    let lower = Options {
-        heading_ids: carve::options::HeadingIds::Lower,
-        ..Options::default()
+    let lower = {
+        let mut value = Options::default();
+        value.heading_ids = carve::options::HeadingIds::Lower;
+        value
     };
     let doc = carve::parse_resolved_in("# Mixed Name", &lower, &arena).unwrap();
     let t: serde_json::Value = serde_json::from_str(&carve::to_json(&doc)).unwrap();
@@ -715,18 +721,20 @@ fn c2_b_108_comment_fence_keeps_blank_body_spaces() {
 
 #[test]
 fn c2_h_165_degraded_raw_inline_uses_plain_value() {
-    let opts = Options {
-        profile: carve::options::Profile::Comment,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = carve::options::Profile::Comment;
+        value
     };
     assert_eq!(render("a `<br>`{=html} b", &opts), "<p>a &lt;br&gt; b</p>");
 }
 
 #[test]
 fn c2_h_165_degraded_table_omits_span_mark_cells() {
-    let opts = Options {
-        profile: carve::options::Profile::Minimal,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = carve::options::Profile::Minimal;
+        value
     };
     assert_eq!(render("| 1 | 2 | < |", &opts), "<p>1 | 2</p>");
 }

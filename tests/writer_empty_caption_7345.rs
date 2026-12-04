@@ -35,10 +35,11 @@ fn host_at(value: &mut Value, kind: &str, path: &str) -> Option<String> {
 
 fn with_empty_caption(source: &str, kind: &str) -> (String, Vec<String>, String, String) {
     let tree = api::parse(source, &Options::default()).unwrap();
-    let mut value: Value = serde_json::from_str(&api::encode_tree_with(
-        &tree,
-        EncodeOptions { positions: false },
-    ))
+    let mut value: Value = serde_json::from_str(&api::encode_tree_with(&tree, {
+        let mut value = EncodeOptions::default();
+        value.positions = false;
+        value
+    }))
     .unwrap();
     let baseline = written(&value).0;
     let path = host_at(&mut value, kind, "").unwrap_or_else(|| panic!("no host {kind}: {value}"));

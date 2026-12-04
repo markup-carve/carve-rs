@@ -6,9 +6,10 @@ use serde_json::{Value, json};
 
 fn export(source: &str, roundtrip: bool) -> (String, Vec<String>) {
     let tree = api::parse(source, &Options::default()).unwrap();
-    let options = ExportOptions {
-        roundtrip,
-        ..ExportOptions::default()
+    let options = {
+        let mut value = ExportOptions::default();
+        value.roundtrip = roundtrip;
+        value
     };
     let result = export::to_markdown(&tree, &options).unwrap();
     let codes = result.diagnostics.iter().map(|d| d.code.clone()).collect();
@@ -161,9 +162,10 @@ fn carries_1000_varied_admonitions_through_gfm_import() {
 #[test]
 fn only_the_markdown_export_reads_roundtrip() {
     let tree = api::parse("::: note\nBody.\n:::\n", &Options::default()).unwrap();
-    let options = ExportOptions {
-        roundtrip: true,
-        ..ExportOptions::default()
+    let options = {
+        let mut value = ExportOptions::default();
+        value.roundtrip = true;
+        value
     };
     assert!(export::to_plain_text(&tree, &options).is_err());
     assert!(export::to_ansi(&tree, &options).is_err());

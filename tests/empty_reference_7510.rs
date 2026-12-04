@@ -36,13 +36,11 @@ fn an_element_that_defines_nothing_is_inline() {
 #[test]
 fn a_reference_with_a_denied_destination_reads_back() {
     let html = Carve::new()
-        .render(
-            "[t][k] ![i][k] [k][]\n\n[k]: javascript:a\n",
-            &Options {
-                roundtrip: true,
-                ..Options::default()
-            },
-        )
+        .render("[t][k] ![i][k] [k][]\n\n[k]: javascript:a\n", &{
+            let mut value = Options::default();
+            value.roundtrip = true;
+            value
+        })
         .expect("render");
     check(&html, "[t]() ![i]() [k]()\n", &[IGNORED; 3]);
 }

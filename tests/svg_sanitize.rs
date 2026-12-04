@@ -17,18 +17,20 @@ fn options(value: &Value) -> SanitizeSvgOptions {
             .collect()
     };
     let policy = &value["urlPolicy"];
-    SanitizeSvgOptions {
-        allow_style: flag("allowStyle"),
-        allow_links: flag("allowLinks"),
-        allow_animation: flag("allowAnimation"),
-        allow_external_images: flag("allowExternalImages"),
-        url_policy: if policy.get("allow").is_some() {
+    {
+        let mut value = SanitizeSvgOptions::default();
+        value.allow_style = flag("allowStyle");
+        value.allow_links = flag("allowLinks");
+        value.allow_animation = flag("allowAnimation");
+        value.allow_external_images = flag("allowExternalImages");
+        value.url_policy = if policy.get("allow").is_some() {
             Some(UrlPolicy::Allow(list(&policy["allow"])))
         } else if policy.get("deny").is_some() {
             Some(UrlPolicy::Deny(list(&policy["deny"])))
         } else {
             None
-        },
+        };
+        value
     }
 }
 
@@ -81,10 +83,10 @@ fn output_equals_carve_php_on_its_parity_rows() {
 fn script_is_dropped_with_its_subtree() {
     assert_eq!(
         sanitize("<svg><script>alert(1)</script><circle r=\"5\"/></svg>"),
-        SanitizeResult {
-            svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"5\"/></svg>".into(),
-            ok: true,
-        }
+        SanitizeResult::new(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"5\"/></svg>",
+            true
+        )
     );
 }
 
@@ -113,9 +115,10 @@ fn root_xmlns_attributes_are_replaced_by_name() {
 #[test]
 fn style_with_a_css_image_function_is_dropped() {
     // carve#6760: C2-H-162 blanks these in the core renderer.
-    let opts = SanitizeSvgOptions {
-        allow_style: true,
-        ..SanitizeSvgOptions::default()
+    let opts = {
+        let mut value = SanitizeSvgOptions::default();
+        value.allow_style = true;
+        value
     };
     for style in [
         "cursor:image-set(\"https://e.example/p.png\" 1x),auto",
@@ -139,9 +142,10 @@ fn style_with_a_css_image_function_is_dropped() {
 #[test]
 fn an_href_animation_keeps_only_local_references() {
     // carve#6761.
-    let opts = SanitizeSvgOptions {
-        allow_animation: true,
-        ..SanitizeSvgOptions::default()
+    let opts = {
+        let mut value = SanitizeSvgOptions::default();
+        value.allow_animation = true;
+        value
     };
     assert_eq!(
         kept(
@@ -163,10 +167,11 @@ fn an_href_animation_keeps_only_local_references() {
 
 #[test]
 fn url_policy_allow_list_limits_link_schemes() {
-    let opts = SanitizeSvgOptions {
-        allow_links: true,
-        url_policy: Some(UrlPolicy::Allow(vec!["HTTPS".into()])),
-        ..SanitizeSvgOptions::default()
+    let opts = {
+        let mut value = SanitizeSvgOptions::default();
+        value.allow_links = true;
+        value.url_policy = Some(UrlPolicy::Allow(vec!["HTTPS".into()]));
+        value
     };
     assert_eq!(
         kept(
@@ -190,10 +195,7 @@ fn malformed_input_is_refused() {
     ] {
         assert_eq!(
             sanitize(source),
-            SanitizeResult {
-                svg: String::new(),
-                ok: false
-            },
+            SanitizeResult::new(String::new(), false),
             "{source}"
         );
     }
@@ -232,10 +234,10 @@ fn output_holds_only_xml_characters() {
     // carve#6764.
     assert_eq!(
         sanitize("<svg><text>&#0;</text><text>a&#x1;b</text></svg>"),
-        SanitizeResult {
-            svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>&amp;#0;</text><text>a&amp;#x1;b</text></svg>".into(),
-            ok: true,
-        }
+        SanitizeResult::new(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><text>&amp;#0;</text><text>a&amp;#x1;b</text></svg>",
+            true
+        )
     );
     assert_eq!(
         sanitize(
@@ -257,9 +259,10 @@ fn output_holds_only_xml_characters() {
 #[test]
 fn camel_case_animation_elements_are_kept() {
     // carve#6765.
-    let opts = SanitizeSvgOptions {
-        allow_animation: true,
-        ..SanitizeSvgOptions::default()
+    let opts = {
+        let mut value = SanitizeSvgOptions::default();
+        value.allow_animation = true;
+        value
     };
     let source = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect><animateTransform attributeName=\"transform\" type=\"rotate\" from=\"0\" to=\"360\" dur=\"1s\"/><animateMotion dur=\"1s\"/></rect></svg>";
     assert_eq!(kept(source, &opts), source);
@@ -274,10 +277,7 @@ fn an_attribute_without_a_value_is_dropped() {
     // carve#6774.
     assert_eq!(
         sanitize("<svg id/>"),
-        SanitizeResult {
-            svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"/>".into(),
-            ok: true,
-        }
+        SanitizeResult::new("<svg xmlns=\"http://www.w3.org/2000/svg\"/>", true)
     );
     assert_eq!(
         sanitize("<svg><rect width fill/></svg>").svg,
@@ -290,17 +290,14 @@ fn an_empty_prefixed_namespace_declaration_is_dropped() {
     // carve#6779: Namespaces in XML 1.0 forbids undeclaring a prefix.
     assert_eq!(
         sanitize("<svg xmlns:xlink=\"\"><rect/></svg>"),
-        SanitizeResult {
-            svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>".into(),
-            ok: true,
-        }
+        SanitizeResult::new(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>",
+            true
+        )
     );
     assert_eq!(
         sanitize("<svg><g xmlns:xlink=''/></svg>"),
-        SanitizeResult {
-            svg: "<svg xmlns=\"http://www.w3.org/2000/svg\"><g/></svg>".into(),
-            ok: true,
-        }
+        SanitizeResult::new("<svg xmlns=\"http://www.w3.org/2000/svg\"><g/></svg>", true)
     );
     assert_eq!(
         sanitize("<svg XMLNS:XLINK='' id=\"a\"><g xmlns:xlink = ''></g></svg>").svg,
@@ -325,10 +322,10 @@ fn the_xlink_prefix_is_bound_on_the_root() {
     // carve#6782: a written xlink:href with no xmlns:xlink in scope.
     assert_eq!(
         sanitize("<svg><use xlink:href=\"#a\"/></svg>"),
-        SanitizeResult {
-            svg: format!("{OPEN}{XLINK_DECL}><use xlink:href=\"#a\"/></svg>"),
-            ok: true,
-        }
+        SanitizeResult::new(
+            format!("{OPEN}{XLINK_DECL}><use xlink:href=\"#a\"/></svg>"),
+            true
+        )
     );
     let cases = [
         (
@@ -379,10 +376,7 @@ fn a_prefixed_name_in_another_spelling_is_dropped() {
     // carve#6783: only lower-case xmlns: declares, and prefixes are case-sensitive.
     assert_eq!(
         sanitize("<svg XMLNS:XLINK=\"http://www.w3.org/1999/xlink\"><rect/></svg>"),
-        SanitizeResult {
-            svg: format!("{OPEN}><rect/></svg>"),
-            ok: true,
-        }
+        SanitizeResult::new(format!("{OPEN}><rect/></svg>"), true)
     );
     assert_eq!(
         sanitize(
@@ -399,10 +393,7 @@ fn a_namespace_declaration_with_whitespace_is_dropped() {
     // literal or as a reference.
     assert_eq!(
         sanitize("<svg xmlns:xlink=\" \"><rect/></svg>"),
-        SanitizeResult {
-            svg: format!("{OPEN}><rect/></svg>"),
-            ok: true,
-        }
+        SanitizeResult::new(format!("{OPEN}><rect/></svg>"), true)
     );
     let values = [
         "\t",
@@ -428,10 +419,7 @@ fn a_namespace_declaration_with_whitespace_is_dropped() {
     for value in values {
         assert_eq!(
             sanitize(&format!("<svg><g xmlns:xlink=\"{value}\"/></svg>")),
-            SanitizeResult {
-                svg: format!("{OPEN}><g/></svg>"),
-                ok: true,
-            },
+            SanitizeResult::new(format!("{OPEN}><g/></svg>"), true),
             "{value:?}"
         );
     }
@@ -447,10 +435,7 @@ fn a_child_default_namespace_with_whitespace_is_dropped() {
     // legal undeclaration, but carve#6867 drops the now-foreign child.
     assert_eq!(
         sanitize("<svg><g xmlns=\" \"><rect/></g><g xmlns=\"&#160;urn:x\"/></svg>"),
-        SanitizeResult {
-            svg: format!("{OPEN}><g><rect/></g><g/></svg>"),
-            ok: true,
-        }
+        SanitizeResult::new(format!("{OPEN}><g><rect/></g><g/></svg>"), true)
     );
     let values = [
         " ",
@@ -490,10 +475,7 @@ fn a_child_default_namespace_with_whitespace_is_dropped() {
         for (shape, want) in shapes {
             assert_eq!(
                 sanitize(&format!("<svg>{}</svg>", shape.replace("%s", value))),
-                SanitizeResult {
-                    svg: format!("{OPEN}>{want}</svg>"),
-                    ok: true,
-                },
+                SanitizeResult::new(format!("{OPEN}>{want}</svg>"), true),
                 "{value:?} in {shape}"
             );
         }

@@ -15,9 +15,10 @@ fn html(source: &str, bundle: Bundle) -> String {
 }
 
 fn static_mode() -> Options {
-    Options {
-        mode: Mode::Static,
-        ..Options::default()
+    {
+        let mut value = Options::default();
+        value.mode = Mode::Static;
+        value
     }
 }
 

@@ -30,9 +30,10 @@ fn admonitions_beyond_the_block_cap_are_refused() {
 
 #[test]
 fn raw_html_figures_beyond_the_block_cap_are_refused() {
-    let options = ImportOptions {
-        raw_html: true,
-        ..ImportOptions::default()
+    let options = {
+        let mut value = ImportOptions::default();
+        value.raw_html = true;
+        value
     };
     let err =
         api::import_document(&nested("<figure><p>a</p>", "</figure>", 201), &options).unwrap_err();

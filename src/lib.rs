@@ -739,6 +739,7 @@ pub fn render(input: &str, opts: &Options) -> String {
 #[doc(hidden)]
 /// Why a render returned no output.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RenderError {
     /// C2-H-163: the input is longer than the profile's `max_length` bytes.
     TooLong { profile: &'static str, limit: usize },
@@ -1363,6 +1364,7 @@ fn render_parts(
 #[doc(hidden)]
 /// The HTML of a render and the findings of its parse and its render.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct Rendered {
     pub html: String,
     pub diagnostics: Vec<diagnostic::Diagnostic>,

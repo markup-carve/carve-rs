@@ -6,9 +6,10 @@ use carve::api::{self, Options, Profile};
 
 /// `(start offset, construct)` of each profile report.
 fn reports(input: &str, profile: Profile) -> Vec<(usize, String)> {
-    let o = Options {
-        profile,
-        ..Options::default()
+    let o = {
+        let mut value = Options::default();
+        value.profile = profile;
+        value
     };
     let r = api::render_with_diagnostics(input, &o).unwrap();
     r.diagnostics

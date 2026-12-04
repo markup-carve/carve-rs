@@ -35,10 +35,11 @@ fn figure_nesting_cases_import_as_the_spec_states() {
         let imported = api::import_document(html, &ImportOptions::default())
             .unwrap_or_else(|e| panic!("{id}: refused: {e}"));
         if let Some(want) = expected.get("children") {
-            let got = parse_json(&api::encode_tree_with(
-                &imported.tree,
-                api::EncodeOptions { positions: false },
-            ))["children"]
+            let got = parse_json(&api::encode_tree_with(&imported.tree, {
+                let mut value = api::EncodeOptions::default();
+                value.positions = false;
+                value
+            }))["children"]
                 .clone();
             assert_eq!(sorted(want), sorted(&got), "{id} children");
         }

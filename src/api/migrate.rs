@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 
 /// The options of [`migrate_tree_with`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MigrateOptions {
     /// The source the tree was parsed from: 0.1 offsets count code points,
     /// and with the source they are converted to UTF-8 bytes (C2-A-141).
@@ -19,6 +20,7 @@ pub struct MigrateOptions {
 
 /// The migrated tree, the envelope when the input was one, and the losses.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Migrated {
     pub tree: Tree,
     /// The JSON text of the 2.0 envelope, for an input envelope.

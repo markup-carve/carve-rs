@@ -25,9 +25,10 @@ fn shape(source: &str) -> Value {
 #[test]
 fn consumed_attribute_line_escapes_each_brace_line_of_the_paragraph() {
     for normalize in [false, true] {
-        let options = WriteOptions {
-            normalize,
-            ..WriteOptions::default()
+        let options = {
+            let mut value = WriteOptions::default();
+            value.normalize = normalize;
+            value
         };
         for (source, expected) in [
             ("\\{a}\n{b} y\n", "\\{a}\n\\{b} y\n"),

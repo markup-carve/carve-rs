@@ -43,6 +43,7 @@ pub const SMART_QUOTE_LOCALES: &[(&str, QuoteCharacters)] = &[
 
 /// The options of [`smart_quotes`]; a glyph given here replaces the locale's.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct SmartQuotesOptions {
     /// Exact locale, then its language; an unknown locale uses English.
     pub locale: Option<String>,

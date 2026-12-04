@@ -23,9 +23,10 @@ fn render_text_and_bytes() {
 
 #[test]
 fn render_refuses_an_input_over_the_profile_length() {
-    let o = Options {
-        profile: Profile::Minimal,
-        ..opts()
+    let o = {
+        let mut value = opts();
+        value.profile = Profile::Minimal;
+        value
     };
     let long = "a".repeat(10_001);
     let err = api::render(long.as_str(), &o).unwrap_err();
@@ -53,10 +54,11 @@ fn render_with_diagnostics_reports_parse_entries() {
 
 #[test]
 fn strict_losses_refuse_source_render_but_return_a_diagnostic_record() {
-    let o = Options {
-        profile: Profile::Minimal,
-        strict_losses: true,
-        ..opts()
+    let o = {
+        let mut value = opts();
+        value.profile = Profile::Minimal;
+        value.strict_losses = true;
+        value
     };
     let err = api::render("# Heading", &o).unwrap_err();
     assert!(matches!(&err, Error::Render { codes } if !codes.is_empty()));
@@ -76,10 +78,11 @@ fn strict_losses_refuse_source_render_but_return_a_diagnostic_record() {
 #[test]
 fn strict_diagnostic_render_keeps_unallowed_losses_and_counts_capped_losses() {
     let source = "[a](javascript:x)\n\nb `c`{=latex}\n";
-    let o = Options {
-        strict_losses: true,
-        allow_losses: vec!["destination-denied".into()],
-        ..opts()
+    let o = {
+        let mut value = opts();
+        value.strict_losses = true;
+        value.allow_losses = vec!["destination-denied".into()];
+        value
     };
     let result = api::render_with_diagnostics(source, &o).unwrap();
     assert_eq!(result.html, "");
@@ -91,10 +94,11 @@ fn strict_diagnostic_render_keeps_unallowed_losses_and_counts_capped_losses() {
             .any(|entry| { entry.code == "raw-format-dropped" && entry.severity == "error" })
     );
 
-    let capped = Options {
-        strict_losses: true,
-        max_losses: 0,
-        ..opts()
+    let capped = {
+        let mut value = opts();
+        value.strict_losses = true;
+        value.max_losses = 0;
+        value
     };
     let result = api::render_with_diagnostics("[a](javascript:x)\n", &capped).unwrap();
     assert_eq!(result.html, "");
@@ -144,7 +148,11 @@ fn parse_bytes_keeps_input_offsets() {
 fn positions_off_drops_pos() {
     let tree = api::parse("*a*", &opts()).unwrap();
     let with = api::encode_tree_with(&tree, EncodeOptions::default());
-    let without = api::encode_tree_with(&tree, EncodeOptions { positions: false });
+    let without = api::encode_tree_with(&tree, {
+        let mut value = EncodeOptions::default();
+        value.positions = false;
+        value
+    });
     assert!(with.contains("\"pos\""));
     assert!(!without.contains("\"pos\""));
     api::decode_tree(&without).unwrap();
@@ -202,9 +210,10 @@ fn include_cause_entries_are_capped_at_one_hundred() {
 
 fn include_options(dir: &std::path::Path) -> Options {
     let resolver = carve::include::fs::resolver(dir).unwrap();
-    Options {
-        includes: Some(carve::include::Includes::new(resolver)),
-        ..opts()
+    {
+        let mut value = opts();
+        value.includes = Some(carve::include::Includes::new(resolver));
+        value
     }
 }
 
@@ -250,9 +259,10 @@ fn lint_returns_the_record_and_validates_options() {
     let mut bad = LintOptions::default();
     bad.rules.insert("duplicate-id".into(), "maybe".into());
     assert!(api::lint("x", &bad).is_err());
-    let bad = LintOptions {
-        platforms: vec!["gitlab".into()],
-        ..LintOptions::default()
+    let bad = {
+        let mut value = LintOptions::default();
+        value.platforms = vec!["gitlab".into()];
+        value
     };
     assert!(matches!(api::lint("x", &bad), Err(Error::Option { .. })));
 }
@@ -274,9 +284,11 @@ impl Writer for Upper {
     }
 
     fn write(&self, tree: &Tree, _opts: &WriteOptions) -> Result<Written, Error> {
-        Ok(Written {
-            output: format!("{} nodes", tree.document().children.len()),
-            diagnostics: Vec::new(),
+        Ok({
+            let mut value = Written::default();
+            value.output = format!("{} nodes", tree.document().children.len());
+            value.diagnostics = Vec::new();
+            value
         })
     }
 }
@@ -324,12 +336,14 @@ fn the_html_writer_renders_the_tree() {
 #[test]
 fn the_html_writer_reports_strict_render_losses_as_errors() {
     let tree = api::parse("[a](javascript:x)", &opts()).unwrap();
-    let options = WriteOptions {
-        render: Options {
-            strict_losses: true,
-            ..opts()
-        },
-        ..WriteOptions::default()
+    let options = {
+        let mut value = WriteOptions::default();
+        value.render = {
+            let mut value = opts();
+            value.strict_losses = true;
+            value
+        };
+        value
     };
     let written = Carve::new().write_to("html", &tree, &options).unwrap();
     assert_eq!(written.output, "");
@@ -343,15 +357,19 @@ fn the_html_writer_reports_strict_render_losses_as_errors() {
 
 #[test]
 fn extension_registration_refuses_a_bad_declaration() {
-    let ext = |name: &str, version: &str| Extension {
-        declaration: ExtensionDeclaration {
-            name: name.into(),
-            version: version.into(),
-            required: false,
-            slots: Vec::new(),
-        },
-        renderers: Vec::new(),
-        transform: None,
+    let ext = |name: &str, version: &str| {
+        let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", ""));
+        value.declaration = {
+            let mut value = ExtensionDeclaration::new("", "");
+            value.name = name.into();
+            value.version = version.into();
+            value.required = false;
+            value.slots = Vec::new();
+            value
+        };
+        value.renderers = Vec::new();
+        value.transform = None;
+        value
     };
     let mut carve = Carve::new();
     carve.register_extension(ext("ex.box", "1")).unwrap();

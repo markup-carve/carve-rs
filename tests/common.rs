@@ -152,12 +152,14 @@ pub fn options_of(opts: &Value) -> Options {
         o.url_policy = carve::options::UrlPolicy::Allow(allow);
     }
     if let Some(s) = opts["social"].as_object() {
-        o.social = Some(carve::options::Social {
-            mention_url: s
+        o.social = Some({
+            let mut value = carve::options::Social::default();
+            value.mention_url = s
                 .get("mentionUrl")
                 .and_then(Value::as_str)
-                .map(str::to_owned),
-            tag_url: s.get("tagUrl").and_then(Value::as_str).map(str::to_owned),
+                .map(str::to_owned);
+            value.tag_url = s.get("tagUrl").and_then(Value::as_str).map(str::to_owned);
+            value
         });
     }
     o

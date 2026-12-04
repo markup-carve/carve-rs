@@ -247,6 +247,7 @@ const NAMED_REFS: &[(&str, &str)] = &[
 /// The options of [`sanitize_svg`]; every flag defaults to off.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
+#[non_exhaustive]
 pub struct SanitizeSvgOptions {
     /// Keep the `style` attribute when its value cannot fetch or execute. The
     /// `<style>` element is always dropped.
@@ -265,12 +266,24 @@ pub struct SanitizeSvgOptions {
 
 /// The result of [`sanitize_svg`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SanitizeResult {
     /// The sanitized SVG; empty when `ok` is false.
     pub svg: String,
     /// True when the input is one well-formed `<svg>` root. When false, show
     /// the source as text, never the input.
     pub ok: bool,
+}
+
+impl SanitizeResult {
+    /// A sanitization result with its output and validity flag.
+    #[must_use]
+    pub fn new(svg: impl Into<String>, ok: bool) -> Self {
+        Self {
+            svg: svg.into(),
+            ok,
+        }
+    }
 }
 
 /// Sanitizes an SVG source string. The output holds no `<script>`,

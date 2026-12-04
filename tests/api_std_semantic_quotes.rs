@@ -11,9 +11,10 @@ fn html_with(source: &str, bundle: Bundle, opts: &Options) -> String {
 }
 
 fn smart() -> Options {
-    Options {
-        smart_typography: true,
-        ..Options::default()
+    {
+        let mut value = Options::default();
+        value.smart_typography = true;
+        value
     }
 }
 
@@ -22,16 +23,18 @@ fn quotes(source: &str, options: &SmartQuotesOptions) -> String {
 }
 
 fn locale(name: &str) -> SmartQuotesOptions {
-    SmartQuotesOptions {
-        locale: Some(name.into()),
-        ..SmartQuotesOptions::default()
+    {
+        let mut value = SmartQuotesOptions::default();
+        value.locale = Some(name.into());
+        value
     }
 }
 
 fn lint_codes(source: &str, extensions: &[&str]) -> Vec<String> {
-    let opts = LintOptions {
-        extensions: extensions.iter().map(|e| (*e).to_string()).collect(),
-        ..LintOptions::default()
+    let opts = {
+        let mut value = LintOptions::default();
+        value.extensions = extensions.iter().map(|e| (*e).to_string()).collect();
+        value
     };
     api::lint(source, &opts)
         .unwrap()
@@ -84,9 +87,10 @@ fn smart_quotes_write_the_locale_quotes_and_apostrophes() {
         quotes("\"Hi\" it's 'x'", &locale("de")),
         "<p>„Hi“ it’s ‚x‘</p>"
     );
-    let off = Options {
-        smart_typography: false,
-        ..Options::default()
+    let off = {
+        let mut value = Options::default();
+        value.smart_typography = false;
+        value
     };
     let plain = html_with("\"Hi\"", extensions::smart_quotes(&locale("de")), &off);
     assert_eq!(plain, "<p>\"Hi\"</p>");
@@ -97,9 +101,10 @@ fn smart_quotes_use_the_exact_locale_then_its_language_then_english() {
     assert_eq!(quotes("\"a\"", &locale("de_CH")), "<p>«a»</p>");
     assert_eq!(quotes("\"a\"", &locale("fr-CA")), "<p>«&nbsp;a&nbsp;»</p>");
     assert_eq!(quotes("\"a\"", &locale("xx")), "<p>“a”</p>");
-    let close = SmartQuotesOptions {
-        close_double_quote: Some("!".into()),
-        ..SmartQuotesOptions::default()
+    let close = {
+        let mut value = SmartQuotesOptions::default();
+        value.close_double_quote = Some("!".into());
+        value
     };
     assert_eq!(quotes("\"a\"", &close), "<p>“a!</p>");
 }

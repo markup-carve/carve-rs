@@ -279,9 +279,10 @@ fn assert_clean(how: &str, written: &api::Written) {
 
 #[test]
 fn format_parses_with_the_enabled_tabs_matcher() {
-    let with_option = api::WriteOptions {
-        extensions: vec!["carve.tabs".into()],
-        ..api::WriteOptions::default()
+    let with_option = {
+        let mut value = api::WriteOptions::default();
+        value.extensions = vec!["carve.tabs".into()];
+        value
     };
     let plain = api::Carve::new();
     assert_clean(

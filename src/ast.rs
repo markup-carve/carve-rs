@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 /// of every position; a value past `u32::MAX` saturates (see [`Pos::at`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Pos {
     pub start_line: u32,
     pub end_line: u32,
@@ -45,6 +46,7 @@ fn empty<T>(s: &&[T]) -> bool {
 
 /// `attrs` of a node (C2-A-032): id, classes and the ordered key pairs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Attrs<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<&'a str>,
@@ -87,6 +89,7 @@ impl<'a> Attrs<'a> {
 
 /// `list.marker` (C2-A-054, C2-A-056).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Marker<'a> {
     pub kind: &'a str,
     #[serde(rename = "char", skip_serializing_if = "Option::is_none")]
@@ -115,6 +118,7 @@ impl Marker<'_> {
 
 /// `list_item.task` (C2-A-060).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Task<'a> {
     pub mark: &'a str,
 }
@@ -373,6 +377,7 @@ pub mod owned {
     /// `attrs` of a node (C2-A-032): id, classes and the ordered key pairs.
     #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
+    #[non_exhaustive]
     pub struct Attrs {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub id: Option<String>,
@@ -520,6 +525,7 @@ pub mod owned {
     /// `list.marker` (C2-A-054, C2-A-056).
     #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
+    #[non_exhaustive]
     pub struct Marker {
         pub kind: String,
         #[serde(rename = "char", default, skip_serializing_if = "Option::is_none")]
@@ -535,6 +541,7 @@ pub mod owned {
     /// `list_item.task` (C2-A-060).
     #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
+    #[non_exhaustive]
     pub struct Task {
         pub mark: String,
     }
@@ -580,6 +587,7 @@ pub mod owned {
 
 /// One node-bearing slot of a node, for [`Node::for_each_slot_mut`].
 #[allow(clippy::mut_mut)] // a list slot is replaced by a rebuilt slice, so its reference is lent mutably
+#[non_exhaustive]
 pub enum SlotMut<'s, 'a> {
     List(&'s mut &'a mut [Node<'a>]),
     One(&'s mut Node<'a>),

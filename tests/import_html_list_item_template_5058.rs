@@ -4,9 +4,10 @@
 use carve::api::{ImportOptions, import_document};
 
 fn import(html: &str, list_table: bool) -> carve::api::Imported {
-    let opts = ImportOptions {
-        list_table,
-        ..ImportOptions::default()
+    let opts = {
+        let mut value = ImportOptions::default();
+        value.list_table = list_table;
+        value
     };
     import_document(html, &opts).expect("HTML import")
 }
@@ -57,10 +58,11 @@ fn empty_item_in_a_list_table_cell_holds_the_empty_comment() {
         import(input, true).source,
         "::: list-table\n- - - %%\n\n    b\n:::\n"
     );
-    let cell = carve::api::encode_tree_with(
-        &import(input, false).tree,
-        carve::api::EncodeOptions { positions: false },
-    );
+    let cell = carve::api::encode_tree_with(&import(input, false).tree, {
+        let mut value = carve::api::EncodeOptions::default();
+        value.positions = false;
+        value
+    });
     assert!(
         cell.contains(
             r#"{"children":[{"form":"line","type":"comment","value":""}],"type":"list_item"}"#

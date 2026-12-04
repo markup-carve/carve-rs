@@ -56,9 +56,10 @@ fn cc_1261_max_losses_caps_the_import_record() {
 
 #[test]
 fn loss_options_in_rust() {
-    let limits = LossOptions {
-        max_losses: 0,
-        ..LossOptions::default()
+    let limits = {
+        let mut value = LossOptions::default();
+        value.max_losses = 0;
+        value
     };
     let imported = api::Carve::default()
         .import_document_with("<p>a<wbr>b</p>", &ImportOptions::default(), &limits)

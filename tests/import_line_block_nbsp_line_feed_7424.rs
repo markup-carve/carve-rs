@@ -14,7 +14,13 @@ fn no_break_space_run_before_a_line_feed_keeps_its_hard_break() {
     assert_eq!(got.source, "::: |\na  \\\nb\n:::\n");
     assert!(got.diagnostics.is_empty());
     let br = import(&format!("{OPEN}<p>a&nbsp;&nbsp;<br>b</p></div>"));
-    let tree = |t| api::encode_tree_with(t, api::EncodeOptions { positions: false });
+    let tree = |t| {
+        api::encode_tree_with(t, {
+            let mut value = api::EncodeOptions::default();
+            value.positions = false;
+            value
+        })
+    };
     assert_eq!(tree(&got.tree), tree(&br.tree));
 }
 

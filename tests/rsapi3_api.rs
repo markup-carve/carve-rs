@@ -230,13 +230,11 @@ fn heading_id() {
         &json!({"call": "headingId", "text": "Héllo Wörld", "options": {"headingIds": "ascii-lower"}}),
     );
     assert_eq!(id["ok"]["id"], "hello-world");
-    let html = api::render(
-        "# Héllo Wörld",
-        &Options {
-            heading_ids: HeadingIds::AsciiLower,
-            ..Options::default()
-        },
-    )
+    let html = api::render("# Héllo Wörld", &{
+        let mut value = Options::default();
+        value.heading_ids = HeadingIds::AsciiLower;
+        value
+    })
     .unwrap();
     assert!(html.contains("id=\"hello-world\""), "{html}");
     let off = reply(&json!({"call": "headingId", "text": "x", "options": {"headingIds": "off"}}));

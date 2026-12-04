@@ -10,9 +10,10 @@ use serde_json::Value;
 const MATHML: &str = "<p><math display=\"block\"><semantics><mi>x</mi><annotation encoding=\"application/x-tex\">a\n  b</annotation></semantics></math></p>";
 
 fn import(input: &str, format: ImportFormat) -> api::Imported {
-    let opts = ImportOptions {
-        math: format != ImportFormat::Html,
-        ..ImportOptions::default()
+    let opts = {
+        let mut value = ImportOptions::default();
+        value.math = format != ImportFormat::Html;
+        value
     };
     Carve::new()
         .import_from(input, format, &opts, &LossOptions::default())
@@ -20,10 +21,11 @@ fn import(input: &str, format: ImportFormat) -> api::Imported {
 }
 
 fn children(tree: &api::Tree) -> Value {
-    parse_json(&api::encode_tree_with(
-        tree,
-        api::EncodeOptions { positions: false },
-    ))["children"]
+    parse_json(&api::encode_tree_with(tree, {
+        let mut value = api::EncodeOptions::default();
+        value.positions = false;
+        value
+    }))["children"]
         .clone()
 }
 

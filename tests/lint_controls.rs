@@ -124,9 +124,10 @@ fn c2_i_080_c2_i_081_unresolved_reference_message_variants() {
 
 #[test]
 fn c2_b_195_comment_fence_with_attached_attributes() {
-    let options = LintOptions {
-        upgrade: true,
-        ..LintOptions::default()
+    let options = {
+        let mut value = LintOptions::default();
+        value.upgrade = true;
+        value
     };
     let findings = lint("{.c}\n%%%\nhidden\n%%%\npara", &options);
     assert!(
@@ -138,9 +139,10 @@ fn c2_b_195_comment_fence_with_attached_attributes() {
 
 #[test]
 fn c2_b_154_heading_continues_across_comment() {
-    let options = LintOptions {
-        upgrade: true,
-        ..LintOptions::default()
+    let options = {
+        let mut value = LintOptions::default();
+        value.upgrade = true;
+        value
     };
     let findings = lint("= Title\n%% note\n  continues", &options);
     assert!(
@@ -198,9 +200,10 @@ fn c2_b_090_glued_valid_attributes_are_not_malformed() {
 
 #[test]
 fn c2_w_111_deprecated_bare_marks_do_not_start_inside_runs() {
-    let options = LintOptions {
-        upgrade: true,
-        ..LintOptions::default()
+    let options = {
+        let mut value = LintOptions::default();
+        value.upgrade = true;
+        value
     };
     let findings = lint("__W_", &options);
     assert!(
@@ -246,9 +249,10 @@ fn c2_w_156_migration_notice_needs_a_0_1_declaration_or_upgrade() {
             .any(|d| d.code == "deprecated-indented-line-under-heading")
     };
     let off = LintOptions::default();
-    let upgrade = LintOptions {
-        upgrade: true,
-        ..LintOptions::default()
+    let upgrade = {
+        let mut value = LintOptions::default();
+        value.upgrade = true;
+        value
     };
     assert!(!fires("# a\n b\n", &off));
     assert!(fires("# a\n b\n", &upgrade));
@@ -272,15 +276,13 @@ fn c2_w_156_migration_notice_needs_a_0_1_declaration_or_upgrade() {
         &off
     ));
     assert!(!fires("# x\n\n---\ncarve: 0.1\n---\n# a\n b\n", &off));
-    assert!(!fires(
-        "---\ncarve: 0.1\n---\n# a\n b\n",
-        &LintOptions {
-            rules: [(
-                "deprecated-indented-line-under-heading".into(),
-                "off".into()
-            )]
-            .into(),
-            ..LintOptions::default()
-        }
-    ));
+    assert!(!fires("---\ncarve: 0.1\n---\n# a\n b\n", &{
+        let mut value = LintOptions::default();
+        value.rules = [(
+            "deprecated-indented-line-under-heading".into(),
+            "off".into(),
+        )]
+        .into();
+        value
+    }));
 }

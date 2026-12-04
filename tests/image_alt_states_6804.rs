@@ -108,10 +108,11 @@ fn c2_t_034_image_alt_cli_cases() {
 
 fn import(html: &str) -> Value {
     let imported = api::import_document(html, &ImportOptions::default()).unwrap();
-    parse_json(&api::encode_tree_with(
-        &imported.tree,
-        api::EncodeOptions { positions: false },
-    ))["children"][0]["children"][0]
+    parse_json(&api::encode_tree_with(&imported.tree, {
+        let mut value = api::EncodeOptions::default();
+        value.positions = false;
+        value
+    }))["children"][0]["children"][0]
         .clone()
 }
 

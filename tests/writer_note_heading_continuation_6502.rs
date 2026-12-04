@@ -23,9 +23,10 @@ fn heading_continuations_stand_past_the_marker_in_every_container() {
     let carve = Carve::new();
     for input in &cases {
         for normalize in [false, true] {
-            let options = WriteOptions {
-                normalize,
-                ..WriteOptions::default()
+            let options = {
+                let mut value = WriteOptions::default();
+                value.normalize = normalize;
+                value
             };
             assert_eq!(&carve.format(input, &options).unwrap(), input);
             let tree = carve.parse(input, &Options::default()).unwrap();

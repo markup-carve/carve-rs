@@ -73,11 +73,12 @@ fn wrap_in_figure_does_not_add_a_second_figure() {
     let mut carve = Carve::new();
     carve
         .register(
-            extensions::fenced_render(FencedRenderOptions {
-                language: vec!["mermaid".into()],
-                wrap_in_figure: true,
-                figure_class: Some("diagram-shell".into()),
-                ..FencedRenderOptions::default()
+            extensions::fenced_render({
+                let mut value = FencedRenderOptions::default();
+                value.language = vec!["mermaid".into()];
+                value.wrap_in_figure = true;
+                value.figure_class = Some("diagram-shell".into());
+                value
             })
             .unwrap(),
         )
@@ -184,9 +185,10 @@ fn profile_degrades_other_extensions_from_their_children() {
         .to_string(),
     )
     .unwrap();
-    let options = Options {
-        profile: Profile::Comment,
-        ..Options::default()
+    let options = {
+        let mut value = Options::default();
+        value.profile = Profile::Comment;
+        value
     };
     let output = Carve::new().render_tree(&tree, &options).unwrap();
     assert!(output.contains("Semantic"), "{output}");
@@ -241,9 +243,10 @@ fn format_uses_an_already_registered_claiming_extension() {
     carve
         .register(extensions::mermaid(PresetOptions::default()))
         .unwrap();
-    let options = WriteOptions {
-        extensions: vec!["carve.fencedRender.mermaid".into()],
-        ..WriteOptions::default()
+    let options = {
+        let mut value = WriteOptions::default();
+        value.extensions = vec!["carve.fencedRender.mermaid".into()];
+        value
     };
     assert_eq!(carve.format(MERMAID, &options).unwrap(), MERMAID);
 }

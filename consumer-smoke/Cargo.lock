@@ -48,6 +48,7 @@ dependencies = [
  "regex-syntax",
  "serde",
  "serde_json",
+ "smallvec",
  "typed-arena",
  "unicode-normalization",
  "zmij",
@@ -393,6 +394,9 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "string_cache"

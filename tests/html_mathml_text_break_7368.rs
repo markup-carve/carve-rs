@@ -4,10 +4,11 @@ use carve::api::{EncodeOptions, ImportOptions, encode_tree_with, import_document
 fn mathml_fallback_normalizes_line_edges_at_the_text_node() {
     let result = import_document("<math><mi>c \nd</mi></math>", &ImportOptions::default()).unwrap();
     assert_eq!(result.source, "c\nd\n");
-    let tree: serde_json::Value = serde_json::from_str(&encode_tree_with(
-        &result.tree,
-        EncodeOptions { positions: false },
-    ))
+    let tree: serde_json::Value = serde_json::from_str(&encode_tree_with(&result.tree, {
+        let mut value = EncodeOptions::default();
+        value.positions = false;
+        value
+    }))
     .unwrap();
     assert_eq!(
         tree["children"],

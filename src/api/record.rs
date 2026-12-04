@@ -6,15 +6,28 @@ use serde::Serialize;
 /// A range in UTF-8 bytes of the source (C2-T-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Range {
     pub start_offset: usize,
     pub end_offset: usize,
+}
+
+impl Range {
+    /// A source range in UTF-8 bytes.
+    #[must_use]
+    pub const fn new(start_offset: usize, end_offset: usize) -> Self {
+        Self {
+            start_offset,
+            end_offset,
+        }
+    }
 }
 
 /// One entry of the record, with the library fields of C2-T-020. The command
 /// line adds `line` and `column`; the library does not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Entry {
     pub code: String,
     /// `hint`, `warning` or `error`; `info` for an import assessment.
@@ -41,9 +54,34 @@ pub struct Entry {
     pub assessment: Option<Assessment>,
 }
 
+impl Entry {
+    /// A diagnostic entry; optional fields start absent.
+    #[must_use]
+    pub fn new(
+        code: impl Into<String>,
+        severity: impl Into<String>,
+        channel: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            code: code.into(),
+            severity: severity.into(),
+            channel: channel.into(),
+            message: message.into(),
+            path: None,
+            range: None,
+            file: None,
+            foreign_type: None,
+            included_by: Vec::new(),
+            assessment: None,
+        }
+    }
+}
+
 /// How a GFM import kept one source construct (carve#7059, as 0.1 carve#2792).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Assessment {
     /// The 1-based line of the construct in the input.
     pub source_line: usize,
@@ -53,13 +91,38 @@ pub struct Assessment {
     pub confidence: String,
 }
 
+impl Assessment {
+    /// An assessment of a source construct.
+    #[must_use]
+    pub fn new(
+        source_line: usize,
+        fidelity: impl Into<String>,
+        confidence: impl Into<String>,
+    ) -> Self {
+        Self {
+            source_line,
+            fidelity: fidelity.into(),
+            confidence: confidence.into(),
+        }
+    }
+}
+
 /// One include directive of `includedBy` (C2-T-020).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct IncludedBy {
     /// The including file; absent for the top-level document.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     pub range: Range,
+}
+
+impl IncludedBy {
+    /// An include site in the diagnostic chain.
+    #[must_use]
+    pub const fn new(file: Option<String>, range: Range) -> Self {
+        Self { file, range }
+    }
 }
 
 impl From<&Diagnostic> for Entry {

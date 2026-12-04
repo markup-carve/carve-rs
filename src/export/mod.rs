@@ -34,6 +34,7 @@ use std::collections::HashMap;
 /// The options every export reads.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // independent export options
+#[non_exhaustive]
 pub struct ExportOptions {
     /// Writes the glyph of smart punctuation (the default), or the characters as typed when false.
     pub smart_typography: bool,
@@ -117,6 +118,7 @@ impl ExportOptions {
 /// An export with its loss record: `diagnostics` keeps the first
 /// `max_losses` losses and `suppressed_diagnostics` counts the rest (C2-H-205).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Exported {
     pub output: String,
     pub diagnostics: Vec<crate::api::Entry>,
@@ -125,6 +127,7 @@ pub struct Exported {
 
 /// An export target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Target {
     Markdown,
     Plain,

@@ -10,10 +10,11 @@ use std::process::{Command, Stdio};
 
 fn import(html: &str) -> (String, String, Vec<String>) {
     let imported = api::import_document(html, &ImportOptions::default()).unwrap();
-    let tree = parse_json(&api::encode_tree_with(
-        &imported.tree,
-        api::EncodeOptions { positions: false },
-    ));
+    let tree = parse_json(&api::encode_tree_with(&imported.tree, {
+        let mut value = api::EncodeOptions::default();
+        value.positions = false;
+        value
+    }));
     let written = api::Carve::new()
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())
         .unwrap();

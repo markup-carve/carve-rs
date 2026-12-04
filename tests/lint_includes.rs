@@ -10,9 +10,10 @@ fn options(text: &'static str) -> LintOptions {
             Err(Cause::NotFound)
         }
     });
-    LintOptions {
-        includes: Some(Includes::new(resolver)),
-        ..LintOptions::default()
+    {
+        let mut value = LintOptions::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     }
 }
 
@@ -100,9 +101,10 @@ fn c2_w_156_nested_includes_read_their_own_declarations() {
         "b.crv" => Ok((b"# b\n c\n".to_vec(), "b.crv".into())),
         _ => Err(Cause::NotFound),
     });
-    let opts = LintOptions {
-        includes: Some(Includes::new(resolver)),
-        ..LintOptions::default()
+    let opts = {
+        let mut value = LintOptions::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     };
     let files: Vec<_> = lint("{{ a.crv }}\n", &opts)
         .into_iter()
@@ -222,9 +224,10 @@ fn c2_n_086_a_code_payload_finding_names_the_payload() {
             Err(Cause::NotFound)
         }
     });
-    let opts = LintOptions {
-        includes: Some(Includes::new(resolver)),
-        ..LintOptions::default()
+    let opts = {
+        let mut value = LintOptions::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     };
     let found: Vec<_> = lint("x\n\n{{ a.js @code @lines:2-3 }}", &opts)
         .into_iter()

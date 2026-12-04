@@ -5,12 +5,13 @@ use carve::api::{self, Carve, Options, WriteOptions};
 use carve::export::{self, ExportOptions};
 
 fn straight_quotes() -> SmartQuotesOptions {
-    SmartQuotesOptions {
-        open_double_quote: Some("\"".into()),
-        close_double_quote: Some("\"".into()),
-        open_single_quote: Some("'".into()),
-        close_single_quote: Some("'".into()),
-        ..SmartQuotesOptions::default()
+    {
+        let mut value = SmartQuotesOptions::default();
+        value.open_double_quote = Some("\"".into());
+        value.close_double_quote = Some("\"".into());
+        value.open_single_quote = Some("'".into());
+        value.close_single_quote = Some("'".into());
+        value
     }
 }
 
@@ -22,9 +23,10 @@ fn host() -> Carve {
 }
 
 fn smart() -> Options {
-    Options {
-        smart_typography: true,
-        ..Options::default()
+    {
+        let mut value = Options::default();
+        value.smart_typography = true;
+        value
     }
 }
 
@@ -41,9 +43,10 @@ fn custom_quote_glyph_reaches_each_text_export() {
     let source = "He said \"hi\"... a--b\n";
     let tree = api::parse(source, &smart()).unwrap();
     let expected = "He said \"hi\"… a–b\n";
-    let options = ExportOptions {
-        quote_glyphs: Some(["\"".into(), "\"".into(), "'".into(), "'".into()]),
-        ..ExportOptions::default()
+    let options = {
+        let mut value = ExportOptions::default();
+        value.quote_glyphs = Some(["\"".into(), "\"".into(), "'".into(), "'".into()]);
+        value
     };
     for target in [
         export::Target::Markdown,
@@ -56,14 +59,11 @@ fn custom_quote_glyph_reaches_each_text_export() {
         );
         assert_eq!(
             host()
-                .write_to(
-                    target.name(),
-                    &tree,
-                    &WriteOptions {
-                        render: smart(),
-                        ..WriteOptions::default()
-                    }
-                )
+                .write_to(target.name(), &tree, &{
+                    let mut value = WriteOptions::default();
+                    value.render = smart();
+                    value
+                })
                 .unwrap()
                 .output,
             expected
@@ -75,19 +75,18 @@ fn custom_quote_glyph_reaches_each_text_export() {
 fn turning_smart_typography_off_keeps_cross_references_with_their_headings() {
     let source = "# \"Q\"\n\n</#Q>\n";
     let tree = api::parse(source, &smart()).unwrap();
-    let options = ExportOptions {
-        smart_typography: false,
-        quote_glyphs: Some(["\"".into(), "\"".into(), "'".into(), "'".into()]),
-        ..ExportOptions::default()
+    let options = {
+        let mut value = ExportOptions::default();
+        value.smart_typography = false;
+        value.quote_glyphs = Some(["\"".into(), "\"".into(), "'".into(), "'".into()]);
+        value
     };
     let html = host()
-        .render_tree(
-            &tree,
-            &Options {
-                smart_typography: false,
-                ..Options::default()
-            },
-        )
+        .render_tree(&tree, &{
+            let mut value = Options::default();
+            value.smart_typography = false;
+            value
+        })
         .unwrap();
     assert!(html.contains("<a href=\"#Q\">\"Q\"</a>"), "{html}");
     for target in [
@@ -113,9 +112,10 @@ fn custom_quotes_precede_owned_heading_transforms_on_both_render_paths() {
         ))
         .unwrap();
     renderer
-        .register(extensions::smart_quotes(&SmartQuotesOptions {
-            locale: Some("de".into()),
-            ..SmartQuotesOptions::default()
+        .register(extensions::smart_quotes(&{
+            let mut value = SmartQuotesOptions::default();
+            value.locale = Some("de".into());
+            value
         }))
         .unwrap();
     let source = "{#a}\n= \"A\"\n\n{#s}\n= </#a>\n";
@@ -169,9 +169,10 @@ fn five_hundred_apostrophe_variants_keep_the_selected_single_quote() {
 #[test]
 fn five_hundred_export_variants_keep_other_smart_punctuation() {
     let renderer = host();
-    let options = WriteOptions {
-        render: smart(),
-        ..WriteOptions::default()
+    let options = {
+        let mut value = WriteOptions::default();
+        value.render = smart();
+        value
     };
     for n in 0..500 {
         let source = format!("He said \"q{n}\"... a--b\n");
@@ -215,9 +216,10 @@ fn locale_quotes_reach_heading_ids_with_and_without_transforms() {
     let expected = "<section id=\"「Q」\">\n  <h1>「Q」</h1>\n  <p>&lt;/#Q&gt;</p>\n</section>";
     for with_index in [false, true] {
         let mut host = Carve::new();
-        host.register(extensions::smart_quotes(&SmartQuotesOptions {
-            locale: Some("ja".into()),
-            ..SmartQuotesOptions::default()
+        host.register(extensions::smart_quotes(&{
+            let mut value = SmartQuotesOptions::default();
+            value.locale = Some("ja".into());
+            value
         }))
         .unwrap();
         if with_index {

@@ -70,6 +70,7 @@ use std::sync::Arc;
 
 /// C2-N-007: the error causes a resolver returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Cause {
     NotFound,
     OutsideRoot,
@@ -92,6 +93,7 @@ impl Cause {
 
 /// C2-N-007: what a resolver receives for one directive.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct Request<'r> {
     /// The decoded path of the directive (C2-B-202).
     pub path: &'r str,
@@ -102,11 +104,30 @@ pub struct Request<'r> {
     pub from: Option<&'r str>,
 }
 
+impl<'r> Request<'r> {
+    /// One include directive request passed to a resolver.
+    #[must_use]
+    pub const fn new(
+        path: &'r str,
+        section: Option<&'r str>,
+        options: &'r serde_json::Value,
+        from: Option<&'r str>,
+    ) -> Self {
+        Self {
+            path,
+            section,
+            options,
+            from,
+        }
+    }
+}
+
 /// C2-N-007, C2-N-008: the whole target as bytes and its id (C2-N-009), or a cause.
 pub type Resolver = Arc<dyn Fn(&Request<'_>) -> Result<(Vec<u8>, String), Cause> + Send + Sync>;
 
 /// The value of the `includes` option (C2-N-003).
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct Includes {
     pub resolver: Resolver,
     /// C2-N-066: the id of the top-level document, which a cycle can return to.
@@ -151,6 +172,7 @@ impl std::fmt::Debug for Includes {
 /// One dependency of a document (C2-N-083): the path as written, the
 /// including file, and the id when the file was read.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Dependency {
     pub path: String,
     pub from: Option<String>,

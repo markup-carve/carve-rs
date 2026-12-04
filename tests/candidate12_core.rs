@@ -95,9 +95,10 @@ fn c2_h_147_ascii_heading_modes_preserve_or_lower_case() {
         ("ascii-lower", "getting-started"),
         ("ascii-strict-lower", "getting-started"),
     ] {
-        let opts = Options {
-            heading_ids: carve::options::HeadingIds::from_name(name).unwrap(),
-            ..Options::default()
+        let opts = {
+            let mut value = Options::default();
+            value.heading_ids = carve::options::HeadingIds::from_name(name).unwrap();
+            value
         };
         let html = carve::render("# Getting Started", &opts);
         assert!(html.contains(&format!("id=\"{id}\"")), "{name}: {html}");
@@ -197,9 +198,10 @@ fn c2_b_083_link_definition_takes_title_then_one_attribute_block() {
 
 #[test]
 fn c2_h_163_comment_profile_denied_link_is_plain_text() {
-    let opts = Options {
-        profile: carve::options::Profile::Comment,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = carve::options::Profile::Comment;
+        value
     };
     let html = carve::render("[x *y*](javascript:a){.c}", &opts);
     assert_eq!(html, "<p>x y</p>");

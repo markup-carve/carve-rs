@@ -16,9 +16,10 @@ fn quoted_footnote_items_count_columns_after_the_quote() {
     let carve = Carve::new();
     for input in cases {
         for normalize in [false, true] {
-            let options = WriteOptions {
-                normalize,
-                ..WriteOptions::default()
+            let options = {
+                let mut value = WriteOptions::default();
+                value.normalize = normalize;
+                value
             };
             assert_eq!(carve.format(input, &options).unwrap(), input);
             let tree = carve.parse(input, &Options::default()).unwrap();

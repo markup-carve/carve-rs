@@ -75,13 +75,11 @@ fn wrap_offset_moves_with_the_second_text_fragment() {
     wrap["offset"] = json!(1);
     let tree = api::decode_tree(&tree.to_string()).unwrap();
     let written = Carve::new()
-        .write_with_diagnostics(
-            &tree,
-            &WriteOptions {
-                layout: Some(layout),
-                ..WriteOptions::default()
-            },
-        )
+        .write_with_diagnostics(&tree, &{
+            let mut value = WriteOptions::default();
+            value.layout = Some(layout);
+            value
+        })
         .unwrap();
     assert_eq!(written.output, source);
     assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);

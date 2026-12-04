@@ -52,9 +52,10 @@ fn bare_text_pairs_take_escaped_openers() {
 
 /// C2-W-156: the `deprecated-bare-*` rows run under `upgrade`.
 fn upgrade() -> LintOptions {
-    LintOptions {
-        upgrade: true,
-        ..LintOptions::default()
+    {
+        let mut value = LintOptions::default();
+        value.upgrade = true;
+        value
     }
 }
 

@@ -6,9 +6,10 @@ use carve::export::{self, ExportOptions};
 use carve::options::HeadingIds;
 
 fn tree(source: &str, heading_ids: HeadingIds) -> api::Tree {
-    let options = Options {
-        heading_ids,
-        ..Options::default()
+    let options = {
+        let mut value = Options::default();
+        value.heading_ids = heading_ids;
+        value
     };
     api::parse(source, &options).unwrap()
 }
@@ -18,9 +19,10 @@ fn md(source: &str) -> String {
 }
 
 fn md_with(source: &str, smart_typography: bool) -> String {
-    let options = ExportOptions {
-        smart_typography,
-        ..ExportOptions::default()
+    let options = {
+        let mut value = ExportOptions::default();
+        value.smart_typography = smart_typography;
+        value
     };
     export::to_markdown(&tree(source, HeadingIds::KeepCase), &options)
         .unwrap()

@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 /// How the interactive channel switches panels.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CodeGroupMode {
     /// Radio inputs, no script.
     #[default]
@@ -25,6 +26,7 @@ pub type Highlighter = Arc<dyn Fn(&str, Option<&str>) -> String + Send + Sync>;
 
 /// The options of [`code_group`].
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct CodeGroupOptions {
     pub mode: CodeGroupMode,
     pub wrapper_class: Option<String>,

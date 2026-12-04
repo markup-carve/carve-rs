@@ -15,19 +15,23 @@ pub fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, Error> {
 
 struct Builder;
 
+#[non_exhaustive]
 pub struct Seq(Vec<Value>);
 
+#[non_exhaustive]
 pub struct Variant {
     name: &'static str,
     items: Vec<Value>,
 }
 
+#[non_exhaustive]
 pub struct Object {
     map: Map<String, Value>,
     key: Option<String>,
     offsets_only: bool,
 }
 
+#[non_exhaustive]
 pub struct ObjectVariant {
     name: &'static str,
     map: Map<String, Value>,

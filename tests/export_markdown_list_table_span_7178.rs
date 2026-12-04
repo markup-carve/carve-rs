@@ -43,15 +43,12 @@ fn reports_each_mark_on_its_source_item_without_changing_the_output() {
 
 #[test]
 fn strict_losses_counts_both_marks_past_the_record_cap() {
-    let error = export::export_with_report(
-        Target::Markdown,
-        &tree(),
-        &ExportOptions {
-            strict_losses: true,
-            max_losses: 1,
-            ..ExportOptions::default()
-        },
-    )
+    let error = export::export_with_report(Target::Markdown, &tree(), &{
+        let mut value = ExportOptions::default();
+        value.strict_losses = true;
+        value.max_losses = 1;
+        value
+    })
     .unwrap_err();
     let Error::ExportCapped {
         diagnostics,

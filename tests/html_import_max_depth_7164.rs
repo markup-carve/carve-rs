@@ -7,9 +7,11 @@ use carve::api::{self, Error, ImportBudget, ImportOptions, LossOptions};
 use serde_json::{Value, json};
 
 fn import(html: &str, max_nodes: Option<usize>, max_depth: Option<usize>) -> Result<String, Error> {
-    let budget = ImportBudget {
-        max_nodes,
-        max_depth,
+    let budget = {
+        let mut value = ImportBudget::default();
+        value.max_nodes = max_nodes;
+        value.max_depth = max_depth;
+        value
     };
     api::Carve::default()
         .import_document_with_budget(

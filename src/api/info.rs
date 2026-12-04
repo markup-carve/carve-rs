@@ -11,6 +11,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The specification an engine implements, and the commit of
 /// markup-carve/carve it pins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SpecVersion {
     pub version: &'static str,
     pub commit: &'static str,
@@ -25,6 +26,7 @@ pub const SPEC_VERSION: SpecVersion = SpecVersion {
 /// Node types of the tree schema: those a document holds as blocks, and
 /// those a paragraph holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct NodeTypes {
     pub block: &'static [&'static str],
     pub inline: &'static [&'static str],
@@ -46,6 +48,7 @@ pub fn heading_id(text: &str, mode: HeadingIds) -> Option<String> {
 
 /// A line and a column of C2-T-019, both from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Position {
     pub line: usize,
     pub column: usize,

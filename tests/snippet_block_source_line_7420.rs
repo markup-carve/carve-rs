@@ -3,10 +3,11 @@
 use carve::options::Options;
 
 fn render(source: &str, roundtrip: bool) -> String {
-    let opts = Options {
-        source_lines: true,
-        roundtrip,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.source_lines = true;
+        value.roundtrip = roundtrip;
+        value
     };
     carve::render(source, &opts)
 }

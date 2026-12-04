@@ -80,6 +80,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Public API extensibility
+        run: python3 tools/check_public_api.py
       - name: Format of the consumer
         run: cargo fmt --check --manifest-path consumer-smoke/Cargo.toml
       - name: Packaged crate in a downstream consumer

@@ -2,9 +2,10 @@ use carve::lint::{LintOptions, lint};
 
 /// Turns on the migration notices of C2-W-156 that these cases pin.
 fn upgrade() -> LintOptions {
-    LintOptions {
-        upgrade: true,
-        ..LintOptions::default()
+    {
+        let mut value = LintOptions::default();
+        value.upgrade = true;
+        value
     }
 }
 

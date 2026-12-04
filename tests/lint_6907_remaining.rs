@@ -2,13 +2,11 @@
 use carve::lint::{LintOptions, lint};
 
 fn alignment_findings(source: &str, upgrade: bool) -> Vec<(u32, u32, String)> {
-    lint(
-        source,
-        &LintOptions {
-            upgrade,
-            ..LintOptions::default()
-        },
-    )
+    lint(source, &{
+        let mut value = LintOptions::default();
+        value.upgrade = upgrade;
+        value
+    })
     .into_iter()
     .filter(|finding| finding.code == "deprecated-cell-alignment")
     .map(|finding| {

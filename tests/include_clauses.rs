@@ -13,9 +13,10 @@ fn with(files: &[(&'static str, &'static str)]) -> Options {
             .map(|(n, t)| (t.as_bytes().to_vec(), (*n).to_string()))
             .ok_or(Cause::NotFound)
     });
-    Options {
-        includes: Some(Includes::new(resolver)),
-        ..Options::default()
+    {
+        let mut value = Options::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     }
 }
 
@@ -148,9 +149,10 @@ fn c2_n_078_c2_n_079_losses_of_expanded_and_unexpanded_includes() {
     opts.strict_losses = true;
     assert!(carve::try_render("{{ a.crv }}", &opts).is_err());
     let ok = with(&[("a.crv", "A.\n")]);
-    let strict = Options {
-        strict_losses: true,
-        ..ok
+    let strict = {
+        let mut value = ok;
+        value.strict_losses = true;
+        value
     };
     assert_eq!(
         carve::try_render("{{ a.crv }}", &strict).as_deref(),

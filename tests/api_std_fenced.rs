@@ -19,9 +19,10 @@ fn host(bundle: Bundle) -> Carve {
 }
 
 fn html_in(source: &str, bundle: Bundle, mode: Mode) -> String {
-    let opts = Options {
-        mode,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.mode = mode;
+        value
     };
     host(bundle).render(source, &opts).unwrap()
 }
@@ -31,9 +32,10 @@ fn html(source: &str, bundle: Bundle) -> String {
 }
 
 fn codes(source: &str, bundle: Bundle, mode: Mode) -> Vec<String> {
-    let opts = Options {
-        mode,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.mode = mode;
+        value
     };
     host(bundle)
         .render_with_diagnostics(source, &opts)
@@ -49,9 +51,10 @@ fn core(source: &str) -> String {
 }
 
 fn fenced(language: &[&str]) -> FencedRenderOptions {
-    FencedRenderOptions {
-        language: language.iter().map(|w| (*w).to_string()).collect(),
-        ..FencedRenderOptions::default()
+    {
+        let mut value = FencedRenderOptions::default();
+        value.language = language.iter().map(|w| (*w).to_string()).collect();
+        value
     }
 }
 
@@ -149,9 +152,10 @@ fn an_authored_name_and_role_win_and_no_role_without_a_name() {
         html("{role=figure}\n```d2\na\n```", extensions::d2(preset())),
         r#"<pre class="d2" role="figure" aria-label="d2">a</pre>"#
     );
-    let unnamed = FencedRenderOptions {
-        label: Some(String::new()),
-        ..fenced(&["d2"])
+    let unnamed = {
+        let mut value = fenced(&["d2"]);
+        value.label = Some(String::new());
+        value
     };
     assert_eq!(
         html("```d2\na\n```", extensions::fenced_render(unnamed).unwrap()),
@@ -161,18 +165,20 @@ fn an_authored_name_and_role_win_and_no_role_without_a_name() {
 
 #[test]
 fn figure_tag_and_class_options() {
-    let figure = FencedRenderOptions {
-        wrap_in_figure: true,
-        ..fenced(&["d2"])
+    let figure = {
+        let mut value = fenced(&["d2"]);
+        value.wrap_in_figure = true;
+        value
     };
     assert_eq!(
         html("```d2\na\n```", extensions::fenced_render(figure).unwrap()),
         r#"<figure class="d2-figure"><pre class="d2" role="img" aria-label="d2">a</pre></figure>"#
     );
-    let div = FencedRenderOptions {
-        css_class: Some("diagram".into()),
-        tag: Some(Tag::Div),
-        ..fenced(&["d2"])
+    let div = {
+        let mut value = fenced(&["d2"]);
+        value.css_class = Some("diagram".into());
+        value.tag = Some(Tag::Div);
+        value
     };
     assert_eq!(
         html("```d2\na\n```", extensions::fenced_render(div).unwrap()),
@@ -246,9 +252,10 @@ fn presets_register_every_fence_word() {
 fn c2_x_014_a_second_claim_of_one_word_fails_at_registration() {
     let both = Bundle::merge([
         extensions::mermaid(preset()),
-        extensions::fenced_render(FencedRenderOptions {
-            css_class: Some("m".into()),
-            ..fenced(&["mermaid"])
+        extensions::fenced_render({
+            let mut value = fenced(&["mermaid"]);
+            value.css_class = Some("m".into());
+            value
         })
         .unwrap(),
     ]);
@@ -325,11 +332,12 @@ fn c2_x_052_static_mode_without_a_build_writes_the_fallback() {
 #[test]
 fn c2_x_052_static_mode_with_a_build_writes_its_output() {
     let built = || {
-        extensions::mermaid(PresetOptions {
-            build: Some(Arc::new(|s: &str| {
+        extensions::mermaid({
+            let mut value = preset();
+            value.build = Some(Arc::new(|s: &str| {
                 format!(r#"<svg data-n="{}"></svg>"#, s.len())
-            })),
-            ..preset()
+            }));
+            value
         })
     };
     assert_eq!(
@@ -345,9 +353,10 @@ fn c2_x_052_static_mode_with_a_build_writes_its_output() {
 #[test]
 fn presets_pass_each_build_to_its_preset_only() {
     let bundle = || {
-        extensions::presets(PresetBuilders {
-            chart: Some(Arc::new(|_: &str| r#"<img alt="c">"#.to_string())),
-            ..PresetBuilders::default()
+        extensions::presets({
+            let mut value = PresetBuilders::default();
+            value.chart = Some(Arc::new(|_: &str| r#"<img alt="c">"#.to_string()));
+            value
         })
     };
     assert_eq!(
@@ -378,9 +387,10 @@ fn math_block_renders_display_math() {
 
 #[test]
 fn math_block_takes_another_language_and_is_inert_unregistered() {
-    let tex = extensions::math_block(MathBlockOptions {
-        language: Some("tex".into()),
-        ..MathBlockOptions::default()
+    let tex = extensions::math_block({
+        let mut value = MathBlockOptions::default();
+        value.language = Some("tex".into());
+        value
     });
     assert_eq!(
         html("```tex\nx\n```", tex),
@@ -407,14 +417,15 @@ fn math_block_keeps_the_author_attributes_after_its_classes() {
 
 #[test]
 fn math_block_static_mode() {
-    let built = extensions::math_block(MathBlockOptions {
-        build: Some(Arc::new(|tex: &str, display: bool| {
+    let built = extensions::math_block({
+        let mut value = MathBlockOptions::default();
+        value.build = Some(Arc::new(|tex: &str, display: bool| {
             format!(
                 r#"<math display="{}">{tex}</math>"#,
                 if display { "block" } else { "inline" }
             )
-        })),
-        ..MathBlockOptions::default()
+        }));
+        value
     });
     assert_eq!(
         html_in("```math\nx\n```", built, Mode::Static),
@@ -460,9 +471,10 @@ fn code_group_css_mode() {
 
 #[test]
 fn code_group_aria_mode() {
-    let aria = CodeGroupOptions {
-        mode: CodeGroupMode::Aria,
-        ..CodeGroupOptions::default()
+    let aria = {
+        let mut value = CodeGroupOptions::default();
+        value.mode = CodeGroupMode::Aria;
+        value
     };
     assert_eq!(
         html(GROUP, group(aria)),
@@ -528,9 +540,10 @@ fn code_group_name_from_labels_or_options() {
         .render(GROUP, &opts)
         .unwrap();
     assert!(out.contains(r#"aria-label="Beispiele""#), "{out}");
-    let named = CodeGroupOptions {
-        group_label: Some("Shells".into()),
-        ..CodeGroupOptions::default()
+    let named = {
+        let mut value = CodeGroupOptions::default();
+        value.group_label = Some("Shells".into());
+        value
     };
     assert!(html(GROUP, group(named)).contains(r#"aria-label="Shells""#));
 }
@@ -547,12 +560,13 @@ fn code_group_numbers_groups_and_avoids_authored_ids() {
 
 #[test]
 fn code_group_highlighter() {
-    let lit = CodeGroupOptions {
-        highlighter: Some(Arc::new(|code: &str, lang: Option<&str>| {
+    let lit = {
+        let mut value = CodeGroupOptions::default();
+        value.highlighter = Some(Arc::new(|code: &str, lang: Option<&str>| {
             let l = lang.unwrap_or("none");
             format!("<x-{l}>{code}</x-{l}>")
-        })),
-        ..CodeGroupOptions::default()
+        }));
+        value
     };
     assert!(html(GROUP, group(lit)).contains("<x-js>npm i</x-js>"));
 }
@@ -776,9 +790,10 @@ fn diagram_wrappers_carry_the_quoted_fence_title_authored_title_winning() {
         ),
         r#"<div class="chart" title="Quarterly" role="img" aria-label="chart"><script type="application/json">{}</script></div>"#
     );
-    let unlabeled = FencedRenderOptions {
-        label: Some(String::new()),
-        ..fenced(&["d2"])
+    let unlabeled = {
+        let mut value = fenced(&["d2"]);
+        value.label = Some(String::new());
+        value
     };
     assert_eq!(
         html(
@@ -804,9 +819,10 @@ fn static_fallback_and_build_output_keep_the_quoted_title() {
         html_in(source, extensions::mermaid(preset()), Mode::Static),
         "<pre title=\"Arch\"><code class=\"language-mermaid\">graph TD; A--&gt;B\n</code></pre>"
     );
-    let built = extensions::mermaid(PresetOptions {
-        build: Some(Arc::new(|_: &str| "<svg></svg>".to_string())),
-        ..preset()
+    let built = extensions::mermaid({
+        let mut value = preset();
+        value.build = Some(Arc::new(|_: &str| "<svg></svg>".to_string()));
+        value
     });
     assert_eq!(
         html_in(source, built, Mode::Static),

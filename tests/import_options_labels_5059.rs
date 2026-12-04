@@ -13,12 +13,13 @@ fn refusal(message: &str) -> Error {
 }
 
 fn options(labels: &[(&str, &str)]) -> ImportOptions {
-    ImportOptions {
-        labels: labels
+    {
+        let mut value = ImportOptions::default();
+        value.labels = labels
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect::<BTreeMap<_, _>>(),
-        ..ImportOptions::default()
+            .collect::<BTreeMap<_, _>>();
+        value
     }
 }
 

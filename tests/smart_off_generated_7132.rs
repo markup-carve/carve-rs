@@ -7,13 +7,11 @@ const SOURCE: &str = "# \"Q\" it's\n\n</#Q-it-s>\n\n- [ ] \"q\"\n";
 
 #[test]
 fn generated_cross_reference_and_task_name_use_source_spelling() {
-    let html = api::render(
-        SOURCE,
-        &Options {
-            smart_typography: false,
-            ..Options::default()
-        },
-    )
+    let html = api::render(SOURCE, &{
+        let mut value = Options::default();
+        value.smart_typography = false;
+        value
+    })
     .unwrap();
     assert!(
         html.contains("<a href=\"#Q-it-s\">\"Q\" it's</a>"),
@@ -26,9 +24,10 @@ fn generated_cross_reference_and_task_name_use_source_spelling() {
 #[test]
 fn exports_use_source_spelling_for_the_generated_reference() {
     let tree = api::parse(SOURCE, &Options::default()).unwrap();
-    let opts = ExportOptions {
-        smart_typography: false,
-        ..ExportOptions::default()
+    let opts = {
+        let mut value = ExportOptions::default();
+        value.smart_typography = false;
+        value
     };
     for target in [Target::Markdown, Target::Plain, Target::Ansi] {
         let output = export::export_to(target, &tree, &opts).unwrap().output;
@@ -46,13 +45,11 @@ fn index_back_reference_name_uses_source_spelling() {
     host.register(extensions::index(IndexOptions::default()))
         .unwrap();
     let html = host
-        .render(
-            ":index[\"quoted\" term]\n\n::: index\n:::\n",
-            &Options {
-                smart_typography: false,
-                ..Options::default()
-            },
-        )
+        .render(":index[\"quoted\" term]\n\n::: index\n:::\n", &{
+            let mut value = Options::default();
+            value.smart_typography = false;
+            value
+        })
         .unwrap();
     assert!(
         html.contains("aria-label=\"Back to &quot;quoted&quot; term\""),

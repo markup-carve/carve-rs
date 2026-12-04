@@ -43,9 +43,10 @@ fn duplicate_id_in_included_file_uses_its_attribute_range() {
             Err(Cause::NotFound)
         }
     });
-    let options = Options {
-        includes: Some(Includes::new(resolver)),
-        ..Options::default()
+    let options = {
+        let mut value = Options::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     };
     let out = carve::render_with_diagnostics("{{ a.crv }}", &options);
     let finding = out

@@ -14,6 +14,7 @@ const OWN: &[&str] = &["locator", "prefix", "suffix", "mode"];
 
 /// The citation label style.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CitationMode {
     #[default]
     Numbered,
@@ -22,6 +23,7 @@ pub enum CitationMode {
 
 /// Optional CSL-JSON entries and the citation label style.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct CitationsOptions {
     pub mode: CitationMode,
     pub bibliography: Option<Vec<Value>>,

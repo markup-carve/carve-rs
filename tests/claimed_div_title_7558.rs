@@ -188,28 +188,10 @@ fn c2_x_005_claims_a_tabs_div_before_its_content() {
 fn c2_x_005_a_host_matcher_for_tabs_comes_before_the_standard_one() {
     let mut host = Carve::new();
     host.enable_standard("carve.tabs", false).unwrap();
-    host.register(Bundle {
-        extensions: vec![Extension {
-            declaration: ExtensionDeclaration {
-                name: "test.tabs".into(),
-                version: "1".into(),
-                required: false,
-                slots: Vec::new(),
-            },
-            renderers: Vec::new(),
-            transform: None,
-        }],
-        matchers: vec![Matcher {
-            extension: "test.tabs".into(),
-            form: Form::Div,
-            name: "tabs".into(),
-            claimer: Box::new(|_: &Claim<'_>| {
+    host.register({ let mut value = Bundle::default(); value.extensions = vec![{ let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", "")); value.declaration = { let mut value = ExtensionDeclaration::new("", ""); value.name = "test.tabs".into(); value.version = "1".into(); value.required = false; value.slots = Vec::new(); value }; value.renderers = Vec::new(); value.transform = None; value }]; value.matchers = vec![{ let mut value = Matcher::new("", Form::Div, "", Box::new(|_: &Claim<'_>| None)); value.extension = "test.tabs".into(); value.form = Form::Div; value.name = "tabs".into(); value.claimer = Box::new(|_: &Claim<'_>| {
                 Some(json!({"type": "block_extension", "name": "test.tabs", "version": "1", "children": [],
                     "fallback": [{"type": "paragraph", "children": [{"type": "text", "value": "x"}]}]}))
-            }),
-        }],
-        ..Bundle::default()
-    })
+            }); value }]; value })
     .unwrap();
     let source = ":::: tabs\n::: tab \"A\"\nx\n:::\n::::\n";
     let tree = host.parse(source, &Options::default()).unwrap();

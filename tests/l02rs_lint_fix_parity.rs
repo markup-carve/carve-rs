@@ -6,13 +6,11 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 fn finding(source: &str, code: &str, upgrade: bool) -> Vec<carve::diagnostic::Diagnostic> {
-    lint(
-        source,
-        &LintOptions {
-            upgrade,
-            ..LintOptions::default()
-        },
-    )
+    lint(source, &{
+        let mut value = LintOptions::default();
+        value.upgrade = upgrade;
+        value
+    })
     .into_iter()
     .filter(|d| d.code == code)
     .collect()
@@ -130,9 +128,10 @@ fn code_fence_message_keeps_marker_after_attributes() {
 #[test]
 fn include_failures_cap_at_100_and_count_suppressed() {
     let resolver = Arc::new(|_: &Request<'_>| Err(Cause::NotFound));
-    let opts = LintOptions {
-        includes: Some(Includes::new(resolver)),
-        ..LintOptions::default()
+    let opts = {
+        let mut value = LintOptions::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     };
     let source = "{{ a.crv }}\n".repeat(101);
     let (entries, suppressed) = api::lint_with_suppressed(source.as_str(), &opts).unwrap();

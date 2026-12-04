@@ -33,16 +33,16 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `format`, `formatWithDiagnostics` | `Carve::format`, `Carve::format_with_diagnostics` | available |
 | `write`, `writeWithDiagnostics` | `Carve::write`, `Carve::write_with_diagnostics`, `Carve::write_to(target, ...)` | `html`, `carve`, `markdown`, `plain` and `ansi` built in |
 | `lint` | `api::lint(input, &LintOptions) -> Result<Vec<Entry>, Error>` | available |
-| `importDocument` | `api::import_document(html, &ImportOptions)`, `Carve::import_document` return `Imported { tree, source, diagnostics, suppressed_diagnostics }`; `Carve::import_document_with(html, &ImportOptions, &LossOptions { allow_losses, max_losses })` adds `allowLosses` and `maxLosses`; `Carve::import_from(input, ImportFormat, &ImportOptions, &LossOptions)` imports `Html`, `Markdown` (CommonMark), `Gfm` or `Djot` through the HTML hub; `Carve::import_from_with_heading_ids(..., &ids)` (JSON `preserveHeadingIds`, Markdown and GFM only) keeps the anchors of a published page: one id per heading in document order, and each id the renderer would not generate becomes the heading's authored id (`{#legacy-hello}` above `= Hello World`). Another count is `Error::ImportInput` | available |
+| `importDocument` | `api::import_document(input, &ImportOptions)`, `Carve::import_document` (format from `ImportOptions::from`, HTML by default) return `Imported { tree, source, diagnostics, suppressed_diagnostics }`; `Carve::import_document_with(input, &ImportOptions, &LossOptions)` adds `allowLosses` and `maxLosses`; `Carve::import_from(input, ImportFormat, &ImportOptions, &LossOptions)` imports `Html`, `Markdown` (CommonMark), `Gfm` or `Djot` through the HTML hub; `Carve::import_from_with_heading_ids(..., &ids)` (JSON `preserveHeadingIds`, Markdown and GFM only) keeps the anchors of a published page: one id per heading in document order, and each id the renderer would not generate becomes the heading's authored id (`{#legacy-hello}` above `= Hello World`). Another count is `Error::ImportInput` | available |
 | `includeDependencies` | `api::include_dependencies(&Tree)` | available |
-| `encodeTree`, `encodeEnvelope` | `api::encode_tree`, `api::encode_tree_with(&Tree, EncodeOptions { positions })`, `api::encode_envelope` | available |
+| `encodeTree`, `encodeEnvelope` | `api::encode_tree`, `api::encode_tree_with(&Tree, EncodeOptions)`, `api::encode_envelope` | available |
 | `decodeTree`, `validateTree` | `api::decode_tree(&str)`, `api::validate_tree(&Tree)` | available |
-| `migrateTree` | `api::migrate_tree(&Value) -> Result<Tree, Error>`, `api::migrate_tree_with(&Value, &MigrateOptions { source })` returns `Migrated { tree, envelope, diagnostics, layout }` (C2-A-178 to C2-A-180) | available |
-| `positionOf` | `api::position_of(input, offset) -> Result<Position { line, column }, Error>` (C2-T-041) | available |
+| `migrateTree` | `api::migrate_tree(&Value) -> Result<Tree, Error>`, `api::migrate_tree_with(&Value, &MigrateOptions)` returns `Migrated { tree, envelope, diagnostics, layout }` (C2-A-178 to C2-A-180) | available |
+| `positionOf` | `api::position_of(input, offset) -> Result<Position, Error>` (C2-T-041) | available |
 | `diffTree`, `applyPatch` | `api::diff_tree(&Tree, &Tree) -> Vec<Value>`, `api::apply_patch(&Tree, &[Value], Option<&str>) -> Result<Tree, Error>` | available |
 | `sourceFingerprint`, `treeFingerprint` | `api::source_fingerprint(&[u8])`, `api::tree_fingerprint(&Tree)`: `sha256:` and the hex SHA-256 of the source or of `encode_tree` | available |
 | `headingId` | `api::heading_id(text, HeadingIds) -> Option<String>`: the generated id without the duplicate suffix, `None` under `off` | available |
-| `VERSION`, `SPEC_VERSION`, `NODE_TYPES` | `api::VERSION`, `api::SPEC_VERSION { version, commit }`, `api::NODE_TYPES { block, inline }` from the pinned `ast-schema.json` | available |
+| `VERSION`, `SPEC_VERSION`, `NODE_TYPES` | `api::VERSION`, `api::SPEC_VERSION`, `api::NODE_TYPES` from the pinned `ast-schema.json` | available |
 
 `input` is anything that converts into `api::Input`: `&str`, `&String`, `&[u8]` or `&Vec<u8>`. Bytes are never refused for their encoding (C2-B-218).
 
@@ -67,7 +67,7 @@ to `[Node]`, supports mutable list operations, and converts to or from
 These keep the 0.1 names and are also exported at the crate root.
 
 - `api::try_render_html_streaming(source, &Options, sink) -> StreamOutcome` renders and hands the HTML to `sink` in UTF-8 chunks of at most 4096 bytes. On `StreamOutcome::Complete` the chunks concatenate to `api::render`. A render that `api::render` refuses returns `StreamOutcome::NeedsAst` and never calls the sink.
-- `api::parse_snapshot(source)` and `api::parse_snapshot_with_identity(source)` return `IncrementalParse { document, source_layout_json, snapshot, changed_source, reused_previous_tree, parsed_source_bytes, node_identity }`. `api::reparse(snapshot, &[TextChange { range, replacement }])` applies nonoverlapping UTF-8 byte-range edits in the previous snapshot's coordinates and returns the next `IncrementalParse`. Its tree and layout always equal a fresh `api::parse_with_layout` of the new source. An edit inside a document of one-line plain paragraphs parses only the edited paragraph. With identity, a node outside the edited ranges whose content did not change keeps its id.
+- `api::parse_snapshot(source)` and `api::parse_snapshot_with_identity(source)` return `Result<IncrementalParse, IncrementalParseError>` containing `IncrementalParse { document, source_layout_json, snapshot, changed_source, reused_previous_tree, parsed_source_bytes, node_identity }`. `api::reparse(snapshot, &[TextChange])` applies nonoverlapping UTF-8 byte-range edits in the previous snapshot's coordinates and returns the next `IncrementalParse`. Its tree and layout always equal a fresh `api::parse_with_layout` of the new source. An edit inside a document of one-line plain paragraphs parses only the edited paragraph. With identity, a node outside the edited ranges whose content did not change keeps its id.
 
 ```rust
 use carve::api::{self, Options, StreamOutcome, TextChange};
@@ -80,7 +80,7 @@ assert_eq!(outcome, StreamOutcome::Complete);
 assert_eq!(html, api::render("Hello *world*", &Options::default())?);
 
 let first = api::parse_snapshot("first\n\nsecond").expect("parses");
-let edit = TextChange { range: 7..13, replacement: "revised".into() };
+let edit = TextChange::new(7..13, "revised");
 let next = api::reparse(first.snapshot, &[edit]).expect("valid edit");
 assert_eq!(next.snapshot.source(), "first\n\nrevised");
 assert!(next.reused_previous_tree);
@@ -95,6 +95,8 @@ Markdown and GFM import leave every dollar literal by default. `ImportOptions::m
 
 For a Markdown tree, `carve import --from gfm --directory SOURCE --output TARGET` converts `.md` and `.markdown` files to `.crv`, rewrites verified local links, copies other files, and writes `migration-report.json`. The destination must not exist and must be outside the source tree. The Rust helpers `api::try_migrate_markdown_for_directory` and `api::try_migrate_markdown_for_directory_with_destinations` import one GFM document for this workflow.
 
+Public options and result types are non-exhaustive. Start with `Options::default()` (or another option type's `Default`) and assign public fields; construct diagnostics with `Entry::new` and extension declarations with `ExtensionDeclaration::new`. Match public enums with a wildcard arm. The generated `api::ast` module also re-exports its field enums, including `XrefDisplay`.
+
 Typed structs cannot carry an unknown option, so the refusals of C2-H-137 happen where options arrive as data: the JSON boundary refuses an unknown option, a value outside the option's range, and an option that no stage of the call reads (`alignTables` on `render`, for example). `api::lint` checks rule ids against `data/lint-rules.json` and platforms against `data/options.json` in both forms.
 
 Includes use the resolver of `includes.md`:
@@ -108,10 +110,8 @@ use carve::include::fs::resolver;
 let root = std::env::temp_dir().join(format!("carve-include-example-{}", std::process::id()));
 std::fs::create_dir_all(&root).expect("create include root");
 std::fs::write(root.join("intro.crv"), "Welcome to Carve.\n").expect("write include");
-let opts = Options {
-    includes: Some(Includes::new(resolver(&root).expect("readable root"))),
-    ..Options::default()
-};
+let mut opts = Options::default();
+opts.includes = Some(Includes::new(resolver(&root).expect("readable root")));
 let tree = api::parse("{{ intro.crv }}", &opts)?;
 for dependency in api::include_dependencies(&tree) {
     println!("{} read={}", dependency.path, dependency.file.is_some());
@@ -205,7 +205,7 @@ assert_eq!(report.pointer_for("/children/1/children/1"), Some("/content/1/conten
 
 Content from a stock Tiptap editor saves too: `colspan` and `rowspan` become the Carve spans, leading header rows become the head, a block-level `image` is an image paragraph, and an image with no alt text saves as `![](src)`. A Mention extension's `mention` node saves as the mention its `id` names, or its `label` when there is no `id` (`@alice`); a name that `@name` does not read back as one mention is written as text (`\@Lea Thompson`). Text kept directly in a table cell is the cell's paragraph. Documents saved by the 0.1 kit also load for its inline nodes `carveMention`, `carveTag` (`#name`), `carveLiteral` and `carveCommentInline`.
 
-HTML import clamps `colspan` to 1,000 before building a table. To bound a caller's import, use `Carve::import_document_with_node_budget(html, &options, &loss_options, max_nodes)`. Parsed HTML nodes and every table slot covered by spans count toward `max_nodes`; exceeding it returns `Error::ImportLimit` without a tree. The JSON `importDocument` call accepts `"maxNodes"` in `options` for HTML and reports `ImportLimitError` on overflow. `Carve::import_document_with_budget(html, &options, &loss_options, ImportBudget { max_nodes, max_depth })` also bounds nesting: an element of the body's top level stands at depth 1, `html`, `head` and `body` do not count, and text and comments are leaves. A deeper element returns `Error::ImportDepthLimit`. The JSON call reads `"maxDepth"` next to `"maxNodes"`, and its `ImportLimitError` names the budget in `limit` (`nodes` or `depth`). Both budgets run before the engine's own depth guard.
+HTML import clamps `colspan` to 1,000 before building a table. To bound a caller's import, use `Carve::import_document_with_node_budget(html, &options, &loss_options, max_nodes)`. Parsed HTML nodes and every table slot covered by spans count toward `max_nodes`; exceeding it returns `Error::ImportLimit` without a tree. The JSON `importDocument` call accepts `"maxNodes"` in `options` for HTML and reports `ImportLimitError` on overflow. `Carve::import_document_with_budget(html, &options, &loss_options, ImportBudget configured from `ImportBudget::default()`)` also bounds nesting: an element of the body's top level stands at depth 1, `html`, `head` and `body` do not count, and text and comments are leaves. A deeper element returns `Error::ImportDepthLimit`. The JSON call reads `"maxDepth"` next to `"maxNodes"`, and its `ImportLimitError` names the budget in `limit` (`nodes` or `depth`). Both budgets run before the engine's own depth guard.
 
 ## Extensions (provisional)
 
@@ -224,16 +224,11 @@ impl Renderer for Note {
 }
 
 let mut carve = Carve::new();
-carve.register_extension(Extension {
-    declaration: ExtensionDeclaration {
-        name: "ex.note".into(),
-        version: "1".into(),
-        required: false,
-        slots: vec!["body".into()],
-    },
-    renderers: vec![(Channel::Interactive, Box::new(Note))],
-    transform: None,
-})?;
+let mut declaration = ExtensionDeclaration::new("ex.note", "1");
+declaration.slots.push("body".into());
+let mut extension = Extension::new(declaration);
+extension.renderers.push((Channel::Interactive, Box::new(Note)));
+carve.register_extension(extension)?;
 let tree = api::decode_tree(r#"{"type":"document","astVersion":"2.0",
   "extensions":[{"name":"ex.note","version":"1","required":false,"slots":["body"]}],
   "children":[{"type":"block_extension","name":"ex.note","version":"1","children":[],
@@ -410,7 +405,7 @@ Option types: `carve::Options::new()` and `Options::default()` become `api::Opti
 
 ## Spec gaps and engine choices
 
-- `tooling.md` gives `parse` a `positions` parameter. Here the tree in memory always carries positions, and `encode_tree_with(..., EncodeOptions { positions: false })` and the JSON request field `positions` drop them on output.
+- `tooling.md` gives `parse` a `positions` parameter. Here the tree in memory always carries positions, and `encode_tree_with(..., encode_options)` after setting `encode_options.positions = false` and the JSON request field `positions` drop them on output.
 - `tooling.md` gives `includeDependencies` a tree. `api::include_dependencies` reads the include nodes of an expanded tree; the `from` of a top-level include is the `file` id given in `Includes`, or set with `Tree::set_file` on a decoded tree.
 - On bytes with malformed UTF-8, `parse_with_diagnostics`, `render_with_diagnostics` and `lint` read the replaced text and move each range back to input byte offsets; a range edge inside a replaced sequence moves to the end of that sequence.
 - `parseWithLayout` returns a version 2 source-layout record beside the tree. `migrateTree` returns a layout record containing known spelling facts from the old tree, or a measured record when `source` is supplied. `api::validate_layout` checks a supplied record independently of a tree.

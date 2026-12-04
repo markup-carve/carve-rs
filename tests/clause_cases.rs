@@ -23,9 +23,10 @@ fn c2_i_118_open_bracket_and_delimiter_counts() {
 
 #[test]
 fn c2_h_165_degraded_block_uses_plain_text() {
-    let opts = Options {
-        profile: Profile::Minimal,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Minimal;
+        value
     };
     let input = "> a <b:c> {#x#} d";
     assert_eq!(carve::render(input, &opts), "<p>&gt; a b:c  d</p>");
@@ -33,9 +34,10 @@ fn c2_h_165_degraded_block_uses_plain_text() {
 
 #[test]
 fn c2_h_166_keeps_paragraph_in_list_at_bound() {
-    let opts = Options {
-        profile: Profile::Minimal,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Minimal;
+        value
     };
     let input = "- - a `b` <c:d>";
     let expected =
@@ -45,19 +47,21 @@ fn c2_h_166_keeps_paragraph_in_list_at_bound() {
 
 #[test]
 fn c2_h_051_raw_html_passes_without_carrier() {
-    let opts = Options {
-        roundtrip: true,
-        raw_html: true,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.roundtrip = true;
+        value.raw_html = true;
+        value
     };
     assert_eq!(carve::render("`<b>x</b>`{=html}", &opts), "<p><b>x</b></p>");
 }
 
 #[test]
 fn c2_b_010_crlf_dropped_and_lone_cr_kept_in_degraded_text() {
-    let opts = Options {
-        profile: Profile::Minimal,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Minimal;
+        value
     };
     assert_eq!(carve::render("> a\r\nb", &opts), "<p>&gt; a b</p>");
     assert_eq!(carve::render("> a\rb", &opts), "<p>&gt; a\rb</p>");
@@ -65,9 +69,10 @@ fn c2_b_010_crlf_dropped_and_lone_cr_kept_in_degraded_text() {
 
 #[test]
 fn c2_h_165_degraded_link_child_uses_plain_raw_text() {
-    let opts = Options {
-        profile: Profile::Minimal,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Minimal;
+        value
     };
     let input = "[a `<br>`{=html}](u) b";
     assert_eq!(carve::render(input, &opts), "<p>a &lt;br&gt; b</p>");
@@ -75,10 +80,11 @@ fn c2_h_165_degraded_link_child_uses_plain_raw_text() {
 
 #[test]
 fn c2_h_016_r11_kept_nested_item_has_source_line() {
-    let opts = Options {
-        profile: Profile::Minimal,
-        source_lines: true,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Minimal;
+        value.source_lines = true;
+        value
     };
     let html = carve::render("- - -C2-A-034", &opts);
     assert!(
@@ -89,9 +95,10 @@ fn c2_h_016_r11_kept_nested_item_has_source_line() {
 
 #[test]
 fn c2_h_165_childless_raw_uses_plain_value() {
-    let article = Options {
-        profile: Profile::Article,
-        ..Options::default()
+    let article = {
+        let mut value = Options::default();
+        value.profile = Profile::Article;
+        value
     };
     assert_eq!(carve::render("`x`{=html}", &article), "<p>x</p>");
 }
@@ -160,9 +167,10 @@ fn c2_i_023_line_comment_after_tab_accepts_combining_mark() {
 
 #[test]
 fn c2_h_181_supplied_abbreviation_line_break_is_spelled_as_space() {
-    let opts = Options {
-        roundtrip: true,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.roundtrip = true;
+        value
     };
     let arena = carve::Arena::new();
     let doc = carve::parse_resolved_in("*[A]: A B", &opts, &arena).unwrap();
@@ -184,9 +192,10 @@ fn c2_h_181_supplied_abbreviation_line_break_is_spelled_as_space() {
 
 #[test]
 fn c2_h_166_inline_code_adds_no_profile_level() {
-    let opts = Options {
-        profile: Profile::Comment,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Comment;
+        value
     };
     assert_eq!(
         carve::render("*{+{-{=```a``b```=}-}+}*", &opts),
@@ -196,9 +205,10 @@ fn c2_h_166_inline_code_adds_no_profile_level() {
 
 #[test]
 fn c2_w_117_supplied_abbreviation_trailing_space_reports_loss() {
-    let opts = Options {
-        roundtrip: true,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.roundtrip = true;
+        value
     };
     let arena = carve::Arena::new();
     let doc = carve::parse_resolved_in("*[A]: A", &opts, &arena).unwrap();
@@ -213,9 +223,10 @@ fn c2_w_117_supplied_abbreviation_trailing_space_reports_loss() {
 
 #[test]
 fn c2_h_165_degraded_block_image_uses_fallback_spelling() {
-    let opts = Options {
-        profile: Profile::Minimal,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Minimal;
+        value
     };
     assert_eq!(
         carve::render("> ![i](a.png)", &opts),
@@ -263,9 +274,10 @@ fn c2_h_062_captioned_image_in_single_description_keeps_figure() {
 
 #[test]
 fn c2_h_165_nested_degradation_keeps_captions() {
-    let opts = Options {
-        profile: Profile::Minimal,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Minimal;
+        value
     };
     let list = carve::render("- ![a](x.png)\n  ^ cap", &opts);
     assert!(list.contains("[img: a]"), "{list}");
@@ -299,9 +311,10 @@ fn c2_b_174_head_test_counts_blocked_less_than_mark() {
 
 #[test]
 fn c2_h_016_inner_captioned_quote_uses_its_own_source_line() {
-    let opts = Options {
-        source_lines: true,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.source_lines = true;
+        value
     };
     let html = carve::render("{.k}\n> q\n^ cap", &opts);
     assert!(
@@ -343,9 +356,10 @@ fn c2_i_006_unclosed_bracket_does_not_bound_delimiter_pairing() {
 
 #[test]
 fn c2_h_006_captioned_child_keeps_multiline_quote_when_caption_has_no_text() {
-    let opts = Options {
-        profile: Profile::Comment,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Comment;
+        value
     };
     assert_eq!(
         carve::render("> ![a](x.png)\n> ^ {%c%}", &opts),
@@ -362,9 +376,10 @@ fn c2_i_118_enclosing_link_counts_when_inner_link_forms() {
 
 #[test]
 fn c2_h_165_comment_only_paragraph_writes_nothing() {
-    let opts = Options {
-        profile: Profile::Minimal,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Minimal;
+        value
     };
     assert_eq!(carve::render("{#c#}", &opts), "");
     assert_eq!(carve::render("> {#c#}", &opts), "");
@@ -373,9 +388,10 @@ fn c2_h_165_comment_only_paragraph_writes_nothing() {
         let doc = carve::parse_resolved_in(input, &opts, &arena).unwrap();
         let (_, losses) = carve::html::render_with_losses(&doc, &opts);
         assert_eq!(losses, ["profile-construct-degraded"], "{input}");
-        let strict = Options {
-            strict_losses: true,
-            ..opts.clone()
+        let strict = {
+            let mut value = opts.clone();
+            value.strict_losses = true;
+            value
         };
         assert!(
             matches!(
@@ -389,9 +405,10 @@ fn c2_h_165_comment_only_paragraph_writes_nothing() {
 
 #[test]
 fn c2_h_166_list_at_bound_keeps_empty_item() {
-    let opts = Options {
-        profile: Profile::Minimal,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Minimal;
+        value
     };
     assert_eq!(
         carve::render("- - - {#c#}\n- b", &opts),
@@ -472,9 +489,10 @@ fn c2_i_026_comment_transparency_does_not_spend_depth_on_a_failed_opener() {
 
 #[test]
 fn c2_b_010_lone_cr_in_abbreviation_expansion_is_content() {
-    let opts = Options {
-        roundtrip: true,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.roundtrip = true;
+        value
     };
     let arena = carve::Arena::new();
     let doc = carve::parse_resolved_in("*[A]: A\rB", &opts, &arena).unwrap();

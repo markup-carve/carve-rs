@@ -4,9 +4,10 @@
 use carve::api::{self, ImportOptions};
 
 fn import_with(html: &str, raw_html: bool) -> (String, Vec<String>) {
-    let options = ImportOptions {
-        raw_html,
-        ..ImportOptions::default()
+    let options = {
+        let mut value = ImportOptions::default();
+        value.raw_html = raw_html;
+        value
     };
     let got = api::import_document(html, &options).expect("import");
     let codes = got.diagnostics.iter().map(|d| d.code.clone()).collect();

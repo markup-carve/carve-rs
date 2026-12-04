@@ -65,9 +65,10 @@ fn c2_h_168_static_math_keeps_the_core_span_in_every_host() {
             "<p><span class=\"math inline c\" role=\"math\">\\(x\\)</span></p>",
         ),
     ];
-    let opts = carve::Options {
-        mode: carve::options::Mode::Static,
-        ..carve::Options::default()
+    let opts = {
+        let mut value = carve::Options::default();
+        value.mode = carve::options::Mode::Static;
+        value
     };
     for (source, expected) in cases {
         assert_eq!(carve::render(source, &opts), expected, "{source}");
@@ -156,9 +157,10 @@ fn c2_b_010_c2_i_079_a_lone_cr_is_label_text() {
 }
 
 fn under(profile: carve::options::Profile, src: &str) -> String {
-    let opts = carve::Options {
-        profile,
-        ..carve::Options::default()
+    let opts = {
+        let mut value = carve::Options::default();
+        value.profile = profile;
+        value
     };
     carve::render(src, &opts)
 }
@@ -181,18 +183,20 @@ fn c2_h_165_a_degraded_block_that_leaves_no_text_is_dropped() {
 
 #[test]
 fn c2_h_165_unclosed_math_degrades_to_writer_spelling() {
-    let o = carve::Options {
-        profile: carve::options::Profile::Minimal,
-        ..carve::Options::default()
+    let o = {
+        let mut value = carve::Options::default();
+        value.profile = carve::options::Profile::Minimal;
+        value
     };
     assert_eq!(carve::render("$`", &o), "<p>$`</p>");
 }
 
 #[test]
 fn c2_h_165_code_in_a_degraded_cell_uses_its_value() {
-    let o = carve::Options {
-        profile: carve::options::Profile::Comment,
-        ..carve::Options::default()
+    let o = {
+        let mut value = carve::Options::default();
+        value.profile = carve::options::Profile::Comment;
+        value
     };
     assert_eq!(carve::render("|``a`b``|", &o), "<p>a`b</p>");
 }
@@ -251,9 +255,10 @@ fn c2_a_035_a_later_key_takes_the_first_place_in_a_long_block() {
 #[test]
 fn c2_h_163_an_input_over_max_length_is_refused() {
     use carve::options::Profile;
-    let opts = carve::Options {
-        profile: Profile::Minimal,
-        ..carve::Options::default()
+    let opts = {
+        let mut value = carve::Options::default();
+        value.profile = Profile::Minimal;
+        value
     };
     assert!(carve::try_render(&"a".repeat(10_000), &opts).is_ok());
     assert_eq!(
@@ -269,10 +274,11 @@ fn c2_h_163_an_input_over_max_length_is_refused() {
 #[test]
 fn c2_h_130_strict_losses_turns_each_loss_into_an_error() {
     use carve::options::Profile;
-    let opts = carve::Options {
-        profile: Profile::Comment,
-        strict_losses: true,
-        ..carve::Options::default()
+    let opts = {
+        let mut value = carve::Options::default();
+        value.profile = Profile::Comment;
+        value.strict_losses = true;
+        value
     };
     assert_eq!(
         carve::try_render("![i](b.png) ![j](c.png)", &opts),
@@ -302,12 +308,15 @@ fn c2_i_102_c2_h_019_a_paragraph_of_one_hard_break_is_written() {
 }
 
 fn social() -> carve::Options {
-    carve::Options {
-        social: Some(carve::options::Social {
-            mention_url: Some("https://m/{name}?x={name}".into()),
-            tag_url: Some("https://t/{name}".into()),
-        }),
-        ..carve::Options::default()
+    {
+        let mut value = carve::Options::default();
+        value.social = Some({
+            let mut value = carve::options::Social::default();
+            value.mention_url = Some("https://m/{name}?x={name}".into());
+            value.tag_url = Some("https://t/{name}".into());
+            value
+        });
+        value
     }
 }
 

@@ -28,12 +28,11 @@ fn decoded_tree_validates() {
 #[test]
 fn decoded_tree_validates_with_range_data() {
     let ranges = sidecar();
-    api::validate_tree_with(
-        &decoded(),
-        TreeReadOptions {
-            annotations: Some(&ranges),
-        },
-    )
+    api::validate_tree_with(&decoded(), {
+        let mut value = TreeReadOptions::default();
+        value.annotations = Some(&ranges);
+        value
+    })
     .expect("an envelope-only declaration covers range data");
 }
 

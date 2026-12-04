@@ -12,9 +12,10 @@ fn options(files: &'static [(&'static str, &'static str)]) -> LintOptions {
             .map(|(name, text)| (text.as_bytes().to_vec(), (*name).into()))
             .ok_or(Cause::NotFound)
     });
-    LintOptions {
-        includes: Some(Includes::new(resolver)),
-        ..LintOptions::default()
+    {
+        let mut value = LintOptions::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     }
 }
 
@@ -99,9 +100,10 @@ fn html_uses_each_references_file_definition() {
         "child.crv",
         "Child [c][k] and ![alt][k].\n\n[k]: /child \"Child title\" {.child}\n",
     )];
-    let opts = Options {
-        includes: options(files).includes,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = options(files).includes;
+        value
     };
     let source = "Parent [p][k] and ![alt][k].\n\n{{ child.crv }}\n\n[k]: /parent {.parent}\n";
     let html = carve::render(source, &opts);

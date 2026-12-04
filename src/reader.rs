@@ -17,6 +17,7 @@ pub(crate) use annotations::check_annotations;
 
 /// A refused supplied tree, with its JSON path and the gate that refused it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TreeError {
     /// The bytes are not a JSON value.
     Json(String),

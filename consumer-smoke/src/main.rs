@@ -4,7 +4,10 @@ use carve::api::{
     self, Carve, EncodeOptions, Error, ImportOptions, LintOptions, Options, WriteOptions,
 };
 
+mod public_api;
+
 fn main() -> Result<(), Error> {
+    public_api::check();
     let o = Options::default();
     let html = api::render("Hi *there*", &o)?;
     assert_eq!(html, "<p>Hi <strong>there</strong></p>");
@@ -16,7 +19,9 @@ fn main() -> Result<(), Error> {
     assert_eq!(api::render_tree(&tree, &o)?, api::render("# T\n\nx", &o)?);
     api::render_tree_with_diagnostics(&tree, &o)?;
     let json = api::encode_tree(&tree);
-    let bare = api::encode_tree_with(&tree, EncodeOptions { positions: false });
+    let mut encode = EncodeOptions::default();
+    encode.positions = false;
+    let bare = api::encode_tree_with(&tree, encode);
     assert!(!bare.contains("\"pos\""));
     let back = api::decode_tree(&api::encode_envelope(&tree))?;
     api::validate_tree(&back)?;
@@ -46,6 +51,22 @@ fn main() -> Result<(), Error> {
             .source,
         "x\n"
     );
+    for format in [
+        api::ImportFormat::Markdown,
+        api::ImportFormat::Gfm,
+        api::ImportFormat::Djot,
+    ] {
+        let mut import = ImportOptions::default();
+        import.from = format;
+        assert_eq!(
+            api::import_document("# Heading", &import)?.source,
+            "= Heading\n"
+        );
+        assert_eq!(
+            carve.import_document("# Heading", &import)?.source,
+            "= Heading\n"
+        );
+    }
     let mut tabs = Carve::new();
     tabs.enable_standard("carve.tabs", true)?;
     assert!(

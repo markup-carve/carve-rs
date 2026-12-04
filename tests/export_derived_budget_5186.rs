@@ -34,9 +34,10 @@ fn a_use_past_the_parse_budget_is_reported_once_in_each_text_export() {
                 .collect();
             assert_eq!(codes, ["derived-text-budget"], "{id} {target:?}");
             assert_eq!(written.diagnostics[0].channel, "render-loss");
-            let strict = ExportOptions {
-                strict_losses: true,
-                ..ExportOptions::default()
+            let strict = {
+                let mut value = ExportOptions::default();
+                value.strict_losses = true;
+                value
             };
             assert!(
                 export::export_to(target, &tree, &strict).is_err(),

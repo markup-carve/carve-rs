@@ -32,9 +32,10 @@ fn glued_attribute_line_escapes_each_brace_line_of_the_paragraph() {
     let long_source = format!("\\{long_run}\n{{c}} y\n");
     let long_expected = format!("\\{long_run}\n\\{{c}} y\n");
     for normalize in [false, true] {
-        let options = WriteOptions {
-            normalize,
-            ..WriteOptions::default()
+        let options = {
+            let mut value = WriteOptions::default();
+            value.normalize = normalize;
+            value
         };
         for (source, expected) in [
             ("\\{a}{b}\n{c} y\n", "\\{a}{b}\n\\{c} y\n"),

@@ -17,10 +17,11 @@ fn format(src: &str) -> String {
 /// The tree of `src` without positions, as C2-A-161 compares it.
 fn bare_tree(src: &str) -> Value {
     let tree = api::parse(src, &Options::default()).unwrap_or_else(|e| panic!("{src:?}: {e}"));
-    let mut v: Value = serde_json::from_str(&api::encode_tree_with(
-        &tree,
-        EncodeOptions { positions: false },
-    ))
+    let mut v: Value = serde_json::from_str(&api::encode_tree_with(&tree, {
+        let mut value = EncodeOptions::default();
+        value.positions = false;
+        value
+    }))
     .unwrap_or_default();
     strip(&mut v);
     v
@@ -198,9 +199,10 @@ fn a_base64_layout_counts_as_no_source() {
     let bytes: &[u8] = b"x\n\n%% carve-lint-disable-next-line\n## H \xff\n";
     let parsed = api::parse_with_layout(bytes, &Options::default()).unwrap();
     assert_eq!(parsed.layout["encoding"], "base64");
-    let opts = WriteOptions {
-        layout: Some(parsed.layout.clone()),
-        ..WriteOptions::default()
+    let opts = {
+        let mut value = WriteOptions::default();
+        value.layout = Some(parsed.layout.clone());
+        value
     };
     let written = Carve::new().write(&parsed.tree, &opts).unwrap();
     assert_eq!(written, format!("x\n\n{CONTROL}\n== H \u{FFFD}\n"));

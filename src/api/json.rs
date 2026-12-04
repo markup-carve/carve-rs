@@ -500,6 +500,7 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         return Err(Error::option("maxDepth", "HTML only"));
     }
     let settings = super::ImportOptions {
+        from: format,
         raw_html: opts.options.raw_html,
         strict_losses: opts.options.strict_losses,
         adapter: opts.adapter,

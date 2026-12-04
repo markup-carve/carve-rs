@@ -51,6 +51,7 @@ struct Loss {
 }
 
 /// The state of one export run.
+#[non_exhaustive]
 pub struct Exporter<'v> {
     pub target: Target,
     pub document: &'v Value,

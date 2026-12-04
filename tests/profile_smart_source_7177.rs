@@ -3,10 +3,11 @@
 use carve::api::{self, Options, Profile};
 
 fn render(smart_typography: bool) -> (String, usize) {
-    let opts = Options {
-        profile: Profile::Comment,
-        smart_typography,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.profile = Profile::Comment;
+        value.smart_typography = smart_typography;
+        value
     };
     let rendered = api::render_with_diagnostics("\"Q\" it's -- a... b\n", &opts).expect("renders");
     let degraded = rendered

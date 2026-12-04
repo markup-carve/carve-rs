@@ -27,24 +27,31 @@ fn host(render: bool) -> Carve {
         host.enable_standard(name, render).unwrap();
     }
     host.enable_standard("carve.cite", false).unwrap();
-    host.register(Bundle {
-        extensions: vec![Extension {
-            declaration: ExtensionDeclaration {
-                name: "test.leaf".into(),
-                version: "1".into(),
-                required: false,
-                slots: Vec::new(),
-            },
-            renderers: Vec::new(),
-            transform: None,
-        }],
-        matchers: vec![Matcher {
-            extension: "test.leaf".into(),
-            form: Form::Leaf,
-            name: "lf".into(),
-            claimer: Box::new(leaf_claim),
-        }],
-        ..Bundle::default()
+    host.register({
+        let mut value = Bundle::default();
+        value.extensions = vec![{
+            let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", ""));
+            value.declaration = {
+                let mut value = ExtensionDeclaration::new("", "");
+                value.name = "test.leaf".into();
+                value.version = "1".into();
+                value.required = false;
+                value.slots = Vec::new();
+                value
+            };
+            value.renderers = Vec::new();
+            value.transform = None;
+            value
+        }];
+        value.matchers = vec![{
+            let mut value = Matcher::new("", Form::Div, "", Box::new(|_: &Claim<'_>| None));
+            value.extension = "test.leaf".into();
+            value.form = Form::Leaf;
+            value.name = "lf".into();
+            value.claimer = Box::new(leaf_claim);
+            value
+        }];
+        value
     })
     .unwrap();
     host
@@ -148,9 +155,10 @@ fn c2_n_023_c2_n_054_claims_an_included_node_in_the_scope_of_its_files() {
         };
         Ok((text.as_bytes().to_vec(), request.path.to_string()))
     });
-    let opts = Options {
-        includes: Some(carve::include::Includes::new(resolver)),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = Some(carve::include::Includes::new(resolver));
+        value
     };
     for file in ["outer.crv", "own.crv"] {
         let source = format!("{DEFINITIONS}{{{{ {file} }}}}\n\n:term[API]\n");

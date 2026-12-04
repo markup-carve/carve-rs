@@ -135,9 +135,10 @@ fn c2_h_208_transforms_see_the_shifted_levels_in_any_order() {
         extensions::HeadingNumbersOptions::default(),
     ))
     .unwrap();
-    let opts = Options {
-        heading_shift: 1,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.heading_shift = 1;
+        value
     };
     let out = host.render("= A\n\n== B\n", &opts).unwrap();
     assert!(out.contains("<h2>"), "{out}");
@@ -149,9 +150,10 @@ fn c2_h_208_transforms_see_the_shifted_levels_in_any_order() {
 
 #[test]
 fn c2_h_208_the_tree_and_the_formatter_keep_the_authored_levels() {
-    let opts = Options {
-        heading_shift: 2,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.heading_shift = 2;
+        value
     };
     let tree = api::parse("= A\n", &opts).unwrap();
     assert!(api::encode_tree(&tree).contains("\"level\":1"));
@@ -161,15 +163,17 @@ fn c2_h_208_the_tree_and_the_formatter_keep_the_authored_levels() {
 
 #[test]
 fn c2_h_208_strict_losses_refuses_a_level_above_6_unless_allowed() {
-    let strict = Options {
-        heading_shift: 1,
-        strict_losses: true,
-        ..Options::default()
+    let strict = {
+        let mut value = Options::default();
+        value.heading_shift = 1;
+        value.strict_losses = true;
+        value
     };
     assert!(api::render("====== A\n", &strict).is_err());
-    let allowed = Options {
-        allow_losses: vec!["heading-shift-above-6".into()],
-        ..strict
+    let allowed = {
+        let mut value = strict;
+        value.allow_losses = vec!["heading-shift-above-6".into()];
+        value
     };
     let out = api::render_with_diagnostics("====== A\n", &allowed).unwrap();
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
@@ -193,9 +197,10 @@ fn c2_h_208_a_host_render_places_the_loss_at_the_heading() {
         extensions::HeadingNumbersOptions::default(),
     ))
     .unwrap();
-    let opts = Options {
-        heading_shift: 1,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.heading_shift = 1;
+        value
     };
     let out = host
         .render_with_diagnostics("= A\n\n====== B\n", &opts)
@@ -211,10 +216,11 @@ fn c2_h_208_a_host_render_places_the_loss_at_the_heading() {
 
 #[test]
 fn c2_h_208_a_heading_in_a_degraded_container_is_reported() {
-    let opts = Options {
-        heading_shift: 1,
-        profile: carve::options::Profile::Comment,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.heading_shift = 1;
+        value.profile = carve::options::Profile::Comment;
+        value
     };
     let out = api::render_with_diagnostics("> ====== A\n", &opts).unwrap();
     let codes: Vec<_> = out.diagnostics.iter().map(|d| d.code.as_str()).collect();

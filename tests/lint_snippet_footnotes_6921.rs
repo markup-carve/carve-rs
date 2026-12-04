@@ -4,8 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn codes(source: &str, child: Option<&str>) -> Vec<(&'static str, Option<String>)> {
-    let options = LintOptions {
-        includes: child.map(|text| {
+    let options = {
+        let mut value = LintOptions::default();
+        value.includes = child.map(|text| {
             Includes::new(Arc::new({
                 let text = text.to_string();
                 move |request: &Request<'_>| {
@@ -16,8 +17,8 @@ fn codes(source: &str, child: Option<&str>) -> Vec<(&'static str, Option<String>
                     }
                 }
             }))
-        }),
-        ..LintOptions::default()
+        });
+        value
     };
     lint(source, &options)
         .into_iter()
@@ -136,16 +137,17 @@ fn copied_snippet_references_count_in_note_lint() {
 fn lint_reuses_the_include_content_that_produced_its_findings() {
     let calls = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&calls);
-    let options = LintOptions {
-        includes: Some(Includes::new(Arc::new(move |_request: &Request<'_>| {
+    let options = {
+        let mut value = LintOptions::default();
+        value.includes = Some(Includes::new(Arc::new(move |_request: &Request<'_>| {
             let text = if seen.fetch_add(1, Ordering::SeqCst) == 0 {
                 "{$s}: [^n]\n\n{{ $s }}"
             } else {
                 "Different content."
             };
             Ok((text.as_bytes().to_vec(), "child.crv".into()))
-        }))),
-        ..LintOptions::default()
+        })));
+        value
     };
     let found = lint("[^n]: Note\n\n{{ child.crv }}", &options);
     assert!(found.is_empty(), "{found:?}");
@@ -154,16 +156,17 @@ fn lint_reuses_the_include_content_that_produced_its_findings() {
 
 #[test]
 fn nondefault_heading_ids_keep_copied_note_uses() {
-    let options = LintOptions {
-        heading_ids: carve::options::HeadingIds::Off,
-        includes: Some(Includes::new(Arc::new(|request: &Request<'_>| {
+    let options = {
+        let mut value = LintOptions::default();
+        value.heading_ids = carve::options::HeadingIds::Off;
+        value.includes = Some(Includes::new(Arc::new(|request: &Request<'_>| {
             if request.path == "child.crv" {
                 Ok((b"{$s}: [^n]\n\n{{ $s }}".to_vec(), "child.crv".into()))
             } else {
                 Err(Cause::NotFound)
             }
-        }))),
-        ..LintOptions::default()
+        })));
+        value
     };
     let found = lint("[^n]: Note\n\n{{ child.crv }}", &options);
     assert!(found.is_empty(), "{found:?}");

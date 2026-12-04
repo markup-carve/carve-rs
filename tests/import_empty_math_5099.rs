@@ -49,9 +49,10 @@ fn gfm_empty_dollar_math_does_not_refuse_import() {
         .import_from(
             "a\n\n$$\n$$\n\nb\n",
             ImportFormat::Gfm,
-            &ImportOptions {
-                math: true,
-                ..Default::default()
+            &{
+                let mut value = ImportOptions::default();
+                value.math = true;
+                value
             },
             &LossOptions::default(),
         )

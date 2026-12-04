@@ -255,24 +255,32 @@ fn leaf_bundle() -> carve::api::extensions::Bundle {
                     "children": claim.node["children"]}]})
         })
     };
-    Bundle {
-        extensions: vec![Extension {
-            declaration: ExtensionDeclaration {
-                name: "test.leaf".into(),
-                version: "1".into(),
-                required: false,
-                slots: Vec::new(),
-            },
-            renderers: Vec::new(),
-            transform: None,
-        }],
-        matchers: vec![Matcher {
-            extension: "test.leaf".into(),
-            form: Form::Leaf,
-            name: "a".into(),
-            claimer: Box::new(claimer),
-        }],
-        host: HostFields::default(),
+    {
+        let mut value = Bundle::default();
+        value.extensions = vec![{
+            let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", ""));
+            value.declaration = {
+                let mut value = ExtensionDeclaration::new("", "");
+                value.name = "test.leaf".into();
+                value.version = "1".into();
+                value.required = false;
+                value.slots = Vec::new();
+                value
+            };
+            value.renderers = Vec::new();
+            value.transform = None;
+            value
+        }];
+        value.matchers = vec![{
+            let mut value = Matcher::new("", Form::Div, "", Box::new(|_: &Claim<'_>| None));
+            value.extension = "test.leaf".into();
+            value.form = Form::Leaf;
+            value.name = "a".into();
+            value.claimer = Box::new(claimer);
+            value
+        }];
+        value.host = HostFields::default();
+        value
     }
 }
 

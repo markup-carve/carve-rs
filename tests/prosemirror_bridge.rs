@@ -44,10 +44,11 @@ fn without_positions(tree: &api::Tree) -> Value {
             _ => {}
         }
     }
-    let mut value = deep(&api::encode_tree_with(
-        tree,
-        EncodeOptions { positions: false },
-    ));
+    let mut value = deep(&api::encode_tree_with(tree, {
+        let mut value = EncodeOptions::default();
+        value.positions = false;
+        value
+    }));
     strip(&mut value);
     value
 }
@@ -252,9 +253,10 @@ fn a_mapped_document_saves_and_loads_as_the_kit_does() {
         .as_array()
         .expect("mapped")
     {
-        let options = ProseMirrorOptions {
-            mapping: Mapping::from_json(&case["mapping"]).expect("mapping"),
-            ..ProseMirrorOptions::default()
+        let options = {
+            let mut value = ProseMirrorOptions::default();
+            value.mapping = Mapping::from_json(&case["mapping"]).expect("mapping");
+            value
         };
         let saved = from_prosemirror_value(&case["doc"], &options).expect("save");
         assert_eq!(
@@ -312,9 +314,10 @@ fn a_node_with_no_carve_node_is_an_error() {
 
 #[test]
 fn a_denied_destination_is_blanked_in_the_editor() {
-    let options = ProseMirrorOptions {
-        url_policy: UrlPolicy::Allow(vec!["https".into()]),
-        ..ProseMirrorOptions::default()
+    let options = {
+        let mut value = ProseMirrorOptions::default();
+        value.url_policy = UrlPolicy::Allow(vec!["https".into()]);
+        value
     };
     let tree = parse("[ok](https://a.example) [no](javascript:alert(1)) ![i](data:x)");
     let doc = to_prosemirror_with(&tree, &options).expect("render");
@@ -370,9 +373,10 @@ fn a_mapping_entry_declares_a_host_node_and_mark() {
         "marks": {"textStyle": {"as": "span", "class": "text-style", "attributes": ["color"]}},
     }))
     .expect("mapping");
-    let options = ProseMirrorOptions {
-        mapping,
-        ..ProseMirrorOptions::default()
+    let options = {
+        let mut value = ProseMirrorOptions::default();
+        value.mapping = mapping;
+        value
     };
     let content = json!([
         {"type": "text", "text": "Dear "},
@@ -419,19 +423,22 @@ fn callback_entries_convert_both_ways() {
         let content = ctx.blocks(&node["children"])?;
         Ok(Some(json!({"type": "poll", "content": content})))
     });
-    let options = ProseMirrorOptions {
-        mapping: Mapping {
-            nodes: vec![(
+    let options = {
+        let mut value = ProseMirrorOptions::default();
+        value.mapping = {
+            let mut value = Mapping::default();
+            value.nodes = vec![(
                 "poll".into(),
                 MappingEntry::Callback {
                     to_tree: Some(to_tree),
                     from_tree: Some(from_tree),
                     carve: false,
                 },
-            )],
-            marks: Vec::new(),
-        },
-        ..ProseMirrorOptions::default()
+            )];
+            value.marks = Vec::new();
+            value
+        };
+        value
     };
     let doc = json!({"type": "doc", "content": [{"type": "poll", "content": [
         {"type": "paragraph", "content": [{"type": "text", "text": "Lunch?"}]}]}]});

@@ -86,9 +86,10 @@ fn large_output_arrives_in_bounded_utf8_chunks() {
 
 #[test]
 fn a_refused_render_never_reaches_the_sink() {
-    let options = Options {
-        strict_losses: true,
-        ..Options::default()
+    let options = {
+        let mut value = Options::default();
+        value.strict_losses = true;
+        value
     };
     let source = "`x`{=latex}";
     assert!(api::render(source, &options).is_err());
@@ -119,10 +120,7 @@ fn empty_document_calls_once_and_a_panicking_sink_leaves_no_state() {
 }
 
 fn edit(range: std::ops::Range<usize>, replacement: &str) -> TextChange {
-    TextChange {
-        range,
-        replacement: replacement.into(),
-    }
+    TextChange::new(range, replacement)
 }
 
 /// The step's tree equals a fresh parse; its layout is built by the same
