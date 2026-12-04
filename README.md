@@ -1,6 +1,6 @@
 # carve-rs
 
-The Rust engine of the [Carve](https://markup-carve.github.io/carve/0.2/) markup language, version 0.2: parse, resolve, render HTML, format, lint, import and export. The crate is published as `carve-lang` and imported as `carve`; it also builds the `carve` command.
+The Rust engine of the [Carve](https://markup-carve.github.io/carve/) markup language, version 0.2: parse, resolve, render HTML, format, lint, import and export. The crate is published as `carve-lang` and imported as `carve`; it also builds the `carve` command.
 
 Carve 0.2 requires Rust 1.89 or newer.
 
