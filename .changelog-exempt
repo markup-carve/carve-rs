@@ -92,3 +92,5 @@
 4308: the smallvec lockfile bump already shipped in 0.2.0; this retrospective audit does not rewrite the published section.
 4877: the regex lockfile bump already shipped in 0.2.0; this retrospective audit does not rewrite the published section.
 4878: the smallvec lockfile bump already shipped in 0.2.0; this retrospective audit does not rewrite the published section.
+
+5449: documentation links only; points readers to the published Carve 0.2 site.
