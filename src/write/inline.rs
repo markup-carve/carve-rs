@@ -5,6 +5,8 @@
 use super::attrs::{BlockParts, brace_block, plain_block, quoted_ticks};
 use super::node::{N, attrs, children, has, id, s, text, ty, written_inlines};
 use super::state::{Writer, lose, trim_end};
+use crate::block::line::Cursor;
+use crate::block::shapes::{MarkerKind, list_marker};
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 
@@ -1213,6 +1215,7 @@ fn alt_source(alt: &str, form: AltForm) -> String {
         ),
         AltForm::Bare => {}
     }
+    alt_list_markers(alt, &mut lone);
     let mut out = String::with_capacity(alt.len() + 4);
     for (at, ch) in alt.char_indices() {
         let next = bytes.get(at + 1);
@@ -1222,6 +1225,25 @@ fn alt_source(alt: &str, form: AltForm) -> String {
         out.push(ch);
     }
     out
+}
+
+/// C2-W-097: a later alt line that starts a list must keep that marker as text.
+fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
+    let mut start = 0;
+    for line in alt.split('\n') {
+        if start > 0 {
+            if let Some(marker) = list_marker(&Cursor::new(line, 0)) {
+                let delimiter = match marker.kind {
+                    MarkerKind::Bullet(_) => 0,
+                    MarkerKind::Ordered { .. } => {
+                        line.bytes().take_while(u8::is_ascii_alphanumeric).count()
+                    }
+                };
+                lone.insert(start + delimiter);
+            }
+        }
+        start += line.len() + 1;
+    }
 }
 
 /// C2-W-089, C2-W-097: the alt text of an image. The clause's bracket count cannot see every atom (a reference label
