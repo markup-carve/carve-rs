@@ -1,15 +1,23 @@
 name: fuzz
 
 on:
+  schedule:
+    - cron: '30 2 * * *'
   pull_request:
     branches: [main]
+    paths:
+      - 'fuzz/**'
+      - '.github/workflows/fuzz.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -52,3 +60,29 @@ jobs:
           name: fuzz-artifacts
           path: fuzz/artifacts
           if-no-files-found: ignore
+
+  # A clean run does not close the issue: a random run can miss a crash that still exists.
+  report:
+    if: always() && github.event_name == 'schedule' && needs.smoke.result != 'success'
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: File the failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="fuzz: the nightly run failed"
+          text="Run $RUN_URL failed on $GITHUB_SHA. Crash inputs, if any, are in its fuzz-artifacts artifact."
+          issue=$(gh issue list --state open --limit 1000 --json number,title \
+            | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number][0] // empty')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "$text"
+          else
+            gh issue create --title "$title" --label bug --label area:tooling --body "$text"
+          fi
