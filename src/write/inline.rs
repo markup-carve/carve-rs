@@ -5,6 +5,8 @@
 use super::attrs::{BlockParts, brace_block, plain_block, quoted_ticks};
 use super::node::{N, attrs, children, has, id, s, text, ty, written_inlines};
 use super::state::{Writer, lose, trim_end};
+use crate::block::line::Cursor;
+use crate::block::shapes::{MarkerKind, list_marker};
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 
@@ -1197,7 +1199,7 @@ enum AltForm {
 
 /// C2-W-097: alt text doubles a backslash before ASCII punctuation or at its
 /// end, and escapes the brackets that `form` names.
-fn alt_source(alt: &str, form: AltForm) -> String {
+fn alt_source(alt: &str, form: AltForm, escape_markers: bool) -> String {
     let bytes = alt.as_bytes();
     let mut lone = AddrSet::default();
     let raw = raw_atoms(alt, &mut lone);
@@ -1213,6 +1215,9 @@ fn alt_source(alt: &str, form: AltForm) -> String {
         ),
         AltForm::Bare => {}
     }
+    if escape_markers {
+        alt_list_markers(alt, &mut lone);
+    }
     let mut out = String::with_capacity(alt.len() + 4);
     for (at, ch) in alt.char_indices() {
         let next = bytes.get(at + 1);
@@ -1224,14 +1229,34 @@ fn alt_source(alt: &str, form: AltForm) -> String {
     out
 }
 
+/// C2-W-097: a later alt line that starts a list must keep that marker as text.
+fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
+    let mut start = 0;
+    for line in alt.split('\n') {
+        if start > 0
+            && let Some(marker) = list_marker(&Cursor::new(line, 0))
+        {
+            let delimiter = match marker.kind {
+                MarkerKind::Bullet(_) => 0,
+                MarkerKind::Ordered { .. } => {
+                    line.bytes().take_while(u8::is_ascii_alphanumeric).count()
+                }
+            };
+            lone.insert(start + delimiter);
+        }
+        start += line.len() + 1;
+    }
+}
+
 /// C2-W-089, C2-W-097: the alt text of an image. The clause's bracket count cannot see every atom (a reference label
 /// after `[^` is taken whole, C2-I-076), so where its spelling does not read back as the image with its alt, the first
 /// of the bare, unswapped and every-bracket forms that does is taken.
 fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
     let alt = s(node, "alt").unwrap_or("");
-    let spelled = alt_source(alt, AltForm::Clause);
     // C2-W-075: a collapsed or shortcut alt is checked against its key by `collapsed_alt`.
     let keyed = matches!(s(node, "refForm"), Some("collapsed" | "shortcut"));
+    // The folded alt itself is the key for these forms; an added escape changes lookup.
+    let spelled = alt_source(alt, AltForm::Clause, !keyed);
     if keyed || !may_misread(alt) {
         return spelled;
     }
@@ -1240,7 +1265,7 @@ fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
         return spelled;
     }
     for form in [AltForm::Bare, AltForm::Unswapped, AltForm::Every] {
-        let candidate = alt_source(alt, form);
+        let candidate = alt_source(alt, form, !keyed);
         if candidate != spelled && reads_back_alt(w, &candidate, alt, tail) {
             return candidate;
         }
