@@ -1651,11 +1651,11 @@ impl Cx {
         // A caption line reads a direct paragraph without a block presentation role.
         // A paragraph with its own caption keeps the role needed by that nested caption.
         for child in &mut children {
-            if ty(child) == "paragraph" && child.get("caption").is_none() {
-                child
-                    .as_object_mut()
-                    .expect("paragraph object")
-                    .remove("role");
+            if ty(child) == "paragraph"
+                && child.get("caption").is_none()
+                && let Some(map) = child.as_object_mut()
+            {
+                map.remove("role");
             }
         }
         let mapped = self.plain_attrs(id);
