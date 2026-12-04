@@ -226,14 +226,32 @@ impl Map {
     }
 
     pub(crate) fn get(&self, key: &str) -> Option<&Value> {
-        self.position(key)
-            .and_then(|at| self.0.get(at))
-            .map(|(_, v)| v)
+        if self.0.len() > 16 {
+            return self
+                .find(key)
+                .ok()
+                .and_then(|at| self.0.get(at))
+                .map(|(_, value)| value);
+        }
+        for (stored, value) in &self.0 {
+            if stored.as_str() == key {
+                return Some(value);
+            }
+        }
+        None
     }
 
     pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
-        let at = self.position(key)?;
-        self.0.get_mut(at).map(|(_, v)| v)
+        if self.0.len() > 16 {
+            let at = self.find(key).ok()?;
+            return self.0.get_mut(at).map(|(_, value)| value);
+        }
+        for (stored, value) in &mut self.0 {
+            if stored.as_str() == key {
+                return Some(value);
+            }
+        }
+        None
     }
 
     pub(crate) fn remove(&mut self, key: &str) -> Option<Value> {
