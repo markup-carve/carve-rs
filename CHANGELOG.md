@@ -22,6 +22,7 @@ Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
 
 ### Fixes
 
+- `carve lint` and `carve fix` refuse a `--rules` or `--platforms` value of the wrong JSON type instead of linting with the defaults (#5361).
 - Canonical writer: escape rounds read references from the tree, the authored-block fallback of C2-W-088, bracket, brace-line, task-pair and hard-break escapes, nested pair and sibling span spelling, glued attribute-line text, table link destinations, ruby text owners, and metadata fields beside frontmatter (#4895, #4900, #4902, #4906, #4973, #4995, #4997, #4998, #4999, #5026, #5056, #5067).
 - Parsing and rendering: snippet uses take no attribute line, inline footnote pairing, capped strong closers, caption marks in detached attribute text, task labels, unresolved attributes, comment whitespace, degraded smart punctuation, apostrophe kinds, SVG `xmlns:xlink` and foreign children, heading ids of claimed inline extensions, social badges, `colorSwatch` claims, and extension fallbacks that hold no extension node (#4913, #4933, #4956, #4959, #4979, #4981, #4986, #4993, #4994, #5000, #5003, #5004, #5005, #5006, #5070, #5072).
 - Profiles: a snippet definition outside the profile is reported, and tree renders name the profile and the construct (#4894).
