@@ -139,7 +139,11 @@ fn host(name: &str) -> Carve {
     let mut c = Carve::new();
     let mut add = |b: extensions::Bundle| c.register(b).unwrap();
     let mermaid = || {
-        extensions::fenced_render({ let mut value = extensions::FencedRenderOptions::default(); value.language = vec!["mermaid".into()]; value })
+        extensions::fenced_render({
+            let mut value = extensions::FencedRenderOptions::default();
+            value.language = vec!["mermaid".into()];
+            value
+        })
         .unwrap()
     };
     match name {

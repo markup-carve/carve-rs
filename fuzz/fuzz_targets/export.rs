@@ -15,6 +15,10 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let target = ["markdown", "plain", "ansi"][usize::from(sel % 3)];
-    let opts = { let mut value = WriteOptions::default(); value.render = carve_fuzz::options(sel); value };
+    let opts = {
+        let mut value = WriteOptions::default();
+        value.render = carve_fuzz::options(sel);
+        value
+    };
     let _ = Carve::new().write_to(target, &tree, &opts);
 });
