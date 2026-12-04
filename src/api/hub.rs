@@ -1340,6 +1340,13 @@ fn restore_inner_link<'a>(
             .and_then(|start| start.checked_add(column.checked_sub(1)?))
     };
     let inner_end = inner.data.borrow().sourcepos.end;
+    let inner_start = inner.data.borrow().sourcepos.start;
+    let ordinary_link = offset(inner_start.line, inner_start.column)
+        .and_then(|at| read.as_bytes().get(at))
+        == Some(&b'[');
+    if !ordinary_link {
+        return false;
+    }
     let Some(later_start) =
         offset(inner_end.line, inner_end.column).and_then(|at| at.checked_add(1))
     else {
