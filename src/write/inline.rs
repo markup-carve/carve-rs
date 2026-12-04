@@ -1384,7 +1384,7 @@ fn inline_extension<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
                 ty(p) == "paragraph"
                     && children(p)
                         .single()
-                        .is_some_and(|x| super::node::trees_equal(node, x))
+                        .is_some_and(|x| super::extension::source_core_equivalent(w, node, Some(x)))
             })
         };
         if same {

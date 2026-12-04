@@ -52,7 +52,7 @@ mod options;
 mod patch;
 pub mod prosemirror;
 mod record;
-mod standard;
+pub(crate) mod standard;
 pub mod stream;
 pub mod writer;
 
@@ -909,6 +909,15 @@ impl Carve {
             return Ok(parsed);
         }
         let mut value = parsed.tree.value()?;
+        // C2-X-005: outer nodes first, so a tabs div is claimed before its content, and one in a div that a
+        // matcher names is claimed after that div.
+        let left = std::cell::Cell::new(false);
+        let mut failed = self.claim_standard_tabs(&mut value, &opener, &|name| {
+            let mut names = self.matchers.names(extensions::Form::Div);
+            let named = names.any(|n| n == name);
+            left.set(left.get() || named);
+            named
+        });
         let claimed = if self.matchers.is_empty() {
             Vec::new()
         } else {
@@ -916,9 +925,10 @@ impl Carve {
                 self.extensions.declaration(name)
             })
         };
-        // C2-X-005: outer nodes first, so a claimed body keeps its inline and
-        // fence candidates core in the fallback and claims them in the slots.
-        let mut failed = self.claim_standard_tabs(&mut value, &opener);
+        // A claimed body keeps its inline and fence candidates core in the fallback and claims them in the slots.
+        if left.get() {
+            failed = self.claim_standard_tabs(&mut value, &opener, &|_| false);
+        }
         failed.extend(self.claim_standard(&mut value));
         let top = parsed.tree.top.take();
         // The standard claims are engine code and each host claim was read
@@ -1052,8 +1062,9 @@ impl Carve {
         &self,
         value: &mut Value,
         opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
+        outer: &dyn Fn(&str) -> bool,
     ) -> Vec<&'static str> {
-        if self.standard.tabs && !standard::claim_tabs(value, opener) {
+        if self.standard.tabs && !standard::claim_tabs(value, opener, outer) {
             vec!["carve.tabs"]
         } else {
             Vec::new()

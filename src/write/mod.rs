@@ -33,6 +33,7 @@ mod trim;
 mod width_data;
 
 pub(crate) use blocks::{include_spelling, is_claimable_name};
+pub(crate) use extension::div_record;
 pub(crate) use table::display_width;
 
 /// The visible Carve spelling of an inline attribute run, for export fallbacks.
