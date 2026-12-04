@@ -132,12 +132,12 @@ impl Task<'_> {
 /// Child nodes as owned values, converted last to first: the arena reads and
 /// the later drop of the owned tree then start at the most recently written
 /// memory, which matters once a tree outgrows the cache (carve-rs#4824).
-pub(crate) fn owned_nodes(nodes: &[Node<'_>], t: &crate::owned_str::Texts<'_>) -> Vec<owned::Node> {
+pub(crate) fn owned_nodes(nodes: &[Node<'_>], t: &crate::owned_str::Texts<'_>) -> owned::Children {
     match nodes {
-        [] => Vec::new(),
-        [one] => vec![one.owned_with(t)],
+        [] => owned::Children::new(),
+        [one] => smallvec::smallvec![one.owned_with(t)],
         _ => {
-            let mut out: Vec<owned::Node> = nodes.iter().rev().map(|n| n.owned_with(t)).collect();
+            let mut out: owned::Children = nodes.iter().rev().map(|n| n.owned_with(t)).collect();
             out.reverse();
             out
         }
@@ -150,6 +150,8 @@ pub mod owned {
     use serde::{Deserialize, Serialize};
 
     pub use crate::owned_str::Str;
+    /// Child nodes keep the common zero- or one-child case inline.
+    pub type Children = smallvec::SmallVec<[Node; 1]>;
 
     /// `attrs` of a node (C2-A-032): id, classes and the ordered key pairs.
     #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

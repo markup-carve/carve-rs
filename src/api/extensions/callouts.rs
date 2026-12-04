@@ -86,7 +86,7 @@ fn code_node(block: &owned::CodeBlock) -> Node {
             .syntax
             .as_ref()
             .map(|language| json!({"language": language})),
-        fallback: vec![Node::CodeBlock(Box::new(fallback))],
+        fallback: smallvec::smallvec![Node::CodeBlock(Box::new(fallback))],
         ..Default::default()
     }))
 }
@@ -100,7 +100,7 @@ fn list_node(paragraph: &owned::Paragraph) -> Node {
         attrs: paragraph.attrs.clone(),
         pos: paragraph.pos,
         slots: Some(json!({"lines": paragraph.children})),
-        fallback: vec![Node::Paragraph(Box::new(fallback))],
+        fallback: smallvec::smallvec![Node::Paragraph(Box::new(fallback))],
         ..Default::default()
     }))
 }
@@ -200,7 +200,7 @@ fn descends_slot(key: &str) -> bool {
     )
 }
 
-fn bind_tree(nodes: &mut Vec<Node>, depth: usize) {
+fn bind_tree(nodes: &mut [Node], depth: usize) {
     if depth > crate::resolve::WALK_CAP {
         return;
     }
