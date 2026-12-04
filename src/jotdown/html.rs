@@ -48,6 +48,7 @@ where
     let mut renderer = Renderer::default();
     renderer.nested_marker = nested_marker.to_string();
     renderer.carve_footnote_labels = true;
+    renderer.carve_div_class_first = true;
     renderer.footnotes.keep_unreferenced = true;
     renderer.push_events(events, &mut s).unwrap();
     (s, renderer.note_like)
@@ -322,6 +323,8 @@ pub struct Renderer<'s> {
     ignore: bool,
     footnotes: Footnotes<'s>,
     carve_footnote_labels: bool,
+    /// The Djot import bridge puts a named div's class before authored classes.
+    carve_div_class_first: bool,
     /// Per open link, whether it is written as a span (carve#7237).
     link_spans: Vec<bool>,
     /// The attribute that writes a nested link as a span.
@@ -376,6 +379,7 @@ impl<'s> Renderer<'s> {
             ignore: false,
             footnotes: Footnotes::default(),
             carve_footnote_labels: false,
+            carve_div_class_first: false,
             link_spans: Vec::new(),
             nested_marker: String::new(),
             superscripts: 0,
@@ -584,11 +588,22 @@ impl<'s> Renderer<'s> {
                 for (a, v) in attrs.unique_pairs() {
                     self.note_like = self.note_like || is_note_like(a, &v.to_string());
                     write!(out, r#" {a}=""#)?;
+                    let div_name_first = a == "class"
+                        && self.carve_div_class_first
+                        && matches!(&c, Container::Div { class } if !class.is_empty());
+                    if div_name_first {
+                        write_class(&c, false, out)?;
+                        if v.parts().any(|part| !part.is_empty()) {
+                            out.write_char(' ')?;
+                        }
+                    }
                     v.parts().try_for_each(|part| write_attr(part, out))?;
                     match a {
                         "class" => {
                             class_written = true;
-                            write_class(&c, true, out)?;
+                            if !div_name_first {
+                                write_class(&c, true, out)?;
+                            }
                         }
                         "id" => id_written = true,
                         _ => {}
