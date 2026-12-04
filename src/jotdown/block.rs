@@ -460,13 +460,18 @@ impl<'s> TreeParser<'s> {
                 .open_lists
                 .last()
                 .is_some_and(|l| self.open.len() <= usize::from(l.depth) + 1);
+            let item_opens_nested_list = matches!(kind, Kind::ListItem { .. })
+                && matches!(
+                    IdentifiedBlock::new(&self.src[lines[0].clone()]).kind,
+                    Kind::ListItem { .. }
+                );
             if matches!(kind, Kind::Atom(Atom::Blankline)) {
                 self.prev_blankline |= in_list;
             } else {
                 self.prev_loose = false;
                 if self.prev_blankline {
                     if let Some(OpenList { event, depth, .. }) = self.open_lists.last() {
-                        if usize::from(*depth) >= self.open.len()
+                        if (usize::from(*depth) >= self.open.len() && !item_opens_nested_list)
                             || (in_list && !matches!(kind, Kind::ListItem { .. }))
                         {
                             if let EventKind::Enter(Node::Container(List { tight, .. })) =
@@ -475,7 +480,8 @@ impl<'s> TreeParser<'s> {
                                 if *tight {
                                     // carve-rs: only a block outside the item may still end the list, so
                                     // only then is the blank line kept out of it when the list closes.
-                                    self.prev_loose = usize::from(*depth) >= self.open.len();
+                                    self.prev_loose = usize::from(*depth) >= self.open.len()
+                                        && !matches!(kind, Kind::ListItem { .. });
                                     *tight = false;
                                 }
                             }
