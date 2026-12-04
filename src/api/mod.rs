@@ -1170,9 +1170,13 @@ impl Carve {
         refuse_loss: bool,
     ) -> Result<Rendered, Error> {
         check_length(input.len(), opts)?;
-        if let Input::Text(text) = input
+        let text = match input {
+            Input::Text(text) => Some(text),
+            Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
+        };
+        if let Some(text) = text
             && self.standard.is_empty()
-            && opts.includes.is_none()
+            && (opts.includes.is_none() || !text.contains("{{"))
             && (!self.extensions.has_transforms() || self.extensions.owned_transforms_only())
             && (self.host.quotes.is_none()
                 || !opts.smart_typography
@@ -1671,7 +1675,11 @@ fn format_arena(
     opts: &WriteOptions,
     settings: &crate::write::Settings,
 ) -> Result<Option<Written>, Error> {
-    if opts.render.includes.is_some() || !host.claims_nothing() {
+    if opts.render.includes.is_some()
+        || !host.standard.is_empty()
+        || !host.matchers.engine_only()
+        || host.extensions.has_transforms()
+    {
         return Ok(None);
     }
     check_length(input.len(), &opts.render)?;
@@ -1679,13 +1687,18 @@ fn format_arena(
     let text = input.text();
     let arena = Arena::for_input(&text);
     let mut found = Vec::new();
-    let Ok((doc, _, None)) = crate::prepare(&text, &opts.render, &arena, &mut found) else {
+    let Ok((mut doc, _, None)) = crate::prepare(&text, &opts.render, &arena, &mut found) else {
         return Ok(None);
     };
+    let (claims, changed) = host.claim_arena(&mut doc, &arena, &text)?;
+    if changed {
+        let _ = crate::resolve_tree_unflattened(&mut doc, &opts.render, &arena);
+    }
     let doc = crate::view::V::Doc(arena.alloc(doc));
     let src = (!opts.normalize).then_some(text.as_ref());
     let (output, written) = crate::write::format_view(doc, &pool, src, settings);
     let (mut diagnostics, _) = record::cap_includes(&found);
+    diagnostics.extend(claims);
     input.remap(&mut diagnostics);
     Ok(Some(written_with(diagnostics, output, written)))
 }
