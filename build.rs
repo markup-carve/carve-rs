@@ -614,7 +614,7 @@ fn base_type(f: &Field, fam: Fam) -> String {
 /// The types that differ between the families only by borrowing.
 fn plain_type(kind: &FieldKind, arena: bool) -> &'static str {
     let (a, o) = match kind {
-        FieldKind::Nodes => ("&'a mut [Node<'a>]", "Vec<Node>"),
+        FieldKind::Nodes => ("&'a mut [Node<'a>]", "crate::ast::owned::Children"),
         FieldKind::NodeBox => ("&'a mut Node<'a>", "Box<Node>"),
         FieldKind::Strings => ("&'a [&'a str]", "Vec<String>"),
         _ => ("&'a str", "crate::ast::owned::Str"),
@@ -997,8 +997,8 @@ fn sigs(fam: Fam) -> Sigs {
             head: "impl Node",
             attrs: "Option<&crate::ast::owned::Attrs>",
             attrs_slot: "Option<&mut Option<Box<crate::ast::owned::Attrs>>>",
-            children: "Option<&Vec<Node>>",
-            children_mut: "Option<&mut Vec<Node>>",
+            children: "Option<&crate::ast::owned::Children>",
+            children_mut: "Option<&mut crate::ast::owned::Children>",
             node: "Node",
         },
     }
