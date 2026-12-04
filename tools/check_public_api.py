@@ -26,6 +26,7 @@ COMPLETE = {
 FILES = [*Path('src/api').rglob('*.rs'), *Path('src/export').rglob('*.rs'),
          Path('src/options.rs'), Path('src/lint.rs'), Path('src/ast.rs'),
          Path('src/diagnostic.rs'), Path('src/reader.rs'), Path('src/owned_str.rs'),
+         Path('src/lib.rs'),
          *Path('src/include').rglob('*.rs')]
 
 
