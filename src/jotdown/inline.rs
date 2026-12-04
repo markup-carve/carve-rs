@@ -1586,12 +1586,12 @@ impl<'s> Iterator for Parser<'s> {
     }
 }
 
-/// carve-rs: the destination with each backslash before ASCII punctuation taken out.
+/// Djot escapes a destination space as well as ASCII punctuation.
 fn unescape_destination(spec: &str) -> String {
     let mut out = String::with_capacity(spec.len());
     let mut chars = spec.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '\\' && chars.peek().is_some_and(char::is_ascii_punctuation) {
+        if c == '\\' && chars.peek().is_some_and(|n| n.is_ascii_punctuation() || *n == ' ') {
             out.extend(chars.next());
         } else {
             out.push(c);

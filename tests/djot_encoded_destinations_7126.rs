@@ -47,3 +47,14 @@ fn quote_angle_and_unicode_whitespace_are_encoded() {
         assert_eq!(imported(input).0, expected, "{input:?}");
     }
 }
+
+#[test]
+fn escaped_spaces_in_destinations_are_decoded_before_encoding() {
+    for label in ["[x]", "![x]"] {
+        for destination in ["/a\\ b", "/a\\ b\\ c"] {
+            let input = format!("{label}({destination})\n");
+            let expected = format!("{label}({})\n", destination.replace("\\ ", "%20"));
+            assert_eq!(imported(&input).0, expected, "{input:?}");
+        }
+    }
+}
