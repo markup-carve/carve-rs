@@ -2,7 +2,7 @@
 # Published crate name (`carve` is taken on crates.io). The library is still
 # imported as `carve` (see [lib].name) and the CLI binary is still `carve`.
 name = "carve-lang"
-version = "0.1.14"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Rust parser, HTML renderer and tooling for the Carve markup language."
@@ -27,7 +27,7 @@ fs = []
 profile = []
 
 [dependencies]
-bumpalo = "3"
+bumpalo = "3.20.4"
 caseless = "0.2.2"
 # Markdown and GFM (cmark-gfm port) for the import hub (carve-js#5074); Djot is the
 # vendored jotdown in src/jotdown.
@@ -38,6 +38,7 @@ finl_unicode = { version = "1.5", features = ["categories"] }
 html5ever = "0.40"
 markup5ever_rcdom = "0.40"
 serde = { version = "1", features = ["derive"] }
+smallvec = { version = "1", features = ["serde"] }
 # Already in the tree through serde_json; the shortest closest digits RFC 8785 writes (C2-A-219).
 zmij = "1"
 serde_json = { version = "1", features = ["unbounded_depth", "float_roundtrip"] }
