@@ -1018,7 +1018,11 @@ impl Cx {
             let before = edge_before(&lines);
             let parts = self.line_parts(&current, stanza, before, Edge::Break);
             // carve#6785, carve#7412: a `<br>` followed only by what imports to nothing is the stanza's last hard break.
-            let last = kids.iter().skip(i + 1).all(|&k| self.leaves_nothing(k));
+            let mut lookahead = None;
+            let last = kids
+                .iter()
+                .skip(i + 1)
+                .all(|&k| self.leaves_nothing(k, &mut lookahead));
             lines.extend(self.break_lines(parts, child, last));
             current.clear();
             if last {
@@ -1074,7 +1078,7 @@ impl Cx {
     }
 
     /// Whitespace, and a comment or raw or dropped element that the import drops (C2-M-066).
-    fn leaves_nothing(&self, id: Id) -> bool {
+    fn leaves_nothing(&self, id: Id, lookahead: &mut Option<Cx>) -> bool {
         if self.dom.is_text(id) {
             return self.html_blank(id);
         }
@@ -1093,22 +1097,23 @@ impl Cx {
         if self.dom.is(id, "code") {
             return true;
         }
-        // Formatting elements need content; an empty subtree of them is cheap
-        // to classify without copying the document for lookahead.
-        if self
-            .dom
-            .tag(id)
-            .is_some_and(|tag| super::inline::format_kind(tag).is_some())
-        {
+        // Empty format and plain span subtrees need no copy for lookahead.
+        if self.dom.tag(id).is_some_and(|tag| {
+            super::inline::format_kind(tag).is_some()
+                || (tag == "span" && self.dom.attrs(id).is_empty())
+        }) {
             return self
                 .dom
                 .children(id)
                 .iter()
-                .all(|&child| self.leaves_nothing(child));
+                .all(|&child| self.leaves_nothing(child, lookahead));
         }
         // C2-M-069 can drop other elements after their children have been read.
-        // Ask the same reader on a copy so this lookahead has no side effects.
-        self.clone().inline(id).is_empty()
+        // Ask one reader on a copy so this lookahead has no side effects on the import.
+        lookahead
+            .get_or_insert_with(|| self.clone())
+            .inline(id)
+            .is_empty()
     }
 
     /// A line block keeps U+000C as line content, so it does not end a stanza.
