@@ -17,7 +17,7 @@ Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
 
 ### Breaking
 
-- The crate is now the Carve 0.2 engine: the `carve2` crate moves to the root as `carve-lang` (imported as `carve`), its library is `carve::api`, and the `carve2` binary, including the WASI `carve2 call`, is now `carve` (`carve call`). The 0.1 engine, its API, CLI, docs and the `experimental-event-parser` features are removed; `README.md` and `docs/migrating-from-0.1.md` map the 0.1 calls, root items and flags to their 0.2 counterparts, and the migration page lists the 0.1.14 results that change. The `fs` feature (default on) still removes every code path that opens a file. Rust 1.89 is the new minimum (#4348, #5222).
+- The crate is now the Carve 0.2 engine: the `carve2` crate moves to the root as `carve-lang` (imported as `carve`), its library is `carve::api`, and the `carve2` binary, including the WASI `carve2 call`, is now `carve` (`carve call`). The 0.1 engine, its API, CLI, docs and the `experimental-event-parser` features are removed; `README.md` and `docs/migrating-from-0.1.md` map the 0.1 calls, root items and flags to their 0.2 counterparts, and the migration page lists results measured against 0.1.14 that change. The `fs` feature (default on) still removes every code path that opens a file. Rust 1.89 is the new minimum because comrak 1.2 requires it (#4348, #5230).
 - `render --to carve` is gone; `carve fmt` writes the source and `carve flatten` writes it with includes expanded (carve#6946, #4971).
 
 ### Fixes
@@ -71,6 +71,8 @@ Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
 - A task item without text gets an unnamed checkbox (markup-carve/carve#6928).
 - HTML import of deeply nested lists takes superlinear time before the depth limit refuses them (markup-carve/carve#7563).
 - GFM import can report an autolink as degraded when an unrelated image is present (#5394).
+- Render and fmt on documents with many `::: details` blocks remain 9 to 13 times slower than carve-lang 0.1.14, with the same output (#5434).
+- Markdown import refuses a code block language containing a comma, such as `rust,no_run`; `--allow-loss field-unspellable` allows the import (markup-carve/carve#7524).
 
 ## [0.1.14] - 2026-11-12
 
