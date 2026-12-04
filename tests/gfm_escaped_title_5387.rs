@@ -101,7 +101,13 @@ fn balanced_parentheses_in_destinations_do_not_end_title_validation() {
 
 #[test]
 fn a_title_like_next_line_does_not_invalidate_a_definition_without_a_title() {
-    for source in ["[a]: /u\n\"x\\\"\n\n[a]\n", "[a]: /u\n  \"x\\\"\n\n[a]\n"] {
+    for source in [
+        "[a]: /u\n\"x\\\"\n\n[a]\n",
+        "[a]: /u\n  \"x\\\"\n\n[a]\n",
+        "[a]: /u  \n\"x\\\"\n\n[a]\n",
+        "[a]: /u\t\n\"x\\\"\n\n[a]\n",
+        "[a]: /u\r\n\"x\\\"\r\n\r\n[a]\r\n",
+    ] {
         assert_eq!(
             imported(source),
             "\\\"x\\\"\n\n[a]\n\n[a]: /u\n",

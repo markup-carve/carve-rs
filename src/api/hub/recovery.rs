@@ -227,6 +227,12 @@ fn invalid_title(b: &[u8], after_marker: usize, definition: bool) -> bool {
         return false;
     }
     let title = after_spaces(b, at);
+    if definition
+        && b.get(at..title)
+            .is_some_and(|gap| gap.contains(&b'\n') || gap.contains(&b'\r'))
+    {
+        return false;
+    }
     let close = match b.get(title) {
         Some(&q @ (b'"' | b'\'')) => q,
         Some(b'(') => b')',
@@ -254,7 +260,13 @@ fn invalid_title(b: &[u8], after_marker: usize, definition: bool) -> bool {
 /// definition intact; only the title opener needs shielding from Comrak.
 fn next_line_title_shield(input: &str, after_marker: usize) -> Option<usize> {
     let b = input.as_bytes();
-    let end = destination_end(b, after_marker);
+    let mut end = destination_end(b, after_marker);
+    while matches!(b.get(end), Some(b' ' | b'\t')) {
+        end += 1;
+    }
+    if b.get(end) == Some(&b'\r') {
+        end += 1;
+    }
     if b.get(end) != Some(&b'\n') {
         return None;
     }
