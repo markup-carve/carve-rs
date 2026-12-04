@@ -1639,7 +1639,9 @@ impl<'s> Kind<'s> {
                         lazy.step(&line[next.span.end..]);
                         true
                     }
-                    Self::Paragraph if lazy.allows() && !table_candidate(line) => {
+                    Self::Paragraph
+                        if lazy.allows() && !table_candidate(line) && !caret_paragraph(line) =>
+                    {
                         lazy.step(line);
                         true
                     }
@@ -1648,7 +1650,7 @@ impl<'s> Kind<'s> {
             }
             Self::Heading { level } => {
                 let next = IdentifiedBlock::new(line).kind;
-                matches!(next, Self::Paragraph)
+                (matches!(next, Self::Paragraph) && !caret_paragraph(line))
                     || matches!(next, Self::Heading { level: l } if l == *level )
             }
             Self::Paragraph | Self::Table { caption: true, .. } => !line
@@ -1823,6 +1825,12 @@ fn marked_code_fence(line: &str) -> Option<(u8, usize)> {
 
 /// A pipe-delimited line opens a Djot table attempt, even if an escaped
 /// closing pipe later makes it paragraph text. It cannot continue a list lazily.
+/// A caret after another block is a caption only when that block is a table.
+fn caret_paragraph(line: &str) -> bool {
+    line.strip_prefix('^')
+        .is_some_and(|rest| rest.starts_with([' ', '\t']))
+}
+
 fn table_candidate(line: &str) -> bool {
     let trimmed = line.trim_matches(is_space);
     trimmed.starts_with('|') && trimmed.ends_with('|')
