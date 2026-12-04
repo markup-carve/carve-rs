@@ -68,6 +68,8 @@ Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
 
 - `carve fmt` output, including where escapes go, can differ between engines and may change in any 0.2.x release; pin the exact version where CI runs `carve fmt --check` (markup-carve/carve#6579).
 - A task item without text gets an unnamed checkbox (markup-carve/carve#6928).
+- HTML import of deeply nested lists takes superlinear time before the depth limit refuses them (markup-carve/carve#7563).
+- GFM import can report an autolink as degraded when an unrelated image is present (#5394).
 
 ## [0.1.14] - 2026-11-12
 
