@@ -29,7 +29,7 @@ jobs:
       - name: Check on the declared MSRV
         run: cargo +1.89.0 check --locked
 
-  check:
+  lint:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -62,10 +62,58 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/complexity-venv"
           "$RUNNER_TEMP/complexity-venv/bin/pip" install --disable-pip-version-check lizard==1.26.1
           "$RUNNER_TEMP/complexity-venv/bin/python" tools/check_complexity.py
+
+  # `import` runs the targets named in IMPORT_TARGETS. `rest` runs every other
+  # target, so a new test file is covered without an edit here.
+  tests:
+    name: tests (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [import, rest]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      IMPORT_TARGETS: api import import_djot import_html import_markdown import_prosemirror parser
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.89.0
+      - uses: Swatinem/rust-cache@v2
+      - name: API, import and parser tests
+        if: matrix.shard == 'import'
+        run: |
+          args=()
+          for t in $IMPORT_TARGETS; do args+=(--test "$t"); done
+          cargo test "${args[@]}" -- --test-threads=4
       - name: Conformance corpus of the specification and tree fixtures
+        if: matrix.shard == 'rest'
         run: 'cargo test --test conformance -- conformance:: --test-threads=4'
-      - name: Specification examples and clause tests
-        run: cargo test -- --test-threads=4
+      - name: Every other test target
+        if: matrix.shard == 'rest'
+        run: |
+          set -o pipefail
+          targets=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[].targets[] | select(.kind == ["test"]) | .name')
+          args=(--lib --bins --examples)
+          for t in $targets; do
+            [[ " $IMPORT_TARGETS " == *" $t "* ]] || args+=(--test "$t")
+          done
+          cargo test "${args[@]}" -- --test-threads=4
+          cargo test --doc
+
+  # A required status check. It must run when a needed job fails: GitHub counts a skipped check as passed.
+  check:
+    if: always()
+    needs: [lint, tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Lint and both test shards succeeded
+        run: test "${{ needs.lint.result }} ${{ needs.tests.result }}" = "success success"
 
   # The public API as downstreams consume it: the packaged crate from a path
   # dependency, the wasm32-wasip1 command that carve-go and hugo-carve run,
