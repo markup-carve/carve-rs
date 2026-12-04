@@ -39,9 +39,10 @@ fn check(name: &str, unit: &str) {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let opts = LintOptions {
-        platforms: vec!["github".into()],
-        ..LintOptions::default()
+    let opts = {
+        let mut value = LintOptions::default();
+        value.platforms = vec!["github".into()];
+        value
     };
     // A loaded machine can slow one run down: a shape fails only when two
     // measurements in a row exceed the limit.

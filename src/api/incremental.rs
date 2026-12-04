@@ -11,6 +11,7 @@ use crate::ast::owned::Node;
 
 /// Replacement of one UTF-8 byte range in a source snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TextChange {
     /// Byte range to replace.
     pub range: Range<usize>,
@@ -18,9 +19,21 @@ pub struct TextChange {
     pub replacement: String,
 }
 
+impl TextChange {
+    /// An edit to one UTF-8 byte range of the previous snapshot.
+    #[must_use]
+    pub fn new(range: Range<usize>, replacement: impl Into<String>) -> Self {
+        Self {
+            range,
+            replacement: replacement.into(),
+        }
+    }
+}
+
 /// Stable id assigned to one tree path.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct NodeIdentityEntry {
     /// Opaque node id.
     pub id: String,
@@ -28,9 +41,21 @@ pub struct NodeIdentityEntry {
     pub path: String,
 }
 
+impl NodeIdentityEntry {
+    /// One stable id and its tree path.
+    #[must_use]
+    pub fn new(id: impl Into<String>, path: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            path: path.into(),
+        }
+    }
+}
+
 /// Node ids minted for one parse session.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct NodeIdentity {
     /// Sidecar schema version.
     pub version: u32,
@@ -38,6 +63,18 @@ pub struct NodeIdentity {
     pub session: String,
     /// Node ids and their paths, in document order.
     pub nodes: Vec<NodeIdentityEntry>,
+}
+
+impl NodeIdentity {
+    /// A versioned identity sidecar for one session.
+    #[must_use]
+    pub fn new(version: u32, session: impl Into<String>, nodes: Vec<NodeIdentityEntry>) -> Self {
+        Self {
+            version,
+            session: session.into(),
+            nodes,
+        }
+    }
 }
 
 /// Source and parse state kept for a later edit.
@@ -60,6 +97,7 @@ impl ParserSnapshot {
 
 /// Updated document, source layout, and snapshot after parsing.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct IncrementalParse {
     /// Parsed 0.2 tree, equal to a fresh [`super::parse`] of the source.
     pub document: Document,

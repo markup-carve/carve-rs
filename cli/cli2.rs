@@ -553,16 +553,16 @@ fn set_structure_options(args: &Args, options: &mut Options) -> Result<(), i32> 
         options.symbols = string_map(value)?;
     }
     if let Some(value) = value(args, "social") {
-        options.social = Some(api::Social {
-            mention_url: value
-                .get("mentionUrl")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            tag_url: value
-                .get("tagUrl")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        });
+        let mut social = api::Social::default();
+        social.mention_url = value
+            .get("mentionUrl")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        social.tag_url = value
+            .get("tagUrl")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        options.social = Some(social);
     }
     if let Some(value) = value(args, "url-policy") {
         options.url_policy = url_policy(value)?;
@@ -751,12 +751,7 @@ fn included_sources(
         if sources.contains_key(name) || includes.file.as_deref() == Some(name) {
             continue;
         }
-        let request = carve::include::Request {
-            path: name,
-            section: None,
-            options: &options,
-            from: None,
-        };
+        let request = carve::include::Request::new(name, None, &options, None);
         if let Ok((bytes, _)) = (includes.resolver)(&request) {
             sources.insert(name.to_string(), bytes);
         }
@@ -963,10 +958,9 @@ impl StandardExtensions {
         // A listed `carve.smartQuotes` already took the locale.
         let listed = standard.names.iter().any(|n| n == "carve.smartQuotes");
         if let Some(locale) = str_value(args, "quote-locale").filter(|_| !listed) {
-            let quotes = api::extensions::smart_quotes(&api::extensions::SmartQuotesOptions {
-                locale: Some(locale.to_string()),
-                ..Default::default()
-            });
+            let mut quote_options = api::extensions::SmartQuotesOptions::default();
+            quote_options.locale = Some(locale.to_string());
+            let quotes = api::extensions::smart_quotes(&quote_options);
             standard
                 .host
                 .register(quotes)
@@ -1048,7 +1042,9 @@ fn ast_file(
 ) -> Result<i32, i32> {
     let tree = host.parse(bytes, opts).map_err(api_fail)?;
     let positions = bool_value(args, "positions", true);
-    let encoded_tree = api::encode_tree_with(&tree, api::EncodeOptions { positions });
+    let mut encode_options = api::EncodeOptions::default();
+    encode_options.positions = positions;
+    let encoded_tree = api::encode_tree_with(&tree, encode_options);
     let encoded = if bool_value(args, "envelope", false) {
         if positions {
             api::encode_envelope(&tree)
@@ -1382,12 +1378,10 @@ fn formatted(
     extensions: &[String],
 ) -> Result<(String, String), i32> {
     let host = &standard.host;
-    let settings = WriteOptions {
-        align_tables: bool_value(args, "align-tables", false),
-        normalize: bool_value(args, "normalize", false),
-        extensions: extensions.to_vec(),
-        ..Default::default()
-    };
+    let mut settings = WriteOptions::default();
+    settings.align_tables = bool_value(args, "align-tables", false);
+    settings.normalize = bool_value(args, "normalize", false);
+    settings.extensions = extensions.to_vec();
     let before = if bool_value(args, "from-ast", false) {
         strict_text(path, bytes)?.to_string()
     } else {
@@ -1496,20 +1490,16 @@ fn import_file(
         .ok_or_else(|| usage("bad import format"))?;
     let input = String::from_utf8_lossy(bytes);
     let strict = bool_value(args, "strict-losses", false);
-    let settings = ImportOptions {
-        raw_html: bool_value(args, "raw-html", false),
-        strict_losses: false,
-        adapter: str_value(args, "adapter")
-            .and_then(api::ImportAdapter::from_name)
-            .unwrap_or_default(),
-        list_table: bool_value(args, "list-table", false),
-        math: bool_value(args, "math", false),
-        ..ImportOptions::default()
-    };
-    let every = LossOptions {
-        allow_losses: Vec::new(),
-        max_losses: usize::MAX,
-    };
+    let mut settings = ImportOptions::default();
+    settings.from = format;
+    settings.raw_html = bool_value(args, "raw-html", false);
+    settings.adapter = str_value(args, "adapter")
+        .and_then(api::ImportAdapter::from_name)
+        .unwrap_or_default();
+    settings.list_table = bool_value(args, "list-table", false);
+    settings.math = bool_value(args, "math", false);
+    let mut every = LossOptions::default();
+    every.max_losses = usize::MAX;
     let imported = host
         .import_from(input.as_ref(), format, &settings, &every)
         .map_err(api_fail)?;
@@ -1592,15 +1582,12 @@ fn render_file(
     let write = |target: &str| {
         let mut writer_render = opts.clone();
         writer_render.strict_losses = false;
-        host.write_to(
-            target,
-            resolved_tree.unwrap(),
-            &WriteOptions {
-                render: writer_render,
-                ansi_colors: value(args, "color").and_then(Value::as_bool),
-                ..Default::default()
-            },
-        )
+        host.write_to(target, resolved_tree.unwrap(), &{
+            let mut write_options = WriteOptions::default();
+            write_options.render = writer_render;
+            write_options.ansi_colors = value(args, "color").and_then(Value::as_bool);
+            write_options
+        })
         .map_err(api_fail)
     };
     let written = target.map(write).transpose()?;
@@ -2023,14 +2010,13 @@ fn register_standard_extensions(
             }
             ("carve.tabs", Some(mode)) if render => host.enable_standard_tabs_renderer(mode),
             ("carve.cite", Some(mode)) if render => host.enable_standard_cite_renderer(mode),
-            ("carve.smartQuotes", _) => host.register(api::extensions::smart_quotes(
-                &api::extensions::SmartQuotesOptions {
-                    locale: setting("locale")
-                        .or_else(|| str_value(args, "quote-locale"))
-                        .map(str::to_string),
-                    ..api::extensions::SmartQuotesOptions::default()
-                },
-            )),
+            ("carve.smartQuotes", _) => {
+                let mut quote_options = api::extensions::SmartQuotesOptions::default();
+                quote_options.locale = setting("locale")
+                    .or_else(|| str_value(args, "quote-locale"))
+                    .map(str::to_string);
+                host.register(api::extensions::smart_quotes(&quote_options))
+            }
             // An extension with no standard renderer (C2-X-058) keeps its fallback.
             _ if render => host
                 .enable_standard(name, true)
@@ -2090,13 +2076,11 @@ fn lint_options(
     standard: &StandardExtensions,
     opts: &Options,
 ) -> Result<LintOptions, i32> {
-    let mut lint_opts = LintOptions {
-        includes: opts.includes.clone(),
-        heading_ids: opts.heading_ids,
-        raw_html: opts.raw_html,
-        extensions: standard.names.clone(),
-        ..Default::default()
-    };
+    let mut lint_opts = LintOptions::default();
+    lint_opts.includes.clone_from(&opts.includes);
+    lint_opts.heading_ids = opts.heading_ids;
+    lint_opts.raw_html = opts.raw_html;
+    lint_opts.extensions.clone_from(&standard.names);
     if let Some(rules) = value(args, "rules") {
         lint_opts.rules = rule_states(rules)?;
     }

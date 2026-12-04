@@ -63,6 +63,13 @@ pub use crate::ast::owned::Document;
 pub mod ast {
     pub use crate::ast::Pos;
     pub use crate::ast::owned::*;
+    pub use crate::ast::{
+        AdmonitionKind, CitationMode, CommentForm, DirectiveKind, DirectiveTocTarget, ImageRefForm,
+        ImageTargetKind, LinkRefForm, LinkTargetKind, ListSpacing, ParagraphRole,
+        SmartPunctuationKind, SnippetUseMode, TableCellAlign, TableCellScope, TableCellSpan,
+        TableCellValign, TableColumnAlign, TableColumnResolvedAlign, TableColumnResolvedValign,
+        TableColumnValign, XrefDisplay, XrefNamespace,
+    };
 }
 pub use crate::include::{Cause, Dependency, Includes, Request, Resolver};
 pub use crate::lint::LintOptions;
@@ -96,6 +103,7 @@ use serde_json::Value;
 /// encoding: malformed UTF-8 is replaced and offsets count the input bytes
 /// (C2-B-218).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Input<'a> {
     Text(&'a str),
     Bytes(&'a [u8]),
@@ -547,6 +555,7 @@ impl Tree {
 
 /// How [`encode_tree_with`] writes a tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EncodeOptions {
     /// Writes `pos` on the nodes; on by default.
     pub positions: bool,
@@ -560,6 +569,7 @@ impl Default for EncodeOptions {
 
 /// A tree with the record of its parse (C2-A-172, C2-T-024).
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Parsed {
     pub tree: Tree,
     pub diagnostics: Vec<Entry>,
@@ -568,6 +578,7 @@ pub struct Parsed {
 
 /// A parsed tree and its version-2 source-layout sidecar (C2-A-003).
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ParsedLayout {
     pub tree: Tree,
     pub diagnostics: Vec<Entry>,
@@ -577,6 +588,7 @@ pub struct ParsedLayout {
 
 /// HTML with the record of its parse and render (C2-A-172, C2-H-130).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Rendered {
     pub html: String,
     pub diagnostics: Vec<Entry>,
@@ -1170,14 +1182,13 @@ impl Carve {
         refuse_loss: bool,
     ) -> Result<Rendered, Error> {
         check_length(input.len(), opts)?;
-        if let Input::Text(text) = input
-            && self.standard.is_empty()
-            && opts.includes.is_none()
-            && (!self.extensions.has_transforms() || self.extensions.owned_transforms_only())
-            && (self.host.quotes.is_none()
-                || !opts.smart_typography
-                || !self.extensions.has_transforms())
-            && let Some(rendered) = self.render_text(text, opts, refuse_loss)
+        if let Some(text) = self.arena_render_text(input, opts)
+            && let Some(rendered) = self.render_text(
+                text,
+                opts,
+                refuse_loss,
+                matches!(input, Input::Text(_)) && opts.includes.is_none(),
+            )
         {
             return rendered;
         }
@@ -1192,6 +1203,21 @@ impl Carve {
         rendered.diagnostics = diagnostics;
         rendered.suppressed_diagnostics += parsed.suppressed_diagnostics;
         Ok(rendered)
+    }
+
+    /// Valid source that can render without materializing the owned tree.
+    fn arena_render_text<'a>(&self, input: Input<'a>, opts: &Options) -> Option<&'a str> {
+        let text = match input {
+            Input::Text(text) => Some(text),
+            Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
+        }?;
+        (self.standard.is_empty()
+            && (opts.includes.is_none() || !text.contains("{{"))
+            && (!self.extensions.has_transforms() || self.extensions.owned_transforms_only())
+            && (self.host.quotes.is_none()
+                || !opts.smart_typography
+                || !self.extensions.has_transforms()))
+        .then_some(text)
     }
 
     /// The claims of the host's matchers on a tree of the top file in `arena`;
@@ -1225,6 +1251,7 @@ impl Carve {
         text: &str,
         opts: &Options,
         refuse_loss: bool,
+        claim_before_resolve: bool,
     ) -> Option<Result<Rendered, Error>> {
         // C2-N-091: snippet uses meet document transforms on the general path, which keeps their carriers.
         if self.extensions.has_transforms() && text.contains("{{") {
@@ -1239,7 +1266,7 @@ impl Carve {
         // the core parse and one resolve of the claimed tree gives what
         // resolving it again after the claims gave; so does a transform that
         // reads none. A host claimer sees the resolved tree, as in `parse`.
-        let early_claims = self.matchers.engine_only();
+        let early_claims = self.matchers.engine_only() && claim_before_resolve;
         let early = early_claims && self.extensions.parsed_arena_transforms_only();
         let mut early_shift_override = None;
         let prepared = crate::prepare_expanding(
@@ -1671,7 +1698,11 @@ fn format_arena(
     opts: &WriteOptions,
     settings: &crate::write::Settings,
 ) -> Result<Option<Written>, Error> {
-    if opts.render.includes.is_some() || !host.claims_nothing() {
+    if opts.render.includes.is_some()
+        || !host.standard.is_empty()
+        || !host.matchers.engine_only()
+        || host.extensions.has_transforms()
+    {
         return Ok(None);
     }
     check_length(input.len(), &opts.render)?;
@@ -1679,13 +1710,18 @@ fn format_arena(
     let text = input.text();
     let arena = Arena::for_input(&text);
     let mut found = Vec::new();
-    let Ok((doc, _, None)) = crate::prepare(&text, &opts.render, &arena, &mut found) else {
+    let Ok((mut doc, _, None)) = crate::prepare(&text, &opts.render, &arena, &mut found) else {
         return Ok(None);
     };
+    let (claims, changed) = host.claim_arena(&mut doc, &arena, &text)?;
+    if changed {
+        let _ = crate::resolve_tree_unflattened(&mut doc, &opts.render, &arena);
+    }
     let doc = crate::view::V::Doc(arena.alloc(doc));
     let src = (!opts.normalize).then_some(text.as_ref());
     let (output, written) = crate::write::format_view(doc, &pool, src, settings);
     let (mut diagnostics, _) = record::cap_includes(&found);
+    diagnostics.extend(claims);
     input.remap(&mut diagnostics);
     Ok(Some(written_with(diagnostics, output, written)))
 }
@@ -2093,6 +2129,7 @@ pub fn decode_tree(json: &str) -> Result<Tree, Error> {
 
 /// Optional sidecar passed to a tree reader (C2-T-005, C2-A-203).
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct TreeReadOptions<'a> {
     /// Annotation ranges to check against this tree.
     pub annotations: Option<&'a Value>,

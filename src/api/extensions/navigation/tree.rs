@@ -130,7 +130,7 @@ pub(super) fn number_headings(
                     classes: vec!["section-number".into()],
                     ..Attrs::default()
                 })),
-                children: vec![text(number, None)],
+                children: std::iter::once(text(number, None)).collect(),
                 ..Default::default()
             })),
         );
@@ -243,7 +243,7 @@ fn numbered(
         metadata: x.metadata.take(),
         pos: x.pos.take(),
         segments: x.segments.take(),
-        children,
+        children: children.into(),
         ..Default::default()
     })))
 }
@@ -325,7 +325,7 @@ impl Titles {
                 *node = Node::Link(Box::new(owned::Link {
                     href: Some(format!("#{}", x.key.as_str()).into()),
                     attrs: x.attrs.clone(),
-                    children: vec![text(plain, None)],
+                    children: std::iter::once(text(plain, None)).collect(),
                     ..Default::default()
                 }));
                 false
@@ -383,7 +383,7 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles) {
             };
             *node = Node::Link(Box::new(owned::Link {
                 href: Some(format!("#{key}").into()),
-                children: children.to_vec(),
+                children: children.iter().cloned().collect(),
                 ..Default::default()
             }));
             false
@@ -633,7 +633,12 @@ impl Placer<'_> {
     }
 
     /// A `toc` directive as the placed table of contents, charging its list to the budget.
-    fn placed(&mut self, d: &mut owned::Directive, depth: usize, fallback_body: Vec<Node>) -> Node {
+    fn placed(
+        &mut self,
+        d: &mut owned::Directive,
+        depth: usize,
+        fallback_body: owned::Children,
+    ) -> Node {
         let authored = if d.attrs.is_none() && d.title.is_none() && d.group_label.is_none() {
             0
         } else {
@@ -667,10 +672,11 @@ impl Placer<'_> {
         let mut fallback = Vec::new();
         if !title.is_empty() {
             fallback.push(Node::Paragraph(Box::new(owned::Paragraph {
-                children: vec![Node::Strong(Box::new(owned::Strong {
+                children: std::iter::once(Node::Strong(Box::new(owned::Strong {
                     children: title,
                     ..Default::default()
-                }))],
+                })))
+                .collect(),
                 ..Default::default()
             })));
         }
@@ -681,7 +687,7 @@ impl Placer<'_> {
             version: "1".into(),
             attrs: Some(Box::new(attrs)),
             slots: Some(Value::Object(slots)),
-            fallback,
+            fallback: fallback.into(),
             props: d
                 .group_label
                 .take()
@@ -779,15 +785,15 @@ fn list(entries: &[&(u8, String, Vec<Node>)]) -> Option<Node> {
         entries.iter().map(|(level, id, title)| {
             let link = Node::Link(Box::new(owned::Link {
                 href: Some(format!("#{id}").into()),
-                children: title.clone(),
+                children: title.clone().into(),
                 ..Default::default()
             }));
             let paragraph = Node::Paragraph(Box::new(owned::Paragraph {
-                children: vec![link],
+                children: std::iter::once(link).collect(),
                 ..Default::default()
             }));
             let item = Node::ListItem(Box::new(owned::ListItem {
-                children: vec![paragraph],
+                children: std::iter::once(paragraph).collect(),
                 ..Default::default()
             }));
             (*level, item)
@@ -800,7 +806,7 @@ fn list(entries: &[&(u8, String, Vec<Node>)]) -> Option<Node> {
                     ..Default::default()
                 },
                 spacing: crate::ast::ListSpacing::Tight,
-                children: items,
+                children: items.into(),
                 ..Default::default()
             }))
         },

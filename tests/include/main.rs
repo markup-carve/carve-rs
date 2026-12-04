@@ -1,0 +1,13 @@
+// Integration tests grouped by area to share one Cargo test executable.
+#[path = "../support/common.rs"]
+mod common;
+#[path = "../support/holds.rs"]
+mod holds;
+mod include_absolute_option;
+mod include_clauses;
+mod include_findings_rs_pa;
+mod include_reference_scope;
+mod include_vectors;
+mod included_by_6812;
+mod resolve_examples;
+mod tree_render_includes;

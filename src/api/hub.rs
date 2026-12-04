@@ -41,8 +41,10 @@ use crate::import::value::{Value, arr, obj};
 use std::collections::HashMap;
 
 /// The input formats of `importDocument` (C2-M-001, carve-js#5074).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImportFormat {
+    #[default]
     Html,
     /// `CommonMark`.
     Markdown,

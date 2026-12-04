@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 /// Why a root is refused (C2-N-014).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RootError {
     NotAbsolute,
     Unreadable,

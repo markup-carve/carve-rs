@@ -10,6 +10,7 @@ pub(super) mod heading_ids;
 
 /// The editor that wrote the HTML, the option `adapter` (C2-M-102).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImportAdapter {
     #[default]
     Generic,
@@ -62,10 +63,13 @@ impl ImportAdapter {
 }
 
 /// The options of [`import_document`] (C2-M-066, C2-M-082). The input format
-/// is HTML; the JSON boundary names it with `from: "html"`.
+/// defaults to HTML, and `from` selects Markdown, GFM, or Djot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // independent import options
+#[non_exhaustive]
 pub struct ImportOptions {
+    /// The format of the input document.
+    pub from: super::ImportFormat,
     /// Keeps comments and raw elements as raw nodes (C2-M-065, C2-M-066).
     pub raw_html: bool,
     /// Makes every loss of the import an error (C2-M-082, C2-H-130).
@@ -101,13 +105,14 @@ impl ImportOptions {
         let mut out = Self::default();
         for (name, v) in map {
             match name.as_str() {
-                "from" => match v.as_str() {
-                    Some(name) if super::ImportFormat::from_name(name).is_some() => {}
-                    Some(other) => {
-                        return Err(Error::option("from", format!("unknown value \"{other}\"")));
-                    }
-                    None => return Err(Error::option("from", "not a string")),
-                },
+                "from" => {
+                    let name = v
+                        .as_str()
+                        .ok_or_else(|| Error::option("from", "not a string"))?;
+                    out.from = super::ImportFormat::from_name(name).ok_or_else(|| {
+                        Error::option("from", format!("unknown value \"{name}\""))
+                    })?;
+                }
                 "rawHtml" | "strictLosses" | "listTable" | "math" => {
                     let Some(b) = v.as_bool() else {
                         return Err(Error::option(name, "not a boolean"));
@@ -196,6 +201,7 @@ fn labels_from_json(v: &Value) -> Result<BTreeMap<String, String>, Error> {
 /// `allowLosses` and `maxLosses` as the importer reads them (C2-H-204,
 /// C2-H-205).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LossOptions {
     /// Loss codes left out of the record; they count for neither
     /// `strict_losses` nor `max_losses`.
@@ -218,6 +224,7 @@ impl Default for LossOptions {
 /// depth 1; `html`, `head` and `body` do not count, and text and comments are
 /// leaves.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ImportBudget {
     pub max_nodes: Option<usize>,
     pub max_depth: Option<usize>,
@@ -226,6 +233,7 @@ pub struct ImportBudget {
 /// The imported tree, its canonical Carve source, and the record of the
 /// importer followed by that of the writer (C2-M-001, C2-T-005).
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Imported {
     pub tree: Tree,
     pub source: String,
@@ -561,7 +569,7 @@ pub fn import_document(html: &str, opts: &ImportOptions) -> Result<Imported, Err
 }
 
 impl super::Carve {
-    /// `importDocument` (C2-M-001): the tree of an HTML input, its source
+    /// `importDocument` (C2-M-001): the tree of an input selected by `opts.from`, its source
     /// written by the `carve` writer of this host, and the record.
     ///
     /// # Errors
@@ -585,7 +593,11 @@ impl super::Carve {
         opts: &ImportOptions,
         limits: &LossOptions,
     ) -> Result<Imported, Error> {
-        self.import_html(html, opts, limits, ImportBudget::default())
+        if opts.from == super::ImportFormat::Html {
+            self.import_html(html, opts, limits, ImportBudget::default())
+        } else {
+            self.import_from(html, opts.from, opts, limits)
+        }
     }
 
     /// Import HTML with a caller node budget (C2-M-114). Every parsed node and
@@ -624,6 +636,9 @@ impl super::Carve {
         limits: &LossOptions,
         budget: ImportBudget,
     ) -> Result<Imported, Error> {
+        if opts.from != super::ImportFormat::Html {
+            return Err(Error::option("from", "HTML only with an import budget"));
+        }
         self.import_html(html, opts, limits, budget)
     }
 
@@ -717,7 +732,7 @@ impl super::Carve {
             return Err(Error::option("math", "Markdown or GFM only"));
         }
         if format == super::ImportFormat::Html {
-            return self.import_document_with(input, opts, limits);
+            return self.import_html(input, opts, limits, ImportBudget::default());
         }
         if opts.list_table {
             return Err(Error::option("listTable", "HTML only"));

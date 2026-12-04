@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 /// `headingIds` (C2-H-131).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum HeadingIds {
     Off,
     #[default]
@@ -36,6 +37,7 @@ impl HeadingIds {
 
 /// `urlPolicy` (C2-H-128): a deny list or an allow list of schemes.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum UrlPolicy {
     Deny(Vec<String>),
     Allow(Vec<String>),
@@ -54,6 +56,7 @@ impl Default for UrlPolicy {
 
 /// `profile` (C2-H-129).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Profile {
     #[default]
     Full,
@@ -89,6 +92,7 @@ impl Profile {
 
 /// `softBreak` (C2-H-203): how a `soft_break` is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SoftBreak {
     #[default]
     Newline,
@@ -111,6 +115,7 @@ impl SoftBreak {
 
 /// `mode` (C2-H-122).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Mode {
     #[default]
     Interactive,
@@ -120,6 +125,7 @@ pub enum Mode {
 /// The render options (and `headingIds`, which the resolution reads).
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // the option list is booleans by spec (C2-H-137)
+#[non_exhaustive]
 pub struct Options {
     pub heading_ids: HeadingIds,
     pub mode: Mode,
@@ -159,12 +165,10 @@ pub struct Options {
 /// ```
 /// use carve::options::{CodeBlockRenderer, Options};
 ///
-/// let opts = Options {
-///     code_block_renderer: Some(CodeBlockRenderer::new(|node, default_html| {
-///         (node["syntax"] == "ts").then(|| format!("<div class=\"hl\">{default_html}</div>"))
-///     })),
-///     ..Options::default()
-/// };
+/// let mut opts = Options::default();
+/// opts.code_block_renderer = Some(CodeBlockRenderer::new(|node, default_html| {
+///     (node["syntax"] == "ts").then(|| format!("<div class=\"hl\">{default_html}</div>"))
+/// }));
 /// let html = carve::api::render("```ts\nx\n```\n", &opts)?;
 /// assert_eq!(html, "<div class=\"hl\"><pre><code class=\"language-ts\">x\n</code></pre></div>");
 /// # Ok::<(), carve::api::Error>(())
@@ -195,6 +199,7 @@ impl std::fmt::Debug for CodeBlockRenderer {
 /// `{name}` in a template is replaced by the mention's target or the tag's
 /// name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Social {
     pub mention_url: Option<String>,
     pub tag_url: Option<String>,
@@ -207,16 +212,13 @@ pub struct Social {
 /// ```
 /// use carve::options::{Options, SocialKind, SocialResolver, SocialResolvers};
 ///
-/// let opts = Options {
-///     social_resolvers: Some(SocialResolvers {
-///         resolve_mention: Some(SocialResolver::new(|request| {
-///             assert_eq!(request.kind, SocialKind::Mention);
-///             (request.name == "alice").then(|| "/u/alice".to_string())
-///         })),
-///         ..SocialResolvers::default()
-///     }),
-///     ..Options::default()
-/// };
+/// let mut opts = Options::default();
+/// let mut resolvers = SocialResolvers::default();
+/// resolvers.resolve_mention = Some(SocialResolver::new(|request| {
+///     assert_eq!(request.kind, SocialKind::Mention);
+///     (request.name == "alice").then(|| "/u/alice".to_string())
+/// }));
+/// opts.social_resolvers = Some(resolvers);
 /// let html = carve::api::render("@alice @bob\n", &opts)?;
 /// assert_eq!(
 ///     html,
@@ -225,6 +227,7 @@ pub struct Social {
 /// # Ok::<(), carve::api::Error>(())
 /// ```
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct SocialResolvers {
     pub resolve_mention: Option<SocialResolver>,
     pub resolve_tag: Option<SocialResolver>,
@@ -234,6 +237,7 @@ pub struct SocialResolvers {
 
 /// The `kind` of a [`SocialRequest`]: which resolver is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SocialKind {
     Mention,
     Tag,
@@ -252,6 +256,7 @@ impl SocialKind {
 
 /// What a social resolver is called with (C2-H-126).
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct SocialRequest<'a> {
     pub kind: SocialKind,
     /// The name as written, without its sigil.

@@ -1,5 +1,5 @@
 // Writes tests/data/heading-bare-html-carve-js.json: the bare-html-tag ranges carve-js reports
-// for every heading variant of tests/lint_heading_bare_html_sweep.rs (UTF-8 byte offsets, as
+// for every heading variant of tests/lint/lint_heading_bare_html_sweep.rs (UTF-8 byte offsets, as
 // carve-js reports them).
 // Usage: node tools/heading_bare_html_golden.mjs CARVE_JS_DIR OUT.json
 // Keep the variant lists in step with the Rust test, which checks the inputs match.

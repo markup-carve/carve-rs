@@ -11,6 +11,7 @@ pub type UrlGenerator = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 /// The options of [`wikilinks`].
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct WikilinksOptions {
     /// Default: a lowercase hyphen slug.
     pub url_generator: Option<UrlGenerator>,

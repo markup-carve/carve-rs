@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 /// Where the chip stands beside the value.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SwatchPosition {
     #[default]
     Before,
@@ -16,6 +17,7 @@ pub enum SwatchPosition {
 
 /// The shape of the chip.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SwatchShape {
     #[default]
     Square,
@@ -25,6 +27,7 @@ pub enum SwatchShape {
 
 /// The options of [`color_swatch`].
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct ColorSwatchOptions {
     pub position: SwatchPosition,
     pub shape: SwatchShape,

@@ -23,13 +23,15 @@ fuzz_target!(|data: &[u8]| {
     };
     let adapters = ImportAdapter::ALL;
     let adapter = adapters[usize::from(sel >> 2) % adapters.len()];
-    let opts = ImportOptions {
-        raw_html: sel & 0x80 != 0,
-        strict_losses: false,
-        adapter,
-        list_table: false,
-        math: sel & 0x40 != 0 && matches!(format, ImportFormat::Markdown | ImportFormat::Gfm),
-        ..ImportOptions::default()
+    let opts = {
+        let mut value = ImportOptions::default();
+        value.raw_html = sel & 0x80 != 0;
+        value.strict_losses = false;
+        value.adapter = adapter;
+        value.list_table = false;
+        value.math =
+            sel & 0x40 != 0 && matches!(format, ImportFormat::Markdown | ImportFormat::Gfm);
+        value
     };
     let carve = Carve::new();
     let Ok(imported) = carve.import_from(input, format, &opts, &LossOptions::default()) else {

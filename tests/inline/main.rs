@@ -1,0 +1,25 @@
+// Integration tests grouped by area to share one Cargo test executable.
+mod caret_pairs_6453;
+mod caret_pairs_pass_bound;
+#[path = "../support/common.rs"]
+mod common;
+mod empty_reference_7510;
+mod empty_reference_form_7341;
+mod image_alt_lines_7516;
+mod image_alt_states_6804;
+mod image_src_unknown_6975;
+mod inline_diff;
+mod inline_footnote_ref_label_4868;
+mod inline_percent_in_image_4623;
+mod inline_slot_block_boundary_7460;
+mod link_definition_destination_4742;
+mod link_gap_runs;
+mod r6750_cite_render;
+mod reference_attribute_brackets_5366;
+mod reference_form_readback_7358;
+mod reference_key_7492;
+mod reference_lang_fmt;
+mod reference_rounds_6772;
+#[path = "../support/inline.rs"]
+mod support;
+mod wiki_targets_4832;

@@ -70,6 +70,7 @@ use std::sync::Arc;
 
 /// The source form a matcher claims (C2-X-008 to C2-X-010).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Form {
     /// A fenced code block of a language word.
     Fence,
@@ -93,6 +94,7 @@ impl Form {
 }
 
 /// What a claimer receives: the core node and its source record.
+#[non_exhaustive]
 pub struct Claim<'a> {
     pub form: Form,
     /// The source name the matcher claims.
@@ -214,12 +216,31 @@ where
 
 /// A matcher: the source form and name it claims, and the extension its
 /// claims produce.
+#[non_exhaustive]
 pub struct Matcher {
     /// The qualified name of the extension the claim produces.
     pub extension: String,
     pub form: Form,
     pub name: String,
     pub claimer: Box<dyn Claimer>,
+}
+
+impl Matcher {
+    /// A matcher with its source form, name, and claimer.
+    #[must_use]
+    pub fn new(
+        extension: impl Into<String>,
+        form: Form,
+        name: impl Into<String>,
+        claimer: Box<dyn Claimer>,
+    ) -> Self {
+        Self {
+            extension: extension.into(),
+            form,
+            name: name.into(),
+            claimer,
+        }
+    }
 }
 
 impl std::fmt::Debug for Matcher {
@@ -234,6 +255,7 @@ impl std::fmt::Debug for Matcher {
 
 /// The registrations of one or more standard extensions.
 #[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct Bundle {
     pub extensions: Vec<Extension>,
     pub matchers: Vec<Matcher>,
@@ -246,6 +268,7 @@ pub type SemanticKeys = &'static [(&'static str, Option<&'static str>)];
 /// What a bundle sets on the host beside its registrations; the last
 /// registration that sets a field wins.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct HostFields {
     /// The C2-H-075 span keys, replacing `abbr`, `time` and `kbd`.
     pub semantic_keys: Option<SemanticKeys>,

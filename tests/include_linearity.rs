@@ -23,9 +23,10 @@ fn opts(files: Vec<(&'static str, String)>) -> Options {
             .map(|t| (t.as_bytes().to_vec(), r.path.to_string()))
             .ok_or(Cause::NotFound)
     });
-    Options {
-        includes: Some(Includes::new(resolver)),
-        ..Options::default()
+    {
+        let mut value = Options::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     }
 }
 

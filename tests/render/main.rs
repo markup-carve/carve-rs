@@ -1,0 +1,23 @@
+// Integration tests grouped by area to share one Cargo test executable.
+mod html_admonition_authored_name_5193;
+mod html_anchor_image_7343;
+mod html_br_attributes_7250;
+mod html_break_loss_source_7347;
+mod html_caption_image_7528;
+mod html_clauses;
+mod html_conflicting_list_carriers_5191;
+mod html_denied_image_alt_lines_7363;
+mod html_dl_group_attributes_7223;
+mod html_empty_endnote_7321;
+mod html_endnotes_break_before_heading_7355;
+mod html_implied_head_range_7346;
+mod html_lang_key_7533;
+mod html_line_block_loss_source_7373;
+mod html_line_block_stanza_end_7384;
+mod html_line_block_trailing_drop_7412;
+mod html_mathml_text_break_7368;
+mod html_orphan_description_7222;
+mod html_span_edges_7454;
+mod html_text_span_7333;
+mod render_loss_included_by_4862;
+mod svg_sanitize;

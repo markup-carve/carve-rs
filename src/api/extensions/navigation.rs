@@ -196,6 +196,7 @@ fn heading_id(map: &Map<String, Value>) -> Option<String> {
 
 /// The default target and relation of external HTTP links.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ExternalLinksOptions {
     pub target: String,
     pub rel: String,
@@ -266,6 +267,7 @@ pub fn external_links(options: ExternalLinksOptions) -> Bundle {
 
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // independent public extension options
+#[non_exhaustive]
 pub struct HeadingPermalinksOptions {
     pub symbol: String,
     pub css_class: String,
@@ -386,6 +388,7 @@ pub fn heading_permalinks(options: HeadingPermalinksOptions) -> Bundle {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub enum CrossrefStyle {
     Number,
     #[default]
@@ -393,6 +396,7 @@ pub enum CrossrefStyle {
     Title,
 }
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct HeadingNumbersOptions {
     pub min_level: u8,
     pub label: String,
@@ -527,18 +531,21 @@ pub fn heading_numbers(options: HeadingNumbersOptions) -> Bundle {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub enum ListType {
     #[default]
     Ul,
     Ol,
 }
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub enum Position {
     #[default]
     Top,
     Bottom,
 }
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TableOfContentsOptions {
     pub min_level: u8,
     pub max_level: u8,
@@ -933,6 +940,7 @@ fn toc_bundle(name: &str, transform: impl DocumentTransform + 'static, placed: b
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct HeadingReferenceOptions {
     pub css_class: String,
 }
@@ -984,6 +992,7 @@ pub fn heading_reference(options: HeadingReferenceOptions) -> Bundle {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct AutolinkOptions {
     pub allowed_schemes: Vec<String>,
 }
@@ -1079,6 +1088,7 @@ pub fn autolink(options: AutolinkOptions) -> Bundle {
 }
 
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LinkPolicyOptions {
     pub allowed_schemes: Option<Vec<String>>,
     pub denied_schemes: Vec<String>,

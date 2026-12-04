@@ -33,9 +33,10 @@ impl Tree {
     fn render(&self, entry: &str) -> carve::Rendered {
         let mut inc = Includes::new(fs::resolver(&self.root()).unwrap());
         inc.file = Some("main.crv".into());
-        let opts = Options {
-            includes: Some(inc),
-            ..Options::default()
+        let opts = {
+            let mut value = Options::default();
+            value.includes = Some(inc);
+            value
         };
         carve::render_with_diagnostics(entry, &opts)
     }
@@ -141,12 +142,12 @@ fn c2_n_013_special_include_targets_are_refused_without_blocking() {
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             let resolver = fs::resolver(&root).unwrap();
-            let request = carve::include::Request {
+            let request = carve::include::Request::new(
                 path,
-                section: None,
-                options: &serde_json::Value::Null,
-                from: Some("main.crv"),
-            };
+                None,
+                &serde_json::Value::Null,
+                Some("main.crv"),
+            );
             let _ = sender.send(resolver(&request));
         });
         assert_eq!(

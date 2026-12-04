@@ -22,6 +22,7 @@ mod walk;
 
 /// Rule switches and platform selection for a lint run.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct LintOptions {
     /// Heading id policy used to resolve fragment targets.
     pub heading_ids: crate::options::HeadingIds,

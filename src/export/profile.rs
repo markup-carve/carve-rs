@@ -60,6 +60,7 @@ pub(super) struct Text<'a> {
 
 /// What the profile pass gives an export: its losses and the keys of the
 /// notes it still writes.
+#[non_exhaustive]
 pub struct Applied {
     pub diagnostics: Vec<Entry>,
     pub live_notes: Option<HashSet<String>>,

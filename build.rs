@@ -614,7 +614,7 @@ fn base_type(f: &Field, fam: Fam) -> String {
 /// The types that differ between the families only by borrowing.
 fn plain_type(kind: &FieldKind, arena: bool) -> &'static str {
     let (a, o) = match kind {
-        FieldKind::Nodes => ("&'a mut [Node<'a>]", "Vec<Node>"),
+        FieldKind::Nodes => ("&'a mut [Node<'a>]", "crate::ast::owned::Children"),
         FieldKind::NodeBox => ("&'a mut Node<'a>", "Box<Node>"),
         FieldKind::Strings => ("&'a [&'a str]", "Vec<String>"),
         _ => ("&'a str", "crate::ast::owned::Str"),
@@ -653,7 +653,7 @@ fn write_enum(out: &mut String, name: &str, values: &[String]) {
         out,
         concat!(
             "#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]\n",
-            "pub enum {name} {{"
+            "#[non_exhaustive]\npub enum {name} {{"
         ),
         name = name,
     );
@@ -697,7 +697,7 @@ fn write_struct(out: &mut String, n: &NodeDef, fam: Fam) {
     };
     let _ = writeln!(
         out,
-        "/// The `{name}` node.\n#[derive({derive})]\n{extra}pub struct {ty}{generics} {{"
+        "/// The `{name}` node.\n#[derive({derive})]\n{extra}#[non_exhaustive]\npub struct {ty}{generics} {{"
     );
     for f in &n.fields {
         let attrs = serde_attrs(f, fam);
@@ -727,7 +727,7 @@ fn write_node_enum(out: &mut String, nodes: &[NodeDef], fam: Fam) {
     };
     let _ = writeln!(
         out,
-        "/// Every node type of the 2.0 contract (C2-A-050).\n#[derive({derive})]\n#[serde(tag = \"type\")]\npub enum {node} {{"
+        "/// Every node type of the 2.0 contract (C2-A-050).\n#[derive({derive})]\n#[serde(tag = \"type\")]\n#[non_exhaustive]\npub enum {node} {{"
     );
     for n in nodes {
         let inner = match fam {
@@ -997,8 +997,8 @@ fn sigs(fam: Fam) -> Sigs {
             head: "impl Node",
             attrs: "Option<&crate::ast::owned::Attrs>",
             attrs_slot: "Option<&mut Option<Box<crate::ast::owned::Attrs>>>",
-            children: "Option<&Vec<Node>>",
-            children_mut: "Option<&mut Vec<Node>>",
+            children: "Option<&crate::ast::owned::Children>",
+            children_mut: "Option<&mut crate::ast::owned::Children>",
             node: "Node",
         },
     }

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 /// An extension declaration (C2-A-017).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ExtensionDeclaration {
     /// The qualified name (C2-A-123).
     pub name: String,
@@ -21,8 +22,22 @@ pub struct ExtensionDeclaration {
     pub slots: Vec<String>,
 }
 
+impl ExtensionDeclaration {
+    /// A declaration with no slots and no required fallback.
+    #[must_use]
+    pub fn new(name: impl Into<String>, version: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            version: version.into(),
+            required: false,
+            slots: Vec::new(),
+        }
+    }
+}
+
 /// The render channel a renderer registers for (C2-X-052).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Channel {
     /// Selected under `mode: interactive`.
     Interactive,
@@ -277,10 +292,23 @@ pub trait DocumentTransform: Send + Sync {
 }
 
 /// One registration: a declaration with its renderers and an optional transform.
+#[non_exhaustive]
 pub struct Extension {
     pub declaration: ExtensionDeclaration,
     pub renderers: Vec<(Channel, Box<dyn Renderer>)>,
     pub transform: Option<Box<dyn DocumentTransform>>,
+}
+
+impl Extension {
+    /// An extension with no renderers or document transform yet.
+    #[must_use]
+    pub fn new(declaration: ExtensionDeclaration) -> Self {
+        Self {
+            declaration,
+            renderers: Vec::new(),
+            transform: None,
+        }
+    }
 }
 
 impl std::fmt::Debug for Extension {
@@ -763,9 +791,21 @@ impl crate::html::ExtensionHook for Host<'_> {
 /// A transform with no host code: inserts `node` after the node at the JSON
 /// pointer `after` (the `documentTransforms` form of the conformance host).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct InsertTransform {
     pub after: String,
     pub node: Value,
+}
+
+impl InsertTransform {
+    /// Insert a tree node after the node at `after`.
+    #[must_use]
+    pub fn new(after: impl Into<String>, node: Value) -> Self {
+        Self {
+            after: after.into(),
+            node,
+        }
+    }
 }
 
 impl DocumentTransform for InsertTransform {
@@ -789,9 +829,21 @@ impl DocumentTransform for InsertTransform {
 
 /// A conformance host action that sets the `value` of the node at `after`.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct SetValueTransform {
     pub after: String,
     pub value: String,
+}
+
+impl SetValueTransform {
+    /// Replace the value of the node at `after`.
+    #[must_use]
+    pub fn new(after: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            after: after.into(),
+            value: value.into(),
+        }
+    }
 }
 
 impl DocumentTransform for SetValueTransform {
@@ -813,9 +865,21 @@ impl DocumentTransform for SetValueTransform {
 
 /// A conformance host action that sets a heading's level after the core shift.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct SetLevelTransform {
     pub after: String,
     pub level: i64,
+}
+
+impl SetLevelTransform {
+    /// Replace the level of the heading at `after`.
+    #[must_use]
+    pub fn new(after: impl Into<String>, level: i64) -> Self {
+        Self {
+            after: after.into(),
+            level,
+        }
+    }
 }
 
 impl DocumentTransform for SetLevelTransform {

@@ -14,6 +14,7 @@ const INDEX: &str = "carve.index";
 
 /// The label at the start of an index back-link's accessible name.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct IndexOptions {
     pub backref_label: Option<String>,
 }
