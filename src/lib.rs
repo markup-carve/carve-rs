@@ -18,7 +18,7 @@
 //! # Ok::<(), carve::api::Error>(())
 //! ```
 //!
-//! Upgrading from carve-lang 0.1: the README maps the 0.1 calls, and
+//! Upgrading from carve-lang 0.1: `docs/rust-engine-reference.md` maps the 0.1 calls, and
 //! `docs/migrating-from-0.1.md` in the repository maps the rest of the 0.1
 //! crate root and lists the results that change.
 #![forbid(unsafe_code)]
@@ -109,10 +109,13 @@ mod write;
 #[doc(hidden)]
 pub use arena::Arena;
 
-// The examples of README.md run as doctests.
+// The examples in the README and the engine reference run as doctests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct ReadmeExamples;
+#[cfg(doctest)]
+#[doc = include_str!("../docs/rust-engine-reference.md")]
+struct EngineReferenceExamples;
 #[doc(hidden)]
 pub use options::Options;
 
