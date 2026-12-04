@@ -1171,7 +1171,8 @@ impl Carve {
     ) -> Result<Rendered, Error> {
         check_length(input.len(), opts)?;
         if let Some(text) = self.arena_render_text(input, opts)
-            && let Some(rendered) = self.render_text(text, opts, refuse_loss)
+            && let Some(rendered) =
+                self.render_text(text, opts, refuse_loss, matches!(input, Input::Text(_)))
         {
             return rendered;
         }
@@ -1234,6 +1235,7 @@ impl Carve {
         text: &str,
         opts: &Options,
         refuse_loss: bool,
+        claim_before_resolve: bool,
     ) -> Option<Result<Rendered, Error>> {
         // C2-N-091: snippet uses meet document transforms on the general path, which keeps their carriers.
         if self.extensions.has_transforms() && text.contains("{{") {
@@ -1248,7 +1250,7 @@ impl Carve {
         // the core parse and one resolve of the claimed tree gives what
         // resolving it again after the claims gave; so does a transform that
         // reads none. A host claimer sees the resolved tree, as in `parse`.
-        let early_claims = self.matchers.engine_only();
+        let early_claims = self.matchers.engine_only() && claim_before_resolve;
         let early = early_claims && self.extensions.parsed_arena_transforms_only();
         let mut early_shift_override = None;
         let prepared = crate::prepare_expanding(

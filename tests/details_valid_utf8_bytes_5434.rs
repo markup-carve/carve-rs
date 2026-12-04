@@ -23,3 +23,14 @@ fn valid_utf8_bytes_keep_details_output_in_render_and_format() {
         );
     }
 }
+
+#[test]
+fn byte_render_resolves_references_before_claiming_details() {
+    let mut host = Carve::new();
+    host.register(extensions::details()).unwrap();
+    let source = b"[x]: /link\n\n::: details \"[ref][x]\"\nBody\n:::\n";
+    assert_eq!(
+        host.render(source.as_slice(), &Options::default()).unwrap(),
+        "<details>\n  <summary><a href=\"/link\">ref</a></summary>\n  <p>Body</p>\n</details>"
+    );
+}
