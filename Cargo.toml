@@ -27,7 +27,7 @@ fs = []
 profile = []
 
 [dependencies]
-bumpalo = "3"
+bumpalo = "3.20.4"
 caseless = "0.2.2"
 # Markdown and GFM (cmark-gfm port) for the import hub (carve-js#5074); Djot is the
 # vendored jotdown in src/jotdown.
