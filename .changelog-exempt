@@ -79,3 +79,16 @@
 5069: a build fix between #5066 and #5068 inside the same unreleased window; both carry the entries.
 5095: docs only: rustdoc links, a module comment, README and crate metadata; no behavior moved.
 5433: spec pin and conformance harness only; the engine behavior does not change.
+4905: the dependency bump to html5ever and markup5ever_rcdom 0.40 already shipped in 0.2.0; this retrospective audit does not rewrite the published section.
+4911: the 0.2.0 release commit itself changed packaged metadata, README and the changelog; it is not a separate release change to list.
+4922: README and migration guide clarification only; the 0.2.0 section was published before this audit.
+4930: README examples only; the 0.2.0 section was published before this audit.
+4955: CLI import help and fix-count wording already shipped in 0.2.0; this retrospective audit does not rewrite the published section.
+4962: README include-resolver example only; the 0.2.0 section was published before this audit.
+5285: changelog-only update to the section being checked; it is not a separate release change to list.
+5310: changelog and exemption bookkeeping only; it is not a separate release change to list.
+5438: changelog and exemption bookkeeping only; it is not a separate release change to list.
+5441: changelog-only update; it is not a separate release change to list.
+4308: the smallvec lockfile bump already shipped in 0.2.0; this retrospective audit does not rewrite the published section.
+4877: the regex lockfile bump already shipped in 0.2.0; this retrospective audit does not rewrite the published section.
+4878: the smallvec lockfile bump already shipped in 0.2.0; this retrospective audit does not rewrite the published section.

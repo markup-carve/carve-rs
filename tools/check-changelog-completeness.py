@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every pull request that moved shipped source in a release is cited in the
+"""Every pull request that moved a packaged file in a release is cited in the
 release's changelog section.
 
 WHY THIS EXISTS
@@ -16,10 +16,10 @@ The guard already in the release workflow asks whether a section EXISTS and
 carries notes. That passes happily on a section covering 3 of 24 changes.
 Existence is not completeness, so this asks the other question.
 
-WHY THE FILTER IS SHIPPED SOURCE, NOT THE COMMIT PREFIX
+WHY THE FILTER IS PACKAGED FILES, NOT THE COMMIT PREFIX
 -------------------------------------------------------
 A `fix:` prefix is a convention people drift from, and a `chore:`-prefixed
-merge can still move the parser. Whether the diff touched SHIPPED is a fact
+merge can still move the parser. Whether the diff touched a packaged path is a fact
 about the commit rather than a claim in its subject, so that is what decides.
 
 WHY IT ASKS GITHUB WHAT A PULL REQUEST CLOSES
@@ -46,7 +46,7 @@ under any issue it closes.
 Needs `gh` authenticated (the release workflow passes GITHUB_TOKEN). It refuses
 to run without it rather than degrading to an answer it cannot back.
 
-Exit 0  every shipped-source pull request in range is cited or exempt.
+Exit 0  every packaged-path pull request in range is cited or exempt.
 Exit 3  at least one is not, and every one of them is named.
 Exit 1  the gate could not judge: no `gh` answer, no section, a malformed
         `.changelog-exempt`, or a crash. changelog-drift.yml files exit 3 as a
@@ -60,14 +60,8 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
-
-# Shipped source for this crate. A change anywhere under it can reach a
-# consumer, so it owes the reader a changelog line. The crate version is
-# `CARGO_PKG_VERSION` rather than a constant in the tree, so the release cut
-# touches no file here and nothing needs excluding.
-SHIPPED = [re.compile(r"^src/")]
-NOT_SHIPPED: list[re.Pattern[str]] = []
 
 EXEMPT_FILE = ".changelog-exempt"
 
@@ -112,6 +106,7 @@ def main() -> int:
 
     previous = opts.previous or highest_below(git, at, version)
     rng = f"{previous}..{at}" if previous else at
+    shipped = shipped_patterns(git("show", f"{at}:Cargo.toml"))
 
     # What merged, and what of it touched shipped source.
     shipping: dict[str, str] = {}
@@ -121,7 +116,7 @@ def main() -> int:
         if not line:
             continue
         sha, _, subject = line.partition("\x1f")
-        if not touches_shipped(git, sha):
+        if not touches_shipped(git, sha, shipped):
             continue
         m = PULL_REQUEST.search(subject) or MERGED_PULL_REQUEST.search(subject)
         if not m:
@@ -167,7 +162,7 @@ def main() -> int:
     for number, title, reason in skipped:
         print(f"exempt: #{number} {title}\n        ({EXEMPT_FILE}: {reason})")
     for sha, subject in unattributed:
-        print(f"::notice::{sha} touched shipped source with no pull request to cite: {subject}")
+        print(f"::notice::{sha} touched a packaged path with no pull request to cite: {subject}")
 
     frm = f"since {previous}" if previous else "so far"
     if malformed or missing:
@@ -180,7 +175,7 @@ def main() -> int:
         if missing:
             print(
                 f"changelog-completeness: {len(missing)} of {len(shipping)} pull request(s) {frm} "
-                f"moved shipped source and are cited nowhere in the {section} section. Write them "
+                f"moved packaged paths and are cited nowhere in the {section} section. Write them "
                 f"up, or exempt one with a reason in {EXEMPT_FILE}."
             )
         return 1 if malformed else 3
@@ -192,7 +187,7 @@ def main() -> int:
         extra += f", {len(unattributed)} commit(s) carrying no pull request"
     print(
         f"changelog-completeness: the {section} section accounts for all "
-        f"{len(shipping) - len(skipped)} shipped-source pull request(s) {frm}{extra}"
+        f"{len(shipping) - len(skipped)} packaged-path pull request(s) {frm}{extra}"
     )
     return 0
 
@@ -246,12 +241,57 @@ def highest_below(git, at: str, version: str) -> str | None:
     return max(below, key=key) if below else None
 
 
-def touches_shipped(git, sha: str) -> bool:
+def shipped_patterns(manifest: str) -> tuple[list[re.Pattern[str]], list[re.Pattern[str]]]:
+    """Use Cargo's explicit package include list from the checked revision."""
+    data = tomllib.loads(manifest)
+    package = data["package"]
+    includes = package.get("include")
+    if includes is None:
+        # Cargo's default package selection includes tracked files except its
+        # standard build and VCS exclusions. This errs toward reporting a PR.
+        return [re.compile(r"^.*$")], []
+    positive = []
+    negative = []
+    for pattern in includes:
+        target = negative if pattern.startswith("!") else positive
+        target.append(cargo_glob(pattern.lstrip("!").lstrip("/")))
+    # Cargo adds the lockfile for packages with a binary target even when
+    # package.include omits it. The target is declared in this same manifest.
+    if data.get("bin"):
+        positive.append(cargo_glob("Cargo.lock"))
+    return positive, negative
+
+
+def cargo_glob(pattern: str) -> re.Pattern[str]:
+    """Compile the path glob forms used by Cargo's include list."""
+    parts = ["^"]
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            parts.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            parts.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            parts.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            parts.append("[^/]")
+            i += 1
+        else:
+            parts.append(re.escape(pattern[i]))
+            i += 1
+    parts.append("$")
+    return re.compile("".join(parts))
+
+
+def touches_shipped(git, sha: str, shipped: tuple[list[re.Pattern[str]], list[re.Pattern[str]]]) -> bool:
     files = git(
         "diff-tree", "--no-commit-id", "--name-only", "-r", "-m", "--first-parent", "--root", sha
     ).splitlines()
     return any(
-        any(p.search(f) for p in SHIPPED) and not any(p.search(f) for p in NOT_SHIPPED)
+        any(p.match(f) for p in shipped[0]) and not any(p.match(f) for p in shipped[1])
         for f in files if f
     )
 
