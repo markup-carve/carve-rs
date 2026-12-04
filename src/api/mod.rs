@@ -1171,8 +1171,12 @@ impl Carve {
     ) -> Result<Rendered, Error> {
         check_length(input.len(), opts)?;
         if let Some(text) = self.arena_render_text(input, opts)
-            && let Some(rendered) =
-                self.render_text(text, opts, refuse_loss, matches!(input, Input::Text(_)))
+            && let Some(rendered) = self.render_text(
+                text,
+                opts,
+                refuse_loss,
+                matches!(input, Input::Text(_)) && opts.includes.is_none(),
+            )
         {
             return rendered;
         }
