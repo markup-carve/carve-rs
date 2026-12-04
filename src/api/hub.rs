@@ -22,6 +22,7 @@ mod djot_whitespace_loss;
 mod djot_words;
 mod dollar_math;
 mod enclosing;
+mod gfm_directives;
 mod lazy_html;
 mod math_code;
 mod math_pairing;
@@ -225,6 +226,7 @@ pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'stati
     o.render.r#unsafe = true;
     if gfm {
         o.extension.table = true;
+        o.extension.block_directive = gfm_directives::has_named_opener(input);
         o.extension.strikethrough = true;
         o.extension.tasklist = true;
         o.extension.footnotes = true;
@@ -278,7 +280,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let shields = mapped_shields(input, read, &shields);
     title_positions::restore(root, read);
     caret_images::restore(root, read);
-    flatten_nested_links(root);
+    flatten_nested_links(&arena, root, read);
     drop_repeated_notes(root);
     keep_image_notes(&arena, root, read);
     reference_tasks(root, read, gfm);
@@ -337,6 +339,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         rewrite_math(&arena, root, read, &options);
     }
     keep_alt_breaks(root);
+    gfm_directives::restore(&arena, root, read, gfm);
     let mut out = String::new();
     comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
         message: e.to_string(),
@@ -1275,7 +1278,13 @@ fn rename_references<'a>(root: &'a comrak::nodes::AstNode<'a>, folded: &str, lab
 
 /// GFM lets an autolink bind inside link text; the outer link keeps its
 /// destination and the inner one becomes its content (C2-I-071, carve#7039).
-fn flatten_nested_links<'a>(root: &'a comrak::nodes::AstNode<'a>) {
+/// A later bracket pair can make comrak nest ordinary links; there the inner
+/// link wins and the outer source stays literal (carve-rs#5396).
+fn flatten_nested_links<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: &'a comrak::nodes::AstNode<'a>,
+    read: &str,
+) {
     use comrak::nodes::NodeValue;
     let is_media = |n: &'a comrak::nodes::AstNode<'a>| {
         matches!(
@@ -1287,12 +1296,86 @@ fn flatten_nested_links<'a>(root: &'a comrak::nodes::AstNode<'a>) {
         .filter(|(n, media)| media.is_some() && matches!(n.data.borrow().value, NodeValue::Link(_)))
         .map(|(n, _)| n)
         .collect();
+    if nested.is_empty() {
+        return;
+    }
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(read.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
     for link in nested {
+        if let Some(outer) = link.parent()
+            && matches!(outer.data.borrow().value, NodeValue::Link(_))
+            && restore_inner_link(arena, outer, link, read, &starts)
+        {
+            continue;
+        }
         for child in link.children().collect::<Vec<_>>() {
             link.insert_before(child);
         }
         link.detach();
     }
+}
+
+/// A later bracket pair reopens link matching in GFM. Comrak can instead
+/// attach the outer destination, so keep its source delimiters as text.
+fn restore_inner_link<'a>(
+    arena: &'a comrak::Arena<'a>,
+    outer: &'a comrak::nodes::AstNode<'a>,
+    inner: &'a comrak::nodes::AstNode<'a>,
+    read: &str,
+    starts: &[usize],
+) -> bool {
+    use comrak::nodes::NodeValue;
+    let children: Vec<_> = outer.children().collect();
+    if !children.iter().any(|&child| std::ptr::eq(child, inner)) {
+        return false;
+    }
+    let pos = outer.data.borrow().sourcepos;
+    let Some(last) = children.last().map(|child| child.data.borrow().sourcepos) else {
+        return false;
+    };
+    let offset = |line: usize, column: usize| {
+        starts
+            .get(line.checked_sub(1)?)
+            .and_then(|start| start.checked_add(column.checked_sub(1)?))
+    };
+    let inner_end = inner.data.borrow().sourcepos.end;
+    let inner_start = inner.data.borrow().sourcepos.start;
+    let ordinary_link = offset(inner_start.line, inner_start.column)
+        .and_then(|at| read.as_bytes().get(at))
+        == Some(&b'[');
+    if !ordinary_link {
+        return false;
+    }
+    let Some(later_start) =
+        offset(inner_end.line, inner_end.column).and_then(|at| at.checked_add(1))
+    else {
+        return false;
+    };
+    let Some((start, end, content_end)) = offset(pos.start.line, pos.start.column)
+        .zip(offset(pos.end.line, pos.end.column).and_then(|at| at.checked_add(1)))
+        .zip(offset(last.end.line, last.end.column).and_then(|at| at.checked_add(1)))
+        .map(|((start, end), content_end)| (start, end, content_end))
+    else {
+        return false;
+    };
+    let Some(prefix) = read.get(start..start.saturating_add(1)) else {
+        return false;
+    };
+    let Some(suffix) = read.get(content_end..end) else {
+        return false;
+    };
+    let later = read.get(later_start..content_end).unwrap_or("");
+    if prefix != "[" || !suffix.starts_with(']') || !later.contains('[') || !later.contains(']') {
+        return false;
+    }
+    outer.insert_before(arena.alloc(NodeValue::Text(prefix.to_owned().into()).into()));
+    for child in children {
+        outer.insert_before(child);
+    }
+    outer.insert_before(arena.alloc(NodeValue::Text(suffix.to_owned().into()).into()));
+    outer.detach();
+    true
 }
 
 /// Keeps every footnote reference in image text as the text the author wrote,
