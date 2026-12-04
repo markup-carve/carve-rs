@@ -51,16 +51,22 @@ fn main() -> Result<(), Error> {
             .source,
         "x\n"
     );
-    let mut gfm = ImportOptions::default();
-    gfm.from = api::ImportFormat::Gfm;
-    assert_eq!(
-        api::import_document("# Heading", &gfm)?.source,
-        "= Heading\n"
-    );
-    assert_eq!(
-        carve.import_document("# Heading", &gfm)?.source,
-        "= Heading\n"
-    );
+    for format in [
+        api::ImportFormat::Markdown,
+        api::ImportFormat::Gfm,
+        api::ImportFormat::Djot,
+    ] {
+        let mut import = ImportOptions::default();
+        import.from = format;
+        assert_eq!(
+            api::import_document("# Heading", &import)?.source,
+            "= Heading\n"
+        );
+        assert_eq!(
+            carve.import_document("# Heading", &import)?.source,
+            "= Heading\n"
+        );
+    }
     let mut tabs = Carve::new();
     tabs.enable_standard("carve.tabs", true)?;
     assert!(

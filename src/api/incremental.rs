@@ -41,6 +41,17 @@ pub struct NodeIdentityEntry {
     pub path: String,
 }
 
+impl NodeIdentityEntry {
+    /// One stable id and its tree path.
+    #[must_use]
+    pub fn new(id: impl Into<String>, path: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            path: path.into(),
+        }
+    }
+}
+
 /// Node ids minted for one parse session.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +63,18 @@ pub struct NodeIdentity {
     pub session: String,
     /// Node ids and their paths, in document order.
     pub nodes: Vec<NodeIdentityEntry>,
+}
+
+impl NodeIdentity {
+    /// A versioned identity sidecar for one session.
+    #[must_use]
+    pub fn new(version: u32, session: impl Into<String>, nodes: Vec<NodeIdentityEntry>) -> Self {
+        Self {
+            version,
+            session: session.into(),
+            nodes,
+        }
+    }
 }
 
 /// Source and parse state kept for a later edit.

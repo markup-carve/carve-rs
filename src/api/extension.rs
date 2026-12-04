@@ -797,6 +797,17 @@ pub struct InsertTransform {
     pub node: Value,
 }
 
+impl InsertTransform {
+    /// Insert a tree node after the node at `after`.
+    #[must_use]
+    pub fn new(after: impl Into<String>, node: Value) -> Self {
+        Self {
+            after: after.into(),
+            node,
+        }
+    }
+}
+
 impl DocumentTransform for InsertTransform {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         let mut value: Value = crate::api::deep_json(&super::encode_tree(&view))
@@ -824,6 +835,17 @@ pub struct SetValueTransform {
     pub value: String,
 }
 
+impl SetValueTransform {
+    /// Replace the value of the node at `after`.
+    #[must_use]
+    pub fn new(after: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            after: after.into(),
+            value: value.into(),
+        }
+    }
+}
+
 impl DocumentTransform for SetValueTransform {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         let mut value: Value = crate::api::deep_json(&super::encode_tree(&view))
@@ -847,6 +869,17 @@ impl DocumentTransform for SetValueTransform {
 pub struct SetLevelTransform {
     pub after: String,
     pub level: i64,
+}
+
+impl SetLevelTransform {
+    /// Replace the level of the heading at `after`.
+    #[must_use]
+    pub fn new(after: impl Into<String>, level: i64) -> Self {
+        Self {
+            after: after.into(),
+            level,
+        }
+    }
 }
 
 impl DocumentTransform for SetLevelTransform {

@@ -18,15 +18,17 @@ COMPLETE = {
     'src/options.rs:CodeBlockRenderer': 'one callback wrapper',
     'src/options.rs:SocialResolver': 'one callback wrapper',
     'src/export/mod.rs:ExportWriter': 'one target wrapper',
+    'src/ast.rs:Children': 'private inline child storage',
+    'src/ast.rs:ChildrenIntoIter': 'private iterator state',
 }
-FILES = [*Path('src/api').rglob('*.rs'), Path('src/export/mod.rs'),
-         Path('src/options.rs'), Path('src/lint.rs')]
+FILES = [*Path('src/api').rglob('*.rs'), *Path('src/export').rglob('*.rs'),
+         Path('src/options.rs'), Path('src/lint.rs'), Path('src/ast.rs')]
 
 
 def open_declarations(path):
     lines = path.read_text().splitlines()
     for number, line in enumerate(lines):
-        match = re.match(r'^pub (?:struct|enum) (\w+)\b', line)
+        match = re.match(r'^\s*pub (?:struct|enum) (\w+)\b', line)
         if not match:
             continue
         attrs = []
