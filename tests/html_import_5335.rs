@@ -6,7 +6,12 @@ fn import(html: &str) -> api::Imported {
 
 #[test]
 fn trailing_empty_inline_nodes_leave_the_stanza_break() {
-    for tail in ["<b></b>", "<em></em>", "<strong><i></i></strong>"] {
+    for tail in [
+        "<b></b>",
+        "<em></em>",
+        "<strong><i></i></strong>",
+        "<code><br></code>",
+    ] {
         let html = format!(
             "<div class=\"line-block\" data-carve-line-block=\"\"><p>z<br>{tail}</p></div>"
         );

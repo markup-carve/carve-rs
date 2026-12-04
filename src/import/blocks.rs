@@ -1089,12 +1089,16 @@ impl Cx {
         if !self.dom.is_element(id) || !self.dom.plain(id).is_empty() {
             return false;
         }
+        // HTML code imports its text value, not its child elements.
+        if self.dom.is(id, "code") {
+            return true;
+        }
         // Formatting elements need content; an empty subtree of them is cheap
         // to classify without copying the document for lookahead.
         if self
             .dom
             .tag(id)
-            .is_some_and(|tag| tag == "code" || super::inline::format_kind(tag).is_some())
+            .is_some_and(|tag| super::inline::format_kind(tag).is_some())
         {
             return self
                 .dom

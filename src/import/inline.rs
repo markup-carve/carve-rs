@@ -1856,7 +1856,7 @@ impl Walk {
     /// an end carrying content remains an inline so that content is not lost.
     fn end(&mut self, cx: &mut Cx, id: Id, place: usize) -> bool {
         let key = cx.dom.attr(id, "data-comment-id");
-        if key.is_none() && !cx.dom.plain(id).is_empty() {
+        if key.is_none() && !cx.dom.children(id).is_empty() {
             return false;
         }
         let Some(at) = self.open.iter().position(|o| o.1.as_deref() == key) else {
