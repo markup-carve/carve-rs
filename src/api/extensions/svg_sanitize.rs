@@ -275,6 +275,17 @@ pub struct SanitizeResult {
     pub ok: bool,
 }
 
+impl SanitizeResult {
+    /// A sanitization result with its output and validity flag.
+    #[must_use]
+    pub fn new(svg: impl Into<String>, ok: bool) -> Self {
+        Self {
+            svg: svg.into(),
+            ok,
+        }
+    }
+}
+
 /// Sanitizes an SVG source string. The output holds no `<script>`,
 /// `<foreignObject>`, `<style>`, event handler, dangerous or external URL,
 /// or active CSS, and is safe to inline into the DOM.
