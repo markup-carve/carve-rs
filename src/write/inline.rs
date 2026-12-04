@@ -1233,7 +1233,9 @@ fn alt_source(alt: &str, form: AltForm, escape_markers: bool) -> String {
 fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
     let mut start = 0;
     for line in alt.split('\n') {
-        if start > 0 && let Some(marker) = list_marker(&Cursor::new(line, 0)) {
+        if start > 0
+            && let Some(marker) = list_marker(&Cursor::new(line, 0))
+        {
             let delimiter = match marker.kind {
                 MarkerKind::Bullet(_) => 0,
                 MarkerKind::Ordered { .. } => {
