@@ -78,3 +78,4 @@
 5014: functions split under the complexity cap and the lizard pin moved; no behavior moved.
 5069: a build fix between #5066 and #5068 inside the same unreleased window; both carry the entries.
 5095: docs only: rustdoc links, a module comment, README and crate metadata; no behavior moved.
+5433: spec pin and conformance harness only; the engine behavior does not change.
