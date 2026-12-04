@@ -69,7 +69,26 @@ fn opening_tag(info: &str) -> Option<(String, &'static str)> {
     } else {
         ("div", name.to_string())
     };
-    let mut classes = class;
+    let (classes, id, pairs) = read_attributes(attrs, class)?;
+    let mut html = format!("<{tag} class=\"{}\"", super::escape(&classes));
+    if let Some(id) = id {
+        html.push_str(&format!(" id=\"{}\"", super::escape(id)));
+    }
+    for (key, value) in pairs {
+        html.push_str(&format!(
+            " {}=\"{}\"",
+            super::escape(key),
+            super::escape(value)
+        ));
+    }
+    html.push('>');
+    Some((html, if admonition { "</aside>" } else { "</div>" }))
+}
+
+fn read_attributes<'a>(
+    attrs: &'a str,
+    mut classes: String,
+) -> Option<(String, Option<&'a str>, Vec<(&'a str, &'a str)>)> {
     let mut id = None;
     let mut pairs = Vec::new();
     for attr in attribute_tokens(attrs)? {
@@ -87,21 +106,20 @@ fn opening_tag(info: &str) -> Option<(String, &'static str)> {
             return None;
         }
         let value = value.trim_matches(['\'', '"']);
+        if key.eq_ignore_ascii_case("class") {
+            if !value.is_empty() {
+                classes.push(' ');
+                classes.push_str(value);
+            }
+            continue;
+        }
+        if key.eq_ignore_ascii_case("id") {
+            id = Some(value);
+            continue;
+        }
         pairs.push((key, value));
     }
-    let mut html = format!("<{tag} class=\"{}\"", super::escape(&classes));
-    if let Some(id) = id {
-        html.push_str(&format!(" id=\"{}\"", super::escape(id)));
-    }
-    for (key, value) in pairs {
-        html.push_str(&format!(
-            " {}=\"{}\"",
-            super::escape(key),
-            super::escape(value)
-        ));
-    }
-    html.push('>');
-    Some((html, if admonition { "</aside>" } else { "</div>" }))
+    Some((classes, id, pairs))
 }
 
 fn attribute_tokens(attrs: &str) -> Option<Vec<&str>> {

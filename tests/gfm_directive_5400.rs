@@ -28,6 +28,10 @@ fn neighboring_directive_names_and_attributes_stay_containers() {
     for (input, expected) in [
         (":::note\nx\n:::\n", "::: note\nx\n:::\n"),
         (":::note{a=b}\nx\n:::\n", "{a=b}\n::: note\nx\n:::\n"),
+        (
+            ":::note{class=wide}\nx\n:::\n",
+            "{.wide}\n::: note\nx\n:::\n",
+        ),
         (":::1note{a=b}\nx\n:::\n", "{a=b}\n::: 1note\nx\n:::\n"),
     ] {
         let result = Carve::new()
