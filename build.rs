@@ -14,6 +14,7 @@ fn main() {
     let dir =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("spec-data");
     println!("cargo:rerun-if-changed=spec-data");
+    println!("cargo:rerun-if-changed=spec-conformance/writer-escape-tables.json");
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
     let [arena, owned, conv, view] = gen_ast(
