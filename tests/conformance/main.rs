@@ -1,0 +1,14 @@
+// Integration tests grouped by area to share one Cargo test executable.
+mod clause_cases;
+#[path = "../support/common.rs"]
+mod common;
+mod conformance;
+#[path = "../support/holds.rs"]
+mod holds;
+mod html_examples;
+mod inline_examples;
+mod oracle_extra;
+mod parse_boundary;
+mod registered_extension_clauses;
+#[path = "../support/inline.rs"]
+mod support;
