@@ -2,7 +2,7 @@
 
 use super::{Bundle, declaration};
 use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Renderer, Tree};
-use references::Reference;
+use references::{Reference, frozen_xref};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -135,7 +135,7 @@ fn derived(nodes: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn freeze_xrefs(doc: &mut Value) {
+fn freeze_xrefs(doc: &mut Value, owner: &str) {
     let mut by_id = BTreeMap::new();
     visit_read(doc, &mut |node| heading_title(node, &mut by_id));
     if by_id.is_empty() {
@@ -152,9 +152,10 @@ fn freeze_xrefs(doc: &mut Value) {
     );
     rewrite(doc, &mut Vec::new(), &mut |node, _| {
         let key = title_xref_key(node)?;
-        let children = titles.frozen_json(key)?.to_vec();
+        let children = titles.frozen_json(key, owner)?.to_vec();
         Some(vec![
-            json!({"type":"link","href":format!("#{key}"),"children":children}),
+            json!({"type":"link","href":format!("#{key}"),"children":children,
+            "data": {owner: frozen_xref(key)}}),
         ])
     });
 }
@@ -331,7 +332,7 @@ impl DocumentTransform for HeadingPermalinks {
         let mut doc = view.into_document();
         references::freeze(&mut doc, "carve.headingPermalinks");
         edit(&Tree::lazy_view(doc, top), |doc| {
-            freeze_xrefs(doc);
+            freeze_xrefs(doc, "carve.headingPermalinks");
             if self.0.lowercase_ids {
                 retarget_lowered_ids(doc, &self.0.levels);
             }
@@ -451,11 +452,10 @@ fn number_xref(
     {
         return false;
     }
-    let Some((number, title)) = node
-        .get("key")
-        .and_then(Value::as_str)
-        .and_then(|id| labels.get(id))
-    else {
+    let Some(key) = node.get("key").and_then(Value::as_str).map(str::to_string) else {
+        return false;
+    };
+    let Some((number, title)) = labels.get(&key) else {
         return false;
     };
     let children = match options.crossref {
@@ -470,6 +470,10 @@ fn number_xref(
     };
     node.insert("type".into(), "link".into());
     node.insert("children".into(), Value::Array(children));
+    node.insert(
+        "data".into(),
+        json!({"carve.headingNumbers": frozen_xref(&key)}),
+    );
     node.remove("namespace");
     node.remove("key");
     true
@@ -522,7 +526,7 @@ impl DocumentTransform for HeadingNumbers {
         let mut titles = tree::heading_texts(doc);
         let labels = tree::number_headings(doc, self.0.min_level);
         tree::number_xrefs(doc, &labels, &mut titles, &self.0);
-        tree::freeze_xrefs(doc, &mut titles);
+        tree::freeze_xrefs(doc, &mut titles, "carve.headingNumbers");
     }
 }
 #[must_use]
