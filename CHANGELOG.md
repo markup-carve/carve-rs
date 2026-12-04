@@ -54,6 +54,7 @@ Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
 
 ### Improvements
 
+- Public Rust AST nodes, options, enums, records, diagnostics and extension declarations are non-exhaustive; callers construct them with `Default` or a constructor and assign public fields. `api::ast` re-exports field enums, and `ImportOptions::from` selects HTML, Markdown, GFM or Djot for `import_document` (#5443).
 - Owned AST child fields use `ast::owned::Children` with one node kept inline behind private storage; Vec conversion and JSON array output remain available (#4824, #5442).
 - Read glued div names, reject inline extension names ending in `-` or `_` and extensions behind an unescaped colon, and consume empty attribute blocks after inline extensions (carve#7271).
 - The Markdown, plain-text and ANSI writers are built in as the writer targets `markdown`, `plain` and `ansi`, as `carve::export` and as `render --to markdown|plain|ansi`. The exports read the profile (`ExportOptions::profile`), `render --to ansi --no-color` and `ExportOptions::use_colors` turn styling off, and `export::export_with_report` caps the loss record with `max_losses` (`Error::ExportCapped` under `strict_losses`). They expand snippets, keep custom quote glyphs and link a mention or tag that the social option resolves (#4942, #5028, #5032, #5036, #5054, #5055).

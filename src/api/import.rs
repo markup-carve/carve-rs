@@ -105,15 +105,14 @@ impl ImportOptions {
         let mut out = Self::default();
         for (name, v) in map {
             match name.as_str() {
-                "from" => match v.as_str() {
-                    Some(name) if super::ImportFormat::from_name(name).is_some() => {
-                        out.from = super::ImportFormat::from_name(name).expect("checked format");
-                    }
-                    Some(other) => {
-                        return Err(Error::option("from", format!("unknown value \"{other}\"")));
-                    }
-                    None => return Err(Error::option("from", "not a string")),
-                },
+                "from" => {
+                    let name = v
+                        .as_str()
+                        .ok_or_else(|| Error::option("from", "not a string"))?;
+                    out.from = super::ImportFormat::from_name(name).ok_or_else(|| {
+                        Error::option("from", format!("unknown value \"{name}\""))
+                    })?;
+                }
                 "rawHtml" | "strictLosses" | "listTable" | "math" => {
                     let Some(b) = v.as_bool() else {
                         return Err(Error::option(name, "not a boolean"));
@@ -637,6 +636,9 @@ impl super::Carve {
         limits: &LossOptions,
         budget: ImportBudget,
     ) -> Result<Imported, Error> {
+        if opts.from != super::ImportFormat::Html {
+            return Err(Error::option("from", "HTML only with an import budget"));
+        }
         self.import_html(html, opts, limits, budget)
     }
 
