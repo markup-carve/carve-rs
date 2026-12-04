@@ -2077,10 +2077,10 @@ fn lint_options(
     opts: &Options,
 ) -> Result<LintOptions, i32> {
     let mut lint_opts = LintOptions::default();
-    lint_opts.includes = opts.includes.clone();
+    lint_opts.includes.clone_from(&opts.includes);
     lint_opts.heading_ids = opts.heading_ids;
     lint_opts.raw_html = opts.raw_html;
-    lint_opts.extensions = standard.names.clone();
+    lint_opts.extensions.clone_from(&standard.names);
     if let Some(rules) = value(args, "rules") {
         lint_opts.rules = rule_states(rules)?;
     }
