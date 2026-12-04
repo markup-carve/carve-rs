@@ -395,7 +395,7 @@ fn scan_definitions(
 
 /// `text` after the quote, list and note markers that open it. `CommonMark` reads
 /// `[^x]:` as a link definition.
-fn block_start(mut text: &str, gfm: bool) -> &str {
+pub(super) fn block_start(mut text: &str, gfm: bool) -> &str {
     loop {
         let inner = text
             .strip_prefix('>')

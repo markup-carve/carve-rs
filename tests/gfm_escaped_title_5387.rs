@@ -1,0 +1,69 @@
+//! carve-rs#5387: an escaped closing title delimiter does not finish a GFM link.
+
+use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+
+fn imported(source: &str) -> String {
+    Carve::new()
+        .import_from(
+            source,
+            ImportFormat::Gfm,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .unwrap()
+        .source
+}
+
+#[test]
+fn an_escaped_closing_quote_leaves_the_link_as_text() {
+    assert_eq!(
+        imported("[t](/u \"C:\\dir\\\")\n"),
+        "\\[t](/u \\\"C:\\dir\\\")\n"
+    );
+}
+
+#[test]
+fn an_escaped_closing_quote_leaves_a_definition_as_text() {
+    assert_eq!(
+        imported("[t]: /u \"C:\\dir\\\"\n\n[t]\n"),
+        "\\[t]: /u \\\"C:\\dir\\\"\n\n[t]\n"
+    );
+}
+
+#[test]
+fn a_valid_escaped_quote_inside_a_title_stays_a_link() {
+    assert_eq!(
+        imported("[t](/u \"C:\\dir\\\" tail\")\n"),
+        "[t](/u \"C:\\dir\\\" tail\")\n"
+    );
+}
+
+#[test]
+fn malformed_titles_keep_their_source_in_sibling_places() {
+    let cases = [
+        ("[t](/u 'x\\')\n", "\\[t](/u \\'x\\')\n"),
+        ("![t](/u \"x\\\")\n", "!\\[t](/u \\\"x\\\")\n"),
+        ("> [t](/u \"x\\\")\n", "> \\[t](/u \\\"x\\\")\n"),
+        ("- [t](/u \"x\\\")\n", "- \\[t](/u \\\"x\\\")\n"),
+        ("> [t]: /u \"x\\\"\n> [t]\n", "> [t]: /u \\\"x\\\"\n> [t]\n"),
+        ("- [t]: /u \"x\\\"\n  [t]\n", "- [t]: /u \\\"x\\\"\n  [t]\n"),
+        (
+            "X[^n]\n\n[^n]: [t]: /u \"x\\\"\n    [t]\n",
+            "X[^n]\n\n[^n]: [t]: /u \\\"x\\\"\n  [t]\n",
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(imported(source), expected, "{source:?}");
+    }
+}
+
+#[test]
+fn valid_titles_and_code_stay_unchanged() {
+    let cases = [
+        ("[t]: /u \"x\\\"y\"\n\n[t]\n", "[t]\n\n[t]: /u \"x\\\"y\"\n"),
+        ("```\n[t](/u \"x\\\")\n```\n", "```\n[t](/u \"x\\\")\n```\n"),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(imported(source), expected, "{source:?}");
+    }
+}
