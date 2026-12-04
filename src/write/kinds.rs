@@ -305,7 +305,11 @@ fn brace_key(run: &Run<'_>, at: usize) -> String {
 }
 
 fn braced_mark(m: u8) -> bool {
-    m == b'#' || m == b'%' || crate::tables::BRACED_MARKS.as_bytes().contains(&m)
+    m == b'#'
+        || m == b'%'
+        || crate::tables::WRITER_BRACED_CLOSER_MARKS
+            .as_bytes()
+            .contains(&m)
 }
 
 fn before(b: &[u8], at: usize, k: usize) -> Option<u8> {
@@ -332,7 +336,23 @@ fn line_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
         return Vec::new();
     }
     if key.starts_with("L0") {
-        return vec![alphanumeric_prefix(value)];
+        let at = alphanumeric_prefix(value);
+        return value
+            .as_bytes()
+            .get(at)
+            .filter(|&&b| {
+                crate::tables::WRITER_ORDERED_DELIMITERS
+                    .as_bytes()
+                    .contains(&b)
+            })
+            .map_or_else(Vec::new, |_| vec![at]);
+    }
+    if value
+        .as_bytes()
+        .first()
+        .is_none_or(|&b| b >= 128 || crate::tables::WRITER_LINE_TRIGGERS[usize::from(b)] == 0)
+    {
+        return Vec::new();
     }
     vec![usize::from(value.starts_with("--"))]
 }
@@ -357,6 +377,9 @@ fn mark_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
     let Some(&ch) = key.as_bytes().first() else {
         return Vec::new();
     };
+    if ch >= 128 || crate::tables::WRITER_INLINE_TRIGGERS[usize::from(ch)] == 0 {
+        return Vec::new();
+    }
     let mark = key.get(1..).filter(|m| !m.is_empty());
     let mut offsets = Vec::new();
     for (at, &c) in b.iter().enumerate() {

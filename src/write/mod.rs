@@ -4862,7 +4862,11 @@ fn has_opener_line(value: &str) -> bool {
             return true;
         }
         let end = t.bytes().take_while(u8::is_ascii_alphanumeric).count();
-        if matches!(t.as_bytes().get(end), Some(b'.' | b')')) {
+        if t.as_bytes().get(end).is_some_and(|c| {
+            crate::tables::WRITER_ORDERED_DELIMITERS
+                .as_bytes()
+                .contains(c)
+        }) {
             return true;
         }
     }

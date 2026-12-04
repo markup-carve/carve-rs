@@ -1360,7 +1360,108 @@ fn gen_tables(dir: &Path) -> String {
     gen_ordered(&mut out, &load(dir, "ordered-styles.json"));
     gen_node_slots(&mut out, &load(dir, "node-slots.json"));
     gen_node_results(&mut out, &load(dir, "ast-results.json"));
+    gen_writer_escape(
+        &mut out,
+        &load(
+            &dir.join("../spec-conformance"),
+            "writer-escape-tables.json",
+        ),
+    );
     out
+}
+
+/// Stage A of C2-W-088: resolve the parser-linked writer data at build time.
+fn gen_writer_escape(out: &mut String, table: &Value) {
+    let contexts = arr(table, "contexts");
+    let kinds = arr(table, "opener_kinds");
+    let kind = |name: &str| {
+        kinds
+            .iter()
+            .find(|row| s(row, "name") == name)
+            .unwrap_or_else(|| panic!("missing writer opener kind {name}"))
+    };
+    let mut inline = [0_u8; 128];
+    let mut line = [0_u8; 128];
+    for row in contexts {
+        let block = s(row, "group") == "block";
+        let after_space = arr(row, "positions")
+            .iter()
+            .any(|v| v.as_str() == Some("after_whitespace"));
+        for trigger in arr(row, "triggers") {
+            if let Some(first) = trigger
+                .as_str()
+                .and_then(|v| v.bytes().next())
+                .filter(|&b| b < 128)
+            {
+                if block {
+                    line[usize::from(first)] = 1;
+                }
+                if !block || after_space {
+                    inline[usize::from(first)] = 1;
+                }
+            }
+        }
+    }
+    let mut sources = BTreeSet::new();
+    for name in ["smart_dash", "smart_punctuation_run", "smart_quote"] {
+        for predicate in arr(kind(name), "predicates") {
+            let source = s(predicate, "opener");
+            sources.insert(source.to_owned());
+            if let Some(first) = source.bytes().next().filter(|&b| b < 128) {
+                inline[usize::from(first)] = 1;
+            }
+        }
+    }
+    let mut marks = BTreeSet::new();
+    for predicate in arr(kind("braced_opener"), "predicates") {
+        let mark = s(predicate, "opener").strip_prefix('{').unwrap_or("");
+        marks.insert(mark.to_owned());
+        if let Some(first) = mark.bytes().next().filter(|&b| b < 128) {
+            inline[usize::from(first)] = 1;
+        }
+    }
+    inline[usize::from(b'}')] = 1;
+    let ordered: String = arr(kind("ordered_delimiter"), "predicates")
+        .iter()
+        .map(|row| s(row, "opener"))
+        .collect();
+    let marks: String = marks.into_iter().collect();
+    let _ = writeln!(
+        out,
+        "pub const WRITER_INLINE_TRIGGERS: &[u8; 128] = &{inline:?};"
+    );
+    let _ = writeln!(
+        out,
+        "pub const WRITER_LINE_TRIGGERS: &[u8; 128] = &{line:?};"
+    );
+    let _ = writeln!(
+        out,
+        "pub const WRITER_SMART_SOURCES: &[&str] = &{:?};",
+        sources.into_iter().collect::<Vec<_>>()
+    );
+    let _ = writeln!(
+        out,
+        "pub const WRITER_BRACED_CLOSER_MARKS: &str = {marks:?};"
+    );
+    let _ = writeln!(
+        out,
+        "pub const WRITER_ORDERED_DELIMITERS: &str = {ordered:?};"
+    );
+    let _ = writeln!(
+        out,
+        "pub const WRITER_OPENER_KINDS: &str = {:?};",
+        table["opener_kinds"].to_string()
+    );
+    let _ = writeln!(
+        out,
+        "pub const WRITER_REPAIR_CASES: &str = {:?};",
+        table["repairs"].to_string()
+    );
+    let _ = writeln!(
+        out,
+        "pub const WRITER_REPAIR_FALLBACK: &str = {:?};",
+        table["repair_fallback"].to_string()
+    );
 }
 
 fn gen_node_results(out: &mut String, v: &Value) {
