@@ -1,5 +1,626 @@
 {
  "cases": [
+{
+ "id": "import-markdown-angle-link-text-6168",
+ "importFormat": "markdown",
+ "input": "[t <https://a.b/c> u](/v)\n",
+ "options": {},
+ "expected": {
+  "carve": "[t https://a.b/c u](/v)\n"
+ }
+},
+{
+ "id": "import-gfm-angle-link-text-6168",
+ "importFormat": "gfm",
+ "input": "[t <https://a.b/c> u](/v)\n",
+ "options": {},
+ "expected": {
+  "carve": "[t https://a.b/c u](/v)\n"
+ }
+},
+{
+ "id": "import-gfm-escaped-url-6169",
+ "importFormat": "gfm",
+ "input": "https://a.b/x\\*](yz\n",
+ "options": {},
+ "expected": {
+  "carve": "[https://a.b/x\\\\*\\](yz](https://a.b/x\\*%5D\\(yz)\n"
+ }
+},
+{
+ "id": "import-gfm-mailto-scheme-7517",
+ "importFormat": "gfm",
+ "input": "see mailto:a@b.c now\n",
+ "options": {},
+ "expected": {
+  "carve": "see [mailto:a@b.c](mailto:a@b.c) now\n"
+ }
+},
+  {
+   "id": "import-gfm-label-case-fold-rs5339",
+   "importFormat": "gfm",
+   "input": "[ẞ]\n\n[SS]: /url\n",
+   "options": {},
+   "expected": {
+    "carve": "[ẞ][SS]\n\n[SS]: /url\n"
+   }
+  },
+  {
+   "id": "import-gfm-comment-label-7479",
+   "importFormat": "gfm",
+   "input": "[a %% b] and [t][a %% b]\n\n[a %% b]: /o\n",
+   "options": {},
+   "expected": {
+    "carve": "[a \\%% b](/o) and [t](/o)\n"
+   }
+  },
+  {
+   "id": "import-gfm-comment-label-forms-7479",
+   "importFormat": "gfm",
+   "input": "See [a %% b][] and ![t][a %% b].\n\n[a %% b]: /o \"T\"\n",
+   "options": {},
+   "expected": {
+    "carve": "See [a \\%% b](/o \"T\") and ![t](/o \"T\").\n"
+   }
+  },
+  {
+   "id": "import-gfm-comment-label-cell-7479",
+   "importFormat": "gfm",
+   "input": "| [a %% b] | [t][a %% b] |\n|---|---|\n\n[a %% b]: /o\n",
+   "options": {},
+   "expected": {
+    "carve": "|= [a \\%% b](/o) |= [t](/o) |\n"
+   }
+  },
+  {
+   "id": "import-gfm-comment-label-glued-7479",
+   "importFormat": "gfm",
+   "input": "[a%% b] and [t][a%% b]\n\n[a%% b]: /o\n",
+   "options": {},
+   "expected": {
+    "carve": "[a%% b] and [t][a%% b]\n\n[a%% b]: /o\n"
+   }
+  },
+  {
+   "id": "import-djot-note-comment-label-7491",
+   "importFormat": "djot",
+   "input": "n[^a %% b]\n\n[^a %% b]: x\n",
+   "options": {},
+   "expected": {
+    "carve": "n[^1]\n\n[^1]: x\n"
+   }
+  },
+  {
+   "id": "import-djot-note-comment-label-nested-7491",
+   "importFormat": "djot",
+   "input": "n[^o]\n\n[^o]: y[^a %% b]\n\n[^a %% b]: x\n",
+   "options": {},
+   "expected": {
+    "carve": "n[^o]\n\n[^o]: y[^2]\n\n[^2]: x\n"
+   }
+  },
+  {
+   "id": "import-djot-note-comment-label-taken-7491",
+   "importFormat": "djot",
+   "input": "n[^a %% b] m[^1]\n\n[^a %% b]: x\n\n[^1]: y\n",
+   "options": {},
+   "expected": {
+    "carve": "n[^2] m[^1]\n\n[^2]: x\n\n[^1]: y\n"
+   }
+  },
+  {
+   "id": "import-djot-note-comment-label-glued-7491",
+   "importFormat": "djot",
+   "input": "n[^a%% b]\n\n[^a%% b]: x\n",
+   "options": {},
+   "expected": {
+    "carve": "n[^a%% b]\n\n[^a%% b]: x\n"
+   }
+  },
+  {
+   "id": "import-djot-note-constructor-label-7491",
+   "importFormat": "djot",
+   "input": "n[^constructor]\n\n[^constructor]: x\n",
+   "options": {},
+   "expected": {
+    "carve": "n[^constructor]\n\n[^constructor]: x\n"
+   }
+  },
+  {
+   "id": "import-djot-inherited-name-note-js6166",
+   "importFormat": "djot",
+   "input": "n[^__proto__]\n\n[^__proto__]: x\n",
+   "options": {},
+   "expected": {
+    "carve": "n[^__proto__]\n\n[^__proto__]: x\n"
+   }
+  },
+  {
+   "id": "import-djot-inherited-name-reference-js6166",
+   "importFormat": "djot",
+   "input": "{a=b __proto__=v}\n[t][__proto__]\n\n[__proto__]: /u\n",
+   "options": {},
+   "expected": {
+    "carve": "{a=b __proto__=v}\n[t](/u)\n"
+   }
+  },
+  {
+   "id": "import-djot-inherited-name-heading-js6166",
+   "importFormat": "djot",
+   "input": "# constructor\n\n[constructor][]\n",
+   "options": {},
+   "expected": {
+    "carve": "= constructor\n\n[constructor](#constructor)\n"
+   }
+  },
+  {
+   "id": "import-markdown-authored-destinations-7461",
+   "importFormat": "markdown",
+   "input": "[guide](/größe) and [w](C:\\dir\\a.txt)\n\n[g]\n\n[g]: /größe\n",
+   "options": {},
+   "expected": {
+    "carve": "[guide](/größe) and [w](C:\\dir\\a.txt)\n\n[g]\n\n[g]: /größe\n"
+   }
+  },
+  {
+   "id": "import-markdown-destination-references-7461",
+   "importFormat": "markdown",
+   "input": "[guide](/gr&ouml;&szlig;e)\n",
+   "options": {},
+   "expected": {
+    "carve": "[guide](/größe)\n"
+   }
+  },
+  {
+   "id": "import-markdown-angle-autolink-template-7476",
+   "importFormat": "markdown",
+   "input": "<https://a.b/{id}>\n",
+   "options": {},
+   "expected": {
+    "carve": "[https://a.b/{id}](https://a.b/{id})\n"
+   }
+  },
+  {
+   "id": "import-markdown-definition-bare-ampersand-7477",
+   "importFormat": "markdown",
+   "input": "[f]\n\n[f]: /?a=1&copy=2\n",
+   "options": {},
+   "expected": {
+    "carve": "[f]\n\n[f]: /?a=1&copy=2\n"
+   }
+  },
+  {
+   "id": "import-gfm-authored-destinations-7461",
+   "importFormat": "gfm",
+   "input": "[guide](/größe) and [w](C:\\dir\\a.txt)\n\n[g]\n\n[g]: /größe\n",
+   "options": {},
+   "expected": {
+    "carve": "[guide](/größe) and [w](C:\\dir\\a.txt)\n\n[g]\n\n[g]: /größe\n"
+   }
+  },
+  {
+   "id": "import-gfm-destination-references-7461",
+   "importFormat": "gfm",
+   "input": "[guide](/gr&ouml;&szlig;e)\n",
+   "options": {},
+   "expected": {
+    "carve": "[guide](/größe)\n"
+   }
+  },
+  {
+   "id": "import-gfm-angle-autolink-template-7476",
+   "importFormat": "gfm",
+   "input": "<https://a.b/{id}>\n",
+   "options": {},
+   "expected": {
+    "carve": "[https://a.b/{id}](https://a.b/{id})\n"
+   }
+  },
+  {
+   "id": "import-gfm-definition-bare-ampersand-7477",
+   "importFormat": "gfm",
+   "input": "[f]\n\n[f]: /?a=1&copy=2\n",
+   "options": {},
+   "expected": {
+    "carve": "[f]\n\n[f]: /?a=1&copy=2\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-1",
+   "importFormat": "gfm",
+   "input": "<https://example.com?find=\\*>\n",
+   "options": {},
+   "expected": {
+    "carve": "[https://example.com?find=\\\\*](https://example.com?find=\\*)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-2",
+   "importFormat": "gfm",
+   "input": "<https://example.com/\\[\\>\n",
+   "options": {},
+   "expected": {
+    "carve": "[https://example.com/\\\\\\[\\\\](https://example.com/\\[\\\\)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-3",
+   "importFormat": "gfm",
+   "input": "\\\\<https://example.com/\\*>",
+   "options": {},
+   "expected": {
+    "carve": "\\\\[https://example.com/\\\\*](https://example.com/\\*)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-4",
+   "importFormat": "gfm",
+   "input": "[a](</u\\>>)",
+   "options": {},
+   "expected": {
+    "carve": "[a](/u>)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-5",
+   "importFormat": "gfm",
+   "input": "<https://x/\\`a`>",
+   "options": {},
+   "expected": {
+    "carve": "[https://x/\\\\\\`a\\`](https://x/\\`a`)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-6",
+   "importFormat": "gfm",
+   "input": "<https://a.b/a\"b>",
+   "options": {},
+   "expected": {
+    "carve": "[https://a.b/a\\\"b](https://a.b/a\"b)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-7",
+   "importFormat": "gfm",
+   "input": "<https://a.b/a^b>",
+   "options": {},
+   "expected": {
+    "carve": "[https://a.b/a^b](https://a.b/a^b)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-8",
+   "importFormat": "gfm",
+   "input": "<https://a.b/a{b>",
+   "options": {},
+   "expected": {
+    "carve": "[https://a.b/a{b](https://a.b/a{b)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-9",
+   "importFormat": "gfm",
+   "input": "<https://a.b/a}b>",
+   "options": {},
+   "expected": {
+    "carve": "[https://a.b/a}b](https://a.b/a}b)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-10",
+   "importFormat": "gfm",
+   "input": "[link](foo\\bar)\n",
+   "options": {},
+   "expected": {
+    "carve": "[link](foo\\bar)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-11",
+   "importFormat": "gfm",
+   "input": "[link](foo%20b&auml;)\n",
+   "options": {},
+   "expected": {
+    "carve": "[link](foo%20bä)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-12",
+   "importFormat": "gfm",
+   "input": "[link](\"title\")\n",
+   "options": {},
+   "expected": {
+    "carve": "[link](\"title\")\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-13",
+   "importFormat": "gfm",
+   "input": "<https://example.com/\\[\\>",
+   "options": {},
+   "expected": {
+    "carve": "[https://example.com/\\\\\\[\\\\](https://example.com/\\[\\\\)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-14",
+   "importFormat": "gfm",
+   "input": "<foo\\+@bar.example.com>",
+   "options": {},
+   "expected": {
+    "carve": "<[foo+\\@bar.example.com](mailto:foo+@bar.example.com)>\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-15",
+   "importFormat": "gfm",
+   "input": "<http://a.b/x][Foo]>\n\n[foo]: /u\n[bar]: /v",
+   "options": {},
+   "expected": {
+    "carve": "<http://a.b/x][Foo]>\n\n[foo]: /u\n\n[bar]: /v\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-16",
+   "importFormat": "gfm",
+   "input": "[x](/f&ouml;&ouml; \"f&ouml;&ouml;\")",
+   "options": {},
+   "expected": {
+    "carve": "[x](/föö \"föö\")\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-17",
+   "importFormat": "gfm",
+   "input": "[x]\n\n[x]: /f&ouml;&ouml;",
+   "options": {},
+   "expected": {
+    "carve": "[x]\n\n[x]: /föö\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-18",
+   "importFormat": "gfm",
+   "input": "[ΑΓΩ]: /φου\n\n[αγω]",
+   "options": {},
+   "expected": {
+    "carve": "[αγω][ΑΓΩ]\n\n[ΑΓΩ]: /φου\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-19",
+   "importFormat": "gfm",
+   "input": "[x](foo\\bar)",
+   "options": {},
+   "expected": {
+    "carve": "[x](foo\\bar)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-20",
+   "importFormat": "gfm",
+   "input": "[x](foo%20b&auml;)",
+   "options": {},
+   "expected": {
+    "carve": "[x](foo%20bä)\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-21",
+   "importFormat": "gfm",
+   "input": "[x](\"title\")",
+   "options": {},
+   "expected": {
+    "carve": "[x](\"title\")\n"
+   }
+  },
+  {
+   "id": "import-gfm-01-destination-22",
+   "importFormat": "gfm",
+   "input": "a ![x](f&ouml;&ouml;)",
+   "options": {},
+   "expected": {
+    "carve": "a ![x](föö)\n"
+   }
+  },
+  {
+   "id": "import-gfm-note-heading-definition-rs5318",
+   "importFormat": "gfm",
+   "input": "[^x]: # H\n[a]: /u\n\nX\n",
+   "options": {},
+   "expected": {
+    "carve": "X\n\n[^x]: = H\n\n[a]: /u\n"
+   }
+  },
+  {
+   "id": "import-gfm-quoted-indented-note-line-rs5319",
+   "importFormat": "gfm",
+   "input": "> Para\n>     [^a\\|b]: fake\n",
+   "options": {},
+   "expected": {
+    "carve": "> Para\n> \\[^a|b]: fake\n"
+   }
+  },
+  {
+   "id": "import-gfm-empty-note-rs5341",
+   "importFormat": "gfm",
+   "input": "X[^x]\n\n[^x]:\n",
+   "options": {},
+   "expected": {
+    "carve": "X[^x]\n\n[^x]: {%%}\n"
+   }
+  },
+  {
+   "id": "import-gfm-list-continuation-note-rs5342",
+   "importFormat": "gfm",
+   "input": "- Para\n    [^b]: fake\n",
+   "options": {},
+   "expected": {
+    "carve": "- Para\n\n[^b]: fake\n"
+   }
+  },
+  {
+   "id": "import-gfm-fence-note-order-7466",
+   "importFormat": "gfm",
+   "input": "X[^a]\n\n[^a]: ```\n[^z]: N\n",
+   "options": {},
+   "expected": {
+    "carve": "X[^a]\n\n[^a]: ```\n  ```\n\n[^z]: N\n"
+   }
+  },
+  {
+   "id": "import-gfm-fence-note-label-order-7466",
+   "importFormat": "gfm",
+   "input": "X[^x]\n\n[^x]: ```\n[^b]: N\n",
+   "options": {},
+   "expected": {
+    "carve": "X[^x]\n\n[^x]: ```\n  ```\n\n[^b]: N\n"
+   }
+  },
+  {
+   "id": "import-gfm-fence-note-referenced-order-7466",
+   "importFormat": "gfm",
+   "input": "X[^x] Y[^b]\n\n[^x]: ```\n    code\n    ```\n\n[^b]: N\n",
+   "options": {},
+   "expected": {
+    "carve": "X[^x] Y[^b]\n\n[^x]: ```\n  code\n  ```\n\n[^b]: N\n"
+   }
+  },
+  {
+   "id": "import-gfm-shortcut-escaped-text-7458",
+   "importFormat": "gfm",
+   "input": "See [What's new] and [What's new][].\n\n[What's new]: /new\n",
+   "options": {},
+   "expected": {
+    "carve": "See [What\\'s new][What's new] and [What\\'s new][What's new].\n\n[What's new]: /new\n"
+   }
+  },
+  {
+   "id": "import-gfm-shortcut-mention-text-7458",
+   "importFormat": "gfm",
+   "input": "See [see @bob].\n\n[see @bob]: /u\n",
+   "options": {},
+   "expected": {
+    "carve": "See [see \\@bob][see @bob].\n\n[see @bob]: /u\n"
+   }
+  },
+  {
+   "id": "import-gfm-lone-shortcut-image-7458",
+   "importFormat": "gfm",
+   "input": "![logo]\n\n[logo]: /logo.png\n",
+   "options": {},
+   "expected": {
+    "carve": "![logo]\n\n[logo]: /logo.png\n"
+   }
+  },
+  {
+   "id": "import-gfm-caret-definition-7445",
+   "importFormat": "gfm",
+   "input": "See[^my ref].\n\n[^my ref]: https://example.com\n",
+   "options": {},
+   "expected": {
+    "carve": "See[\\^my ref](https://example.com).\n"
+   }
+  },
+  {
+   "id": "import-gfm-caret-definition-forms-7445",
+   "importFormat": "gfm",
+   "input": "See [^my ref][] and [text][^my ref].\n\n[^my ref]: https://example.com\n",
+   "options": {},
+   "expected": {
+    "carve": "See [\\^my ref](https://example.com) and [text](https://example.com).\n"
+   }
+  },
+  {
+   "id": "import-gfm-caret-definition-text-7445",
+   "importFormat": "gfm",
+   "input": "See[^my ref].\n\n[^my ref]: A longer note text.\n",
+   "options": {},
+   "expected": {
+    "carve": "See\\[^my ref].\n\n\\[^my ref]: A longer note text.\n"
+   }
+  },
+  {
+   "id": "import-gfm-caret-definition-cell-7445",
+   "importFormat": "gfm",
+   "input": "| [^my ref] | [t][^my ref] |\n|---|---|\n\n[^my ref]: /u \"T\"\n",
+   "options": {},
+   "expected": {
+    "carve": "|= [\\^my ref](/u \"T\") |= [t](/u \"T\") |\n"
+   }
+  },
+  {
+   "id": "import-gfm-mention-label-7445",
+   "importFormat": "gfm",
+   "input": "Thanks [@bob] and [Al][@al].\n\n[@bob]: /bob\n[@al]: /al\n",
+   "options": {},
+   "expected": {
+    "carve": "Thanks [\\@bob](/bob) and [Al](/al).\n"
+   }
+  },
+  {
+   "id": "import-gfm-cell-pipe-reference-7422",
+   "importFormat": "gfm",
+   "input": "[a|b]: /u\n\n| [t][a\\|b] |\n|---|\n",
+   "options": {},
+   "expected": {
+    "carve": "|= [t](/u) |\n\n[a|b]: /u\n"
+   }
+  },
+  {
+   "id": "import-gfm-cell-pipe-short-references-js6121",
+   "importFormat": "gfm",
+   "input": "[a|b]: /u\n\n| [a\\|b][] | [a\\|b] |\n|---|---|\n",
+   "options": {},
+   "expected": {
+    "carve": "|= [a\\|b](/u) |= [a\\|b](/u) |\n\n[a|b]: /u\n"
+   }
+  },
+  {
+   "id": "import-gfm-quoted-task-box-js6112",
+   "importFormat": "gfm",
+   "input": "> - [x] a\n> - [ ] b\n",
+   "options": {},
+   "expected": {
+    "carve": "> - [x] a\n> - [ ] b\n"
+   }
+  },
+  {
+   "id": "import-gfm-nested-task-box-js6112",
+   "importFormat": "gfm",
+   "input": "- > 1. [x] a\n",
+   "options": {},
+   "expected": {
+    "carve": "- > . [x] a\n"
+   }
+  },
+  {
+   "id": "import-gfm-task-pair-before-bracket-js6124",
+   "importFormat": "gfm",
+   "input": "- \\[x] [ ] w\n\n[y]: /u\n",
+   "options": {},
+   "expected": {
+    "carve": "- \\[x] \\[ ] w\n\n[y]: /u\n"
+   }
+  },
+  {
+   "id": "import-gfm-quoted-task-pair-before-bracket-js6124",
+   "importFormat": "gfm",
+   "input": "> - \\[x] [z] w\n\n[y]: /u\n",
+   "options": {},
+   "expected": {
+    "carve": "> - \\[x] \\[z] w\n\n[y]: /u\n"
+   }
+  },
+  {
+   "id": "import-gfm-task-pair-before-emphasis-7442",
+   "importFormat": "gfm",
+   "input": "- \\[x] *b* [z](/u)\n",
+   "options": {},
+   "expected": {
+    "carve": "- \\[x] /b/ [z](/u)\n"
+   }
+  },
   {
    "id": "import-gfm-escaped-pipe-footnote-6031",
    "importFormat": "gfm",
@@ -30,6 +651,260 @@
    }
   },
   {
+   "id": "import-djot-heading-id-class-7542",
+   "importFormat": "djot",
+   "input": "{#intro .lead}\n# T\n",
+   "options": {},
+   "expected": {
+    "carve": "{#intro}\n= T\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-heading-id-attributes-7542",
+   "importFormat": "djot",
+   "input": "{.a .b #intro k=v title=t}\n# T\n",
+   "options": {},
+   "expected": {
+    "carve": "{#intro}\n= T\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped"
+     },
+     {
+      "code": "import-attribute-dropped"
+     },
+     {
+      "code": "import-attribute-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-heading-class-7542",
+   "importFormat": "djot",
+   "input": "{.lead}\n# T\n",
+   "options": {},
+   "expected": {
+    "carve": "{.lead}\n= T\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-quoted-heading-id-class-7542",
+   "importFormat": "djot",
+   "input": "> {#intro .lead}\n> # T\n",
+   "options": {},
+   "expected": {
+    "carve": "> {#intro .lead}\n> = T\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-heading-class-footnotes-7549",
+   "importFormat": "djot",
+   "input": "{#notes .footnotes}\n# Notes\n\n1. x\n\npara\n",
+   "options": {},
+   "expected": {
+    "carve": "{#notes}\n= Notes\n\n. x\n\npara\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-heading-role-endnotes-7549",
+   "importFormat": "djot",
+   "input": "{#notes role=doc-endnotes}\n## Notes\n\n1. x\n",
+   "options": {},
+   "expected": {
+    "carve": "{#notes}\n== Notes\n\n. x\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-heading-class-and-notes-7549",
+   "importFormat": "djot",
+   "input": "a[^1]\n\n{#notes .footnotes}\n# Notes\n\n1. x\n\n[^1]: one\n",
+   "options": {},
+   "expected": {
+    "carve": "a[^1]\n\n{#notes}\n= Notes\n\n. x\n\n[^1]: one\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-referenced-heading-id-class-rs5405",
+   "importFormat": "djot",
+   "input": "See [T][].\n\n{#second .a}\n# T\n\n[x](#second)\n",
+   "options": {},
+   "expected": {
+    "carve": "See [T](#second).\n\n{#second}\n= T\n\n[x](#second)\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-referenced-headings-same-text-rs5405",
+   "importFormat": "djot",
+   "input": "{#one .a}\n# T\n\n{#two k=v}\n# T\n\n[T][] and [t][T]\n",
+   "options": {},
+   "expected": {
+    "carve": "{#one}\n= T\n\n{#two}\n= T\n\n[T](#one) and [t](#one)\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped"
+     },
+     {
+      "code": "import-attribute-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-referenced-heading-id-space-rs5405",
+   "importFormat": "djot",
+   "input": "[T][]\n\n{id=\"a b\" .c}\n# T\n",
+   "options": {},
+   "expected": {
+    "carve": "[T](#a%20b)\n\n{id=\"a b\"}\n= T\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-referenced-heading-after-empty-rs5298",
+   "importFormat": "djot",
+   "input": "#\n\n{#s-1}\n# x\n\n[x][]\n",
+   "options": {},
+   "expected": {
+    "carve": "{#s-1}\n= x\n\n[x](#s-1)\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-link-footnote-attributes-7561",
+   "importFormat": "djot",
+   "input": "a[^1] [x](#n){role=doc-noteref}\n\n[^1]: one [z](#y){.footnote-backref}\n",
+   "options": {},
+   "expected": {
+    "carve": "a[^1] [x](#n){role=doc-noteref}\n\n[^1]: one [z](#y){.footnote-backref}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-superscript-footnote-ref-7561",
+   "importFormat": "djot",
+   "input": "a {^[x](#n)^}{.footnote-ref} b\n",
+   "options": {},
+   "expected": {
+    "carve": "a {^[x](#n)^}{.footnote-ref} b\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-superscript-around-note-7561",
+   "importFormat": "djot",
+   "input": "a {^[^1]^} b\n\n[^1]: one\n",
+   "options": {},
+   "expected": {
+    "carve": "a {^[^1]^} b\n\n[^1]: one\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-note-reference-attributes-7561",
+   "importFormat": "djot",
+   "input": "a[^1]{#x .footnote-backref} b\n\n[^1]: one\n",
+   "options": {},
+   "expected": {
+    "carve": "a[^1]{#x .footnote-backref} b\n\n[^1]: one\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-heading-id-non-ascii-php6592",
+   "importFormat": "djot",
+   "input": "{#ü}\n# T\n",
+   "options": {},
+   "expected": {
+    "carve": "{id=\"ü\"}\n= T\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-heading-id-apostrophe-php6592",
+   "importFormat": "djot",
+   "input": "{#it's}\n# T\n",
+   "options": {},
+   "expected": {
+    "carve": "{id=\"it's\"}\n= T\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-reference-heading-apostrophe-php6593",
+   "importFormat": "djot",
+   "input": "# it's\n\n[text][it's]\n",
+   "options": {},
+   "expected": {
+    "carve": "= it’s\n\n[text](#it-s)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-reference-heading-dashes-php6593",
+   "importFormat": "djot",
+   "input": "# T--x\n\n[text][T--x]\n",
+   "options": {},
+   "expected": {
+    "carve": "= T–x\n\n[text](#T-x)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
    "id": "import-djot-nested-braced-php6489",
    "importFormat": "djot",
    "input": "{*a {*b*} c*}\n\n{_a {_b_} c_}\n",
@@ -37,6 +912,193 @@
    "expected": {
     "carve": "{*a {*b*} c*}\n\n{/a {/b/} c/}\n",
     "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-description-attribute-line-7397",
+   "importFormat": "djot",
+   "input": ":\n  - l\n  {.a}\n: t\n",
+   "options": {},
+   "expected": {
+    "carve": ":: %%\n: - l\n:: t\n: %%\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped",
+      "foreignType": "block_attributes",
+      "range": {
+       "startOffset": 10,
+       "endOffset": 14
+      }
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-tight-paragraph-attributes-5306",
+   "importFormat": "djot",
+   "input": "- {.a}\n  p\n",
+   "options": {},
+   "expected": {
+    "carve": "- {.a}\n  p\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-tight-ordered-paragraph-attributes-5306",
+   "importFormat": "djot",
+   "input": "1. {.a}\n   p\n",
+   "options": {},
+   "expected": {
+    "carve": ". {.a}\n  p\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-attributes-after-nested-list-5306",
+   "importFormat": "djot",
+   "input": "- a\n\n  - li\n\n  {.c}\n  para\n",
+   "options": {},
+   "expected": {
+    "carve": "- a\n  - li\n\n  {.c}\n  para\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-tight-comment-group-5306",
+   "importFormat": "djot",
+   "input": "- {% c %}\n  {#j}\n  p\n",
+   "options": {},
+   "expected": {
+    "carve": "- {#j}\n  p\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-tight-attributes-after-heading-7472",
+   "importFormat": "djot",
+   "input": "- # h\n  {.c}\n  p\n- n\n",
+   "options": {},
+   "expected": {
+    "carve": "- = h\n\n  {.c}\n  p\n- n\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-tight-attributes-after-code-block-7472",
+   "importFormat": "djot",
+   "input": "- ```\n  x\n  ```\n  {.c}\n  p\n- n\n",
+   "options": {},
+   "expected": {
+    "carve": "- ```\n  x\n  ```\n\n  {.c}\n  p\n- n\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-loose-after-code-block-5316",
+   "importFormat": "djot",
+   "input": "- ```\n  x\n  ```\n\n  y\n- next\n",
+   "options": {},
+   "expected": {
+    "carve": "- ```\n  x\n  ```\n\n  y\n\n- next\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-loose-after-quote-5316",
+   "importFormat": "djot",
+   "input": "- > q\n\n  y\n- next\n",
+   "options": {},
+   "expected": {
+    "carve": "- > q\n\n  y\n\n- next\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-attribute-line-lazy-paragraph-7398",
+   "importFormat": "djot",
+   "input": ": t\n\n  - li\n  {k=v}\n$$\nm\n$$\n",
+   "options": {},
+   "expected": {
+    "carve": ":: t\n: - li\n\n$$\nm\n$$\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped",
+      "foreignType": "block_attributes",
+      "range": {
+       "startOffset": 14,
+       "endOffset": 19
+      }
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-item-attribute-line-php6496",
+   "importFormat": "djot",
+   "input": "- item\n  {.a}\n",
+   "options": {},
+   "expected": {
+    "carve": "- item\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "foreignType": "djot"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-description-paragraph-attribute-line-php6496",
+   "importFormat": "djot",
+   "input": ": term\n\n  para\n  {.a}\n",
+   "options": {},
+   "expected": {
+    "carve": ":: term\n: para\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "foreignType": "djot"
+     }
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-item-quote-comment-php6497",
+   "importFormat": "djot",
+   "input": "- > {% c %}\n  > para\n",
+   "options": {},
+   "expected": {
+    "carve": "- > para\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-item-comment-soft-break-php6499",
+   "importFormat": "djot",
+   "input": "- para\n  {% c %}\n",
+   "options": {},
+   "expected": {
+    "carve": "- para\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "foreignType": "djot"
+     }
+    ],
     "diagnosticsComplete": true
    }
   },
@@ -204,6 +1266,673 @@
       "range": { "startOffset": 32, "endOffset": 40 }
      }
     ]
+   }
+  },
+  {
+   "id": "import-gfm-uncalled-note-tab-6146",
+   "importFormat": "gfm",
+   "input": "- Para\n\t[^x]: fake\n\n\t  more\n",
+   "options": {},
+   "expected": {
+    "carve": "- Para\n\n[^x]: fake\n\n  more\n",
+    "diagnostics": [
+     {"code": "markdown-list-unordered"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-paragraph"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-uncalled-note-tab-code-6146",
+   "importFormat": "gfm",
+   "input": "- Para\n\t[^x]: fake\n\n\t\t  more\n",
+   "options": {},
+   "expected": {
+    "carve": "- Para\n\n[^x]: fake\n\n  ```\n  more\n  ```\n",
+    "diagnostics": [
+     {"code": "markdown-list-unordered"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-code-indented"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-note-opens-link-definition-rs5360",
+   "importFormat": "gfm",
+   "input": "[^x]: [r]: /z\n",
+   "options": {},
+   "expected": {
+    "carve": "[^x]: {%%}\n\n[r]: /z\n",
+    "diagnostics": [
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-definition"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-note-opens-note-rs5360",
+   "importFormat": "gfm",
+   "input": "[^x]: [^n]: inner\n",
+   "options": {},
+   "expected": {
+    "carve": "[^x]: {%%}\n\n[^n]: inner\n",
+    "diagnostics": [
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-paragraph"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-label-without-destination-rs5360",
+   "importFormat": "gfm",
+   "input": "[r]:\n\n[r]: /y\n",
+   "options": {},
+   "expected": {
+    "carve": "[r]:\n\n[r]: /y\n",
+    "diagnostics": [
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-link"},
+     {"code": "markdown-definition"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-uncalled-note-quote-blocks-5347",
+   "importFormat": "gfm",
+   "input": "> [^b]: fake\n>\n>     two\n",
+   "options": {},
+   "expected": {
+    "carve": ">\n\n[^b]: fake\n\n  two\n",
+    "diagnostics": [
+     {"code": "markdown-block-quote"},
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-paragraph"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-uncalled-note-fence-definition-5350",
+   "importFormat": "gfm",
+   "input": "[^x]: ```\n    [^y]: N\n    ```\n\nX\n",
+   "options": {},
+   "expected": {
+    "carve": "X\n\n[^x]: ```\n  [^y]: N\n  ```\n",
+    "diagnostics": [
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-code-fenced"},
+     {"code": "markdown-paragraph"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-uncalled-note-empty-fence-6145",
+   "importFormat": "gfm",
+   "input": "[^x]: ```\n[a]: /u\n\nX\n",
+   "options": {},
+   "expected": {
+    "carve": "X\n\n[^x]: ```\n  ```\n\n[a]: /u\n",
+    "diagnostics": [
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-code-fenced"},
+     {"code": "markdown-definition"},
+     {"code": "markdown-paragraph"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-note-tight-item-7486",
+   "importFormat": "gfm",
+   "input": "- a\n  [^x]: # H\n  b\n- c\n",
+   "options": {},
+   "expected": {
+    "carve": "- a\n\n  b\n- c\n\n[^x]: = H\n",
+    "diagnostics": [
+     {"code": "markdown-list-unordered"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-atx-heading"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-paragraph"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-nested-note-outer-text-6151",
+   "importFormat": "gfm",
+   "input": "[^o]: Outer[^x]\n\n    [^x]: > q\n    > r\n\nT[^o]\n",
+   "options": {},
+   "expected": {
+    "carve": "T[^o]\n\n[^o]: Outer[^x]\n\n  > r\n\n[^x]: > q\n",
+    "diagnostics": [
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-gfm-footnote-call"},
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-block-quote"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-block-quote"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-gfm-footnote-call"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-quoted-note-next-lines-7486",
+   "importFormat": "gfm",
+   "input": "> [^x]: q\n> - r\n>   s\n",
+   "options": {},
+   "expected": {
+    "carve": "> - r\n>   s\n\n[^x]: q\n",
+    "diagnostics": [
+     {"code": "markdown-block-quote"},
+     {"code": "markdown-gfm-footnote-definition"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-list-unordered"},
+     {"code": "markdown-paragraph"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-lazy-tag-line-7503",
+   "importFormat": "gfm",
+   "input": "> text\n<br>\nmore\n",
+   "options": {},
+   "expected": {
+    "carve": "> text\n> `<br>`{=html}\n> more\n",
+    "diagnostics": [
+     {"code": "markdown-block-quote"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-html-text"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-image-alt-lines-7516",
+   "importFormat": "gfm",
+   "input": "![a\nb](/o)\n",
+   "options": {},
+   "expected": {
+    "carve": "![a\nb](/o)\n",
+    "diagnostics": [
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-image"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-djot-image-alt-lines-7516",
+   "importFormat": "djot",
+   "input": "![a\nb](/o)\n",
+   "options": {},
+   "expected": {
+    "carve": "![a\nb](/o)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-image-alt-lines-reference-7516",
+   "importFormat": "gfm",
+   "input": "![a\nb][r]\n\n[r]: /o\n",
+   "options": {},
+   "expected": {
+    "carve": "![a\nb][r]\n\n[r]: /o\n",
+    "diagnostics": [
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-image"},
+     {"code": "markdown-definition"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-image-alt-lines-item-7516",
+   "importFormat": "gfm",
+   "input": "- ![a\n  b](/o)\n- x\n",
+   "options": {},
+   "expected": {
+    "carve": "- ![a\n  b](/o)\n- x\n",
+    "diagnostics": [
+     {"code": "markdown-list-unordered"},
+     {"code": "markdown-paragraph"},
+     {"code": "markdown-image"},
+     {"code": "markdown-paragraph"}
+    ],
+    "diagnosticsComplete": true
+   }
+  },
+  {
+   "id": "import-gfm-comment-nested-list-7527",
+   "importFormat": "gfm",
+   "input": "- a\n  - t\n\n<!-- tocstop -->\n\n# H\n",
+   "options": {},
+   "expected": {
+    "carve": "- a\n  - t\n\n    %% tocstop\n\n= H\n"
+   }
+  },
+  {
+   "id": "import-gfm-comment-deep-list-7527",
+   "importFormat": "gfm",
+   "input": "1. a\n   - t\n     - u\n<!-- c -->\n",
+   "options": {},
+   "expected": {
+    "carve": ". a\n  - t\n    - u\n\n      %% c\n"
+   }
+  },
+  {
+   "id": "import-gfm-quoted-list-loose-7527",
+   "importFormat": "gfm",
+   "input": "> - a\n>   - t\n>\n> - z\n",
+   "options": {},
+   "expected": {
+    "carve": "> - a\n>\n>   - t\n>\n> - z\n"
+   }
+  },
+  {
+   "id": "import-gfm-comment-quoted-list-7527",
+   "importFormat": "gfm",
+   "input": "> - a\n>   - t\n>\n>     <!-- c -->\n>\n> - z\n",
+   "options": {},
+   "expected": {
+    "carve": "> - a\n>\n>   - t\n>\n>     %% c\n>\n> - z\n"
+   }
+  },
+  {
+   "id": "import-djot-number-key-php6557",
+   "importFormat": "djot",
+   "input": "[t](/u){0=v}\n",
+   "options": {},
+   "expected": {
+    "carve": "[t](/u)\n"
+   }
+  },
+  {
+   "id": "import-djot-number-key-block-php6557",
+   "importFormat": "djot",
+   "input": "{5=v a=b}\np\n",
+   "options": {},
+   "expected": {
+    "carve": "{a=b}\np\n"
+   }
+  },
+  {
+   "id": "import-djot-underscore-key-php6558",
+   "importFormat": "djot",
+   "input": "{_x=v}\np\n",
+   "options": {},
+   "expected": {
+    "carve": "{_x=v}\np\n"
+   }
+  },
+  {
+   "id": "import-djot-attributes-below-term-php6557",
+   "importFormat": "djot",
+   "input": ": t\n{k=v}\np\n",
+   "options": {},
+   "expected": {
+    "carve": ":: t\n: %%\n\n{k=v}\np\n"
+   }
+  },
+  {
+   "id": "import-djot-caret-note-call-php6577",
+   "importFormat": "djot",
+   "input": "E=mc^2[^1]\n\n[^1]: n\n",
+   "options": {},
+   "expected": {
+    "carve": "E=mc^2[^1]\n\n[^1]: n\n"
+   }
+  },
+  {
+   "id": "import-gfm-note-label-underscores-php6559",
+   "importFormat": "gfm",
+   "input": "n[^a__]\n\n[^a__]: x\n",
+   "options": {},
+   "expected": {
+    "carve": "n[^a__]\n\n[^a__]: x\n"
+   }
+  },
+  {
+   "id": "import-gfm-note-label-counted-php6559",
+   "importFormat": "gfm",
+   "input": "n[^a] m[^a] o[^a__2]\n\n[^a]: y\n\n[^a__2]: x\n",
+   "options": {},
+   "expected": {
+    "carve": "n[^a] m[^a] o[^a__2]\n\n[^a]: y\n\n[^a__2]: x\n"
+   }
+  },
+  {
+   "id": "import-gfm-directive-number-name-php6579",
+   "importFormat": "gfm",
+   "input": ":::note{5=v a=b}\nx\n:::\n",
+   "options": {},
+   "expected": {
+    "carve": "{a=b}\n::: note\nx\n:::\n"
+   }
+  },
+  {
+   "id": "import-gfm-note-no-separator-6575",
+   "importFormat": "gfm",
+   "input": "see[^n]\n\n[^n]:a\n",
+   "options": {},
+   "expected": {
+    "carve": "see[^n]\n\n[^n]: a\n"
+   }
+  },
+  {
+   "id": "import-gfm-note-no-separator-words-6575",
+   "importFormat": "gfm",
+   "input": "see[^n]\n\n[^n]:a b c\n",
+   "options": {},
+   "expected": {
+    "carve": "see[^n]\n\n[^n]: a b c\n"
+   }
+  },
+  {
+   "id": "import-gfm-note-wide-separator-6575",
+   "importFormat": "gfm",
+   "input": "see[^n]\n\n[^n]:      a\n",
+   "options": {},
+   "expected": {
+    "carve": "see[^n]\n\n[^n]: a\n"
+   }
+  },
+  {
+   "id": "import-gfm-html-block-tight-item-7129",
+   "importFormat": "gfm",
+   "input": "- text\n  <div>\n\nA\n",
+   "options": {},
+   "expected": {
+    "carve": "- text\n\n  ```=html\n  <div>\n  ```\n\nA\n"
+   }
+  },
+  {
+   "id": "import-gfm-comment-tight-item-7129",
+   "importFormat": "gfm",
+   "input": "- a\n  <!-- x -->\n- b\n",
+   "options": {},
+   "expected": {
+    "carve": "- a\n  %% x\n- b\n"
+   }
+  },
+  {
+   "id": "import-djot-div-class-order-6206",
+   "importFormat": "djot",
+   "input": "{.foo}\n::: sidebar\nx\n:::\n",
+   "options": {},
+   "expected": {
+    "carve": "{.foo}\n::: sidebar\nx\n:::\n"
+   }
+  },
+  {
+   "id": "import-djot-nested-div-class-order-6206",
+   "importFormat": "djot",
+   "input": ":::: outer\n{.foo .bar #i key=v}\n::: sidebar\nx\n:::\n::::\n",
+   "options": {},
+   "expected": {
+    "carve": ":::: outer\n{#i .foo .bar key=v}\n::: sidebar\nx\n:::\n::::\n"
+   }
+  },
+  {
+   "id": "import-gfm-escaped-title-link-rs5387",
+   "importFormat": "gfm",
+   "input": "[t](/u \"C:\\dir\\\")\n",
+   "options": {},
+   "expected": {
+    "carve": "\\[t](/u \\\"C:\\dir\\\")\n"
+   }
+  },
+  {
+   "id": "import-gfm-escaped-title-definition-rs5387",
+   "importFormat": "gfm",
+   "input": "[t]: /u \"C:\\dir\\\"\n\n[t]\n",
+   "options": {},
+   "expected": {
+    "carve": "\\[t]: /u \\\"C:\\dir\\\"\n\n[t]\n"
+   }
+  },
+  {
+   "id": "import-gfm-escaped-title-valid-rs5387",
+   "importFormat": "gfm",
+   "input": "[t](/u \"C:\\dir\\\" tail\")\n",
+   "options": {},
+   "expected": {
+    "carve": "[t](/u \"C:\\dir\\\" tail\")\n"
+   }
+  },
+  {
+   "id": "import-gfm-escaped-title-balanced-destination-rs5387",
+   "importFormat": "gfm",
+   "input": "[t](/u(a) \"x\\\")\n",
+   "options": {},
+   "expected": {
+    "carve": "\\[t](/u(a) \\\"x\\\")\n"
+   }
+  },
+  {
+   "id": "import-gfm-escaped-title-next-line-rs5387",
+   "importFormat": "gfm",
+   "input": "[a]: /u\n\"x\\\"\n\n[a]\n",
+   "options": {},
+   "expected": {
+    "carve": "\\\"x\\\"\n\n[a]\n\n[a]: /u\n"
+   }
+  },
+  {
+   "id": "import-gfm-escaped-title-trailing-space-rs5387",
+   "importFormat": "gfm",
+   "input": "[a]: /u  \n\"x\\\"\n\n[a]\n",
+   "options": {},
+   "expected": {
+    "carve": "\\\"x\\\"\n\n[a]\n\n[a]: /u\n"
+   }
+  },
+  {
+   "id": "CC-2982",
+   "importFormat": "djot",
+   "input": "![i](u)\n^ cap\n",
+   "options": {},
+   "expected": {
+    "carve": "![i](u)\n\\^ cap\n"
+   }
+  },
+  {
+   "id": "CC-2983",
+   "importFormat": "djot",
+   "input": "![i](u)\n^\tcap\n",
+   "options": {},
+   "expected": {
+    "carve": "![i](u)\n^\tcap\n"
+   }
+  },
+  {
+   "id": "CC-2984",
+   "importFormat": "djot",
+   "input": "> ![i](u)\n> ^ cap\n",
+   "options": {},
+   "expected": {
+    "carve": "> ![i](u)\n> \\^ cap\n"
+   }
+  },
+  {
+   "id": "CC-2985",
+   "importFormat": "djot",
+   "input": "> q\n^ cap\n",
+   "options": {},
+   "expected": {
+    "carve": "> q\n"
+   }
+  },
+  {
+   "id": "CC-2986",
+   "importFormat": "djot",
+   "input": "# h\n^ cap\n",
+   "options": {},
+   "expected": {
+    "carve": "= h\n"
+   }
+  },
+  {
+   "id": "CC-2987",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n^ cap\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n^ cap\n"
+   }
+  },
+  {
+   "id": "CC-2994",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n^ cap\n^\tmore\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n^ cap\n  ^\tmore\n"
+   }
+  },
+  {
+   "id": "CC-2995",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n^ cap\n\n^\tmore\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n^ more\n"
+   }
+  },
+  {
+   "id": "CC-2997",
+   "importFormat": "djot",
+   "input": "| a |\n{% x %}\n^ cap\n",
+   "options": {},
+   "expected": {
+    "carve": "| a |\n^ cap\n"
+   }
+  },
+  {
+   "id": "CC-2998",
+   "importFormat": "djot",
+   "input": "| a |\n{% x %}\n{% y %}\n^ cap\n",
+   "options": {},
+   "expected": {
+    "carve": "| a |\n^ cap\n"
+   }
+  },
+  {
+   "id": "CC-3001",
+   "importFormat": "djot",
+   "input": "^ cap\n%%% hi\nnext\n",
+   "options": {},
+   "expected": {
+    "carve": "\n"
+   }
+  },
+  {
+   "id": "CC-3002",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n%%%\nhidden\n%%%\n^ cap\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n\n\\%%%\nhidden\n\\%%%\n\\^ cap\n"
+   }
+  },
+  {
+   "id": "CC-3003",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n%%% hi\n^ cap\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n\n\\%%% hi\n\\^ cap\n"
+   }
+  },
+  {
+   "id": "CC-3004",
+   "importFormat": "djot",
+   "input": "word\n%%%\nhidden\n%%%\n^ cap\n",
+   "options": {},
+   "expected": {
+    "carve": "word\n\\%%%\nhidden\n\\%%%\n\\^ cap\n"
+   }
+  },
+  {
+   "id": "CC-3005",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n{% x %}\n^ cap\n  more\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n^ cap\n  more\n"
+   }
+  },
+  {
+   "id": "CC-3006",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n{% x %}\n\n^ cap\n  more\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n^ cap\n  more\n"
+   }
+  },
+  {
+   "id": "CC-3007",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n^ cap\n{% x %}  more\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n^ cap\n  {%%}  more\n"
+   }
+  },
+  {
+   "id": "CC-3008",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n^ cap\n  {% x %}  more\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n^ cap\n  {%%}  more\n"
+   }
+  },
+  {
+   "id": "CC-3009",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n^ cap\n| b |\n|---|\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n^ cap\n  \\| b |\n  \\|—|\n"
+   }
+  },
+  {
+   "id": "CC-3010",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n{% x %}\n^ cap\n| b |\n|---|\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n^ cap\n  \\| b |\n  \\|—|\n"
+   }
+  },
+  {
+   "id": "CC-3011",
+   "importFormat": "djot",
+   "input": "| a |\n|---|\n^ cap\n  | b |\n",
+   "options": {},
+   "expected": {
+    "carve": "|= a |\n^ cap\n  \\| b |\n"
    }
   }
  ]
