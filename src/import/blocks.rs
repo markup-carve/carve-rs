@@ -1081,8 +1081,76 @@ impl Cx {
         if self.carries_inline_snippet(id) {
             return false;
         }
-        (self.dom.is_element(id) && attrs::treatment(&self.dom, id) == Treatment::Drop)
+        if (self.dom.is_element(id) && attrs::treatment(&self.dom, id) == Treatment::Drop)
             || (!self.raw_html && self.is_raw(id))
+        {
+            return true;
+        }
+        if !self.dom.is_element(id) {
+            return false;
+        }
+        self.empty_inline_element(id)
+    }
+
+    fn empty_inline_element(&self, id: Id) -> bool {
+        if !self.dom.plain(id).is_empty() {
+            return false;
+        }
+        // HTML code imports its text value, not its child elements.
+        if self.dom.is(id, "code") {
+            return true;
+        }
+        if self.is_reference_sup(id) {
+            return false;
+        }
+        if super::notes::is_backlink(&self.dom, id) {
+            return true;
+        }
+        if self.dom.is(id, "span") {
+            return self.empty_span(id);
+        }
+        if self.dom.is(id, "a") && !self.dom.attrs(id).is_empty() {
+            return false;
+        }
+        let tag = self.dom.tag(id).unwrap_or("");
+        if super::inline::format_kind(tag).is_some()
+            || matches!(tag, "a" | "span")
+            || (attrs::treatment(&self.dom, id) == Treatment::Span
+                && self.dom.attrs(id).is_empty()
+                && !matches!(tag, "abbr" | "time" | "kbd"))
+        {
+            return self
+                .dom
+                .children(id)
+                .iter()
+                .all(|&child| self.leaves_nothing(child));
+        }
+        false
+    }
+
+    fn is_reference_sup(&self, id: Id) -> bool {
+        self.dom.is(id, "sup")
+            && (class_list(&self.dom, id).first().map(String::as_str) == Some("footnote-ref")
+                || self
+                    .dom
+                    .children(id)
+                    .iter()
+                    .any(|&child| super::notes::is_note_ref(&self.dom, child)))
+    }
+
+    fn empty_span(&self, id: Id) -> bool {
+        if matches!(
+            self.ranged.get(&id),
+            Some(super::inline::Ranged::End | super::inline::Ranged::Empty)
+        ) {
+            return true;
+        }
+        self.dom.attrs(id).is_empty()
+            && self
+                .dom
+                .children(id)
+                .iter()
+                .all(|&child| self.leaves_nothing(child))
     }
 
     /// A line block keeps U+000C as line content, so it does not end a stanza.
