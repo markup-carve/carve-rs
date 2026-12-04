@@ -1093,6 +1093,10 @@ fn own_fallback(mut node: Value) -> Vec<Value> {
     }
     if node.get("type").and_then(Value::as_str) == Some("inline_extension")
         && node.pointer("/source/form").and_then(Value::as_str) == Some("inline")
+        && node
+            .get("fallback")
+            .and_then(Value::as_array)
+            .is_some_and(|fallback| !fallback.is_empty())
         && let Some(name) = node.pointer("/source/name").and_then(Value::as_str)
     {
         let name = name.to_string();
