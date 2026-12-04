@@ -19,3 +19,10 @@ fn trailing_empty_inline_nodes_leave_the_stanza_break() {
         assert_eq!(import(&html).source, "::: |\nz\\\n:::\n", "{tail}");
     }
 }
+
+#[test]
+fn a_footnote_reference_after_the_break_is_content() {
+    let html = "<div class=\"line-block\" data-carve-line-block=\"\"><p>z<br><sup class=\"footnote-ref\"><a href=\"#n\" role=\"doc-backlink\"></a></sup></p></div>";
+    let got = import(html);
+    assert!(got.source.contains("[^n]"), "{}", got.source);
+}

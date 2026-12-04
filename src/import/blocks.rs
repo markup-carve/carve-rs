@@ -1018,11 +1018,7 @@ impl Cx {
             let before = edge_before(&lines);
             let parts = self.line_parts(&current, stanza, before, Edge::Break);
             // carve#6785, carve#7412: a `<br>` followed only by what imports to nothing is the stanza's last hard break.
-            let mut lookahead = None;
-            let last = kids
-                .iter()
-                .skip(i + 1)
-                .all(|&k| self.leaves_nothing(k, &mut lookahead));
+            let last = kids.iter().skip(i + 1).all(|&k| self.leaves_nothing(k));
             lines.extend(self.break_lines(parts, child, last));
             current.clear();
             if last {
@@ -1078,7 +1074,7 @@ impl Cx {
     }
 
     /// Whitespace, and a comment or raw or dropped element that the import drops (C2-M-066).
-    fn leaves_nothing(&self, id: Id, lookahead: &mut Option<Cx>) -> bool {
+    fn leaves_nothing(&self, id: Id) -> bool {
         if self.dom.is_text(id) {
             return self.html_blank(id);
         }
@@ -1090,30 +1086,71 @@ impl Cx {
         {
             return true;
         }
-        if !self.dom.is_element(id) || !self.dom.plain(id).is_empty() {
+        if !self.dom.is_element(id) {
+            return false;
+        }
+        self.empty_inline_element(id)
+    }
+
+    fn empty_inline_element(&self, id: Id) -> bool {
+        if !self.dom.plain(id).is_empty() {
             return false;
         }
         // HTML code imports its text value, not its child elements.
         if self.dom.is(id, "code") {
             return true;
         }
-        // Empty format and plain span subtrees need no copy for lookahead.
-        if self.dom.tag(id).is_some_and(|tag| {
-            super::inline::format_kind(tag).is_some()
-                || (tag == "span" && self.dom.attrs(id).is_empty())
-        }) {
+        if self.is_reference_sup(id) {
+            return false;
+        }
+        if super::notes::is_backlink(&self.dom, id) {
+            return true;
+        }
+        if self.dom.is(id, "span") {
+            return self.empty_span(id);
+        }
+        if self.dom.is(id, "a") && !self.dom.attrs(id).is_empty() {
+            return false;
+        }
+        let tag = self.dom.tag(id).unwrap_or("");
+        if super::inline::format_kind(tag).is_some()
+            || matches!(tag, "a" | "span")
+            || (attrs::treatment(&self.dom, id) == Treatment::Span
+                && self.dom.attrs(id).is_empty()
+                && !matches!(tag, "abbr" | "time" | "kbd"))
+        {
             return self
                 .dom
                 .children(id)
                 .iter()
-                .all(|&child| self.leaves_nothing(child, lookahead));
+                .all(|&child| self.leaves_nothing(child));
         }
-        // C2-M-069 can drop other elements after their children have been read.
-        // Ask one reader on a copy so this lookahead has no side effects on the import.
-        lookahead
-            .get_or_insert_with(|| self.clone())
-            .inline(id)
-            .is_empty()
+        false
+    }
+
+    fn is_reference_sup(&self, id: Id) -> bool {
+        self.dom.is(id, "sup")
+            && (class_list(&self.dom, id).first().map(String::as_str) == Some("footnote-ref")
+                || self
+                    .dom
+                    .children(id)
+                    .iter()
+                    .any(|&child| super::notes::is_note_ref(&self.dom, child)))
+    }
+
+    fn empty_span(&self, id: Id) -> bool {
+        if matches!(
+            self.ranged.get(&id),
+            Some(super::inline::Ranged::End | super::inline::Ranged::Empty)
+        ) {
+            return true;
+        }
+        self.dom.attrs(id).is_empty()
+            && self
+                .dom
+                .children(id)
+                .iter()
+                .all(|&child| self.leaves_nothing(child))
     }
 
     /// A line block keeps U+000C as line content, so it does not end a stanza.
