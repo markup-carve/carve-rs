@@ -1081,8 +1081,30 @@ impl Cx {
         if self.carries_inline_snippet(id) {
             return false;
         }
-        (self.dom.is_element(id) && attrs::treatment(&self.dom, id) == Treatment::Drop)
+        if (self.dom.is_element(id) && attrs::treatment(&self.dom, id) == Treatment::Drop)
             || (!self.raw_html && self.is_raw(id))
+        {
+            return true;
+        }
+        if !self.dom.is_element(id) || !self.dom.plain(id).is_empty() {
+            return false;
+        }
+        // Formatting elements need content; an empty subtree of them is cheap
+        // to classify without copying the document for lookahead.
+        if self
+            .dom
+            .tag(id)
+            .is_some_and(|tag| tag == "code" || super::inline::format_kind(tag).is_some())
+        {
+            return self
+                .dom
+                .children(id)
+                .iter()
+                .all(|&child| self.leaves_nothing(child));
+        }
+        // C2-M-069 can drop other elements after their children have been read.
+        // Ask the same reader on a copy so this lookahead has no side effects.
+        self.clone().inline(id).is_empty()
     }
 
     /// A line block keeps U+000C as line content, so it does not end a stanza.
