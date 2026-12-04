@@ -74,7 +74,7 @@ Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
 - A task item without text gets an unnamed checkbox (markup-carve/carve#6928).
 - HTML import of deeply nested lists takes superlinear time before the depth limit refuses them (markup-carve/carve#7563).
 - GFM import can report an autolink as degraded when an unrelated image is present (#5394).
-- Render and fmt on documents with many `::: details` blocks remain 9 to 13 times slower than carve-lang 0.1.14, with the same output (#5434).
+- Render and fmt on documents with many `::: details` blocks still take 5 to 7 times the instructions of carve-lang 0.1.14, with the same output (#5434, #5435).
 - Markdown import refuses a code block language containing a comma, such as `rust,no_run`; `--allow-loss field-unspellable` allows the import (markup-carve/carve#7524).
 
 ## [0.1.15] - 2026-12-02
