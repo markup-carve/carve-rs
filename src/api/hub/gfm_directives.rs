@@ -69,36 +69,44 @@ fn opening_tag(info: &str) -> Option<(String, &'static str)> {
     } else {
         ("div", name.to_string())
     };
-    let (classes, id, pairs) = read_attributes(attrs, class)?;
-    let mut html = format!("<{tag} class=\"{}\"", super::escape(&classes));
-    if let Some(id) = id {
-        html.push_str(&format!(" id=\"{}\"", super::escape(id)));
+    let attributes = read_attributes(attrs, class)?;
+    let mut html = format!("<{tag} class=\"{}\"", super::escape(&attributes.classes));
+    if let Some(id) = attributes.id {
+        html.push_str(" id=\"");
+        html.push_str(&super::escape(id));
+        html.push('"');
     }
-    for (key, value) in pairs {
-        html.push_str(&format!(
-            " {}=\"{}\"",
-            super::escape(key),
-            super::escape(value)
-        ));
+    for (key, value) in attributes.pairs {
+        html.push(' ');
+        html.push_str(&super::escape(key));
+        html.push_str("=\"");
+        html.push_str(&super::escape(value));
+        html.push('"');
     }
     html.push('>');
     Some((html, if admonition { "</aside>" } else { "</div>" }))
 }
 
-fn read_attributes<'a>(
-    attrs: &'a str,
-    mut classes: String,
-) -> Option<(String, Option<&'a str>, Vec<(&'a str, &'a str)>)> {
-    let mut id = None;
-    let mut pairs = Vec::new();
+struct Attributes<'a> {
+    classes: String,
+    id: Option<&'a str>,
+    pairs: Vec<(&'a str, &'a str)>,
+}
+
+fn read_attributes(attrs: &str, classes: String) -> Option<Attributes<'_>> {
+    let mut mapped = Attributes {
+        classes,
+        id: None,
+        pairs: Vec::new(),
+    };
     for attr in attribute_tokens(attrs)? {
         if let Some(value) = attr.strip_prefix('.') {
-            classes.push(' ');
-            classes.push_str(value);
+            mapped.classes.push(' ');
+            mapped.classes.push_str(value);
             continue;
         }
         if let Some(value) = attr.strip_prefix('#') {
-            id = Some(value);
+            mapped.id = Some(value);
             continue;
         }
         let (key, value) = attr.split_once('=').unwrap_or((attr, ""));
@@ -108,18 +116,18 @@ fn read_attributes<'a>(
         let value = value.trim_matches(['\'', '"']);
         if key.eq_ignore_ascii_case("class") {
             if !value.is_empty() {
-                classes.push(' ');
-                classes.push_str(value);
+                mapped.classes.push(' ');
+                mapped.classes.push_str(value);
             }
             continue;
         }
         if key.eq_ignore_ascii_case("id") {
-            id = Some(value);
+            mapped.id = Some(value);
             continue;
         }
-        pairs.push((key, value));
+        mapped.pairs.push((key, value));
     }
-    Some((classes, id, pairs))
+    Some(mapped)
 }
 
 fn attribute_tokens(attrs: &str) -> Option<Vec<&str>> {
@@ -132,10 +140,10 @@ fn attribute_tokens(attrs: &str) -> Option<Vec<&str>> {
         } else if quote.is_none() {
             if ch == '\'' || ch == '"' {
                 quote = Some(ch);
-            } else if ch.is_ascii_whitespace() {
-                if let Some(from) = start.take() {
-                    tokens.push(&attrs[from..at]);
-                }
+            } else if ch.is_ascii_whitespace()
+                && let Some(from) = start.take()
+            {
+                tokens.push(&attrs[from..at]);
             }
         }
         if !ch.is_ascii_whitespace() && start.is_none() {
