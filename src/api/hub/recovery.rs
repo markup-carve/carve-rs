@@ -145,7 +145,7 @@ fn definition_title_shields<'a>(
     root: &'a AstNode<'a>,
     starts: &[usize],
 ) -> Vec<usize> {
-    let hidden = excluded(input, root, &starts);
+    let hidden = excluded(input, root, starts);
     let mut positions = Vec::new();
     for (line, start) in input.split_inclusive('\n').scan(0usize, |at, line| {
         let start = *at;
