@@ -15,7 +15,7 @@ keywords = ["carve", "markup", "parser", "html", "markdown"]
 categories = ["parser-implementations", "text-processing"]
 # build.rs generates the tables from spec-data/; the tests and their fixtures
 # stay out of the package.
-include = ["/src/**/*", "/cli/**/*", "/build.rs", "/spec-data/**/*", "/spec-conformance/writer-escape-tables.json", "/Cargo.toml", "/README.md", "/LICENSE", "/CHANGELOG.md"]
+include = ["/src/**/*", "/cli/**/*", "/build.rs", "/spec-data/**/*", "/spec-conformance/writer-escape-tables.json", "/Cargo.toml", "/README.md", "/docs/rust-engine-reference.md", "/LICENSE", "/CHANGELOG.md"]
 
 [features]
 # The filesystem resolver, ON by default. Off, the library carries no code that
