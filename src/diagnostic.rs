@@ -6,6 +6,7 @@ use crate::tables::MESSAGES;
 
 /// One finding: its code, the file it stands in (C2-N-063) and its range.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Diagnostic {
     pub code: &'static str,
     pub channel: &'static str,
@@ -22,6 +23,7 @@ pub struct Diagnostic {
 
 /// C2-N-087: a source location of a directive that reached an included file.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct IncludeSite {
     pub file: Option<String>,
     pub line: u32,
@@ -29,6 +31,26 @@ pub struct IncludeSite {
     /// The byte range of the directive in `file` (C2-T-020).
     pub start_offset: usize,
     pub end_offset: usize,
+}
+
+impl IncludeSite {
+    /// One include directive location in a finding's provenance.
+    #[must_use]
+    pub fn new(
+        file: Option<String>,
+        line: u32,
+        column: u32,
+        start_offset: usize,
+        end_offset: usize,
+    ) -> Self {
+        Self {
+            file,
+            line,
+            column,
+            start_offset,
+            end_offset,
+        }
+    }
 }
 
 impl Diagnostic {

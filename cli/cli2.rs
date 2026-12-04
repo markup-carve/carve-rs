@@ -751,12 +751,7 @@ fn included_sources(
         if sources.contains_key(name) || includes.file.as_deref() == Some(name) {
             continue;
         }
-        let request = carve::include::Request {
-            path: name,
-            section: None,
-            options: &options,
-            from: None,
-        };
+        let request = carve::include::Request::new(name, None, &options, None);
         if let Ok((bytes, _)) = (includes.resolver)(&request) {
             sources.insert(name.to_string(), bytes);
         }

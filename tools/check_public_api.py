@@ -20,9 +20,13 @@ COMPLETE = {
     'src/export/mod.rs:ExportWriter': 'one target wrapper',
     'src/ast.rs:Children': 'private inline child storage',
     'src/ast.rs:ChildrenIntoIter': 'private iterator state',
+    'src/reader.rs:ReadTree': 'private validated-tree state',
+    'src/owned_str.rs:Str': 'private shared-string representation',
 }
 FILES = [*Path('src/api').rglob('*.rs'), *Path('src/export').rglob('*.rs'),
-         Path('src/options.rs'), Path('src/lint.rs'), Path('src/ast.rs')]
+         Path('src/options.rs'), Path('src/lint.rs'), Path('src/ast.rs'),
+         Path('src/diagnostic.rs'), Path('src/reader.rs'), Path('src/owned_str.rs'),
+         *Path('src/include').rglob('*.rs')]
 
 
 def open_declarations(path):
