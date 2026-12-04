@@ -43,11 +43,15 @@ pub fn check() {
     write.render = render;
     let _ = write;
 
-    let node = ast::Node::Text(Box::new(ast::Text::default()));
-    match node {
-        ast::Node::Text(_) => {}
-        _ => {}
-    }
+    let node = ast::Node::Text(Box::default());
+    assert_eq!(
+        match node {
+            ast::Node::Text(_) => 1,
+            ast::Node::Paragraph(_) => 2,
+            _ => 0,
+        },
+        1
+    );
     let _ = ast::XrefDisplay::default();
     let _ = api::Entry::new("example", "info", "lint", "message");
     let _ = api::Range::new(0, 1);
