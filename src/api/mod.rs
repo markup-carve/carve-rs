@@ -1170,17 +1170,7 @@ impl Carve {
         refuse_loss: bool,
     ) -> Result<Rendered, Error> {
         check_length(input.len(), opts)?;
-        let text = match input {
-            Input::Text(text) => Some(text),
-            Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
-        };
-        if let Some(text) = text
-            && self.standard.is_empty()
-            && (opts.includes.is_none() || !text.contains("{{"))
-            && (!self.extensions.has_transforms() || self.extensions.owned_transforms_only())
-            && (self.host.quotes.is_none()
-                || !opts.smart_typography
-                || !self.extensions.has_transforms())
+        if let Some(text) = self.arena_render_text(input, opts)
             && let Some(rendered) = self.render_text(text, opts, refuse_loss)
         {
             return rendered;
@@ -1196,6 +1186,21 @@ impl Carve {
         rendered.diagnostics = diagnostics;
         rendered.suppressed_diagnostics += parsed.suppressed_diagnostics;
         Ok(rendered)
+    }
+
+    /// Valid source that can render without materializing the owned tree.
+    fn arena_render_text<'a>(&self, input: Input<'a>, opts: &Options) -> Option<&'a str> {
+        let text = match input {
+            Input::Text(text) => Some(text),
+            Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
+        }?;
+        (self.standard.is_empty()
+            && (opts.includes.is_none() || !text.contains("{{"))
+            && (!self.extensions.has_transforms() || self.extensions.owned_transforms_only())
+            && (self.host.quotes.is_none()
+                || !opts.smart_typography
+                || !self.extensions.has_transforms()))
+        .then_some(text)
     }
 
     /// The claims of the host's matchers on a tree of the top file in `arena`;
