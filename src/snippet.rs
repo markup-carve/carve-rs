@@ -4,6 +4,10 @@
 
 pub(crate) mod expand;
 
+/// Conformance harness limit overrides, scoped to one call.
+#[doc(hidden)]
+pub use expand::{Limits, with_limits};
+
 use crate::attr::{AttrBlock, parse_block};
 
 /// The parts of a definition line.

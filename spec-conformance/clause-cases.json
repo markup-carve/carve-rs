@@ -81024,11 +81024,11 @@
   {
    "id": "CC-2010",
    "clauses": [
-    "C2-W-050",
-    "C2-W-117"
+    "C2-M-052",
+    "C2-M-020"
    ],
-   "why": "C2-W-050: A value of a supplied tree that holds a line feed has no spelling, since an attribute block is one line (C2-I-028): its nearest form writes one space in place of each line feed, in double quotes, and the writer reports `field-unspellable` at the path of that value (C2-W-117). The node and its other attributes are kept",
-   "summary": "an imported span attribute value with a line break is written with a space and reported",
+   "why": "C2-M-052: An attribute block and a code fence opener stand on one line (C2-I-028, C2-B-117), so each line break in the value of a key, an id or the title of a `<pre>` (C2-M-030) is one space, and each such value is reported once with `import-whitespace-normalized`.",
+   "summary": "a line break in an attribute value of an HTML span is a space (carve#7519)",
    "kind": "import",
    "html": "<p><span title=\"a\nb\">[ x</span></p>",
    "options": {},
@@ -81036,10 +81036,11 @@
     "carve": "[\\[ x]{title=\"a b\"}\n",
     "diagnostics": [
      {
-      "code": "field-unspellable",
-      "path": "/children/0/children/0/attrs/keyValues/0/1",
+      "code": "import-whitespace-normalized",
       "channel": "render-loss",
-      "severity": "warning"
+      "severity": "hint",
+      "line": 1,
+      "column": 4
      }
     ],
     "diagnosticsComplete": true
@@ -81049,11 +81050,11 @@
   {
    "id": "CC-2011",
    "clauses": [
-    "C2-W-050",
-    "C2-W-117"
+    "C2-M-052",
+    "C2-M-020"
    ],
-   "why": "C2-W-050: A value of a supplied tree that holds a line feed has no spelling, since an attribute block is one line (C2-I-028): its nearest form writes one space in place of each line feed, in double quotes, and the writer reports `field-unspellable` at the path of that value (C2-W-117). The node and its other attributes are kept",
-   "summary": "an imported block attribute value with a line break is written with a space on the attribute line",
+   "why": "C2-M-052: An attribute block and a code fence opener stand on one line (C2-I-028, C2-B-117), so each line break in the value of a key, an id or the title of a `<pre>` (C2-M-030) is one space, and each such value is reported once with `import-whitespace-normalized`.",
+   "summary": "a line break in an attribute value of an HTML paragraph is a space on the attribute line (carve#7519)",
    "kind": "import",
    "html": "<p title=\"a\nb\">x</p>",
    "options": {},
@@ -81061,10 +81062,11 @@
     "carve": "{title=\"a b\"}\nx\n",
     "diagnostics": [
      {
-      "code": "field-unspellable",
-      "path": "/children/0/attrs/keyValues/0/1",
+      "code": "import-whitespace-normalized",
       "channel": "render-loss",
-      "severity": "warning"
+      "severity": "hint",
+      "line": 1,
+      "column": 1
      }
     ],
     "diagnosticsComplete": true
@@ -105924,61 +105926,85 @@
     "from": []
   },
   {
-  "id": "CC-2764",
-  "clauses": [
-   "C2-W-011",
-   "C2-W-117",
-   "C2-W-158"
-  ],
-  "why": "C2-W-011: A Carve writer reports every supplied node or field that source cannot spell with `structure-unspellable` or `field-unspellable`, naming its JSON path (C2-A-175). C2-W-117: No such loss is silent. C2-W-158: The writer lists its entries on a supplied tree in document order of their paths",
-  "summary": "two unspellable HTML links in one paragraph have separate ordered writer losses (carve#7342)",
-  "kind": "import",
-  "html": "<p><a href=\"x y\"> </a><a href=\"x y\"> </a></p>",
-  "options": {},
-  "expected": {
-   "children": [
-    {
-     "type": "paragraph",
-     "children": [
-      {
-       "type": "link",
-       "children": [
-        {
-         "type": "text",
-         "value": " "
-        }
-       ],
-       "href": "x y"
-      },
-      {
-       "type": "link",
-       "children": [
-        {
-         "type": "text",
-         "value": " "
-        }
-       ],
-       "href": "x y"
-      }
-     ]
-    }
+   "id": "CC-2764",
+   "clauses": [
+    "C2-W-011",
+    "C2-W-117",
+    "C2-W-158"
    ],
-   "carve": "[ ](x y)[ ](x y)\n",
-   "diagnostics": [
-    {
-     "code": "structure-unspellable",
-     "path": "/children/0/children/0"
-    },
-    {
-     "code": "structure-unspellable",
-     "path": "/children/0/children/1"
-    }
-   ],
-   "diagnosticsComplete": true,
-   "diagnosticsOrdered": true
+   "why": "C2-W-011: A Carve writer reports every supplied node or field that source cannot spell with `structure-unspellable` or `field-unspellable`, naming its JSON path (C2-A-175). C2-W-117: No such loss is silent. C2-W-158: The writer lists its entries on a supplied tree in document order of their paths",
+   "summary": "two HTML images with a long description in one paragraph have separate ordered writer losses (carve#7342)",
+   "kind": "import",
+   "html": "<p><img src=\"x\" alt=\"a\" longdesc=\"u\"><img src=\"x\" alt=\"a\" longdesc=\"u\"></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "image",
+        "src": "x",
+        "alt": "a",
+        "longDescription": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "link",
+            "children": [
+             {
+              "type": "text",
+              "value": "u"
+             }
+            ],
+            "href": "u"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "image",
+        "src": "x",
+        "alt": "a",
+        "longDescription": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "link",
+            "children": [
+             {
+              "type": "text",
+              "value": "u"
+             }
+            ],
+            "href": "u"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "carve": "![a](x)![a](x)\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/children/0/longDescription"
+     },
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/children/1/longDescription"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
   },
-  "from": []
- },
   {
    "id": "CC-2765",
    "clauses": ["C2-M-050", "C2-M-013"],
@@ -107643,6 +107669,4859 @@
     "stderrCategory": null
    },
    "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2813",
+   "clauses": [
+    "C2-W-005",
+    "C2-W-154",
+    "C2-W-155",
+    "C2-B-137"
+   ],
+   "why": "C2-W-005: Where the spelling a clause names would not parse back to the tree it was written from, the writer takes the smallest departure that restores the tree, and another spelling of the same construct is preferred over a different construct. C2-B-137: Such a line is not seen by block structure: no rule that opens, continues, interrupts or closes a block sees it, and it counts neither as a content line nor as a blank line.",
+   "summary": "fmt takes the one-space departure for a list ending in a table and a blank-separated comment before a typed opener (carve#7367)",
+   "kind": "format",
+   "input": " . q\n   | x |\n\n%% x\n ---toml\n",
+   "options": {},
+   "expected": {
+    "carve": " . q\n\n   | x |\n\n   %% x\n\n ---toml\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2814",
+   "clauses": [
+    "C2-W-005",
+    "C2-W-154",
+    "C2-W-155",
+    "C2-B-137"
+   ],
+   "why": "C2-W-005: Where the spelling a clause names would not parse back to the tree it was written from, the writer takes the smallest departure that restores the tree, and another spelling of the same construct is preferred over a different construct. C2-B-137: Such a line is not seen by block structure: no rule that opens, continues, interrupts or closes a block sees it, and it counts neither as a content line nor as a blank line.",
+   "summary": "fmt takes the one-space departure for a description list ending in a table and a blank-separated comment before a typed opener (carve#7367)",
+   "kind": "format",
+   "input": " :: t\n : q\n   | x |\n\n %% x\n ---toml\n",
+   "options": {},
+   "expected": {
+    "carve": " :: t\n : q\n\n   | x |\n\n   %% x\n\n ---toml\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2824",
+   "clauses": [
+    "C2-W-154",
+    "C2-B-234"
+   ],
+   "why": "C2-W-154: Where that block takes no lazy line, as a closed code block, a closed div, a table or a heading, the paragraph is written on the line directly after the list, at column 0 and with no blank line C2-B-234: A heading (C2-B-154), a caption (C2-B-148) and a term (C2-B-069) are labels.",
+   "summary": "fmt keeps a typed-opener paragraph directly after a list that ends in a captioned table (carve#7367 sibling)",
+   "kind": "format",
+   "input": "- q\n  | x |\n  ^ cap\n---toml\n",
+   "options": {},
+   "expected": {
+    "carve": "- q\n\n  | x |\n  ^ cap\n---toml\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2825",
+   "clauses": [
+    "C2-W-154",
+    "C2-B-137"
+   ],
+   "why": "C2-W-154: Where that block takes no lazy line, as a closed code block, a closed div, a table or a heading, the paragraph is written on the line directly after the list, at column 0 and with no blank line C2-B-137: Such a line is not seen by block structure: no rule that opens, continues, interrupts or closes a block sees it, and it counts neither as a content line nor as a blank line.",
+   "summary": "fmt keeps a typed-opener paragraph directly after a list that ends in a closed code block and a comment line with no blank line before it (carve#7367 sibling)",
+   "kind": "format",
+   "input": "- q\n\n  ```\n  c\n  ```\n  %% x\n---toml\n",
+   "options": {},
+   "expected": {
+    "carve": "- q\n\n  ```\n  c\n  ```\n  %% x\n---toml\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2809",
+   "clauses": [
+    "C2-H-165",
+    "C2-H-129"
+   ],
+   "why": "C2-H-165: The degraded form of a node outside the profile is its plain text, and no placeholder word stands for it: a node writes the text it holds and, where this clause names one, the mark of its kind, and a node that holds no text and has no such mark writes nothing. C2-H-129: A construct outside the profile renders in its degraded form and is reported.",
+   "summary": "a leaf extension line degraded under comment writes its label as one paragraph",
+   "kind": "render",
+   "input": "::badge[New *x*]{.c}\n",
+   "options": {
+    "profile": "comment"
+   },
+   "expected": {
+    "html": "<p>New x</p>",
+    "diagnostics": [
+     {
+      "code": "profile-construct-degraded",
+      "line": 1,
+      "column": 1,
+      "channel": "render-loss",
+      "severity": "warning"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2810",
+   "clauses": [
+    "C2-H-165",
+    "C2-H-129"
+   ],
+   "why": "C2-H-165: The degraded form of a node outside the profile is its plain text, and no placeholder word stands for it: a node writes the text it holds and, where this clause names one, the mark of its kind, and a node that holds no text and has no such mark writes nothing. C2-H-129: A construct outside the profile renders in its degraded form and is reported.",
+   "summary": "a media embed line degraded under minimal writes its label as one paragraph",
+   "kind": "render",
+   "input": "::youtube[ID]{title=\"T t\"}\n",
+   "options": {
+    "profile": "minimal"
+   },
+   "expected": {
+    "html": "<p>ID</p>",
+    "diagnostics": [
+     {
+      "code": "profile-construct-degraded",
+      "line": 1,
+      "column": 1,
+      "channel": "render-loss",
+      "severity": "warning"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2811",
+   "clauses": [
+    "C2-H-165",
+    "C2-H-129"
+   ],
+   "why": "C2-H-165: The degraded form of a node outside the profile is its plain text, and no placeholder word stands for it: a node writes the text it holds and, where this clause names one, the mark of its kind, and a node that holds no text and has no such mark writes nothing. C2-H-129: A construct outside the profile renders in its degraded form and is reported.",
+   "summary": "a degraded leaf extension line with an empty label writes nothing",
+   "kind": "render",
+   "input": "::embed[]\n",
+   "options": {
+    "profile": "minimal"
+   },
+   "expected": {
+    "html": "",
+    "diagnostics": [
+     {
+      "code": "profile-construct-degraded",
+      "line": 1,
+      "column": 1,
+      "channel": "render-loss",
+      "severity": "warning"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2812",
+   "clauses": [
+    "C2-H-165",
+    "C2-H-129"
+   ],
+   "why": "C2-H-165: The degraded form of a node outside the profile is its plain text, and no placeholder word stands for it: a node writes the text it holds and, where this clause names one, the mark of its kind, and a node that holds no text and has no such mark writes nothing. C2-H-129: A construct outside the profile renders in its degraded form and is reported.",
+   "summary": "an inline extension inside a degraded span keeps the text of its label",
+   "kind": "render",
+   "input": "a [:kbd[K] r]{.c}\n",
+   "options": {
+    "profile": "comment"
+   },
+   "expected": {
+    "html": "<p>a K r</p>",
+    "diagnostics": [
+     {
+      "code": "profile-construct-degraded",
+      "line": 1,
+      "column": 3,
+      "channel": "render-loss",
+      "severity": "warning"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2815",
+   "clauses": [
+    "C2-M-018",
+    "C2-M-020",
+    "C2-M-081"
+   ],
+   "why": "C2-M-018: At the start and at the end of the inline content of a block, whitespace of every kind is removed, and so is a `soft_break`. C2-M-020: Each application is reported with `import-whitespace-normalized`, whose severity is `hint`. C2-M-081: The position of an importer entry is a range in UTF-8 bytes of the HTML input: the start and the end of the element, attribute owner or text node the entry is about, as the HTML parser locates them.",
+   "summary": "a space at the end of a line-block stanza is removed and reported at its text node, as in a paragraph (carve#7384)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p>z </p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\nz\n:::\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "foreignType": "#text",
+      "range": {
+       "startOffset": 52,
+       "endOffset": 54
+      }
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2818",
+   "clauses": [
+    "C2-B-012",
+    "C2-B-025"
+   ],
+   "why": "C2-B-012: An open paragraph takes every line that is not blank, whatever its indent or prefix, and such a line is a *lazy line*. C2-B-025: With no paragraph open, a line belongs to the innermost open item, description or footnote body whose marker it is indented past, measured from that item's own marker column, also when the item joined its list at another column (C2-B-054, C2-B-055), and to a quote when it carries the quote mark.",
+   "summary": "a thematic break leaves no paragraph open, so an unquoted line below it closes the quote and opens a paragraph",
+   "input": "> ***\nlazy",
+   "options": {},
+   "expected": {
+    "html": "<blockquote>\n  <hr>\n</blockquote>\n<p>lazy</p>",
+    "children": [
+     {
+      "type": "block_quote",
+      "children": [
+       {
+        "type": "thematic_break"
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "lazy"
+       }
+      ]
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2816",
+   "clauses": [
+    "C2-B-012",
+    "C2-B-024"
+   ],
+   "why": "C2-B-012: An open paragraph takes every line that is not blank, whatever its indent or prefix, and such a line is a *lazy line*. C2-B-024: These lines are no interrupters and so are lazy lines: a heading, a quote, an attribute line, a definition, an include directive, a leaf extension line (C2-B-239), a block snippet use (C2-B-237), a `%%` comment other than a region marker (C2-B-137), and a list marker that interrupter (b) does not take (C2-B-015).",
+   "summary": "an unindented quote line below item text is a lazy line of the item's paragraph, not a quote after the list",
+   "input": "- one\n> q",
+   "options": {},
+   "expected": {
+    "html": "<ul>\n  <li>one\n&gt; q</li>\n</ul>",
+    "children": [
+     {
+      "type": "list",
+      "marker": {
+       "kind": "bullet",
+       "char": "-"
+      },
+      "spacing": "tight",
+      "children": [
+       {
+        "type": "list_item",
+        "children": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "text",
+            "value": "one"
+           },
+           {
+            "type": "soft_break"
+           },
+           {
+            "type": "text",
+            "value": "> q"
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2817",
+   "clauses": [
+    "C2-B-024"
+   ],
+   "why": "Catalog block-opener-without-blank-line: a line that no open container owns is a lazy line of the paragraph and its candidate is its first marker, a quote mark included C2-B-024: These lines are no interrupters and so are lazy lines: a heading, a quote, an attribute line, a definition, an include directive, a leaf extension line (C2-B-239), a block snippet use (C2-B-237), a `%%` comment other than a region marker (C2-B-137), and a list marker that interrupter (b) does not take (C2-B-015).",
+   "summary": "an unindented quote line below item text is reported as a lazy block opener",
+   "kind": "lint",
+   "input": "- one\n> q\n",
+   "options": {},
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "block-opener-without-blank-line",
+      "line": 2,
+      "column": 1,
+      "channel": "lint",
+      "severity": "warning"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2819",
+   "clauses": [
+    "C2-H-165",
+    "C2-H-143"
+   ],
+   "why": "C2-H-165: Inside a block that is degraded as a whole, the plain text is that of C2-H-143 for every node except an image, which keeps `[img: ALT]`, and a `raw_inline`, an `xref` and a `symbol`, which give the text of the inline forms, so a node with no children writes the same text at both levels. C2-H-143: An inline extension named `index` gives nothing.",
+   "summary": "an index entry gives no text in a div degraded as a whole",
+   "kind": "render",
+   "input": "::: note\n:badge[:index[s] t]\n:::\n",
+   "options": {
+    "profile": "minimal"
+   },
+   "expected": {
+    "html": "<p> t</p>",
+    "diagnostics": [
+     {
+      "code": "profile-construct-degraded",
+      "line": 1,
+      "column": 1,
+      "channel": "render-loss",
+      "severity": "warning"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2820",
+   "clauses": [
+    "C2-H-165",
+    "C2-H-143",
+    "C2-H-019"
+   ],
+   "why": "C2-H-165: Inside a block that is degraded as a whole, the plain text is that of C2-H-143 for every node except an image, which keeps `[img: ALT]`, and a `raw_inline`, an `xref` and a `symbol`, which give the text of the inline forms, so a node with no children writes the same text at both levels. C2-H-143: An inline extension named `index` gives nothing. C2-H-019: A paragraph whose content, after the breaks that C2-H-069 does not write, holds only comments renders nothing as well, and so does a paragraph whose content writes nothing once the profile has degraded it (C2-H-165).",
+   "summary": "a degraded div holding only an index entry writes nothing",
+   "kind": "render",
+   "input": "::: note\n:index[secret]\n:::\n",
+   "options": {
+    "profile": "minimal"
+   },
+   "expected": {
+    "html": "",
+    "diagnostics": [
+     {
+      "code": "profile-construct-degraded",
+      "line": 1,
+      "column": 1,
+      "channel": "render-loss",
+      "severity": "warning"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2821",
+   "clauses": [
+    "C2-M-018",
+    "C2-M-020",
+    "C2-M-081"
+   ],
+   "why": "C2-M-018: At the start and at the end of the inline content of a block, whitespace of every kind is removed, and so is a `soft_break`. C2-M-020: Each application is reported with `import-whitespace-normalized`, whose severity is `hint`. C2-M-081: The position of an importer entry is a range in UTF-8 bytes of the HTML input: the start and the end of the element, attribute owner or text node the entry is about, as the HTML parser locates them.",
+   "summary": "a line feed at the end of a line-block stanza is removed and reported at its text node, as in a paragraph (carve#7411)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p>z\n</p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\nz\n:::\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "foreignType": "#text",
+      "range": {
+       "startOffset": 52,
+       "endOffset": 54
+      }
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2822",
+   "clauses": [
+    "C2-M-015",
+    "C2-H-043"
+   ],
+   "why": "C2-M-015: Text in inline content is kept as it stands, except for the rules of the section \"Whitespace\". Each line feed in it is a `soft_break`. C2-H-043: Every line break in it is `<br>`.",
+   "summary": "a line feed inside a line-block stanza ends the line, as CC-2797 spells it, and the import is no loss (carve#7411)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p>z\ny</p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\nz\ny\n:::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2823",
+   "clauses": [
+    "C2-M-066",
+    "C2-M-081"
+   ],
+   "why": "C2-M-066: With it off, every comment, every element of the treatment `raw` and every `data-carve-raw` span (C2-H-186) is dropped with its content and attributes, and each is reported with one `import-element-dropped` entry whose `foreignType` is its tag name or `#comment` (C2-M-081). C2-M-081: The position of an importer entry is a range in UTF-8 bytes of the HTML input: the start and the end of the element, attribute owner or text node the entry is about, as the HTML parser locates them.",
+   "summary": "a <br> followed only by a dropped comment is the hard break of the stanza's last line, as a <br> followed only by whitespace is (carve#7412, carve#6785)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p>z<br><!--c--></p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\nz\\\n:::\n",
+    "diagnostics": [
+     {
+      "code": "import-element-dropped",
+      "channel": "render-loss",
+      "severity": "warning",
+      "foreignType": "#comment",
+      "range": {
+       "startOffset": 57,
+       "endOffset": 65
+      }
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2826",
+   "clauses": [
+    "C2-H-214",
+    "C2-H-016"
+   ],
+   "why": "C2-H-214: The `<p>` of a block use, expanded or not, is the element of the `snippet_use` and carries the line the use starts on under C2-H-016; the nodes of the copy carry none (C2-A-158). C2-H-016: With `sourceLines` on, each block element carries `data-source-line`, the number of the source line it starts on, counted from 1, as its last attribute.",
+   "summary": "the paragraph of a block snippet use carries the line the use starts on, expanded or not (carve#7420)",
+   "kind": "render",
+   "input": "{$v .c}: 1\n\nA {{ $v }}.\n\n{{ $v }}\n\n{{ $nope }}\n",
+   "options": {
+    "sourceLines": true
+   },
+   "expected": {
+    "html": "<p data-source-line=\"3\">A <span class=\"c\">1</span>.</p>\n<p class=\"c\" data-source-line=\"5\">1</p>\n<p data-source-line=\"7\">{{ $nope }}</p>",
+    "children": [
+     {
+      "type": "snippet_definition",
+      "name": "v",
+      "attrs": {
+       "classes": [
+        "c"
+       ]
+      },
+      "children": [
+       {
+        "type": "text",
+        "value": "1"
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "A "
+       },
+       {
+        "type": "snippet_use",
+        "name": "v",
+        "mode": "inline"
+       },
+       {
+        "type": "text",
+        "value": "."
+       }
+      ]
+     },
+     {
+      "type": "snippet_use",
+      "name": "v",
+      "mode": "block"
+     },
+     {
+      "type": "snippet_use",
+      "name": "nope",
+      "mode": "block"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2827",
+   "clauses": [
+    "C2-M-111",
+    "C2-H-195"
+   ],
+   "why": "C2-M-111: In a line block read from `data-carve-line-block` (C2-H-186), a run of U+00A0 in a `text` node of a line, with no space or tab of that node beside it, reads as that many spaces when it leads the line or holds two or more characters: it is the whitespace C2-H-043 writes. C2-M-111: These spaces are content of the line: C2-M-018 does not remove them, and they are not reported. C2-H-195: Rendering that source again gives the same HTML, except for rows 1, 5, 6, 12, 15, 18, 22, 23 and 28.",
+   "summary": "a no-break space run before a line feed inside a line-block stanza keeps its spaces and the hard break, the tree CC-2170 pins for the <br> form (carve#7424)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p>a&nbsp;&nbsp;\nb</p></div>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "line_block",
+      "children": [
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "text",
+          "value": "a  "
+         },
+         {
+          "type": "hard_break"
+         }
+        ]
+       },
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "text",
+          "value": "b"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "carve": "::: |\na  \\\nb\n:::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2828",
+   "clauses": [
+    "C2-H-186",
+    "C2-M-015"
+   ],
+   "why": "C2-H-186: In a stanza of a `data-carve-line-block`, a `<br>` and a `soft_break` (C2-M-015) end the `line` at any inline depth: each inline node with `children` that is open there has one copy per line, with its fields. C2-M-015: Each line feed in it is a `soft_break`.",
+   "summary": "a line feed inside an inline element of a line-block stanza ends the line, and each line has its copy of the element (carve#7425)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p><em>a\nb</em></p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\n/a/\n/b/\n:::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2829",
+   "clauses": [
+    "C2-H-186"
+   ],
+   "why": "C2-H-186: In a stanza of a `data-carve-line-block`, a `<br>` and a `soft_break` (C2-M-015) end the `line` at any inline depth: each inline node with `children` that is open there has one copy per line, with its fields.",
+   "summary": "a <br> inside an inline element of a line-block stanza ends the line, as the line feed of CC-2828 does (carve#7425)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p><em>a<br>b</em></p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\n/a/\n/b/\n:::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2830",
+   "clauses": [
+    "C2-H-186"
+   ],
+   "why": "C2-H-186: In a stanza of a `data-carve-line-block`, a `<br>` and a `soft_break` (C2-M-015) end the `line` at any inline depth: each inline node with `children` that is open there has one copy per line, with its fields. C2-H-186: A copy that holds nothing is not written, an `attrs.id` stays on the first copy that is written, and a node of which no copy is written reads as one with no content (C2-M-069).",
+   "summary": "a line feed at the end of an inline element of a line-block stanza ends the line, and the copy that holds nothing is not written (carve#7425)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p><em>a\n</em>b</p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\n/a/\nb\n:::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2831",
+   "clauses": [
+    "C2-H-186",
+    "C2-M-020"
+   ],
+   "why": "C2-H-186: In a stanza of a `data-carve-line-block`, a `<br>` and a `soft_break` (C2-M-015) end the `line` at any inline depth: each inline node with `children` that is open there has one copy per line, with its fields. C2-H-186: A line feed directly after a `<br>` is part of the same line end. C2-M-020: Each application is reported with `import-whitespace-normalized`, whose severity is `hint`.",
+   "summary": "a line feed after a <br> inside an inline element of a line-block stanza is removed and reported once (carve#7425)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p>x <em>a<br>\nb</em> y</p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\nx /a/\n/b/ y\n:::\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "foreignType": "#text",
+      "range": {
+       "startOffset": 63,
+       "endOffset": 65
+      }
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2832",
+   "clauses": [
+    "C2-H-186"
+   ],
+   "why": "C2-H-186: In a stanza of a `data-carve-line-block`, a `<br>` and a `soft_break` (C2-M-015) end the `line` at any inline depth: each inline node with `children` that is open there has one copy per line, with its fields. C2-H-186: A copy that holds nothing is not written, an `attrs.id` stays on the first copy that is written, and a node of which no copy is written reads as one with no content (C2-M-069).",
+   "summary": "each copy of an inline element split at a line end of a line-block stanza keeps its fields, and the id stays on the first (carve#7425)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p><em id=\"i\" class=\"c\">a\nb</em></p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\n/a/{#i .c}\n/b/{.c}\n:::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2833",
+   "clauses": [
+    "C2-M-037",
+    "C2-M-039",
+    "C2-W-145"
+   ],
+   "why": "C2-M-037: In a table with no `<thead>`, the leading rows of the first `table_body` whose cells are all `<th>` with no `scope` or with `scope` `col` become the `table_head`, also unreported, and a body they leave empty is dropped. C2-M-039: A `rowspan` of 0 spans to the last row of the cell's HTML row group. C2-W-145: A `rowspan` of n adds one cell `| ^ |` in each of the next n - 1 rows of the cell's group, at the place that puts it in the cell's column, counted as a parse counts the columns of a row with spans (C2-B-172).",
+   "summary": "rowspan zero in an implied body spans its remaining rows after the leading header row moves to the head (carve#7438)",
+   "kind": "import",
+   "html": "<table><tr><th>A</th><th>B</th></tr><tr><td rowspan=\"0\">x</td><td>1</td></tr><tr><td>2</td></tr></table>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "table",
+      "children": [
+       {
+        "type": "table_head",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": true,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "A"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": true,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "B"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "x"
+               }
+              ]
+             }
+            ],
+            "rowspan": 2
+           },
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "1"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "2"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ],
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ]
+     }
+    ],
+    "carve": "|= A |= B |\n| x | 1 |\n| ^ | 2 |\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2834",
+   "clauses": [
+    "C2-M-039"
+   ],
+   "why": "C2-M-039: A `rowspan` of 0 spans to the last row of the cell's HTML row group. C2-M-039: A `rowspan` of 0 on a cell in the last row of its HTML row group gives no span and no report.",
+   "summary": "rowspan zero in the last row gives no span or diagnostic (carve#7438)",
+   "kind": "import",
+   "html": "<table><tr><td rowspan=\"0\">x</td><td>1</td></tr></table>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "table",
+      "children": [
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "x"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "1"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ],
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ]
+     }
+    ],
+    "carve": "| x | 1 |\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2835",
+   "clauses": [
+    "C2-M-037",
+    "C2-M-039",
+    "C2-W-145"
+   ],
+   "why": "C2-M-037: `<thead>` is a `table_head`, `<tbody>` a `table_body` and `<tfoot>` a `table_foot`. C2-M-039: A `rowspan` of 0 spans to the last row of the cell's HTML row group. C2-W-145: A `rowspan` of n adds one cell `| ^ |` in each of the next n - 1 rows of the cell's group, at the place that puts it in the cell's column, counted as a parse counts the columns of a row with spans (C2-B-172).",
+   "summary": "rowspan zero in the thead ends at the last head row and does not enter the body (carve#7438)",
+   "kind": "import",
+   "html": "<table><thead><tr><th rowspan=\"0\">A</th><th>B</th></tr><tr><th>C</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "table",
+      "children": [
+       {
+        "type": "table_head",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": true,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "A"
+               }
+              ]
+             }
+            ],
+            "rowspan": 2
+           },
+           {
+            "type": "table_cell",
+            "header": true,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "B"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": true,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "C"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "1"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "2"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ],
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ]
+     }
+    ],
+    "carve": "|= A |= B |\n|= ^ |= C |\n| 1 | 2 |\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2836",
+   "clauses": [
+    "C2-M-037",
+    "C2-M-039",
+    "C2-A-093"
+   ],
+   "why": "C2-M-037: In a table with no `<thead>`, the leading rows of the first `table_body` whose cells are all `<th>` with no `scope` or with `scope` `col` become the `table_head`, also unreported, and a body they leave empty is dropped. C2-M-039: Where C2-M-037 moves leading rows of that group into the `table_head`, the span is clamped to the last row of the Carve group that holds the cell and reported with `import-structure-repaired`, like any span that reaches past its group. C2-A-093: A `rowspan` that reaches past the last row of its cell's group, head, body or foot, is refused too, since no span crosses a group (C2-B-174).",
+   "summary": "rowspan zero on a promoted header cell is clamped from three rows to two and reported (carve#7438)",
+   "kind": "import",
+   "html": "<table><tbody><tr><th rowspan=\"0\">A</th><th>B</th></tr><tr><th>C</th></tr><tr><td>1</td><td>2</td></tr></tbody></table>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "table",
+      "children": [
+       {
+        "type": "table_head",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": true,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "A"
+               }
+              ]
+             }
+            ],
+            "rowspan": 2
+           },
+           {
+            "type": "table_cell",
+            "header": true,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "B"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": true,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "C"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "1"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "2"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ],
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ]
+     }
+    ],
+    "carve": "|= A |= B |\n|= ^ |= C |\n| 1 | 2 |\n",
+    "diagnostics": [
+     "import-structure-repaired"
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2837",
+   "clauses": [
+    "C2-M-037",
+    "C2-M-039",
+    "C2-A-093"
+   ],
+   "why": "C2-M-037: In a table with no `<thead>`, the leading rows of the first `table_body` whose cells are all `<th>` with no `scope` or with `scope` `col` become the `table_head`, also unreported, and a body they leave empty is dropped. C2-M-039: Where C2-M-037 moves leading rows of that group into the `table_head`, the span is clamped to the last row of the Carve group that holds the cell and reported with `import-structure-repaired`, like any span that reaches past its group. C2-A-093: A `rowspan` that reaches past the last row of its cell's group, head, body or foot, is refused too, since no span crosses a group (C2-B-174).",
+   "summary": "rowspan zero on a promoted header cell is clamped to one row, which drops the span, and still reported (carve#7438)",
+   "kind": "import",
+   "html": "<table><tbody><tr><th rowspan=\"0\">A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></tbody></table>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "table",
+      "children": [
+       {
+        "type": "table_head",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": true,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "A"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": true,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "B"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "table_body",
+        "children": [
+         {
+          "type": "table_row",
+          "children": [
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "1"
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "type": "table_cell",
+            "header": false,
+            "children": [
+             {
+              "type": "cell_paragraph",
+              "children": [
+               {
+                "type": "text",
+                "value": "2"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      ],
+      "columns": [
+       {
+        "type": "table_column"
+       },
+       {
+        "type": "table_column"
+       }
+      ]
+     }
+    ],
+    "carve": "|= A |= B |\n| 1 | 2 |\n",
+    "diagnostics": [
+     "import-structure-repaired"
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2842",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-002"
+   ],
+   "why": "C2-W-088: For each kind reported in a block, the round escapes every potential opener of that kind in that block, not only the reported ones, and the text is then parsed again.",
+   "summary": "an escaped backtick before a code span with a pipe keeps its escape in a header cell (carve#7433)",
+   "kind": "format",
+   "input": "|= \\``a|b` |\n",
+   "options": {},
+   "expected": {
+    "carve": "|= \\``a|b` |\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2843",
+   "clauses": [
+    "C2-W-088",
+    "C2-W-002"
+   ],
+   "why": "C2-W-088: For each kind reported in a block, the round escapes every potential opener of that kind in that block, not only the reported ones, and the text is then parsed again.",
+   "summary": "the escaped backtick of CC-2842 in the second head row above a body (carve#7433)",
+   "kind": "format",
+   "input": "|= c |\n|= \\``a|b` |\n| x |\n",
+   "options": {},
+   "expected": {
+    "carve": "|= c |\n|= \\``a|b` |\n| x |\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2845",
+   "clauses": [
+    "C2-M-119",
+    "C2-N-094"
+   ],
+   "why": "C2-M-119: Each later one costs what C2-N-094 counts for a copy of the node without its `children`, so a later copy of `<em title=\"T\">` costs 32 + 8 + 5 + 1 = 46 bytes.",
+   "summary": "copies of a stanza element that cost exactly the remaining budget are made",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p><em title=\"T\">a\nb<br>c</em></p></div>",
+   "options": {},
+   "host": {
+    "limits": {
+     "derivedTextBytes": 92
+    }
+   },
+   "expected": {
+    "carve": "::: |\n/a/{title=T}\n/b/{title=T}\n/c/{title=T}\n:::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2846",
+   "clauses": [
+    "C2-M-119"
+   ],
+   "why": "C2-M-119: A copy that costs more than what remains draws nothing and is not made: its content stands in the line without the node. C2-M-119: The first copy of an import that is not made is reported with `import-structure-repaired` at its element, and the later ones are not reported.",
+   "summary": "the content of a stanza line whose copy is past the budget stands without the element",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p><em title=\"T\">a\nb<br>c</em></p></div>",
+   "options": {},
+   "host": {
+    "limits": {
+     "derivedTextBytes": 91
+    }
+   },
+   "expected": {
+    "carve": "::: |\n/a/{title=T}\n/b/{title=T}\nc\n:::\n",
+    "diagnostics": [
+     {
+      "code": "import-structure-repaired",
+      "channel": "render-loss",
+      "severity": "warning",
+      "foreignType": "em",
+      "range": {
+       "startOffset": 52,
+       "endOffset": 79
+      }
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2847",
+   "clauses": [
+    "C2-M-119"
+   ],
+   "why": "C2-M-119: The copies of a node draw in line order, after those of the nodes it holds.",
+   "summary": "the copies of an inner stanza element draw on the budget before those of the outer one",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p><em><strong>a\nb</strong></em></p></div>",
+   "options": {},
+   "host": {
+    "limits": {
+     "derivedTextBytes": 40
+    }
+   },
+   "expected": {
+    "carve": "::: |\n/*a*/\n*b*\n:::\n",
+    "diagnostics": [
+     {
+      "code": "import-structure-repaired",
+      "channel": "render-loss",
+      "severity": "warning",
+      "foreignType": "em",
+      "range": {
+       "startOffset": 52,
+       "endOffset": 81
+      }
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2848",
+   "clauses": [
+    "C2-M-119"
+   ],
+   "why": "C2-M-119: A later copy that fits is still made. C2-M-119: The first copy of an import that is not made is reported with `import-structure-repaired` at its element, and the later ones are not reported.",
+   "summary": "the stanzas of an import share one budget, a smaller later copy still fits, and the budget is reported once",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p><em title=\"long\">a\nb</em></p></div><div class=\"line-block\" data-carve-line-block=\"\"><p><em>c\nd\ne</em></p></div>",
+   "options": {},
+   "host": {
+    "limits": {
+     "derivedTextBytes": 40
+    }
+   },
+   "expected": {
+    "carve": "::: |\n/a/{title=long}\nb\n:::\n\n::: |\n/c/\n/d/\ne\n:::\n",
+    "diagnostics": [
+     {
+      "code": "import-structure-repaired",
+      "channel": "render-loss",
+      "severity": "warning",
+      "foreignType": "em",
+      "range": {
+       "startOffset": 52,
+       "endOffset": 77
+      }
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2839",
+   "clauses": [
+    "C2-M-017",
+    "C2-M-018",
+    "C2-M-111"
+   ],
+   "why": "C2-M-017: In inline content, spaces and tabs directly before or after a line feed are removed, and a run of line feeds with only spaces and tabs between them is one `soft_break`. C2-M-111: These spaces are content of the line: C2-M-018 does not remove them, and they are not reported.",
+   "summary": "the spaces after a line feed at the end of a line-block stanza go with it, and the spaces read from no-break spaces before it stay (carve#7423)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p>y&nbsp;&nbsp;\n </p></div>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "line_block",
+      "children": [
+       {
+        "type": "line",
+        "children": [
+         {
+          "type": "text",
+          "value": "y  "
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "carve": "::: |\ny\n:::\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "foreignType": "#text",
+      "range": {
+       "startOffset": 52,
+       "endOffset": 67
+      }
+     },
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "foreignType": "#text",
+      "range": {
+       "startOffset": 52,
+       "endOffset": 67
+      }
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2840",
+   "clauses": [
+    "C2-M-017",
+    "C2-M-020",
+    "C2-H-043"
+   ],
+   "why": "C2-M-017: In inline content, spaces and tabs directly before or after a line feed are removed, and a run of line feeds with only spaces and tabs between them is one `soft_break`. C2-M-020: Each application is reported with `import-whitespace-normalized`, whose severity is `hint`. C2-H-043: Every line break in it is `<br>`.",
+   "summary": "a space between a <br> and a line feed of a line-block stanza is removed with the line feed and adds no line (carve#7431)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p>a<br> \nb</p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\na\nb\n:::\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "foreignType": "#text",
+      "range": {
+       "startOffset": 57,
+       "endOffset": 60
+      }
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2841",
+   "clauses": [
+    "C2-M-017",
+    "C2-M-020",
+    "C2-H-043"
+   ],
+   "why": "C2-M-017: In inline content, spaces and tabs directly before or after a line feed are removed, and a run of line feeds with only spaces and tabs between them is one `soft_break`. C2-M-020: Each application is reported with `import-whitespace-normalized`, whose severity is `hint`. C2-H-043: Every line break in it is `<br>`.",
+   "summary": "two line feeds after a <br> of a line-block stanza are one line feed and add no line (carve#7431)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p>a<br>\n\nb</p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\na\nb\n:::\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "foreignType": "#text",
+      "range": {
+       "startOffset": 57,
+       "endOffset": 60
+      }
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2869",
+   "clauses": [
+    "C2-M-017",
+    "C2-M-020",
+    "C2-H-186"
+   ],
+   "why": "C2-M-017: In inline content, spaces and tabs directly before or after a line feed are removed, and a run of line feeds with only spaces and tabs between them is one `soft_break`. C2-H-186: A line feed directly after a `<br>` is part of the same line end. C2-M-020: Each application is reported with `import-whitespace-normalized`, whose severity is `hint`.",
+   "summary": "a line feed after a <br> of a line-block stanza and one at the start of the next inline element are one line end (carve#7470)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p>x<br>\n<em>\nb</em></p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\nx\n/b/\n:::\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "foreignType": "#text",
+      "range": {
+       "startOffset": 57,
+       "endOffset": 58
+      }
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2849",
+   "clauses": [
+    "C2-M-018",
+    "C2-H-196",
+    "C2-M-092"
+   ],
+   "why": "C2-M-018: Whitespace inside an inline node there is the content of that node and stays, except in the `span` a denied image falls back to (C2-M-051).",
+   "summary": "a span that starts and ends a paragraph keeps its edge spaces (carve#7454)",
+   "kind": "import",
+   "html": "<p><span class=\"c\"> a </span></p>",
+   "options": {},
+   "expected": {
+    "carve": "[ a ]{.c}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2850",
+   "clauses": [
+    "C2-M-018",
+    "C2-M-020"
+   ],
+   "why": "C2-M-018: Whitespace inside an inline node there is the content of that node and stays, except in the `span` a denied image falls back to (C2-M-051).",
+   "summary": "the space beside a span at a block edge is removed, the one inside stays (carve#7454)",
+   "kind": "import",
+   "html": "<p> <span class=\"c\"> a</span></p>",
+   "options": {},
+   "expected": {
+    "carve": "[ a]{.c}\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2851",
+   "clauses": [
+    "C2-M-018",
+    "C2-M-051"
+   ],
+   "why": "C2-M-018: Whitespace inside an inline node there is the content of that node and stays, except in the `span` a denied image falls back to (C2-M-051).",
+   "summary": "the fallback span of a denied image is trimmed at the block edge, the span around it is not (carve#7454)",
+   "kind": "import",
+   "html": "<p><span class=\"c\"><img src=\"javascript:x\" alt=\" a\" title=\"t\"></span></p>",
+   "options": {},
+   "expected": {
+    "carve": "[[a]{title=t}]{.c}\n",
+    "diagnostics": [
+     {
+      "code": "import-destination-denied",
+      "channel": "render-loss",
+      "severity": "warning"
+     },
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2844",
+   "clauses": [
+    "C2-H-217"
+   ],
+   "why": "C2-H-217: An accepted `data-carve-snippet` replaces its element with one `snippet_use` with the name and mode of the value; the content of the element is generated and is not read, carriers inside it included, as for the text of a cross-reference (C2-H-096).",
+   "summary": "a snippet use that a dropped element carries after a stanza's last <br> is the next line, so the <br> is not the last hard break (carve#7426)",
+   "kind": "import",
+   "html": "<div class=\"line-block\" data-carve-line-block=\"\"><p>z<br><wbr data-carve-snippet=\"1:inline:$x\"></p></div>",
+   "options": {},
+   "expected": {
+    "carve": "::: |\nz\n{{ $x }}\n:::\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2852",
+   "clauses": [
+    "C2-W-069",
+    "C2-B-046"
+   ],
+   "why": "C2-W-069: Where the bare delimiter would not open or close at that position (C2-I-047, C2-I-048), or the content holds the same delimiter in a position that would pair, the braced form is written: `{/usr/local/}`.",
+   "summary": "emphasis behind an escaped task-shaped pair of an item is written bare (carve#7442)",
+   "kind": "format",
+   "input": "- \\[x] /b/ w\n",
+   "options": {},
+   "expected": {
+    "carve": "- \\[x] /b/ w\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2853",
+   "clauses": [
+    "C2-W-069",
+    "C2-B-046"
+   ],
+   "why": "C2-W-069: Where the bare delimiter would not open or close at that position (C2-I-047, C2-I-048), or the content holds the same delimiter in a position that would pair, the braced form is written: `{/usr/local/}`.",
+   "summary": "emphasis between an escaped task-shaped pair and another bracket is written bare (carve#7442)",
+   "kind": "format",
+   "input": "- \\[x] /b/ w [c]\n",
+   "options": {},
+   "expected": {
+    "carve": "- \\[x] /b/ w \\[c]\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2854",
+   "clauses": [
+    "C2-W-090",
+    "C2-B-046"
+   ],
+   "why": "C2-W-090: The backslash stands before the first ASCII punctuation character of the construct, with two exceptions.",
+   "summary": "a task-shaped pair before another bracket takes the backslash before its bracket, not before its mark (carve#7442)",
+   "kind": "format",
+   "input": "- \\[>] [c] w\n",
+   "options": {},
+   "expected": {
+    "carve": "- \\[>] \\[c] w\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2855",
+   "clauses": [
+    "C2-W-088",
+    "C2-B-229"
+   ],
+   "why": "C2-W-088: Every construct that the parse holds but the tree does not hold is reported, and its kind is its opener",
+   "summary": "a task box gives the kind `[`, so a bracket later in the text takes a backslash (carve#7464)",
+   "kind": "format",
+   "input": "- \\[x] w [c]\n",
+   "options": {},
+   "expected": {
+    "carve": "- \\[x] w \\[c]\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2856",
+   "clauses": [
+    "C2-W-088",
+    "C2-B-229"
+   ],
+   "why": "C2-W-088: Every construct that the parse holds but the tree does not hold is reported, and its kind is its opener",
+   "summary": "a task box gives the kind `[`, so the bracket right behind it takes a backslash (carve#7464)",
+   "kind": "format",
+   "input": "- \\[x] [c]\n",
+   "options": {},
+   "expected": {
+    "carve": "- \\[x] \\[c]\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2857",
+   "clauses": [
+    "C2-W-088",
+    "C2-B-229"
+   ],
+   "why": "C2-W-088: Every construct that the parse holds but the tree does not hold is reported, and its kind is its opener",
+   "summary": "a task box gives the kind `[`, so a second empty pair takes a backslash (carve#7464)",
+   "kind": "format",
+   "input": "- \\[ ] [ ] w\n",
+   "options": {},
+   "expected": {
+    "carve": "- \\[ ] \\[ ] w\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2862",
+   "clauses": [
+    "C2-W-012"
+   ],
+   "why": "C2-W-012: the writer puts a separator between the content of two former blocks, so that no word and no delimiter run is joined across the boundary.",
+   "summary": "the items of a list in a table caption are kept apart (carve#7460)",
+   "kind": "import",
+   "html": "<table><caption>Legend<ul><li>A one</li><li>B two</li></ul></caption><tr><td>x</td></tr></table>",
+   "options": {},
+   "expected": {
+    "carve": "| x |\n^ Legend A one B two\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/1"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/1/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/1/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/1/children/1"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/1/children/1/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2863",
+   "clauses": [
+    "C2-W-012"
+   ],
+   "why": "C2-W-012: the writer puts a separator between the content of two former blocks, so that no word and no delimiter run is joined across the boundary.",
+   "summary": "the items of nested lists in a table cell are kept apart (carve#7460)",
+   "kind": "import",
+   "html": "<table><tr><td><ul><li>A<ul><li>B</li></ul></li><li>C</li></ul></td></tr></table>",
+   "options": {},
+   "expected": {
+    "carve": "| A B C |\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/children/1"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/children/1/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/children/1/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/1"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/1/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2864",
+   "clauses": [
+    "C2-W-012"
+   ],
+   "why": "C2-W-012: the writer puts a separator between the content of two former blocks, so that no word and no delimiter run is joined across the boundary.",
+   "summary": "two strong runs in the paragraphs of a quote in a figure caption do not touch (carve#7460)",
+   "kind": "import",
+   "html": "<figure><img src=\"i\" alt=\"x\"><figcaption><blockquote><p><b>A</b></p><p><b>B</b></p></blockquote></figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "![x](i)\n^ *A* *B*\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/1"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2865",
+   "clauses": [
+    "C2-W-012"
+   ],
+   "why": "C2-W-012: the writer puts a separator between the content of two former blocks, so that no word and no delimiter run is joined across the boundary.",
+   "summary": "the terms, descriptions and cells of blocks in a cell are kept apart (carve#7460)",
+   "kind": "import",
+   "html": "<table><tr><td><dl><dt>A</dt><dd>B</dd></dl></td><td><table><tr><td>C</td><td>D</td></tr></table></td></tr></table>",
+   "options": {},
+   "expected": {
+    "carve": "| A B | C D |\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/1"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/1/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/1"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/1/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/1/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/1/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/1/children/0/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/1/children/0/children/0/children/0/children/1"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/1/children/0/children/0/children/0/children/1/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2866",
+   "clauses": [
+    "C2-M-014",
+    "C2-W-012"
+   ],
+   "why": "C2-M-014: One space of text stands between that span and the content directly before or after it, unless whitespace or a break stands there, inside the span or beside it, so that no word is joined across the edge of the block (C2-W-012).",
+   "summary": "two paragraphs in a term are kept apart (carve#7460)",
+   "kind": "import",
+   "html": "<dl><dt><p>A</p><p>B</p></dt><dd>x</dd></dl>",
+   "options": {},
+   "expected": {
+    "carve": ":: [A]{} [B]{}\n: x\n",
+    "diagnostics": [
+     {
+      "code": "import-element-mapped",
+      "channel": "render-loss",
+      "severity": "warning"
+     },
+     {
+      "code": "import-element-mapped",
+      "channel": "render-loss",
+      "severity": "warning"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2867",
+   "clauses": [
+    "C2-M-014"
+   ],
+   "why": "C2-M-014: One space of text stands between that span and the content directly before or after it, unless whitespace or a break stands there, inside the span or beside it, so that no word is joined across the edge of the block (C2-W-012).",
+   "summary": "a block in a heading is kept apart from the text before it, and whitespace there stays alone (carve#7460)",
+   "kind": "import",
+   "html": "<h2>T<div>A</div> <p>B</p></h2>",
+   "options": {},
+   "expected": {
+    "carve": "== T [A]{} [B]{}\n",
+    "diagnostics": [
+     {
+      "code": "import-element-mapped",
+      "channel": "render-loss",
+      "severity": "warning"
+     },
+     {
+      "code": "import-element-mapped",
+      "channel": "render-loss",
+      "severity": "warning"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2868",
+   "clauses": [
+    "C2-W-012",
+    "C2-W-117"
+   ],
+   "why": "C2-W-012: the writer puts a separator between the content of two former blocks, so that no word and no delimiter run is joined across the boundary.",
+   "summary": "an empty item of a list in a caption does not take the items behind it (carve#7460)",
+   "kind": "import",
+   "html": "<figure><img src=\"i\" alt=\"x\"><figcaption><ul><li></li><li>B</li><li>C</li></ul></figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "![x](i)\n^ B C\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/1"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/1/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/2"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/2/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2870",
+   "clauses": [
+    "C2-T-010"
+   ],
+   "why": "C2-T-010: A value the option refuses is refused with the category `usage`.",
+   "summary": "a rule set to false is refused with usage",
+   "kind": "cli",
+   "files": {
+    "a.crv": {
+     "text": "x <b> y\n"
+    }
+   },
+   "args": [
+    "lint",
+    "--rules",
+    "{\"bare-html-tag\":false}",
+    "a.crv"
+   ],
+   "options": {},
+   "expected": {
+    "status": 2,
+    "stdout": "",
+    "stderrCategory": "usage"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2871",
+   "clauses": [
+    "C2-T-010"
+   ],
+   "why": "C2-T-010: A value the option refuses is refused with the category `usage`.",
+   "summary": "a platform that is a number is refused with usage",
+   "kind": "cli",
+   "files": {
+    "a.crv": {
+     "text": "x <b> y\n"
+    }
+   },
+   "args": [
+    "lint",
+    "--platforms",
+    "[1]",
+    "a.crv"
+   ],
+   "options": {},
+   "expected": {
+    "status": 2,
+    "stdout": "",
+    "stderrCategory": "usage"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2872",
+   "clauses": [
+    "C2-W-056",
+    "C2-W-002"
+   ],
+   "why": "C2-W-056: A key that starts with a caret takes one space before it, since `[^` opens a footnote definition (C2-B-083), and one that ends in an odd run of backslashes takes one space behind it (C2-W-075).",
+   "summary": "a link definition keeps the space before the caret of its label (carve#7496)",
+   "kind": "format",
+   "input": "[t][ ^x]\n\n[ ^x]: /o\n",
+   "options": {},
+   "expected": {
+    "carve": "[t][ ^x]\n\n[ ^x]: /o\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2873",
+   "clauses": [
+    "C2-W-056",
+    "C2-W-002"
+   ],
+   "why": "C2-W-056: A key that starts with a caret takes one space before it, since `[^` opens a footnote definition (C2-B-083), and one that ends in an odd run of backslashes takes one space behind it (C2-W-075).",
+   "summary": "a link definition keeps the space behind the last backslash of its label (carve#7496)",
+   "kind": "format",
+   "input": "[t][a\\ ]\n\n[a\\ ]: /o\n",
+   "options": {},
+   "expected": {
+    "carve": "[t][a\\ ]\n\n[a\\ ]: /o\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2874",
+   "clauses": [
+    "C2-W-055",
+    "C2-W-002"
+   ],
+   "why": "C2-W-055: A key that ends in an odd run of backslashes takes one space behind it, as in a reference (C2-W-075).",
+   "summary": "a footnote definition keeps the space behind the last backslash of its label (carve#7496)",
+   "kind": "format",
+   "input": "x[^a\\ ]\n\n[^a\\ ]: n\n",
+   "options": {},
+   "expected": {
+    "carve": "x[^a\\ ]\n\n[^a\\ ]: n\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2875",
+   "clauses": [
+    "C2-W-055",
+    "C2-W-075"
+   ],
+   "why": "C2-W-055: A key that ends in an odd run of backslashes takes one space behind it, as in a reference (C2-W-075).",
+   "summary": "a footnote label that ends in an escaped backslash takes no space (carve#7496)",
+   "kind": "format",
+   "input": "x[^a\\\\]\n\n[^a\\\\]: n\n",
+   "options": {},
+   "expected": {
+    "carve": "x[^a\\\\]\n\n[^a\\\\]: n\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2876",
+   "clauses": [
+    "C2-W-056",
+    "C2-H-185"
+   ],
+   "why": "C2-W-056: A key that starts with a caret takes one space before it, since `[^` opens a footnote definition (C2-B-083), and one that ends in an odd run of backslashes takes one space behind it (C2-W-075).",
+   "summary": "an HTML reference whose key starts with a caret imports with its definition (carve#7496)",
+   "kind": "import",
+   "html": "<p><a href=\"/o\" data-carve-ref=\"^x\">t</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "[t][ ^x]\n\n[ ^x]: /o\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2877",
+   "clauses": ["C2-W-117"],
+   "why": "C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss",
+   "summary": "carve-rs#5338: a list flattened into a caption beside a paragraph is reported itself",
+   "kind": "write",
+   "tree": {"type": "document", "astVersion": "2.0", "children": [{"type": "paragraph", "role": "image", "children": [{"type": "image", "src": "i", "alt": "x"}], "caption": {"type": "caption", "children": [{"type": "paragraph", "children": [{"type": "text", "value": "First"}]}, {"type": "list", "marker": {"kind": "bullet", "char": "-"}, "spacing": "tight", "children": [{"type": "list_item", "children": [{"type": "paragraph", "children": [{"type": "text", "value": "Second"}]}]}]}]}}]},
+   "options": {},
+   "expected": {
+    "carve": "![x](i)\n^ First Second\n",
+    "diagnostics": [{"code": "structure-unspellable", "path": "/children/0/caption"}, {"code": "structure-unspellable", "path": "/children/0/caption/children/1"}, {"code": "structure-unspellable", "path": "/children/0/caption/children/1/children/0"}, {"code": "structure-unspellable", "path": "/children/0/caption/children/1/children/0/children/0"}],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2880",
+   "clauses": [
+    "C2-W-012"
+   ],
+   "why": "C2-W-012: the writer puts a separator between the content of two former blocks, so that no word and no delimiter run is joined across the boundary.",
+   "summary": "literal text of a list item in a figure caption keeps its escape (carve#7483)",
+   "kind": "import",
+   "html": "<figure><img src=\"i\" alt=\"x\"><figcaption><ul><li>*a*</li></ul></figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "![x](i)\n^ \\*a*\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2881",
+   "clauses": [
+    "C2-W-012"
+   ],
+   "why": "C2-W-012: the writer puts a separator between the content of two former blocks, so that no word and no delimiter run is joined across the boundary.",
+   "summary": "literal text of a list item in a table cell keeps its escape (carve#7483)",
+   "kind": "import",
+   "html": "<table><tr><td><ul><li>*a*</li></ul></td></tr></table>",
+   "options": {},
+   "expected": {
+    "carve": "| \\*a* |\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2882",
+   "clauses": [
+    "C2-W-012"
+   ],
+   "why": "C2-W-012: the writer puts a separator between the content of two former blocks, so that no word and no delimiter run is joined across the boundary.",
+   "summary": "the stars of two paragraphs in a caption form no strong text (carve#7483)",
+   "kind": "import",
+   "html": "<figure><img src=\"i\" alt=\"x\"><figcaption><p>*a</p><p>b*</p></figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "![x](i)\n^ \\*a b*\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2883",
+   "clauses": [
+    "C2-W-012"
+   ],
+   "why": "C2-W-012: the writer puts a separator between the content of two former blocks, so that no word and no delimiter run is joined across the boundary.",
+   "summary": "the backticks of two list items in a caption form no code span (carve#7483)",
+   "kind": "import",
+   "html": "<figure><img src=\"i\" alt=\"x\"><figcaption><ul><li>`a</li><li>b`</li></ul></figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "![x](i)\n^ \\`a b\\`\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/1"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/1/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2884",
+   "clauses": [
+    "C2-W-012"
+   ],
+   "why": "C2-W-012: the writer puts a separator between the content of two former blocks, so that no word and no delimiter run is joined across the boundary.",
+   "summary": "the brackets of two list items in a cell form no link (carve#7483)",
+   "kind": "import",
+   "html": "<table><tr><td><ul><li>[a</li><li>b](u)</li></ul></td></tr></table>",
+   "options": {},
+   "expected": {
+    "carve": "| \\[a b](u) |\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/1"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/1/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2885",
+   "clauses": [
+    "C2-W-117",
+    "C2-W-012"
+   ],
+   "why": "C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss",
+   "summary": "a cell keeps the title of an admonition, the text of a code block and the caption of a nested table (carve#7484)",
+   "kind": "import",
+   "html": "<table><tr><td><aside class=\"admonition note\"><p class=\"admonition-title\">T</p><p>b</p></aside></td><td><pre>x = 1</pre></td><td><table><caption>K</caption><tr><td>A</td></tr></table></td></tr></table>",
+   "options": {},
+   "expected": {
+    "carve": "| T b | x = 1 | K A |\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/1"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/2"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/2/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/2/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/2/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/2/children/0/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/2/children/0/caption"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/2/children/0/caption/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2886",
+   "clauses": [
+    "C2-W-117",
+    "C2-W-012"
+   ],
+   "why": "C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss",
+   "summary": "a caption keeps the text of a code block, with a space for a line ending (carve#7484)",
+   "kind": "import",
+   "html": "<figure><img src=\"i\" alt=\"x\"><figcaption><pre>*a*\nb</pre></figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "![x](i)\n^ \\*a* b\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2887",
+   "clauses": [
+    "C2-W-117",
+    "C2-W-012"
+   ],
+   "why": "C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss",
+   "summary": "a figure caption keeps the caption of a nested figure (carve#7484)",
+   "kind": "import",
+   "html": "<figure><img src=\"i\" alt=\"x\"><figcaption><figure><img src=\"j\" alt=\"y\"><figcaption>K</figcaption></figure></figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "![x](i)\n^ ![y](j) K\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/role"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/caption"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/caption/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2888",
+   "clauses": [
+    "C2-W-117",
+    "C2-W-012"
+   ],
+   "why": "C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss",
+   "summary": "a hard break of a list item in a cell is a space (carve#7483)",
+   "kind": "import",
+   "html": "<table><tr><td><ul><li>a<br>b</li></ul></td></tr></table>",
+   "options": {},
+   "expected": {
+    "carve": "| a b |\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/children/0/children/0/children/0/children/0/children/0/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2889",
+   "clauses": [
+    "C2-W-117"
+   ],
+   "why": "C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss",
+   "summary": "a caption with no text left is not written (carve#7484)",
+   "kind": "import",
+   "html": "<figure><img src=\"i\" alt=\"x\"><figcaption><hr></figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "![x](i)\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2890",
+   "clauses": [
+    "C2-H-185",
+    "C2-M-009"
+   ],
+   "why": "C2-H-185: A `data-carve-ref` whose key has no spelling is ignored, and no definition is rebuilt for it: the element, written as a full reference or in the form it carries, beside the definition of its key where the document has one, does not parse back to that reference and that definition.",
+   "summary": "an HTML reference whose key holds a line comment imports as an inline link (carve#7492)",
+   "kind": "import",
+   "html": "<p><a href=\"/o\" data-carve-ref=\"a %% b\">t</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "[t](/o)\n",
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 4
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2891",
+   "clauses": [
+    "C2-H-185",
+    "C2-M-009"
+   ],
+   "why": "C2-H-185: A `data-carve-ref` whose key has no spelling is ignored, and no definition is rebuilt for it: the element, written as a full reference or in the form it carries, beside the definition of its key where the document has one, does not parse back to that reference and that definition.",
+   "summary": "an HTML reference whose key holds a closing bracket imports as an inline link (carve#7492)",
+   "kind": "import",
+   "html": "<p><a href=\"/o\" data-carve-ref=\"a]b\">t</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "[t](/o)\n",
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 4
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2892",
+   "clauses": [
+    "C2-H-185",
+    "C2-M-009"
+   ],
+   "why": "C2-H-185: A `data-carve-ref` whose key has no spelling is ignored, and no definition is rebuilt for it: the element, written as a full reference or in the form it carries, beside the definition of its key where the document has one, does not parse back to that reference and that definition.",
+   "summary": "an HTML reference whose key needs a definition that its opening bracket rules out imports as an inline link (carve#7492)",
+   "kind": "import",
+   "html": "<p><a href=\"/o\" data-carve-ref=\"a[b\">t</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "[t](/o)\n",
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 4
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2893",
+   "clauses": [
+    "C2-H-185",
+    "C2-M-009"
+   ],
+   "why": "C2-H-185: A `data-carve-ref` whose key has no spelling is ignored, and no definition is rebuilt for it: the element, written as a full reference or in the form it carries, beside the definition of its key where the document has one, does not parse back to that reference and that definition.",
+   "summary": "an HTML image whose reference key holds a line comment imports as an inline image (carve#7492)",
+   "kind": "import",
+   "html": "<p><img src=\"/o\" alt=\"t\" data-carve-ref=\"a %% b\"></p>",
+   "options": {},
+   "expected": {
+    "carve": "![t](/o)\n",
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 4
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2894",
+   "clauses": [
+    "C2-H-185",
+    "C2-H-198"
+   ],
+   "why": "C2-H-185: A `data-carve-ref` whose key has no spelling is ignored, and no definition is rebuilt for it: the element, written as a full reference or in the form it carries, beside the definition of its key where the document has one, does not parse back to that reference and that definition.",
+   "summary": "an HTML reference whose key holds an opening bracket and finds a heading keeps its carrier (carve#7492)",
+   "kind": "import",
+   "html": "<h1 id=\"a-b\">a[b</h1><p><a href=\"#a-b\" data-carve-ref=\"a[b\">t</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "{#a-b}\n= a[b\n\n[t][a[b]\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2895",
+   "clauses": [
+    "C2-H-185",
+    "C2-H-198"
+   ],
+   "why": "C2-H-185: A `data-carve-ref` whose key has no spelling is ignored, and no definition is rebuilt for it: the element, written as a full reference or in the form it carries, beside the definition of its key where the document has one, does not parse back to that reference and that definition.",
+   "summary": "a collapsed HTML reference whose text spells a key with brackets keeps its carrier (carve#7492)",
+   "kind": "import",
+   "html": "<h1 id=\"A-b\">A [b]</h1><p><a href=\"#A-b\" data-carve-ref=\"A [b]\" data-carve-ref-collapsed>A [b]</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "{#A-b}\n= A [b]\n\n[A [b]][]\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2896",
+   "clauses": [
+    "C2-H-185",
+    "C2-B-169",
+    "C2-M-009"
+   ],
+   "why": "C2-H-185: A `data-carve-ref` whose key has no spelling is ignored, and no definition is rebuilt for it: the element, written as a full reference or in the form it carries, beside the definition of its key where the document has one, does not parse back to that reference and that definition.",
+   "summary": "an HTML reference in a table cell whose key holds an escaped pipe imports as an inline link (carve#7492)",
+   "kind": "import",
+   "html": "<table><tr><td><a href=\"/o\" data-carve-ref=\"a\\|b\">t</a></td></tr></table>",
+   "options": {},
+   "expected": {
+    "carve": "| [t](/o) |\n",
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 16
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2897",
+   "clauses": [
+    "C2-W-117"
+   ],
+   "why": "C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss",
+   "summary": "a table caption with no text left is not written (carve#7502)",
+   "kind": "import",
+   "html": "<table><caption><hr></caption><tr><td>x</td></tr></table>",
+   "options": {},
+   "expected": {
+    "carve": "| x |\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2898",
+   "clauses": [
+    "C2-W-117"
+   ],
+   "why": "C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss",
+   "summary": "a caption of nested blocks with no text left is not written below a code block (carve#7502)",
+   "kind": "import",
+   "html": "<figure><pre>x</pre><figcaption><div><hr></div></figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "```\nx\n```\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0"
+     },
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption/children/0/children/0"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2899",
+   "clauses": [
+    "C2-W-117"
+   ],
+   "why": "C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss",
+   "summary": "a caption that holds only a soft break is not written (carve#7502)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "2.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "role": "image",
+      "children": [
+       {
+        "type": "image",
+        "src": "i.png",
+        "alt": "x"
+       }
+      ],
+      "caption": {
+       "type": "caption",
+       "children": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "soft_break"
+          }
+         ]
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "![x](i.png)\n",
+    "diagnostics": [
+     {
+      "code": "structure-unspellable",
+      "channel": "render-loss",
+      "severity": "warning",
+      "path": "/children/0/caption"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2901",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "carve#7495: a Djot link definition whose destination ends in a space is a definition",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": "[x][r]\n\n[r]: /u \n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "[x](/u)\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2902",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "carve#7495: a Djot link definition whose destination ends in a tab is a definition",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": "[x][r]\n\n[r]: /u\t\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "[x](/u)\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2903",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "carve#7495: a Djot destination split after a trailing space is joined without it",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": "[x][r]\n\n[r]: /u \n  /v\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "[x](/u/v)\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2904",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "carve#7495: a space after the last line of a split Djot destination is dropped",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": "[x][r]\n\n[r]: /u\n  /v \n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "[x](/u/v)\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2905",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "carve#7495: a Djot definition line with a second word stays text, trailing space or not",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "djot",
+    "-"
+   ],
+   "stdin": "[r]: /u v \n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "[r]: /u v\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Djot import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2906",
+   "clauses": [
+    "C2-M-050",
+    "C2-I-067"
+   ],
+   "why": "C2-M-050: Whitespace (C2-I-067) at the start and the end of the `href` or the `src` is removed, and any other whitespace character in it is percent-encoded, since a destination holds none; a no-break space stays.",
+   "summary": "a space in an HTML image source is percent-encoded (carve#7509)",
+   "kind": "import",
+   "html": "<p>x <img src=\"my pic.png\" alt=\"t\"></p>",
+   "options": {},
+   "expected": {
+    "carve": "x ![t](my%20pic.png)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2907",
+   "clauses": [
+    "C2-M-050",
+    "C2-I-067"
+   ],
+   "why": "C2-M-050: Whitespace (C2-I-067) at the start and the end of the `href` or the `src` is removed, and any other whitespace character in it is percent-encoded, since a destination holds none; a no-break space stays.",
+   "summary": "a tab and a line break in an HTML link destination are percent-encoded (carve#7509)",
+   "kind": "import",
+   "html": "<p>x <a href=\"a\tb\nc\">t</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "x [t](a%09b%0Ac)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2908",
+   "clauses": [
+    "C2-M-050",
+    "C2-I-067"
+   ],
+   "why": "C2-M-050: Whitespace (C2-I-067) at the start and the end of the `href` or the `src` is removed, and any other whitespace character in it is percent-encoded, since a destination holds none; a no-break space stays.",
+   "summary": "whitespace around an HTML destination is removed (carve#7509)",
+   "kind": "import",
+   "html": "<p>x <a href=\" /u\n\">t</a> <a href=\"  \">u</a> <img src=\"\t/p \" alt=\"v\"></p>",
+   "options": {},
+   "expected": {
+    "carve": "x [t](/u) [u]() ![v](/p)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2909",
+   "clauses": [
+    "C2-M-050",
+    "C2-I-067"
+   ],
+   "why": "C2-M-050: Whitespace (C2-I-067) at the start and the end of the `href` or the `src` is removed, and any other whitespace character in it is percent-encoded, since a destination holds none; a no-break space stays.",
+   "summary": "a no-break space in an HTML destination stays (carve#7509)",
+   "kind": "import",
+   "html": "<p>x <a href=\"a b\">t</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "x [t](a b)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2910",
+   "clauses": [
+    "C2-M-050",
+    "C2-M-020"
+   ],
+   "why": "C2-M-050: Each line break in the `title` is one space in the `tooltip`, since a link tail stands on one line (C2-I-069), and is reported with `import-whitespace-normalized`.",
+   "summary": "a line break in the title of an HTML link is a space (carve#7509)",
+   "kind": "import",
+   "html": "<p>x <a href=\"/o\" title=\"a\nb\">t</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "x [t](/o \"a b\")\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "line": 1,
+      "column": 6
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2911",
+   "clauses": [
+    "C2-M-050",
+    "C2-M-023"
+   ],
+   "why": "C2-M-050: Whitespace (C2-I-067) at the start and the end of the `href` or the `src` is removed, and any other whitespace character in it is percent-encoded, since a destination holds none; a no-break space stays.",
+   "summary": "a figure image with a space in its source and a line break in its title imports (carve#7509)",
+   "kind": "import",
+   "html": "<figure><img src=\"my pic.png\" alt=\"t\" title=\"a\nb\"><figcaption>c</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "![t](my%20pic.png \"a b\")\n^ c\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "line": 1,
+      "column": 9
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2912",
+   "clauses": [
+    "C2-H-185",
+    "C2-M-050"
+   ],
+   "why": "C2-H-185: A carrier that is ignored sets no tree fact, and the other carriers of its element are read as usual.",
+   "summary": "an HTML autolink carrier with whitespace in its destination is ignored (carve#7509)",
+   "kind": "import",
+   "html": "<p>x <a href=\"/o b\" data-carve-autolink>/o b</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "x [/o b](/o%20b)\n",
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 6
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2913",
+   "clauses": [
+    "C2-H-198",
+    "C2-M-050"
+   ],
+   "why": "C2-M-050: An element whose reference finds a heading (C2-H-198) keeps the `href` as it stands, with the whitespace of the heading's id.",
+   "summary": "an HTML reference to a heading whose id holds a space needs no definition (carve#7509)",
+   "kind": "import",
+   "html": "<h1 id=\"a b\">Kay</h1><p><a href=\"#a b\" data-carve-ref=\"Kay\">t</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "{id=\"a b\"}\n= Kay\n\n[t][Kay]\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2914",
+   "clauses": [
+    "C2-H-185",
+    "C2-H-191"
+   ],
+   "why": "C2-H-185: So is a `data-carve-ref` on the first element of its key where that element has an empty `href` or `src`: it would give the definition (C2-H-191), and a definition has a destination (C2-B-083).",
+   "summary": "an HTML reference with an empty destination imports as an inline link (carve#7510)",
+   "kind": "import",
+   "html": "<p>x <a href=\"\" data-carve-ref=\"k\">t</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "x [t]()\n",
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 6
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2915",
+   "clauses": [
+    "C2-H-185",
+    "C2-H-191"
+   ],
+   "why": "C2-H-185: So is a `data-carve-ref` on the first element of its key where that element has an empty `href` or `src`: it would give the definition (C2-H-191), and a definition has a destination (C2-B-083).",
+   "summary": "an HTML image reference with an empty source imports as an inline image (carve#7510)",
+   "kind": "import",
+   "html": "<p>x <img src=\"\" alt=\"t\" data-carve-ref=\"k\"></p>",
+   "options": {},
+   "expected": {
+    "carve": "x ![t]()\n",
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 6
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2916",
+   "clauses": [
+    "C2-H-185",
+    "C2-H-191"
+   ],
+   "why": "C2-H-185: So is a `data-carve-ref` on the first element of its key where that element has an empty `href` or `src`: it would give the definition (C2-H-191), and a definition has a destination (C2-B-083).",
+   "summary": "a later HTML reference with a destination defines the key (carve#7510)",
+   "kind": "import",
+   "html": "<p><a href=\"\" data-carve-ref=\"k\">t</a> <a href=\"/o\" data-carve-ref=\"k\">u</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "[t]() [u][k]\n\n[k]: /o\n",
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 4
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2917",
+   "clauses": [
+    "C2-H-192"
+   ],
+   "why": "C2-H-192: A later element is still read as a reference with the key, so it resolves through that definition: its own `href` and `title` are not read.",
+   "summary": "a later HTML reference does not read its own destination (carve#7510)",
+   "kind": "import",
+   "html": "<p><a href=\"/u\" data-carve-ref=\"r\">a</a> <a href=\"/v\" data-carve-ref=\"r\">b</a> <a href=\"\" data-carve-ref=\"r\">c</a></p>",
+   "options": {},
+   "expected": {
+    "carve": "[a][r] [b][r] [c][r]\n\n[r]: /u\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2919",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: For each kind reported in a block, the round escapes every potential opener of that kind in that block, not only the reported ones, and the text is then parsed again.",
+   "summary": "a caption escapes every backtick of a reported code span (carve#7513)",
+   "kind": "format",
+   "input": "![x](i)\n^ \\`a b\\`\n\n\\`a b\\`\n",
+   "options": {},
+   "expected": {
+    "carve": "![x](i)\n^ \\`a b\\`\n\n\\`a b\\`\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2920",
+   "clauses": [
+    "C2-W-088"
+   ],
+   "why": "C2-W-088: For each kind reported in a block, the round escapes every potential opener of that kind in that block, not only the reported ones, and the text is then parsed again.",
+   "summary": "a div title escapes every backtick of a reported code span (carve#7513)",
+   "kind": "format",
+   "input": "::: warning \"\\`a b\\`\"\nx\n:::\n",
+   "options": {},
+   "expected": {
+    "carve": "::: warning \"\\`a b\\`\"\nx\n:::\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2921",
+   "clauses": [
+    "C2-W-146"
+   ],
+   "why": "C2-W-146: Where one of them reports a pair whose opening run is text the procedure wrote, each mark of that opening run takes a backslash, and both tests run again.",
+   "summary": "a pair of double tildes in a div title takes its backslashes (carve#7513)",
+   "kind": "format",
+   "input": "::: warning \"a ~~c~~ b\"\nx\n:::\n",
+   "options": {},
+   "expected": {
+    "carve": "::: warning \"a \\~\\~c~~ b\"\nx\n:::\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2934",
+   "clauses": [
+    "C2-M-052",
+    "C2-M-020"
+   ],
+   "why": "C2-M-052: An attribute block and a code fence opener stand on one line (C2-I-028, C2-B-117), so each line break in the value of a key, an id or the title of a `<pre>` (C2-M-030) is one space, and each such value is reported once with `import-whitespace-normalized`.",
+   "summary": "a line break in an HTML id is a space (carve#7519)",
+   "kind": "import",
+   "html": "<p id=\"a\nb\">x</p>",
+   "options": {},
+   "expected": {
+    "carve": "{id=\"a b\"}\nx\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "line": 1,
+      "column": 1
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2935",
+   "clauses": [
+    "C2-M-052",
+    "C2-M-020"
+   ],
+   "why": "C2-M-052: An attribute block and a code fence opener stand on one line (C2-I-028, C2-B-117), so each line break in the value of a key, an id or the title of a `<pre>` (C2-M-030) is one space, and each such value is reported once with `import-whitespace-normalized`.",
+   "summary": "two HTML attribute values with line breaks are reported one by one (carve#7519)",
+   "kind": "import",
+   "html": "<p>x <span data-a=\"a\nb\" data-b=\"c\n\nd\">t</span></p>",
+   "options": {},
+   "expected": {
+    "carve": "x [t]{data-a=\"a b\" data-b=\"c  d\"}\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "line": 1,
+      "column": 6
+     },
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "line": 1,
+      "column": 6
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2936",
+   "clauses": [
+    "C2-M-052",
+    "C2-M-020"
+   ],
+   "why": "C2-M-052: An attribute block and a code fence opener stand on one line (C2-I-028, C2-B-117), so each line break in the value of a key, an id or the title of a `<pre>` (C2-M-030) is one space, and each such value is reported once with `import-whitespace-normalized`.",
+   "summary": "a line break in the title of an HTML code block is a space (carve#7519)",
+   "kind": "import",
+   "html": "<pre title=\"a\nb\"><code>x</code></pre>",
+   "options": {},
+   "expected": {
+    "carve": "``` \"a b\"\nx\n```\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint",
+      "line": 1,
+      "column": 1
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2937",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "carve#7519: a line break in a Markdown link title is a space, and the file imports",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "gfm",
+    "-"
+   ],
+   "stdin": "x [t](/o \"a\nb\")\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "x [t](/o \"a b\")\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "GFM import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2938",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "carve#7519: a line break in the title of a Markdown definition is a space, and the file imports",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "gfm",
+    "-"
+   ],
+   "stdin": "[l]: /u \"a\nb\"\n\n![l]\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "![l](/u \"a b\")\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "GFM import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2939",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "markup-carve/carve-js#6183: an HTML block of a CRLF Markdown file holds line feeds",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "markdown",
+    "-"
+   ],
+   "stdin": "a\r\n\r\n<div>\r\nb\r\n</div>\r\n\r\nc\r\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "a\n\n```=html\n<div>\nb\n</div>\n```\n\nc\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Markdown import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2940",
+   "clauses": [
+    "C2-T-003"
+   ],
+   "why": "C2-T-003: Outside this specification are the Markdown, GFM and Djot importers of the reference engine",
+   "summary": "markup-carve/carve-js#6183: an HTML block in a quote of a CRLF file holds line feeds",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "gfm",
+    "-"
+   ],
+   "stdin": "> <div>\r\n> b\r\n> </div>\r\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "> ```=html\n> <div>\n> b\n> </div>\n> ```\n",
+    "stderrCategory": null
+   },
+   "engineLocal": "Markdown import is outside the core specification under C2-T-003; the ticket Expected applies to engines that offer this importer.",
+   "from": []
+  },
+  {
+   "id": "CC-2922",
+   "clauses": [
+    "C2-M-023",
+    "C2-B-197"
+   ],
+   "why": "C2-M-023: A block image is one line (C2-B-197), so a paragraph of one image whose `alt` holds a line feed is an ordinary paragraph, also where C2-M-013 gives it. C2-B-197: An image whose form runs over a line ending is not such a line.",
+   "summary": "an HTML image alone in its paragraph keeps the line break of its alt text (carve#7516)",
+   "kind": "import",
+   "html": "<p>a</p><p><img src=\"/o\" alt=\"a\nb\"></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "a"
+       }
+      ]
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "image",
+        "src": "/o",
+        "alt": "a\nb"
+       }
+      ]
+     }
+    ],
+    "carve": "a\n\n![a\nb](/o)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2923",
+   "clauses": [
+    "C2-M-023",
+    "C2-M-013"
+   ],
+   "why": "C2-M-023: A block image is one line (C2-B-197), so a paragraph of one image whose `alt` holds a line feed is an ordinary paragraph, also where C2-M-013 gives it.",
+   "summary": "an image run with a wrapped alt text gives one paragraph per image (carve#7516)",
+   "kind": "import",
+   "html": "<img src=\"/o\" alt=\"a\nb\"><img src=\"/p\" alt=\"c\">",
+   "options": {},
+   "expected": {
+    "carve": "![a\nb](/o)\n\n![c](/p)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2924",
+   "clauses": [
+    "C2-M-050",
+    "C2-M-117"
+   ],
+   "why": "C2-M-050: In the `alt`, the spaces and tabs at a line edge are removed as C2-M-117 removes them in a math value, and a run of line feeds is one line feed, since a paragraph holds no blank line; this is reported with `import-whitespace-normalized`.",
+   "summary": "the indentation of a wrapped alt text is removed (carve#7516)",
+   "kind": "import",
+   "html": "<p>x <img src=\"/o\" alt=\"a \n    b\"> y</p>",
+   "options": {},
+   "expected": {
+    "carve": "x ![a\nb](/o) y\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2925",
+   "clauses": [
+    "C2-M-050"
+   ],
+   "why": "C2-M-050: In the `alt`, the spaces and tabs at a line edge are removed as C2-M-117 removes them in a math value, and a run of line feeds is one line feed, since a paragraph holds no blank line; this is reported with `import-whitespace-normalized`.",
+   "summary": "a blank line in an alt text is removed (carve#7516)",
+   "kind": "import",
+   "html": "<p><img src=\"/o\" alt=\"a\n\nb\"></p>",
+   "options": {},
+   "expected": {
+    "carve": "![a\nb](/o)\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2926",
+   "clauses": [
+    "C2-M-043",
+    "C2-B-197"
+   ],
+   "why": "C2-M-043: Only a block image takes a caption (C2-B-197), so in a `<figure>` with a `<figcaption>` whose one block is a paragraph of one image, each line feed in its `alt` is one space, reported with `import-whitespace-normalized`, and the block is an image paragraph.",
+   "summary": "the wrapped alt text of a captioned image is written on one line (carve#7516)",
+   "kind": "import",
+   "html": "<figure><img src=\"/o\" alt=\"a\nb\"><figcaption>C</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "![a b](/o)\n^ C\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2927",
+   "clauses": [
+    "C2-M-043",
+    "C2-M-023"
+   ],
+   "why": "C2-M-043: In a `<figure>` with no `<figcaption>` that paragraph keeps its line feeds, and the figure is that block as above.",
+   "summary": "a figure without a caption keeps the wrapped alt text (carve#7516)",
+   "kind": "import",
+   "html": "<figure class=\"w\"><img src=\"/o\" alt=\"a\nb\"></figure>",
+   "options": {},
+   "expected": {
+    "carve": "{.w}\n![a\nb](/o)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2928",
+   "clauses": [
+    "C2-M-038"
+   ],
+   "why": "C2-M-038: So does each line feed in the `alt` of an image in it, reported in the same way.",
+   "summary": "the wrapped alt text of an image in a table cell is written on one line (carve#7516)",
+   "kind": "import",
+   "html": "<table><tr><th>h</th></tr><tr><td><img src=\"/o\" alt=\"a\nb\"></td></tr></table>",
+   "options": {},
+   "expected": {
+    "carve": "|= h |\n| ![a b](/o) |\n",
+    "diagnostics": [
+     {
+      "code": "import-whitespace-normalized",
+      "channel": "render-loss",
+      "severity": "hint"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2941",
+   "clauses": [
+    "C2-T-008"
+   ],
+   "why": "C2-T-008: A flag that the table of its command does not list is refused with the category `usage`, unless the engine offers it as a further flag (C2-T-003).",
+   "summary": "carve-php#6538: fmt does not take --rules",
+   "kind": "cli",
+   "files": {
+    "b.crv": {
+     "text": "x <b> y\n"
+    }
+   },
+   "args": [
+    "fmt",
+    "--rules",
+    "{\"bare-html-tag\":\"off\"}",
+    "b.crv"
+   ],
+   "options": {},
+   "expected": {
+    "status": 2,
+    "stderrCategory": "usage"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2942",
+   "clauses": [
+    "C2-T-008"
+   ],
+   "why": "C2-T-008: A flag that the table of its command does not list is refused with the category `usage`, unless the engine offers it as a further flag (C2-T-003).",
+   "summary": "carve-php#6538: lint does not take --url-policy",
+   "kind": "cli",
+   "files": {
+    "b.crv": {
+     "text": "x <b> y\n"
+    }
+   },
+   "args": [
+    "lint",
+    "--url-policy",
+    "{}",
+    "b.crv"
+   ],
+   "options": {},
+   "expected": {
+    "status": 2,
+    "stderrCategory": "usage"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2943",
+   "clauses": [
+    "C2-W-002"
+   ],
+   "why": "C2-W-002: For every document `x` that the writer does not refuse (C2-W-016, C2-W-133), `parse(fmt(x)) == parse(x)` under the tree equality of the AST document (C2-A-161, C2-A-162).",
+   "summary": "a parenthesis behind a shortcut reference keeps its backslash (carve-js#6143)",
+   "kind": "format",
+   "input": "See the [guide]\\(new in 2.0) first.\n\n[guide]: /guide\n",
+   "options": {},
+   "expected": {
+    "carve": "See the [guide]\\(new in 2.0) first.\n\n[guide]: /guide\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2944",
+   "clauses": [
+    "C2-W-002"
+   ],
+   "why": "C2-W-002: For every document `x` that the writer does not refuse (C2-W-016, C2-W-133), `parse(fmt(x)) == parse(x)` under the tree equality of the AST document (C2-A-161, C2-A-162).",
+   "summary": "a parenthesis behind a shortcut reference that nothing closes keeps its backslash (carve-js#6143)",
+   "kind": "format",
+   "input": "[guide]\\(a\n\n[guide]: /guide\n",
+   "options": {},
+   "expected": {
+    "carve": "[guide]\\(a\n\n[guide]: /guide\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2945",
+   "clauses": [
+    "C2-W-002"
+   ],
+   "why": "C2-W-002: For every document `x` that the writer does not refuse (C2-W-016, C2-W-133), `parse(fmt(x)) == parse(x)` under the tree equality of the AST document (C2-A-161, C2-A-162).",
+   "summary": "a parenthesis behind a collapsed reference takes no backslash (carve-js#6143)",
+   "kind": "format",
+   "input": "[guide][]\\(a)\n\n[guide]: /guide\n",
+   "options": {},
+   "expected": {
+    "carve": "[guide][](a)\n\n[guide]: /guide\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2946",
+   "clauses": [
+    "C2-W-002"
+   ],
+   "why": "C2-W-002: For every document `x` that the writer does not refuse (C2-W-016, C2-W-133), `parse(fmt(x)) == parse(x)` under the tree equality of the AST document (C2-A-161, C2-A-162).",
+   "summary": "a bracket behind a shortcut reference keeps its backslash at the end of a table cell (carve#7534)",
+   "kind": "format",
+   "input": "| [guide]\\[a] | b |\n\n[guide]: /guide\n",
+   "options": {},
+   "expected": {
+    "carve": "| [guide]\\[a] | b |\n\n[guide]: /guide\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2947",
+   "clauses": [
+    "C2-W-002"
+   ],
+   "why": "C2-W-002: For every document `x` that the writer does not refuse (C2-W-016, C2-W-133), `parse(fmt(x)) == parse(x)` under the tree equality of the AST document (C2-A-161, C2-A-162).",
+   "summary": "a strong that starts with a shortcut reference and a colon does not read as an abbreviation definition (carve-js#6143)",
+   "kind": "format",
+   "input": "*[guide]\\: x* y\n\n[guide]: /guide\n",
+   "options": {},
+   "expected": {
+    "carve": "{*[guide]: x*} y\n\n[guide]: /guide\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2948",
+   "clauses": [
+    "C2-M-052",
+    "C2-I-030"
+   ],
+   "why": "C2-M-052: A `lang` whose value is no language tag by C2-I-030, such as `en_US`, is a key as well, since the language part cannot hold it (C2-A-037).",
+   "summary": "a lang that is no language tag is the key lang (carve#7533)",
+   "kind": "import",
+   "html": "<p>x <span lang=\"en_US\">t</span></p>\n<p lang=\"en_US\">y</p>",
+   "options": {},
+   "expected": {
+    "carve": "x [t]{lang=en_US}\n\n{lang=en_US}\ny\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2949",
+   "clauses": [
+    "C2-M-052",
+    "C2-I-030"
+   ],
+   "why": "C2-M-052: A `lang` whose value is no language tag by C2-I-030, such as `en_US`, is a key as well, since the language part cannot hold it (C2-A-037).",
+   "summary": "the key lang stands among the keys, and a language tag stays the language part (carve#7533)",
+   "kind": "import",
+   "html": "<p title=\"t\" lang=\"C.UTF-8\" id=\"i\">x</p>\n<p title=\"t\" lang=\"de-CH\">y</p>",
+   "options": {},
+   "expected": {
+    "carve": "{#i title=t lang=C.UTF-8}\nx\n\n{:de-CH title=t}\ny\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2950",
+   "clauses": [
+    "C2-M-043",
+    "C2-M-052"
+   ],
+   "why": "C2-M-043: an id, a key, a `lang`, as the language part or as a key, or a `dir` of the block element replaces that of the figure, which is dropped and reported with `import-attribute-dropped`",
+   "summary": "a language tag of a block replaces the key lang of its figure (carve#7533)",
+   "kind": "import",
+   "html": "<figure lang=\"en_US\"><blockquote lang=\"de\"><p>x</p></blockquote><figcaption>c</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "{:de}\n> x\n^ c\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2951",
+   "clauses": [
+    "C2-M-043",
+    "C2-M-052"
+   ],
+   "why": "C2-M-043: an id, a key, a `lang`, as the language part or as a key, or a `dir` of the block element replaces that of the figure, which is dropped and reported with `import-attribute-dropped`",
+   "summary": "the key lang of a block replaces the language part of its figure (carve#7533)",
+   "kind": "import",
+   "html": "<figure lang=\"de\"><blockquote lang=\"en_US\"><p>x</p></blockquote><figcaption>c</figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "{lang=en_US}\n> x\n^ c\n",
+    "diagnostics": [
+     {
+      "code": "import-attribute-dropped"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2952",
+   "clauses": [
+    "C2-L-049",
+    "C2-W-076"
+   ],
+   "why": "C2-L-049: `rawRef` starts at the opening bracket, without the `!` of an image, and ends at the bracket that closes the reference, without an attribute block. C2-W-076: An attribute block of an inline host is written glued to the host, as one block in the order of C2-W-048.",
+   "summary": "a bracket and a brace in an attribute value do not end the label of a reference, so its attributes are written once (carve-rs#5366)",
+   "kind": "format",
+   "input": "[x][no]{.c}{a=b]{d=e}\n",
+   "options": {},
+   "expected": {
+    "carve": "[x][no]{.c a=b]{d=e}\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2953",
+   "clauses": [
+    "C2-L-049",
+    "C2-W-076"
+   ],
+   "why": "C2-L-049: `rawRef` starts at the opening bracket, without the `!` of an image, and ends at the bracket that closes the reference, without an attribute block. C2-W-076: An attribute block of an inline host is written glued to the host, as one block in the order of C2-W-048.",
+   "summary": "the attributes of a reference image with brackets in its alt text and in an attribute value are written once (carve-rs#5366)",
+   "kind": "format",
+   "input": "![`]{`][no]{.c}{a=b]{d=e}\n",
+   "options": {},
+   "expected": {
+    "carve": "![`]{`][no]{.c a=b]{d=e}\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2954",
+   "clauses": [
+    "C2-T-034",
+    "C2-M-004"
+   ],
+   "why": "C2-T-034: Nor does the `field-unspellable` entry of the `lang` or `dir` of the document node (C2-M-004), although it is a writer loss of C2-W-134.",
+   "summary": "a whole HTML page with a lang on html imports, and the lang is reported (carve#7545)",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "html",
+    "-"
+   ],
+   "stdin": "<!doctype html>\n<html lang=\"de\"><head><title>T</title></head><body><p>y</p></body></html>\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "y\n",
+    "stderrCategory": null,
+    "stderrDiagnostics": [
+     {
+      "code": "import-element-dropped",
+      "file": "<stdin>",
+      "line": 1,
+      "column": 1,
+      "severity": "warning"
+     },
+     {
+      "code": "import-element-dropped",
+      "file": "<stdin>",
+      "line": 2,
+      "column": 17,
+      "severity": "warning"
+     },
+     {
+      "code": "field-unspellable",
+      "file": "<stdin>",
+      "severity": "warning"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2955",
+   "clauses": [
+    "C2-T-034",
+    "C2-M-004"
+   ],
+   "why": "C2-T-034: with `--strict-losses` a loss of either fails the file with the category `render-loss` and writes no source",
+   "summary": "the same page fails under strict losses (carve#7545)",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "html",
+    "--strict-losses",
+    "-"
+   ],
+   "stdin": "<!doctype html>\n<html lang=\"de\"><head><title>T</title></head><body><p>y</p></body></html>\n",
+   "options": {},
+   "expected": {
+    "status": 1,
+    "stdout": "",
+    "stderrCategory": "render-loss"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2956",
+   "clauses": [
+    "C2-T-034",
+    "C2-M-004"
+   ],
+   "why": "C2-T-034: Nor does the `field-unspellable` entry of the `lang` or `dir` of the document node (C2-M-004), although it is a writer loss of C2-W-134.",
+   "summary": "a page with a lang and a dir on html and on body imports (carve#7545)",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "html",
+    "-"
+   ],
+   "stdin": "<html lang=\"en\" dir=\"rtl\"><body lang=\"de\" dir=\"ltr\"><p>y</p></body></html>\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "y\n",
+    "stderrCategory": null,
+    "stderrDiagnostics": [
+     {
+      "code": "field-unspellable",
+      "file": "<stdin>",
+      "severity": "warning"
+     },
+     {
+      "code": "field-unspellable",
+      "file": "<stdin>",
+      "severity": "warning"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2957",
+   "clauses": [
+    "C2-T-034",
+    "C2-M-037"
+   ],
+   "why": "C2-T-034: Without it, a writer loss of C2-W-134 fails the file with the category `writer-refused`.",
+   "summary": "another writer loss still refuses a page with a lang (carve#7545)",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "html",
+    "-"
+   ],
+   "stdin": "<html lang=\"en\"><body><table><tr><th>A</th><th scope=\"row\">B</th></tr><tr><td>1</td><td>2</td></tr></table></body></html>\n",
+   "options": {},
+   "expected": {
+    "status": 1,
+    "stdout": "",
+    "stderrCategory": "writer-refused",
+    "stderrDiagnostics": [
+     {
+      "code": "field-unspellable",
+      "file": "<stdin>",
+      "severity": "warning"
+     },
+     {
+      "code": "field-unspellable",
+      "file": "<stdin>",
+      "severity": "warning"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2958",
+   "clauses": [
+    "C2-T-034",
+    "C2-M-004"
+   ],
+   "why": "C2-T-034: with `--strict-losses` a loss of either fails the file with the category `render-loss` and writes no source",
+   "summary": "a document lang alone fails the file under strict losses (carve#7545)",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "html",
+    "--strict-losses",
+    "-"
+   ],
+   "stdin": "<html lang=\"de\"><body><p>y</p></body></html>\n",
+   "options": {},
+   "expected": {
+    "status": 1,
+    "stdout": "",
+    "stderrCategory": "render-loss"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2959",
+   "clauses": [
+    "C2-T-034",
+    "C2-M-004"
+   ],
+   "why": "C2-T-034: Nor does the `field-unspellable` entry of the `lang` or `dir` of the document node (C2-M-004), although it is a writer loss of C2-W-134.",
+   "summary": "a page with a dir alone imports, and the dir is reported (carve#7545)",
+   "kind": "cli",
+   "args": [
+    "import",
+    "--from",
+    "html",
+    "-"
+   ],
+   "stdin": "<html dir=\"rtl\"><body><p>y</p></body></html>\n",
+   "options": {},
+   "expected": {
+    "status": 0,
+    "stdout": "y\n",
+    "stderrCategory": null,
+    "stderrDiagnostics": [
+     {
+      "code": "field-unspellable",
+      "file": "<stdin>",
+      "severity": "warning"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2960",
+   "clauses": [
+    "C2-X-051"
+   ],
+   "why": "C2-X-051: If the engine cannot prepare a claim's canonical source record because the writer reports a loss (C2-W-134) or refuses a repair (C2-W-133), the engine retains the core node and reports `extension-transform-failed` naming the extension.",
+   "summary": "a glossary term that is also an abbreviation is claimed (carve#7541)",
+   "kind": "render",
+   "input": "*[API]: exp\n\nSee :term[API].\n",
+   "options": {
+    "extensions": [
+     "carve.term"
+    ],
+    "renderers": {
+     "carve.term": "standard"
+    }
+   },
+   "expected": {
+    "html": "<p>See <span class=\"term\"><abbr title=\"exp\">API</abbr></span>.</p>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2961",
+   "clauses": [
+    "C2-X-051"
+   ],
+   "why": "C2-X-051: If the engine cannot prepare a claim's canonical source record because the writer reports a loss (C2-W-134) or refuses a repair (C2-W-133), the engine retains the core node and reports `extension-transform-failed` naming the extension.",
+   "summary": "a citation key that is also an abbreviation is claimed (carve#7541)",
+   "kind": "render",
+   "input": "*[doe]: exp\n\nSee :cite[doe].\n\n::: references\n:: doe\n: Doe.\n:::\n",
+   "options": {
+    "extensions": [
+     "carve.cite"
+    ],
+    "renderers": {
+     "carve.cite": "standard"
+    }
+   },
+   "expected": {
+    "html": "<p>See [<a href=\"#ref-doe\" data-cite-key=\"doe\">1</a>].</p>\n<div class=\"references\">\n  <ol class=\"references\">\n    <li id=\"ref-doe\">Doe.</li>\n  </ol>\n</div>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2962",
+   "clauses": [
+    "C2-X-051"
+   ],
+   "why": "C2-X-051: If the engine cannot prepare a claim's canonical source record because the writer reports a loss (C2-W-134) or refuses a repair (C2-W-133), the engine retains the core node and reports `extension-transform-failed` naming the extension.",
+   "summary": "a wiki page name that is also an abbreviation is claimed (carve#7541)",
+   "kind": "render",
+   "input": "*[API]: exp\n\n:wiki[API]\n",
+   "options": {
+    "extensions": [
+     "carve.wiki"
+    ]
+   },
+   "expected": {
+    "html": "<p>API</p>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2963",
+   "clauses": [
+    "C2-X-026",
+    "C2-X-027"
+   ],
+   "why": "C2-X-026: For a div, `source.title` is the canonical Carve spelling of the title as it stands between the quotes of the opener (C2-B-120). C2-X-027: A Carve writer with a source record writes the canonical `:name[body]`, `::name[body]`, colon-run div or fenced code block form under C2-W-039 and C2-W-040",
+   "summary": "the title of a claimed details div keeps its markup (carve#7558)",
+   "kind": "format",
+   "input": "::: details \"The *big* one\"\nx\n:::\n\n::: details \"The `code` in [docs](https://example.com)\"\nx\n:::\n",
+   "options": {
+    "extensions": [
+     "carve.details"
+    ]
+   },
+   "expected": {
+    "carve": "::: details \"The *big* one\"\nx\n:::\n\n::: details \"The `code` in [docs](https://example.com)\"\nx\n:::\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2964",
+   "clauses": [
+    "C2-X-026",
+    "C2-X-027"
+   ],
+   "why": "C2-X-026: For a div, `source.title` is the canonical Carve spelling of the title as it stands between the quotes of the opener (C2-B-120). C2-X-027: A Carve writer with a source record writes the canonical `:name[body]`, `::name[body]`, colon-run div or fenced code block form under C2-W-039 and C2-W-040",
+   "summary": "the title of a claimed spoiler or tab keeps its markup (carve#7558)",
+   "kind": "format",
+   "input": "::: spoiler \"The *big* one\"\nx\n:::\n\n:::: tabs\n::: tab \"The `code`\"\nx\n:::\n::::\n",
+   "options": {
+    "extensions": [
+     "carve.spoilerBlock",
+     "carve.tabs"
+    ]
+   },
+   "expected": {
+    "carve": "::: spoiler \"The *big* one\"\nx\n:::\n\n:::: tabs\n::: tab \"The `code`\"\nx\n:::\n::::\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2965",
+   "clauses": [
+    "C2-X-026",
+    "C2-X-027"
+   ],
+   "why": "C2-X-026: For a div, `source.title` is the canonical Carve spelling of the title as it stands between the quotes of the opener (C2-B-120). C2-X-027: A Carve writer with a source record writes the canonical `:name[body]`, `::name[body]`, colon-run div or fenced code block form under C2-W-039 and C2-W-040",
+   "summary": "the title of a claimed div keeps an abbreviation, an apostrophe and an escaped quote (carve#7558)",
+   "kind": "format",
+   "input": "*[API]: Application Programming Interface\n\n::: details \"The API\"\nx\n:::\n\n::: details \"It's a \\\"test\\\" -- or not\"\nx\n:::\n",
+   "options": {
+    "extensions": [
+     "carve.details"
+    ]
+   },
+   "expected": {
+    "carve": "*[API]: Application Programming Interface\n\n::: details \"The API\"\nx\n:::\n\n::: details \"It's a \\\"test\\\" -- or not\"\nx\n:::\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2966",
+   "clauses": [
+    "C2-X-027"
+   ],
+   "why": "C2-X-027: A Carve writer with a source record writes the canonical `:name[body]`, `::name[body]`, colon-run div or fenced code block form under C2-W-039 and C2-W-040",
+   "summary": "a claimed div with no content is written as the empty div (carve#7558)",
+   "kind": "format",
+   "input": "::: details \"More\"\n\n:::\n",
+   "options": {
+    "extensions": [
+     "carve.details"
+    ]
+   },
+   "expected": {
+    "carve": "::: details \"More\"\n\n:::\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2967",
+   "clauses": [
+    "C2-X-024",
+    "C2-X-026"
+   ],
+   "why": "C2-X-026: For a div, `source.title` is the canonical Carve spelling of the title as it stands between the quotes of the opener (C2-B-120).",
+   "summary": "the source record of a claimed div holds the spelling of its title (carve#7558)",
+   "kind": "parse",
+   "input": "::: details \"The *big* one\"\nx\n:::\n",
+   "options": {
+    "extensions": [
+     "carve.details"
+    ]
+   },
+   "expected": {
+    "children": [
+     {
+      "type": "block_extension",
+      "name": "carve.details",
+      "version": "1",
+      "children": [],
+      "slots": {
+       "title": [
+        {
+         "type": "text",
+         "value": "The "
+        },
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "value": "big"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "value": " one"
+        }
+       ],
+       "body": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "x"
+          }
+         ]
+        }
+       ]
+      },
+      "fallback": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "strong",
+          "children": [
+           {
+            "type": "text",
+            "value": "The "
+           },
+           {
+            "type": "strong",
+            "children": [
+             {
+              "type": "text",
+              "value": "big"
+             }
+            ]
+           },
+           {
+            "type": "text",
+            "value": " one"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "x"
+         }
+        ]
+       }
+      ],
+      "source": {
+       "form": "div",
+       "name": "details",
+       "body": "x\n",
+       "title": "The *big* one"
+      }
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2968",
+   "clauses": [
+    "C2-X-023",
+    "C2-X-026"
+   ],
+   "why": "C2-X-023: A writer without the extension writes that source form only when the written text parses back to one core node of that form and name",
+   "summary": "a writer without the extension writes the title markup of a source record (carve#7558)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "2.0",
+    "children": [
+     {
+      "type": "block_extension",
+      "name": "carve.details",
+      "version": "1",
+      "children": [],
+      "slots": {
+       "title": [
+        {
+         "type": "text",
+         "value": "The "
+        },
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "value": "big"
+          }
+         ]
+        },
+        {
+         "type": "text",
+         "value": " one"
+        }
+       ],
+       "body": [
+        {
+         "type": "paragraph",
+         "children": [
+          {
+           "type": "text",
+           "value": "x"
+          }
+         ]
+        }
+       ]
+      },
+      "fallback": [
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "strong",
+          "children": [
+           {
+            "type": "text",
+            "value": "The "
+           },
+           {
+            "type": "strong",
+            "children": [
+             {
+              "type": "text",
+              "value": "big"
+             }
+            ]
+           },
+           {
+            "type": "text",
+            "value": " one"
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "type": "paragraph",
+        "children": [
+         {
+          "type": "text",
+          "value": "x"
+         }
+        ]
+       }
+      ],
+      "source": {
+       "form": "div",
+       "name": "details",
+       "body": "x\n",
+       "title": "The *big* one"
+      }
+     }
+    ],
+    "extensions": [
+     {
+      "name": "carve.details",
+      "version": "1",
+      "required": false,
+      "slots": [
+       "title",
+       "body"
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "::: details \"The *big* one\"\nx\n:::\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2979",
+   "clauses": [
+    "C2-W-097"
+   ],
+   "why": "C2-W-097: At the start of each later line of alt text, a list marker with content takes the escape of a text list marker: the bullet or bare dot takes a backslash before it, and an ordered marker takes one before its delimiter, as `- a` becomes `\\- a` and `1. a` becomes `1\\. a`.",
+   "summary": "HTML import keeps a list marker at the start of a continued image alt (carve#7523)",
+   "kind": "import",
+   "html": "<ul><li>x <img src=\"/o\" alt=\"a\n- b\"> y</li></ul>",
+   "options": {},
+   "expected": {
+    "carve": "- x ![a\n  \\- b](/o) y\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2972",
+   "clauses": [
+    "C2-X-082",
+    "C2-X-027"
+   ],
+   "why": "C2-X-082: The Carve writer writes the caption line below the source form of C2-X-027",
+   "summary": "the caption of a claimed fence is written back (carve-js#6204)",
+   "kind": "format",
+   "input": "{#f .w}\n```mermaid\nA --> B\n```\n^ Figure #: A *diagram*\n",
+   "options": {
+    "extensions": [
+     "carve.fencedRender.mermaid"
+    ]
+   },
+   "expected": {
+    "carve": "{#f .w}\n```mermaid\nA --> B\n```\n^ Figure #: A *diagram*\n"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2973",
+   "clauses": [
+    "C2-X-082",
+    "C2-H-062",
+    "C2-H-063"
+   ],
+   "why": "C2-X-082: The HTML renderer writes the `<figure>` and the `<figcaption>` of C2-H-062 to C2-H-065, with the output of the registered renderer in place of the `<pre>`.",
+   "summary": "a captioned fence keeps its figure, its number and its reference (carve-js#6204)",
+   "kind": "render",
+   "input": "{#f .w}\n```mermaid\nA --> B\n```\n^ Figure #: A *diagram*\n\nSee </#f>.\n",
+   "options": {
+    "extensions": [
+     "carve.fencedRender.mermaid"
+    ],
+    "renderers": {
+     "carve.fencedRender.mermaid": "standard"
+    }
+   },
+   "expected": {
+    "html": "<figure id=\"f\" class=\"w\">\n  <pre class=\"mermaid\" role=\"img\" aria-label=\"mermaid\">A --> B</pre>\n  <figcaption>Figure 1: A <strong>diagram</strong></figcaption>\n</figure>\n<p>See <a href=\"#f\">Figure 1</a>.</p>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2974",
+   "clauses": [
+    "C2-X-082",
+    "C2-H-062",
+    "C2-H-063"
+   ],
+   "why": "C2-X-082: The HTML renderer writes the `<figure>` and the `<figcaption>` of C2-H-062 to C2-H-065, with the output of the registered renderer in place of the `<pre>`.",
+   "summary": "a captioned fence keeps its figure and its number (carve-js#6204)",
+   "kind": "render",
+   "input": "```math\ny=2\n```\n^ Equation #: fenced\n",
+   "options": {
+    "extensions": [
+     "carve.mathBlock"
+    ],
+    "renderers": {
+     "carve.mathBlock": "standard"
+    }
+   },
+   "expected": {
+    "html": "<figure>\n  <div class=\"math display\" role=\"math\">\\[y=2\\]</div>\n  <figcaption>Equation 1: fenced</figcaption>\n</figure>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2975",
+   "clauses": [
+    "C2-X-082",
+    "C2-H-062",
+    "C2-H-063"
+   ],
+   "why": "C2-X-082: The HTML renderer writes the `<figure>` and the `<figcaption>` of C2-H-062 to C2-H-065, with the output of the registered renderer in place of the `<pre>`.",
+   "summary": "a captioned fence keeps its figure (carve-js#6204)",
+   "kind": "render",
+   "input": "```chart\n{\"a\":1}\n```\n^ A chart\n",
+   "options": {
+    "extensions": [
+     "carve.fencedRender.chart"
+    ],
+    "renderers": {
+     "carve.fencedRender.chart": "standard"
+    }
+   },
+   "expected": {
+    "html": "<figure>\n  <div class=\"chart\" role=\"img\" aria-label=\"chart\"><script type=\"application/json\">{\"a\":1}</script></div>\n  <figcaption>A chart</figcaption>\n</figure>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2976",
+   "clauses": [
+    "C2-X-082",
+    "C2-H-062",
+    "C2-H-063"
+   ],
+   "why": "C2-X-082: The HTML renderer writes the `<figure>` and the `<figcaption>` of C2-H-062 to C2-H-065, with the output of the registered renderer in place of the `<pre>`.",
+   "summary": "captioned fences are the panels of their figure group (carve-js#6204)",
+   "kind": "render",
+   "input": "::: figure\n{#p}\n```mermaid\nx\n```\n^ one\n\n```mermaid\ny\n```\n^ two\n:::\n^ Figure #: all\n\n</#p>\n",
+   "options": {
+    "extensions": [
+     "carve.fencedRender.mermaid"
+    ],
+    "renderers": {
+     "carve.fencedRender.mermaid": "standard"
+    }
+   },
+   "expected": {
+    "html": "<figure class=\"carve-figure-group\">\n  <figure id=\"p\" class=\"carve-figure-panel\">\n    <pre class=\"mermaid\" role=\"img\" aria-label=\"mermaid\">x</pre>\n    <figcaption>one</figcaption>\n  </figure>\n  <figure class=\"carve-figure-panel\">\n    <pre class=\"mermaid\" role=\"img\" aria-label=\"mermaid\">y</pre>\n    <figcaption>two</figcaption>\n  </figure>\n  <figcaption>Figure 1: all</figcaption>\n</figure>\n<p><a href=\"#p\">Figure 1a</a></p>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2977",
+   "clauses": [
+    "C2-X-082",
+    "C2-H-062",
+    "C2-H-063"
+   ],
+   "why": "C2-X-082: The HTML renderer writes the `<figure>` and the `<figcaption>` of C2-H-062 to C2-H-065, with the output of the registered renderer in place of the `<pre>`.",
+   "summary": "static mode without a build function writes the figure of the core code block (carve-js#6204)",
+   "kind": "render",
+   "input": "{#f .w}\n```mermaid\nx\n```\n^ Figure #: cap\n",
+   "options": {
+    "extensions": [
+     "carve.fencedRender.mermaid"
+    ],
+    "renderers": {
+     "carve.fencedRender.mermaid": "standard"
+    },
+    "mode": "static"
+   },
+   "expected": {
+    "html": "<figure id=\"f\" class=\"w\">\n  <pre><code class=\"language-mermaid\">x\n</code></pre>\n  <figcaption>Figure 1: cap</figcaption>\n</figure>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2978",
+   "clauses": [
+    "C2-X-082",
+    "C2-H-062",
+    "C2-H-063"
+   ],
+   "why": "C2-X-082: The HTML renderer writes the `<figure>` and the `<figcaption>` of C2-H-062 to C2-H-065, with the output of the registered renderer in place of the `<pre>`.",
+   "summary": "a captioned fence keeps alt on the image and gives its other attributes to the figure (carve-js#6204)",
+   "kind": "render",
+   "input": "{#i alt=\"Alt\" data-x=1}\n```img\n<svg/>\n```\n^ Figure #: cap\n",
+   "options": {
+    "extensions": [
+     "carve.imgFence.img"
+    ],
+    "renderers": {
+     "carve.imgFence.img": "standard"
+    }
+   },
+   "expected": {
+    "html": "<figure id=\"i\" data-x=\"1\">\n  <img src=\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%2F%3E\" alt=\"Alt\">\n  <figcaption>Figure 1: cap</figcaption>\n</figure>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2969",
+   "clauses": [
+    "C2-N-053",
+    "C2-N-055"
+   ],
+   "why": "C2-N-053: The file of a node is the file whose parse produced it: the top-level document, or the included file of the nearest expanded include around the node. C2-N-055: A footnote reference and an abbreviation look up their definition the same way: their own file first, then outward to the top-level document.",
+   "summary": "two expansions of one file give each footnote its own number and backlink (carve-php#6605)",
+   "kind": "render",
+   "input": "{{ n.crv }}\n\n{{ n.crv }}\n",
+   "files": {
+    "n.crv": {
+     "text": "x[^n]\n\n[^n]: Note.\n"
+    }
+   },
+   "options": {},
+   "expected": {
+    "html": "<p>x<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<p>x<a id=\"fnref2\" href=\"#fn2\" role=\"doc-noteref\"><sup>2</sup></a></p>\n<section role=\"doc-endnotes\" aria-label=\"Footnotes\">\n  <hr>\n  <ol>\n    <li id=\"fn1\">\n      <p>Note.<a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a></p>\n    </li>\n    <li id=\"fn2\">\n      <p>Note.<a href=\"#fnref2\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a></p>\n    </li>\n  </ol>\n</section>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2996",
+   "clauses": [
+    "C2-X-006"
+   ],
+   "why": "C2-X-006: An inline matcher claims `:name[content]{attributes}` under C2-I-094 by its source name.",
+   "summary": "inline matchers claim title and caption content (carve-php#6603)",
+   "kind": "render",
+   "input": "::: note \"Title :spoiler[a]\"\nBody :spoiler[b]\n:::\n\n![i](a.png)\n^ Caption :spoiler[c]\n",
+   "options": {
+    "extensions": [
+     "carve.spoiler",
+     "carve.spoilerBlock"
+    ],
+    "renderers": {
+     "carve.spoiler": "standard",
+     "carve.spoilerBlock": "standard"
+    }
+   },
+   "expected": {
+    "html": "<aside class=\"admonition note\" aria-labelledby=\"adm-1\">\n  <p class=\"admonition-title\" id=\"adm-1\">Title <span class=\"spoiler\">a</span></p>\n  <p>Body <span class=\"spoiler\">b</span></p>\n</aside>\n<figure>\n  <img src=\"a.png\" alt=\"i\">\n  <figcaption>Caption <span class=\"spoiler\">c</span></figcaption>\n</figure>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2980",
+   "clauses": [
+    "C2-M-043",
+    "C2-M-068"
+   ],
+   "why": "C2-M-068: The importer returns a tree that the 0.2 reader accepts and that the writer can spell wherever the HTML holds a fact Carve can hold.",
+   "summary": "an image-only figure caption imports without an unspellable role (carve-js#6181)",
+   "kind": "import",
+   "html": "<figure><img src=\"/i\" alt=\"i\"><figcaption><img src=\"/u\" alt=\"r\"></figcaption></figure>",
+   "options": {},
+   "expected": {
+    "carve": "![i](/i)\n^ ![r](/u)\n",
+    "children": [
+     {
+      "caption": {
+       "children": [
+        {
+         "children": [
+          {
+           "alt": "r",
+           "src": "/u",
+           "type": "image"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "caption"
+      },
+      "children": [
+       {
+        "alt": "i",
+        "src": "/i",
+        "type": "image"
+       }
+      ],
+      "role": "image",
+      "type": "paragraph"
+     }
+    ],
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-2981",
+   "clauses": [
+    "C2-M-041",
+    "C2-M-068"
+   ],
+   "why": "C2-M-068: The importer returns a tree that the 0.2 reader accepts and that the writer can spell wherever the HTML holds a fact Carve can hold.",
+   "summary": "an image-only table caption imports without an unspellable role (carve#7528)",
+   "kind": "import",
+   "html": "<table><caption><img src=\"p.png\" alt=\"t\"></caption><tr><td>x</td></tr></table>",
+   "options": {},
+   "expected": {
+    "carve": "| x |\n^ ![t](p.png)\n",
+    "children": [
+     {
+      "caption": {
+       "children": [
+        {
+         "children": [
+          {
+           "alt": "t",
+           "src": "p.png",
+           "type": "image"
+          }
+         ],
+         "type": "paragraph"
+        }
+       ],
+       "type": "caption"
+      },
+      "children": [
+       {
+        "children": [
+         {
+          "children": [
+           {
+            "children": [
+             {
+              "children": [
+               {
+                "type": "text",
+                "value": "x"
+               }
+              ],
+              "type": "cell_paragraph"
+             }
+            ],
+            "header": false,
+            "type": "table_cell"
+           }
+          ],
+          "type": "table_row"
+         }
+        ],
+        "type": "table_body"
+       }
+      ],
+      "columns": [
+       {
+        "type": "table_column"
+       }
+      ],
+      "type": "table"
+     }
+    ],
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
    "from": []
   }
  ]
