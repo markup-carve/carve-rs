@@ -48,6 +48,7 @@ Carve 0.2.0 makes carve-rs the Carve 0.2 engine.
 - Extensions keep claimed captions, marked titles, heading references, and document scope (#5409, #5416, #5420, #5421, #5426).
 - The canonical writer keeps escaped delimiters, captions, block boundaries, and source text (#5312, #5324, #5349, #5363, #5364, #5365, #5369, #5374, #5379, #5385, #5404).
 - Rendering, lint, and source metadata retain snippet lines, diagnostics, and imported fields (#5309, #5333, #5382, #5398, #5425).
+- Djot import preserves caret paragraphs outside tables (#5436).
 
 ### Improvements
 
