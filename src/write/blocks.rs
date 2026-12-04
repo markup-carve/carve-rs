@@ -865,7 +865,7 @@ fn trailing_comments(nodes: Arr<'_>) -> usize {
 }
 
 fn has_caption(node: V<'_>) -> bool {
-    caption(node).is_some_and(|cap| !children(cap).is_empty())
+    written_caption(node).is_some_and(|cap| !children(cap).is_empty())
 }
 
 fn figure_group<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
@@ -900,7 +900,16 @@ fn captioned_code<'t>(
     flags: u32,
 ) -> usize {
     let Some(node) = nodes.get(at) else { return at };
-    code_block(w, node, prefix);
+    if ty(node) == "block_extension" {
+        if !extension_source(w, node, prefix) {
+            lose(w, node, None);
+            if let Some(code) = claimed_fence(node) {
+                code_block(w, code, prefix);
+            }
+        }
+    } else {
+        code_block(w, node, prefix);
+    }
     let mut last = at;
     while let Some(next) = nodes.get(last + 1) {
         if ty(next) != "comment" || s(next, "form") != Some("line") {
@@ -909,7 +918,7 @@ fn captioned_code<'t>(
         comment(w, next, prefix);
         last += 1;
     }
-    write_caption(w, caption(node), prefix, flags);
+    write_caption(w, written_caption(node), prefix, flags);
     last
 }
 
@@ -1003,7 +1012,27 @@ fn extension_spelling(node: V<'_>) -> Option<String> {
     })
 }
 
-fn block_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
+fn claimed_fence(node: V<'_>) -> Option<V<'_>> {
+    if ty(node) != "block_extension" {
+        return None;
+    }
+    let claimed = node.get("source").map_or_else(
+        || list(node, "children").is_none_or(Arr::is_empty) && node.get("slots").is_none(),
+        |source| s(source, "form") == Some("fence"),
+    );
+    if !claimed {
+        return None;
+    }
+    let fallback = list(node, "fallback")?;
+    let code = fallback.get(0)?;
+    (fallback.len() == 1 && ty(code) == "code_block" && caption(code).is_some()).then_some(code)
+}
+
+fn written_caption(node: V<'_>) -> Option<V<'_>> {
+    caption(node).or_else(|| claimed_fence(node).and_then(caption))
+}
+
+fn extension_source(w: &mut Writer<'_>, node: V<'_>, prefix: &str) -> bool {
     if let Some(spelling) = extension_spelling(node)
         && super::extension::canonical_body(node, &w.scope())
         && source_form_reads_back(w, node, &spelling)
@@ -1014,6 +1043,14 @@ fn block_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32
         for line in spelling.trim_end().split('\n') {
             emit(w, prefix, line);
         }
+        return true;
+    }
+    false
+}
+
+fn block_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
+    if extension_source(w, node, prefix) {
+        write_caption(w, written_caption(node), prefix, flags);
         return;
     }
     lose(w, node, None);
@@ -1039,7 +1076,14 @@ fn source_form_reads_back(w: &mut Writer<'_>, node: V<'_>, spelling: &str) -> bo
     };
     let chunk = super::check::Chunk::new(probe);
     let parsed = children(chunk.parse(w)).first();
-    super::extension::source_core_equivalent(w, node, parsed)
+    let mut expected = node.to_value();
+    if let Some(code) = expected
+        .pointer_mut("/fallback/0")
+        .and_then(Value::as_object_mut)
+    {
+        code.remove("caption");
+    }
+    super::extension::source_core_equivalent(w, V::Json(&expected), parsed)
 }
 
 fn write_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
@@ -1598,7 +1642,7 @@ fn write_siblings<'t>(
         );
         mark_fence_before_comment(w, node, nodes.get(at + 1));
         let written = w.lines.len();
-        if ty(node) == "code_block" && has_caption(node) {
+        if matches!(ty(node), "code_block" | "block_extension") && written_caption(node).is_some() {
             at = captioned_code(w, nodes, at, prefix, flags);
         } else if let Some(&column_0) = w.indented.get(&id(node)) {
             // C2-W-155: one space in; an attribute line at column 0 closes the container above. C2-W-122: one written

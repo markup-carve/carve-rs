@@ -5,7 +5,7 @@ use super::Renderer;
 use super::attrs::El;
 use super::esc;
 use crate::ast::{self, Attrs, ListSpacing, Node, ParagraphRole};
-use crate::resolve::order::addr;
+use crate::resolve::order::{addr, caption_of, captioned_fence};
 use crate::tables::TASK_STATES;
 use std::borrow::Cow;
 
@@ -87,8 +87,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         if matches!(
             n,
-            Node::Paragraph(_) | Node::CodeBlock(_) | Node::BlockQuote(_)
-        ) && crate::resolve::order::caption_of(n).is_some()
+            Node::Paragraph(_) | Node::CodeBlock(_) | Node::BlockQuote(_) | Node::BlockExtension(_)
+        ) && caption_of(n).is_some()
         {
             if !self.profile_allows_type("figure", true) || self.past_bound() {
                 self.degrade_captioned(n, depth);
@@ -179,29 +179,35 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 let open = format!("<section{}>", el.write(self.filter()));
                 self.container(&open, "</section>", Vec::new(), &*s.children, depth);
             }
-            Node::BlockExtension(e) => {
-                match self.hooked(n, true, None, depth) {
-                    Some(true) => return,
-                    Some(false) => {}
-                    None => {
-                        self.losses.push("extension-fallback-rendered");
-                        self.extension_loss_nodes
-                            .push((crate::resolve::order::addr(n), e.name.to_string()));
-                    }
-                }
-                let wrapped = e.attrs.is_some_and(|attrs| !attrs.is_empty());
-                if wrapped {
-                    let el = self.el(e.attrs, e.lang, n);
-                    self.line(depth, &format!("<div{}>", el.write(self.filter())));
-                }
-                for c in e.fallback.iter() {
-                    self.block(c, depth + usize::from(wrapped));
-                }
-                if wrapped {
-                    self.line(depth, "</div>");
-                }
-            }
+            Node::BlockExtension(e) => self.extension_block(n, e, depth),
             _ => {}
+        }
+    }
+
+    fn extension_block(&mut self, n: &'r Node<'a>, e: &'r ast::BlockExtension<'a>, depth: usize) {
+        if self.caption_inner == Some(addr(n)) && captioned_fence(n).is_some() {
+            self.captioned_extension_content(n, depth);
+            return;
+        }
+        match self.hooked(n, true, None, depth) {
+            Some(true) => return,
+            Some(false) => {}
+            None => {
+                self.losses.push("extension-fallback-rendered");
+                self.extension_loss_nodes
+                    .push((addr(n), e.name.to_string()));
+            }
+        }
+        let wrapped = e.attrs.is_some_and(|attrs| !attrs.is_empty());
+        if wrapped {
+            let el = self.el(e.attrs, e.lang, n);
+            self.line(depth, &format!("<div{}>", el.write(self.filter())));
+        }
+        for c in e.fallback.iter() {
+            self.block(c, depth + usize::from(wrapped));
+        }
+        if wrapped {
+            self.line(depth, "</div>");
         }
     }
 
@@ -996,8 +1002,18 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     /// C2-H-047, C2-H-048.
     pub(super) fn code_block(&mut self, n: &'r Node<'a>, depth: usize) {
+        self.code_block_with(n, depth, None, None);
+    }
+
+    fn code_block_with(
+        &mut self,
+        n: &'r Node<'a>,
+        depth: usize,
+        inner: Option<&Attrs<'_>>,
+        source_line: Option<u32>,
+    ) {
         let Node::CodeBlock(c) = n else { return };
-        let captioned = self.caption_inner == Some(addr(n));
+        let captioned = inner.is_some() || self.caption_inner == Some(addr(n));
         let (classes, keys) = match c.attrs {
             Some(a) if captioned => line_options(a, true),
             _ => (Vec::new(), Vec::new()),
@@ -1007,8 +1023,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
             classes: &classes,
             key_values: &keys,
         };
-        let kept = (!kept.is_empty()).then_some(&kept);
+        let kept = inner.or_else(|| (!kept.is_empty()).then_some(&kept));
         let mut el = self.el(c.attrs, c.lang, n);
+        if self.opts.source_lines && source_line.is_some() {
+            el.source_line = source_line;
+        }
         if kept.is_some() {
             el.attrs = kept;
         }
@@ -1048,6 +1067,72 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.line(depth, &s);
     }
 
+    /// C2-X-082: the renderer writes only the inside of the core figure.
+    fn captioned_extension_content(&mut self, n: &'r Node<'a>, depth: usize) {
+        if captioned_fence(n).is_none() {
+            return;
+        }
+        let (classes, keys) = n.attrs().map_or_else(
+            || (Vec::new(), Vec::new()),
+            |attrs| extension_options(attrs, true),
+        );
+        let kept = Attrs {
+            id: None,
+            classes: &classes,
+            key_values: &keys,
+        };
+        let Ok(mut inner) = serde_json::to_value(n) else {
+            return;
+        };
+        if let Some(map) = inner.as_object_mut() {
+            map.remove("attrs");
+            map.remove("lang");
+            map.remove("dir");
+            if !kept.is_empty() {
+                map.insert(
+                    "attrs".into(),
+                    serde_json::to_value(kept).unwrap_or_default(),
+                );
+            }
+            if let Some(fallback) = map
+                .get_mut("fallback")
+                .and_then(serde_json::Value::as_array_mut)
+                && let Some(code) = fallback
+                    .first_mut()
+                    .and_then(serde_json::Value::as_object_mut)
+            {
+                code.remove("caption");
+            }
+            if let Some(line) = self.caption_inner_line(n)
+                && let Some(pos) = map
+                    .get_mut("pos")
+                    .and_then(serde_json::Value::as_object_mut)
+            {
+                pos.insert("startLine".into(), line.into());
+            }
+        }
+        match self
+            .hook
+            .and_then(|hook| hook.render(&inner, true, depth, true))
+        {
+            Some(Ok(html)) => self.line(depth, &html),
+            failed => {
+                if failed.is_none() {
+                    self.losses.push("extension-fallback-rendered");
+                    if let Node::BlockExtension(ext) = n {
+                        self.extension_loss_nodes
+                            .push((addr(n), ext.name.to_string()));
+                    }
+                }
+                let Node::BlockExtension(ext) = n else { return };
+                let Some(fallback) = ext.fallback.first() else {
+                    return;
+                };
+                self.code_block_with(fallback, depth, Some(&kept), self.caption_inner_line(n));
+            }
+        }
+    }
+
     /// C2-H-050, C2-H-053, C2-H-054, C2-H-134.
     fn raw_block(&mut self, n: &'r Node<'a>, depth: usize) {
         let Node::RawBlock(r) = n else { return };
@@ -1076,17 +1161,19 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     /// C2-H-062 to C2-H-064.
     pub(super) fn figure(&mut self, n: &'r Node<'a>, depth: usize, panel: bool) {
-        let Some(c) = crate::resolve::order::caption_of(n) else {
+        let Some(c) = caption_of(n) else {
             return;
         };
         let lang = match n {
             Node::Paragraph(p) => p.lang,
             Node::CodeBlock(c) => c.lang,
             Node::BlockQuote(q) => q.lang,
+            Node::BlockExtension(e) => e.lang,
             _ => None,
         };
         let (classes, keys) = match (n, n.attrs()) {
             (Node::CodeBlock(_), Some(a)) => line_options(a, false),
+            (Node::BlockExtension(_), Some(a)) => extension_options(a, false),
             _ => (Vec::new(), Vec::new()),
         };
         let outer = n.attrs().map(|a| Attrs {
@@ -1095,7 +1182,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
             key_values: &keys,
         });
         let attrs = match n {
-            Node::CodeBlock(_) => outer.as_ref().filter(|a| !a.is_empty()),
+            Node::CodeBlock(_) | Node::BlockExtension(_) => {
+                outer.as_ref().filter(|a| !a.is_empty())
+            }
             _ => n.attrs(),
         };
         let mut el = self.el(attrs, lang, n);
@@ -1125,8 +1214,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
         for c in g.children.iter() {
             if matches!(
                 c,
-                Node::Paragraph(_) | Node::CodeBlock(_) | Node::BlockQuote(_)
-            ) && crate::resolve::order::caption_of(c).is_some()
+                Node::Paragraph(_)
+                    | Node::CodeBlock(_)
+                    | Node::BlockQuote(_)
+                    | Node::BlockExtension(_)
+            ) && caption_of(c).is_some()
                 && self.profile_allows(c, true)
             {
                 self.level += 1;
@@ -1195,6 +1287,28 @@ fn line_options<'x>(a: &Attrs<'x>, kept: bool) -> (Vec<&'x str>, Vec<(&'x str, &
         .iter()
         .copied()
         .filter(|(k, _)| matches!(*k, "data-line-start" | "data-highlight") == kept)
+        .collect();
+    (classes, keys)
+}
+
+/// A claimed fence leaves renderer-specific options on its output, not on the outer figure.
+fn extension_options<'x>(a: &Attrs<'x>, kept: bool) -> (Vec<&'x str>, Vec<(&'x str, &'x str)>) {
+    let classes = a
+        .classes
+        .iter()
+        .copied()
+        .filter(|class| (*class == "line-numbers") == kept)
+        .collect();
+    let keys = a
+        .key_values
+        .iter()
+        .copied()
+        .filter(|(key, _)| {
+            let renderer_key = ["data-line-start", "data-highlight", "alt", "inline"]
+                .iter()
+                .any(|name| key.eq_ignore_ascii_case(name));
+            renderer_key == kept
+        })
         .collect();
     (classes, keys)
 }

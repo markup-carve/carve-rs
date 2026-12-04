@@ -279,7 +279,7 @@ pub fn render_tree_with_diagnostics(
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut expanded);
     let files = resolve_tree(&mut doc, opts, &arena);
     let (html, losses, derived, extension_nodes, destinations, profiles, raws) =
-        html::render_tree_parts(&doc, opts, files.as_ref(), None, None);
+        html::render_tree_parts(&doc, opts, files.as_ref(), None, None, None);
     let losses = unallowed(losses, opts);
     let lost = !losses.is_empty();
     let mut diagnostics = expanded;
@@ -404,9 +404,17 @@ pub(crate) fn render_arena_hooked<'a>(
     files: Option<&resolve::files::Files<'a>>,
     hook: &dyn html::ExtensionHook,
     shift_override: Option<&heading_shift::Found>,
+    source: Option<&str>,
 ) -> Rendered {
     let (html, losses, derived, extension_nodes, destinations, profiles, raws) =
-        html::render_tree_parts(doc, opts, files, Some(hook), shift_override.cloned());
+        html::render_tree_parts(
+            doc,
+            opts,
+            files,
+            Some(hook),
+            shift_override.cloned(),
+            source,
+        );
     let mut diagnostics = tree_loss_diagnostics(
         doc,
         unallowed(losses, opts),
