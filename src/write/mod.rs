@@ -21,7 +21,7 @@ mod inline;
 mod kinds;
 mod leaf;
 mod memo;
-mod node;
+pub(crate) mod node;
 mod pairs;
 mod reference_href;
 mod scope;

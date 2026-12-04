@@ -1,0 +1,359 @@
+use super::LintOptions;
+use crate::api::{self, Options};
+use crate::options::HeadingIds;
+use crate::view::V;
+use crate::write::node::for_each_slot;
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+struct Edit {
+    start: usize,
+    end: usize,
+    text: String,
+}
+
+fn walk<'a>(node: &'a Value, found: &mut Vec<&'a Value>) {
+    found.push(node);
+    for_each_slot(V::Json(node), false, &mut |slot, _, _| {
+        for child in slot {
+            if let V::Json(child) = child {
+                walk(child, found);
+            }
+        }
+    });
+}
+
+fn offset(node: &Value, edge: &str) -> Option<usize> {
+    usize::try_from(node.get("pos")?.get(edge)?.as_u64()?).ok()
+}
+
+fn id_block(id: &str) -> Option<String> {
+    if id.is_empty() || id.contains(['"', '\\', '\n', '\r']) {
+        return None;
+    }
+    if id
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b':' | b'.'))
+    {
+        Some(format!("{{#{id}}}"))
+    } else {
+        Some(format!("{{id=\"{id}\"}}"))
+    }
+}
+
+fn insertion(source: &str, heading: &Value, id: &str) -> Option<Edit> {
+    let first = heading
+        .get("children")?
+        .as_array()?
+        .iter()
+        .find_map(|n| offset(n, "startOffset"))?;
+    let mut line = first;
+    while line > 0 && source.as_bytes().get(line - 1) != Some(&b'\n') {
+        line -= 1;
+    }
+    let before = source.get(line..first)?;
+    let trimmed = before.trim_end_matches([' ', '\t']);
+    let sign = trimmed.chars().last().filter(|c| matches!(c, '=' | '#'))?;
+    let run = trimmed.trim_end_matches(sign).len();
+    let marker = &trimmed[run..];
+    if marker.len() > 6 || trimmed.len() == before.len() {
+        return None;
+    }
+    let lead = &before[..run];
+    let at = line + lead.len();
+    let eol = if line >= 2 && source.as_bytes().get(line - 2) == Some(&b'\r') {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let continuation: String = lead
+        .chars()
+        .map(|c| {
+            if c == '>' || c.is_whitespace() {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    Some(Edit {
+        start: at,
+        end: at,
+        text: format!("{}{eol}{continuation}", id_block(id)?),
+    })
+}
+
+fn reference_id(node: &Value) -> Option<&str> {
+    match node.get("type")?.as_str()? {
+        "xref" if node.get("namespace")?.as_str()? == "heading" => node.get("key")?.as_str(),
+        // The id of a text fragment link such as `#id:~:text=x` ends at `:~:`, so `reference_edit` refuses it.
+        "link" | "link_reference_definition" => {
+            let fragment = node.get("href")?.as_str()?.strip_prefix('#')?;
+            fragment.split(":~:").next()
+        }
+        _ => None,
+    }
+}
+
+fn decoded(fragment: &str) -> Option<String> {
+    let bytes = fragment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        if byte == b'%' {
+            let hex = |b: u8| match b {
+                b'0'..=b'9' => Some(b - b'0'),
+                b'a'..=b'f' => Some(b - b'a' + 10),
+                b'A'..=b'F' => Some(b - b'A' + 10),
+                _ => None,
+            };
+            if let (Some(a), Some(b)) = (
+                bytes.get(at + 1).and_then(|&b| hex(b)),
+                bytes.get(at + 2).and_then(|&b| hex(b)),
+            ) {
+                out.push((a << 4) | b);
+                at += 3;
+                continue;
+            }
+        }
+        out.push(byte);
+        at += 1;
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The fragments that raw content names; `None` where a character reference may hide one.
+fn raw_fragments(all: &[&Value]) -> Option<HashSet<String>> {
+    let mut found = HashSet::new();
+    for node in all {
+        if !matches!(
+            node.get("type").and_then(Value::as_str),
+            Some("raw_block" | "raw_inline")
+        ) {
+            continue;
+        }
+        if let Some(raw) = node.get("value").and_then(Value::as_str) {
+            if raw.split('=').skip(1).any(|value| {
+                let value = value.trim_start();
+                value
+                    .strip_prefix(['"', '\''])
+                    .unwrap_or(value)
+                    .trim_start()
+                    .starts_with('&')
+            }) {
+                return None;
+            }
+            for tail in raw.split('#').skip(1) {
+                let fragment = tail
+                    .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
+                    .next()
+                    .unwrap_or("");
+                if fragment.contains('&') {
+                    return None;
+                }
+                if let Some(id) = decoded(fragment) {
+                    found.insert(id);
+                }
+            }
+        }
+    }
+    Some(found)
+}
+
+fn reference_edit(source: &str, node: &Value, old: &str, new: &str) -> Option<Edit> {
+    let start = offset(node, "startOffset")?;
+    let end = offset(node, "endOffset")?;
+    let part = source.get(start..end)?;
+    let needle = match node.get("type")?.as_str()? {
+        "xref" => format!("</#{old}>"),
+        "link" => format!("](#{old}"),
+        _ => format!("#{old}"),
+    };
+    let at = part.find(&needle)?;
+    if part[at + needle.len()..].contains(&needle) {
+        return None;
+    }
+    let prefix = if node.get("type")?.as_str()? == "link_reference_definition" {
+        0
+    } else {
+        2
+    };
+    if node.get("type")?.as_str()? == "link"
+        && !matches!(
+            part.as_bytes().get(at + needle.len()),
+            Some(b')' | b' ' | b'\t')
+        )
+    {
+        return None;
+    }
+    Some(Edit {
+        start: start + at + prefix,
+        end: start + at + prefix + old.len() + 1,
+        text: format!("#{new}"),
+    })
+}
+
+/// The source with the fix of each heading whose finding starts at an offset in `reported`, and their number. Without
+/// `lint_settings` the mode of the ids is unknown, so a reference to an id that the default mode does not give stops them.
+#[must_use]
+pub fn apply(
+    source: &str,
+    lint_settings: Option<&LintOptions>,
+    reported: &BTreeSet<usize>,
+) -> Option<(String, usize)> {
+    let defaults = LintOptions::default();
+    let options = lint_settings.unwrap_or(&defaults);
+    if options.heading_ids == HeadingIds::Off || reported.is_empty() {
+        return None;
+    }
+    let parse_options = Options {
+        heading_ids: options.heading_ids,
+        ..Options::default()
+    };
+    let tree = api::parse(source.as_bytes(), &parse_options).ok()?;
+    let document: Value = serde_json::from_str(&api::encode_tree(&tree)).ok()?;
+    let mut all = Vec::new();
+    walk(&document, &mut all);
+    // The headings of an included file take ids too, and this pass does not read them.
+    let raw = raw_fragments(&all)?;
+    if all
+        .iter()
+        .any(|n| n.get("type").and_then(Value::as_str) == Some("include"))
+    {
+        return None;
+    }
+    let headings: Vec<_> = all
+        .iter()
+        .copied()
+        .filter(|n| n.get("type").and_then(Value::as_str) == Some("heading"))
+        .collect();
+    let (resolved, _, _) =
+        crate::resolved_owned_expanded(tree.document(), &parse_options, &mut Vec::new());
+    let resolved = api::deep_json(&crate::owned_json(&resolved)).ok()?;
+    let mut resolved_nodes = Vec::new();
+    walk(&resolved, &mut resolved_nodes);
+    let mut generated = HashMap::new();
+    let mut rendered = Vec::new();
+    for node in &resolved_nodes {
+        if node.get("type").and_then(Value::as_str) == Some("heading")
+            && let (Some(at), Some(id)) = (
+                offset(node, "startOffset"),
+                node.get("generatedId").and_then(Value::as_str),
+            )
+        {
+            generated.insert(at, id.to_string());
+            rendered.push(id.to_string());
+        }
+    }
+    let mut taken: HashSet<String> = resolved_nodes
+        .iter()
+        .filter_map(|n| n.get("attrs")?.get("id")?.as_str().map(str::to_string))
+        .collect();
+    taken.extend(rendered.iter().cloned());
+    let stems: HashSet<&str> = rendered
+        .iter()
+        .filter_map(|id| {
+            id.rsplit_once('-')
+                .filter(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
+                .map(|(stem, _)| stem)
+        })
+        .collect();
+    let mut references: HashMap<String, Vec<&Value>> = HashMap::new();
+    for node in &all {
+        if let Some(id) = reference_id(node) {
+            references
+                .entry(decoded(id).unwrap_or_else(|| id.to_string()))
+                .or_default()
+                .push(node);
+        }
+    }
+    if lint_settings.is_none() && references.keys().any(|id| !taken.contains(id)) {
+        return None;
+    }
+    let mut edits = Vec::new();
+    let mut count = 0;
+    for heading in headings {
+        let Some(old) = offset(heading, "startOffset").and_then(|at| generated.get(&at)) else {
+            continue;
+        };
+        if heading
+            .get("attrs")
+            .and_then(|a| a.get("id"))
+            .and_then(Value::as_str)
+            .is_some()
+        {
+            continue;
+        }
+        let text = api::standard::plain_text(heading.get("children")?.as_array()?);
+        let Some((use_start, _, _)) = super::snippets::first_use(V::Json(heading)) else {
+            continue;
+        };
+        if !text.chars().any(char::is_alphanumeric) {
+            continue;
+        }
+        let base = old
+            .rsplit_once('-')
+            .filter(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
+            .map(|(stem, _)| stem);
+        if stems.contains(old.as_str()) || base.is_some_and(|stem| taken.contains(stem)) {
+            continue;
+        }
+        let id = api::heading_id(text.trim(), options.heading_ids)?;
+        if taken.contains(&id) && id != *old {
+            continue;
+        }
+        if id_block(&id).is_none() {
+            continue;
+        }
+        if raw.contains(old) {
+            continue;
+        }
+        let Some(line) = insertion(source, heading, &id) else {
+            continue;
+        };
+        let mut group = vec![line];
+        let mut valid = true;
+        for node in references.get(old.as_str()).into_iter().flatten() {
+            if node.get("type").and_then(Value::as_str) == Some("link")
+                && node.get("refForm").is_some()
+            {
+                continue;
+            }
+            if let Some(edit) = reference_edit(source, node, old, &id) {
+                group.push(edit);
+            } else {
+                valid = false;
+                break;
+            }
+        }
+        if !valid {
+            continue;
+        }
+        taken.insert(id);
+        if reported.contains(&use_start) {
+            count += 1;
+            edits.extend(group);
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    edits.sort_by_key(|e| (e.start, e.end));
+    if edits.windows(2).any(|pair| {
+        pair.first()
+            .zip(pair.get(1))
+            .is_some_and(|(left, right)| left.end > right.start)
+    }) {
+        return None;
+    }
+    let mut output =
+        String::with_capacity(source.len() + edits.iter().map(|e| e.text.len()).sum::<usize>());
+    let mut cursor = 0;
+    for edit in edits {
+        output.push_str(&source[cursor..edit.start]);
+        output.push_str(&edit.text);
+        cursor = edit.end;
+    }
+    output.push_str(&source[cursor..]);
+    Some((output, count))
+}

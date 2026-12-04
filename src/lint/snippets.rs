@@ -68,6 +68,7 @@ struct Scan<'s, 'v> {
     seen: HashSet<&'v str>,
     unused: bool,
     ids: bool,
+    heading_ids: bool,
 }
 
 impl<'v> Scan<'_, 'v> {
@@ -108,13 +109,101 @@ impl<'v> Scan<'_, 'v> {
     }
 }
 
+fn silent(node: V<'_>) -> bool {
+    matches!(
+        node.get("type").and_then(V::as_str),
+        Some(
+            "footnote_ref"
+                | "inline_footnote"
+                | "xref"
+                | "symbol"
+                | "raw_inline"
+                | "critic_comment"
+                | "comment"
+                | "citation_group"
+        )
+    ) || (node.get("type").and_then(V::as_str) == Some("inline_extension")
+        && node.get("name").and_then(V::as_str) == Some("index"))
+}
+
+pub(super) fn first_use(node: V<'_>) -> Option<(usize, usize, &str)> {
+    fn visit<'a>(node: V<'a>, found: &mut Option<(usize, usize, &'a str)>) {
+        if silent(node) {
+            return;
+        }
+        if node.get("type").and_then(V::as_str) == Some("snippet_use")
+            && let (Some((start, end)), Some(name)) =
+                (node.offsets(), node.get("name").and_then(V::as_str))
+            && found.is_none_or(|(old, _, _)| start < old)
+        {
+            *found = Some((start, end, name));
+        }
+        if node.get("type").and_then(V::as_str) == Some("ruby")
+            && let Some(pairs) = node.get("pairs").and_then(V::as_array)
+        {
+            for pair in pairs {
+                for slot in ["base", "annotation"] {
+                    if let Some(children) = pair.get(slot).and_then(V::as_array) {
+                        for child in children {
+                            visit(child, found);
+                        }
+                    }
+                }
+            }
+        } else if let Some(children) = node.get("children").and_then(V::as_array) {
+            for child in children {
+                visit(child, found);
+            }
+        }
+    }
+    let mut found = None;
+    if let Some(children) = node.get("children").and_then(V::as_array) {
+        for child in children {
+            visit(child, &mut found);
+        }
+    }
+    found
+}
+
+fn heading_uses(node: V<'_>, path: &str, positions: &Source<'_>, out: &mut Vec<Diagnostic>) {
+    if node.get("type").and_then(V::as_str) == Some("heading")
+        && node
+            .get("attrs")
+            .and_then(|a| a.get("id"))
+            .and_then(V::as_str)
+            .is_none()
+        && let Some((start, end, name)) = first_use(node)
+    {
+        let mut d = Diagnostic::nth(
+            "snippet-in-heading-id",
+            0,
+            &[("name", name)],
+            None,
+            Some(positions.pos(start, end)),
+        );
+        d.path = Some(path.to_string());
+        out.push(d);
+    }
+    crate::write::node::for_each_slot(node, true, &mut |slot, step, single| {
+        for (index, child) in slot.into_iter().enumerate() {
+            let path = if single {
+                format!("{path}/{step}")
+            } else {
+                format!("{path}/{step}/{index}")
+            };
+            heading_uses(child, &path, positions, out);
+        }
+    });
+}
+
 pub(super) fn scan(source: &str, tree: V<'_>, opts: &LintOptions, out: &mut Vec<Diagnostic>) {
-    // Both rules read a definition marker, which starts with `{$`.
-    if !source.contains("{$") {
+    if !source.contains("{{") && !source.contains("{$") {
         return;
     }
     let unused = active("unused-snippet", opts);
     let ids = active("snippet-definition-id", opts);
+    let heading_ids = active("snippet-in-heading-id", opts)
+        && opts.heading_ids != crate::options::HeadingIds::Off;
     let Some(children) = tree.get("children").and_then(V::as_array) else {
         return;
     };
@@ -124,6 +213,7 @@ pub(super) fn scan(source: &str, tree: V<'_>, opts: &LintOptions, out: &mut Vec<
         seen: HashSet::new(),
         unused,
         ids,
+        heading_ids,
     };
     if unused {
         used_names(tree, &mut scan.used);
@@ -132,5 +222,8 @@ pub(super) fn scan(source: &str, tree: V<'_>, opts: &LintOptions, out: &mut Vec<
         if let Some(child) = children.get(index) {
             scan.child(source, child, index, out);
         }
+    }
+    if scan.heading_ids {
+        heading_uses(tree, "", &scan.positions, out);
     }
 }
