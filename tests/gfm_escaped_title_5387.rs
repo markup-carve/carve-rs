@@ -98,3 +98,22 @@ fn balanced_parentheses_in_destinations_do_not_end_title_validation() {
         assert_eq!(imported(source), expected, "{source:?}");
     }
 }
+
+#[test]
+fn a_title_like_next_line_does_not_invalidate_a_definition_without_a_title() {
+    for source in ["[a]: /u\n\"x\\\"\n\n[a]\n", "[a]: /u\n  \"x\\\"\n\n[a]\n"] {
+        assert_eq!(
+            imported(source),
+            "\\\"x\\\"\n\n[a]\n\n[a]: /u\n",
+            "{source:?}"
+        );
+    }
+    assert_eq!(
+        imported("> [a]: /u\n> \"x\\\"\n>\n> [a]\n"),
+        "> \\\"x\\\"\n>\n> [a]\n\n[a]: /u\n"
+    );
+    assert_eq!(
+        imported("- [a]: /u\n  \"x\\\"\n\n[a]\n"),
+        "- \\\"x\\\"\n\n[a]\n\n[a]: /u\n"
+    );
+}

@@ -118,23 +118,22 @@ fn shield_invalid_titles(input: &str, options: &comrak::Options<'_>) -> Option<S
 }
 
 fn inline_title_shields<'a>(input: &str, root: &'a AstNode<'a>, starts: &[usize]) -> Vec<usize> {
-    let links: Vec<_> = root
-        .descendants()
-        .filter_map(|node| {
-            let data = node.data.borrow();
-            matches!(data.value, NodeValue::Link(_) | NodeValue::Image(_))
-                .then(|| range(starts, data.sourcepos))
-                .flatten()
-        })
-        .collect();
+    let links = indexed_ranges(
+        root.descendants()
+            .filter_map(|node| {
+                let data = node.data.borrow();
+                matches!(data.value, NodeValue::Link(_) | NodeValue::Image(_))
+                    .then(|| range(starts, data.sourcepos))
+                    .flatten()
+            })
+            .collect(),
+    );
     link_candidates(input, root)
         .into_iter()
         .filter(|candidate| {
             candidate.eligible
                 && invalid_title(input.as_bytes(), candidate.at + 2, false)
-                && links
-                    .iter()
-                    .any(|&(start, end)| start < candidate.at && candidate.at + 2 < end)
+                && range_contains(&links, candidate.at, candidate.at + 2)
         })
         .map(|candidate| candidate.at + 1)
         .collect()
@@ -145,7 +144,7 @@ fn definition_title_shields<'a>(
     root: &'a AstNode<'a>,
     starts: &[usize],
 ) -> Vec<usize> {
-    let hidden = excluded(input, root, starts);
+    let hidden = indexed_ranges(excluded(input, root, starts));
     let paragraph_continuations: std::collections::HashSet<usize> = paragraph_lines(root)
         .into_iter()
         .flat_map(|(start, end)| start + 1..=end)
@@ -170,15 +169,37 @@ fn definition_title_shields<'a>(
             .map(|at| body_start + at);
         if let Some(close) = close
             && !paragraph_continuations.contains(&(line_number + 1))
-            && !hidden
-                .iter()
-                .any(|&(first, end)| first <= body_start && body_start < end)
-            && invalid_title(input.as_bytes(), close + 2, true)
+            && !range_contains(&hidden, body_start, body_start)
         {
-            positions.push(body_start);
+            let next_line = next_line_title_shield(input, close + 2)
+                .filter(|&at| !range_contains(&hidden, at, at));
+            if let Some(at) = next_line
+                .or_else(|| invalid_title(input.as_bytes(), close + 2, true).then_some(body_start))
+            {
+                positions.push(at);
+            }
         }
     }
     positions
+}
+
+/// Sorted ranges whose ends also include every preceding range's end.
+fn indexed_ranges(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    ranges.sort_unstable();
+    let mut max_end = 0;
+    for (_, end) in &mut ranges {
+        max_end = max_end.max(*end);
+        *end = max_end;
+    }
+    ranges
+}
+
+fn range_contains(ranges: &[(usize, usize)], start: usize, end: usize) -> bool {
+    let before = ranges.partition_point(|&(at, _)| at <= start);
+    before
+        .checked_sub(1)
+        .and_then(|at| ranges.get(at))
+        .is_some_and(|&(_, max_end)| max_end > end)
 }
 
 fn insert_shields(input: &str, mut positions: Vec<usize>) -> Option<String> {
@@ -202,7 +223,7 @@ fn insert_shields(input: &str, mut positions: Vec<usize>) -> Option<String> {
 /// delimiter. A valid title may continue onto later lines.
 fn invalid_title(b: &[u8], after_marker: usize, definition: bool) -> bool {
     let at = destination_end(b, after_marker);
-    if !space(b.get(at)) {
+    if !space(b.get(at)) || definition && matches!(b.get(at), Some(b'\n' | b'\r')) {
         return false;
     }
     let title = after_spaces(b, at);
@@ -227,6 +248,26 @@ fn invalid_title(b: &[u8], after_marker: usize, definition: bool) -> bool {
     } else {
         b.get(after_spaces(b, end + 1)) != Some(&b')')
     }
+}
+
+/// A malformed title on the line after a valid definition leaves that
+/// definition intact; only the title opener needs shielding from Comrak.
+fn next_line_title_shield(input: &str, after_marker: usize) -> Option<usize> {
+    let b = input.as_bytes();
+    let end = destination_end(b, after_marker);
+    if b.get(end) != Some(&b'\n') {
+        return None;
+    }
+    let line = input.get(end + 1..)?.split('\n').next()?;
+    let body = super::super::gfm::source_content(line);
+    let at = end + 1 + (body.as_ptr() as usize - line.as_ptr() as usize);
+    let close = match b.get(at) {
+        Some(&q @ (b'"' | b'\'')) => q,
+        Some(b'(') => b')',
+        _ => return None,
+    };
+    let (closing, escaped) = closing_title(b, at + 1, close);
+    (closing.is_none() && escaped).then_some(at)
 }
 
 fn destination_end(b: &[u8], after_marker: usize) -> usize {

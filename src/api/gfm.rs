@@ -572,7 +572,7 @@ fn mark_literal_lines(text: &str, pos: Sourcepos, lines: &[&str], marked: &mut H
     }
 }
 
-fn source_content(mut line: &str) -> &str {
+pub(super) fn source_content(mut line: &str) -> &str {
     line = line.trim_start();
     while let Some(after) = line.strip_prefix('>') {
         line = after.trim_start();
