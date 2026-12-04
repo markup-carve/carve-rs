@@ -101,6 +101,13 @@ pub enum Input<'a> {
     Bytes(&'a [u8]),
 }
 
+/// Source facts available to a render from text, absent for a supplied tree.
+#[derive(Clone, Copy)]
+struct RenderInput<'a> {
+    shift_override: Option<&'a crate::heading_shift::Found>,
+    source: Option<&'a str>,
+}
+
 impl<'a> From<&'a str> for Input<'a> {
     fn from(s: &'a str) -> Self {
         Self::Text(s)
@@ -1175,7 +1182,11 @@ impl Carve {
             return rendered;
         }
         let parsed = self.parse_with_diagnostics(input, opts)?;
-        let mut rendered = self.render_view(parsed.tree, opts, refuse_loss)?;
+        let source = match input {
+            Input::Text(text) => Some(text),
+            Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
+        };
+        let mut rendered = self.render_view(parsed.tree, opts, refuse_loss, source)?;
         let mut diagnostics = parsed.diagnostics;
         diagnostics.append(&mut rendered.diagnostics);
         rendered.diagnostics = diagnostics;
@@ -1286,7 +1297,10 @@ impl Carve {
                 opts,
                 Vec::new(),
                 refuse_loss,
-                shift_override.as_ref(),
+                RenderInput {
+                    shift_override: shift_override.as_ref(),
+                    source: Some(text),
+                },
             )
             .map(|mut rendered| {
                 diagnostics.append(&mut rendered.diagnostics);
@@ -1340,7 +1354,7 @@ impl Carve {
             let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
             return Ok(finish_render(rendered, opts, true)?.html);
         }
-        Ok(self.render_view(tree.clone(), opts, true)?.html)
+        Ok(self.render_view(tree.clone(), opts, true, None)?.html)
     }
 
     /// `renderWithDiagnostics` of a supplied tree with the registered extensions.
@@ -1356,7 +1370,7 @@ impl Carve {
         if self.plain() {
             return render_tree_with_diagnostics(tree, opts);
         }
-        self.render_view(tree.clone(), opts, false)
+        self.render_view(tree.clone(), opts, false, None)
     }
 
     fn render_view(
@@ -1364,11 +1378,12 @@ impl Carve {
         tree: Tree,
         opts: &Options,
         refuse_loss: bool,
+        source: Option<&str>,
     ) -> Result<Rendered, Error> {
         crate::resolve::plain::with_text_typography(
             opts.smart_typography,
             self.text_quotes(opts),
-            || self.render_view_quoted(tree, opts, refuse_loss),
+            || self.render_view_quoted(tree, opts, refuse_loss, source),
         )
     }
 
@@ -1377,6 +1392,7 @@ impl Carve {
         tree: Tree,
         opts: &Options,
         refuse_loss: bool,
+        source: Option<&str>,
     ) -> Result<Rendered, Error> {
         let mut tree = tree;
         let mut shifted = None;
@@ -1447,7 +1463,10 @@ impl Carve {
             opts,
             transform_entries,
             refuse_loss,
-            shift_override.as_ref(),
+            RenderInput {
+                shift_override: shift_override.as_ref(),
+                source,
+            },
         )
     }
 
@@ -1460,7 +1479,7 @@ impl Carve {
         opts: &Options,
         transform_entries: Vec<Entry>,
         refuse_loss: bool,
-        shift_override: Option<&crate::heading_shift::Found>,
+        input: RenderInput<'_>,
     ) -> Result<Rendered, Error> {
         let used_ids = || standard::UsedIds::of_arena(doc);
         let host = extension::Host::new(
@@ -1471,7 +1490,8 @@ impl Carve {
             &used_ids,
             doc.extensions,
         );
-        let rendered = crate::render_arena_hooked(doc, opts, files, &host, shift_override);
+        let rendered =
+            crate::render_arena_hooked(doc, opts, files, &host, input.shift_override, input.source);
         let (entries, suppressed) = record::cap_includes(&rendered.diagnostics);
         let mut diagnostics = transform_entries;
         diagnostics.extend(entries);
@@ -1596,8 +1616,11 @@ impl Carve {
         }
         writer::check_extensions(&opts.extensions)?;
         let mut host = self.clone();
-        if opts.extensions.iter().any(|e| e == "carve.tabs") {
-            host.enable_standard("carve.tabs", false)?;
+        for name in &opts.extensions {
+            if format_has_extension(&host, name) {
+                continue;
+            }
+            host.enable_standard(name, false)?;
         }
         let opts = &*host.with_standard(opts);
         let input = input.into();
@@ -1627,6 +1650,17 @@ impl Carve {
         let (output, written) = crate::write::format_tree(&doc, src, &settings);
         Ok(written_with(parsed.diagnostics, output, written))
     }
+}
+
+fn format_has_extension(host: &Carve, name: &str) -> bool {
+    name == "carve.tab"
+        || host.brought.iter().any(|(_, via)| via == name)
+        || extensions::standard(name).is_some_and(|bundle| {
+            bundle
+                .extensions
+                .iter()
+                .all(|member| host.has_extension(&member.declaration.name))
+        })
 }
 
 /// `format` of a valid text input on the arena parse, where the owned tree would be the

@@ -64,8 +64,9 @@ pub(crate) fn render_tree_parts<'a>(
     files: Option<&crate::resolve::files::Files<'a>>,
     hook: Option<&dyn ExtensionHook>,
     shift_override: Option<crate::heading_shift::Found>,
+    source: Option<&str>,
 ) -> TreeParts {
-    render_body_parts(doc, opts, files, hook, shift_override, None)
+    render_body_parts(doc, opts, files, hook, shift_override, None, source)
 }
 
 /// [`render_tree_parts`] of a block body nested at `body_depth`, as the
@@ -77,8 +78,10 @@ pub(crate) fn render_body_parts<'a>(
     hook: Option<&dyn ExtensionHook>,
     shift_override: Option<crate::heading_shift::Found>,
     body_depth: Option<usize>,
+    source: Option<&str>,
 ) -> TreeParts {
     let mut r = Renderer::build(doc, opts, true, files);
+    r.src = source.map(SourceView::direct);
     r.hook = hook;
     if opts.smart_typography && hook.is_some_and(|h| h.quotes().is_some()) {
         r.xref_text.clear();
@@ -108,6 +111,7 @@ pub(crate) trait ExtensionHook {
         node: &serde_json::Value,
         block: bool,
         depth: usize,
+        captioned: bool,
     ) -> Option<Result<String, ()>>;
 
     /// [`ExtensionHook::render`] of the typed node; `None` when its renderer
@@ -117,6 +121,7 @@ pub(crate) trait ExtensionHook {
         _node: &crate::ast::Node<'_>,
         _block: bool,
         _depth: usize,
+        _captioned: bool,
     ) -> Option<Option<Result<String, ()>>> {
         None
     }
@@ -465,9 +470,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
         depth: usize,
     ) -> Option<bool> {
         let hook = self.hook?;
-        let rendered = match hook.render_node(n, block, depth) {
+        let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
+        let rendered = match hook.render_node(n, block, depth, captioned) {
             Some(rendered) => rendered?,
-            None => hook.render(&serde_json::to_value(n).ok()?, block, depth)?,
+            None => hook.render(&serde_json::to_value(n).ok()?, block, depth, captioned)?,
         };
         match rendered {
             Ok(html) => {

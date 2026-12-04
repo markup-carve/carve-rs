@@ -173,7 +173,7 @@ impl Look {
     }
 
     fn figure(&self, html: String, cx: &RenderContext<'_>) -> String {
-        match &self.figure {
+        match self.figure.as_ref().filter(|_| !cx.captioned) {
             Some(class) => format!(
                 r#"<figure class="{}">{html}</figure>"#,
                 cx.escape_attribute(class)

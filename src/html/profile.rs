@@ -169,7 +169,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn degraded(&self, n: &Node) -> Option<Vec<String>> {
         let figure = matches!(
             n,
-            Node::Paragraph(_) | Node::CodeBlock(_) | Node::BlockQuote(_)
+            Node::Paragraph(_) | Node::CodeBlock(_) | Node::BlockQuote(_) | Node::BlockExtension(_)
         ) && crate::resolve::order::caption_of(n).is_some();
         if figure {
             if self.profile_allows_type("figure", true) && !self.past_bound() {
@@ -366,6 +366,10 @@ fn degraded_body(
             degraded_definitions(d, out, depth, src, smart);
             return;
         }
+        Node::BlockExtension(_) => {
+            degraded_extension(n, out, depth, src, smart);
+            return;
+        }
         Node::LeafExtension(x) => inlines_block_plain(x.children, smart),
         Node::Comment(_)
         | Node::Frontmatter(_)
@@ -386,6 +390,32 @@ fn degraded_body(
         },
     };
     out.push(esc::text_str(&text));
+}
+
+fn degraded_extension(
+    n: &Node,
+    out: &mut Vec<String>,
+    depth: usize,
+    src: Option<SourceView<'_>>,
+    smart: bool,
+) {
+    if let Node::BlockExtension(ext) = n
+        && crate::resolve::order::captioned_fence(n).is_some()
+    {
+        if let Some(core) = ext.fallback.first() {
+            degraded_body(core, out, depth + 1, src, smart);
+        }
+        return;
+    }
+    match n.children() {
+        Some(c) if c.iter().any(is_block) => {
+            for b in c {
+                degraded_paragraphs(b, out, depth + 1, src, smart);
+            }
+        }
+        Some(c) => out.push(esc::text_str(&inlines_block_plain(c, smart))),
+        None => out.push(String::new()),
+    }
 }
 
 fn degraded_figure(

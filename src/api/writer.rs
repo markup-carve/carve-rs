@@ -117,10 +117,17 @@ pub(crate) fn tree_value(json: &str) -> Result<serde_json::Value, Error> {
 
 /// The standard extensions this engine knows (`data/extensions.json`).
 pub(crate) fn check_extensions(names: &[String]) -> Result<(), Error> {
-    match names
-        .iter()
-        .find(|n| !matches!(n.as_str(), "carve.tabs" | "carve.tab"))
-    {
+    match names.iter().find(|n| {
+        !matches!(
+            n.as_str(),
+            "carve.tabs"
+                | "carve.tab"
+                | "carve.wiki"
+                | "carve.cite"
+                | "carve.imgFence.img"
+                | "carve.imgFence.image"
+        ) && super::extensions::standard(n).is_none()
+    }) {
         Some(n) => Err(Error::option(
             "extensions",
             format!("unknown standard extension {n}"),

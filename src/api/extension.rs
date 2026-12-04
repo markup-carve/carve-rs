@@ -45,6 +45,8 @@ pub struct RenderContext<'a> {
     /// Whether the node is a block extension.
     pub block: bool,
     depth: usize,
+    /// The core figure of a claimed fence already surrounds this renderer.
+    pub captioned: bool,
 }
 
 impl RenderContext<'_> {
@@ -634,7 +636,16 @@ impl<'a> Host<'a> {
         // unchanged, so the nodes it renders need no reader checks either.
         // Only the HTML is kept, so the loss record is not built.
         let files = crate::resolve_kept(&mut doc, self.opts, &arena);
-        crate::html::render_body_parts(&doc, self.opts, files.as_ref(), Some(self), None, depth).0
+        crate::html::render_body_parts(
+            &doc,
+            self.opts,
+            files.as_ref(),
+            Some(self),
+            None,
+            depth,
+            None,
+        )
+        .0
     }
 }
 
@@ -661,7 +672,13 @@ impl crate::html::ExtensionHook for Host<'_> {
         self.quotes.as_ref()
     }
 
-    fn render(&self, node: &Value, block: bool, depth: usize) -> Option<Result<String, ()>> {
+    fn render(
+        &self,
+        node: &Value,
+        block: bool,
+        depth: usize,
+        captioned: bool,
+    ) -> Option<Result<String, ()>> {
         let name = node.get("name").and_then(Value::as_str)?;
         let version = node.get("version").and_then(Value::as_str);
         if name == "carve.tabs" && self.standard.tabs_renderer && version == Some("1") {
@@ -669,6 +686,7 @@ impl crate::html::ExtensionHook for Host<'_> {
                 host: self,
                 block,
                 depth,
+                captioned,
             };
             let group = || {
                 let count = node
@@ -690,6 +708,7 @@ impl crate::html::ExtensionHook for Host<'_> {
                 host: self,
                 block,
                 depth,
+                captioned,
             };
             return Some(
                 super::img_fence::render(node, &|n| cx.attributes(n)).ok_or_else(|| {
@@ -702,6 +721,7 @@ impl crate::html::ExtensionHook for Host<'_> {
             host: self,
             block,
             depth,
+            captioned,
         };
         Some(renderer.render(node, &cx).map_err(|_| {
             self.failed.borrow_mut().push(name.to_string());
@@ -713,6 +733,7 @@ impl crate::html::ExtensionHook for Host<'_> {
         node: &crate::ast::Node<'_>,
         block: bool,
         depth: usize,
+        captioned: bool,
     ) -> Option<Option<Result<String, ()>>> {
         let (name, version) = match node {
             crate::ast::Node::BlockExtension(e) => (e.name, Some(e.version)),
@@ -730,6 +751,7 @@ impl crate::html::ExtensionHook for Host<'_> {
             host: self,
             block,
             depth,
+            captioned,
         };
         let rendered = renderer.render_typed(node, &cx)?;
         Some(Some(rendered.map_err(|_| {

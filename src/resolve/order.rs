@@ -229,6 +229,7 @@ impl<'r, 'a> Order<'r, 'a> {
                 Node::Paragraph(_)
                     | Node::CodeBlock(_)
                     | Node::BlockQuote(_)
+                    | Node::BlockExtension(_)
                     | Node::FigureGroup(_)
             ) && caption_marked(n));
         for part in slot_lists(n) {
@@ -336,9 +337,30 @@ pub fn caption_marked(n: &Node<'_>) -> bool {
 pub fn is_panel(n: &Node<'_>) -> bool {
     match n {
         Node::Table(_) => true,
-        Node::Paragraph(_) | Node::CodeBlock(_) | Node::BlockQuote(_) => caption_of(n).is_some(),
+        Node::Paragraph(_) | Node::CodeBlock(_) | Node::BlockQuote(_) | Node::BlockExtension(_) => {
+            caption_of(n).is_some()
+        }
         _ => false,
     }
+}
+
+/// C2-X-082: the one core code block whose caption a fence claim still owns.
+#[must_use]
+pub fn captioned_fence<'r, 'a>(n: &'r Node<'a>) -> Option<&'r crate::ast::CodeBlock<'a>> {
+    let Node::BlockExtension(ext) = n else {
+        return None;
+    };
+    let claimed = ext.source.map_or_else(
+        || ext.children.is_empty() && ext.slots.is_none(),
+        |source| source.get("form").and_then(serde_json::Value::as_str) == Some("fence"),
+    );
+    if !claimed {
+        return None;
+    }
+    let [Node::CodeBlock(code)] = &*ext.fallback else {
+        return None;
+    };
+    code.caption.as_ref().map(|_| &**code)
 }
 
 /// The caption slot of a node.
@@ -347,6 +369,7 @@ pub fn caption_of<'r, 'a>(n: &'r Node<'a>) -> Option<&'r Node<'a>> {
     match n {
         Node::Paragraph(p) => p.caption.as_deref(),
         Node::CodeBlock(c) => c.caption.as_deref(),
+        Node::BlockExtension(_) => captioned_fence(n)?.caption.as_deref(),
         Node::BlockQuote(q) => q.caption.as_deref(),
         Node::FigureGroup(f) => f.caption.as_deref(),
         Node::Table(t) => t.caption.as_deref(),
@@ -395,6 +418,7 @@ pub fn slot_lists<'r, 'a>(n: &'r Node<'a>) -> [&'r [Node<'a>]; 5] {
     }
     .unwrap_or_default();
     let main: &[Node<'a>] = match n {
+        Node::BlockExtension(x) if captioned_fence(n).is_some() => &*x.children,
         Node::BlockExtension(x) => &*x.fallback,
         Node::InlineExtension(x) if x.name.contains('.') => {
             x.fallback.as_deref().unwrap_or_default()

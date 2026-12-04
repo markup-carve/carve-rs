@@ -171,7 +171,7 @@ pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<
             trees_equal(expected, actual)
                 || with_core_sources(w, expected).is_some_and(|e| trees_equal(&e, actual))
         }
-        "block_extension" => core_block(w, expected).is_some_and(|core| {
+        "block_extension" => attributed_core_block(w, expected).is_some_and(|core| {
             let name = expected.get("source").and_then(|x| s(x, "name"));
             same_core_node(&core, actual, name.unwrap_or(""))
         }),
@@ -185,7 +185,15 @@ fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {
     }
     let named = match ty(actual) {
         "code_block" => {
-            return s(actual, "syntax") == Some(name) && s(actual, "value") == s(core, "value");
+            let caption = core.get("caption");
+            let read = actual.get("caption");
+            return s(actual, "syntax") == Some(name)
+                && s(actual, "value") == s(core, "value")
+                && match (caption, read) {
+                    (None, None) => true,
+                    (Some(expected), Some(found)) => trees_equal(expected, found),
+                    _ => false,
+                };
         }
         "leaf_extension" => s(actual, "name") == Some(name),
         "div" => classes(actual).contains(&name),
@@ -229,6 +237,15 @@ fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     }
     if let Some(attrs) = attrs {
         core.as_object_mut()?.insert("attrs".into(), attrs);
+    }
+    if let Some(caption) = node
+        .get("fallback")
+        .and_then(V::as_array)
+        .and_then(|fallback| fallback.get(0))
+        .and_then(|fence| fence.get("caption"))
+    {
+        core.as_object_mut()?
+            .insert("caption".into(), caption.to_value());
     }
     Some(core)
 }
