@@ -83,3 +83,18 @@ fn a_paragraph_continuation_does_not_open_a_definition() {
         "text\n[a]: /u \\\"x\\\"\n\n[a]: /v\n"
     );
 }
+
+#[test]
+fn balanced_parentheses_in_destinations_do_not_end_title_validation() {
+    let cases = [
+        ("[t](/u(a) \"x\\\")\n", "\\[t](/u(a) \\\"x\\\")\n"),
+        (
+            "[t]: /u(a) \"x\\\"\n\n[t]\n",
+            "\\[t]: /u(a) \\\"x\\\"\n\n[t]\n",
+        ),
+        ("[t](/u(a) \"x\\\"y\")\n", "[t](/u(a) \"x\\\"y\")\n"),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(imported(source), expected, "{source:?}");
+    }
+}

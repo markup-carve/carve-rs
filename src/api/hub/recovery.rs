@@ -244,15 +244,24 @@ fn destination_end(b: &[u8], after_marker: usize) -> usize {
             at += 1;
         }
     } else {
-        while let Some(&c) = b.get(at) {
-            if space(Some(&c)) || c == b')' {
-                break;
-            }
-            if c == b'\\' {
-                at += 1;
-            }
-            at += 1;
+        at = plain_destination_end(b, at);
+    }
+    at
+}
+
+fn plain_destination_end(b: &[u8], mut at: usize) -> usize {
+    let mut depth = 0usize;
+    while let Some(&c) = b.get(at) {
+        if space(Some(&c)) || c == b')' && depth == 0 {
+            break;
         }
+        match c {
+            b'\\' => at += 1,
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ => {}
+        }
+        at += 1;
     }
     at
 }
