@@ -22,6 +22,7 @@ mod djot_whitespace_loss;
 mod djot_words;
 mod dollar_math;
 mod enclosing;
+mod gfm_directives;
 mod lazy_html;
 mod math_code;
 mod math_pairing;
@@ -225,6 +226,7 @@ pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'stati
     o.render.r#unsafe = true;
     if gfm {
         o.extension.table = true;
+        o.extension.block_directive = gfm_directives::has_named_opener(input);
         o.extension.strikethrough = true;
         o.extension.tasklist = true;
         o.extension.footnotes = true;
@@ -337,6 +339,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         rewrite_math(&arena, root, read, &options);
     }
     keep_alt_breaks(root);
+    gfm_directives::restore(&arena, root, read, gfm);
     let mut out = String::new();
     comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
         message: e.to_string(),
