@@ -1,7 +1,8 @@
 //! The Markdown, plain-text and ANSI exports (`carve::export`), with the
 //! cases of carve-js `test/export.test.ts`.
 
-use crate::holds;
+#[path = "support/holds.rs"]
+mod holds;
 
 use carve::api::{self, Carve, Error, Options, UrlPolicy, WriteOptions, Writer, Written};
 use carve::export::{self, ExportOptions, ExportWriter, Target};
