@@ -10,7 +10,7 @@ cd "$here"
 cargo package --quiet --allow-dirty --no-verify
 mkdir -p "$work/unpacked" "$work/consumer/src"
 tar -xzf "$target/package/carve-lang-$version.crate" -C "$work/unpacked"
-cp consumer-smoke/src/main.rs "$work/consumer/src/main.rs"
+cp consumer-smoke/src/*.rs "$work/consumer/src/"
 sed "s|path = \"..\"|path = \"$work/unpacked/carve-lang-$version\"|" consumer-smoke/Cargo.toml > "$work/consumer/Cargo.toml"
 cd "$work/consumer"
 cargo run --quiet

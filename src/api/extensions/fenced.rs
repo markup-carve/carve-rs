@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 /// How a [`fenced_render`] instance places the fence body.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ContentMode {
     /// Escaped text in the element.
     #[default]
@@ -20,6 +21,7 @@ pub enum ContentMode {
 
 /// The wrapper element of a [`fenced_render`] instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Tag {
     Pre,
     Div,
@@ -39,6 +41,7 @@ pub type DiagramBuilder = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 /// The options of [`fenced_render`].
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct FencedRenderOptions {
     /// The fence language words the instance claims.
     pub language: Vec<String>,
@@ -61,6 +64,7 @@ pub struct FencedRenderOptions {
 
 /// The options a preset passes through.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct PresetOptions {
     pub css_class: Option<String>,
     pub tag: Option<Tag>,
@@ -410,6 +414,7 @@ pub fn chart(options: PresetOptions) -> Bundle {
 
 /// Build-time renderers for [`presets`], keyed by the preset's css class.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct PresetBuilders {
     pub mermaid: Option<DiagramBuilder>,
     pub d2: Option<DiagramBuilder>,

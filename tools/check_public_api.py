@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Keep the outside-crate API open to additive public types."""
+from pathlib import Path
+import re
+import sys
+
+# These types are complete by definition or already hide their representation.
+COMPLETE = {
+    'src/api/writer.rs:HtmlWriter': 'fixed unit writer',
+    'src/api/writer.rs:CarveWriter': 'fixed unit writer',
+    'src/api/mod.rs:Tree': 'private representation',
+    'src/api/mod.rs:Carve': 'private host state',
+    'src/api/extension.rs:RenderContext': 'private host and depth state',
+    'src/api/incremental.rs:ParserSnapshot': 'private session state',
+    'src/api/incremental.rs:IncrementalParseError': 'one string error wrapper',
+    'src/api/extensions/mod.rs:Typed': 'hidden engine hook',
+    'src/api/extensions/mod.rs:Made': 'hidden engine hook',
+    'src/options.rs:CodeBlockRenderer': 'one callback wrapper',
+    'src/options.rs:SocialResolver': 'one callback wrapper',
+    'src/export/mod.rs:ExportWriter': 'one target wrapper',
+}
+FILES = [*Path('src/api').rglob('*.rs'), Path('src/export/mod.rs'),
+         Path('src/options.rs'), Path('src/lint.rs')]
+
+
+def open_declarations(path):
+    lines = path.read_text().splitlines()
+    for number, line in enumerate(lines):
+        match = re.match(r'^pub (?:struct|enum) (\w+)\b', line)
+        if not match:
+            continue
+        attrs = []
+        previous = number - 1
+        while previous >= 0 and lines[previous].lstrip().startswith('#['):
+            attrs.append(lines[previous])
+            previous -= 1
+        yield number + 1, match.group(1), any('non_exhaustive' in a for a in attrs)
+
+
+def main():
+    seen = set()
+    errors = []
+    for path in FILES:
+        for number, name, marked in open_declarations(path):
+            key = f'{path}:{name}'
+            seen.add(key)
+            if not marked and key not in COMPLETE:
+                errors.append(f'{path}:{number}: {name} needs #[non_exhaustive] or a documented complete-type exception')
+    for key in COMPLETE.keys() - seen:
+        errors.append(f'stale complete-type exception: {key}')
+    generator = Path('build.rs').read_text()
+    for emitted in ('#[non_exhaustive]\\npub enum {name}',
+                    '{extra}#[non_exhaustive]\\npub struct {ty}',
+                    '#[non_exhaustive]\\npub enum {node}'):
+        if emitted not in generator:
+            errors.append(f'generated AST loses extensibility: {emitted}')
+    print('\n'.join(errors) if errors else f'public API: {len(seen)} declarations checked')
+    return bool(errors)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

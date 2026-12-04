@@ -14,6 +14,7 @@ pub type MathBuilder = Arc<dyn Fn(&str, bool) -> String + Send + Sync>;
 
 /// The options of [`math_block`].
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct MathBlockOptions {
     /// The fence language of a display-math block; default `math`.
     pub language: Option<String>,

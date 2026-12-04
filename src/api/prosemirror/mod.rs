@@ -60,6 +60,7 @@ impl From<Error> for ProseMirrorError {
 
 /// Where a mapped node stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Position {
     Block,
     Inline,
@@ -96,6 +97,7 @@ pub type FromTree =
 
 /// One entry of [`Mapping`].
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum MappingEntry {
     /// A node or mark saved as a span or div of one class and key/value
     /// pairs.
@@ -168,6 +170,7 @@ impl MappingEntry {
 /// The host's own ProseMirror nodes and marks, each name to an entry, in
 /// the order they are tried.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct Mapping {
     pub nodes: Vec<(String, MappingEntry)>,
     pub marks: Vec<(String, MappingEntry)>,
@@ -308,6 +311,7 @@ fn invalid(message: impl Into<String>) -> ProseMirrorError {
 
 /// The bridge options.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct ProseMirrorOptions {
     /// The URL policy of the editor's link and image attributes; a denied
     /// destination is null there and kept in `carve` (carve#6009).
@@ -352,6 +356,7 @@ impl ProseMirrorOptions {
 
 /// A rendered ProseMirror document.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ProseMirrorDoc {
     /// The ProseMirror `doc` node.
     pub doc: Value,
@@ -364,6 +369,7 @@ pub struct ProseMirrorDoc {
 
 /// An attribute the save did not read.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct IgnoredAttribute {
     /// The JSON pointer of its node or mark in the saved document.
     pub path: String,
@@ -375,6 +381,7 @@ pub struct IgnoredAttribute {
 
 /// A saved ProseMirror document as a tree, with the report.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ProseMirrorImport {
     /// The tree, read and checked.
     pub tree: Tree,

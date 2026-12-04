@@ -4,6 +4,7 @@ use super::Options;
 
 /// Result of [`try_render_html_streaming`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StreamOutcome {
     /// The sink received the complete HTML output.
     Complete,

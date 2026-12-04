@@ -11,6 +11,7 @@ use std::sync::Arc;
 /// format options of `data/options.json`; `render` holds the render options a
 /// writer such as HTML reads.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct WriteOptions {
     pub align_tables: bool,
     pub normalize: bool,
@@ -26,6 +27,7 @@ pub struct WriteOptions {
 
 /// The output of a writer and its record (C2-W-134).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Written {
     pub output: String,
     pub diagnostics: Vec<Entry>,
@@ -138,6 +140,7 @@ pub(crate) fn check_extensions(names: &[String]) -> Result<(), Error> {
 
 /// Writers by target name. [`Writers::default`] holds the built-in writers.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct Writers {
     by_target: BTreeMap<String, Arc<dyn Writer>>,
 }

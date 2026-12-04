@@ -110,10 +110,8 @@ fn call_command(arguments: &[String]) -> i32 {
 fn write_to(target: &str, bytes: &[u8], opts: &carve::Options) -> String {
     let host = carve::api::Carve::new();
     let written = carve::api::parse(bytes, opts).and_then(|tree| {
-        let write = carve::api::WriteOptions {
-            render: opts.clone(),
-            ..Default::default()
-        };
+        let mut write = carve::api::WriteOptions::default();
+        write.render = opts.clone();
         host.write_to(target, &tree, &write)
     });
     match written {
@@ -324,10 +322,10 @@ fn options_from_json(v: Option<&serde_json::Value>) -> carve::Options {
                 .and_then(serde_json::Value::as_str)
                 .map(String::from)
         };
-        o.social = Some(carve::options::Social {
-            mention_url: url("mentionUrl"),
-            tag_url: url("tagUrl"),
-        });
+        let mut social = carve::options::Social::default();
+        social.mention_url = url("mentionUrl");
+        social.tag_url = url("tagUrl");
+        o.social = Some(social);
     }
     if let Some(h) = v
         .get("headingIds")

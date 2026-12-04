@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 /// of every position; a value past `u32::MAX` saturates (see [`Pos::at`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct Pos {
     pub start_line: u32,
     pub end_line: u32,
@@ -373,6 +374,7 @@ pub mod owned {
     /// `attrs` of a node (C2-A-032): id, classes and the ordered key pairs.
     #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
+    #[non_exhaustive]
     pub struct Attrs {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub id: Option<String>,
@@ -520,6 +522,7 @@ pub mod owned {
     /// `list.marker` (C2-A-054, C2-A-056).
     #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
+    #[non_exhaustive]
     pub struct Marker {
         pub kind: String,
         #[serde(rename = "char", default, skip_serializing_if = "Option::is_none")]
@@ -535,6 +538,7 @@ pub mod owned {
     /// `list_item.task` (C2-A-060).
     #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
+    #[non_exhaustive]
     pub struct Task {
         pub mark: String,
     }

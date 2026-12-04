@@ -1,0 +1,67 @@
+//! Compilation checks from a separate crate, including future-safe construction.
+
+use carve::api::{self, ast, extensions};
+use carve::export;
+
+pub fn check() {
+    macro_rules! options {
+        ($($ty:path),+ $(,)?) => { $(let _ = <$ty>::default();)+ };
+    }
+    options!(
+        api::Options,
+        api::WriteOptions,
+        api::ImportOptions,
+        api::LossOptions,
+        api::ImportBudget,
+        api::LintOptions,
+        api::EncodeOptions,
+        api::TreeReadOptions,
+        api::MigrateOptions,
+        api::prosemirror::ProseMirrorOptions,
+        export::ExportOptions,
+        extensions::CitationsOptions,
+        extensions::CodeGroupOptions,
+        extensions::ColorSwatchOptions,
+        extensions::FencedRenderOptions,
+        extensions::PresetOptions,
+        extensions::IndexOptions,
+        extensions::MathBlockOptions,
+        extensions::ExternalLinksOptions,
+        extensions::HeadingPermalinksOptions,
+        extensions::HeadingNumbersOptions,
+        extensions::TableOfContentsOptions,
+        extensions::HeadingReferenceOptions,
+        extensions::AutolinkOptions,
+        extensions::LinkPolicyOptions,
+        extensions::SmartQuotesOptions,
+        extensions::SanitizeSvgOptions,
+        extensions::WikilinksOptions,
+    );
+    let mut render = api::Options::default();
+    render.heading_shift = 1;
+    let mut write = api::WriteOptions::default();
+    write.render = render;
+    let _ = write;
+
+    let node = ast::Node::Text(Box::new(ast::Text::default()));
+    match node {
+        ast::Node::Text(_) => {}
+        _ => {}
+    }
+    let _ = ast::XrefDisplay::default();
+    let _ = api::Entry::new("example", "info", "lint", "message");
+    let _ = api::Range::new(0, 1);
+    let _ = api::Written::default();
+    let _ = api::ExtensionDeclaration::new("x.example", "1");
+    let _ = export::Target::Markdown;
+    let _ = api::ImportFormat::Html;
+    let _ = api::extension::Channel::Interactive;
+    let _ = extensions::Form::Fence;
+    let _ = api::prosemirror::MappingEntry::Declared {
+        as_: "div".to_owned(),
+        class: "x".to_owned(),
+        attributes: Vec::new(),
+        content: true,
+        carve: false,
+    };
+}

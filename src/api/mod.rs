@@ -63,6 +63,13 @@ pub use crate::ast::owned::Document;
 pub mod ast {
     pub use crate::ast::Pos;
     pub use crate::ast::owned::*;
+    pub use crate::ast::{
+        AdmonitionKind, CitationMode, CommentForm, DirectiveKind, DirectiveTocTarget, ImageRefForm,
+        ImageTargetKind, LinkRefForm, LinkTargetKind, ListSpacing, ParagraphRole,
+        SmartPunctuationKind, SnippetUseMode, TableCellAlign, TableCellScope, TableCellSpan,
+        TableCellValign, TableColumnAlign, TableColumnResolvedAlign, TableColumnResolvedValign,
+        TableColumnValign, XrefDisplay, XrefNamespace,
+    };
 }
 pub use crate::include::{Cause, Dependency, Includes, Request, Resolver};
 pub use crate::lint::LintOptions;
@@ -96,6 +103,7 @@ use serde_json::Value;
 /// encoding: malformed UTF-8 is replaced and offsets count the input bytes
 /// (C2-B-218).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Input<'a> {
     Text(&'a str),
     Bytes(&'a [u8]),
@@ -547,6 +555,7 @@ impl Tree {
 
 /// How [`encode_tree_with`] writes a tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EncodeOptions {
     /// Writes `pos` on the nodes; on by default.
     pub positions: bool,
@@ -560,6 +569,7 @@ impl Default for EncodeOptions {
 
 /// A tree with the record of its parse (C2-A-172, C2-T-024).
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Parsed {
     pub tree: Tree,
     pub diagnostics: Vec<Entry>,
@@ -568,6 +578,7 @@ pub struct Parsed {
 
 /// A parsed tree and its version-2 source-layout sidecar (C2-A-003).
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ParsedLayout {
     pub tree: Tree,
     pub diagnostics: Vec<Entry>,
@@ -577,6 +588,7 @@ pub struct ParsedLayout {
 
 /// HTML with the record of its parse and render (C2-A-172, C2-H-130).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Rendered {
     pub html: String,
     pub diagnostics: Vec<Entry>,
@@ -2117,6 +2129,7 @@ pub fn decode_tree(json: &str) -> Result<Tree, Error> {
 
 /// Optional sidecar passed to a tree reader (C2-T-005, C2-A-203).
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct TreeReadOptions<'a> {
     /// Annotation ranges to check against this tree.
     pub annotations: Option<&'a Value>,

@@ -247,6 +247,7 @@ const NAMED_REFS: &[(&str, &str)] = &[
 /// The options of [`sanitize_svg`]; every flag defaults to off.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
+#[non_exhaustive]
 pub struct SanitizeSvgOptions {
     /// Keep the `style` attribute when its value cannot fetch or execute. The
     /// `<style>` element is always dropped.
@@ -265,6 +266,7 @@ pub struct SanitizeSvgOptions {
 
 /// The result of [`sanitize_svg`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SanitizeResult {
     /// The sanitized SVG; empty when `ok` is false.
     pub svg: String,

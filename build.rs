@@ -653,7 +653,7 @@ fn write_enum(out: &mut String, name: &str, values: &[String]) {
         out,
         concat!(
             "#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]\n",
-            "pub enum {name} {{"
+            "#[non_exhaustive]\npub enum {name} {{"
         ),
         name = name,
     );
@@ -697,7 +697,7 @@ fn write_struct(out: &mut String, n: &NodeDef, fam: Fam) {
     };
     let _ = writeln!(
         out,
-        "/// The `{name}` node.\n#[derive({derive})]\n{extra}pub struct {ty}{generics} {{"
+        "/// The `{name}` node.\n#[derive({derive})]\n{extra}#[non_exhaustive]\npub struct {ty}{generics} {{"
     );
     for f in &n.fields {
         let attrs = serde_attrs(f, fam);
@@ -727,7 +727,7 @@ fn write_node_enum(out: &mut String, nodes: &[NodeDef], fam: Fam) {
     };
     let _ = writeln!(
         out,
-        "/// Every node type of the 2.0 contract (C2-A-050).\n#[derive({derive})]\n#[serde(tag = \"type\")]\npub enum {node} {{"
+        "/// Every node type of the 2.0 contract (C2-A-050).\n#[derive({derive})]\n#[serde(tag = \"type\")]\n#[non_exhaustive]\npub enum {node} {{"
     );
     for n in nodes {
         let inner = match fam {
