@@ -135,7 +135,7 @@ impl Task<'_> {
 pub(crate) fn owned_nodes(nodes: &[Node<'_>], t: &crate::owned_str::Texts<'_>) -> owned::Children {
     match nodes {
         [] => owned::Children::new(),
-        [one] => smallvec::smallvec![one.owned_with(t)],
+        [one] => std::iter::once(one.owned_with(t)).collect(),
         _ => {
             let mut out: owned::Children = nodes.iter().rev().map(|n| n.owned_with(t)).collect();
             out.reverse();
@@ -144,14 +144,231 @@ pub(crate) fn owned_nodes(nodes: &[Node<'_>], t: &crate::owned_str::Texts<'_>) -
     }
 }
 
-/// The owned tree: the same types with owned strings, boxed nodes and `Vec`
-/// child lists, for trees that are kept, cloned or deserialized.
+/// The owned tree: the same types with owned strings, boxed nodes and child
+/// lists, for trees that are kept, cloned or deserialized.
 pub mod owned {
     use serde::{Deserialize, Serialize};
+    use std::ops::{Deref, DerefMut, RangeBounds};
 
     pub use crate::owned_str::Str;
-    /// Child nodes keep the common zero- or one-child case inline.
-    pub type Children = smallvec::SmallVec<[Node; 1]>;
+
+    /// An owned list of AST child nodes.
+    ///
+    /// It behaves like a mutable slice, serializes as a JSON array, and can be
+    /// converted to or from a `Vec<Node>`. Its storage layout is private.
+    ///
+    /// ```
+    /// use carve::ast::owned::{Children, Node, Text};
+    /// let mut children = Children::new();
+    /// children.push(Node::Text(Box::new(Text::default())));
+    /// assert_eq!(children.len(), 1);
+    /// let nodes: Vec<Node> = children.into();
+    /// assert_eq!(nodes.len(), 1);
+    /// ```
+    #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+    #[serde(transparent)]
+    pub struct Children(smallvec::SmallVec<[Node; 1]>);
+
+    impl Children {
+        /// Creates an empty child list.
+        #[must_use]
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        /// Creates an empty child list with space for at least `capacity` nodes.
+        #[must_use]
+        pub fn with_capacity(capacity: usize) -> Self {
+            Self(smallvec::SmallVec::with_capacity(capacity))
+        }
+
+        /// Returns the child nodes as a slice.
+        #[must_use]
+        pub fn as_slice(&self) -> &[Node] {
+            &self.0
+        }
+
+        /// Returns the child nodes as a mutable slice.
+        pub fn as_mut_slice(&mut self) -> &mut [Node] {
+            &mut self.0
+        }
+
+        /// Returns the number of nodes that fit without growing storage.
+        #[must_use]
+        pub fn capacity(&self) -> usize {
+            self.0.capacity()
+        }
+
+        /// Reserves space for at least `additional` more nodes.
+        pub fn reserve(&mut self, additional: usize) {
+            self.0.reserve(additional);
+        }
+
+        /// Appends a node.
+        pub fn push(&mut self, node: Node) {
+            self.0.push(node);
+        }
+
+        /// Removes and returns the last node, if any.
+        pub fn pop(&mut self) -> Option<Node> {
+            self.0.pop()
+        }
+
+        /// Inserts a node before `index`.
+        pub fn insert(&mut self, index: usize, node: Node) {
+            self.0.insert(index, node);
+        }
+
+        /// Removes and returns the node at `index`.
+        pub fn remove(&mut self, index: usize) -> Node {
+            self.0.remove(index)
+        }
+
+        /// Removes a node by swapping the last node into its position.
+        pub fn swap_remove(&mut self, index: usize) -> Node {
+            self.0.swap_remove(index)
+        }
+
+        /// Moves all nodes from `other` to the end of this list.
+        pub fn append(&mut self, other: &mut Self) {
+            self.0.extend(other.0.drain(..));
+        }
+
+        /// Keeps the first `len` nodes.
+        pub fn truncate(&mut self, len: usize) {
+            self.0.truncate(len);
+        }
+
+        /// Removes every node.
+        pub fn clear(&mut self) {
+            self.0.clear();
+        }
+
+        /// Removes a range and yields its nodes in order.
+        pub fn drain<R: RangeBounds<usize>>(
+            &mut self,
+            range: R,
+        ) -> impl DoubleEndedIterator<Item = Node> + ExactSizeIterator + '_ {
+            self.0.drain(range)
+        }
+
+        /// Keeps only nodes for which `keep` returns true.
+        pub fn retain(&mut self, mut keep: impl FnMut(&Node) -> bool) {
+            self.0.retain(|node| keep(node));
+        }
+    }
+
+    impl Deref for Children {
+        type Target = [Node];
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+
+    impl DerefMut for Children {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.0
+        }
+    }
+
+    impl AsRef<[Node]> for Children {
+        fn as_ref(&self) -> &[Node] {
+            self
+        }
+    }
+
+    impl AsMut<[Node]> for Children {
+        fn as_mut(&mut self) -> &mut [Node] {
+            self
+        }
+    }
+
+    impl PartialEq<Vec<Node>> for Children {
+        fn eq(&self, other: &Vec<Node>) -> bool {
+            self.as_slice() == other.as_slice()
+        }
+    }
+
+    impl PartialEq<Children> for Vec<Node> {
+        fn eq(&self, other: &Children) -> bool {
+            self.as_slice() == other.as_slice()
+        }
+    }
+
+    impl From<Vec<Node>> for Children {
+        fn from(nodes: Vec<Node>) -> Self {
+            Self(smallvec::SmallVec::from_vec(nodes))
+        }
+    }
+
+    impl From<Children> for Vec<Node> {
+        fn from(nodes: Children) -> Self {
+            nodes.0.into_vec()
+        }
+    }
+
+    impl FromIterator<Node> for Children {
+        fn from_iter<T: IntoIterator<Item = Node>>(iter: T) -> Self {
+            Self(iter.into_iter().collect())
+        }
+    }
+
+    impl Extend<Node> for Children {
+        fn extend<T: IntoIterator<Item = Node>>(&mut self, iter: T) {
+            self.0.extend(iter);
+        }
+    }
+
+    /// An iterator that owns the nodes removed from [`Children`].
+    pub struct ChildrenIntoIter(smallvec::IntoIter<[Node; 1]>);
+
+    impl Iterator for ChildrenIntoIter {
+        type Item = Node;
+
+        fn next(&mut self) -> Option<Node> {
+            self.0.next()
+        }
+
+        fn size_hint(&self) -> (usize, Option<usize>) {
+            self.0.size_hint()
+        }
+    }
+
+    impl DoubleEndedIterator for ChildrenIntoIter {
+        fn next_back(&mut self) -> Option<Node> {
+            self.0.next_back()
+        }
+    }
+
+    impl ExactSizeIterator for ChildrenIntoIter {}
+
+    impl IntoIterator for Children {
+        type Item = Node;
+        type IntoIter = ChildrenIntoIter;
+
+        fn into_iter(self) -> Self::IntoIter {
+            ChildrenIntoIter(self.0.into_iter())
+        }
+    }
+
+    impl<'a> IntoIterator for &'a Children {
+        type Item = &'a Node;
+        type IntoIter = std::slice::Iter<'a, Node>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            self.iter()
+        }
+    }
+
+    impl<'a> IntoIterator for &'a mut Children {
+        type Item = &'a mut Node;
+        type IntoIter = std::slice::IterMut<'a, Node>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            self.iter_mut()
+        }
+    }
 
     /// `attrs` of a node (C2-A-032): id, classes and the ordered key pairs.
     #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

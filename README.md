@@ -58,6 +58,10 @@ assert_eq!(api::render_tree(&again, &opts)?, api::render("# Title", &opts)?);
 # Ok::<(), carve::api::Error>(())
 ```
 
+Owned AST child and fallback fields use `ast::owned::Children`. It dereferences
+to `[Node]`, supports mutable list operations, and converts to or from
+`Vec<Node>` with `.into()`. Its serialized form is the same JSON array.
+
 ## Streaming render and editor sessions
 
 These keep the 0.1 names and are also exported at the crate root.

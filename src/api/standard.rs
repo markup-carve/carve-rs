@@ -393,7 +393,7 @@ pub(crate) fn div_source_typed(
     name: &str,
     scope: &SourceScope,
 ) -> Option<Value> {
-    let children = smallvec::smallvec![node.owned()];
+    let children = std::iter::once(node.owned()).collect();
     let arena = crate::Arena::new();
     let doc = crate::ast::owned::Document {
         ast_version: "2.0".into(),

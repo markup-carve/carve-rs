@@ -130,7 +130,7 @@ pub(super) fn number_headings(
                     classes: vec!["section-number".into()],
                     ..Attrs::default()
                 })),
-                children: smallvec::smallvec![text(number, None)],
+                children: std::iter::once(text(number, None)).collect(),
                 ..Default::default()
             })),
         );
@@ -325,7 +325,7 @@ impl Titles {
                 *node = Node::Link(Box::new(owned::Link {
                     href: Some(format!("#{}", x.key.as_str()).into()),
                     attrs: x.attrs.clone(),
-                    children: smallvec::smallvec![text(plain, None)],
+                    children: std::iter::once(text(plain, None)).collect(),
                     ..Default::default()
                 }));
                 false
@@ -672,10 +672,11 @@ impl Placer<'_> {
         let mut fallback = Vec::new();
         if !title.is_empty() {
             fallback.push(Node::Paragraph(Box::new(owned::Paragraph {
-                children: smallvec::smallvec![Node::Strong(Box::new(owned::Strong {
+                children: std::iter::once(Node::Strong(Box::new(owned::Strong {
                     children: title,
                     ..Default::default()
-                }))],
+                })))
+                .collect(),
                 ..Default::default()
             })));
         }
@@ -788,11 +789,11 @@ fn list(entries: &[&(u8, String, Vec<Node>)]) -> Option<Node> {
                 ..Default::default()
             }));
             let paragraph = Node::Paragraph(Box::new(owned::Paragraph {
-                children: smallvec::smallvec![link],
+                children: std::iter::once(link).collect(),
                 ..Default::default()
             }));
             let item = Node::ListItem(Box::new(owned::ListItem {
-                children: smallvec::smallvec![paragraph],
+                children: std::iter::once(paragraph).collect(),
                 ..Default::default()
             }));
             (*level, item)

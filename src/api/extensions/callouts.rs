@@ -86,7 +86,7 @@ fn code_node(block: &owned::CodeBlock) -> Node {
             .syntax
             .as_ref()
             .map(|language| json!({"language": language})),
-        fallback: smallvec::smallvec![Node::CodeBlock(Box::new(fallback))],
+        fallback: std::iter::once(Node::CodeBlock(Box::new(fallback))).collect(),
         ..Default::default()
     }))
 }
@@ -100,7 +100,7 @@ fn list_node(paragraph: &owned::Paragraph) -> Node {
         attrs: paragraph.attrs.clone(),
         pos: paragraph.pos,
         slots: Some(json!({"lines": paragraph.children})),
-        fallback: smallvec::smallvec![Node::Paragraph(Box::new(fallback))],
+        fallback: std::iter::once(Node::Paragraph(Box::new(fallback))).collect(),
         ..Default::default()
     }))
 }
