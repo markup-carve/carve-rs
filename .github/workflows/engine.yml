@@ -63,7 +63,7 @@ jobs:
           "$RUNNER_TEMP/complexity-venv/bin/pip" install --disable-pip-version-check lizard==1.26.1
           "$RUNNER_TEMP/complexity-venv/bin/python" tools/check_complexity.py
       - name: Conformance corpus of the specification and tree fixtures
-        run: cargo test --test conformance -- conformance:: --test-threads=4
+        run: 'cargo test --test conformance -- conformance:: --test-threads=4'
       - name: Specification examples and clause tests
         run: cargo test -- --test-threads=4
 
