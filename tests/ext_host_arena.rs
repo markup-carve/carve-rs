@@ -122,27 +122,30 @@ fn fenced_hosts() -> Vec<Carve> {
     all.register(extensions::code_callouts()).unwrap();
     let mut statics = Carve::new();
     statics
-        .register(extensions::mermaid(extensions::PresetOptions {
-            build: Some(build("mermaid")),
-            wrap_in_figure: true,
-            ..Default::default()
+        .register(extensions::mermaid({
+            let mut value = extensions::PresetOptions::default();
+            value.build = Some(build("mermaid"));
+            value.wrap_in_figure = true;
+            value
         }))
         .unwrap();
     statics
         .register(extensions::chart(extensions::PresetOptions::default()))
         .unwrap();
     statics
-        .register(extensions::math_block(extensions::MathBlockOptions {
-            build: Some(std::sync::Arc::new(|tex: &str, _| {
+        .register(extensions::math_block({
+            let mut value = extensions::MathBlockOptions::default();
+            value.build = Some(std::sync::Arc::new(|tex: &str, _| {
                 format!("<math>{tex}</math>")
-            })),
-            ..Default::default()
+            }));
+            value
         }))
         .unwrap();
     statics
-        .register(extensions::code_group(extensions::CodeGroupOptions {
-            mode: extensions::CodeGroupMode::Aria,
-            ..Default::default()
+        .register(extensions::code_group({
+            let mut value = extensions::CodeGroupOptions::default();
+            value.mode = extensions::CodeGroupMode::Aria;
+            value
         }))
         .unwrap();
     vec![all, statics]
@@ -166,13 +169,15 @@ fn typed_claims_match_the_tree_path() {
     let mut seen = std::collections::BTreeSet::new();
     for opts in [
         Options::default(),
-        Options {
-            source_lines: true,
-            ..Options::default()
+        {
+            let mut value = Options::default();
+            value.source_lines = true;
+            value
         },
-        Options {
-            mode: carve::api::Mode::Static,
-            ..Options::default()
+        {
+            let mut value = Options::default();
+            value.mode = carve::api::Mode::Static;
+            value
         },
     ] {
         for host in fenced_hosts() {

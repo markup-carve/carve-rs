@@ -30,12 +30,11 @@ fn migrated_spelling_is_beside_the_tree() {
 fn source_supplies_measured_layout_for_migration() {
     let old = json!({"type":"document","astVersion":"2.0","children":[]});
     let source = "# Title\n".to_string();
-    let migrated = api::migrate_tree_with(
-        &old,
-        &MigrateOptions {
-            source: Some(source.clone()),
-        },
-    )
+    let migrated = api::migrate_tree_with(&old, &{
+        let mut value = MigrateOptions::default();
+        value.source = Some(source.clone());
+        value
+    })
     .unwrap();
     let parsed = api::parse_with_layout(source.as_str(), &carve::Options::default()).unwrap();
     assert_eq!(migrated.layout, parsed.layout);

@@ -25,9 +25,10 @@ fn includes(files: &[(&str, &str)], top: Option<&str>) -> Includes {
 }
 
 fn chains(source: &str, files: &[(&str, &str)], top: Option<&str>) -> Vec<(String, Value)> {
-    let options = LintOptions {
-        includes: Some(includes(files, top)),
-        ..LintOptions::default()
+    let options = {
+        let mut value = LintOptions::default();
+        value.includes = Some(includes(files, top));
+        value
     };
     api::lint(source, &options)
         .unwrap()
@@ -179,15 +180,16 @@ fn a_heading_clamp_carries_the_include_that_shifted_it() {
 
 #[test]
 fn an_export_loss_in_an_included_file_carries_the_chain() {
-    let options = api::Options {
-        includes: Some(includes(
+    let options = {
+        let mut value = api::Options::default();
+        value.includes = Some(includes(
             &[
                 ("n.crv", "{{ m.crv }}\n"),
                 ("m.crv", "``` =latex\n\\x\n```\n"),
             ],
             None,
-        )),
-        ..api::Options::default()
+        ));
+        value
     };
     let tree = api::parse("top\n\n{{ n.crv }}\n", &options).unwrap();
     let written =

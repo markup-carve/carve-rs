@@ -2,9 +2,10 @@ use carve::Options;
 use carve::lint::{LintOptions, lint};
 
 fn ranges(source: &str, code: &str) -> Vec<(u32, u32)> {
-    let options = LintOptions {
-        upgrade: true,
-        ..LintOptions::default()
+    let options = {
+        let mut value = LintOptions::default();
+        value.upgrade = true;
+        value
     };
     lint(source, &options)
         .into_iter()
@@ -70,13 +71,11 @@ fn unclosed_container_range_covers_its_block() {
 #[test]
 fn render_losses_keep_each_construct_and_its_position() {
     let source = "a\n\n{{ m.crv }}\n\nb\n\n> q\n";
-    let rendered = carve::render_with_diagnostics(
-        source,
-        &Options {
-            profile: carve::options::Profile::Minimal,
-            ..Options::default()
-        },
-    );
+    let rendered = carve::render_with_diagnostics(source, &{
+        let mut value = Options::default();
+        value.profile = carve::options::Profile::Minimal;
+        value
+    });
     let losses: Vec<_> = rendered
         .diagnostics
         .iter()
@@ -111,9 +110,10 @@ fn render_losses_keep_each_construct_and_its_position() {
 
 #[test]
 fn generated_variants_keep_the_correct_owner_and_span() {
-    let minimal = Options {
-        profile: carve::options::Profile::Minimal,
-        ..Options::default()
+    let minimal = {
+        let mut value = Options::default();
+        value.profile = carve::options::Profile::Minimal;
+        value
     };
     for index in 0..1000 {
         let indent = " ".repeat(index % 4);

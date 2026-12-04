@@ -3,7 +3,11 @@ use carve::api::{Carve, EncodeOptions, Options, WriteOptions, encode_tree_with};
 
 fn tree_without_source_length(carve: &Carve, source: &str) -> serde_json::Value {
     let tree = carve.parse(source, &Options::default()).unwrap();
-    let json = encode_tree_with(&tree, EncodeOptions { positions: false });
+    let json = encode_tree_with(&tree, {
+        let mut value = EncodeOptions::default();
+        value.positions = false;
+        value
+    });
     let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
     value.as_object_mut().unwrap().remove("srcByteLength");
     value

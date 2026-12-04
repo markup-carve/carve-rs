@@ -14,9 +14,10 @@ fn reports(rendered: &api::Rendered) -> Vec<String> {
 }
 
 fn opts(profile: Profile) -> Options {
-    Options {
-        profile,
-        ..Options::default()
+    {
+        let mut value = Options::default();
+        value.profile = profile;
+        value
     }
 }
 
@@ -103,9 +104,10 @@ fn tree_render_names_the_included_file_of_a_profile_loss() {
             })
             .ok_or(api::Cause::NotFound)
     });
-    let with_includes = Options {
-        includes: Some(api::Includes::new(resolver)),
-        ..Options::default()
+    let with_includes = {
+        let mut value = Options::default();
+        value.includes = Some(api::Includes::new(resolver));
+        value
     };
     let tree = api::parse("top\n\n{{ a.crv }}\n", &with_includes).expect("parses");
     let rendered =

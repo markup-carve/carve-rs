@@ -1,10 +1,9 @@
 use carve::ast::owned::{Children, Node, Text};
 
 fn text(value: &str) -> Node {
-    Node::Text(Box::new(Text {
-        value: value.into(),
-        ..Default::default()
-    }))
+    let mut text = Text::default();
+    text.value = value.into();
+    Node::Text(Box::new(text))
 }
 
 #[test]

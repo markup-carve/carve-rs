@@ -70,9 +70,10 @@ fn cc_984_and_985_frontmatter_shape_respects_format_and_blank_first_line() {
 
 #[test]
 fn cc_986_and_987_sigil_hint_requires_a_non_ascii_predecessor() {
-    let upgrade = LintOptions {
-        upgrade: true,
-        ..LintOptions::default()
+    let upgrade = {
+        let mut value = LintOptions::default();
+        value.upgrade = true;
+        value
     };
     let ascii = lint("a@bob\n", &upgrade);
     assert!(!ascii.iter().any(|d| d.code == "sigil-after-letter"));

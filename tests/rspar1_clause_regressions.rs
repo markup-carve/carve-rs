@@ -284,9 +284,10 @@ fn c2_h_054_raw_loss_in_expanded_include_keeps_its_format() {
             Err(Cause::NotFound)
         }
     });
-    let opts = Options {
-        includes: Some(Includes::new(resolver)),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     };
     let rendered = carve::render_with_diagnostics("{{ raw.crv }}", &opts);
     let loss = rendered
@@ -312,9 +313,10 @@ fn c2_n_063_render_losses_use_the_expanded_files_positions() {
             Err(Cause::NotFound)
         }
     });
-    let opts = Options {
-        includes: Some(Includes::new(resolver)),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     };
     let rendered = carve::render_with_diagnostics("{{ child.crv }}", &opts);
     for (code, expected) in [
@@ -345,9 +347,10 @@ fn c2_n_063_carrier_ranges_do_not_collide_across_included_files() {
             Err(Cause::NotFound)
         }
     });
-    let opts = Options {
-        includes: Some(Includes::new(resolver)),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     };
     let rendered = carve::render_with_diagnostics("{{ one.crv }}\n\n{{ two.crv }}", &opts);
     let losses: Vec<_> = rendered

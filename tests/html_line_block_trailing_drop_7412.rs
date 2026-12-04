@@ -3,9 +3,10 @@ use carve::api::ImportOptions;
 const OPEN: &str = r#"<div class="line-block" data-carve-line-block="">"#;
 
 fn import(input: &str, raw_html: bool) -> carve::api::Imported {
-    let options = ImportOptions {
-        raw_html,
-        ..ImportOptions::default()
+    let options = {
+        let mut value = ImportOptions::default();
+        value.raw_html = raw_html;
+        value
     };
     carve::api::import_document(input, &options).unwrap()
 }

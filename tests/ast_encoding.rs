@@ -17,9 +17,10 @@ fn with_includes() -> Options {
         )),
         _ => Err(carve::include::Cause::NotFound),
     });
-    Options {
-        includes: Some(carve::include::Includes::new(resolver)),
-        ..Options::default()
+    {
+        let mut value = Options::default();
+        value.includes = Some(carve::include::Includes::new(resolver));
+        value
     }
 }
 
@@ -39,7 +40,11 @@ fn parsed_trees_encode_canonically_with_and_without_includes() {
             let tree = api::parse(*input, &opts).unwrap();
             let encoded = api::encode_tree(&tree);
             assert_eq!(encoded, canonical(&encoded), "{input:?}");
-            let bare = api::encode_tree_with(&tree, api::EncodeOptions { positions: false });
+            let bare = api::encode_tree_with(&tree, {
+                let mut value = api::EncodeOptions::default();
+                value.positions = false;
+                value
+            });
             assert_eq!(bare, canonical(&bare), "{input:?}");
         }
     }

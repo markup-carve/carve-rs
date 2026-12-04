@@ -3,9 +3,10 @@
 use carve::api::{Carve, WriteOptions};
 
 fn format_tabs(src: &str) -> (String, Vec<String>) {
-    let opts = WriteOptions {
-        extensions: vec!["carve.tabs".into()],
-        ..WriteOptions::default()
+    let opts = {
+        let mut value = WriteOptions::default();
+        value.extensions = vec!["carve.tabs".into()];
+        value
     };
     let written = Carve::new().format_with_diagnostics(src, &opts).unwrap();
     let codes = written.diagnostics.iter().map(|d| d.code.clone()).collect();

@@ -9,9 +9,10 @@ const OPEN: &str = "<div class=\"line-block\" data-carve-line-block=\"\">";
 type Found = (String, Option<(usize, usize)>);
 
 fn import(html: &str, raw_html: bool) -> (String, Vec<Found>) {
-    let options = ImportOptions {
-        raw_html,
-        ..ImportOptions::default()
+    let options = {
+        let mut value = ImportOptions::default();
+        value.raw_html = raw_html;
+        value
     };
     let got = api::import_document(html, &options).expect("import");
     let entries = got
@@ -60,7 +61,11 @@ fn spaces_read_from_no_break_spaces_stay_before_a_stanza_end_line_feed() {
     let (_, entries) = import(&html, false);
     assert_eq!(entries, vec![ws(52, 67), ws(52, 67)]);
     let got = api::import_document(&html, &ImportOptions::default()).expect("import");
-    let tree = api::encode_tree_with(&got.tree, api::EncodeOptions { positions: false });
+    let tree = api::encode_tree_with(&got.tree, {
+        let mut value = api::EncodeOptions::default();
+        value.positions = false;
+        value
+    });
     assert!(tree.contains("\"value\":\"y  \""), "{tree}");
 }
 

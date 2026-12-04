@@ -46,9 +46,10 @@ fn djot_note_whitespace_folds_to_a_representable_key_without_loss() {
             .import_from(
                 input,
                 ImportFormat::Djot,
-                &ImportOptions {
-                    strict_losses: true,
-                    ..ImportOptions::default()
+                &{
+                    let mut value = ImportOptions::default();
+                    value.strict_losses = true;
+                    value
                 },
                 &LossOptions::default(),
             )

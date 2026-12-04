@@ -8,9 +8,10 @@ fn source(input: &str, format: ImportFormat, math: bool) -> String {
         .import_from(
             input,
             format,
-            &ImportOptions {
-                math,
-                ..ImportOptions::default()
+            &{
+                let mut value = ImportOptions::default();
+                value.math = math;
+                value
             },
             &LossOptions::default(),
         )
@@ -103,9 +104,10 @@ fn math_is_a_markdown_and_gfm_option() {
         let refused = Carve::new().import_from(
             "x",
             format,
-            &ImportOptions {
-                math: true,
-                ..ImportOptions::default()
+            &{
+                let mut value = ImportOptions::default();
+                value.math = true;
+                value
             },
             &LossOptions::default(),
         );

@@ -6,9 +6,10 @@ type Case = (&'static str, &'static str, &'static [(u32, u32)]);
 
 fn found(source: &str, code: &str) -> Vec<(u32, u32)> {
     // C2-W-156: the migration rows this file tests run under `upgrade`.
-    let options = LintOptions {
-        upgrade: true,
-        ..LintOptions::default()
+    let options = {
+        let mut value = LintOptions::default();
+        value.upgrade = true;
+        value
     };
     lint(source, &options)
         .into_iter()

@@ -75,9 +75,10 @@ fn the_renderer_free_fallback_is_bounded() {
 
 #[test]
 fn static_mode_uses_the_same_budget_silently() {
-    let opts = Options {
-        mode: Mode::Static,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.mode = Mode::Static;
+        value
     };
     let html = host(true).render(&source(1000), &opts).unwrap();
     assert!(count(&html, &empty_nav()) > 0);

@@ -65,9 +65,10 @@ fn an_autolink_carrier_with_whitespace_in_its_destination_is_ignored() {
 #[test]
 fn a_reference_to_a_heading_whose_id_holds_a_space_needs_no_definition() {
     let source = "{id=\"a b\"}\n= Kay\n\n[t][Kay] [Kay][]\n";
-    let options = Options {
-        roundtrip: true,
-        ..Options::default()
+    let options = {
+        let mut value = Options::default();
+        value.roundtrip = true;
+        value
     };
     let html = api::render(source, &options).expect("render");
     check(&html, source, &[]);

@@ -18,9 +18,10 @@ fn render(source: &str, opts: &Options) -> String {
 }
 
 fn with_renderer() -> Options {
-    Options {
-        code_block_renderer: Some(highlight()),
-        ..Options::default()
+    {
+        let mut value = Options::default();
+        value.code_block_renderer = Some(highlight());
+        value
     }
 }
 
@@ -49,9 +50,10 @@ fn a_block_of_an_expanded_include_is_replaced() {
     });
     let mut includes = Includes::new(resolver);
     includes.file = Some("main.crv".into());
-    let opts = Options {
-        includes: Some(includes),
-        ..with_renderer()
+    let opts = {
+        let mut value = with_renderer();
+        value.includes = Some(includes);
+        value
     };
     assert_eq!(
         render("{{ a.crv }}\n", &opts),
@@ -70,12 +72,13 @@ fn no_result_keeps_the_default_html() {
 fn the_function_receives_the_node_and_runs_on_a_supplied_tree() {
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = Arc::clone(&seen);
-    let opts = Options {
-        code_block_renderer: Some(CodeBlockRenderer::new(move |node, _| {
+    let opts = {
+        let mut value = Options::default();
+        value.code_block_renderer = Some(CodeBlockRenderer::new(move |node, _| {
             log.lock().unwrap().push(node.clone());
             None
-        })),
-        ..Options::default()
+        }));
+        value
     };
     let tree = api::parse("{#c}\n```ts \"T\"\nlet a\n```\n", &Options::default()).unwrap();
     api::render_tree(&tree, &opts).unwrap();

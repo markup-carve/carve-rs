@@ -41,9 +41,10 @@ fn includes_enabled_text_resolves_references_before_claiming_details() {
     host.register(extensions::details()).unwrap();
     let resolver =
         std::sync::Arc::new(|_: &carve::include::Request<'_>| Err(carve::include::Cause::NotFound));
-    let opts = Options {
-        includes: Some(carve::include::Includes::new(resolver)),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = Some(carve::include::Includes::new(resolver));
+        value
     };
     let source = "[x]: /link\n\n::: details \"[ref][x]\"\nBody\n:::\n";
     let expected =

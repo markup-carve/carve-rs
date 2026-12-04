@@ -67,9 +67,10 @@ fn c2_h_162_style_pattern_and_c2_h_161_background() {
         ),
         "<p style=\"\">Hello</p>"
     );
-    let opts = Options {
-        url_policy: carve::options::UrlPolicy::Allow(vec!["mailto".into()]),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.url_policy = carve::options::UrlPolicy::Allow(vec!["mailto".into()]);
+        value
     };
     assert!(render("|{background=\"https://x.org/a.png\"} a |", &opts).contains("background=\"\""));
 }
@@ -110,9 +111,10 @@ fn c2_i_021_raw_name_begins_with_ascii_letter() {
 fn c2_n_074_c2_a_025_copied_include_caption_note_is_numbered() {
     let resolver =
         Arc::new(|_: &carve::include::Request<'_>| Ok((b"code\n".to_vec(), "a.txt".into())));
-    let options = Options {
-        includes: Some(carve::include::Includes::new(resolver)),
-        ..Options::default()
+    let options = {
+        let mut value = Options::default();
+        value.includes = Some(carve::include::Includes::new(resolver));
+        value
     };
     let html = render("{{ a.txt @code }}\n^ Listing #: x^[note]", &options);
     assert!(html.contains("fnref1"), "{html}");

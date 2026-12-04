@@ -201,9 +201,10 @@ fn released_strike_and_emphasis_spellings_import_without_diagnostics() {
             .import_from(
                 input,
                 ImportFormat::Gfm,
-                &ImportOptions {
-                    strict_losses: true,
-                    ..ImportOptions::default()
+                &{
+                    let mut value = ImportOptions::default();
+                    value.strict_losses = true;
+                    value
                 },
                 &LossOptions::default(),
             )

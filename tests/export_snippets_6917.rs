@@ -50,9 +50,10 @@ fn unresolved_snippet_has_a_path_and_strict_export_refuses_its_loss() {
         Some("/children/0/children/1")
     );
     assert_eq!(result.diagnostics[0].channel, "render-loss");
-    let strict = ExportOptions {
-        strict_losses: true,
-        ..ExportOptions::default()
+    let strict = {
+        let mut value = ExportOptions::default();
+        value.strict_losses = true;
+        value
     };
     assert!(matches!(
         export::to_plain_text(&tree, &strict),

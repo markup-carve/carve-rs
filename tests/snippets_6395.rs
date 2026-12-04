@@ -207,15 +207,19 @@ fn a_kept_definition_without_a_position_is_no_finding() {
 #[test]
 fn a_host_with_an_extension_expands_uses() {
     let mut host = api::Carve::default();
-    host.register_extension(api::Extension {
-        declaration: api::ExtensionDeclaration {
-            name: "sample.x".into(),
-            version: "1".into(),
-            required: false,
-            slots: Vec::new(),
-        },
-        renderers: Vec::new(),
-        transform: None,
+    host.register_extension({
+        let mut value = api::Extension::new(carve::api::ExtensionDeclaration::new("", ""));
+        value.declaration = {
+            let mut value = api::ExtensionDeclaration::new("", "");
+            value.name = "sample.x".into();
+            value.version = "1".into();
+            value.required = false;
+            value.slots = Vec::new();
+            value
+        };
+        value.renderers = Vec::new();
+        value.transform = None;
+        value
     })
     .expect("registered");
     let opts = carve::options::Options::default();

@@ -10,10 +10,11 @@ fn refused_paragraph() -> String {
 
 fn write(src: &str, normalize: bool) -> String {
     let parsed = api::parse_with_layout(src, &Options::default()).unwrap();
-    let opts = WriteOptions {
-        layout: Some(parsed.layout),
-        normalize,
-        ..WriteOptions::default()
+    let opts = {
+        let mut value = WriteOptions::default();
+        value.layout = Some(parsed.layout);
+        value.normalize = normalize;
+        value
     };
     Carve::new().write(&parsed.tree, &opts).unwrap()
 }

@@ -5,9 +5,10 @@ use carve::api::{self, ImportOptions, json::call};
 use serde_json::{Value, json};
 
 fn import(html: &str) -> (String, Vec<String>) {
-    let options = ImportOptions {
-        list_table: true,
-        ..ImportOptions::default()
+    let options = {
+        let mut value = ImportOptions::default();
+        value.list_table = true;
+        value
     };
     let got = api::import_document(html, &options).expect("import");
     let codes = got.diagnostics.iter().map(|d| d.code.clone()).collect();

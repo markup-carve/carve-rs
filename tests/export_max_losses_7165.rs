@@ -23,14 +23,11 @@ fn max_losses_keeps_the_first_losses_and_counts_the_rest() {
             ["raw-format-dropped", "raw-format-dropped"],
             "{target:?}"
         );
-        let capped = export::export_with_report(
-            target,
-            &tree(),
-            &ExportOptions {
-                max_losses: 0,
-                ..ExportOptions::default()
-            },
-        )
+        let capped = export::export_with_report(target, &tree(), &{
+            let mut value = ExportOptions::default();
+            value.max_losses = 0;
+            value
+        })
         .unwrap();
         assert_eq!(capped.output, full.output, "{target:?}");
         assert!(capped.diagnostics.is_empty());
@@ -41,15 +38,12 @@ fn max_losses_keeps_the_first_losses_and_counts_the_rest() {
 #[test]
 fn strict_losses_counts_the_suppressed_losses() {
     for target in export::EXPORT_TARGETS {
-        let error = export::export_with_report(
-            target,
-            &tree(),
-            &ExportOptions {
-                strict_losses: true,
-                max_losses: 1,
-                ..ExportOptions::default()
-            },
-        )
+        let error = export::export_with_report(target, &tree(), &{
+            let mut value = ExportOptions::default();
+            value.strict_losses = true;
+            value.max_losses = 1;
+            value
+        })
         .unwrap_err();
         assert_eq!(error.spec_name(), "CarveExportError");
         assert_eq!(
@@ -70,25 +64,25 @@ fn strict_losses_counts_the_suppressed_losses() {
 
 #[test]
 fn export_to_returns_the_capped_record() {
-    let written = export::to_markdown(
-        &tree(),
-        &ExportOptions {
-            max_losses: 1,
-            ..ExportOptions::default()
-        },
-    )
+    let written = export::to_markdown(&tree(), &{
+        let mut value = ExportOptions::default();
+        value.max_losses = 1;
+        value
+    })
     .unwrap();
     assert_eq!(written.diagnostics.len(), 1);
 }
 
 #[test]
 fn the_writer_keeps_every_loss() {
-    let opts = api::WriteOptions {
-        render: Options {
-            max_losses: 0,
-            ..Options::default()
-        },
-        ..api::WriteOptions::default()
+    let opts = {
+        let mut value = api::WriteOptions::default();
+        value.render = {
+            let mut value = Options::default();
+            value.max_losses = 0;
+            value
+        };
+        value
     };
     let written = api::Carve::default()
         .write_to(Target::Markdown.name(), &tree(), &opts)

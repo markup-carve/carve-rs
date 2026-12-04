@@ -8,10 +8,12 @@ use serde_json::Value;
 use std::fmt::Write as _;
 
 fn tree(source: &str) -> Value {
-    let encoded = api::encode_tree_with(
-        &Carve::new().parse(source, &Options::default()).unwrap(),
-        EncodeOptions { positions: false },
-    );
+    let encoded =
+        api::encode_tree_with(&Carve::new().parse(source, &Options::default()).unwrap(), {
+            let mut value = EncodeOptions::default();
+            value.positions = false;
+            value
+        });
     let mut tree: Value = serde_json::from_str(&encoded).unwrap();
     tree.as_object_mut().unwrap().remove("srcByteLength");
     tree

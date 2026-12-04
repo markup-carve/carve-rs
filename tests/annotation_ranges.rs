@@ -10,38 +10,34 @@ fn public_tree_calls_check_optional_annotation_ranges() {
     let ranges = json!({"ranges":[{"id":"note","start":{"path":"/children/0","offset":0},
         "end":{"path":"/children/0","offset":1}}]});
     let text = tree.to_string();
-    let decoded = api::decode_tree_with(
-        &text,
-        TreeReadOptions {
-            annotations: Some(&ranges),
-        },
-    )
+    let decoded = api::decode_tree_with(&text, {
+        let mut value = TreeReadOptions::default();
+        value.annotations = Some(&ranges);
+        value
+    })
     .unwrap();
-    api::validate_tree_with(
-        &decoded,
-        TreeReadOptions {
-            annotations: Some(&ranges),
-        },
-    )
+    api::validate_tree_with(&decoded, {
+        let mut value = TreeReadOptions::default();
+        value.annotations = Some(&ranges);
+        value
+    })
     .unwrap();
     api::decode_tree(&text).unwrap();
     api::validate_tree(&decoded).unwrap();
 
     let duplicate = json!({"ranges":[ranges["ranges"][0], ranges["ranges"][0]]});
-    let err = api::decode_tree_with(
-        &text,
-        TreeReadOptions {
-            annotations: Some(&duplicate),
-        },
-    )
+    let err = api::decode_tree_with(&text, {
+        let mut value = TreeReadOptions::default();
+        value.annotations = Some(&duplicate);
+        value
+    })
     .unwrap_err();
     assert!(err.to_string().contains("/ranges/1/id"), "{err}");
-    let err = api::validate_tree_with(
-        &decoded,
-        TreeReadOptions {
-            annotations: Some(&duplicate),
-        },
-    )
+    let err = api::validate_tree_with(&decoded, {
+        let mut value = TreeReadOptions::default();
+        value.annotations = Some(&duplicate);
+        value
+    })
     .unwrap_err();
     assert!(err.to_string().contains("/ranges/1/id"), "{err}");
 }
@@ -56,18 +52,16 @@ fn sidecar_preserves_deep_tree_reader_depth() {
     let text = tree.to_string();
     let empty = json!({"ranges":[]});
     api::decode_tree(&text).unwrap();
-    let decoded = api::decode_tree_with(
-        &text,
-        TreeReadOptions {
-            annotations: Some(&empty),
-        },
-    )
+    let decoded = api::decode_tree_with(&text, {
+        let mut value = TreeReadOptions::default();
+        value.annotations = Some(&empty);
+        value
+    })
     .unwrap();
-    api::validate_tree_with(
-        &decoded,
-        TreeReadOptions {
-            annotations: Some(&empty),
-        },
-    )
+    api::validate_tree_with(&decoded, {
+        let mut value = TreeReadOptions::default();
+        value.annotations = Some(&empty);
+        value
+    })
     .unwrap();
 }

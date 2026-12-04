@@ -22,9 +22,10 @@ fn external_links_cover_links_and_autolinks() {
 #[test]
 fn navigation_factories_preserve_heading_and_link_behavior() {
     // C2-H-208: the shift is the core option `headingShift`, not an extension.
-    let opts = Options {
-        heading_shift: 1,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.heading_shift = 1;
+        value
     };
     let shifted = Carve::new().render("= A\n", &opts).unwrap();
     assert!(shifted.contains("<h2>A</h2>"), "{shifted}");
@@ -67,10 +68,11 @@ fn navigation_factories_preserve_heading_and_link_behavior() {
 
 #[test]
 fn link_policy_filters_domains() {
-    let options = extensions::LinkPolicyOptions {
-        denied_domains: vec!["bad.org".into()],
-        rel: vec!["nofollow".into()],
-        ..Default::default()
+    let options = {
+        let mut value = extensions::LinkPolicyOptions::default();
+        value.denied_domains = vec!["bad.org".into()];
+        value.rel = vec!["nofollow".into()];
+        value
     };
     let out = html(
         "[a](https://bad.org) [b](https://ok.org)\n",
@@ -218,9 +220,10 @@ fn heading_reference_respects_definitions() {
 
 #[test]
 fn link_policy_filters_internal_and_numeric_hosts() {
-    let options = extensions::LinkPolicyOptions {
-        allow_internal: false,
-        ..Default::default()
+    let options = {
+        let mut value = extensions::LinkPolicyOptions::default();
+        value.allow_internal = false;
+        value
     };
     assert_eq!(
         html(
@@ -229,9 +232,10 @@ fn link_policy_filters_internal_and_numeric_hosts() {
         ),
         "<p>x y</p>"
     );
-    let options = extensions::LinkPolicyOptions {
-        denied_domains: vec!["127.0.0.1".into()],
-        ..Default::default()
+    let options = {
+        let mut value = extensions::LinkPolicyOptions::default();
+        value.denied_domains = vec!["127.0.0.1".into()];
+        value
     };
     assert_eq!(
         html(
@@ -244,9 +248,10 @@ fn link_policy_filters_internal_and_numeric_hosts() {
 
 #[test]
 fn permalink_retains_explicit_mixed_case_id() {
-    let options = extensions::HeadingPermalinksOptions {
-        lowercase_ids: true,
-        ..Default::default()
+    let options = {
+        let mut value = extensions::HeadingPermalinksOptions::default();
+        value.lowercase_ids = true;
+        value
     };
     let out = html(
         "{#MiXeD}\n= Heading\n",
@@ -258,9 +263,10 @@ fn permalink_retains_explicit_mixed_case_id() {
 
 #[test]
 fn link_policy_reads_bracketed_ipv6_host() {
-    let options = extensions::LinkPolicyOptions {
-        denied_domains: vec!["[::1]".into()],
-        ..Default::default()
+    let options = {
+        let mut value = extensions::LinkPolicyOptions::default();
+        value.denied_domains = vec!["[::1]".into()];
+        value
     };
     assert_eq!(
         html(
@@ -410,9 +416,10 @@ fn heading_number_xref_in_a_title_copy_stays_a_reference() {
     // carve#6540 ruling A: in a copied title a reference links its heading with the plain title.
     let src = "{#a}\n= A </#b>\n\n{#b}\n= B </#c>\n\n{#c}\n= C *x*\n\nSee </#a>.\n";
     let numbers = |crossref| {
-        extensions::heading_numbers(extensions::HeadingNumbersOptions {
-            crossref,
-            ..Default::default()
+        extensions::heading_numbers({
+            let mut value = extensions::HeadingNumbersOptions::default();
+            value.crossref = crossref;
+            value
         })
     };
     let out = html(src, numbers(extensions::CrossrefStyle::NumberTitle));
@@ -524,9 +531,10 @@ fn permalinks_keep_heading_references() {
     );
     let out = html(
         "= Foo\n\n[Foo][] </#Foo>\n",
-        extensions::heading_permalinks(extensions::HeadingPermalinksOptions {
-            lowercase_ids: true,
-            ..Default::default()
+        extensions::heading_permalinks({
+            let mut value = extensions::HeadingPermalinksOptions::default();
+            value.lowercase_ids = true;
+            value
         }),
     );
     assert!(out.contains("<section id=\"foo\">"), "{out}");
@@ -545,9 +553,10 @@ fn with_files(source: &str, files: &'static [(&'static str, &'static str)]) -> [
             .map(|(name, text)| (text.as_bytes().to_vec(), (*name).to_string()))
             .ok_or(carve::include::Cause::NotFound)
     };
-    let options = Options {
-        includes: Some(carve::include::Includes::new(std::sync::Arc::new(resolver))),
-        ..Options::default()
+    let options = {
+        let mut value = Options::default();
+        value.includes = Some(carve::include::Includes::new(std::sync::Arc::new(resolver)));
+        value
     };
     [
         extensions::heading_numbers(extensions::HeadingNumbersOptions::default()),

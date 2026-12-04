@@ -7,9 +7,10 @@ use carve::export::{self, ExportOptions};
 use serde_json::Value;
 
 fn smart() -> Options {
-    Options {
-        smart_typography: true,
-        ..Options::default()
+    {
+        let mut value = Options::default();
+        value.smart_typography = true;
+        value
     }
 }
 
@@ -41,9 +42,10 @@ fn localized(source: &str, options: &SmartQuotesOptions) -> String {
 }
 
 fn locale(name: &str) -> SmartQuotesOptions {
-    SmartQuotesOptions {
-        locale: Some(name.into()),
-        ..SmartQuotesOptions::default()
+    {
+        let mut value = SmartQuotesOptions::default();
+        value.locale = Some(name.into());
+        value
     }
 }
 
@@ -81,9 +83,10 @@ fn the_apostrophe_keeps_its_glyph_under_each_locale() {
 
 #[test]
 fn close_single_quote_of_the_call_sets_the_apostrophe() {
-    let options = SmartQuotesOptions {
-        close_single_quote: Some("!".into()),
-        ..locale("de")
+    let options = {
+        let mut value = locale("de");
+        value.close_single_quote = Some("!".into());
+        value
     };
     assert_eq!(localized("It's 'x'\n", &options), "<p>It!s ‚x!</p>");
 }
@@ -95,9 +98,10 @@ fn the_locale_reaches_heading_ids_plain_text_and_markdown() {
         "<section id=\"It-s\">\n  <h1>It’s</h1>\n</section>"
     );
     let tree = api::parse("It's 'x'\n", &smart()).unwrap();
-    let options = ExportOptions {
-        quote_glyphs: Some(["„".into(), "“".into(), "‚".into(), "‘".into()]),
-        ..ExportOptions::default()
+    let options = {
+        let mut value = ExportOptions::default();
+        value.quote_glyphs = Some(["„".into(), "“".into(), "‚".into(), "‘".into()]);
+        value
     };
     for target in [export::Target::Markdown, export::Target::Plain] {
         let out = export::export_to(target, &tree, &options).unwrap();

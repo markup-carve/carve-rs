@@ -15,9 +15,10 @@ fn options() -> LintOptions {
             Err(Cause::NotFound)
         }
     });
-    LintOptions {
-        includes: Some(Includes::new(resolver)),
-        ..LintOptions::default()
+    {
+        let mut value = LintOptions::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     }
 }
 

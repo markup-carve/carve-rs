@@ -70,9 +70,10 @@ fn an_export_returns_the_text_and_the_losses_in_one_result() {
 
 #[test]
 fn strict_losses_refuses_a_run_that_lost_something() {
-    let strict = ExportOptions {
-        strict_losses: true,
-        ..ExportOptions::default()
+    let strict = {
+        let mut value = ExportOptions::default();
+        value.strict_losses = true;
+        value
     };
     let err = export::to_markdown(&tree("```=latex\n\\x\n```\n"), &strict).unwrap_err();
     assert!(
@@ -95,9 +96,10 @@ fn smart_punctuation_is_the_glyph_or_as_typed() {
             .output,
         "a – b…\n"
     );
-    let typed = ExportOptions {
-        smart_typography: false,
-        ..ExportOptions::default()
+    let typed = {
+        let mut value = ExportOptions::default();
+        value.smart_typography = false;
+        value
     };
     assert_eq!(
         export::to_plain_text(&t, &typed).unwrap().output,
@@ -115,9 +117,10 @@ fn a_denied_destination_is_blanked_and_reported() {
     assert_eq!(by_default.output, "[a]() [b](ftp://h/f)\n");
     assert_eq!(codes(&by_default), ["destination-denied"]);
     assert_eq!(by_default.diagnostics[0].severity, "error");
-    let deny_ftp = ExportOptions {
-        url_policy: UrlPolicy::Deny(vec!["ftp".into()]),
-        ..ExportOptions::default()
+    let deny_ftp = {
+        let mut value = ExportOptions::default();
+        value.url_policy = UrlPolicy::Deny(vec!["ftp".into()]);
+        value
     };
     assert_eq!(
         export::to_markdown(&tree("[b](ftp://h/f)\n"), &deny_ftp)

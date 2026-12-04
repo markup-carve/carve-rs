@@ -163,17 +163,21 @@ fn all_three_bundles_share_a_document() {
 fn apparatus_options_and_backlinks_match_reference() {
     let index = html(
         ":index[x]\n\n::: index\n:::\n",
-        extensions::index(extensions::IndexOptions {
-            backref_label: Some("Zurück zu".into()),
+        extensions::index({
+            let mut value = extensions::IndexOptions::default();
+            value.backref_label = Some("Zurück zu".into());
+            value
         }),
     );
     assert!(index.contains("aria-label=\"Zurück zu x\""), "{index}");
 
     let author_date = html(
         ":cite[doe]{mode=\"suppress-author\"}\n\n::: references\n:: [doe]{author=\"Doe\" year=\"2020\"}\n: Book.\n:::\n",
-        extensions::citations(extensions::CitationsOptions {
-            mode: extensions::CitationMode::AuthorDate,
-            bibliography: None,
+        extensions::citations({
+            let mut value = extensions::CitationsOptions::default();
+            value.mode = extensions::CitationMode::AuthorDate;
+            value.bibliography = None;
+            value
         }),
     );
     assert!(
@@ -183,9 +187,11 @@ fn apparatus_options_and_backlinks_match_reference() {
 
     let csl = html(
         "A :cite[x].",
-        extensions::citations(extensions::CitationsOptions {
-            mode: extensions::CitationMode::Numbered,
-            bibliography: Some(vec![serde_json::json!({"id":"x", "title":"<b>"})]),
+        extensions::citations({
+            let mut value = extensions::CitationsOptions::default();
+            value.mode = extensions::CitationMode::Numbered;
+            value.bibliography = Some(vec![serde_json::json!({"id":"x", "title":"<b>"})]);
+            value
         }),
     );
     assert!(csl.contains("id=\"cite-x-1\""), "{csl}");
@@ -241,9 +247,11 @@ fn standard_cite_renderer_takes_the_host_mode() {
 fn pool_only_entry_closes_the_last_directive() {
     let out = html(
         "See :cite[c].\n\n::: references\n:: a\n: A.\n:::\n\n::: references\n:: b\n: B.\n:::\n",
-        extensions::citations(extensions::CitationsOptions {
-            mode: extensions::CitationMode::Numbered,
-            bibliography: Some(vec![serde_json::json!({"id":"c", "title":"Pool."})]),
+        extensions::citations({
+            let mut value = extensions::CitationsOptions::default();
+            value.mode = extensions::CitationMode::Numbered;
+            value.bibliography = Some(vec![serde_json::json!({"id":"c", "title":"Pool."})]);
+            value
         }),
     );
     assert_eq!(

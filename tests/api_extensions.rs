@@ -17,9 +17,10 @@ fn included_div_claims_use_the_included_file_opener() {
         };
         Ok((text.as_bytes().to_vec(), request.path.to_string()))
     });
-    let opts = Options {
-        includes: Some(carve::include::Includes::new(resolver)),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = Some(carve::include::Includes::new(resolver));
+        value
     };
     let mut host = Carve::new();
     host.register(api::extensions::details()).unwrap();
@@ -46,9 +47,10 @@ fn included_div_claims_survive_one_thousand_source_offsets() {
         let text = format!("{prelude}::: details\nBody\n:::\n");
         Ok((text.into_bytes(), request.path.to_string()))
     });
-    let opts = Options {
-        includes: Some(carve::include::Includes::new(resolver)),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = Some(carve::include::Includes::new(resolver));
+        value
     };
     let mut host = Carve::new();
     host.register(api::extensions::details()).unwrap();
@@ -84,9 +86,10 @@ fn standard_tabs_claim_inside_an_include() {
         let text = ":::: tabs\n::: tab \"One\"\nContent.\n:::\n::::\n";
         Ok((text.as_bytes().to_vec(), request.path.to_string()))
     });
-    let opts = Options {
-        includes: Some(carve::include::Includes::new(resolver)),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = Some(carve::include::Includes::new(resolver));
+        value
     };
     let mut host = Carve::new();
     host.enable_standard("carve.tabs", true).unwrap();
@@ -96,11 +99,13 @@ fn standard_tabs_claim_inside_an_include() {
 }
 
 fn declaration(name: &str) -> ExtensionDeclaration {
-    ExtensionDeclaration {
-        name: name.into(),
-        version: "1".into(),
-        required: false,
-        slots: Vec::new(),
+    {
+        let mut value = ExtensionDeclaration::new("", "");
+        value.name = name.into();
+        value.version = "1".into();
+        value.required = false;
+        value.slots = Vec::new();
+        value
     }
 }
 
@@ -126,13 +131,17 @@ fn block(name: &str, fallback: &str) -> Value {
 }
 
 fn insert(name: &str, after: &str, node: Value) -> Extension {
-    Extension {
-        declaration: declaration(name),
-        renderers: Vec::new(),
-        transform: Some(Box::new(InsertTransform {
-            after: after.into(),
-            node,
-        })),
+    {
+        let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", ""));
+        value.declaration = declaration(name);
+        value.renderers = Vec::new();
+        value.transform = Some(Box::new({
+            let mut value = InsertTransform::new("", serde_json::Value::Null);
+            value.after = after.into();
+            value.node = node;
+            value
+        }));
+        value
     }
 }
 
@@ -212,10 +221,12 @@ impl DocumentTransform for Failing {
 fn c2_x_050_a_failing_transform_keeps_its_input() {
     let mut carve = Carve::new();
     carve
-        .register_extension(Extension {
-            declaration: declaration("ex.fail"),
-            renderers: Vec::new(),
-            transform: Some(Box::new(Failing)),
+        .register_extension({
+            let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", ""));
+            value.declaration = declaration("ex.fail");
+            value.renderers = Vec::new();
+            value.transform = Some(Box::new(Failing));
+            value
         })
         .unwrap();
     let r = carve
@@ -262,13 +273,16 @@ fn boxed_tree() -> Tree {
 fn with_renderers(renderers: Vec<(Channel, Box<dyn Renderer>)>) -> Carve {
     let mut carve = Carve::new();
     carve
-        .register_extension(Extension {
-            declaration: ExtensionDeclaration {
-                slots: vec!["body".into()],
-                ..declaration("ex.box")
-            },
-            renderers,
-            transform: None,
+        .register_extension({
+            let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", ""));
+            value.declaration = {
+                let mut value = declaration("ex.box");
+                value.slots = vec!["body".into()];
+                value
+            };
+            value.renderers = renderers;
+            value.transform = None;
+            value
         })
         .unwrap();
     carve
@@ -283,9 +297,10 @@ fn c2_x_052_the_mode_selects_the_channel() {
         .unwrap();
     assert_eq!(r.html, "<div class=\"b&amp;x\"><p>*inside*</p></div>");
     assert_eq!(r.diagnostics, []);
-    let stat = Options {
-        mode: Mode::Static,
-        ..Options::default()
+    let stat = {
+        let mut value = Options::default();
+        value.mode = Mode::Static;
+        value
     };
     let r = interactive
         .render_tree_with_diagnostics(&tree, &stat)
@@ -305,9 +320,10 @@ fn c2_x_050_a_failing_renderer_writes_the_fallback() {
         .unwrap();
     assert_eq!(r.html, "<p>fallback</p>");
     assert_eq!(codes(&r), ["extension-renderer-failed"]);
-    let strict = Options {
-        strict_losses: true,
-        ..Options::default()
+    let strict = {
+        let mut value = Options::default();
+        value.strict_losses = true;
+        value
     };
     let err = carve.render_tree(&boxed_tree(), &strict).unwrap_err();
     assert!(matches!(err, Error::Render { .. }));
@@ -326,13 +342,15 @@ fn c2_x_050_a_failing_renderer_writes_the_fallback() {
 fn two_renderers_for_one_channel_are_refused() {
     let mut carve = Carve::new();
     let err = carve
-        .register_extension(Extension {
-            declaration: declaration("ex.box"),
-            renderers: vec![
+        .register_extension({
+            let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", ""));
+            value.declaration = declaration("ex.box");
+            value.renderers = vec![
                 (Channel::Interactive, Box::new(Boxed)),
                 (Channel::Interactive, Box::new(Broken)),
-            ],
-            transform: None,
+            ];
+            value.transform = None;
+            value
         })
         .unwrap_err();
     assert!(matches!(err, Error::Option { .. }));
@@ -398,10 +416,12 @@ fn c2_x_053_a_transform_receives_the_resolved_view() {
     let seen = std::sync::Arc::new(SeesIds(std::sync::Mutex::new(None)));
     let mut carve = Carve::new();
     carve
-        .register_extension(Extension {
-            declaration: declaration("ex.look"),
-            renderers: Vec::new(),
-            transform: Some(Box::new(Shared(seen.clone()))),
+        .register_extension({
+            let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", ""));
+            value.declaration = declaration("ex.look");
+            value.renderers = Vec::new();
+            value.transform = Some(Box::new(Shared(seen.clone())));
+            value
         })
         .unwrap();
     let tree = api::parse("# Title", &Options::default()).unwrap();

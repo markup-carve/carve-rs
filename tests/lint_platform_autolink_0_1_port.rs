@@ -10,9 +10,10 @@ const I: &str = "platform-issue-reference";
 type Found = (&'static str, usize, usize, String);
 
 fn summarize(source: &str, rules: &[(&str, &str)]) -> Vec<Found> {
-    let mut options = LintOptions {
-        platforms: vec!["github".into()],
-        ..LintOptions::default()
+    let mut options = {
+        let mut value = LintOptions::default();
+        value.platforms = vec!["github".into()];
+        value
     };
     for (rule, level) in rules {
         options.rules.insert((*rule).into(), (*level).into());

@@ -2,17 +2,19 @@ use carve::options::Profile;
 use carve::{Options, RenderError};
 
 fn opts(profile: Profile) -> Options {
-    Options {
-        profile,
-        ..Options::default()
+    {
+        let mut value = Options::default();
+        value.profile = profile;
+        value
     }
 }
 
 #[test]
 fn minimal_plain_list_has_no_loss_even_when_strict() {
-    let options = Options {
-        strict_losses: true,
-        ..opts(Profile::Minimal)
+    let options = {
+        let mut value = opts(Profile::Minimal);
+        value.strict_losses = true;
+        value
     };
     let source = "- a\n- b";
     assert_eq!(
@@ -51,13 +53,11 @@ fn minimal_counts_lists_but_not_items_paragraphs_or_inlines() {
             .contains("Degraded list because it exceeds the nesting limit")
     );
     assert_eq!(
-        carve::try_render(
-            beyond,
-            &Options {
-                strict_losses: true,
-                ..options
-            }
-        ),
+        carve::try_render(beyond, &{
+            let mut value = options;
+            value.strict_losses = true;
+            value
+        }),
         Err(RenderError::Losses(vec!["profile-construct-degraded"]))
     );
 }

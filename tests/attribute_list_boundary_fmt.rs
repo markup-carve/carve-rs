@@ -7,10 +7,11 @@ use serde_json::Value;
 
 fn bare_tree(src: &str) -> Value {
     let tree = api::parse(src, &Options::default()).unwrap_or_else(|e| panic!("{src:?}: {e}"));
-    let mut v: Value = serde_json::from_str(&api::encode_tree_with(
-        &tree,
-        EncodeOptions { positions: false },
-    ))
+    let mut v: Value = serde_json::from_str(&api::encode_tree_with(&tree, {
+        let mut value = EncodeOptions::default();
+        value.positions = false;
+        value
+    }))
     .unwrap_or_default();
     strip(&mut v);
     v

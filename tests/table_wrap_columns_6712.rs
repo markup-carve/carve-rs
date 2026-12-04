@@ -82,9 +82,10 @@ fn writes_from_the_sidecar_as_from_the_source() {
         "| a | < |\n+ b | c |\n+ d | e |\n",
     ] {
         let parsed = api::parse_with_layout(src, &Options::default()).unwrap();
-        let opts = WriteOptions {
-            layout: Some(parsed.layout),
-            ..WriteOptions::default()
+        let opts = {
+            let mut value = WriteOptions::default();
+            value.layout = Some(parsed.layout);
+            value
         };
         assert_eq!(Carve::new().write(&parsed.tree, &opts).unwrap(), src);
     }

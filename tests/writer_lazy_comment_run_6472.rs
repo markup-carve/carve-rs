@@ -5,10 +5,11 @@ use serde_json::Value;
 
 fn tree(source: &str) -> Value {
     let carve = Carve::new();
-    let encoded = api::encode_tree_with(
-        &carve.parse(source, &Options::default()).unwrap(),
-        EncodeOptions { positions: false },
-    );
+    let encoded = api::encode_tree_with(&carve.parse(source, &Options::default()).unwrap(), {
+        let mut value = EncodeOptions::default();
+        value.positions = false;
+        value
+    });
     let mut value: Value = serde_json::from_str(&encoded).unwrap();
     value.as_object_mut().unwrap().remove("srcByteLength");
     value

@@ -23,9 +23,10 @@ fn html(source: &str, bundle: Bundle) -> String {
 }
 
 fn static_mode() -> Options {
-    Options {
-        mode: Mode::Static,
-        ..Options::default()
+    {
+        let mut value = Options::default();
+        value.mode = Mode::Static;
+        value
     }
 }
 
@@ -94,18 +95,20 @@ fn details_keeps_code_payload_bytes() {
     let raw = html_with(
         "::: details \"Req\"\n```=html\n<div>\n x\n</div>\n```\n:::\n",
         extensions::details(),
-        &Options {
-            raw_html: true,
-            ..Options::default()
+        &{
+            let mut value = Options::default();
+            value.raw_html = true;
+            value
         },
     );
     assert!(raw.contains("<div>\n x\n</div>"), "{raw}");
     let mixed = html_with(
         "::: details \"Req\"\nbefore\n\n```=html\n<div>\n x\n</div>\n```\n\nafter\n:::\n",
         extensions::details(),
-        &Options {
-            raw_html: true,
-            ..Options::default()
+        &{
+            let mut value = Options::default();
+            value.raw_html = true;
+            value
         },
     );
     assert!(
@@ -116,14 +119,11 @@ fn details_keeps_code_payload_bytes() {
         "::: details \"Req\"\n```=html\n<p>hello</p>\n```\n\nhello\n:::\n",
         "::: details \"Req\"\nhello\n\n```=html\n<p>hello</p>\n```\n:::\n",
     ] {
-        let output = html_with(
-            source,
-            extensions::details(),
-            &Options {
-                raw_html: true,
-                ..Options::default()
-            },
-        );
+        let output = html_with(source, extensions::details(), &{
+            let mut value = Options::default();
+            value.raw_html = true;
+            value
+        });
         let matches: Vec<_> = output
             .lines()
             .filter(|line| line.trim() == "<p>hello</p>")
@@ -138,9 +138,10 @@ fn details_keeps_code_payload_bytes() {
     let textarea = html_with(
         "::: details \"Req\"\n```=html\n<textarea>\n x\n</textarea>\n```\n:::\n",
         extensions::details(),
-        &Options {
-            raw_html: true,
-            ..Options::default()
+        &{
+            let mut value = Options::default();
+            value.raw_html = true;
+            value
         },
     );
     assert!(
@@ -225,14 +226,11 @@ fn details_keeps_one_thousand_raw_variants() {
         }
         lines.push(format!("{prefix}:::"));
         let source = format!("{}\n", lines.join("\n"));
-        let rendered = html_with(
-            &source,
-            extensions::details(),
-            &Options {
-                raw_html: true,
-                ..Options::default()
-            },
-        );
+        let rendered = html_with(&source, extensions::details(), &{
+            let mut value = Options::default();
+            value.raw_html = true;
+            value
+        });
         assert!(
             rendered.contains(&format!("<div>\n{lead}x\n{second}y\n</div>")),
             "variant {i}: {source}\n{rendered}"
@@ -464,10 +462,12 @@ fn wikilinks_slug_and_anchor() {
 #[test]
 fn wikilinks_options_and_url_policy() {
     let opts = || {
-        extensions::wikilinks(WikilinksOptions {
-            url_generator: Some(Arc::new(|p: &str| format!("/w/{p}"))),
-            css_class: Some("a b".into()),
-            new_window: true,
+        extensions::wikilinks({
+            let mut value = WikilinksOptions::default();
+            value.url_generator = Some(Arc::new(|p: &str| format!("/w/{p}")));
+            value.css_class = Some("a b".into());
+            value.new_window = true;
+            value
         })
     };
     assert_eq!(
@@ -481,9 +481,10 @@ fn wikilinks_options_and_url_policy() {
         ),
         r#"<p><a href="/w/P" class="a b" data-wikilink="P" lang="de" target="_blank" rel="noopener">P</a></p>"#
     );
-    let evil = extensions::wikilinks(WikilinksOptions {
-        url_generator: Some(Arc::new(|_: &str| "javascript:alert(1)".to_string())),
-        ..WikilinksOptions::default()
+    let evil = extensions::wikilinks({
+        let mut value = WikilinksOptions::default();
+        value.url_generator = Some(Arc::new(|_: &str| "javascript:alert(1)".to_string()));
+        value
     });
     assert_eq!(html(":wiki[P]", evil), "<p>P</p>");
 }
@@ -514,9 +515,10 @@ fn default_attributes_merge_under_the_authored_ones() {
         ),
         ("code_block".into(), vec![("class".into(), "c".into())]),
     ]);
-    let opts = Options {
-        sections: false,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.sections = false;
+        value
     };
     assert_eq!(
         html_with("{#own data-a=2}\n# H\n\n```\nx\n```\n", bundle, &opts),

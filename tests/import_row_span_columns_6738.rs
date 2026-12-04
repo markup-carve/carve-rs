@@ -6,10 +6,11 @@ use carve::api::{self, ImportOptions};
 
 fn import(html: &str) -> (String, usize, Vec<(String, String)>) {
     let got = api::import_document(html, &ImportOptions::default()).unwrap();
-    let tree: serde_json::Value = serde_json::from_str(&api::encode_tree_with(
-        &got.tree,
-        api::EncodeOptions { positions: false },
-    ))
+    let tree: serde_json::Value = serde_json::from_str(&api::encode_tree_with(&got.tree, {
+        let mut value = api::EncodeOptions::default();
+        value.positions = false;
+        value
+    }))
     .unwrap();
     let columns = tree["children"][0]["columns"]
         .as_array()

@@ -120,9 +120,11 @@ pub fn options(v: &Value, files: Option<&Value>) -> Options {
     }
     if let Some(s) = v["social"].as_object() {
         let url = |k: &str| s.get(k).and_then(Value::as_str).map(str::to_owned);
-        o.social = Some(carve::options::Social {
-            mention_url: url("mentionUrl"),
-            tag_url: url("tagUrl"),
+        o.social = Some({
+            let mut value = carve::options::Social::default();
+            value.mention_url = url("mentionUrl");
+            value.tag_url = url("tagUrl");
+            value
         });
     }
     let list = |k: &str| {
@@ -391,12 +393,11 @@ fn c2_t_005_tree_clause_cases() {
                 .get("json")
                 .and_then(Value::as_str)
                 .map_or_else(|| c["tree"].to_string(), str::to_string);
-            let result = carve::api::decode_tree_with(
-                &input,
-                carve::api::TreeReadOptions {
-                    annotations: Some(annotations),
-                },
-            );
+            let result = carve::api::decode_tree_with(&input, {
+                let mut value = carve::api::TreeReadOptions::default();
+                value.annotations = Some(annotations);
+                value
+            });
             if let Some(want) = c["expected"].get("refusal") {
                 let path = want["path"].as_str();
                 let ok = matches!(&result, Err(carve::api::Error::Tree(
@@ -430,7 +431,7 @@ fn c2_t_005_tree_clause_cases() {
                         || p.starts_with(&format!("{got}/"))
                 }),
                 Err(carve::reader::TreeError::Json(_)) => path.is_none(),
-                Ok(_) => false,
+                Err(_) | Ok(_) => false,
             };
             run.check(id, "refusal", ok, || {
                 format!("expected {want}; got {result:?}")

@@ -6,9 +6,10 @@ use carve::Options;
 use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions};
 
 fn render(source: &str, roundtrip: bool) -> String {
-    let opts = Options {
-        roundtrip,
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.roundtrip = roundtrip;
+        value
     };
     api::render(source, &opts).expect("the source renders")
 }

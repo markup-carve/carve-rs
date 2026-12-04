@@ -74,23 +74,25 @@ fn options(v: &Value) -> Result<ImportOptions, Error> {
     if let Some(name) = v["adapter"].as_str() {
         ImportOptions::from_json(Some(&json!({"from": "html", "adapter": name})))?;
     }
-    Ok(ImportOptions {
-        raw_html: v["rawHtml"].as_bool().unwrap_or(false),
-        strict_losses: v["strictLosses"].as_bool().unwrap_or(false),
-        adapter: v["adapter"]
+    Ok({
+        let mut value = ImportOptions::default();
+        value.raw_html = v["rawHtml"].as_bool().unwrap_or(false);
+        value.strict_losses = v["strictLosses"].as_bool().unwrap_or(false);
+        value.adapter = v["adapter"]
             .as_str()
             .and_then(api::ImportAdapter::from_name)
-            .unwrap_or_default(),
-        list_table: v["listTable"].as_bool().unwrap_or(false),
-        math: v["math"].as_bool().unwrap_or(false),
-        labels: v["labels"]
+            .unwrap_or_default();
+        value.list_table = v["listTable"].as_bool().unwrap_or(false);
+        value.math = v["math"].as_bool().unwrap_or(false);
+        value.labels = v["labels"]
             .as_object()
             .map(|map| {
                 map.iter()
                     .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
                     .collect()
             })
-            .unwrap_or_default(),
+            .unwrap_or_default();
+        value
     })
 }
 
@@ -118,10 +120,11 @@ fn agrees(want: &Value, got: &Entry, input: &str) -> bool {
 }
 
 fn children(imported: &Imported) -> Value {
-    parse_json(&api::encode_tree_with(
-        &imported.tree,
-        api::EncodeOptions { positions: false },
-    ))["children"]
+    parse_json(&api::encode_tree_with(&imported.tree, {
+        let mut value = api::EncodeOptions::default();
+        value.positions = false;
+        value
+    }))["children"]
         .clone()
 }
 
@@ -258,9 +261,10 @@ fn c2_m_import_examples() {
 
 #[test]
 fn c2_m_082_strict_losses_is_a_render_error() {
-    let strict = ImportOptions {
-        strict_losses: true,
-        ..ImportOptions::default()
+    let strict = {
+        let mut value = ImportOptions::default();
+        value.strict_losses = true;
+        value
     };
     let err = api::import_document("<p onclick=\"x()\">a</p>", &strict).unwrap_err();
     assert!(matches!(&err, Error::Render { codes } if codes == &["import-attribute-dropped"]));

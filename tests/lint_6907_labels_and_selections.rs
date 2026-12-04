@@ -11,9 +11,10 @@ fn options(files: &'static [(&'static str, &'static str)]) -> LintOptions {
             .map(|(name, text)| (text.as_bytes().to_vec(), (*name).into()))
             .ok_or(Cause::NotFound)
     });
-    LintOptions {
-        includes: Some(Includes::new(resolver)),
-        ..LintOptions::default()
+    {
+        let mut value = LintOptions::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     }
 }
 

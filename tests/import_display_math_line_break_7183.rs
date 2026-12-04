@@ -8,9 +8,10 @@ use common::parse_json;
 use serde_json::{Value, json};
 
 fn import(input: &str, format: ImportFormat) -> api::Imported {
-    let opts = ImportOptions {
-        math: format != ImportFormat::Html,
-        ..ImportOptions::default()
+    let opts = {
+        let mut value = ImportOptions::default();
+        value.math = format != ImportFormat::Html;
+        value
     };
     Carve::new()
         .import_from(input, format, &opts, &LossOptions::default())
@@ -18,10 +19,11 @@ fn import(input: &str, format: ImportFormat) -> api::Imported {
 }
 
 fn tree_json(tree: &api::Tree) -> Value {
-    parse_json(&api::encode_tree_with(
-        tree,
-        api::EncodeOptions { positions: false },
-    ))
+    parse_json(&api::encode_tree_with(tree, {
+        let mut value = api::EncodeOptions::default();
+        value.positions = false;
+        value
+    }))
 }
 
 #[test]

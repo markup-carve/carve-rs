@@ -10,10 +10,11 @@ use serde_json::{Value, json};
 
 fn import(html: &str) -> (String, Value) {
     let got = api::import_document(html, &ImportOptions::default()).expect("import");
-    let tree = parse_json(&api::encode_tree_with(
-        &got.tree,
-        api::EncodeOptions { positions: false },
-    ));
+    let tree = parse_json(&api::encode_tree_with(&got.tree, {
+        let mut value = api::EncodeOptions::default();
+        value.positions = false;
+        value
+    }));
     (got.source, tree["children"].clone())
 }
 
@@ -110,9 +111,10 @@ fn final_br_ends_the_last_line_of_its_stanza() {
 
 #[test]
 fn line_block_breaks_round_trip_through_import() {
-    let options = Options {
-        roundtrip: true,
-        ..Options::default()
+    let options = {
+        let mut value = Options::default();
+        value.roundtrip = true;
+        value
     };
     for src in [
         "::: |\na \\\nb\n:::\n",

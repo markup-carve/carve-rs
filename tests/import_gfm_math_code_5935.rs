@@ -9,9 +9,10 @@ fn import(input: &str, format: ImportFormat) -> carve::api::Imported {
         .import_from(
             input,
             format,
-            &ImportOptions {
-                math: true,
-                ..ImportOptions::default()
+            &{
+                let mut value = ImportOptions::default();
+                value.math = true;
+                value
             },
             &LossOptions::default(),
         )

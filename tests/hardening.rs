@@ -61,9 +61,10 @@ fn mutated_bytes_and_deep_generated_shapes_do_not_panic() {
 
 #[test]
 fn c2_b_218_degraded_inline_uses_decoded_source_ranges() {
-    let opts = carve::Options {
-        profile: carve::options::Profile::Comment,
-        ..carve::Options::default()
+    let opts = {
+        let mut value = carve::Options::default();
+        value.profile = carve::options::Profile::Comment;
+        value
     };
     let bytes = b"\xff\xff\xff\xff ab </#abc> @bob :smile: `c`\n";
     let decoded = "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD} ab </#abc> @bob :smile: `c`\n";
@@ -71,9 +72,10 @@ fn c2_b_218_degraded_inline_uses_decoded_source_ranges() {
         carve::try_render_bytes(bytes, &opts).unwrap(),
         carve::try_render(decoded, &opts).unwrap()
     );
-    let minimal = carve::Options {
-        profile: carve::options::Profile::Minimal,
-        ..carve::Options::default()
+    let minimal = {
+        let mut value = carve::Options::default();
+        value.profile = carve::options::Profile::Minimal;
+        value
     };
     let nul_source = "x $`a\0b`";
     let nul_arena = carve::Arena::new();
@@ -102,9 +104,10 @@ fn c2_b_218_degraded_inline_uses_decoded_source_ranges() {
 
 #[test]
 fn c2_h_163_byte_source_limit_counts_input_bytes() {
-    let opts = carve::Options {
-        profile: carve::options::Profile::Minimal,
-        ..carve::Options::default()
+    let opts = {
+        let mut value = carve::Options::default();
+        value.profile = carve::options::Profile::Minimal;
+        value
     };
     let bytes = vec![0xff; 5_000];
     assert!(carve::try_render_bytes(&bytes, &opts).is_ok());

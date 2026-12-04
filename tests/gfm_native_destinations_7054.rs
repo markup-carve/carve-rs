@@ -111,9 +111,10 @@ fn native_markdown_destinations_match_shared_controls() {
         serde_json::from_str(include_str!("data/markdown-native-destinations.json")).unwrap();
     let carve = Carve::new();
     // Row 61 compares the authored span as raw HTML, as the 0.1 renderer wrote it.
-    let options = Options {
-        raw_html: true,
-        ..Options::default()
+    let options = {
+        let mut value = Options::default();
+        value.raw_html = true;
+        value
     };
     let mut failures = Vec::new();
     for (index, row) in rows.as_array().unwrap().iter().enumerate() {
@@ -230,9 +231,10 @@ fn leaves_frontmatter_and_math_alone() {
         .import_from(
             "$[a](/x( \"t\")$",
             ImportFormat::Gfm,
-            &ImportOptions {
-                math: true,
-                ..ImportOptions::default()
+            &{
+                let mut value = ImportOptions::default();
+                value.math = true;
+                value
             },
             &LossOptions::default(),
         )

@@ -61,9 +61,10 @@ fn huge_colspan_is_clamped_before_table_allocation() {
 fn mixed_spans_charge_all_covered_slots_in_both_table_paths() {
     let html = "<table><tr><td rowspan=\"3\" colspan=\"3\"><p>x</p><p>y</p></td></tr><tr></tr><tr></tr></table>";
     for list_table in [false, true] {
-        let options = ImportOptions {
-            list_table,
-            ..ImportOptions::default()
+        let options = {
+            let mut value = ImportOptions::default();
+            value.list_table = list_table;
+            value
         };
         let got = api::Carve::default().import_document_with_node_budget(
             html,
@@ -119,9 +120,10 @@ fn five_hundred_span_budget_variants_keep_the_same_tree() {
         let html = format!(
             "{before}<table><tr><td colspan=\"{columns}\" rowspan=\"{rows}\">{cell}</td></tr>{table_rows}</table>{after}"
         );
-        let opts = ImportOptions {
-            list_table,
-            ..ImportOptions::default()
+        let opts = {
+            let mut value = ImportOptions::default();
+            value.list_table = list_table;
+            value
         };
         let unbounded = api::import_document(&html, &opts).unwrap();
         let host = api::Carve::default();

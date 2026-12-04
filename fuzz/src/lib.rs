@@ -14,7 +14,7 @@ pub fn bare_tree(src: &str) -> Option<Value> {
     let tree = api::parse(src, &Options::default()).ok()?;
     let mut v: Value = serde_json::from_str(&api::encode_tree_with(
         &tree,
-        EncodeOptions { positions: false },
+        { let mut value = EncodeOptions::default(); value.positions = false; value },
     ))
     .ok()?;
     strip(&mut v);

@@ -32,10 +32,11 @@ fn the_spec_case_imports_as_stated() {
         let result =
             api::import_document(case["html"].as_str().unwrap(), &ImportOptions::default())
                 .unwrap_or_else(|e| panic!("{id}: refused: {e}"));
-        let got = parse_json(&api::encode_tree_with(
-            &result.tree,
-            api::EncodeOptions { positions: false },
-        ))["children"]
+        let got = parse_json(&api::encode_tree_with(&result.tree, {
+            let mut value = api::EncodeOptions::default();
+            value.positions = false;
+            value
+        }))["children"]
             .clone();
         assert_eq!(sorted(&expected["children"]), sorted(&got), "{id} children");
         assert_eq!(result.source, expected["carve"].as_str().unwrap(), "{id}");

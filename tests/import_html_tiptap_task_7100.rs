@@ -6,9 +6,10 @@
 use carve::api::{ImportAdapter, ImportOptions, import_document};
 
 fn import(html: &str, adapter: ImportAdapter) -> (String, Vec<String>) {
-    let options = ImportOptions {
-        adapter,
-        ..ImportOptions::default()
+    let options = {
+        let mut value = ImportOptions::default();
+        value.adapter = adapter;
+        value
     };
     let got = import_document(html, &options).expect("HTML import");
     let codes = got.diagnostics.into_iter().map(|d| d.code).collect();

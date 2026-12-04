@@ -2,9 +2,10 @@
 
 fn found(input: &str, code: &str) -> Vec<(u32, String)> {
     // C2-W-156: `deprecated-continuation-marker` runs under `upgrade`.
-    let options = carve::lint::LintOptions {
-        upgrade: true,
-        ..carve::lint::LintOptions::default()
+    let options = {
+        let mut value = carve::lint::LintOptions::default();
+        value.upgrade = true;
+        value
     };
     carve::lint::lint(input, &options)
         .into_iter()

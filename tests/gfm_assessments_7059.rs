@@ -191,9 +191,10 @@ fn an_allowed_loss_still_degrades_its_construct() {
             "````;\n````\n",
             ImportFormat::Gfm,
             &ImportOptions::default(),
-            &LossOptions {
-                allow_losses: vec!["field-unspellable".into()],
-                ..LossOptions::default()
+            &{
+                let mut value = LossOptions::default();
+                value.allow_losses = vec!["field-unspellable".into()];
+                value
             },
         )
         .expect("import");
@@ -217,9 +218,10 @@ fn assesses_a_math_block_as_text_math_in_a_paragraph() {
         .import_from(
             "$$\nx\n$$\n",
             ImportFormat::Gfm,
-            &ImportOptions {
-                math: true,
-                ..ImportOptions::default()
+            &{
+                let mut value = ImportOptions::default();
+                value.math = true;
+                value
             },
             &LossOptions::default(),
         )

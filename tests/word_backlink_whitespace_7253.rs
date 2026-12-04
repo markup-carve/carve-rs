@@ -4,9 +4,10 @@
 use carve::api::{self, ImportAdapter, ImportOptions};
 
 fn word(html: &str) -> api::Imported {
-    let options = ImportOptions {
-        adapter: ImportAdapter::from_name("word").unwrap(),
-        ..ImportOptions::default()
+    let options = {
+        let mut value = ImportOptions::default();
+        value.adapter = ImportAdapter::from_name("word").unwrap();
+        value
     };
     api::import_document(html, &options).unwrap()
 }

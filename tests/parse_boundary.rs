@@ -69,9 +69,10 @@ fn an_expanded_include_gives_the_reader_tree() {
             .then(|| (b"Text *a*.\n\n- item\n".to_vec(), "a.crv".to_string()))
             .ok_or(Cause::NotFound)
     });
-    let opts = Options {
-        includes: Some(Includes::new(resolver)),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     };
     same_as_reader("Before.\n\n{{ a.crv }}\n\n{{ b.crv }}\n", &opts);
 }

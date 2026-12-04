@@ -9,9 +9,10 @@ use std::process::{Command, Stdio};
 #[test]
 fn profile_degrades_the_resolved_export_view() {
     let tree = api::parse("![a](x.png)\n", &Options::default()).unwrap();
-    let minimal = ExportOptions {
-        profile: Profile::Minimal,
-        ..ExportOptions::default()
+    let minimal = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value
     };
     let plain = export::to_plain_text(&tree, &minimal).unwrap();
     assert_eq!(plain.output, "[img: a]\n");
@@ -33,17 +34,15 @@ fn profile_degrades_the_resolved_export_view() {
     );
     assert_eq!(
         api::Carve::new()
-            .write_to(
-                "plain",
-                &tree,
-                &WriteOptions {
-                    render: Options {
-                        profile: Profile::Minimal,
-                        ..Options::default()
-                    },
-                    ..WriteOptions::default()
-                }
-            )
+            .write_to("plain", &tree, &{
+                let mut value = WriteOptions::default();
+                value.render = {
+                    let mut value = Options::default();
+                    value.profile = Profile::Minimal;
+                    value
+                };
+                value
+            })
             .unwrap()
             .output,
         "[img: a]\n"
@@ -51,13 +50,11 @@ fn profile_degrades_the_resolved_export_view() {
     // The same 0.1 assertion also pins a degraded heading in Markdown.
     let heading = api::parse("= Title\n", &Options::default()).unwrap();
     assert!(
-        export::to_markdown(
-            &heading,
-            &ExportOptions {
-                profile: Profile::Comment,
-                ..ExportOptions::default()
-            }
-        )
+        export::to_markdown(&heading, &{
+            let mut value = ExportOptions::default();
+            value.profile = Profile::Comment;
+            value
+        })
         .unwrap()
         .output
         .contains("# Title")
@@ -66,9 +63,10 @@ fn profile_degrades_the_resolved_export_view() {
 
 #[test]
 fn degraded_leaf_text_and_caption_remain_visible() {
-    let minimal = ExportOptions {
-        profile: Profile::Minimal,
-        ..ExportOptions::default()
+    let minimal = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value
     };
     let autolink = api::parse("<https://example.com>\n", &Options::default()).unwrap();
     assert_eq!(
@@ -92,10 +90,11 @@ fn degraded_leaf_text_and_caption_remain_visible() {
 #[test]
 fn degraded_smart_punctuation_uses_source_when_requested() {
     let tree = api::parse("a --- b\n", &Options::default()).unwrap();
-    let options = ExportOptions {
-        profile: Profile::Minimal,
-        smart_typography: false,
-        ..ExportOptions::default()
+    let options = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value.smart_typography = false;
+        value
     };
     assert_eq!(
         export::to_plain_text(&tree, &options).unwrap().output,
@@ -106,9 +105,10 @@ fn degraded_smart_punctuation_uses_source_when_requested() {
 #[test]
 fn a_degraded_footnote_reference_does_not_export_its_definition() {
     let tree = api::parse("x[^n]\n\n[^n]: ![a](x.png)\n", &Options::default()).unwrap();
-    let minimal = ExportOptions {
-        profile: Profile::Minimal,
-        ..ExportOptions::default()
+    let minimal = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value
     };
     let text = export::to_plain_text(&tree, &minimal).unwrap().output;
     assert_eq!(text, "x[^n]\n");
@@ -117,9 +117,10 @@ fn a_degraded_footnote_reference_does_not_export_its_definition() {
 #[test]
 fn disallowed_reference_definitions_do_not_export() {
     let tree = api::parse("[a]: https://example.com\n", &Options::default()).unwrap();
-    let minimal = ExportOptions {
-        profile: Profile::Minimal,
-        ..ExportOptions::default()
+    let minimal = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value
     };
     let written = export::to_plain_text(&tree, &minimal).unwrap();
     assert_eq!(written.output, "\n");
@@ -133,9 +134,10 @@ fn degraded_ruby_keeps_base_and_annotation() {
         r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"ruby","pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"漢"}],"annotation":[{"type":"text","value":"kan"}]}]}]}]}"#,
     )
     .unwrap();
-    let minimal = ExportOptions {
-        profile: Profile::Minimal,
-        ..ExportOptions::default()
+    let minimal = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value
     };
     assert_eq!(
         export::to_plain_text(&tree, &minimal).unwrap().output,
@@ -149,9 +151,10 @@ fn degraded_block_extension_keeps_its_fallback() {
         r#"{"type":"document","astVersion":"2.0","children":[{"type":"block_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"paragraph","children":[{"type":"text","value":"Fallback"}]}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#,
     )
     .unwrap();
-    let minimal = ExportOptions {
-        profile: Profile::Minimal,
-        ..ExportOptions::default()
+    let minimal = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value
     };
     assert_eq!(
         export::to_plain_text(&tree, &minimal).unwrap().output,
@@ -175,19 +178,18 @@ fn five_hundred_image_contexts_degrade_in_each_text_export() {
                     _ => format!("- parent\n  - {content}\n"),
                 };
                 let tree = api::parse(&source, &Options::default()).unwrap();
-                let options = ExportOptions {
-                    profile: Profile::Minimal,
-                    use_colors: false,
-                    ..ExportOptions::default()
+                let options = {
+                    let mut value = ExportOptions::default();
+                    value.profile = Profile::Minimal;
+                    value.use_colors = false;
+                    value
                 };
                 let expected = format!("[img: a{alt}]");
-                let plain = export::to_plain_text(
-                    &tree,
-                    &ExportOptions {
-                        use_colors: true,
-                        ..options.clone()
-                    },
-                )
+                let plain = export::to_plain_text(&tree, &{
+                    let mut value = options.clone();
+                    value.use_colors = true;
+                    value
+                })
                 .unwrap();
                 let ansi = export::to_ansi(&tree, &options).unwrap();
                 assert!(
@@ -216,26 +218,22 @@ fn colorless_ansi_preserves_terminal_layout() {
     let colored = export::to_ansi(&tree, &ExportOptions::default())
         .unwrap()
         .output;
-    let colorless = export::to_ansi(
-        &tree,
-        &ExportOptions {
-            use_colors: false,
-            ..ExportOptions::default()
-        },
-    )
+    let colorless = export::to_ansi(&tree, &{
+        let mut value = ExportOptions::default();
+        value.use_colors = false;
+        value
+    })
     .unwrap()
     .output;
     assert_eq!(colorless, "Title\n═════\n\nSee Title.\n");
     assert!(colored.contains("\x1b["));
     assert!(!colorless.contains("\x1b["));
     assert!(
-        export::to_plain_text(
-            &tree,
-            &ExportOptions {
-                use_colors: false,
-                ..ExportOptions::default()
-            }
-        )
+        export::to_plain_text(&tree, &{
+            let mut value = ExportOptions::default();
+            value.use_colors = false;
+            value
+        })
         .is_err()
     );
 }
@@ -275,10 +273,11 @@ fn cli_passes_profile_and_color_options() {
 
 fn exported(source: &str, profile: Profile) -> [String; 3] {
     let tree = api::parse(source, &Options::default()).unwrap();
-    let options = ExportOptions {
-        profile,
-        smart_typography: false,
-        ..ExportOptions::default()
+    let options = {
+        let mut value = ExportOptions::default();
+        value.profile = profile;
+        value.smart_typography = false;
+        value
     };
     [
         export::to_markdown(&tree, &options).unwrap().output,
@@ -318,9 +317,10 @@ fn comment_profile_writes_a_denied_link_as_its_text() {
     assert_eq!(plain, "a --- b\n");
     assert_eq!(ansi, "a --- b\n");
     let tree = api::parse(source, &Options::default()).unwrap();
-    let options = ExportOptions {
-        profile: Profile::Comment,
-        ..ExportOptions::default()
+    let options = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Comment;
+        value
     };
     let result = export::to_plain_text(&tree, &options).unwrap();
     assert!(
@@ -337,9 +337,10 @@ fn extension_declarations_are_not_filtered_as_nodes() {
         r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a"}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#,
     )
     .unwrap();
-    let minimal = ExportOptions {
-        profile: Profile::Minimal,
-        ..ExportOptions::default()
+    let minimal = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value
     };
     let result = export::to_plain_text(&tree, &minimal).unwrap();
     assert_eq!(result.output, "a\n");
@@ -351,9 +352,10 @@ fn degraded_paths_carry_multi_digit_indexes() {
     let mut source = "p\n\n".repeat(120);
     source.push_str("x ![a](x.png)\n");
     let tree = api::parse(&source, &Options::default()).unwrap();
-    let comment = ExportOptions {
-        profile: Profile::Comment,
-        ..ExportOptions::default()
+    let comment = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Comment;
+        value
     };
     let plain = export::to_plain_text(&tree, &comment).unwrap();
     let paths: Vec<_> = plain
@@ -366,9 +368,10 @@ fn degraded_paths_carry_multi_digit_indexes() {
 
 #[test]
 fn breaks_in_degraded_inline_text_are_spaces() {
-    let minimal = ExportOptions {
-        profile: Profile::Minimal,
-        ..ExportOptions::default()
+    let minimal = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value
     };
     for source in ["[a\nb](https://x.org) c\n", "x [a\\\nb](https://x.org) c\n"] {
         let tree = api::parse(source, &Options::default()).unwrap();
@@ -388,9 +391,10 @@ fn exporter_diagnostics_keep_source_paths_after_a_dropped_sibling() {
         &Options::default(),
     )
     .unwrap();
-    let comment = ExportOptions {
-        profile: Profile::Comment,
-        ..ExportOptions::default()
+    let comment = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Comment;
+        value
     };
     for result in [
         export::to_plain_text(&tree, &comment).unwrap(),
@@ -414,9 +418,10 @@ fn exporter_diagnostics_keep_source_paths_after_a_dropped_sibling() {
 #[test]
 fn degraded_line_block_is_one_paragraph() {
     let tree = api::parse("::: |\na\nb\n:::\n", &Options::default()).unwrap();
-    let minimal = ExportOptions {
-        profile: Profile::Minimal,
-        ..ExportOptions::default()
+    let minimal = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value
     };
     assert_eq!(
         export::to_plain_text(&tree, &minimal).unwrap().output,
@@ -430,9 +435,10 @@ fn degraded_line_block_is_one_paragraph() {
 
 #[test]
 fn degraded_quote_and_list_item_without_text_leave_nothing() {
-    let minimal = ExportOptions {
-        profile: Profile::Minimal,
-        ..ExportOptions::default()
+    let minimal = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value
     };
     for (source, plain) in [
         ("> [^n]\n", "\n"),
@@ -451,10 +457,11 @@ fn degraded_quote_and_list_item_without_text_leave_nothing() {
 #[test]
 fn degraded_text_uses_the_custom_quote_glyphs() {
     let tree = api::parse("= \"a\"\n", &Options::default()).unwrap();
-    let options = ExportOptions {
-        profile: Profile::Minimal,
-        quote_glyphs: Some(["«".into(), "»".into(), "‹".into(), "›".into()]),
-        ..ExportOptions::default()
+    let options = {
+        let mut value = ExportOptions::default();
+        value.profile = Profile::Minimal;
+        value.quote_glyphs = Some(["«".into(), "»".into(), "‹".into(), "›".into()]);
+        value
     };
     assert_eq!(
         export::to_plain_text(&tree, &options).unwrap().output,

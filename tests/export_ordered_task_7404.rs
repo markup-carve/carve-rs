@@ -14,9 +14,10 @@ fn md(source: &str) -> String {
 }
 
 fn ansi(source: &str) -> String {
-    let options = ExportOptions {
-        use_colors: false,
-        ..ExportOptions::default()
+    let options = {
+        let mut value = ExportOptions::default();
+        value.use_colors = false;
+        value
     };
     export::to_ansi(&tree(source), &options).unwrap().output
 }

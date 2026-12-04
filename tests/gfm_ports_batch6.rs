@@ -4,9 +4,10 @@
 use carve::api::{Carve, Entry, ImportFormat, ImportOptions, LossOptions};
 
 fn import(source: &str, strict: bool) -> Result<(String, Vec<Entry>), carve::api::Error> {
-    let opts = ImportOptions {
-        strict_losses: strict,
-        ..ImportOptions::default()
+    let opts = {
+        let mut value = ImportOptions::default();
+        value.strict_losses = strict;
+        value
     };
     Carve::new()
         .import_from(source, ImportFormat::Gfm, &opts, &LossOptions::default())

@@ -21,9 +21,10 @@ fn includes(files: &[(&str, &str)]) -> Includes {
 }
 
 fn losses(source: &str, files: &[(&str, &str)], options: Options) -> Vec<(String, Value)> {
-    let options = Options {
-        includes: Some(includes(files)),
-        ..options
+    let options = {
+        let mut value = options;
+        value.includes = Some(includes(files));
+        value
     };
     api::render_with_diagnostics(source, &options)
         .unwrap()
@@ -99,14 +100,11 @@ fn a_carrier_loss_in_an_included_file_carries_the_chain() {
 
 #[test]
 fn a_heading_shift_loss_in_an_included_file_carries_the_chain() {
-    let got = losses(
-        "x\n\n{{ m.crv }}\n",
-        &[("m.crv", "###### H\n")],
-        Options {
-            heading_shift: 1,
-            ..Options::default()
-        },
-    );
+    let got = losses("x\n\n{{ m.crv }}\n", &[("m.crv", "###### H\n")], {
+        let mut value = Options::default();
+        value.heading_shift = 1;
+        value
+    });
     assert_eq!(
         got,
         vec![(

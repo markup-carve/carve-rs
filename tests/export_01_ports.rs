@@ -73,9 +73,10 @@ fn unused_included_footnote_does_not_reach_other_definitions_7110() {
             })
             .ok_or(Cause::NotFound)
     });
-    let opts = Options {
-        includes: Some(Includes::new(resolver)),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     };
     let tree = api::parse("{{ notes.crv }}\n\n</#H>\n\n# H\n", &opts).unwrap();
     let output = export::to_markdown(&tree, &ExportOptions::default())
@@ -443,9 +444,10 @@ fn expanded_include_caption_is_written_once_7069() {
             .then(|| (b"Name,Price\nA,1\n".to_vec(), "data.csv".to_string()))
             .ok_or(Cause::NotFound)
     });
-    let opts = Options {
-        includes: Some(Includes::new(resolver)),
-        ..Options::default()
+    let opts = {
+        let mut value = Options::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     };
     let tree = api::parse(
         "{table}\n{{ data.csv @code:csv @rows:2-2 }}\n^ Plans\n",
@@ -470,9 +472,10 @@ fn generated_variants_of_changed_export_families() {
             .then(|| (b"Name,Price\nA,1\n".to_vec(), "data.csv".to_string()))
             .ok_or(Cause::NotFound)
     });
-    let include_opts = Options {
-        includes: Some(Includes::new(resolver)),
-        ..Options::default()
+    let include_opts = {
+        let mut value = Options::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     };
     for i in 0..1000 {
         let word = format!("item{i}");

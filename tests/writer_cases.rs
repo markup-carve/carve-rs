@@ -33,10 +33,11 @@ fn load(path: &str) -> Value {
 }
 
 fn options(v: &Value) -> WriteOptions {
-    let mut o = WriteOptions {
-        align_tables: v["alignTables"] == true,
-        normalize: v["normalize"] == true,
-        ..WriteOptions::default()
+    let mut o = {
+        let mut value = WriteOptions::default();
+        value.align_tables = v["alignTables"] == true;
+        value.normalize = v["normalize"] == true;
+        value
     };
     o.extensions = v["extensions"]
         .as_array()
@@ -46,9 +47,10 @@ fn options(v: &Value) -> WriteOptions {
         .map(str::to_string)
         .collect();
     if v["profile"] == "comment" {
-        o.render = Options {
-            profile: Profile::Comment,
-            ..Options::default()
+        o.render = {
+            let mut value = Options::default();
+            value.profile = Profile::Comment;
+            value
         };
     }
     o
@@ -153,10 +155,11 @@ fn written(expected: &Value, result: &Result<Written, Error>, out: &mut Vec<Stri
 /// The tree of `src` as compared by C2-A-161: no positions, no source length.
 fn bare_tree(src: &str) -> Value {
     let tree = api::parse(src, &Options::default()).unwrap_or_else(|e| panic!("{src:?}: {e}"));
-    let mut v: Value = serde_json::from_str(&api::encode_tree_with(
-        &tree,
-        EncodeOptions { positions: false },
-    ))
+    let mut v: Value = serde_json::from_str(&api::encode_tree_with(&tree, {
+        let mut value = EncodeOptions::default();
+        value.positions = false;
+        value
+    }))
     .unwrap_or_default();
     strip(&mut v);
     v

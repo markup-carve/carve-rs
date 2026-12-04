@@ -25,9 +25,10 @@ fn list_table_head_caption_and_body() {
         html(src, extensions::list_table()),
         "<table>\n  <caption>Quarterly results</caption>\n  <thead>\n    <tr><th scope=\"col\">Region</th><th scope=\"col\">Notes</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>EMEA</td><td>Strong quarter.</td></tr>\n  </tbody>\n</table>"
     );
-    let static_mode = Options {
-        mode: Mode::Static,
-        ..Options::default()
+    let static_mode = {
+        let mut value = Options::default();
+        value.mode = Mode::Static;
+        value
     };
     assert_eq!(
         html_with(src, extensions::list_table(), &static_mode),
@@ -110,11 +111,13 @@ fn color_swatch_contrast_label() {
 
 #[test]
 fn color_swatch_options() {
-    let opts = |position, shape, tint, reveal| ColorSwatchOptions {
-        position,
-        shape,
-        tint,
-        reveal,
+    let opts = |position, shape, tint, reveal| {
+        let mut value = ColorSwatchOptions::default();
+        value.position = position;
+        value.shape = shape;
+        value.tint = tint;
+        value.reveal = reveal;
+        value
     };
     assert_eq!(
         swatch(

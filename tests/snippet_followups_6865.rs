@@ -26,9 +26,10 @@ fn with_files(files: &'static [(&'static str, &'static str)]) -> LintOptions {
             .map(|(name, text)| (text.as_bytes().to_vec(), (*name).to_string()))
             .ok_or(Cause::NotFound)
     });
-    LintOptions {
-        includes: Some(Includes::new(resolver)),
-        ..LintOptions::default()
+    {
+        let mut value = LintOptions::default();
+        value.includes = Some(Includes::new(resolver));
+        value
     }
 }
 

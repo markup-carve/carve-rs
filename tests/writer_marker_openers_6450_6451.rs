@@ -52,7 +52,11 @@ fn reads_back(tree: &Value, source: &str) -> bool {
     let carve = Carve::new();
     let parsed = carve.parse(source, &Options::default()).expect("a parse");
     let expected = api::decode_tree(&tree.to_string()).expect("a valid tree");
-    let plain = api::EncodeOptions { positions: false };
+    let plain = {
+        let mut value = api::EncodeOptions::default();
+        value.positions = false;
+        value
+    };
     let children = |t: &api::Tree| {
         let v: Value = serde_json::from_str(&api::encode_tree_with(t, plain)).expect("tree JSON");
         v["children"].clone()
