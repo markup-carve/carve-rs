@@ -45,6 +45,7 @@ mod lpfix4_lint_parity;
 mod lpfix_lint_parity;
 mod port_7103_lint;
 mod port_7108_lint;
+mod prepared_lint;
 mod rslint2_core_catalog;
 mod rslint2_lint;
 mod rslint2_ranges;

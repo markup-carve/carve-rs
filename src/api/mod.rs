@@ -24,7 +24,7 @@
 //! | `renderWithDiagnostics` | [`render_with_diagnostics`], [`render_tree_with_diagnostics`] |
 //! | `format`, `formatWithDiagnostics` | [`Carve::format`], [`Carve::format_with_diagnostics`] |
 //! | `write`, `writeWithDiagnostics` | [`Carve::write`], [`Carve::write_with_diagnostics`], [`Carve::write_to`] |
-//! | `lint` | [`lint`] |
+//! | `prepareLint`, `lint` | [`prepare_lint`], [`lint`] |
 //! | `importDocument` | [`import_document`] |
 //! | `includeDependencies` | [`include_dependencies`] |
 //! | `encodeTree`, `encodeEnvelope` | [`encode_tree`], [`encode_tree_with`], [`encode_envelope`] |
@@ -52,6 +52,7 @@ pub(crate) mod layout;
 mod migrate;
 mod options;
 mod patch;
+mod prepared_lint;
 pub mod prosemirror;
 mod record;
 mod record_code;
@@ -104,6 +105,7 @@ pub use info::{
 };
 pub use migrate::{MigrateOptions, Migrated, migrate_tree_with};
 pub use patch::{apply_patch, diff_tree, source_fingerprint, tree_fingerprint};
+pub use prepared_lint::{LintArgument, PreparedLint, prepare_lint};
 pub use record::{Assessment, Entry, IncludedBy, Range};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
 pub use record_code::RecordCode;
@@ -2101,7 +2103,7 @@ fn limit(
 ///
 /// [`Error::Option`] for an unknown rule id, a setting other than `on` or
 /// `off`, or an unknown platform (C2-W-109).
-pub fn lint<'a>(input: impl Into<Input<'a>>, opts: &LintOptions) -> Result<Vec<Entry>, Error> {
+pub fn lint<'a>(input: impl LintArgument<'a>, opts: &LintOptions) -> Result<Vec<Entry>, Error> {
     lint_with_suppressed(input, opts).map(|(entries, _)| entries)
 }
 
@@ -2111,14 +2113,10 @@ pub fn lint<'a>(input: impl Into<Input<'a>>, opts: &LintOptions) -> Result<Vec<E
 ///
 /// The same option errors as [`lint`].
 pub fn lint_with_suppressed<'a>(
-    input: impl Into<Input<'a>>,
+    input: impl LintArgument<'a>,
     opts: &LintOptions,
 ) -> Result<(Vec<Entry>, usize), Error> {
-    options::check_lint(opts)?;
-    let input = input.into();
-    let (mut entries, suppressed) = record::cap_includes(&crate::lint::lint(&input.text(), opts));
-    input.remap(&mut entries);
-    Ok((entries, suppressed))
+    input.lint_with_suppressed(opts)
 }
 
 /// `includeDependencies`: the include nodes of an expanded tree in tree
