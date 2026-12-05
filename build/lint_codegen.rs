@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 fn known_fields() -> &'static HashMap<String, String> {
     static FIELDS: OnceLock<HashMap<String, String>> = OnceLock::new();
     FIELDS.get_or_init(|| {
-        include_str!("../src/lint/data_interpreter.rs")
+        include_str!("../src/lint/data_runtime.rs")
             .lines()
             .filter_map(|line| {
                 let line = line.trim().strip_prefix("(\"")?;
@@ -181,10 +181,7 @@ impl Compiler<'_> {
                 "Expr::Field(super::path({:?}))",
                 arg.as_str().expect("field path")
             ),
-            "has" => format!(
-                "Expr::Has(super::path({:?}))",
-                arg.as_str().expect("has path")
-            ),
+            "has" => "Expr::Unknown".to_owned(),
             "all" | "any" => {
                 let values = args
                     .iter()
@@ -252,7 +249,7 @@ impl Compiler<'_> {
                 let pattern = a(1).as_str().expect("matches pattern");
                 let flags = a(2).as_str().unwrap_or("");
                 format!(
-                    "Expr::Matches {{ subject: Box::new({}), pattern: super::pattern({pattern:?}, {flags:?}), base: None }}",
+                    "Expr::Matches {{ subject: Box::new({}), pattern: super::pattern({pattern:?}, {flags:?}) }}",
                     self.prefilter_expr(a(0))
                 )
             }

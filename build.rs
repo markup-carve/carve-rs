@@ -20,7 +20,7 @@ fn main() {
     println!("cargo:rerun-if-changed=spec-conformance/writer-escape-tables.json");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build/lint_codegen.rs");
-    println!("cargo:rerun-if-changed=src/lint/data_interpreter.rs");
+    println!("cargo:rerun-if-changed=src/lint/data_runtime.rs");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
     let [arena, owned, conv, view] = gen_ast(
         &load(&dir, "ast-schema.json"),

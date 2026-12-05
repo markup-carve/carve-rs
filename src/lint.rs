@@ -9,12 +9,12 @@ use std::sync::OnceLock;
 mod braced;
 mod controls;
 mod data_attrs;
-mod data_interpreter;
 mod data_model;
 mod fix_heading_ids;
 #[doc(hidden)]
 pub use fix_heading_ids::apply as fix_heading_ids;
 mod data_rules;
+mod data_runtime;
 mod includes;
 mod lines;
 mod nodes;

@@ -1,11 +1,11 @@
 //! Rule selection and reporting from the pinned 0.2 lint model, compiled once per process.
 #![allow(clippy::indexing_slicing, clippy::cast_possible_truncation)]
 
-use super::data_interpreter::{
+use super::data_model::{LineRec, Node, Records, Subject};
+use super::data_runtime::{
     EachProgram, Eval, Expr, F, Facts, PrefilterBody, Program, Val, held_literals, holds,
     quick_rejects,
 };
-use super::data_model::{LineRec, Node, Records, Subject};
 use super::pairs;
 use super::{Holder, LintOptions, Range, active_catalog, lines::Line};
 use crate::diagnostic::Diagnostic;
@@ -72,7 +72,7 @@ fn compiled() -> &'static Compiled {
                 types,
                 verbatim,
                 body: OnceLock::new(),
-                program: &super::data_interpreter::PROGRAMS[index],
+                program: &super::data_runtime::PROGRAMS[index],
             })
             .collect();
         Compiled {
@@ -101,12 +101,11 @@ fn report(
         }
         if !entry
             .when
-            .is_none_or(|when| super::data_interpreter::truth(&when(eval)))
+            .is_none_or(|when| super::data_runtime::truth(&when(eval)))
         {
             continue;
         }
-        let offset = |eval: &mut Eval<'_, '_>,
-                      f: Option<super::data_interpreter::GeneratedExpr>| {
+        let offset = |eval: &mut Eval<'_, '_>, f: Option<super::data_runtime::GeneratedExpr>| {
             f.map_or(0, |f| match f(eval) {
                 Val::Num(n) => n.max(0) as usize,
                 _ => 0,
@@ -174,7 +173,6 @@ fn run_rule<'a>(
         subject,
         line: line.text,
         line_start: line.start,
-        lets: &[],
         generated_lets: Some(rule.program.lets),
         vars: Vec::new(),
         item: None,
@@ -184,7 +182,7 @@ fn run_rule<'a>(
     if !rule
         .program
         .when
-        .is_none_or(|when| super::data_interpreter::truth(&when(&mut eval)))
+        .is_none_or(|when| super::data_runtime::truth(&when(&mut eval)))
     {
         return;
     }

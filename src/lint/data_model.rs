@@ -1,18 +1,12 @@
 //! Source and tree records consumed by the pinned 0.2 lint model, borrowed from the parse and the line model.
 #![allow(clippy::indexing_slicing, clippy::cast_possible_truncation)]
 
-use super::data_interpreter::{F, LookupIndex, LookupKey, LookupOver, Seg, Val};
+use super::data_runtime::{F, LookupIndex, LookupKey, LookupOver, Seg, Val};
 use super::{Holder, Range, lines::Line};
 use crate::source::Source;
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
-
-/// A lookup site and the tag of the record values its key reads; `None` builds a fresh index.
-type TaggedSite = (usize, Option<Vec<LookupKey>>);
-
-/// The bit that marks the id of a tagged lookup index.
-const TAGGED: usize = 1 << (usize::BITS - 1);
 
 fn text_at(source: &str, from: usize, to: usize) -> &str {
     source
@@ -179,19 +173,6 @@ fn shape(body: &str) -> &'static str {
         .iter()
         .find(|(_, fits)| fits(body))
         .map_or("text", |(name, _)| *name)
-}
-
-/// Whether `shape(body) == name`, testing only the shapes up to `name`.
-pub(super) fn shape_is(body: &str, name: &str) -> bool {
-    for (known, fits) in &SHAPES {
-        if fits(body) {
-            return *known == name;
-        }
-        if *known == name {
-            return false;
-        }
-    }
-    false
 }
 
 /// The owner facts of a block: its content column, marker column and start line.
@@ -500,13 +481,6 @@ pub(super) struct Records<'a> {
     nodes: &'a dyn NodeTree,
     /// The lookup indexes of this call, by site.
     lookups: RefCell<Vec<Option<LookupIndex>>>,
-    /// The index ids of the lookups whose key reads the record being tested, by site and tag.
-    tagged: RefCell<HashMap<TaggedSite, usize>>,
-    /// The tagged indexes, apart from the shared ones: rules compile lazily, so sites still appear
-    /// after a tagged index exists.
-    tagged_lookups: RefCell<Vec<Option<LookupIndex>>>,
-    /// The records a guarded lookup found, by index site, key and the values its test reads.
-    guarded: RefCell<HashMap<GuardedKey, Vec<(usize, u32)>>>,
     /// The attribute records of this call (C2-W-148).
     pub attributes: super::data_attrs::Table,
     tree: TreeFacts<'a>,
@@ -1080,9 +1054,6 @@ impl<'a> Records<'a> {
             owners: (0..=holders.len()).map(|_| OnceCell::new()).collect(),
             nodes,
             lookups: RefCell::new(Vec::new()),
-            tagged: RefCell::new(HashMap::new()),
-            tagged_lookups: RefCell::new(Vec::new()),
-            guarded: RefCell::new(HashMap::new()),
             attributes: super::data_attrs::Table::default(),
             tree,
             extensions,
@@ -1297,10 +1268,6 @@ impl<'a> Records<'a> {
         index
             .checked_sub(1)
             .is_some_and(|prev| self.lines[prev].leaf == self.lines[index].leaf)
-    }
-
-    pub fn line_shape_is(&self, index: usize, name: &str) -> bool {
-        shape_is(self.lines[index].body, name)
     }
 
     fn neighbor(&self, index: usize, name: F) -> Option<usize> {
@@ -1840,32 +1807,12 @@ impl<'a> Records<'a> {
         }
     }
 
-    /// The table and slot of an index id: a tagged id carries `TAGGED`.
-    fn lookup_table(&self, id: usize) -> (&RefCell<Vec<Option<LookupIndex>>>, usize) {
-        if id & TAGGED == 0 {
-            (&self.lookups, id)
-        } else {
-            (&self.tagged_lookups, id & !TAGGED)
-        }
-    }
-
     pub fn has_lookup(&self, id: usize) -> bool {
-        let (table, id) = self.lookup_table(id);
-        table.borrow().get(id).is_some_and(Option::is_some)
-    }
-
-    /// The index id of a site under a tag; `true` when that index has to be built.
-    pub fn tagged_lookup(&self, site: usize, tag: Option<Vec<LookupKey>>) -> (usize, bool) {
-        let rebuild = tag.is_none();
-        let mut tagged = self.tagged.borrow_mut();
-        let next = TAGGED | tagged.len();
-        let id = *tagged.entry((site, tag)).or_insert(next);
-        (id, rebuild || !self.has_lookup(id))
+        self.lookups.borrow().get(id).is_some_and(Option::is_some)
     }
 
     pub fn store_lookup(&self, id: usize, index: LookupIndex) {
-        let (table, id) = self.lookup_table(id);
-        let mut lookups = table.borrow_mut();
+        let mut lookups = self.lookups.borrow_mut();
         if lookups.len() <= id {
             lookups.resize_with(id + 1, || None);
         }
@@ -1874,38 +1821,17 @@ impl<'a> Records<'a> {
 
     /// Every record of a key, in document order (C2-W-150).
     pub fn lookup_all(&self, id: usize, key: &LookupKey) -> Vec<u32> {
-        let (table, id) = self.lookup_table(id);
-        table.borrow()[id]
+        self.lookups.borrow()[id]
             .as_ref()
             .and_then(|index| index.keys.get(key))
             .map(|found| found.iter().map(|(_, record)| *record).collect())
             .unwrap_or_default()
     }
 
-    /// The first record of a key; with `side` -1 the last of them that starts before `start`, with 1 the
-    /// first that starts after it (C2-W-141).
+    /// The first record of a key, or the nearest one on the requested side (C2-W-141).
     pub fn lookup_at(&self, id: usize, key: &LookupKey, start: usize, side: i8) -> Option<u32> {
-        let (table, id) = self.lookup_table(id);
-        let lookups = table.borrow();
+        let lookups = self.lookups.borrow();
         pick(lookups[id].as_ref()?.keys.get(key)?, start, side)
-    }
-
-    pub fn guarded_found(&self, key: &GuardedKey) -> Option<Vec<(usize, u32)>> {
-        self.guarded.borrow().get(key).cloned()
-    }
-
-    pub fn store_guarded(&self, key: GuardedKey, found: Vec<(usize, u32)>) {
-        self.guarded.borrow_mut().insert(key, found);
-    }
-
-    /// The starts and records of a key, in document order.
-    pub fn lookup_list(&self, id: usize, key: &LookupKey) -> Vec<(usize, u32)> {
-        let (table, id) = self.lookup_table(id);
-        table.borrow()[id]
-            .as_ref()
-            .and_then(|index| index.keys.get(key))
-            .cloned()
-            .unwrap_or_default()
     }
 
     /// The records a lookup reads in document order, with their starts; a block or inline lookup that
@@ -1984,12 +1910,12 @@ impl<'a> Records<'a> {
         match value {
             Val::Rec(at) => self.record_field(*at, name),
             Val::AttrOwner(at) => self.owner_record_field(*at, name),
-            Val::Node(..) => self.node_key(value, super::data_interpreter::field_name(name)),
+            Val::Node(..) => self.node_key(value, super::data_runtime::field_name(name)),
             Val::Line(at) => self.line_field(*at as usize, name),
             Val::Owner(holder) => self.owner_field(*holder, name),
             Val::Colon(at) => self.colon_field(*at, name),
             Val::IdRec(at) => self.id_field(*at, name),
-            Val::Layout(at) => self.layout_key(*at, super::data_interpreter::field_name(name)),
+            Val::Layout(at) => self.layout_key(*at, super::data_runtime::field_name(name)),
             _ => Val::Null,
         }
     }
@@ -2767,6 +2693,3 @@ pub(super) fn pick(found: &[(usize, u32)], start: usize, side: i8) -> Option<u32
     };
     found.get(at).map(|(_, record)| *record)
 }
-
-/// A guarded lookup's index site, looked-up key and the values its test reads.
-pub(super) type GuardedKey = (usize, LookupKey, Vec<LookupKey>);
