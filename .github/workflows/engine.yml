@@ -89,6 +89,11 @@ jobs:
           args=()
           for t in $IMPORT_TARGETS; do args+=(--test "$t"); done
           cargo test "${args[@]}" -- --test-threads=4
+      - name: Malformed imported tree in debug and release profiles
+        if: matrix.shard == 'import'
+        run: |
+          cargo test --lib malformed_imported_tree_is_an_error -- --test-threads=4
+          cargo test --release --lib malformed_imported_tree_is_an_error -- --test-threads=4
       - name: Conformance corpus of the specification and tree fixtures
         if: matrix.shard == 'rest'
         run: 'cargo test --test conformance -- conformance:: --test-threads=4'

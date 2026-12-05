@@ -3,6 +3,8 @@
 //! `BTreeMap` without `preserve_order`), at a fraction of the footprint (carve-rs#5011).
 
 use std::borrow::Cow;
+mod de;
+pub(crate) use de::document as decode_document;
 
 /// An object key; the schema's field names are static, no allocation.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
