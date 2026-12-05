@@ -177,14 +177,13 @@ impl Compiler<'_> {
         else {
             return "Expr::Unknown".to_owned();
         };
-        let args = arg.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let args = arg.as_array().map_or(&[][..], Vec::as_slice);
         let a = |at: usize| args.get(at).unwrap_or(&Value::Null);
         match op.as_str() {
             "f" => format!(
                 "Expr::Field(super::path({:?}))",
                 arg.as_str().expect("field path")
             ),
-            "has" => "Expr::Unknown".to_owned(),
             "all" | "any" => {
                 let values = args
                     .iter()
@@ -291,7 +290,7 @@ impl Compiler<'_> {
             .get_key_value("match")
             .or_else(|| object.iter().find(|(key, _)| key.as_str() != "at"))
             .expect("lint expression operator");
-        let args = arg.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let args = arg.as_array().map_or(&[][..], Vec::as_slice);
         let a = |i: usize| args.get(i).unwrap_or(&Value::Null);
         match op.as_str() {
             "f" => format!(
@@ -370,6 +369,14 @@ impl Compiler<'_> {
                 let right = self.expr(a(1), lets);
                 format!("e.generated_binary({op:?}, {left}, {right})")
             }
+            _ => self.body_extended(op, arg, lets),
+        }
+    }
+
+    fn body_extended(&mut self, op: &str, arg: &Value, lets: &[String]) -> String {
+        let args = arg.as_array().map_or(&[][..], Vec::as_slice);
+        let a = |i: usize| args.get(i).unwrap_or(&Value::Null);
+        match op {
             "matches" => {
                 let subject = self.expr(a(0), lets);
                 let pattern = a(1).as_str().expect("matches pattern");
@@ -377,7 +384,7 @@ impl Compiler<'_> {
                 let base = a(0)["f"]
                     .as_str()
                     .and_then(|path| {
-                        let (prefix, last) = path.rsplit_once('.').map_or(("", path), |pair| pair);
+                        let (prefix, last) = path.rsplit_once('.').unwrap_or(("", path));
                         let field = match last {
                             "body" | "raw_body" => "body_start",
                             "text" => "start",
