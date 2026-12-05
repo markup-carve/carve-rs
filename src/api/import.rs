@@ -461,7 +461,7 @@ impl super::Carve {
             return Err(Error::option("math", "Markdown or GFM only"));
         }
         if format == super::ImportFormat::Html {
-            return self.import_html(input, opts, limits, ImportBudget::default());
+            return self.import_html(input, opts, limits, opts.budget());
         }
         if opts.list_table {
             return Err(Error::option("listTable", "HTML only"));

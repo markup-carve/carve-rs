@@ -1,5 +1,9 @@
-use carve::api::{self, Carve, ImportOptions, MigrateOptions, Options};
+use carve::api::{
+    self, Carve, ImportFormat, ImportOptions, Includes, LossOptions, MigrateOptions, Options,
+    WriteOptions,
+};
 use serde_json::json;
+use std::sync::Arc;
 
 #[test]
 fn migration_returns_the_full_result_through_its_only_name() {
@@ -69,4 +73,35 @@ fn one_import_options_value_controls_losses_and_budgets() {
     assert_eq!(parsed.max_losses, 4);
     assert_eq!(parsed.max_nodes, Some(12));
     assert_eq!(parsed.max_depth, Some(3));
+}
+
+#[test]
+fn explicit_html_import_uses_the_same_node_budget() {
+    let mut options = ImportOptions::default();
+    options.max_nodes = Some(1);
+    let result = Carve::default().import_from(
+        "<p>x</p>",
+        ImportFormat::Html,
+        &options,
+        &LossOptions::default(),
+    );
+    assert_eq!(result.unwrap_err(), api::Error::ImportLimit);
+}
+
+#[test]
+fn internal_formatting_keeps_positions_when_parse_returns_omit_them() {
+    let mut options = WriteOptions::default();
+    options.render.includes = Some(Includes::new(Arc::new(|_| {
+        Ok((b"included\n".to_vec(), "x".to_string()))
+    })));
+    let input = "# Header\n\n{{include x}}\n\n1. item\n";
+    let expected = Carve::default()
+        .format(input, &options)
+        .expect("valid format");
+    options.render.positions = false;
+    let got = Carve::default()
+        .format(input, &options)
+        .expect("valid format");
+    assert_eq!(got, expected);
+    assert!(got.contains("1. item"));
 }

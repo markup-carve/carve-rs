@@ -1271,7 +1271,7 @@ impl Carve {
         {
             return rendered;
         }
-        let parsed = self.parse_with_diagnostics(input, opts)?;
+        let parsed = self.parse_claiming(input, opts)?;
         let source = match input {
             Input::Text(text) => Some(text),
             Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
@@ -1760,7 +1760,7 @@ impl Carve {
         if valid && let Some(written) = format_arena(&host, input, opts, &settings)? {
             return Ok(written);
         }
-        let parsed = host.parse_with_diagnostics(input, &opts.render)?;
+        let parsed = host.parse_claiming(input, &opts.render)?;
         let doc = parsed.tree.value()?;
         // C2-W-127: `normalize` writes as if there were no sidecar. Positions of a
         // byte input with malformed UTF-8 do not index the replaced text.
