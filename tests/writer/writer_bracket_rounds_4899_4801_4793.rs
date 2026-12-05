@@ -36,7 +36,12 @@ fn check(source: &str, expected: &str) {
     assert_eq!(written.output, expected, "{source:?}");
     let back = carve.parse(expected, &parse_options).unwrap();
     assert_eq!(semantic_tree(&tree), semantic_tree(&back), "{source:?}");
-    assert_eq!(carve.format(expected, &write_options).unwrap(), expected);
+    assert_eq!(
+        carve
+            .format(expected, &carve::api::FormatOptions::default())
+            .unwrap(),
+        expected
+    );
 }
 
 #[test]

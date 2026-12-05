@@ -2,7 +2,7 @@
 //! behind its run (C2-B-108), and an unclosed one ends with the line block and is
 //! kept by fmt (C2-B-111).
 
-use carve::api::{self, Carve, EncodeOptions, LintOptions, Options, WriteOptions};
+use carve::api::{self, Carve, EncodeOptions, LintOptions, Options};
 use serde_json::{Value, json};
 
 fn tree(source: &str) -> Value {
@@ -19,7 +19,7 @@ fn tree(source: &str) -> Value {
 
 fn fmt(source: &str) -> String {
     Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &carve::api::FormatOptions::default())
         .unwrap()
 }
 

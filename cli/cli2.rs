@@ -1455,8 +1455,10 @@ fn formatted(
     };
     let after = if bool_value(args, "from-ast", false) {
         let tree = standard.decode_tree(&before)?;
-        host.write(&tree, &WriteOptions::from(&settings))
-            .map_err(api_fail)?
+        let mut write = WriteOptions::default();
+        write.align_tables = settings.align_tables;
+        write.extensions = settings.extensions.clone();
+        host.write(&tree, &write).map_err(api_fail)?
     } else {
         host.format(bytes, &settings).map_err(api_fail)?
     };
@@ -1646,16 +1648,9 @@ fn render_file(
     let parsed_tree = tree_if_needed(args, bytes, host, opts, tree.as_ref())?;
     let resolved_tree = tree.as_ref().or(parsed_tree.as_ref().map(|p| &p.tree));
     let target = str_value(args, "to").filter(|s| *s != "html");
-    let write = |target: &str| {
-        let mut writer_render = opts.clone();
-        writer_render.strict_losses = false;
-        let mut export = carve::export::ExportOptions::from_render(&writer_render);
-        export.use_colors = value(args, "color").and_then(Value::as_bool) != Some(false);
-        export.roundtrip = writer_render.roundtrip;
-        host.write_to(target, resolved_tree.unwrap(), &export)
-            .map_err(api_fail)
-    };
-    let written = target.map(write).transpose()?;
+    let written = target
+        .map(|target| write_export_target(host, target, resolved_tree, opts, args))
+        .transpose()?;
     let (retained, suppressed, lost) =
         render_losses(written.as_ref(), &rendered, parsed_tree.as_ref(), opts);
     let strict_entry = bool_value(args, "strict", false)
@@ -1696,6 +1691,22 @@ fn render_file(
         product(args, &format!("{}\n", rendered.html))?;
     }
     Ok(i32::from(strict_entry))
+}
+
+fn write_export_target(
+    host: &Carve,
+    target: &str,
+    tree: Option<&api::Tree>,
+    opts: &Options,
+    args: &Args,
+) -> Result<api::Written, i32> {
+    let mut writer_render = opts.clone();
+    writer_render.strict_losses = false;
+    let mut export = carve::export::ExportOptions::from_render(&writer_render);
+    export.use_colors = value(args, "color").and_then(Value::as_bool) != Some(false);
+    export.roundtrip = writer_render.roundtrip;
+    host.write_to(target, tree.ok_or(2)?, &export)
+        .map_err(api_fail)
 }
 
 fn render_losses(

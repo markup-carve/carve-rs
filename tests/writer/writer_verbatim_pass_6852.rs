@@ -1,12 +1,12 @@
 //! C2-W-075, C2-W-088: a kind pass that stops at a tree-spelled reference may already be the final
 //! form once the reference's verbatim text is restored. These four braces are carve-js's 8 KB output.
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 
 #[test]
 fn cc_2323_kind_round_preserves_the_js_spelling() -> Result<(), Box<dyn std::error::Error>> {
     let source = "[a *[a][]*[x]: /u\n".repeat(455);
-    let result = Carve::new().format_with_diagnostics(&source, &WriteOptions::default())?;
+    let result = Carve::new().format_with_diagnostics(&source, &FormatOptions::default())?;
     let braces: Vec<(usize, char)> = result
         .output
         .char_indices()
@@ -34,7 +34,7 @@ fn cc_2323_kind_round_preserves_the_js_spelling() -> Result<(), Box<dyn std::err
 fn nested_quote_pass_keeps_its_authored_spelling() -> Result<(), Box<dyn std::error::Error>> {
     for line in ["> > [a[**[a][]**[x]: /u\n", "> > [a}**[a][]**[x]: /u\n"] {
         let source = line.repeat(910);
-        let result = Carve::new().format_with_diagnostics(&source, &WriteOptions::default())?;
+        let result = Carve::new().format_with_diagnostics(&source, &FormatOptions::default())?;
         assert_eq!(result.output, source);
     }
     Ok(())
@@ -44,7 +44,7 @@ fn nested_quote_pass_keeps_its_authored_spelling() -> Result<(), Box<dyn std::er
 fn cc_2323_long_kind_pass_keeps_authored_spelling() -> Result<(), Box<dyn std::error::Error>> {
     for lines in [682, 1820] {
         let source = "[a *[a][]*[x]: /u\n".repeat(lines);
-        let result = Carve::new().format_with_diagnostics(&source, &WriteOptions::default())?;
+        let result = Carve::new().format_with_diagnostics(&source, &FormatOptions::default())?;
         assert_eq!(result.output, source);
         assert!(
             result

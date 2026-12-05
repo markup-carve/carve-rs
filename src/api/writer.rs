@@ -54,42 +54,8 @@ impl FormatOptions {
     }
 }
 
-impl TryFrom<&FormatOptions> for FormatOptions {
-    type Error = Error;
-
-    fn try_from(options: &FormatOptions) -> Result<Self, Self::Error> {
-        Ok(options.clone())
-    }
-}
-
-impl TryFrom<&WriteOptions> for FormatOptions {
-    type Error = Error;
-
-    fn try_from(options: &WriteOptions) -> Result<Self, Self::Error> {
-        if options.layout.is_some() {
-            return Err(Error::option("layout", "not an option of format"));
-        }
-        Ok(Self {
-            align_tables: options.align_tables,
-            normalize: false,
-            extensions: options.extensions.clone(),
-            heading_ids: HeadingIds::default(),
-            includes: None,
-        })
-    }
-}
-
-impl From<&FormatOptions> for WriteOptions {
-    fn from(options: &FormatOptions) -> Self {
-        Self {
-            align_tables: options.align_tables,
-            extensions: options.extensions.clone(),
-            layout: None,
-        }
-    }
-}
-
 /// Stage-specific settings for a named writer target.
+#[derive(Clone, Copy)]
 pub enum WriteTargetOptions<'a> {
     /// Settings for the Carve tree writer and host-registered writers.
     Tree(&'a WriteOptions),

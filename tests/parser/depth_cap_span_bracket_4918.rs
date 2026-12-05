@@ -21,7 +21,7 @@ fn normalized(src: &str) -> String {
 
 fn plain(src: &str) -> String {
     Carve::new()
-        .format_with_diagnostics(src, &WriteOptions::default())
+        .format_with_diagnostics(src, &FormatOptions::default())
         .unwrap()
         .output
 }

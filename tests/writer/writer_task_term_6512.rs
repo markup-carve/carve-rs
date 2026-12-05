@@ -17,7 +17,13 @@ fn a_term_behind_a_task_box_keeps_its_entries_at_its_own_column() {
     let carve = Carve::new();
     for input in cases {
         let options = WriteOptions::default();
-        assert_eq!(carve.format(input, &options).unwrap(), input, "{input:?}");
+        assert_eq!(
+            carve
+                .format(input, &carve::api::FormatOptions::default())
+                .unwrap(),
+            input,
+            "{input:?}"
+        );
         let tree = carve.parse(input, &Options::default()).unwrap();
         assert_eq!(carve.write(&tree, &options).unwrap(), input, "{input:?}");
     }

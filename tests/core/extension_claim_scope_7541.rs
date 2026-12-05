@@ -59,7 +59,7 @@ fn host(render: bool) -> Carve {
 
 fn format(source: &str) -> String {
     Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &carve::api::FormatOptions::default())
         .unwrap()
 }
 

@@ -1,10 +1,10 @@
 //! C2-W-003: a reference whose brace block holds only a language is written with one brace block.
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 
 #[test]
 fn reference_with_only_a_language_formats_stably() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     for source in [
         "[x][a]{:own}\n\n[a]: /u\n",
         "![x][a]{:own}\n\n[a]: /u\n",

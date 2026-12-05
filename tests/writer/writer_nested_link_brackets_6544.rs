@@ -36,7 +36,9 @@ fn nested_link_labels_keep_text_brackets_that_read_back() {
         let supplied = carve.write_with_diagnostics(&tree, &opts).unwrap();
         assert_eq!(supplied.output, source);
         assert!(supplied.diagnostics.is_empty());
-        let written = carve.format_with_diagnostics(&source, &opts).unwrap();
+        let written = carve
+            .format_with_diagnostics(&source, &carve::api::FormatOptions::default())
+            .unwrap();
         assert_eq!(written.output, source);
         assert!(
             written.diagnostics.is_empty(),
@@ -54,7 +56,6 @@ fn nested_link_labels_keep_text_brackets_that_read_back() {
 #[test]
 fn nested_link_bracket_family_reads_back_without_losses() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
     let mut checked = 0;
     for depth in 1..=16 {
         for lead in ["", "p ", "> ", "- "] {
@@ -72,7 +73,9 @@ fn nested_link_bracket_family_reads_back_without_losses() {
                     }
                     let source = format!("{lead}{body}\n");
                     let original = carve.parse(&source, &Options::default()).unwrap();
-                    let written = carve.format_with_diagnostics(&source, &opts).unwrap();
+                    let written = carve
+                        .format_with_diagnostics(&source, &carve::api::FormatOptions::default())
+                        .unwrap();
                     assert!(
                         written.diagnostics.is_empty(),
                         "{source:?}: {:?}",

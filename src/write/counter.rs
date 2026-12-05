@@ -182,7 +182,7 @@ pub(super) fn authored_capped_paragraph(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{Carve, WriteOptions};
+    use crate::api::Carve;
 
     type FormatResult = (String, Vec<String>, usize, usize);
 
@@ -193,7 +193,8 @@ mod tests {
         DISABLED.with(|flag| flag.set(disabled));
         let before = SHORTCUTS.with(std::cell::Cell::get);
         let parsed = super::super::REPAIR_PARSES.with(std::cell::Cell::get);
-        let result = Carve::new().format_with_diagnostics(source, &WriteOptions::default());
+        let result =
+            Carve::new().format_with_diagnostics(source, &crate::api::FormatOptions::default());
         DISABLED.with(|flag| flag.set(false));
         let result = result?;
         let shortcuts = SHORTCUTS.with(std::cell::Cell::get) - before;

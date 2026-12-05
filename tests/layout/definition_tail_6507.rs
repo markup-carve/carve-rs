@@ -1,5 +1,5 @@
 //! C2-B-083, C2-B-084: link and abbreviation definitions continue on indented lines (carve#6507).
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, Options};
 
 fn html(input: &str) -> String {
     Carve::new().render(input, &Options::default()).unwrap()
@@ -79,10 +79,14 @@ fn the_writer_puts_the_tail_on_the_definition_line() {
         ("*[H]: a\n  b\n\tc\n", "*[H]: a b c\n"),
     ];
     for (input, expected) in cases {
-        let out = carve.format(input, &WriteOptions::default()).unwrap();
+        let out = carve
+            .format(input, &carve::api::FormatOptions::default())
+            .unwrap();
         assert_eq!(out, expected, "{input:?}");
         assert_eq!(
-            carve.format(&out, &WriteOptions::default()).unwrap(),
+            carve
+                .format(&out, &carve::api::FormatOptions::default())
+                .unwrap(),
             out,
             "{input:?}"
         );

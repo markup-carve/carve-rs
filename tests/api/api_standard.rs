@@ -279,13 +279,13 @@ fn assert_clean(how: &str, written: &api::Written) {
 #[test]
 fn format_parses_with_the_enabled_tabs_matcher() {
     let with_option = {
-        let mut value = api::WriteOptions::default();
+        let mut value = api::FormatOptions::default();
         value.extensions = vec!["carve.tabs".into()];
         value
     };
     let plain = api::Carve::new();
     assert_clean(
-        "WriteOptions.extensions",
+        "FormatOptions.extensions",
         &plain.format_with_diagnostics(TABS, &with_option).unwrap(),
     );
     let mut host = api::Carve::new();
@@ -293,7 +293,7 @@ fn format_parses_with_the_enabled_tabs_matcher() {
     assert_clean(
         "enable_standard",
         &host
-            .format_with_diagnostics(TABS, &api::WriteOptions::default())
+            .format_with_diagnostics(TABS, &api::FormatOptions::default())
             .unwrap(),
     );
     let tree = host.parse(TABS, &api::Options::default()).unwrap();

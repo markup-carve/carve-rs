@@ -1,11 +1,11 @@
 //! carve#6852: in the rounds of the reported openers only, a closer repair waits for the parse after a reported
 //! construct (C2-W-088, C2-W-125), as in carve-js.
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 
 fn written(src: &str) -> (String, Vec<String>) {
     let out = Carve::new()
-        .format_with_diagnostics(src, &WriteOptions::default())
+        .format_with_diagnostics(src, &FormatOptions::default())
         .unwrap();
     let codes = out.diagnostics.iter().map(|d| d.code.to_string()).collect();
     (out.output, codes)

@@ -1,6 +1,6 @@
 //! CC-2842, CC-2843 (carve#7433): an escaped backtick before a code span with a pipe in a header cell.
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 
 #[test]
 fn a_header_cell_keeps_the_escape() {
@@ -16,7 +16,7 @@ fn a_header_cell_keeps_the_escape() {
         "- |= \\``a|b` |\n  | x |\n",
     ] {
         let result = Carve::new()
-            .format_with_diagnostics(source, &WriteOptions::default())
+            .format_with_diagnostics(source, &FormatOptions::default())
             .unwrap();
         assert_eq!(result.output, source);
         assert!(result.diagnostics.is_empty(), "{source:?}");

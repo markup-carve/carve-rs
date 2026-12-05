@@ -307,7 +307,12 @@ fn a_registered_writer_serves_write_and_format() {
     let w = WriteOptions::default();
     assert_eq!(carve.write_to("stub", &tree, &w).unwrap().output, "2 nodes");
     assert_eq!(carve.write(&tree, &w).unwrap(), "a\n\nb\n");
-    assert_eq!(carve.format("a\n\nb", &w).unwrap(), "a\n\nb\n");
+    assert_eq!(
+        carve
+            .format("a\n\nb", &api::FormatOptions::default())
+            .unwrap(),
+        "a\n\nb\n"
+    );
     let again = carve.register_writer(Arc::new(Upper)).unwrap_err();
     assert!(matches!(again, Error::Option { .. }));
 }
@@ -316,10 +321,11 @@ fn a_registered_writer_serves_write_and_format() {
 fn the_html_writer_renders_the_tree() {
     let tree = api::parse("*a*", &opts()).unwrap();
     let written = Carve::new()
-        .write_to("html", &tree, &WriteOptions::default())
+        .write_to("html", &tree, &Options::default())
         .unwrap();
     assert_eq!(written.output, api::render("*a*", &opts()).unwrap());
-    let markdown = Carve::new().write_to("markdown", &tree, &WriteOptions::default());
+    let markdown =
+        Carve::new().write_to("markdown", &tree, &carve::export::ExportOptions::default());
     assert_eq!(markdown.unwrap().output, "**a**\n");
     let unknown = Carve::new()
         .write_to("pdf", &tree, &WriteOptions::default())

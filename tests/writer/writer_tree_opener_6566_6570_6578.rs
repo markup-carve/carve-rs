@@ -28,7 +28,9 @@ fn check_writes(cases: &[(&str, &str)]) {
     let carve = Carve::new();
     let opts = WriteOptions::default();
     for &(source, expected) in cases {
-        let written = carve.format_with_diagnostics(source, &opts).unwrap();
+        let written = carve
+            .format_with_diagnostics(source, &carve::api::FormatOptions::default())
+            .unwrap();
         assert_eq!(written.output, expected, "{source}");
         assert!(written.diagnostics.is_empty(), "{source}");
         let tree = carve.parse(source, &Options::default()).unwrap();
@@ -36,7 +38,9 @@ fn check_writes(cases: &[(&str, &str)]) {
         assert_eq!(supplied.output, expected, "{source}");
         let back = carve.parse(expected, &Options::default()).unwrap();
         assert_eq!(semantic_tree(&back), semantic_tree(&tree), "{source}");
-        let again = carve.format_with_diagnostics(expected, &opts).unwrap();
+        let again = carve
+            .format_with_diagnostics(expected, &carve::api::FormatOptions::default())
+            .unwrap();
         assert_eq!(again.output, expected, "{source}");
     }
 }

@@ -19,6 +19,14 @@ fn target_options_refuse_a_different_stage() {
     let mut write = WriteOptions::default();
     write.align_tables = true;
     let host = Carve::new();
+    assert!(
+        host.write_to("html", &tree, &WriteOptions::default())
+            .is_err()
+    );
+    assert!(
+        host.write_to("plain", &tree, &WriteOptions::default())
+            .is_err()
+    );
     assert!(host.write_to("html", &tree, &write).is_err());
     assert!(host.write_to("plain", &tree, &write).is_err());
     assert!(host.write_to("carve", &tree, &Options::default()).is_err());

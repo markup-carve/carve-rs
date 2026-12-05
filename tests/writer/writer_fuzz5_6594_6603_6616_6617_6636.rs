@@ -1,4 +1,4 @@
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, Options};
 
 fn semantic_tree(tree: &carve::api::Tree) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
@@ -26,7 +26,7 @@ fn semantic_tree(tree: &carve::api::Tree) -> serde_json::Value {
 
 fn check_formats(cases: &[(&str, &str)]) {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     for &(source, expected) in cases {
         let written = carve.format_with_diagnostics(source, &opts).unwrap();
         assert_eq!(written.output, expected, "{source:?}");

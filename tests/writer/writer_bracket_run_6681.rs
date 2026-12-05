@@ -52,6 +52,11 @@ fn bracket_runs_follow_reported_rounds() {
         assert_eq!(written.output, expected, "{source:?}");
         let back = carve.parse(expected, &parse_options).unwrap();
         assert_eq!(semantic(&tree), semantic(&back), "{source:?}");
-        assert_eq!(carve.format(expected, &write_options).unwrap(), expected);
+        assert_eq!(
+            carve
+                .format(expected, &carve::api::FormatOptions::default())
+                .unwrap(),
+            expected
+        );
     }
 }

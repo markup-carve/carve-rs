@@ -1,6 +1,6 @@
 //! C2-W-133: one writer repair budget for the whole document, drawn on by every group.
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 use serde_json::Value;
 
 /// The quote of CC-1493, whose round now escapes all reported constructs.
@@ -25,7 +25,7 @@ fn heavy_quote() -> String {
 
 fn refused_paths(source: &str) -> Vec<String> {
     let written = Carve::new()
-        .format_with_diagnostics(source, &WriteOptions::default())
+        .format_with_diagnostics(source, &FormatOptions::default())
         .unwrap();
     written
         .diagnostics

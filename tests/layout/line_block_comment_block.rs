@@ -1,7 +1,7 @@
 //! A comment block inside a line block: the lazy comment below it (carve#6464) and
 //! the strip of its lines by the opener's indent (carve#6465, re-ruled).
 
-use carve::api::{self, Carve, EncodeOptions, Options, WriteOptions};
+use carve::api::{self, Carve, EncodeOptions, Options};
 use serde_json::{Value, json};
 
 fn tree(source: &str) -> Value {
@@ -23,7 +23,7 @@ fn line_block(source: &str) -> Value {
 
 fn fmt(source: &str) -> String {
     Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &carve::api::FormatOptions::default())
         .unwrap()
 }
 

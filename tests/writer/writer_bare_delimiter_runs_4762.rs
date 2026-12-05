@@ -10,7 +10,9 @@ fn repeated_bare_marks_before_a_closing_brace() {
         let written = carve.write(&tree, &WriteOptions::default()).unwrap();
         assert_eq!(written, source);
         assert_eq!(
-            carve.format(source, &WriteOptions::default()).unwrap(),
+            carve
+                .format(source, &carve::api::FormatOptions::default())
+                .unwrap(),
             source
         );
         let read_back = carve.parse(&written, &Options::default()).unwrap();

@@ -186,7 +186,7 @@ mod verbatim_pass_settlement_test {
             let source = "[a *[a][]*[x]: /u\n".repeat(lines);
             let before = REPAIR_PARSES.with(std::cell::Cell::get);
             let result = crate::api::Carve::new()
-                .format_with_diagnostics(&source, &crate::api::WriteOptions::default())?;
+                .format_with_diagnostics(&source, &crate::api::FormatOptions::default())?;
             let comparisons = REPAIR_PARSES.with(std::cell::Cell::get) - before;
             assert!(
                 result
@@ -213,7 +213,7 @@ mod probe_bracket_chain_test {
         for count in [390, 1560] {
             let source = line.repeat(count);
             let result = crate::api::Carve::new()
-                .format_with_diagnostics(&source, &crate::api::WriteOptions::default())?;
+                .format_with_diagnostics(&source, &crate::api::FormatOptions::default())?;
             assert_eq!(result.output, source);
             assert!(
                 result.diagnostics.is_empty(),
@@ -279,7 +279,7 @@ mod probe_sort_test {
         let src = format!("{}^*[*x](u){}\n", "^*[*[[*".repeat(n), "^]]](u)".repeat(n));
         let before = PROBE_SORTED.with(std::cell::Cell::get);
         let written = crate::api::Carve::new()
-            .format_with_diagnostics(src.as_str(), &crate::api::WriteOptions::default());
+            .format_with_diagnostics(src.as_str(), &crate::api::FormatOptions::default());
         assert!(written.is_ok_and(|w| w.diagnostics.is_empty()));
         PROBE_SORTED.with(std::cell::Cell::get) - before
     }
@@ -307,9 +307,9 @@ mod nested_write_test {
             )
         };
         let src: String = (0..groups).map(unit).collect::<Vec<_>>().join("\n");
-        let opts = crate::api::WriteOptions {
+        let opts = crate::api::FormatOptions {
             extensions: vec!["carve.tabs".into()],
-            ..crate::api::WriteOptions::default()
+            ..crate::api::FormatOptions::default()
         };
         let before = WRITTEN_BLOCKS.with(std::cell::Cell::get);
         let output = crate::api::Carve::new()

@@ -11,6 +11,11 @@ fn nested_pair_marks_are_scoped_to_the_inner_node() {
     ] {
         let tree = carve.parse(source, &Options::default()).unwrap();
         assert_eq!(carve.write(&tree, &options).unwrap(), expected);
-        assert_eq!(carve.format(expected, &options).unwrap(), expected);
+        assert_eq!(
+            carve
+                .format(expected, &carve::api::FormatOptions::default())
+                .unwrap(),
+            expected
+        );
     }
 }

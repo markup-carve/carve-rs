@@ -14,7 +14,9 @@ fn link_text_closers_after_a_lone_bracket_format_unchanged() {
         "> \\[a \\[[b\\]\\] c](x)\n",
         "- *x [b\\]](u)*\n",
     ] {
-        let written = carve.format_with_diagnostics(source, &opts).unwrap();
+        let written = carve
+            .format_with_diagnostics(source, &carve::api::FormatOptions::default())
+            .unwrap();
         assert_eq!(written.output, source);
         assert!(
             written.diagnostics.is_empty(),

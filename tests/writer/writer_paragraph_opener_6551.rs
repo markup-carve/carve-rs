@@ -1,4 +1,4 @@
-use carve::api::{self, Carve, EncodeOptions, Options, WriteOptions};
+use carve::api::{self, Carve, EncodeOptions, FormatOptions, Options};
 use serde_json::Value;
 
 fn tree(source: &str) -> Value {
@@ -15,7 +15,7 @@ fn tree(source: &str) -> Value {
 
 fn check(source: &str, expected: &str) {
     let written = Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &FormatOptions::default())
         .unwrap();
     assert_eq!(written, expected, "{source:?}");
     assert_eq!(tree(&written), tree(source), "{source:?}");

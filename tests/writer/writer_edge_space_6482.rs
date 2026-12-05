@@ -6,7 +6,9 @@ use carve::api::{Carve, Options, WriteOptions};
 fn check(source: &str, expected: &str) {
     let carve = Carve::new();
     let options = WriteOptions::default();
-    let written = carve.format(source, &options).unwrap();
+    let written = carve
+        .format(source, &carve::api::FormatOptions::default())
+        .unwrap();
     assert_eq!(written, expected, "{source:?}");
     let tree = carve.parse(source, &Options::default()).unwrap();
     assert_eq!(
@@ -14,7 +16,12 @@ fn check(source: &str, expected: &str) {
         expected,
         "{source:?}"
     );
-    assert_eq!(carve.format(&written, &options).unwrap(), written);
+    assert_eq!(
+        carve
+            .format(&written, &carve::api::FormatOptions::default())
+            .unwrap(),
+        written
+    );
 }
 
 #[test]

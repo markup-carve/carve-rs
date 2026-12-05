@@ -2,7 +2,7 @@
 //! keeps one blank line above it where the list before ends in an open paragraph
 //! (C2-W-005, C2-B-024). CC-1480 to CC-1484 run in `writer_cases.rs`.
 
-use carve::api::{self, Carve, EncodeOptions, Options, WriteOptions};
+use carve::api::{self, Carve, EncodeOptions, FormatOptions, Options};
 use serde_json::Value;
 
 fn bare_tree(src: &str) -> Value {
@@ -35,7 +35,7 @@ fn opaque_block_before_keeps_the_zero_blank_boundary() {
     let carve = Carve::new();
     let source = "v. ```\n   x\n   ```\n\n{x}\nvi. y\n";
     assert_eq!(
-        carve.format(source, &WriteOptions::default()).unwrap(),
+        carve.format(source, &FormatOptions::default()).unwrap(),
         "v. ```\n   x\n   ```\n{x}\nvi. y\n"
     );
 }
@@ -43,7 +43,7 @@ fn opaque_block_before_keeps_the_zero_blank_boundary() {
 #[test]
 fn attribute_lines_at_style_boundaries_round_trip() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     let first = ["v. x", "a. x", "i. x", "A. x", "V. x", "1. x"];
     let second = ["vi. y", "1. y", "b. y", "I. y", "2. y"];
     let attrs = ["{x}", "{#i}", "{.c}", "{k=v}", "{#i .c}", "{start=7}"];

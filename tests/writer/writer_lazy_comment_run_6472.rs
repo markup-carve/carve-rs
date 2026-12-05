@@ -1,6 +1,6 @@
 //! Runs of lazy `%%` lines below a line block line (carve#6472).
 
-use carve::api::{self, Carve, EncodeOptions, Options, WriteOptions};
+use carve::api::{self, Carve, EncodeOptions, FormatOptions, Options};
 use serde_json::Value;
 
 fn tree(source: &str) -> Value {
@@ -17,7 +17,7 @@ fn tree(source: &str) -> Value {
 
 fn fmt(source: &str) -> String {
     Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &FormatOptions::default())
         .unwrap()
 }
 

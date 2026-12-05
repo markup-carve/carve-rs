@@ -33,7 +33,12 @@ fn table_link_destination_preserves_literal_backslash_before_pipe() {
         let source = format!("| [x](/a{}|b) |\n", "\\".repeat(backslashes));
         let tree = carve.parse(&source, &Options::default()).unwrap();
         assert_eq!(carve.write(&tree, &write).unwrap(), source);
-        assert_eq!(carve.format(&source, &write).unwrap(), source);
+        assert_eq!(
+            carve
+                .format(&source, &carve::api::FormatOptions::default())
+                .unwrap(),
+            source
+        );
     }
 }
 
@@ -62,7 +67,9 @@ fn table_destination_variants_read_back_without_loss() {
         let back = carve.parse(&written.output, &Options::default()).unwrap();
         assert_eq!(semantic_tree(&tree), semantic_tree(&back), "{source:?}");
         assert_eq!(
-            carve.format(&written.output, &write).unwrap(),
+            carve
+                .format(&written.output, &carve::api::FormatOptions::default())
+                .unwrap(),
             written.output
         );
     }

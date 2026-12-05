@@ -11,7 +11,9 @@ fn assert_writes(cases: &[(&str, &str)]) {
             "{source:?}"
         );
         assert_eq!(
-            carve.format(expected, &options).unwrap(),
+            carve
+                .format(expected, &carve::api::FormatOptions::default())
+                .unwrap(),
             expected,
             "{expected:?}"
         );

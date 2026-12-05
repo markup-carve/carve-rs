@@ -8,17 +8,24 @@ const WRITTEN: &str = "| =a |\n\n| \\{~x}\n~}\ni\n";
 #[test]
 fn a_paragraph_keeps_its_escapes_wherever_it_starts() {
     let carve = Carve::new();
-    let options = WriteOptions::default();
     for input in [
         "|=a|\n| \\{~x}\n~}\ni\n",
         "|=a|\n\n| \\{~x}\n~}\ni\n",
         "|=a|\n\n\n| \\{~x}\n~}\ni\n",
         WRITTEN,
     ] {
-        assert_eq!(carve.format(input, &options).unwrap(), WRITTEN, "{input:?}");
+        assert_eq!(
+            carve
+                .format(input, &carve::api::FormatOptions::default())
+                .unwrap(),
+            WRITTEN,
+            "{input:?}"
+        );
     }
     assert_eq!(
-        carve.format("| \\{~x}\n~}\ni\n", &options).unwrap(),
+        carve
+            .format("| \\{~x}\n~}\ni\n", &carve::api::FormatOptions::default())
+            .unwrap(),
         "| \\{~x}\n~}\ni\n"
     );
 }

@@ -138,18 +138,17 @@ fn the_registry_holds_the_exports_under_their_reserved_targets() {
         ["ansi", "carve", "html", "markdown", "plain"]
     );
     let t = tree("= T\n\n*b* text\n");
-    let w = WriteOptions::default();
     let opts = ExportOptions::default();
     assert_eq!(
-        host.write_to("markdown", &t, &w).unwrap(),
+        host.write_to("markdown", &t, &opts).unwrap(),
         export::to_markdown(&t, &opts).unwrap()
     );
     assert_eq!(
-        host.write_to("plain", &t, &w).unwrap(),
+        host.write_to("plain", &t, &opts).unwrap(),
         export::to_plain_text(&t, &opts).unwrap()
     );
     assert_eq!(
-        host.write_to("ansi", &t, &w).unwrap(),
+        host.write_to("ansi", &t, &opts).unwrap(),
         export::to_ansi(&t, &opts).unwrap()
     );
     let names: Vec<&str> = export::EXPORT_TARGETS.iter().map(|t| t.name()).collect();

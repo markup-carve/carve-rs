@@ -45,7 +45,7 @@ fn definition_labels_are_returned_unchanged() {
     ] {
         assert_eq!(
             Carve::new()
-                .format(source, &WriteOptions::default())
+                .format(source, &carve::api::FormatOptions::default())
                 .unwrap(),
             source
         );

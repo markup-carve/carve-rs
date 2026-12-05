@@ -1,10 +1,10 @@
 //! C2-W-028: two adjacent ordered lists of different styles get no blank line unless the second could join the first
 //! (carve#6456, CC-1215).
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 
 fn fmt(input: &str) -> String {
     Carve::new()
-        .format(input, &WriteOptions::default())
+        .format(input, &FormatOptions::default())
         .unwrap()
 }
 

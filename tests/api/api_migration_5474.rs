@@ -1,6 +1,5 @@
 use carve::api::{
-    self, Carve, FormatOptions, ImportFormat, ImportOptions, Includes, LossOptions, MigrateOptions,
-    Options,
+    self, Carve, ImportFormat, ImportOptions, Includes, LossOptions, MigrateOptions, Options,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -118,7 +117,7 @@ fn explicit_non_html_import_refuses_html_only_budgets() {
 
 #[test]
 fn internal_formatting_keeps_positions_when_parse_returns_omit_them() {
-    let mut options = FormatOptions::default();
+    let mut options = carve::api::FormatOptions::default();
     options.includes = Some(Includes::new(Arc::new(|_| {
         Ok((b"included\n".to_vec(), "x".to_string()))
     })));

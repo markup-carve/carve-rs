@@ -1,14 +1,14 @@
 //! markup-carve/carve#7442, markup-carve/carve#7464: the text behind an escaped task-shaped pair at the start of an
 //! item keeps bare emphasis delimiters (C2-W-069), and its bracket runs take a backslash (C2-W-088).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions, json::call};
+use carve::api::{Carve, FormatOptions, ImportFormat, ImportOptions, LossOptions, json::call};
 use serde_json::{Value, json};
 
 const LEADS: [&str; 6] = ["- ", ". ", "> - ", "- - ", "- > - ", "- a\n- "];
 
 fn fmt(input: &str) -> String {
     Carve::new()
-        .format(input, &WriteOptions::default())
+        .format(input, &FormatOptions::default())
         .expect("format")
         .to_string()
 }

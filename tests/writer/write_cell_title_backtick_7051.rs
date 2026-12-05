@@ -3,11 +3,11 @@
 //! `tests/fixtures/markdown-native-destinations.json` and carve-js
 //! `test/write-cell-title-backtick-7051.test.ts`.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, ImportFormat, ImportOptions, LossOptions, Options};
 
 fn fmt(input: &str) -> String {
     Carve::new()
-        .format(input, &WriteOptions::default())
+        .format(input, &FormatOptions::default())
         .unwrap()
 }
 

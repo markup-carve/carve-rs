@@ -76,9 +76,6 @@ impl Carve {
         opts: WriteTargetOptions<'_>,
     ) -> Result<Written, Error> {
         let mut export = match opts {
-            WriteTargetOptions::Tree(options) if options.is_default() => {
-                crate::export::ExportOptions::from_render(&Options::default())
-            }
             WriteTargetOptions::Tree(_) => {
                 return Err(Error::option(
                     "options",
@@ -101,7 +98,6 @@ impl Carve {
 
     fn write_html(tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<Written, Error> {
         let render = match opts {
-            WriteTargetOptions::Tree(options) if options.is_default() => Options::default(),
             WriteTargetOptions::Tree(_) => {
                 return Err(Error::option(
                     "options",
@@ -143,7 +139,7 @@ impl Carve {
     pub fn format<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        opts: impl TryInto<FormatOptions, Error = Error>,
+        opts: &FormatOptions,
     ) -> Result<String, Error> {
         refuse_losses(self.format_with_diagnostics(input, opts)?)
     }
@@ -156,12 +152,12 @@ impl Carve {
     pub fn format_with_diagnostics<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        opts: impl TryInto<FormatOptions, Error = Error>,
+        opts: &FormatOptions,
     ) -> Result<Written, Error> {
         if self.writers.get("carve").is_none() {
             return Err(Error::Unsupported { call: "format" });
         }
-        let (host, opts) = self.prepare_format(opts.try_into()?)?;
+        let (host, opts) = self.prepare_format(opts.clone())?;
         let parse_opts = opts.parse_options();
         let input = input.into();
         let valid = match input {

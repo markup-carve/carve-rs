@@ -1,7 +1,7 @@
 //! carve#6439 row D, Reading 1. C2-B-137: a comment-only line that ends an
 //! opaque body closes only the container of that body.
 
-use carve::api::{self, Carve, EncodeOptions, Options, WriteOptions};
+use carve::api::{self, Carve, EncodeOptions, Options};
 use serde_json::Value;
 
 fn tree(source: &str) -> Value {
@@ -29,7 +29,7 @@ fn render(source: &str) -> String {
 
 fn fmt(source: &str) -> String {
     Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &carve::api::FormatOptions::default())
         .unwrap()
 }
 
