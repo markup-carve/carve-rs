@@ -640,6 +640,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         Filter {
             roundtrip: self.opts.roundtrip,
             policy: Some(&self.opts.url_policy),
+            id_prefix: &self.opts.id_prefix,
         }
     }
 

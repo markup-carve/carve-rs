@@ -255,11 +255,11 @@ impl Look {
             let _ = write!(
                 controls,
                 r#"<input type="radio" name="{}" id="{}" class="{}"{}><label for="{}" class="{}">{}</label>"#,
-                a(&group),
-                a(&id),
+                cx.attribute("id", &group, None),
+                cx.attribute("id", &id, None),
                 a(&self.radio),
                 if p.selected { " checked" } else { "" },
-                a(&id),
+                cx.attribute("for", &id, None),
                 a(&self.label),
                 cx.escape(&p.label)
             );
@@ -289,9 +289,9 @@ impl Look {
             let _ = write!(
                 controls,
                 r#"<button type="button" role="tab" id="{}" aria-selected="{}" aria-controls="{}" class="{}"{}>{}</button>"#,
-                a(&tab),
+                cx.attribute("id", &tab, None),
                 p.selected,
-                a(&body),
+                cx.attribute("aria-controls", &body, None),
                 a(&self.label),
                 if p.selected { "" } else { r#" tabindex="-1""# },
                 cx.escape(&p.label)
@@ -299,8 +299,8 @@ impl Look {
             let _ = write!(
                 bodies,
                 r#"<div role="tabpanel" id="{}" aria-labelledby="{}" class="{}"{}>{}</div>"#,
-                a(&body),
-                a(&tab),
+                cx.attribute("id", &body, None),
+                cx.attribute("aria-labelledby", &tab, None),
                 a(&self.panel),
                 if p.selected { "" } else { " hidden" },
                 self.code(p, cx)?

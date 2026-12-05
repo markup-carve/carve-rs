@@ -125,6 +125,12 @@ pub(crate) fn export_from_json(
     target: crate::export::Target,
     value: Option<&Value>,
 ) -> Result<CallOptions, Error> {
+    if value.and_then(|v| v.get("idPrefix")).is_some() {
+        return Err(Error::option(
+            "idPrefix",
+            format!("the {} export does not read it", target.name()),
+        ));
+    }
     if target != crate::export::Target::Markdown
         && value.and_then(|v| v.get("headingShift")).is_some()
     {
@@ -196,6 +202,20 @@ fn set_named_option(
         out.options.xref_display = boolean(name, value)?;
         return Ok(());
     }
+    if name == "idPrefix" {
+        if !call_stages.contains(&"render") {
+            return Err(Error::option(
+                name,
+                format!("the call {call} does not read it"),
+            ));
+        }
+        let value = value
+            .as_str()
+            .ok_or_else(|| Error::option(name, "not text"))?;
+        valid_id_prefix(value)?;
+        out.options.id_prefix = value.to_string();
+        return Ok(());
+    }
     let Some(row) = option_rows().iter().find(|r| r["name"] == name) else {
         return Err(Error::option(name, "unknown option"));
     };
@@ -206,6 +226,24 @@ fn set_named_option(
         ));
     }
     set(out, name, value)
+}
+
+fn valid_id_prefix(value: &str) -> Result<(), Error> {
+    if value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
+    {
+        Ok(())
+    } else {
+        Err(Error::option(
+            "idPrefix",
+            "contains a character outside ASCII letters, digits, hyphens, underscores, dots and tildes",
+        ))
+    }
+}
+
+pub(crate) fn validate_id_prefix(opts: &Options) -> Result<(), Error> {
+    valid_id_prefix(&opts.id_prefix)
 }
 
 /// The engine options of `importDocument` outside `data/options.json`.

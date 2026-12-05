@@ -1192,6 +1192,7 @@ impl Carve {
         opts: &Options,
         refuse_loss: bool,
     ) -> Result<Rendered, Error> {
+        options::validate_id_prefix(opts)?;
         check_length(input.len(), opts)?;
         if let Some(text) = self.arena_render_text(input, opts)
             && let Some(rendered) = self.render_text(
@@ -1388,6 +1389,7 @@ impl Carve {
     ///
     /// As [`render_tree`].
     pub fn render_tree(&self, tree: &Tree, opts: &Options) -> Result<String, Error> {
+        options::validate_id_prefix(opts)?;
         if self.plain() {
             let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
             return Ok(finish_render(rendered, opts, true)?.html);
@@ -1418,6 +1420,7 @@ impl Carve {
         refuse_loss: bool,
         source: Option<&str>,
     ) -> Result<Rendered, Error> {
+        options::validate_id_prefix(opts)?;
         crate::resolve::plain::with_text_typography(
             opts.smart_typography,
             self.text_quotes(opts),
@@ -1598,7 +1601,14 @@ impl Carve {
                 ),
             ));
         };
-        if let Some(export_target) = crate::export::Target::from_name(target) {
+        let export_target = crate::export::Target::from_name(target);
+        if !opts.render.id_prefix.is_empty() && (target == "carve" || export_target.is_some()) {
+            return Err(Error::option(
+                "idPrefix",
+                format!("the {target} writer does not read it"),
+            ));
+        }
+        if let Some(export_target) = export_target {
             let mut export_options = crate::export::ExportOptions::from_render(&opts.render);
             export_options.quote_glyphs.clone_from(&self.host.quotes);
             export_options.apostrophe.clone_from(&self.host.apostrophe);
@@ -1652,6 +1662,9 @@ impl Carve {
         // C2-H-137: format reads no render option.
         if opts.render.profile != Profile::default() {
             return Err(Error::option("profile", "not an option of format"));
+        }
+        if !opts.render.id_prefix.is_empty() {
+            return Err(Error::option("idPrefix", "not an option of format"));
         }
         writer::check_extensions(&opts.extensions)?;
         let mut host = self.clone();
@@ -1933,6 +1946,7 @@ fn parse_with_layout_for<'a>(
 /// [`Error::Render`] for a loss under `strictLosses`.
 pub fn render<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<String, Error> {
     let input = input.into();
+    options::validate_id_prefix(opts)?;
     check_length(input.len(), opts)?;
     Ok(match input {
         Input::Text(s) => crate::try_render(s, opts)?,
@@ -1946,6 +1960,7 @@ pub fn render<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<String,
 ///
 /// [`Error::Render`] for a loss under `strictLosses`.
 pub fn render_tree(tree: &Tree, opts: &Options) -> Result<String, Error> {
+    options::validate_id_prefix(opts)?;
     Ok(crate::render_tree(tree.document(), opts)?)
 }
 
@@ -1961,6 +1976,7 @@ pub fn render_with_diagnostics<'a>(
     opts: &Options,
 ) -> Result<Rendered, Error> {
     let input = input.into();
+    options::validate_id_prefix(opts)?;
     check_length(input.len(), opts)?;
     let rendered = crate::render_with_diagnostics(&input.text(), opts);
     let mut rendered = finish_render(rendered, opts, false)?;
@@ -1974,6 +1990,7 @@ pub fn render_with_diagnostics<'a>(
 ///
 /// As [`render_tree`].
 pub fn render_tree_with_diagnostics(tree: &Tree, opts: &Options) -> Result<Rendered, Error> {
+    options::validate_id_prefix(opts)?;
     let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
     finish_render(rendered, opts, false)
 }
