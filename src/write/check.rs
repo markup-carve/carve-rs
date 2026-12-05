@@ -121,6 +121,10 @@ pub struct Check<'t> {
     /// The entries of `escapes` by node, kept with it by `add_escape` and `drop_escape`.
     pub(super) escaped: AddrMap<usize, usize>,
     pub retracted: Vec<(N<'t>, usize)>,
+    /// Repairs behind a node that its own earlier repair may close in place.
+    pub behind: HashSet<(usize, usize)>,
+    /// A trailing text repair before a tree node; a construct in that text can replace it.
+    pub before_node: Vec<(N<'t>, usize)>,
     /// C2-W-125: escapes an earlier case placed in the text a brace of case one now repairs; they come
     /// out when the text reads back without them.
     pub ousted: Vec<(N<'t>, usize)>,
@@ -521,7 +525,7 @@ fn has_other_form(w: &Writer<'_>, c: &Check<'_>, node: V<'_>) -> bool {
 }
 
 /// The last text node below `node`, or `node` itself where it is one.
-fn last_text(node: Option<V<'_>>) -> Option<V<'_>> {
+pub(super) fn last_text(node: Option<V<'_>>) -> Option<V<'_>> {
     let mut at = node?;
     loop {
         if ty(at) == "text" {
@@ -553,7 +557,7 @@ fn lose_value<'t>(c: &mut Check<'t>, e: N<'t>, at: usize) {
 
 const JOINING: &[u8] = b"\\!^$`";
 
-fn closing_mark(t: &str) -> Option<u8> {
+pub(super) fn closing_mark(t: &str) -> Option<u8> {
     Some(match t {
         "emphasis" => b'/',
         "strong" => b'*',
@@ -630,9 +634,13 @@ fn escape_before<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usi
         .and_then(|p| es.get(p))
         .and_then(|n| last_text(Some(*n)));
     let Some(&e) = es.get(i) else { return false };
-    escape_end(w, c, before, true)
-        || escape_name_sigil(w, c, before, e)
-        || escape_before_extension(w, c, es, i)
+    if escape_end(w, c, before, true) {
+        if let Some((node, at)) = c.escapes.last() {
+            c.before_node.push((*node, *at));
+        }
+        return true;
+    }
+    escape_name_sigil(w, c, before, e) || escape_before_extension(w, c, es, i)
 }
 
 /// C2-I-129: preserve an extension after a literal colon, including across braced comments.
@@ -739,7 +747,10 @@ fn text_at<'t>(nodes: &[N<'t>], at: usize) -> Option<N<'t>> {
 }
 
 fn escape_after<'t>(w: &Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
-    text_at(es, i + 1).is_some_and(|n| escape_at(w, c, n, 0))
+    let Some(node) = text_at(es, i + 1) else { return false };
+    if !escape_at(w, c, node, 0) { return false; }
+    c.behind.insert((id(node), 0));
+    true
 }
 
 fn escape_inside<'t>(w: &Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
@@ -1023,7 +1034,7 @@ fn escape_lone_bracket<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> bool 
 /// C2-W-125 case five: escapes each bracket of the content of `e` without a partner there, the `[` that
 /// reads the node on and the `]` that ends it early. Returns the escapes, each with whether it stands
 /// inside a mark of the content.
-fn lone_brackets<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> Vec<(N<'t>, usize, bool)> {
+pub(super) fn lone_brackets<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> Vec<(N<'t>, usize, bool)> {
     let mut lone = scan_lone_brackets(w, c, e);
     lone.retain(|&(t, at, _)| escape_at(w, c, t, at));
     lone
@@ -3554,6 +3565,11 @@ fn match_characters<'t>(
         }
         if !escape_at(w, c, e, at.vi + k) {
             lose_value(c, e, at.vi + k);
+        } else if at.vi + k == 0
+            && at.i.checked_sub(1).and_then(|i| es.get(i)).is_some_and(|prior|
+                closing_mark(ty(*prior)) == value.first().copied())
+        {
+            c.behind.insert((id(e), 0));
         }
         return false;
     }
@@ -3626,6 +3642,7 @@ fn parse_ends_in_text<'t>(
             return false;
         }
         if starts_with_closer(p, Some(t)) && escape_at(w, c, t, 0) {
+            c.behind.insert((id(t), 0));
             return false;
         }
     }
@@ -4858,7 +4875,7 @@ fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
             e,
         );
         // The rounds of the reported escapes only (C2-W-088) keep to the comparison's own reports.
-        if c.stop_node.is_some() && w.report_behind && w.kind_escapes && ty(e) == "paragraph" {
+        if w.report_behind && w.kind_escapes && matches!(ty(e), "paragraph" | "cell_paragraph") {
             report_unheld(w, c, e, a);
         }
         c.stop_node = outer_node.or(c.stop_node);
@@ -4964,11 +4981,10 @@ pub fn report_again<'t>(w: &Writer<'t>, c: &mut Check<'t>, unheld: &[(N<'t>, usi
     }
 }
 
-/// C2-W-088: every construct the parse holds and the tree does not is reported, also behind a difference the
-/// comparison of the paragraph `e` could not resync (carve#6802). Each inline construct of the parse `a` whose opener
-/// lies on a text the round wrote, where the tree holds no node of its type, reports that opener.
+/// C2-W-088: report every unheld construct in the parsed leaf, including
+/// nested constructs beyond the comparison's first mismatch.
 fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
-    let (Some(source), Some((start, _)), Some(stop)) = (c.source.clone(), span(a), c.stop_node)
+    let (Some(source), Some((start, _))) = (c.source.clone(), span(a))
     else {
         return;
     };
@@ -4987,21 +5003,18 @@ fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
         (c.flags, 0),
         &mut map,
     );
-    // The difference at the stop is repaired as any other; what stands behind its tree node is reported.
-    let Some(&(_, behind)) = map.spans.get(&id(stop)) else {
-        return;
-    };
     let mut pending: Vec<V<'_>> = children(a).iter().collect();
     pending.reverse();
     while let Some(node) = pending.pop() {
-        match unheld_opener(&map, &lines, &content, node, behind) {
+        pending.extend(children(node).iter().collect::<Vec<_>>().into_iter().rev());
+        match unheld_opener(&map, &lines, &content, node, 0) {
             Some((x, offset)) => {
                 if !reads_into_closer(x.owner, x.node, offset) && escape_at(w, c, x.node, offset) {
                     c.constructs.push((x.node, offset));
                     c.unheld.push((x.node, offset));
                 }
             }
-            None => pending.extend(children(node).iter().collect::<Vec<_>>().into_iter().rev()),
+            None => {}
         }
     }
 }

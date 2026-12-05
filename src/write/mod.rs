@@ -25,6 +25,7 @@ pub(crate) mod node;
 mod pairs;
 mod reference_href;
 mod scope;
+mod stage_b;
 mod spans;
 pub(crate) use spans::{RowSlot, table_slots};
 mod state;
@@ -2568,80 +2569,7 @@ fn repair_group<'t>(
     first: bool,
     reads: GroupReads<'_>,
 ) -> usize {
-    w.authored_counter_settled = false;
-    w.group_certificate = GroupCertificate::None;
-    w.bracket_kind_reported = false;
-    w.reported_openers.clear();
-    w.reported_stars.clear();
-    w.kept_trials.clear();
-    let end = group_end(w, children(doc), from);
-    // A loss reported while finding the boundary names a block behind the group (C2-B-137).
-    let reported = w.sp.losses.len();
-    let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
-    let saved = SavedGroup::new(w, group);
-    w.kind_failed = false;
-    w.kind_keys_only = false;
-    w.take_asked();
-    w.seeded = false;
-    let work = (w.work_chars, w.parses);
-    let end = repair_rounds(w, doc, (from, first, reported), reads);
-    let kind_work = (w.work_chars - work.0, w.parses - work.1);
-    // These rounds read none of the switches the closer and trial rounds turn on.
-    let switch_free = w.take_asked() == (false, false) && !w.seeded;
-    if (!w.kind_failed && pass_settled(w, group, first, reported, reads)) || !w.kind_escapes {
-        return end;
-    }
-    let written = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
-    if kind_round_verbatim_settles(w, written, first, reported, reads) {
-        w.kind_failed = false;
-        return end;
-    }
-    w.kind_failed = false;
-    saved.restore(w, reported, group);
-    w.bracket_kind_reported = false;
-    w.reported_openers.clear();
-    w.reported_stars.clear();
-    w.kept_trials.clear();
-    let before = SavedGroup::new(w, group);
-    // C2-W-005: where that loses a node, the closer repairs give their kind too, the smallest departure that keeps it.
-    // Where the kind rounds read no switch these rounds turn on, they repeat them and lose a node again.
-    let closer_work = if switch_free && fits(w, kind_work.0) {
-        count_work(w, kind_work);
-        Some(kind_work)
-    } else {
-        match closer_rounds(w, doc, (from, first, reported), reads) {
-            Ok(end) => return end,
-            Err(work) => work,
-        }
-    };
-    w.kind_failed = false;
-    // C2-W-088: a group whose kind rounds leave a node unread is written by
-    // rounds of the reported escapes only.
-    before.restore(w, reported, group);
-    w.bracket_kind_reported = false;
-    w.reported_openers.clear();
-    w.reported_stars.clear();
-    w.kept_trials.clear();
-    let unrepaired = SavedGroup::new(w, group);
-    w.kind_escapes = false;
-    w.group_certificate = GroupCertificate::None;
-    w.take_asked();
-    let work = (w.work_chars, w.parses);
-    let end = repair_rounds(w, doc, (from, first, reported), reads);
-    w.kind_escapes = true;
-    if pass_settled(w, group, first, reported, reads) {
-        return end;
-    }
-    let settled = Settled::new(w, group, reported, end, work);
-    trial_rounds(
-        w,
-        doc,
-        (from, first, reported, reads),
-        group,
-        unrepaired,
-        closer_work,
-        settled,
-    )
+    stage_b::repair_group(w, doc, from, first, reads)
 }
 
 /// C2-W-075: a later kind round with only key differences may settle through verbatim references.
