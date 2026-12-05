@@ -4,6 +4,7 @@
 //! `plain` and `ansi`.
 
 use super::{Entry, Error, Options, Tree};
+use crate::options::HeadingIds;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -26,6 +27,33 @@ pub struct WriteOptions {
     /// The sidecar returned with the tree (C2-L-004), as its JSON value. The
     /// Carve writer reads its spellings (C2-W-083); `normalize` ignores it.
     pub layout: Option<serde_json::Value>,
+}
+
+/// Settings accepted by source formatting (C2-H-137). Render-only settings
+/// cannot be supplied to this stage.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct FormatOptions {
+    /// Align table columns in canonical source.
+    pub align_tables: bool,
+    /// Ignore authored layout while formatting.
+    pub normalize: bool,
+    /// Standard extensions enabled while parsing and formatting.
+    pub extensions: Vec<String>,
+    /// Heading identifier policy used during resolution.
+    pub heading_ids: HeadingIds,
+    /// Include resolver used while parsing the source.
+    pub includes: Option<crate::include::Includes>,
+}
+
+impl FormatOptions {
+    pub(crate) fn parse_options(&self) -> Options {
+        Options {
+            heading_ids: self.heading_ids,
+            includes: self.includes.clone(),
+            ..Options::default()
+        }
+    }
 }
 
 /// The output of a writer and its record (C2-W-134).

@@ -287,7 +287,7 @@ fn lint_call(req: &Value, opts: &CallOptions) -> Result<Value, Error> {
 
 fn format_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let bytes = source(req)?;
-    let written = host.format_with_diagnostics(input(&bytes), &opts.write)?;
+    let written = host.format_with_diagnostics(input(&bytes), &opts.format)?;
     if name == "format" {
         super::refuse_losses(written.clone())?;
     }

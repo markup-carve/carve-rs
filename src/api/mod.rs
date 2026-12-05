@@ -116,7 +116,7 @@ pub use streaming::{StreamingSession, StreamingSnapshot};
 pub use tree_read::{
     TreeReadOptions, decode_tree, decode_tree_with, validate_tree, validate_tree_with,
 };
-pub use writer::{CarveWriter, HtmlWriter, WriteOptions, Writer, Writers, Written};
+pub use writer::{CarveWriter, FormatOptions, HtmlWriter, WriteOptions, Writer, Writers, Written};
 
 #[cfg(test)]
 mod imported_tree_tests {
@@ -1722,7 +1722,7 @@ impl Carve {
     pub fn format<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        opts: &WriteOptions,
+        opts: &FormatOptions,
     ) -> Result<String, Error> {
         refuse_losses(self.format_with_diagnostics(input, opts)?)
     }
@@ -1735,17 +1735,10 @@ impl Carve {
     pub fn format_with_diagnostics<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        opts: &WriteOptions,
+        opts: &FormatOptions,
     ) -> Result<Written, Error> {
         if self.writers.get("carve").is_none() {
             return Err(Error::Unsupported { call: "format" });
-        }
-        // C2-H-137: format reads no render option.
-        if opts.render.profile != Profile::default() {
-            return Err(Error::option("profile", "not an option of format"));
-        }
-        if !opts.render.id_prefix.is_empty() {
-            return Err(Error::option("idPrefix", "not an option of format"));
         }
         writer::check_extensions(&opts.extensions)?;
         let mut host = self.clone();
@@ -1755,7 +1748,11 @@ impl Carve {
             }
             host.enable_standard(name, false)?;
         }
-        let opts = &*host.with_standard(opts);
+        let mut opts = opts.clone();
+        if self.standard.tabs && !opts.extensions.iter().any(|name| name == "carve.tabs") {
+            opts.extensions.push("carve.tabs".into());
+        }
+        let parse_opts = opts.parse_options();
         let input = input.into();
         let valid = match input {
             Input::Text(_) => true,
@@ -1771,10 +1768,10 @@ impl Carve {
             text_at: false,
             parsed_source: valid,
         };
-        if valid && let Some(written) = format_arena(&host, input, opts, &settings)? {
+        if valid && let Some(written) = format_arena(&host, input, &opts, &parse_opts, &settings)? {
             return Ok(written);
         }
-        let parsed = host.parse_claiming(input, &opts.render)?;
+        let parsed = host.parse_claiming(input, &parse_opts)?;
         let doc = parsed.tree.value()?;
         // C2-W-127: `normalize` writes as if there were no sidecar. Positions of a
         // byte input with malformed UTF-8 do not index the replaced text.
@@ -1801,27 +1798,28 @@ fn format_has_extension(host: &Carve, name: &str) -> bool {
 fn format_arena(
     host: &Carve,
     input: Input<'_>,
-    opts: &WriteOptions,
+    opts: &FormatOptions,
+    parse_opts: &Options,
     settings: &crate::write::Settings,
 ) -> Result<Option<Written>, Error> {
-    if opts.render.includes.is_some()
+    if parse_opts.includes.is_some()
         || !host.standard.is_empty()
         || !host.matchers.engine_only()
         || host.extensions.has_transforms()
     {
         return Ok(None);
     }
-    check_length(input.len(), &opts.render)?;
+    check_length(input.len(), parse_opts)?;
     let pool = crate::write::Pool::new();
     let text = input.text();
     let arena = Arena::for_input(&text);
     let mut found = Vec::new();
-    let Ok((mut doc, _, None)) = crate::prepare(&text, &opts.render, &arena, &mut found) else {
+    let Ok((mut doc, _, None)) = crate::prepare(&text, parse_opts, &arena, &mut found) else {
         return Ok(None);
     };
     let (claims, changed) = host.claim_arena(&mut doc, &arena, &text)?;
     if changed {
-        let _ = crate::resolve_tree_unflattened(&mut doc, &opts.render, &arena);
+        let _ = crate::resolve_tree_unflattened(&mut doc, parse_opts, &arena);
     }
     let doc = crate::view::V::Doc(arena.alloc(doc));
     let src = (!opts.normalize).then_some(text.as_ref());
