@@ -110,3 +110,48 @@ fn supplied_metadata_title_expands_its_inline_use() {
     assert_eq!(title["origin"]["name"], "v");
     assert!(title["origin"]["use"].is_null());
 }
+
+#[test]
+fn supplied_document_metadata_expands_in_the_render_view() {
+    let parsed = api::parse("{$v}: X\n\nA\n", &Options::default()).unwrap();
+    let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+    tree["metadata"] = json!({
+        "title": [{ "type": "snippet_use", "name": "v", "mode": "inline" }],
+        "abstract": [{ "type": "paragraph", "children": [
+            { "type": "snippet_use", "name": "v", "mode": "inline" }
+        ] }]
+    });
+    let request = json!({ "call": "renderView", "tree": tree });
+    let reply: Value = serde_json::from_str(&api::json::call(&request.to_string())).unwrap();
+    let metadata = &reply["ok"]["tree"]["metadata"];
+    assert_eq!(metadata["title"][0]["value"], "X");
+    assert_eq!(metadata["title"][0]["origin"]["name"], "v");
+    assert_eq!(metadata["abstract"][0]["children"][0]["value"], "X");
+    assert_eq!(
+        metadata["abstract"][0]["children"][0]["origin"]["name"],
+        "v"
+    );
+}
+
+#[test]
+fn include_caption_and_metadata_expand_in_the_render_view() {
+    let source = "{$v}: X\n\n{{ a.txt @code }}\n^ {{ $v }}\n";
+    let parsed = api::parse(source, &Options::default()).unwrap();
+    let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+    tree["children"][1]["metadata"] = json!({
+        "title": [{ "type": "snippet_use", "name": "v", "mode": "inline" }]
+    });
+    let request = json!({ "call": "renderView", "tree": tree });
+    let reply: Value = serde_json::from_str(&api::json::call(&request.to_string())).unwrap();
+    let include = &reply["ok"]["tree"]["children"][1];
+    assert_eq!(
+        include["caption"]["children"][0]["children"][0]["value"],
+        "X"
+    );
+    assert_eq!(
+        include["caption"]["children"][0]["children"][0]["origin"]["name"],
+        "v"
+    );
+    assert_eq!(include["metadata"]["title"][0]["value"], "X");
+    assert_eq!(include["metadata"]["title"][0]["origin"]["name"], "v");
+}

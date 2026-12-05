@@ -789,19 +789,27 @@ impl<'a> Pass<'a, '_> {
                     self.walk_list(children);
                     self.file = outer;
                 }
+                if let Some(caption) = &mut i.caption {
+                    self.walk_node(caption);
+                }
+                self.walk_json_field(&mut i.metadata);
             }
             _ => n.for_each_slot_mut(&mut |slot| match slot {
                 SlotMut::List(l) => self.walk_list(l),
                 SlotMut::One(c) => self.walk_node(c),
-                SlotMut::Json(field) if self.settings.origins => {
-                    if let Some(value) = field.as_ref() {
-                        let mut copy = (**value).clone();
-                        self.walk_json(&mut copy);
-                        *field = Some(self.arena.alloc(copy));
-                    }
-                }
-                SlotMut::Json(_) => {}
+                SlotMut::Json(field) => self.walk_json_field(field),
             }),
+        }
+    }
+
+    fn walk_json_field(&mut self, field: &mut Option<&'a Value>) {
+        if !self.settings.origins {
+            return;
+        }
+        if let Some(value) = field.as_ref() {
+            let mut copy = (**value).clone();
+            self.walk_json(&mut copy);
+            *field = Some(self.arena.alloc(copy));
         }
     }
 }
@@ -886,6 +894,7 @@ pub(crate) fn expand<'a>(
         origin: None,
     };
     pass.walk_list(&mut doc.children);
+    pass.walk_json_field(&mut doc.metadata);
     let mut side = pass.side;
     side.budget = Some(pass.budget);
     side.included_defs = included_defs;
