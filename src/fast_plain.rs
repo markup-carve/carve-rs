@@ -386,7 +386,8 @@ fn list(
 }
 
 fn streamable(opts: &Options) -> bool {
-    opts.sections
+    opts.id_prefix.is_empty()
+        && opts.sections
         && opts.heading_ids == HeadingIds::KeepCase
         && opts.profile == Profile::Full
         && !opts.source_lines

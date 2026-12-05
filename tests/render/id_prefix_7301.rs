@@ -57,6 +57,20 @@ fn invalid_prefix_is_refused_by_typed_api() {
 }
 
 #[test]
+fn simple_heading_uses_prefix_outside_fast_path() {
+    let mut options = Options::default();
+    options.id_prefix = "u-".into();
+    assert_eq!(
+        carve::api::render("# H\n", &options).unwrap(),
+        "<section id=\"u-H\">\n  <h1>H</h1>\n</section>"
+    );
+    assert_eq!(
+        carve::api::render("# H\n", &Options::default()).unwrap(),
+        "<section id=\"H\">\n  <h1>H</h1>\n</section>"
+    );
+}
+
+#[test]
 fn non_html_json_exports_refuse_the_option() {
     for target in ["markdown", "plain", "ansi"] {
         let req =
