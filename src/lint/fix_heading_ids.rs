@@ -147,6 +147,7 @@ fn raw_fragments(all: &[&Value]) -> Option<HashSet<String>> {
                 let fragment = tail
                     .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
                     .next()
+                    .and_then(|fragment| fragment.split(":~:").next())
                     .unwrap_or("");
                 if fragment.contains('&') {
                     return None;
@@ -160,6 +161,16 @@ fn raw_fragments(all: &[&Value]) -> Option<HashSet<String>> {
     Some(found)
 }
 
+/// The literal fragment at the destination of a reference definition, after its label.
+fn definition_fragment(part: &str, fragment: &str) -> Option<usize> {
+    let (_, tail) = part.split_once("]:")?;
+    let tail = tail.trim_start_matches([' ', '\t']);
+    let tail = tail.strip_prefix('<').unwrap_or(tail);
+    let after = tail.strip_prefix(fragment)?.bytes().next();
+    matches!(after, None | Some(b' ' | b'\t' | b'\n' | b'\r' | b'>'))
+        .then(|| part.len() - tail.len())
+}
+
 fn reference_edit(source: &str, node: &Value, old: &str, new: &str) -> Option<Edit> {
     let start = offset(node, "startOffset")?;
     let end = offset(node, "endOffset")?;
@@ -169,7 +180,11 @@ fn reference_edit(source: &str, node: &Value, old: &str, new: &str) -> Option<Ed
         "link" => format!("](#{old}"),
         _ => format!("#{old}"),
     };
-    let at = part.find(&needle)?;
+    let at = if node.get("type")?.as_str()? == "link_reference_definition" {
+        definition_fragment(part, &needle)?
+    } else {
+        part.find(&needle)?
+    };
     if part[at + needle.len()..].contains(&needle) {
         return None;
     }

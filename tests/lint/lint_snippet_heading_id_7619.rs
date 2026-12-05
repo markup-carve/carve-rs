@@ -134,6 +134,9 @@ fn snippet_heading_fix_refusals_and_layout() {
         format!("{definition}= {{{{ $v }}}}\n"),
         "{$v}: 2.4.0\n\n= A {{ $v }}\n\n= A 2.4.0\n\nSee </#A-2-4-0-2>.\n".to_string(),
         "{$v}: 2.4\n\n= H {{ $v }}\n\n```=html\n<a href=\"#H-2-4\">x</a>\n```\n".to_string(),
+        "{$v}: 2.4\n\n= H {{ $v }}\n\n```=html\n<a href=\"#H-2-4:~:text=foo\">x</a>\n```\n"
+            .to_string(),
+        "{$v}: 2.4\n\n= H {{ $v }}\n\n[x#H-2-4]: #H%2D2%2D4\n".to_string(),
         "{$v}: 2.4.0\n\n= Größe {{ $v }}\n\n[x](#Gr%C3%B6%C3%9Fe-2-4-0)\n".to_string(),
     ] {
         assert_eq!(fixed(&source), source);
