@@ -714,6 +714,7 @@ impl Carve {
             opts,
             &used_ids,
             doc.extensions,
+            self.diff_inert_renderer,
         );
         crate::html::render_block_fragments(&doc, opts, Some(&hook))
     }
