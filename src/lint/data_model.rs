@@ -2688,7 +2688,10 @@ fn attribute_fact(
         F::LastKey => Val::Bool(part.last_key),
         F::Kept => Val::Bool(part.kept),
         F::Semantic => Val::Bool(entry().is_some()),
-        F::SemanticValue => Val::Bool(entry().is_some_and(|(_, value)| value.is_some())),
+        F::SemanticValue => Val::Bool(
+            entry().is_some_and(|(_, value)| value.is_some())
+                || (part.cite_on_quote && semantic.iter().any(|(name, _)| *name == "q")),
+        ),
         F::Entries => Val::num(if key {
             super::data_attrs::entries(&part.value).0
         } else {

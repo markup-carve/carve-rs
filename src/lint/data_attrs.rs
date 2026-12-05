@@ -30,6 +30,7 @@ pub(super) struct Part {
     pub index: usize,
     pub last_key: bool,
     pub kept: bool,
+    pub cite_on_quote: bool,
 }
 
 #[derive(Default)]
@@ -130,6 +131,7 @@ fn part(kind: &'static str, key: &str, value: String, span: (usize, usize, usize
         index: 0,
         last_key: kind == "key",
         kept: false,
+        cite_on_quote: false,
     }
 }
 
@@ -574,6 +576,7 @@ fn finish(parts: &mut [Part], owner: u32, node: &Node<'_, '_>) {
         })
         .collect();
     let span = node.kind == "span";
+    let quote = span && keys.contains("q");
     // Read from the end, so a key is the last of its name when no later key had that name.
     let mut later = HashSet::new();
     for (at, this) in parts.iter_mut().enumerate().rev() {
@@ -581,6 +584,7 @@ fn finish(parts: &mut [Part], owner: u32, node: &Node<'_, '_>) {
         this.index = at;
         if this.kind == "key" {
             this.kept = keys.contains(this.key.as_str());
+            this.cite_on_quote = quote && this.key == "cite";
             this.last_key = later.insert(merge_name(&this.key, span));
         }
     }

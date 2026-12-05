@@ -13,9 +13,6 @@ use serde_json::{Value, json};
 const HELD: &[&str] = &[
 ];
 
-/// carve#7436's `carve.semanticSpan` q key is not implemented in Rust yet.
-const SEMANTIC_QUOTE_HELD: &[&str] = &["EXT-154", "EXT-155", "EXT-156"];
-
 fn call(request: &Value) -> Value {
     parse_json(&api::json::call(&request.to_string()))
 }
@@ -161,7 +158,7 @@ fn the_pinned_extension_cases() {
     let corpus = parse_json(&text);
     let cases = corpus["cases"].as_array().cloned().unwrap_or_default();
     assert!(cases.len() >= 100, "{}", cases.len());
-    let mut gate = Gate::by_id("extension corpus", SEMANTIC_QUOTE_HELD);
+    let mut gate = Gate::by_id("extension corpus", &[]);
     for case in &cases {
         let id = case["id"].as_str().unwrap_or("");
         let failure = check(case);

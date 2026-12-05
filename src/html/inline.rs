@@ -752,13 +752,33 @@ impl<'r, 'a> Renderer<'r, 'a> {
             .hook
             .and_then(super::ExtensionHook::semantic_keys)
             .unwrap_or(CORE_SEMANTIC_KEYS);
-        let found: Vec<(&'static str, Option<&'static str>, String)> = keys
+        let mut found: Vec<(&'static str, Option<&'static str>, String)> = keys
             .iter()
             .filter_map(|&(key, target)| span_value(s, key, true).map(|v| (key, target, v)))
             .collect();
+        // A valued citation supplies the outer quote's source, while a bare
+        // citation keeps its inner element meaning (C2-X-066).
+        let valued_cite = found.last().is_some_and(|(key, _, _)| *key == "q")
+            && s.attrs.as_ref().is_some_and(|attrs| {
+                attrs
+                    .key_values
+                    .iter()
+                    .any(|(key, value)| *key == "cite" && !value.is_empty())
+            });
+        let citation = if valued_cite {
+            found
+                .iter()
+                .position(|(key, _, _)| *key == "cite")
+                .map(|at| found.remove(at).2)
+        } else {
+            None
+        };
         let mut el = El::new(s.attrs, s.lang).with_dir(s.dir);
         el.skip_semantic_keys = keys;
         el.snippet = self.snippet_tail_of(s);
+        if let Some(value) = citation {
+            el.structural.push(("cite", Some(value.into())));
+        }
         let Some(((outer, target, value), inner)) = found.split_last() else {
             out.push_str("<span");
             el.write_into(self.filter(), out);
