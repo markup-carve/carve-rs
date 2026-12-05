@@ -52,7 +52,7 @@ mod options;
 mod patch;
 pub mod prosemirror;
 mod record;
-mod render_view;
+pub(crate) mod render_view;
 pub use render_view::render_view;
 pub(crate) mod standard;
 pub mod stream;

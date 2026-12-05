@@ -63,3 +63,50 @@ fn caption_slot_keeps_its_inline_copy_origin() {
         "v"
     );
 }
+
+#[test]
+fn extension_slots_expand_with_their_fallback() {
+    let source = "{$v}: X\n\n:::: tabs\n::: tab \"A\"\n{{ $v }}\n:::\n::::\n";
+    let request = json!({
+        "call": "renderView",
+        "source": source,
+        "options": { "extensions": ["carve.tabs"] }
+    });
+    let reply: Value = serde_json::from_str(&api::json::call(&request.to_string())).unwrap();
+    let tab = &reply["ok"]["tree"]["children"][1]["slots"]["tabs"][0];
+    assert_eq!(tab["fallback"][1]["origin"]["name"], "v");
+    assert_eq!(tab["slots"]["body"][0]["origin"]["name"], "v");
+}
+
+#[test]
+fn supplied_extension_slot_expands_without_a_fallback_copy() {
+    let source = "{$v}: X\n\n:::: tabs\n::: tab \"A\"\n{{ $v }}\n:::\n::::\n";
+    let options = json!({ "extensions": ["carve.tabs"] });
+    let parse = json!({ "call": "parse", "source": source, "options": options });
+    let parsed: Value = serde_json::from_str(&api::json::call(&parse.to_string())).unwrap();
+    let mut tree = parsed["ok"]["tree"].clone();
+    tree["children"][1]["fallback"] = json!([]);
+    tree["children"][1]["slots"]["tabs"][0]["fallback"] = json!([]);
+    let request = json!({ "call": "renderView", "tree": tree, "options": options });
+    let reply: Value = serde_json::from_str(&api::json::call(&request.to_string())).unwrap();
+    let body = &reply["ok"]["tree"]["children"][1]["slots"]["tabs"][0]["slots"]["body"];
+    assert_eq!(body[0]["type"], "paragraph");
+    assert_eq!(body[0]["origin"]["name"], "v");
+}
+
+#[test]
+fn supplied_metadata_title_expands_its_inline_use() {
+    let source = "{$v}: X\n\nA\n";
+    let parsed = api::parse(source, &Options::default()).unwrap();
+    let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+    tree["children"][1]["metadata"] = json!({
+        "title": [{ "type": "snippet_use", "name": "v", "mode": "inline" }]
+    });
+    let request = json!({ "call": "renderView", "tree": tree });
+    let reply: Value = serde_json::from_str(&api::json::call(&request.to_string())).unwrap();
+    let title = &reply["ok"]["tree"]["children"][1]["metadata"]["title"][0];
+    assert_eq!(title["type"], "text");
+    assert_eq!(title["value"], "X");
+    assert_eq!(title["origin"]["name"], "v");
+    assert!(title["origin"]["use"].is_null());
+}

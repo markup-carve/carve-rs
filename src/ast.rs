@@ -591,6 +591,8 @@ pub mod owned {
 pub enum SlotMut<'s, 'a> {
     List(&'s mut &'a mut [Node<'a>]),
     One(&'s mut Node<'a>),
+    /// An opaque JSON field whose declared subpaths hold AST nodes.
+    Json(&'s mut Option<&'a serde_json::Value>),
 }
 
 include!(concat!(env!("OUT_DIR"), "/ast_gen.rs"));

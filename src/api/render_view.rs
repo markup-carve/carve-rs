@@ -2,6 +2,7 @@
 
 use super::{Carve, Error, Input, Options, Tree};
 use crate::ast::{self, Node};
+use crate::hash::AddrMap;
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -81,8 +82,8 @@ fn slot_rows() -> &'static Value {
     })
 }
 
-fn stamp_node(node: &Node<'_>, value: &mut Value) {
-    if let Some(origin) = crate::snippet::expand::copy_origin(node)
+pub(crate) fn stamp_node(node: &Node<'_>, value: &mut Value, origins: &AddrMap<usize, Value>) {
+    if let Some(origin) = origins.get(&node.payload_addr()).cloned()
         && let Some(fields) = value.as_object_mut()
     {
         fields.insert("origin".into(), origin);
@@ -118,7 +119,7 @@ fn stamp_node(node: &Node<'_>, value: &mut Value) {
         if let Some(path) = next.next()
             && let Some(item) = value.pointer_mut(&path)
         {
-            stamp_node(child, item);
+            stamp_node(child, item, origins);
         }
     });
     debug_assert!(
@@ -134,10 +135,14 @@ fn view_value(doc: &ast::Document<'_>) -> Result<Value, Error> {
         .as_object_mut()
         .ok_or_else(|| Error::option("renderView", "the document is not an object"))?;
     fields.insert("type".into(), Value::String("document".into()));
-    if let Some(children) = fields.get_mut("children").and_then(Value::as_array_mut) {
-        for (node, child) in doc.children.iter().zip(children) {
-            stamp_node(node, child);
+    crate::snippet::expand::with_side(|side| {
+        if let Some(origins) = side.map(|s| &s.origins)
+            && let Some(children) = fields.get_mut("children").and_then(Value::as_array_mut)
+        {
+            for (node, child) in doc.children.iter().zip(children) {
+                stamp_node(node, child, origins);
+            }
         }
-    }
+    });
     Ok(value)
 }

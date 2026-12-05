@@ -86,11 +86,6 @@ pub(crate) fn copy_scope(n: &Node<'_>) -> Option<usize> {
     })
 }
 
-/// The origin of a copied root in the active render view.
-pub(crate) fn copy_origin(n: &Node<'_>) -> Option<Value> {
-    with_side(|side| side.and_then(|s| s.origins.get(&n.payload_addr()).cloned()))
-}
-
 /// Holds the side tables for one render; they go when it drops.
 #[must_use]
 pub(crate) struct Guard(Option<Option<Side>>);
@@ -172,6 +167,17 @@ pub(crate) fn holds_use(nodes: &[Node<'_>]) -> bool {
         n.for_each_child(&mut |c| found = found || holds_use(std::slice::from_ref(c)));
         found
     })
+}
+
+fn json_holds_use(value: &Value) -> bool {
+    match value {
+        Value::Array(items) => items.iter().any(json_holds_use),
+        Value::Object(fields) => {
+            fields.get("type").and_then(Value::as_str) == Some("snippet_use")
+                || fields.values().any(json_holds_use)
+        }
+        _ => false,
+    }
 }
 
 pub(crate) const NODE_COST: usize = 32;
@@ -712,6 +718,47 @@ impl<'a> Pass<'a, '_> {
         n.for_each_child(&mut |c| self.mark_notes(c));
     }
 
+    /// Expand node lists inside schema-declared JSON slots in the same pass.
+    /// These slots are opaque to the generated typed child walker.
+    fn walk_json(&mut self, value: &mut Value) {
+        match value {
+            Value::Array(items) => {
+                if !items.is_empty() && items.iter().all(is_node) {
+                    let parsed: Result<Vec<owned::Node>, _> =
+                        items.iter().cloned().map(serde_json::from_value).collect();
+                    if let Ok(parsed) = parsed {
+                        let nodes = parsed.into_iter().map(|n| n.in_arena(self.arena));
+                        let mut slice = self.arena.fill(nodes);
+                        self.walk_list(&mut slice);
+                        let mut rendered = Vec::with_capacity(slice.len());
+                        for node in slice.iter() {
+                            let Ok(mut value) = serde_json::to_value(node) else {
+                                return;
+                            };
+                            crate::api::render_view::stamp_node(
+                                node,
+                                &mut value,
+                                &self.side.origins,
+                            );
+                            rendered.push(value);
+                        }
+                        *items = rendered;
+                        return;
+                    }
+                }
+                for item in items {
+                    self.walk_json(item);
+                }
+            }
+            Value::Object(fields) => {
+                for item in fields.values_mut() {
+                    self.walk_json(item);
+                }
+            }
+            _ => {}
+        }
+    }
+
     #[allow(clippy::mut_mut)] // a list with a use is rebuilt into a new arena slice
     fn walk_list(&mut self, list: &mut &'a mut [Node<'a>]) {
         if !list.iter().any(|n| matches!(n, Node::SnippetUse(_))) {
@@ -746,6 +793,14 @@ impl<'a> Pass<'a, '_> {
             _ => n.for_each_slot_mut(&mut |slot| match slot {
                 SlotMut::List(l) => self.walk_list(l),
                 SlotMut::One(c) => self.walk_node(c),
+                SlotMut::Json(field) if self.settings.origins => {
+                    if let Some(value) = field.as_ref() {
+                        let mut copy = (**value).clone();
+                        self.walk_json(&mut copy);
+                        *field = Some(self.arena.alloc(copy));
+                    }
+                }
+                SlotMut::Json(_) => {}
             }),
         }
     }
@@ -775,7 +830,8 @@ pub(crate) fn expand<'a>(
         arena.has_snippet_use()
     } else {
         holds_use(doc.children)
-    };
+    } || (settings.origins
+        && serde_json::to_value(&*doc).is_ok_and(|v| json_holds_use(&v)));
     if !uses {
         // C2-H-216: a template still marks the definitions of an included file.
         return settings
@@ -1170,6 +1226,7 @@ fn refuse_node<'a>(
         _ => n.for_each_slot_mut(&mut |slot| match slot {
             SlotMut::List(l) => refuse_list(l, arena, authored, false, found),
             SlotMut::One(c) => refuse_node(c, arena, authored, false, found),
+            SlotMut::Json(_) => {}
         }),
     }
 }

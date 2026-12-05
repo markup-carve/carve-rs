@@ -905,7 +905,23 @@ fn walk_bodies(
     let mut body = String::new();
     let mut body_mut = String::new();
     let mut lists = String::new();
+    let mut opaque = BTreeSet::new();
     for slot in order {
+        if let Some((root, _)) = slot.split_once('.') {
+            if arena
+                && opaque.insert(root)
+                && props
+                    .get(root)
+                    .is_some_and(|p| matches!(field_kind(root, p), FieldKind::Json))
+            {
+                let field = rust_ident(root);
+                let _ = writeln!(
+                    lists,
+                    "                if n.{field}.is_some() {{ f(crate::ast::SlotMut::Json(&mut n.{field})); }}"
+                );
+            }
+            continue;
+        }
         let Some(p) = props.get(slot) else { continue };
         let field = rust_ident(slot);
         let req = required.contains(slot);
