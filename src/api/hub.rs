@@ -44,12 +44,14 @@ use std::collections::HashMap;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ImportFormat {
+    /// Selects the `Html` form.
     #[default]
     Html,
     /// `CommonMark`.
     Markdown,
     /// GitHub Flavored Markdown.
     Gfm,
+    /// Selects the `Djot` form.
     Djot,
 }
 

@@ -50,19 +50,19 @@ def generate() -> str:
         "    /// Looks up a code in the pinned catalog; extension codes return `None`.",
         "    #[must_use]",
         "    pub fn from_catalog(code: &str) -> Option<Self> {",
-        "        match code {",
+        "        const ALL: &[DiagnosticCode] = &[",
     ]
-    for row in rows:
-        arm = f"            \"{row['id']}\" => Some(Self::{variant(row['id'])}),"
-        if len(arm) > 100:
-            lines += [
-                f"            \"{row['id']}\" => {{",
-                f"                Some(Self::{variant(row['id'])})",
-                "            }",
-            ]
-        else:
-            lines.append(arm)
-    lines += ["            _ => None,", "        }", "    }", "}", ""]
+    lines += [f"            DiagnosticCode::{variant(row['id'])}," for row in rows]
+    lines += [
+        "        ];",
+        "        let index = crate::tables::MESSAGES",
+        "            .binary_search_by_key(&code, |row| row.0)",
+        "            .ok()?;",
+        "        ALL.get(index).copied()",
+        "    }",
+        "}",
+        "",
+    ]
     return "\n".join(lines)
 
 

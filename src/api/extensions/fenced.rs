@@ -23,7 +23,9 @@ pub enum ContentMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Tag {
+    /// Selects the `Pre` form.
     Pre,
+    /// Selects the `Div` form.
     Div,
 }
 
@@ -49,6 +51,7 @@ pub struct FencedRenderOptions {
     pub css_class: Option<String>,
     /// Default `div` in json mode, else `pre`.
     pub tag: Option<Tag>,
+    /// How the fenced body is represented in HTML.
     pub content_mode: ContentMode,
     /// Wraps the output in `<figure class="{figure_class}">`.
     pub wrap_in_figure: bool,
@@ -66,11 +69,17 @@ pub struct FencedRenderOptions {
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct PresetOptions {
+    /// The CSS class added to the output element.
     pub css_class: Option<String>,
+    /// The output HTML element, when selected explicitly.
     pub tag: Option<Tag>,
+    /// Whether to wrap the output in a figure.
     pub wrap_in_figure: bool,
+    /// The class added to the figure wrapper.
     pub figure_class: Option<String>,
+    /// The visible or accessible label.
     pub label: Option<String>,
+    /// An optional build-time renderer.
     pub build: Option<DiagramBuilder>,
 }
 
@@ -360,11 +369,13 @@ fn class_default(mut options: PresetOptions, class: &str) -> PresetOptions {
     options
 }
 
+/// Creates the `mermaid` extension bundle.
 #[must_use]
 pub fn mermaid(options: PresetOptions) -> Bundle {
     preset(options, &["mermaid"], ContentMode::Text)
 }
 
+/// Creates the `d2` extension bundle.
 #[must_use]
 pub fn d2(options: PresetOptions) -> Bundle {
     preset(options, &["d2"], ContentMode::Text)
@@ -380,11 +391,13 @@ pub fn graphviz(options: PresetOptions) -> Bundle {
     )
 }
 
+/// Creates the `wavedrom` extension bundle.
 #[must_use]
 pub fn wavedrom(options: PresetOptions) -> Bundle {
     preset(options, &["wavedrom"], ContentMode::Text)
 }
 
+/// Creates the `abc` extension bundle.
 #[must_use]
 pub fn abc(options: PresetOptions) -> Bundle {
     preset(options, &["abc"], ContentMode::Text)
@@ -416,13 +429,21 @@ pub fn chart(options: PresetOptions) -> Bundle {
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct PresetBuilders {
+    /// Optional build-time renderer for mermaid.
     pub mermaid: Option<DiagramBuilder>,
+    /// Optional build-time renderer for d2.
     pub d2: Option<DiagramBuilder>,
+    /// Optional build-time renderer for graphviz.
     pub graphviz: Option<DiagramBuilder>,
+    /// Optional build-time renderer for wavedrom.
     pub wavedrom: Option<DiagramBuilder>,
+    /// Optional build-time renderer for abc.
     pub abc: Option<DiagramBuilder>,
+    /// Optional build-time renderer for plantuml.
     pub plantuml: Option<DiagramBuilder>,
+    /// Optional build-time renderer for vega lite.
     pub vega_lite: Option<DiagramBuilder>,
+    /// Optional build-time renderer for chart.
     pub chart: Option<DiagramBuilder>,
 }
 

@@ -9,25 +9,49 @@ use crate::reader::TreeError;
 pub enum Error {
     /// `CarveOptionError`: an unknown option, a value the option refuses, or
     /// an option that no stage of the call reads (C2-H-137).
-    Option { option: String, message: String },
+    Option {
+        /// The option name the caller supplied.
+        option: String,
+        /// Why the option was refused.
+        message: String,
+    },
     /// `CarveInputError`: the source is longer than the `max_length` of its
     /// profile (C2-H-163), or than the positions of the tree can count.
-    Input { profile: String, limit: usize },
+    Input {
+        /// The profile whose input bound applies.
+        profile: String,
+        /// The maximum source length in bytes.
+        limit: usize,
+    },
     /// `CarveRenderError`: a loss under `strictLosses` (C2-H-130), one code
     /// per loss in document order.
-    Render { codes: Vec<String> },
+    Render {
+        /// Loss codes in document order.
+        codes: Vec<String>,
+    },
     /// `CarveTreeError`: a tree the reader refuses (C2-A-188).
     Tree(TreeError),
     /// `CarveLayoutError`: a source-layout sidecar the reader refuses.
-    Layout { path: String, reason: String },
+    Layout {
+        /// The path into the layout sidecar.
+        path: String,
+        /// Why the value at `path` was refused.
+        reason: String,
+    },
     /// `CarveWriteError`: a writer loss (C2-W-134) or a failing writer.
     Write {
+        /// The writer target.
         target: String,
+        /// A human-readable refusal reason.
         message: String,
+        /// Writer losses returned with the refusal.
         diagnostics: Vec<super::Entry>,
     },
     /// `ImportInputError`: an HTML input the importer refuses (C2-M-006).
-    ImportInput { message: String },
+    ImportInput {
+        /// Why the import source was refused.
+        message: String,
+    },
     /// `ImportLimitError`: the caller's HTML node budget was exceeded.
     ImportLimit,
     /// `ImportLimitError` with limit `depth`: an HTML element nested deeper
@@ -35,19 +59,32 @@ pub enum Error {
     ImportDepthLimit,
     /// `CarvePatchError`: a patch that cannot be applied; `path` points into
     /// the patch, or into the tree the patch gave (C2-A-167).
-    Patch { path: String, reason: String },
+    Patch {
+        /// The JSON pointer into the patch or tree.
+        path: String,
+        /// Why the patch could not be applied.
+        reason: String,
+    },
     /// `CarveExportError`: an export lost something under `strict_losses`;
     /// the losses with their positions.
-    Export { diagnostics: Vec<super::Entry> },
+    Export {
+        /// Losses that made the export fail.
+        diagnostics: Vec<super::Entry>,
+    },
     /// `CarveExportError` past `maxLosses` (carve-js#5834): the losses the
     /// cap keeps, and the count of the others.
     ExportCapped {
+        /// Export losses retained under the cap.
         diagnostics: Vec<super::Entry>,
+        /// Number of losses omitted by the cap.
         suppressed_diagnostics: usize,
     },
     /// The call is part of the 0.2 library but this engine does not offer
     /// it yet. Not a row of C2-T-040; the command line reports it as `usage`.
-    Unsupported { call: &'static str },
+    Unsupported {
+        /// The unsupported library call.
+        call: &'static str,
+    },
 }
 
 impl Error {

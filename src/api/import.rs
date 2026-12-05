@@ -12,13 +12,20 @@ pub(super) mod heading_ids;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ImportAdapter {
+    /// Selects the `Generic` form.
     #[default]
     Generic,
+    /// Selects the `Tiptap` form.
     Tiptap,
+    /// Selects the `Prosemirror` form.
     Prosemirror,
+    /// Selects the `Ckeditor` form.
     Ckeditor,
+    /// Selects the `Tinymce` form.
     Tinymce,
+    /// Selects the `Word` form.
     Word,
+    /// Selects the `GoogleDocs` form.
     GoogleDocs,
 }
 
@@ -226,7 +233,9 @@ impl Default for LossOptions {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ImportBudget {
+    /// The maximum imported HTML node count.
     pub max_nodes: Option<usize>,
+    /// The maximum imported HTML nesting depth.
     pub max_depth: Option<usize>,
 }
 
@@ -235,8 +244,11 @@ pub struct ImportBudget {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Imported {
+    /// The resulting typed document tree.
     pub tree: Tree,
+    /// The imported or written Carve source.
     pub source: String,
+    /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
     /// The losses past `max_losses` (C2-H-205).
     pub suppressed_diagnostics: usize,

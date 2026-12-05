@@ -117,7 +117,9 @@ use serde_json::Value;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Input<'a> {
+    /// Selects the `Text` form.
     Text(&'a str),
+    /// Selects the `Bytes` form.
     Bytes(&'a [u8]),
 }
 
@@ -583,8 +585,11 @@ impl Default for EncodeOptions {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Parsed {
+    /// The resulting typed document tree.
     pub tree: Tree,
+    /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
+    /// The number of diagnostics omitted by the configured cap.
     pub suppressed_diagnostics: usize,
 }
 
@@ -592,9 +597,13 @@ pub struct Parsed {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ParsedLayout {
+    /// The resulting typed document tree.
     pub tree: Tree,
+    /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
+    /// The number of diagnostics omitted by the configured cap.
     pub suppressed_diagnostics: usize,
+    /// The source-layout sidecar for this tree.
     pub layout: Value,
 }
 
@@ -602,8 +611,11 @@ pub struct ParsedLayout {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Rendered {
+    /// The rendered HTML.
     pub html: String,
+    /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
+    /// The number of diagnostics omitted by the configured cap.
     pub suppressed_diagnostics: usize,
 }
 

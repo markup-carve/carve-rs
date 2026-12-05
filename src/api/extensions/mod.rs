@@ -96,6 +96,7 @@ impl Form {
 /// What a claimer receives: the core node and its source record.
 #[non_exhaustive]
 pub struct Claim<'a> {
+    /// The source form this matcher claims.
     pub form: Form,
     /// The source name the matcher claims.
     pub name: &'a str,
@@ -220,8 +221,11 @@ where
 pub struct Matcher {
     /// The qualified name of the extension the claim produces.
     pub extension: String,
+    /// The source form this matcher claims.
     pub form: Form,
+    /// The extension or matcher name.
     pub name: String,
+    /// The source-form claimer for this matcher.
     pub claimer: Box<dyn Claimer>,
 }
 
@@ -257,8 +261,11 @@ impl std::fmt::Debug for Matcher {
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct Bundle {
+    /// Extensions registered with this bundle.
     pub extensions: Vec<Extension>,
+    /// Source-form matchers registered with this bundle.
     pub matchers: Vec<Matcher>,
+    /// Host fields registered with this bundle.
     pub host: HostFields,
 }
 

@@ -8,8 +8,11 @@ use crate::{Arena, block, source::Source, tree};
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct StreamingSnapshot {
+    /// The resulting typed document tree.
     pub tree: Tree,
+    /// The rendered HTML.
     pub html: String,
+    /// Indexes of blocks changed by the update.
     pub changed: Vec<usize>,
 }
 

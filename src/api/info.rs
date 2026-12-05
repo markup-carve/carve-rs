@@ -13,7 +13,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SpecVersion {
+    /// The version required by this extension.
     pub version: &'static str,
+    /// The pinned specification commit.
     pub commit: &'static str,
 }
 
@@ -28,7 +30,9 @@ pub const SPEC_VERSION: SpecVersion = SpecVersion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct NodeTypes {
+    /// Block node type names.
     pub block: &'static [&'static str],
+    /// Inline node type names.
     pub inline: &'static [&'static str],
 }
 
@@ -50,7 +54,9 @@ pub fn heading_id(text: &str, mode: HeadingIds) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Position {
+    /// The one-based source line.
     pub line: usize,
+    /// The one-based source column.
     pub column: usize,
 }
 

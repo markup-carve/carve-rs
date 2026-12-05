@@ -16,6 +16,7 @@ const INDEX: &str = "carve.index";
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct IndexOptions {
+    /// The label of each back reference.
     pub backref_label: Option<String>,
 }
 

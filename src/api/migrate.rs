@@ -22,9 +22,11 @@ pub struct MigrateOptions {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Migrated {
+    /// The resulting typed document tree.
     pub tree: Tree,
     /// The JSON text of the 2.0 envelope, for an input envelope.
     pub envelope: Option<String>,
+    /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
     /// The version-2 sidecar; without source, only known migrated spelling is recorded.
     pub layout: Value,

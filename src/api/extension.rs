@@ -17,8 +17,11 @@ use std::sync::Arc;
 pub struct ExtensionDeclaration {
     /// The qualified name (C2-A-123).
     pub name: String,
+    /// The version required by this extension.
     pub version: String,
+    /// Whether this extension must be recognized to read the tree.
     pub required: bool,
+    /// The tree slots this extension declares.
     pub slots: Vec<String>,
 }
 
@@ -317,8 +320,11 @@ pub trait DocumentTransform: Send + Sync {
 /// One registration: a declaration with its renderers and an optional transform.
 #[non_exhaustive]
 pub struct Extension {
+    /// The extension declaration.
     pub declaration: ExtensionDeclaration,
+    /// Renderers registered for this extension.
     pub renderers: Vec<(Channel, Box<dyn Renderer>)>,
+    /// An optional document transform.
     pub transform: Option<Box<dyn DocumentTransform>>,
 }
 
@@ -840,7 +846,9 @@ impl crate::html::ExtensionHook for Host<'_> {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct InsertTransform {
+    /// The source position after which the value is inserted.
     pub after: String,
+    /// The tree node inserted by this edit.
     pub node: Value,
 }
 
@@ -878,7 +886,9 @@ impl DocumentTransform for InsertTransform {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct SetValueTransform {
+    /// The source position after which the value is inserted.
     pub after: String,
+    /// The value inserted by this edit.
     pub value: String,
 }
 
@@ -914,7 +924,9 @@ impl DocumentTransform for SetValueTransform {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct SetLevelTransform {
+    /// The source position after which the value is inserted.
     pub after: String,
+    /// The heading level used by this edit.
     pub level: i64,
 }
 

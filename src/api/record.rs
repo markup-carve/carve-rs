@@ -158,7 +158,9 @@ impl Confidence {
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Range {
+    /// The inclusive starting byte offset.
     pub start_offset: usize,
+    /// The exclusive ending byte offset.
     pub end_offset: usize,
 }
 
@@ -179,15 +181,18 @@ impl Range {
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Entry {
+    /// The diagnostic code as a wire string.
     pub code: String,
     /// `hint`, `warning` or `error`; `info` for an import assessment.
     pub severity: String,
     /// `parse`, `render-loss`, `lint` or `import-assessment`.
     pub channel: String,
+    /// The diagnostic message.
     pub message: String,
     /// An RFC 6901 pointer into the tree, where the entry is about a node.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The source byte range, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<Range>,
     /// The id of the included file the range is counted in (C2-N-063).
@@ -294,6 +299,7 @@ pub struct IncludedBy {
     /// The including file; absent for the top-level document.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// The source byte range, when known.
     pub range: Range,
 }
 

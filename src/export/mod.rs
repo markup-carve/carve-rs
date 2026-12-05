@@ -120,8 +120,11 @@ impl ExportOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Exported {
+    /// The written output.
     pub output: String,
+    /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<crate::api::Entry>,
+    /// The number of diagnostics omitted by the configured cap.
     pub suppressed_diagnostics: usize,
 }
 
@@ -129,8 +132,11 @@ pub struct Exported {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Target {
+    /// Selects the `Markdown` form.
     Markdown,
+    /// Selects the `Plain` form.
     Plain,
+    /// Selects the `Ansi` form.
     Ansi,
 }
 

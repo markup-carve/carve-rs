@@ -13,8 +13,11 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct WriteOptions {
+    /// Align table columns in the written source.
     pub align_tables: bool,
+    /// Ignore authored layout while writing.
     pub normalize: bool,
+    /// Options passed to the HTML renderer.
     pub render: Options,
     /// ANSI export only: false keeps terminal layout without SGR sequences.
     pub ansi_colors: Option<bool>,
@@ -29,7 +32,9 @@ pub struct WriteOptions {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Written {
+    /// The written output.
     pub output: String,
+    /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
 }
 

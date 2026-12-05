@@ -62,7 +62,9 @@ impl From<Error> for ProseMirrorError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Position {
+    /// Selects the `Block` form.
     Block,
+    /// Selects the `Inline` form.
     Inline,
 }
 
@@ -115,8 +117,11 @@ pub enum MappingEntry {
     },
     /// A pair of callbacks; either may be missing.
     Callback {
+        /// Callback that converts a ProseMirror node into a Carve node.
         to_tree: Option<ToTree>,
+        /// Callback that converts a Carve node into a ProseMirror node.
         from_tree: Option<FromTree>,
+        /// Whether this mapping carries Carve-specific data.
         carve: bool,
     },
 }
@@ -172,7 +177,9 @@ impl MappingEntry {
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct Mapping {
+    /// Node mappings for the adapter.
     pub nodes: Vec<(String, MappingEntry)>,
+    /// Mark mappings for the adapter.
     pub marks: Vec<(String, MappingEntry)>,
 }
 
@@ -375,7 +382,9 @@ pub struct IgnoredAttribute {
     pub path: String,
     /// The node or mark type.
     pub type_: String,
+    /// The attribute name mapped by this rule.
     pub attribute: String,
+    /// The value inserted by this edit.
     pub value: Value,
 }
 
