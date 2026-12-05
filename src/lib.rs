@@ -121,7 +121,7 @@ pub use options::Options;
 
 pub use api::incremental::{
     IncrementalParse, IncrementalParseError, ParserSnapshot, TextChange, parse_snapshot,
-    parse_snapshot_with_identity, reparse,
+    parse_snapshot_with_identity, parse_snapshot_with_prior_tree, reparse,
 };
 pub use api::stream::{StreamOutcome, try_render_html_streaming};
 

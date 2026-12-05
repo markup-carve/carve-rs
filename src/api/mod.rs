@@ -40,6 +40,7 @@ mod error;
 pub mod extension;
 pub mod extensions;
 mod gfm;
+mod host_identity;
 mod hub;
 mod img_fence;
 mod import;
@@ -87,7 +88,8 @@ pub use import::{
 };
 pub use incremental::{
     IncrementalParse, IncrementalParseError, NodeIdentity, NodeIdentityEntry, ParserSnapshot,
-    TextChange, parse_snapshot, parse_snapshot_with_identity, reparse,
+    TextChange, parse_snapshot, parse_snapshot_with_identity, parse_snapshot_with_prior_tree,
+    reparse,
 };
 pub use info::{
     NODE_TYPES, NodeTypes, Position, SPEC_VERSION, SpecVersion, VERSION, heading_id, position_of,

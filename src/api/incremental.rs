@@ -1,12 +1,12 @@
 //! The 0.1 incremental parse and editor session calls over the 0.2 parser.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fmt, ops::Range};
 
 use serde_json::Value;
 
-use super::{Document, Input, Options};
+use super::{Document, Input, Options, Tree, host_identity};
 use crate::ast::owned::Node;
 
 /// Replacement of one UTF-8 byte range in a source snapshot.
@@ -211,6 +211,65 @@ pub fn parse_snapshot_with_identity(
     Ok(result)
 }
 
+/// Starts an editor parse with a validated prior tree for the same source.
+/// Host supplied `carve.identity` ids survive at matching node paths, and
+/// later [`reparse`] calls carry them through uniquely matched nodes.
+///
+/// # Errors
+///
+/// As [`parse_snapshot`], or if the prior tree cannot be decoded.
+pub fn parse_snapshot_with_prior_tree(
+    source: &str,
+    prior_tree: &Tree,
+) -> Result<IncrementalParse, IncrementalParseError> {
+    let mut result = parse_snapshot_with_identity(source)?;
+    let prior: Value = serde_json::from_str(prior_tree.json())
+        .map_err(|error: serde_json::Error| IncrementalParseError(error.to_string()))?;
+    let mut fresh = tree_value(&result.document)?;
+    host_identity::carry(&prior, &mut fresh, &[], source, source, true);
+    let document = document_from_value(fresh)?;
+    result.snapshot.document = document.clone();
+    result.document = document;
+    Ok(result)
+}
+
+fn document_from_value(mut value: Value) -> Result<Document, IncrementalParseError> {
+    value.as_object_mut().map(|fields| fields.remove("type"));
+    serde_json::from_value(value).map_err(|error| IncrementalParseError(error.to_string()))
+}
+
+fn has_host_identity(document: &Document) -> bool {
+    document
+        .extensions
+        .as_ref()
+        .and_then(Value::as_array)
+        .is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| entry["name"] == "carve.identity" && entry["version"] == "1")
+        })
+}
+
+fn carry_host_identity(
+    old: &Value,
+    new: &Document,
+    changes: &[TextChange],
+    before: &str,
+    after: &str,
+) -> Result<Document, IncrementalParseError> {
+    let mut fresh = tree_value(new)?;
+    host_identity::carry(old, &mut fresh, changes, before, after, false);
+    document_from_value(fresh)
+}
+
+fn old_tree_for_identity(
+    document: &Document,
+    sidecar: bool,
+    host: bool,
+) -> Result<Option<Value>, IncrementalParseError> {
+    (sidecar || host).then(|| tree_value(document)).transpose()
+}
+
 /// The changes sorted by start, checked against the source.
 fn ordered_changes(
     source: &str,
@@ -271,10 +330,8 @@ pub fn reparse(
     } = snapshot;
     let ordered = ordered_changes(&old_source, changes)?;
     let source = applied(&old_source, &ordered);
-    let old_tree = match old_identity {
-        Some(_) => Some(tree_value(&old_document)?),
-        None => None,
-    };
+    let has_host_identity = has_host_identity(&old_document);
+    let old_tree = old_tree_for_identity(&old_document, old_identity.is_some(), has_host_identity)?;
     let old_blocks = old_document.children.len();
     let mut attempted_bytes = 0;
     let incremental = if !plain_paragraphs {
@@ -286,7 +343,7 @@ pub fn reparse(
             .map(|splice| apply_splice(old_document, splice))
     };
     let reused_previous_tree = incremental.is_some() && (ordered.is_empty() || old_blocks > 1);
-    let (document, source_layout_json, parsed_source_bytes) =
+    let (mut document, source_layout_json, parsed_source_bytes) =
         if let Some((document, bytes)) = incremental {
             let layout = layout_of(&source, &document)?;
             (document, layout, bytes)
@@ -294,6 +351,9 @@ pub fn reparse(
             let (document, layout) = full_parse(&source)?;
             (document, layout, source.len() + attempted_bytes)
         };
+    if has_host_identity && let Some(previous) = &old_tree {
+        document = carry_host_identity(previous, &document, &ordered, &old_source, &source)?;
+    }
     let plain_paragraphs = reusable_paragraphs(&source, &document);
     let identity = match (old_identity, old_tree) {
         (Some(previous), Some(old_tree)) => Some(retain_identity(
@@ -585,7 +645,19 @@ fn retain_identity(
         .map(|key| (key.path.clone(), key))
         .collect();
     let mut old_keys = kept_old_ids(&old_nodes, changes, previous);
-    let fresh = node_keys(&tree_value(new_document)?);
+    let fresh_tree = tree_value(new_document)?;
+    let fresh = node_keys(&fresh_tree);
+    let mut host_ids: HashMap<String, String> = previous
+        .nodes
+        .iter()
+        .filter_map(|entry| {
+            let host_id = old_tree
+                .pointer(&entry.path)?
+                .pointer("/data/carve.identity/id")?
+                .as_str()?;
+            Some((host_id.to_string(), entry.id.clone()))
+        })
+        .collect();
     let key_of = |node: &NodeKey| node.span.map(|(start, end)| (start, end, node.content));
     let mut counts: HashMap<(usize, usize, u64), usize> = HashMap::new();
     for key in fresh.iter().filter_map(key_of) {
@@ -597,6 +669,7 @@ fn retain_identity(
         .find(|entry| entry.path.is_empty())
         .map(|entry| entry.id.clone());
     let mut nodes = Vec::with_capacity(fresh.len());
+    let mut used_ids = HashSet::new();
     for node in &fresh {
         let kept = if node.path.is_empty() {
             root.clone()
@@ -604,12 +677,23 @@ fn retain_identity(
             key_of(node)
                 .filter(|key| counts.get(key) == Some(&1))
                 .and_then(|key| old_keys.remove(&key).flatten())
+                .or_else(|| {
+                    node.span.is_none().then_some(())?;
+                    fresh_tree
+                        .pointer(&node.path)
+                        .and_then(|value| value.pointer("/data/carve.identity/id"))
+                        .and_then(Value::as_str)
+                        .and_then(|id| host_ids.remove(id))
+                })
         };
-        let id = kept.unwrap_or_else(|| {
-            let id = format!("n{next_id}");
-            *next_id += 1;
-            id
-        });
+        let id = kept
+            .filter(|id| used_ids.insert(id.clone()))
+            .unwrap_or_else(|| {
+                let id = format!("n{next_id}");
+                *next_id += 1;
+                used_ids.insert(id.clone());
+                id
+            });
         nodes.push(NodeIdentityEntry {
             id,
             path: node.path.clone(),

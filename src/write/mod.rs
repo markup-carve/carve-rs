@@ -1638,6 +1638,15 @@ fn write_tree_once<'t>(
 ) -> Written {
     let doc = flat.map_or(supplied, |(_, copy)| *copy);
     let mut w = Writer::new(pool, settings.align_tables);
+    w.identity_v1 = supplied
+        .get("extensions")
+        .and_then(V::as_array)
+        .is_some_and(|items| {
+            items.iter().any(|entry| {
+                entry.get("name").and_then(V::as_str) == Some("carve.identity")
+                    && entry.get("version").and_then(V::as_str) == Some("1")
+            })
+        });
     w.work_limit = budget;
     w.work_cap = cap;
     w.no_mark_text = match facts {
@@ -3975,6 +3984,7 @@ fn compare_group<'t>(
     round.source = Some(source);
     let mut c = Check {
         source: Some(source.to_string()),
+        identity_v1: w.identity_v1.then_some(()),
         ..Check::default()
     };
     let actual = children(parsed);
@@ -5053,10 +5063,10 @@ fn writer_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
         let bare = node::without_atom_attributes(expected);
         return writer_equal(w, (&bare).into(), actual);
     }
-    if !node::holds_standard_data(expected) {
+    if !node::holds_standard_data(expected, w.identity_v1) {
         return cores_equal(w, expected, actual);
     }
-    let plain = node::without_standard_data(expected);
+    let plain = node::without_standard_data(expected, w.identity_v1);
     node::trees_equal(&plain, actual) || cores_equal(w, (&plain).into(), actual)
 }
 

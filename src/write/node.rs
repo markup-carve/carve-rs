@@ -862,9 +862,11 @@ pub fn unmarked_trees_equal<'a, 'b>(a: impl Into<V<'a>>, b: impl Into<V<'b>>) ->
 
 /// Whether [`without_standard_data`] changes `n`: an object below it holds a `data` object that is empty or
 /// holds a standard namespace.
-pub fn holds_standard_data(n: V<'_>) -> bool {
+pub fn holds_standard_data(n: V<'_>, identity_v1: bool) -> bool {
     if let Some(items) = n.as_array() {
-        return items.iter().any(holds_standard_data);
+        return items
+            .iter()
+            .any(|item| holds_standard_data(item, identity_v1));
     }
     if !n.is_object() {
         return false;
@@ -873,15 +875,20 @@ pub fn holds_standard_data(n: V<'_>) -> bool {
         let mut empty = true;
         d.each(&mut |_, _| empty = false);
         if empty
-            || ["carve.source", "carve.style", "carve.annotation"]
-                .iter()
-                .any(|k| d.get(k).is_some())
+            || [
+                "carve.source",
+                "carve.style",
+                "carve.annotation",
+                if identity_v1 { "carve.identity" } else { "" },
+            ]
+            .iter()
+            .any(|k| d.get(k).is_some())
         {
             return true;
         }
     }
     let mut found = false;
-    n.each(&mut |_, value| found = found || holds_standard_data(value));
+    n.each(&mut |_, value| found = found || holds_standard_data(value, identity_v1));
     found
 }
 
@@ -932,29 +939,32 @@ fn strip_atom_attributes(v: &mut Value) {
     }
 }
 
-pub fn without_standard_data(n: V<'_>) -> Value {
+pub fn without_standard_data(n: V<'_>, identity_v1: bool) -> Value {
     let mut copy = n.to_value();
-    strip_data(&mut copy);
+    strip_data(&mut copy, identity_v1);
     copy
 }
 
-fn strip_data(v: &mut Value) {
+fn strip_data(v: &mut Value, identity_v1: bool) {
     match v {
         Value::Object(m) => {
             if let Some(Value::Object(d)) = m.get_mut("data") {
                 d.retain(|k, _| {
-                    !matches!(
+                    !(matches!(
                         k.as_str(),
                         "carve.source" | "carve.style" | "carve.annotation"
-                    )
+                    ) || (identity_v1 && k == "carve.identity"))
                 });
                 if d.is_empty() {
                     m.remove("data");
                 }
             }
-            m.values_mut().for_each(strip_data);
+            m.values_mut()
+                .for_each(|value| strip_data(value, identity_v1));
         }
-        Value::Array(a) => a.iter_mut().for_each(strip_data),
+        Value::Array(a) => a
+            .iter_mut()
+            .for_each(|value| strip_data(value, identity_v1)),
         _ => {}
     }
 }
