@@ -481,6 +481,8 @@ pub(super) struct Records<'a> {
     nodes: &'a dyn NodeTree,
     /// The lookup indexes of this call, by site.
     lookups: RefCell<Vec<Option<LookupIndex>>>,
+    /// Guarded candidates for one lookup key and its current rule context.
+    guarded: RefCell<HashMap<(usize, LookupKey, Vec<LookupKey>), Vec<(usize, u32)>>>,
     /// The attribute records of this call (C2-W-148).
     pub attributes: super::data_attrs::Table,
     tree: TreeFacts<'a>,
@@ -1054,6 +1056,7 @@ impl<'a> Records<'a> {
             owners: (0..=holders.len()).map(|_| OnceCell::new()).collect(),
             nodes,
             lookups: RefCell::new(Vec::new()),
+            guarded: RefCell::new(HashMap::new()),
             attributes: super::data_attrs::Table::default(),
             tree,
             extensions,
@@ -1817,6 +1820,25 @@ impl<'a> Records<'a> {
             lookups.resize_with(id + 1, || None);
         }
         lookups[id] = Some(index);
+    }
+
+    pub fn guarded_found(
+        &self,
+        key: &(usize, LookupKey, Vec<LookupKey>),
+    ) -> Option<Vec<(usize, u32)>> {
+        self.guarded.borrow().get(key).cloned()
+    }
+
+    pub fn store_guarded(&self, key: (usize, LookupKey, Vec<LookupKey>), found: Vec<(usize, u32)>) {
+        self.guarded.borrow_mut().insert(key, found);
+    }
+
+    pub fn lookup_list(&self, id: usize, key: &LookupKey) -> Vec<(usize, u32)> {
+        self.lookups.borrow()[id]
+            .as_ref()
+            .and_then(|index| index.keys.get(key))
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Every record of a key, in document order (C2-W-150).

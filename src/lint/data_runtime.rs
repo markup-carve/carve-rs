@@ -186,13 +186,6 @@ const FIELDS: &[(&str, F)] = &[
     ("raw_ref", F::RawRef),
 ];
 
-fn field_id(name: &str) -> F {
-    FIELDS
-        .iter()
-        .find(|(known, _)| *known == name)
-        .map_or(F::Unknown, |(_, id)| *id)
-}
-
 /// The name of a field, as an AST key when the field reads a node of the tree.
 pub(super) fn field_name(id: F) -> &'static str {
     static NAMES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
@@ -220,6 +213,13 @@ pub(super) enum Seg {
 
 pub(super) type Path = Box<[Seg]>;
 
+fn field_id(name: &str) -> F {
+    FIELDS
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map_or(F::Unknown, |(_, id)| *id)
+}
+
 fn path(text: &str) -> Path {
     text.split('.')
         .enumerate()
@@ -232,7 +232,6 @@ fn path(text: &str) -> Path {
                 Seg::AtEnd(index)
             } else {
                 match field_id(part) {
-                    // The names live as long as the compiled model, which is never dropped.
                     F::Unknown => Seg::Key(Box::leak(part.to_owned().into_boxed_str())),
                     id => Seg::Field(id),
                 }
@@ -1252,16 +1251,25 @@ pub(super) struct GeneratedLookup {
     pub value: Option<GeneratedExpr>,
     pub from: Option<GeneratedExpr>,
     pub field: &'static [Seg],
+    pub guard: Option<GeneratedGuard>,
     pub before: bool,
     pub after: bool,
     pub all: bool,
 }
 
+pub(super) struct GeneratedGuard {
+    pub site: usize,
+    pub test: GeneratedExpr,
+    pub key: GeneratedExpr,
+    pub miss: GeneratedExpr,
+    pub context: &'static [GeneratedExpr],
+}
+
 #[allow(dead_code, unused_variables)]
 mod generated {
     use super::{
-        Cmp, EachProgram, EntryProgram, Eval, Expr, GeneratedLookup, PrefilterBody, PrefilterEntry,
-        Program, Val, truth,
+        Cmp, EachProgram, EntryProgram, Eval, Expr, GeneratedGuard, GeneratedLookup, PrefilterBody,
+        PrefilterEntry, Program, Val, truth,
     };
     include!(concat!(env!("OUT_DIR"), "/lint_rules_gen.rs"));
 }
@@ -1378,9 +1386,10 @@ impl<'a> Eval<'_, 'a> {
 
     fn generated_contains(&self, haystack: &Val<'a>, needle: &Val<'a>) -> bool {
         if let Val::Ancestors(leaf) = haystack {
-            return self
-                .str_of(needle)
-                .is_some_and(|text| self.records.ancestors(*leaf).any(|kind| kind == text));
+            return self.str_of(needle).is_some_and(|text| {
+                matches!(needle, Val::Str(_))
+                    && self.records.ancestors(*leaf).any(|kind| kind == text)
+            });
         }
         if self.records.is_list(haystack) {
             return (0..self.records.list_len(haystack))
@@ -1569,7 +1578,7 @@ impl<'a> Eval<'_, 'a> {
         list: GeneratedExpr,
         test: GeneratedExpr,
         from: u64,
-        field: &str,
+        field: &[Seg],
     ) -> Val<'a> {
         let list = list(self);
         let before = self.item.take();
@@ -1593,7 +1602,7 @@ impl<'a> Eval<'_, 'a> {
                 if field.is_empty() {
                     found
                 } else {
-                    resolve_from(self.records, found, &path(field))
+                    resolve_from(self.records, found, field)
                 }
             }
             _ => unreachable!("build validates generated scan operator"),
@@ -1655,6 +1664,12 @@ impl<'a> Eval<'_, 'a> {
         };
         let sought = lookup.value.map_or(Val::Null, |value| value(self));
         let key = self.key_of(&sought);
+        if let Some(guard) = &lookup.guard {
+            let miss = (guard.miss)(self);
+            if key != self.key_of(&miss) {
+                return self.generated_guarded_lookup(&lookup, guard, over, &key);
+            }
+        }
         if lookup.indexed {
             self.generated_indexed_lookup(&lookup, over, &key, lookup.field)
         } else {
@@ -1677,23 +1692,7 @@ impl<'a> Eval<'_, 'a> {
         key: &LookupKey,
         field: &[Seg],
     ) -> Val<'a> {
-        if !self.records.has_lookup(lookup.site) {
-            let saved_item = self.item.take();
-            let saved_spans = std::mem::take(&mut self.spans);
-            let mut index = LookupIndex::default();
-            for (at, start) in self.records.lookup_records(over, lookup.types) {
-                self.item = Some(Self::generated_lookup_record(over, at));
-                let value = lookup.key.map_or(Val::Null, |key| key(self));
-                index
-                    .keys
-                    .entry(self.key_of(&value))
-                    .or_default()
-                    .push((start, at));
-            }
-            self.item = saved_item;
-            self.spans = saved_spans;
-            self.records.store_lookup(lookup.site, index);
-        }
+        self.build_generated_index(lookup.site, over, lookup.types, lookup.key);
         if lookup.all {
             return Val::List(
                 self.records
@@ -1712,6 +1711,100 @@ impl<'a> Eval<'_, 'a> {
             .map_or(Val::Null, |at| {
                 resolve_from(self.records, Self::generated_lookup_record(over, at), field)
             })
+    }
+
+    fn build_generated_index(
+        &mut self,
+        site: usize,
+        over: LookupOver,
+        types: &[&str],
+        key: Option<GeneratedExpr>,
+    ) {
+        if !self.records.has_lookup(site) {
+            let saved_item = self.item.take();
+            let saved_spans = std::mem::take(&mut self.spans);
+            let mut index = LookupIndex::default();
+            for (at, start) in self.records.lookup_records(over, types) {
+                self.item = Some(Self::generated_lookup_record(over, at));
+                let value = key.map_or(Val::Null, |key| key(self));
+                index
+                    .keys
+                    .entry(self.key_of(&value))
+                    .or_default()
+                    .push((start, at));
+            }
+            self.item = saved_item;
+            self.spans = saved_spans;
+            self.records.store_lookup(site, index);
+        }
+    }
+
+    fn generated_guarded_lookup(
+        &mut self,
+        lookup: &GeneratedLookup,
+        guard: &GeneratedGuard,
+        over: LookupOver,
+        key: &LookupKey,
+    ) -> Val<'a> {
+        self.build_generated_index(guard.site, over, lookup.types, Some(guard.key));
+        let context = guard
+            .context
+            .iter()
+            .map(|part| {
+                let value = part(self);
+                matches!(value, Val::Null | Val::Bool(_) | Val::Num(_) | Val::Str(_))
+                    .then(|| LookupKey::of(&value))
+            })
+            .collect::<Option<Vec<_>>>();
+        let memo = context.map(|tag| (guard.site, key.clone(), tag));
+        let cached = memo
+            .as_ref()
+            .and_then(|tag| self.records.guarded_found(tag));
+        let found =
+            cached.unwrap_or_else(|| self.generated_guarded_candidates(guard, over, key, memo));
+        if lookup.all {
+            return Val::List(
+                found
+                    .iter()
+                    .map(|&(_, at)| {
+                        resolve_from(
+                            self.records,
+                            Self::generated_lookup_record(over, at),
+                            lookup.field,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+            );
+        }
+        let (start, side) = self.generated_lookup_place(lookup);
+        pick(&found, start, side).map_or(Val::Null, |at| {
+            resolve_from(
+                self.records,
+                Self::generated_lookup_record(over, at),
+                lookup.field,
+            )
+        })
+    }
+
+    fn generated_guarded_candidates(
+        &mut self,
+        guard: &GeneratedGuard,
+        over: LookupOver,
+        key: &LookupKey,
+        memo: Option<(usize, LookupKey, Vec<LookupKey>)>,
+    ) -> Vec<(usize, u32)> {
+        let saved_item = self.item.take();
+        let mut found = self.records.lookup_list(guard.site, key);
+        found.retain(|&(_, at)| {
+            self.item = Some(Self::generated_lookup_record(over, at));
+            truth(&(guard.test)(self))
+        });
+        self.item = saved_item;
+        if let Some(tag) = memo {
+            self.records.store_guarded(tag, found.clone());
+        }
+        found
     }
 
     fn generated_scan_lookup(

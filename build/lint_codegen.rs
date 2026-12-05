@@ -19,6 +19,9 @@ fn known_fields() -> &'static HashMap<String, String> {
 }
 
 fn path_code(path: &str) -> String {
+    if path.is_empty() {
+        return "&[]".to_owned();
+    }
     let segments = path
         .split('.')
         .enumerate()
@@ -426,8 +429,8 @@ impl Compiler<'_> {
                 };
                 let test = self.expr(&arg["where"], lets);
                 let from = arg["from"].as_u64().unwrap_or(0);
-                let field = arg["field"].as_str().unwrap_or("");
-                format!("e.generated_scan({op:?}, {list}, {test}, {from}, {field:?})")
+                let field = path_code(arg["field"].as_str().unwrap_or(""));
+                format!("e.generated_scan({op:?}, {list}, {test}, {from}, {field})")
             }
             "run" => format!("e.generated_run({:?})", arg.as_str().expect("run field")),
             "lookup" => self.lookup(arg, lets),
@@ -458,12 +461,65 @@ impl Compiler<'_> {
             path_code(field)
         };
         let indexed = arg.get("key").is_none_or(item_only);
+        let guard = if indexed { None } else { self.guard(arg, lets) };
+        let guard = guard.unwrap_or_else(|| "None".to_owned());
         format!(
-            "e.generated_lookup(GeneratedLookup {{ site: {site}, indexed: {indexed}, over: {over:?}, types: &[{types}], key: {key}, value: {value}, from: {from}, field: {field}, before: {}, after: {}, all: {} }})",
+            "e.generated_lookup(GeneratedLookup {{ site: {site}, indexed: {indexed}, over: {over:?}, types: &[{types}], key: {key}, value: {value}, from: {from}, field: {field}, guard: {guard}, before: {}, after: {}, all: {} }})",
             arg["before"] == true,
             arg["after"] == true,
             arg["all"] == true
         )
+    }
+
+    fn guard(&mut self, arg: &Value, lets: &[String]) -> Option<String> {
+        let [test, item_key, miss] = arg["key"]["if"].as_array()?.as_slice() else {
+            return None;
+        };
+        if !item_only(item_key) || miss.is_array() || miss.is_object() {
+            return None;
+        }
+        let mut context = Vec::new();
+        if !external_refs(test, &mut context) || context.is_empty() {
+            return None;
+        }
+        let site = self.next_site;
+        self.next_site += 1;
+        let test = self.expr(test, lets);
+        let key = self.expr(item_key, lets);
+        let miss = self.expr(miss, lets);
+        let context = context
+            .iter()
+            .map(|value| self.expr(value, lets))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(format!(
+            "Some(GeneratedGuard {{ site: {site}, test: {test}, key: {key}, miss: {miss}, context: &[{context}] }})"
+        ))
+    }
+}
+
+fn external_refs(value: &Value, refs: &mut Vec<Value>) -> bool {
+    match value {
+        Value::Array(values) => values.iter().all(|value| external_refs(value, refs)),
+        Value::Object(object) => {
+            if object.contains_key("lookup") || object.contains_key("run") {
+                return false;
+            }
+            let external = object.contains_key("v")
+                || object.contains_key("match")
+                || object
+                    .get("f")
+                    .and_then(Value::as_str)
+                    .is_some_and(|field| field != "item" && !field.starts_with("item."));
+            if external {
+                if !refs.contains(value) {
+                    refs.push(value.clone());
+                }
+                return true;
+            }
+            object.values().all(|value| external_refs(value, refs))
+        }
+        _ => true,
     }
 }
 
