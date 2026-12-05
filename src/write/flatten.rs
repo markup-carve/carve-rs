@@ -60,8 +60,8 @@ fn is_blank_text(value: &str) -> bool {
 }
 
 /// C2-W-116: formatting needs content.
-fn is_left_out(node: V<'_>) -> bool {
-    let needs_content = matches!(
+fn needs_content(node: V<'_>) -> bool {
+    matches!(
         ty(node),
         "emphasis"
             | "strong"
@@ -72,8 +72,39 @@ fn is_left_out(node: V<'_>) -> bool {
             | "subscript"
             | "insert"
             | "delete"
-    );
-    needs_content && children(node).is_empty() && plain_block(node).is_empty()
+    )
+}
+
+fn is_left_out(node: V<'_>) -> bool {
+    needs_content(node) && children(node).is_empty() && plain_block(node).is_empty()
+}
+
+/// A formatting node with a directly empty formatting child loses both at
+/// their own paths even when the diagnostic writer exhausted a repair round.
+pub(super) fn nested_empty_losses(caption: &Value, path: &str) -> Vec<(String, String)> {
+    fn visit(node: &Value, path: &str, out: &mut Vec<(String, String)>) {
+        let Some(kids) = node.get("children").and_then(Value::as_array) else {
+            return;
+        };
+        if needs_content(V::Json(node)) {
+            for (index, child) in kids.iter().enumerate() {
+                if is_left_out(V::Json(child)) {
+                    let kind = ty(V::Json(node)).to_string();
+                    out.push((path.to_string(), kind));
+                    out.push((
+                        format!("{path}/children/{index}"),
+                        ty(V::Json(child)).to_string(),
+                    ));
+                }
+            }
+        }
+        for (index, child) in kids.iter().enumerate() {
+            visit(child, &format!("{path}/children/{index}"), out);
+        }
+    }
+    let mut out = Vec::new();
+    visit(caption, path, &mut out);
+    out
 }
 
 /// Whether the writer writes nothing for `node` but a blank.

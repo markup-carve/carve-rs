@@ -1310,12 +1310,71 @@ fn has_adjacent_plain_text(value: &Value) -> bool {
 /// Writes the tree `doc` (its JSON value, read and checked).
 #[must_use]
 pub fn write_value(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
-    write_value_with(doc, settings, JsonFacts::of(doc))
+    let (source, entries) = write_value_with(doc, settings, JsonFacts::of(doc));
+    (source, report_nested_empty_captions(doc, entries))
 }
 
-/// C2-W-117: each original text value with a line break loses that field, even
-/// when its joined run has just one loss entry during the write.
-fn joined_line_break_losses(doc: &Value, joined: &Coalesced, losses: &[Entry]) -> Vec<Entry> {
+/// A stopped repair of a caption with directly empty nested formatting has
+/// exact node losses. The host's provisional refusal does not name a loss.
+fn report_nested_empty_captions(doc: &Value, mut entries: Vec<Entry>) -> Vec<Entry> {
+    if !entries.iter().any(|entry| entry.code == "writer-refused") {
+        return entries;
+    }
+    let mut hosts = HashSet::new();
+    let mut added = Vec::new();
+    for entry in &entries {
+        if entry.code != "writer-refused" {
+            continue;
+        }
+        let Some(host) = entry.path.as_deref() else {
+            continue;
+        };
+        let caption_path = format!("{host}/caption");
+        if !entries.iter().any(|loss| {
+            loss.code == "structure-unspellable"
+                && loss
+                    .path
+                    .as_deref()
+                    .is_some_and(|path| path.starts_with(&caption_path))
+        }) {
+            continue;
+        }
+        let Some(caption) = doc.pointer(&caption_path) else {
+            continue;
+        };
+        let losses = flatten::nested_empty_losses(caption, &caption_path);
+        if !losses.is_empty() {
+            hosts.insert(host.to_string());
+            added.extend(losses);
+        }
+    }
+    if hosts.is_empty() {
+        return entries;
+    }
+    entries.retain(|entry| {
+        entry.code != "writer-refused"
+            || !entry.path.as_ref().is_some_and(|path| hosts.contains(path))
+    });
+    let mut seen: HashSet<_> = entries
+        .iter()
+        .filter_map(|entry| entry.path.clone())
+        .collect();
+    for (path, kind) in added {
+        if seen.insert(path.clone()) {
+            entries.push(loss_entry(
+                "structure-unspellable",
+                format!("Carve source cannot spell a {kind} node here"),
+                path,
+                None,
+            ));
+        }
+    }
+    in_document_order(V::Json(doc), entries)
+}
+
+/// C2-W-117: each original text value changed by a losing joined run keeps
+/// its own field entry, even when the joined write emitted only one.
+fn joined_value_losses(doc: &Value, joined: &Coalesced, losses: &[Entry]) -> Vec<Entry> {
     let fields: std::collections::HashMap<&str, &Entry> = losses
         .iter()
         .filter(|entry| entry.code == "field-unspellable")
@@ -1336,7 +1395,7 @@ fn joined_line_break_losses(doc: &Value, joined: &Coalesced, losses: &[Entry]) -
         else {
             continue;
         };
-        if !value.contains('\n') {
+        if !value.contains('\n') && !value.starts_with([' ', '\t']) {
             continue;
         }
         let field = format!("{path}/value");
@@ -1403,7 +1462,7 @@ pub(crate) fn write_value_with(
         }
     }
     let (source, mut written_losses) = write_view(V::Json(&normalized), &pool, &moved);
-    let later_text_losses = joined_line_break_losses(doc, &coalesced, &written_losses);
+    let later_text_losses = joined_value_losses(doc, &coalesced, &written_losses);
     for entry in &mut written_losses {
         if let Some(path) = &entry.path {
             entry.path = Some(coalesced.remap(path));

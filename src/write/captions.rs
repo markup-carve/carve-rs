@@ -30,7 +30,8 @@ pub(super) fn report(w: &mut Writer<'_>) {
         if part.text.trim().is_empty() || !lost.contains(&id(part.block)) {
             continue;
         }
-        if let Some(paragraph) = sole_paragraph(part.block)
+        if ty(part.block) != "block_quote"
+            && let Some(paragraph) = sole_paragraph(part.block)
             && lost.contains(&id(paragraph))
             && reads_back(w, paragraph, &part.text)
         {
