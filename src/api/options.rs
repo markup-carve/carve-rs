@@ -165,16 +165,7 @@ fn from_json_in(
         if call == "importDocument" && import_option(&mut out, name, v)? {
             continue;
         }
-        let Some(row) = option_rows().iter().find(|r| r["name"] == *name) else {
-            return Err(Error::option(name, "unknown option"));
-        };
-        if !read_by(row).iter().any(|s| call_stages.contains(s)) {
-            return Err(Error::option(
-                name,
-                format!("the call {call} does not read it"),
-            ));
-        }
-        set(&mut out, name, v)?;
+        set_named_option(&mut out, call, call_stages, name, v)?;
     }
     out.lint.includes.clone_from(&out.options.includes);
     out.lint.heading_ids = out.options.heading_ids;
@@ -184,6 +175,37 @@ fn from_json_in(
     let tabs = |name: &&String| matches!(name.as_str(), "carve.tabs" | "carve.tab");
     out.write.extensions = out.extensions.iter().filter(tabs).cloned().collect();
     Ok(out)
+}
+
+fn set_named_option(
+    out: &mut CallOptions,
+    call: &str,
+    call_stages: &[&str],
+    name: &str,
+    value: &Value,
+) -> Result<(), Error> {
+    // C2-H-096 is newer than the pinned data snapshot; the render-only
+    // option is accepted here until that snapshot advances with its other cases.
+    if name == "xrefDisplay" {
+        if !call_stages.contains(&"render") {
+            return Err(Error::option(
+                name,
+                format!("the call {call} does not read it"),
+            ));
+        }
+        out.options.xref_display = boolean(name, value)?;
+        return Ok(());
+    }
+    let Some(row) = option_rows().iter().find(|r| r["name"] == name) else {
+        return Err(Error::option(name, "unknown option"));
+    };
+    if !read_by(row).iter().any(|s| call_stages.contains(s)) {
+        return Err(Error::option(
+            name,
+            format!("the call {call} does not read it"),
+        ));
+    }
+    set(out, name, value)
 }
 
 /// The engine options of `importDocument` outside `data/options.json`.
@@ -367,6 +389,7 @@ fn boolean_slot<'o>(out: &'o mut CallOptions, name: &str) -> Option<&'o mut bool
     Some(match name {
         "rawHtml" => &mut o.raw_html,
         "roundtrip" => &mut o.roundtrip,
+        "xrefDisplay" => &mut o.xref_display,
         "sections" => &mut o.sections,
         "smartTypography" => &mut o.smart_typography,
         "sourceLines" => &mut o.source_lines,

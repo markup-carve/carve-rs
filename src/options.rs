@@ -135,6 +135,8 @@ pub struct Options {
     pub sections: bool,
     pub smart_typography: bool,
     pub roundtrip: bool,
+    /// C2-H-096: honor the requested cross-reference display form in HTML.
+    pub xref_display: bool,
     pub raw_html: bool,
     pub url_policy: UrlPolicy,
     pub profile: Profile,
@@ -301,6 +303,7 @@ impl Default for Options {
             sections: tables::DEFAULT_SECTIONS,
             smart_typography: tables::DEFAULT_SMART_TYPOGRAPHY,
             roundtrip: tables::DEFAULT_ROUNDTRIP,
+            xref_display: false,
             raw_html: tables::DEFAULT_RAW_HTML,
             url_policy: UrlPolicy::default(),
             profile: Profile::default(),

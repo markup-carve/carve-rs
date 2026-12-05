@@ -13,7 +13,7 @@ pub mod url;
 pub(crate) use inline::CORE_SEMANTIC_KEYS;
 pub(crate) use inline::bare_or_quoted;
 
-use crate::ast::{Document, LinkReferenceDefinition, Node};
+use crate::ast::{Document, LinkReferenceDefinition, Node, XrefDisplay};
 use crate::hash::{AddrMap, AddrSet};
 use crate::options::Options;
 use crate::resolve::order::{Order, addr, caption_of, is_panel, mark_of};
@@ -300,6 +300,7 @@ pub(crate) struct Renderer<'r, 'a> {
     abbreviation_definitions: HashMap<&'a str, &'a str>,
     hidden_heading_ids: HashSet<&'a str>,
     xref_text: HashMap<String, String>,
+    xref_forms: HashMap<String, (String, String)>,
     derived_remaining: usize,
     derived_exhausted: bool,
     derived_failure: Option<usize>,
@@ -347,6 +348,19 @@ pub(crate) struct Renderer<'r, 'a> {
 }
 
 impl<'r, 'a> Renderer<'r, 'a> {
+    fn xref_label_text(&self, target: &str, display: Option<XrefDisplay>) -> Option<&str> {
+        if self.opts.xref_display {
+            if let Some((title, full)) = self.xref_forms.get(target) {
+                match display {
+                    Some(XrefDisplay::Title) => return Some(title),
+                    Some(XrefDisplay::Full) => return Some(full),
+                    _ => {}
+                }
+            }
+        }
+        self.xref_text.get(target).map(String::as_str)
+    }
+
     fn new(doc: &'r Document<'a>, opts: &'r Options) -> Self {
         Self::with_order(doc, opts, true)
     }
@@ -413,6 +427,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             abbreviation_definitions,
             hidden_heading_ids,
             xref_text: HashMap::new(),
+            xref_forms: HashMap::new(),
             derived_remaining: crate::tables::DERIVED_TEXT_BYTES.max(
                 usize::try_from(doc.src_byte_length.unwrap_or(0))
                     .unwrap_or(0)
@@ -643,7 +658,21 @@ impl<'r, 'a> Renderer<'r, 'a> {
             .smart_typography
             .then(|| self.hook.and_then(|h| h.quotes()))
             .flatten();
-        for (id, text) in target_texts(&self.order, self.opts, quotes, self.opts.smart_typography) {
+        for (id, text, title) in
+            target_texts(&self.order, self.opts, quotes, self.opts.smart_typography)
+        {
+            if self.opts.xref_display {
+                if let Some(title) = title {
+                    let full = if title.is_empty() {
+                        text.clone()
+                    } else {
+                        format!("{text}: {title}")
+                    };
+                    self.xref_forms
+                        .entry(id.clone())
+                        .or_insert_with(|| (esc::text_str(&title), esc::text_str(&full)));
+                }
+            }
             self.xref_text
                 .entry(id)
                 .or_insert_with(|| esc::text_str(&text));
@@ -877,7 +906,7 @@ pub(crate) fn xref_targets_with_quotes(
 ) -> HashMap<String, String> {
     let order = Order::build(doc);
     let mut texts = HashMap::new();
-    for (id, text) in target_texts(&order, opts, quotes, smart) {
+    for (id, text, _) in target_texts(&order, opts, quotes, smart) {
         texts.entry(id).or_insert(text);
     }
     texts
@@ -889,17 +918,18 @@ fn target_texts(
     opts: &Options,
     quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
     smart: bool,
-) -> Vec<(String, String)> {
+) -> Vec<(String, String, Option<String>)> {
     let mut out = Vec::new();
     for v in &order.visits {
         if let Node::FigureGroup(group) = v.node {
-            out.extend(panel_targets(group, opts));
+            out.extend(panel_targets(group, opts, quotes, smart));
         }
-        let (id, text) = match v.node {
+        let (id, text, title) = match v.node {
             Node::Heading(h) => match heading_id(v.node) {
                 Some(id) => (
                     id.to_string(),
                     plain::text_of_with_style(h.children, quotes, smart),
+                    None,
                 ),
                 None => continue,
             },
@@ -916,15 +946,24 @@ fn target_texts(
                 } else {
                     format!("{label} {num}")
                 };
-                (id.to_string(), text)
+                let title = opts
+                    .xref_display
+                    .then(|| caption_of(n).map(|caption| caption_title(caption, quotes, smart)))
+                    .flatten();
+                (id.to_string(), text, title)
             }
         };
-        out.push((id, text));
+        out.push((id, text, title));
     }
     out
 }
 
-fn panel_targets(group: &crate::ast::FigureGroup<'_>, opts: &Options) -> Vec<(String, String)> {
+fn panel_targets(
+    group: &crate::ast::FigureGroup<'_>,
+    opts: &Options,
+    quotes: Option<&plain::QuoteGlyphs>,
+    smart: bool,
+) -> Vec<(String, String, Option<String>)> {
     let Some((Node::CaptionNumber(number), before)) = group.caption.as_deref().and_then(mark_of)
     else {
         return Vec::new();
@@ -946,9 +985,69 @@ fn panel_targets(group: &crate::ast::FigureGroup<'_>, opts: &Options) -> Vec<(St
             } else {
                 format!("{label} {number}{letter}")
             };
-            Some((id.to_string(), text))
+            let title = opts
+                .xref_display
+                .then(|| caption_of(panel).map(|caption| caption_title(caption, quotes, smart)))
+                .flatten();
+            Some((id.to_string(), text, title))
         })
         .collect()
+}
+
+/// C2-H-096: remove the marked number and punctuation behind it, then read all caption blocks.
+fn caption_title(caption: &Node<'_>, quotes: Option<&plain::QuoteGlyphs>, smart: bool) -> String {
+    let Node::Caption(c) = caption else {
+        return String::new();
+    };
+    let Some(first) = c.children.first() else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    let first_children = match first {
+        Node::Paragraph(p) => Some(&*p.children),
+        Node::Heading(h) => Some(&*h.children),
+        _ => None,
+    };
+    if let Some(children) = first_children {
+        if let Some(at) = children
+            .iter()
+            .position(|n| matches!(n, Node::CaptionNumber(_)))
+        {
+            let tail = plain::text_of_with_style(&children[at + 1..], quotes, smart);
+            let trimmed =
+                tail.trim_start_matches(|c: char| c.is_whitespace() || ":;,.!?–—-".contains(c));
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+        } else {
+            caption_block_text(first, quotes, smart, &mut parts);
+        }
+    } else {
+        caption_block_text(first, quotes, smart, &mut parts);
+    }
+    for block in &c.children[1..] {
+        caption_block_text(block, quotes, smart, &mut parts);
+    }
+    parts.join(" ")
+}
+
+fn caption_block_text(
+    node: &Node<'_>,
+    quotes: Option<&plain::QuoteGlyphs>,
+    smart: bool,
+    parts: &mut Vec<String>,
+) {
+    match node {
+        Node::Paragraph(p) => parts.push(plain::text_of_with_style(p.children, quotes, smart)),
+        Node::Heading(h) => parts.push(plain::text_of_with_style(h.children, quotes, smart)),
+        _ => {
+            if let Some(children) = node.children() {
+                for child in children {
+                    caption_block_text(child, quotes, smart, parts);
+                }
+            }
+        }
+    }
 }
 
 fn panel_letter(mut index: usize) -> String {

@@ -1,0 +1,562 @@
+[
+  {
+    "id": "CC-3035",
+    "tree": {
+      "type": "document",
+      "astVersion": "2.0",
+      "children": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "math",
+              "display": true,
+              "value": "E=mc^2"
+            }
+          ],
+          "role": "math",
+          "attrs": {
+            "id": "e1"
+          },
+          "caption": {
+            "type": "caption",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "value": "Equation "
+                  },
+                  {
+                    "type": "caption_number",
+                    "n": 1
+                  },
+                  {
+                    "type": "text",
+                    "value": ": Mass"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "text",
+              "value": "See "
+            },
+            {
+              "type": "xref",
+              "key": "e1",
+              "namespace": "heading",
+              "display": "number"
+            },
+            {
+              "type": "text",
+              "value": "."
+            }
+          ]
+        }
+      ]
+    },
+    "options": {
+      "xrefDisplay": true
+    },
+    "expected": {
+      "html": "<figure id=\"e1\">\n  <p><span class=\"math display\" role=\"math\">\\[E=mc^2\\]</span></p>\n  <figcaption>Equation 1: Mass</figcaption>\n</figure>\n<p>See <a href=\"#e1\">Equation 1</a>.</p>"
+    }
+  },
+  {
+    "id": "CC-3036",
+    "tree": {
+      "type": "document",
+      "astVersion": "2.0",
+      "children": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "math",
+              "display": true,
+              "value": "E=mc^2"
+            }
+          ],
+          "role": "math",
+          "attrs": {
+            "id": "e1"
+          },
+          "caption": {
+            "type": "caption",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "value": "Equation "
+                  },
+                  {
+                    "type": "caption_number",
+                    "n": 1
+                  },
+                  {
+                    "type": "text",
+                    "value": ": Mass"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "text",
+              "value": "See "
+            },
+            {
+              "type": "xref",
+              "key": "e1",
+              "namespace": "heading",
+              "display": "title"
+            },
+            {
+              "type": "text",
+              "value": "."
+            }
+          ]
+        }
+      ]
+    },
+    "options": {
+      "xrefDisplay": true
+    },
+    "expected": {
+      "html": "<figure id=\"e1\">\n  <p><span class=\"math display\" role=\"math\">\\[E=mc^2\\]</span></p>\n  <figcaption>Equation 1: Mass</figcaption>\n</figure>\n<p>See <a href=\"#e1\">Mass</a>.</p>"
+    }
+  },
+  {
+    "id": "CC-3037",
+    "tree": {
+      "type": "document",
+      "astVersion": "2.0",
+      "children": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "math",
+              "display": true,
+              "value": "E=mc^2"
+            }
+          ],
+          "role": "math",
+          "attrs": {
+            "id": "e1"
+          },
+          "caption": {
+            "type": "caption",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "value": "Equation "
+                  },
+                  {
+                    "type": "caption_number",
+                    "n": 1
+                  },
+                  {
+                    "type": "text",
+                    "value": ": Mass"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "text",
+              "value": "See "
+            },
+            {
+              "type": "xref",
+              "key": "e1",
+              "namespace": "heading",
+              "display": "full"
+            },
+            {
+              "type": "text",
+              "value": "."
+            }
+          ]
+        }
+      ]
+    },
+    "options": {
+      "xrefDisplay": true
+    },
+    "expected": {
+      "html": "<figure id=\"e1\">\n  <p><span class=\"math display\" role=\"math\">\\[E=mc^2\\]</span></p>\n  <figcaption>Equation 1: Mass</figcaption>\n</figure>\n<p>See <a href=\"#e1\">Equation 1: Mass</a>.</p>"
+    }
+  },
+  {
+    "id": "CC-3038",
+    "tree": {
+      "type": "document",
+      "astVersion": "2.0",
+      "children": [
+        {
+          "type": "heading",
+          "level": 1,
+          "attrs": {
+            "id": "intro"
+          },
+          "children": [
+            {
+              "type": "text",
+              "value": "Introduction"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "text",
+              "value": "See "
+            },
+            {
+              "type": "xref",
+              "key": "intro",
+              "namespace": "heading",
+              "display": "number"
+            },
+            {
+              "type": "text",
+              "value": "."
+            }
+          ]
+        }
+      ]
+    },
+    "options": {
+      "xrefDisplay": true,
+      "sections": false
+    },
+    "expected": {
+      "html": "<h1 id=\"intro\">Introduction</h1>\n<p>See <a href=\"#intro\">Introduction</a>.</p>"
+    }
+  },
+  {
+    "id": "CC-3039",
+    "tree": {
+      "type": "document",
+      "astVersion": "2.0",
+      "children": [
+        {
+          "type": "heading",
+          "level": 1,
+          "attrs": {
+            "id": "intro"
+          },
+          "children": [
+            {
+              "type": "text",
+              "value": "Introduction"
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "text",
+              "value": "See "
+            },
+            {
+              "type": "xref",
+              "key": "intro",
+              "namespace": "heading",
+              "display": "full"
+            },
+            {
+              "type": "text",
+              "value": "."
+            }
+          ]
+        }
+      ]
+    },
+    "options": {
+      "xrefDisplay": true,
+      "sections": false
+    },
+    "expected": {
+      "html": "<h1 id=\"intro\">Introduction</h1>\n<p>See <a href=\"#intro\">Introduction</a>.</p>"
+    }
+  },
+  {
+    "id": "CC-3040",
+    "tree": {
+      "type": "document",
+      "astVersion": "2.0",
+      "children": [
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "math",
+              "display": true,
+              "value": "E=mc^2"
+            }
+          ],
+          "role": "math",
+          "attrs": {
+            "id": "e1"
+          },
+          "caption": {
+            "type": "caption",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "value": "Equation "
+                  },
+                  {
+                    "type": "caption_number",
+                    "n": 1
+                  },
+                  {
+                    "type": "text",
+                    "value": ": Mass"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "text",
+              "value": "See "
+            },
+            {
+              "type": "xref",
+              "key": "e1",
+              "namespace": "heading",
+              "display": "page"
+            },
+            {
+              "type": "text",
+              "value": "."
+            }
+          ]
+        }
+      ]
+    },
+    "options": {
+      "xrefDisplay": true
+    },
+    "expected": {
+      "html": "<figure id=\"e1\">\n  <p><span class=\"math display\" role=\"math\">\\[E=mc^2\\]</span></p>\n  <figcaption>Equation 1: Mass</figcaption>\n</figure>\n<p>See <a href=\"#e1\">Equation 1</a>.</p>"
+    }
+  },
+  {
+    "id": "CC-3045",
+    "tree": {
+      "type": "document",
+      "astVersion": "2.0",
+      "children": [
+        {
+          "type": "figure_group",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "image",
+                  "src": "a.png",
+                  "alt": "a"
+                }
+              ],
+              "role": "image",
+              "attrs": {
+                "id": "fig-x-a"
+              },
+              "caption": {
+                "type": "caption",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "value": "(i) One"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "attrs": {
+            "id": "fig-x"
+          },
+          "caption": {
+            "type": "caption",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "value": "Figure "
+                  },
+                  {
+                    "type": "caption_number",
+                    "n": 1
+                  },
+                  {
+                    "type": "text",
+                    "value": ": Both"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "text",
+              "value": "See "
+            },
+            {
+              "type": "xref",
+              "key": "fig-x-a",
+              "namespace": "heading",
+              "display": "title"
+            },
+            {
+              "type": "text",
+              "value": "."
+            }
+          ]
+        }
+      ]
+    },
+    "options": {
+      "xrefDisplay": true
+    },
+    "expected": {
+      "html": "<figure id=\"fig-x\" class=\"carve-figure-group\">\n  <figure id=\"fig-x-a\" class=\"carve-figure-panel\">\n    <img src=\"a.png\" alt=\"a\">\n    <figcaption>(i) One</figcaption>\n  </figure>\n  <figcaption>Figure 1: Both</figcaption>\n</figure>\n<p>See <a href=\"#fig-x-a\">(i) One</a>.</p>"
+    }
+  },
+  {
+    "id": "CC-3046",
+    "tree": {
+      "type": "document",
+      "astVersion": "2.0",
+      "children": [
+        {
+          "type": "figure_group",
+          "children": [
+            {
+              "type": "paragraph",
+              "children": [
+                {
+                  "type": "image",
+                  "src": "a.png",
+                  "alt": "a"
+                }
+              ],
+              "role": "image",
+              "attrs": {
+                "id": "fig-x-a"
+              },
+              "caption": {
+                "type": "caption",
+                "children": [
+                  {
+                    "type": "paragraph",
+                    "children": [
+                      {
+                        "type": "text",
+                        "value": "(i) One"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ],
+          "attrs": {
+            "id": "fig-x"
+          },
+          "caption": {
+            "type": "caption",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "value": "Figure "
+                  },
+                  {
+                    "type": "caption_number",
+                    "n": 1
+                  },
+                  {
+                    "type": "text",
+                    "value": ": Both"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "paragraph",
+          "children": [
+            {
+              "type": "text",
+              "value": "See "
+            },
+            {
+              "type": "xref",
+              "key": "fig-x-a",
+              "namespace": "heading",
+              "display": "full"
+            },
+            {
+              "type": "text",
+              "value": "."
+            }
+          ]
+        }
+      ]
+    },
+    "options": {
+      "xrefDisplay": true
+    },
+    "expected": {
+      "html": "<figure id=\"fig-x\" class=\"carve-figure-group\">\n  <figure id=\"fig-x-a\" class=\"carve-figure-panel\">\n    <img src=\"a.png\" alt=\"a\">\n    <figcaption>(i) One</figcaption>\n  </figure>\n  <figcaption>Figure 1: Both</figcaption>\n</figure>\n<p>See <a href=\"#fig-x-a\">Figure 1a: (i) One</a>.</p>"
+    }
+  }
+]

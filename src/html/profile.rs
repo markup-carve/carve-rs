@@ -189,7 +189,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.profile_loss(n, false);
         if let Node::Xref(x) = n {
             let target = x.href.and_then(|href| href.strip_prefix('#'));
-            if let Some(text) = target.and_then(|id| self.xref_text.get(id)) {
+            if let Some(text) = target.and_then(|id| self.xref_label_text(id, x.display)) {
                 out.push_str(text);
                 return;
             }

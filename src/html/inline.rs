@@ -707,10 +707,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         };
         let target = href.strip_prefix('#').unwrap_or(x.key);
-        let cost = self.xref_text.get(target).map_or(x.key.len(), String::len);
+        let cost = self
+            .xref_label_text(target, x.display)
+            .map_or(x.key.len(), str::len);
         let generated = self.charge_derived(cost, n);
         if self.in_link > 0 {
-            self.xref_label(target, x.key, generated, out);
+            self.xref_label(target, x.key, x.display, generated, out);
             return;
         }
         let mut el = El::new(x.attrs, x.lang).with_dir(x.dir);
@@ -725,12 +727,19 @@ impl<'r, 'a> Renderer<'r, 'a> {
         out.push_str("<a");
         el.write_into(self.filter(), out);
         out.push('>');
-        self.xref_label(target, x.key, generated, out);
+        self.xref_label(target, x.key, x.display, generated, out);
         out.push_str("</a>");
     }
 
-    fn xref_label(&self, target: &str, key: &str, generated: bool, out: &mut String) {
-        if generated && let Some(text) = self.xref_text.get(target) {
+    fn xref_label(
+        &self,
+        target: &str,
+        key: &str,
+        display: Option<ast::XrefDisplay>,
+        generated: bool,
+        out: &mut String,
+    ) {
+        if generated && let Some(text) = self.xref_label_text(target, display) {
             out.push_str(text);
         } else {
             esc::text(key, out);
