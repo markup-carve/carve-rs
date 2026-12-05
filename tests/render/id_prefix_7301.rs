@@ -46,6 +46,19 @@ fn invalid_prefix_is_refused_by_json_boundary() {
 }
 
 #[test]
+fn non_html_json_exports_refuse_the_option() {
+    for target in ["markdown", "plain", "ansi"] {
+        let req =
+            json!({"call":"write", "target":target, "source":"= H\n", "options":{"idPrefix":"u-"}});
+        let response: Value = serde_json::from_str(&api_json::call(&req.to_string())).unwrap();
+        assert_eq!(
+            response["error"]["name"], "CarveOptionError",
+            "{target}: {response}"
+        );
+    }
+}
+
+#[test]
 fn raw_html_keeps_its_literal_identifiers() {
     let mut options = Options::default();
     options.id_prefix = "u-".into();

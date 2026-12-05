@@ -125,6 +125,12 @@ pub(crate) fn export_from_json(
     target: crate::export::Target,
     value: Option<&Value>,
 ) -> Result<CallOptions, Error> {
+    if value.and_then(|v| v.get("idPrefix")).is_some() {
+        return Err(Error::option(
+            "idPrefix",
+            format!("the {} export does not read it", target.name()),
+        ));
+    }
     if target != crate::export::Target::Markdown
         && value.and_then(|v| v.get("headingShift")).is_some()
     {
