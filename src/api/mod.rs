@@ -1601,7 +1601,14 @@ impl Carve {
                 ),
             ));
         };
-        if let Some(export_target) = crate::export::Target::from_name(target) {
+        let export_target = crate::export::Target::from_name(target);
+        if !opts.render.id_prefix.is_empty() && (target == "carve" || export_target.is_some()) {
+            return Err(Error::option(
+                "idPrefix",
+                format!("the {target} writer does not read it"),
+            ));
+        }
+        if let Some(export_target) = export_target {
             let mut export_options = crate::export::ExportOptions::from_render(&opts.render);
             export_options.quote_glyphs.clone_from(&self.host.quotes);
             export_options.apostrophe.clone_from(&self.host.apostrophe);
@@ -1655,6 +1662,9 @@ impl Carve {
         // C2-H-137: format reads no render option.
         if opts.render.profile != Profile::default() {
             return Err(Error::option("profile", "not an option of format"));
+        }
+        if !opts.render.id_prefix.is_empty() {
+            return Err(Error::option("idPrefix", "not an option of format"));
         }
         writer::check_extensions(&opts.extensions)?;
         let mut host = self.clone();
