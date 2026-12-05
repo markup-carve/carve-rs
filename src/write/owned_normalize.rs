@@ -1,0 +1,462 @@
+//! Mutable normalization of an owned AST before the Carve writer reads it.
+
+use super::super::{Coalesced, Entry, JsonFacts, facts, loss_entry, table, trim::PathMap};
+use crate::ast::owned::{Attrs, Children, Document, Node};
+use crate::view::V;
+use std::collections::HashMap;
+
+trait Visit {
+    fn attrs(&mut self, attrs: Option<&mut Attrs>, path: &str);
+    fn list(&mut self, nodes: &mut Children, path: &str);
+    fn one(&mut self, node: &mut Node, path: &str) {
+        self.node(node, path);
+    }
+    fn node(&mut self, node: &mut Node, path: &str) {
+        visit_fields(node, path, self);
+    }
+}
+
+macro_rules! field_name {
+    (long_description) => {
+        "longDescription"
+    };
+    ($field:ident) => {
+        stringify!($field)
+    };
+}
+
+macro_rules! visit_field {
+    ($visitor:ident, $node:ident, $path:ident, $field:ident, list) => {
+        $visitor.list(
+            &mut $node.$field,
+            &format!("{}/{}", $path, field_name!($field)),
+        );
+    };
+    ($visitor:ident, $node:ident, $path:ident, $field:ident, optional_list) => {
+        if let Some(nodes) = &mut $node.$field {
+            $visitor.list(nodes, &format!("{}/{}", $path, field_name!($field)));
+        }
+    };
+    ($visitor:ident, $node:ident, $path:ident, $field:ident, one) => {
+        if let Some(node) = &mut $node.$field {
+            $visitor.one(node, &format!("{}/{}", $path, field_name!($field)));
+        }
+    };
+}
+
+macro_rules! visit_variants {
+    ($node:ident, $path:ident, $visitor:ident; $( $variant:ident { $( $field:ident : $kind:ident ),* } ),* $(,)?) => {
+        match $node {
+            $( Node::$variant(n) => {
+                $visitor.attrs(n.attrs.as_deref_mut(), $path);
+                $( visit_field!($visitor, n, $path, $field, $kind); )*
+            } ),*,
+            Node::SnippetUse(_) => {}
+        }
+    };
+}
+
+macro_rules! define_visit_fields {
+    ($($fields:tt)*) => {
+        fn visit_fields<V: Visit + ?Sized>(node: &mut Node, path: &str, visitor: &mut V) {
+            visit_variants!(node, path, visitor; $($fields)*);
+        }
+    };
+}
+
+define_visit_fields!(
+    Abbreviation {},
+    AbbreviationDef {},
+    Admonition {
+        title: optional_list,
+        children: list
+    },
+    Autolink {},
+    BlockExtension {
+        children: list,
+        fallback: list
+    },
+    BlockQuote {
+        children: list,
+        caption: one
+    },
+    Caption {
+        children: list,
+        short: optional_list
+    },
+    CaptionNumber {},
+    CellParagraph { children: list },
+    Citation {
+        prefix: optional_list,
+        suffix: optional_list
+    },
+    CitationDefinition { children: list },
+    CitationGroup { children: list },
+    Code {},
+    CodeBlock {
+        title: optional_list,
+        caption: one
+    },
+    Comment {},
+    CriticComment {},
+    DefinitionDescription { children: list },
+    DefinitionList { children: list },
+    DefinitionTerm { children: list },
+    Delete { children: list },
+    Directive {
+        title: optional_list,
+        children: list
+    },
+    Div {
+        title: optional_list,
+        children: list
+    },
+    Document { children: list },
+    Emphasis { children: list },
+    FigureGroup {
+        children: list,
+        caption: one
+    },
+    Footnote { children: list },
+    FootnoteRef {},
+    Frontmatter {},
+    HardBreak {},
+    Heading { children: list },
+    Highlight { children: list },
+    Image {
+        long_description: optional_list
+    },
+    Include {
+        children: optional_list,
+        caption: one
+    },
+    InlineExtension {
+        children: list,
+        fallback: optional_list
+    },
+    InlineFootnote { children: list },
+    Insert { children: list },
+    LeafExtension { children: list },
+    Line { children: list },
+    LineBlock { children: list },
+    Link { children: list },
+    LinkReferenceDefinition {},
+    List { children: list },
+    ListItem { children: list },
+    LiteralInline {},
+    Math {},
+    Mention {},
+    NonBreakingSpace {},
+    Paragraph {
+        children: list,
+        caption: one
+    },
+    RawBlock {},
+    RawInline {},
+    Ruby { pairs: list },
+    RubyPair {
+        annotation: list,
+        base: list
+    },
+    Section { children: list },
+    SmallCaps { children: list },
+    SmartPunctuation {},
+    SnippetDefinition { children: list },
+    SoftBreak {},
+    Span { children: list },
+    Strike { children: list },
+    Strong { children: list },
+    Subscript { children: list },
+    Superscript { children: list },
+    Symbol {},
+    Table {
+        children: list,
+        caption: one,
+        columns: list
+    },
+    TableBody { children: list },
+    TableCell { children: list },
+    TableColumn {},
+    TableFoot { children: list },
+    TableHead { children: list },
+    TableRow { children: list },
+    Tag {},
+    Text {},
+    ThematicBreak {},
+    Underline { children: list },
+    Xref {},
+);
+
+pub(super) fn normalize(doc: &mut Document) -> (Coalesced, Vec<Entry>) {
+    let mut coalesced = Coalescer {
+        kept: HashMap::new(),
+        offsets: HashMap::new(),
+    };
+    coalesced.attrs(doc.attrs.as_deref_mut(), "");
+    coalesced.list(&mut doc.children, "/children");
+    let paths = Coalesced {
+        kept: coalesced.kept,
+        offsets: coalesced.offsets,
+    };
+    let mut attributes = AttributeLines { losses: Vec::new() };
+    attributes.attrs(doc.attrs.as_deref_mut(), "");
+    attributes.list(&mut doc.children, "/children");
+    (paths, attributes.losses)
+}
+
+/// Trim line-end spaces on the owned tree and retain original pointer indexes.
+pub(super) fn trim(doc: &mut Document, layout: Option<&[facts::Entry]>) -> PathMap {
+    let mut visitor = Trimmer {
+        layout,
+        paths: PathMap::default(),
+        line_end: false,
+        skip: None,
+    };
+    visitor.list(&mut doc.children, "/children");
+    visitor.paths
+}
+
+struct Coalescer {
+    kept: HashMap<String, Vec<usize>>,
+    offsets: HashMap<String, usize>,
+}
+
+fn plain_text(node: &Node) -> Option<&str> {
+    let Node::Text(text) = node else { return None };
+    (text.attrs.is_none()
+        && text.data.is_none()
+        && text.dir.is_none()
+        && text.lang.is_none()
+        && text.metadata.is_none()
+        && text.pos.is_none()
+        && text.segments.is_none())
+    .then_some(text.value.as_str())
+}
+
+impl Coalescer {
+    fn coalesce_list(&mut self, nodes: &mut Children, path: &str) {
+        let len = nodes.len();
+        let mut retained = Children::with_capacity(len);
+        let mut kept = Vec::with_capacity(len);
+        let mut source = std::mem::take(nodes).into_iter().enumerate().peekable();
+        while let Some((index, mut node)) = source.next() {
+            if let Some(first) = plain_text(&node) {
+                let mut joined = first.to_string();
+                while source
+                    .peek()
+                    .and_then(|(_, next)| plain_text(next))
+                    .is_some()
+                {
+                    if let Some((next_index, next)) = source.next()
+                        && let Some(piece) = plain_text(&next)
+                    {
+                        self.offsets
+                            .insert(format!("{path}/{next_index}"), joined.len());
+                        joined.push_str(piece);
+                    }
+                }
+                if let Node::Text(text) = &mut node {
+                    text.value = joined.into();
+                }
+            }
+            kept.push(index);
+            retained.push(node);
+        }
+        if kept.len() != len {
+            self.kept.insert(path.to_string(), kept);
+        }
+        *nodes = retained;
+    }
+}
+
+impl Visit for Coalescer {
+    fn attrs(&mut self, _: Option<&mut Attrs>, _: &str) {}
+
+    fn list(&mut self, nodes: &mut Children, path: &str) {
+        for (index, node) in nodes.iter_mut().enumerate() {
+            self.node(node, &format!("{path}/{index}"));
+        }
+        self.coalesce_list(nodes, path);
+    }
+
+    fn node(&mut self, node: &mut Node, path: &str) {
+        let saved = table_snapshot(node);
+        visit_fields(node, path, self);
+        if let Some((original, before)) = saved
+            && before != table_is_delimited(node, None)
+        {
+            *node = original;
+            let prefix = format!("{path}/");
+            self.kept
+                .retain(|at, _| at != path && !at.starts_with(&prefix));
+            self.offsets
+                .retain(|at, _| at != path && !at.starts_with(&prefix));
+        }
+    }
+}
+
+fn table_snapshot(node: &Node) -> Option<(Node, bool)> {
+    if !matches!(node, Node::Table(_)) {
+        return None;
+    }
+    let arena = crate::Arena::new();
+    let arena_node = node.in_arena(&arena);
+    let view = V::Node(&arena_node);
+    JsonFacts::of_view(view)
+        .adjacent_plain_text
+        .then(|| (node.clone(), table::writes_delimited(view, None)))
+}
+
+fn table_is_delimited(node: &Node, recorded: Option<&str>) -> bool {
+    let arena = crate::Arena::new();
+    let arena_node = node.in_arena(&arena);
+    table::writes_delimited(V::Node(&arena_node), recorded)
+}
+
+struct AttributeLines {
+    losses: Vec<Entry>,
+}
+
+impl Visit for AttributeLines {
+    fn attrs(&mut self, attrs: Option<&mut Attrs>, path: &str) {
+        let Some(attrs) = attrs else { return };
+        for (index, (_, value)) in attrs.key_values.iter_mut().enumerate() {
+            if value.contains('\n') {
+                *value = value.replace('\n', " ");
+                self.losses.push(loss_entry(
+                    "field-unspellable",
+                    "Carve source cannot spell a line feed in an attribute value".into(),
+                    format!("{path}/attrs/keyValues/{index}/1"),
+                    None,
+                ));
+            }
+        }
+    }
+
+    fn list(&mut self, nodes: &mut Children, path: &str) {
+        for (index, node) in nodes.iter_mut().enumerate() {
+            self.node(node, &format!("{path}/{index}"));
+        }
+    }
+}
+
+struct Trimmer<'a> {
+    layout: Option<&'a [facts::Entry]>,
+    paths: PathMap,
+    line_end: bool,
+    skip: Option<String>,
+}
+
+impl Trimmer<'_> {
+    fn recorded(&self, path: &str) -> Option<&str> {
+        self.layout?
+            .iter()
+            .find(|entry| entry.path == path)
+            .and_then(|entry| entry.facts.source_format.as_deref())
+    }
+
+    fn table(&mut self, node: &mut Node, path: &str) {
+        let before = table_is_delimited(node, self.recorded(path));
+        let original = match node {
+            Node::Table(table) if !before => Some(table.children.clone()),
+            _ => None,
+        };
+        let prior = self.skip.replace(format!("{path}/children"));
+        if !before {
+            self.skip = None;
+        }
+        visit_fields(node, path, self);
+        self.skip = prior;
+        if let Some(children) = original
+            && !before
+            && table_is_delimited(node, self.recorded(path))
+        {
+            if let Node::Table(table) = node {
+                table.children = children;
+            }
+            let prefix = format!("{path}/children");
+            self.paths.kept.retain(|at, _| !at.starts_with(&prefix));
+        }
+    }
+}
+
+impl Visit for Trimmer<'_> {
+    fn attrs(&mut self, _: Option<&mut Attrs>, _: &str) {}
+
+    fn list(&mut self, nodes: &mut Children, path: &str) {
+        if self.skip.as_deref() == Some(path) {
+            return;
+        }
+        let original_len = nodes.len();
+        let mut removed = vec![false; original_len];
+        let mut next_is_soft = None;
+        let line_end = self.line_end && path.ends_with("/children");
+        for (index, node) in nodes.iter_mut().enumerate().rev() {
+            let kept = trimmable_text(node, next_is_soft, line_end);
+            if let Some(kept) = kept {
+                if kept == 0 {
+                    if let Some(slot) = removed.get_mut(index) {
+                        *slot = true;
+                    }
+                    continue;
+                } else if let Node::Text(text) = node {
+                    text.value = text.value.as_str().get(..kept).unwrap_or_default().into();
+                }
+            } else if !matches!(node, Node::Text(_)) {
+                self.node(node, &format!("{path}/{index}"));
+            }
+            next_is_soft = Some(matches!(node, Node::SoftBreak(_)));
+        }
+        if removed.contains(&true) {
+            let kept = removed
+                .iter()
+                .enumerate()
+                .filter_map(|(index, gone)| (!gone).then_some(index))
+                .collect();
+            self.paths.kept.insert(path.to_string(), kept);
+            let mut flags = removed.into_iter();
+            nodes.retain(|_| !flags.next().unwrap_or(false));
+        }
+    }
+
+    fn node(&mut self, node: &mut Node, path: &str) {
+        let prior = self.line_end;
+        self.line_end = is_line_holder(node);
+        if matches!(node, Node::Table(_)) {
+            self.table(node, path);
+        } else {
+            visit_fields(node, path, self);
+        }
+        self.line_end = prior;
+    }
+}
+
+fn is_line_holder(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::Paragraph(_)
+            | Node::Heading(_)
+            | Node::DefinitionTerm(_)
+            | Node::CellParagraph(_)
+            | Node::Line(_)
+            | Node::CitationDefinition(_)
+    )
+}
+
+fn trimmable_text(node: &Node, next_is_soft: Option<bool>, line_end: bool) -> Option<usize> {
+    let Node::Text(text) = node else {
+        return None;
+    };
+    if text.attrs.is_some()
+        || text.data.is_some()
+        || text.lang.is_some()
+        || text.dir.is_some()
+        || text.metadata.is_some()
+    {
+        return None;
+    }
+    let ends = next_is_soft.unwrap_or(line_end);
+    let value = text.value.as_str();
+    let kept = value.trim_end_matches([' ', '\t']).len();
+    (ends && kept < value.len()).then_some(kept)
+}

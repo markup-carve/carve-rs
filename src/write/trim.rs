@@ -23,7 +23,13 @@ const LINE_HOLDERS: &[&str] = &[
 /// tree, the supplied index of each node it keeps.
 pub struct Trimmed {
     pub doc: Value,
-    kept: HashMap<String, Vec<usize>>,
+    paths: PathMap,
+}
+
+/// Maps paths after line-end text nodes have been removed.
+#[derive(Default)]
+pub(super) struct PathMap {
+    pub(super) kept: HashMap<String, Vec<usize>>,
 }
 
 /// The copy without line-end spaces and tabs of text, or `None` where the tree has none.
@@ -59,7 +65,10 @@ pub fn trim_with(
             (list, keep)
         })
         .collect();
-    Some(Trimmed { doc: copy, kept })
+    Some(Trimmed {
+        doc: copy,
+        paths: PathMap { kept },
+    })
 }
 
 fn len_at(doc: &Value, pointer: &str) -> usize {
@@ -243,7 +252,7 @@ fn trim_list(list: &mut Value, at: &str, line_end: bool, run: &mut Run<'_>) {
     }
 }
 
-impl Trimmed {
+impl PathMap {
     /// The path in the supplied tree of a path of the copy.
     pub fn remap(&self, path: &str) -> String {
         if self.kept.is_empty() {
@@ -306,6 +315,24 @@ impl Trimmed {
                 Some(entry)
             })
             .collect()
+    }
+}
+
+impl Trimmed {
+    /// The path in the supplied tree of a path of the copy.
+    pub fn remap(&self, path: &str) -> String {
+        self.paths.remap(path)
+    }
+
+    /// The path in the copy of a path in the supplied tree.
+    #[cfg(test)]
+    pub fn forward(&self, path: &str) -> Option<String> {
+        self.paths.forward(path)
+    }
+
+    /// The sidecar entries after path changes.
+    pub fn forward_layout(&self, layout: &[Entry]) -> Vec<Entry> {
+        self.paths.forward_layout(layout)
     }
 }
 

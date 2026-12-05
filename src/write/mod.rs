@@ -52,7 +52,7 @@ use serde_json::Value;
 use state::{GroupCertificate, Writer, lose};
 use std::collections::HashSet;
 use typed::report_nested_empty_captions;
-pub(crate) use typed::write_owned_view;
+pub(crate) use typed::{write_owned_normalized, write_owned_view};
 
 pub(crate) use scope::{Definition, SourceScope};
 
