@@ -26,6 +26,16 @@ fn sidecar_schema() -> Result<&'static Value, TreeError> {
     })
 }
 
+fn range_value_schema() -> &'static Value {
+    static SCHEMA: OnceLock<Value> = OnceLock::new();
+    SCHEMA.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../spec-data/schemas/carve-range.schema.json"
+        ))
+        .expect("bundled carve.range schema")
+    })
+}
+
 fn node_at<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
     let node = root.pointer(path)?;
     node.get("type").is_some().then_some(node)
@@ -117,6 +127,15 @@ fn check_range_data(
             return Err(reader(path, "undeclared data key"));
         }
         check_opaque(value, &format!("{path}/{key}"))?;
+        if key == "carve.range"
+            && declarations[key]["version"] == "1"
+            && schema::validate(value, range_value_schema()).is_err()
+        {
+            return Err(reader(
+                &format!("{path}/carve.range"),
+                "invalid carve.range version 1 value",
+            ));
+        }
     }
     Ok(())
 }

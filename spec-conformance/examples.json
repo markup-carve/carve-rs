@@ -7331,7 +7331,7 @@
    "input": ". [x] . x",
    "options": {},
    "expected": {
-    "html": "<ol class=\"task-list\">\n  <li data-task-state=\"x\" class=\"task\"><input type=\"checkbox\" checked disabled> \n    <ol>\n      <li>x</li>\n    </ol>\n  </li>\n</ol>",
+    "html": "<ol class=\"task-list\">\n  <li data-task-state=\"x\" class=\"task\"><input type=\"checkbox\" checked disabled aria-label=\"x\"> \n    <ol>\n      <li>x</li>\n    </ol>\n  </li>\n</ol>",
     "tree": {
      "type": "document",
      "astVersion": "2.0",
@@ -76447,7 +76447,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -76564,7 +76565,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -76704,7 +76706,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -76861,7 +76864,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -76957,7 +76961,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -77211,7 +77216,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -77335,7 +77341,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -77500,7 +77507,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -77620,7 +77628,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -77847,7 +77856,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -78006,7 +78016,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -78168,7 +78179,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -78526,7 +78538,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -78803,7 +78816,8 @@
     "C2-H-204",
     "C2-H-205",
     "C2-H-208",
-    "C2-H-209"
+    "C2-H-209",
+    "C2-H-223"
    ],
    "clauseScope": "section",
    "kind": "render",
@@ -78991,7 +79005,7 @@
    "input": "- [x] %% hidden",
    "options": {},
    "expected": {
-    "html": "<ul class=\"task-list\">\n  <li data-task-state=\"x\" class=\"task\" style=\"list-style: none\"><input type=\"checkbox\" checked disabled> </li>\n</ul>",
+    "html": "<ul class=\"task-list\">\n  <li data-task-state=\"x\" class=\"task\" style=\"list-style: none\"><input type=\"checkbox\" checked disabled aria-label=\"Task\"> </li>\n</ul>",
     "tree": {
      "type": "document",
      "astVersion": "2.0",
