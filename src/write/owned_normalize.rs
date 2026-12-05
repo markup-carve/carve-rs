@@ -1,12 +1,13 @@
 //! Mutable normalization of an owned AST before the Carve writer reads it.
 
-use super::super::{Coalesced, Entry, JsonFacts, facts, loss_entry, table, trim::PathMap};
+use super::super::{Coalesced, Entry, JsonFacts, Value, facts, loss_entry, table, trim::PathMap};
 use crate::ast::owned::{Attrs, Children, Document, Node};
 use crate::view::V;
 use std::collections::HashMap;
 
 trait Visit {
     fn attrs(&mut self, attrs: Option<&mut Attrs>, path: &str);
+    fn json(&mut self, value: &mut Value, path: &str, owner: &str);
     fn list(&mut self, nodes: &mut Children, path: &str);
     fn one(&mut self, node: &mut Node, path: &str) {
         self.node(node, path);
@@ -46,12 +47,23 @@ macro_rules! visit_field {
 
 macro_rules! visit_variants {
     ($node:ident, $path:ident, $visitor:ident; $( $variant:ident { $( $field:ident : $kind:ident ),* } ),* $(,)?) => {
+        let owner = $node.type_name();
         match $node {
             $( Node::$variant(n) => {
                 $visitor.attrs(n.attrs.as_deref_mut(), $path);
+                if let Some(value) = n.data.as_deref_mut() {
+                    $visitor.json(value, &format!("{}/data", $path), owner);
+                }
+                if let Some(value) = n.metadata.as_deref_mut() {
+                    $visitor.json(value, &format!("{}/metadata", $path), owner);
+                }
                 $( visit_field!($visitor, n, $path, $field, $kind); )*
             } ),*,
-            Node::SnippetUse(_) => {}
+            Node::SnippetUse(n) => {
+                if let Some(value) = n.data.as_deref_mut() {
+                    $visitor.json(value, &format!("{}/data", $path), "snippet_use");
+                }
+            }
         }
     };
 }
@@ -59,6 +71,7 @@ macro_rules! visit_variants {
 macro_rules! define_visit_fields {
     ($($fields:tt)*) => {
         fn visit_fields<V: Visit + ?Sized>(node: &mut Node, path: &str, visitor: &mut V) {
+            visit_opaque_fields(node, path, visitor);
             visit_variants!(node, path, visitor; $($fields)*);
         }
     };
@@ -187,12 +200,43 @@ define_visit_fields!(
     Xref {},
 );
 
+fn visit_opaque_fields<V: Visit + ?Sized>(node: &mut Node, path: &str, visitor: &mut V) {
+    let owner = node.type_name();
+    let mut visit = |field: &str, value: Option<&mut Value>| {
+        if let Some(value) = value {
+            visitor.json(value, &format!("{path}/{field}"), owner);
+        }
+    };
+    match node {
+        Node::BlockExtension(n) => {
+            visit("payload", n.payload.as_mut());
+            visit("props", n.props.as_mut());
+            visit("slots", n.slots.as_mut());
+            visit("source", n.source.as_mut());
+        }
+        Node::InlineExtension(n) => {
+            visit("payload", n.payload.as_mut());
+            visit("props", n.props.as_mut());
+            visit("slots", n.slots.as_mut());
+            visit("source", n.source.as_mut());
+        }
+        Node::Citation(n) => visit("locator", n.locator.as_mut()),
+        Node::Include(n) => visit("options", n.options.as_mut()),
+        Node::Document(n) => {
+            visit("extensions", n.extensions.as_mut());
+            visit("resources", n.resources.as_mut());
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn normalize(doc: &mut Document) -> (Coalesced, Vec<Entry>) {
     let mut coalesced = Coalescer {
         kept: HashMap::new(),
         offsets: HashMap::new(),
     };
     coalesced.attrs(doc.attrs.as_deref_mut(), "");
+    visit_document_json(doc, &mut coalesced);
     coalesced.list(&mut doc.children, "/children");
     let paths = Coalesced {
         kept: coalesced.kept,
@@ -200,6 +244,7 @@ pub(super) fn normalize(doc: &mut Document) -> (Coalesced, Vec<Entry>) {
     };
     let mut attributes = AttributeLines { losses: Vec::new() };
     attributes.attrs(doc.attrs.as_deref_mut(), "");
+    visit_document_json(doc, &mut attributes);
     attributes.list(&mut doc.children, "/children");
     (paths, attributes.losses)
 }
@@ -212,8 +257,24 @@ pub(super) fn trim(doc: &mut Document, layout: Option<&[facts::Entry]>) -> PathM
         line_end: false,
         skip: None,
     };
+    visit_document_json(doc, &mut visitor);
     visitor.list(&mut doc.children, "/children");
     visitor.paths
+}
+
+fn visit_document_json<V: Visit>(doc: &mut Document, visitor: &mut V) {
+    if let Some(value) = doc.data.as_deref_mut() {
+        visitor.json(value, "/data", "document");
+    }
+    if let Some(value) = doc.metadata.as_deref_mut() {
+        visitor.json(value, "/metadata", "document");
+    }
+    if let Some(value) = doc.extensions.as_mut() {
+        visitor.json(value, "/extensions", "document");
+    }
+    if let Some(value) = doc.resources.as_mut() {
+        visitor.json(value, "/resources", "document");
+    }
 }
 
 struct Coalescer {
@@ -271,6 +332,10 @@ impl Coalescer {
 
 impl Visit for Coalescer {
     fn attrs(&mut self, _: Option<&mut Attrs>, _: &str) {}
+
+    fn json(&mut self, value: &mut Value, path: &str, _: &str) {
+        super::super::coalesce_plain_text(value, path, &mut self.kept, &mut self.offsets);
+    }
 
     fn list(&mut self, nodes: &mut Children, path: &str) {
         for (index, node) in nodes.iter_mut().enumerate() {
@@ -333,6 +398,10 @@ impl Visit for AttributeLines {
         }
     }
 
+    fn json(&mut self, value: &mut Value, path: &str, _: &str) {
+        super::super::replace_attribute_lines(value, path, &mut self.losses);
+    }
+
     fn list(&mut self, nodes: &mut Children, path: &str) {
         for (index, node) in nodes.iter_mut().enumerate() {
             self.node(node, &format!("{path}/{index}"));
@@ -348,6 +417,31 @@ struct Trimmer<'a> {
 }
 
 impl Trimmer<'_> {
+    fn trim_json(&mut self, value: &mut Value, path: &str, owner: &str) {
+        let Some((parent, field)) = path.rsplit_once('/') else {
+            return;
+        };
+        let mut fields = serde_json::Map::new();
+        fields.insert("type".into(), Value::String(owner.into()));
+        fields.insert(field.into(), std::mem::take(value));
+        let wrapper = Value::Object(fields);
+        let delimited = |table: &Value, at: &str| {
+            let original = format!("{parent}{at}");
+            table::writes_delimited(V::Json(table), self.recorded(&original))
+        };
+        let (trimmed, paths) = super::super::trim::trim_with(&wrapper, &delimited, None)
+            .map_or_else(
+                || (wrapper, PathMap::default()),
+                super::super::trim::Trimmed::into_parts,
+            );
+        if let Value::Object(mut fields) = trimmed {
+            *value = fields.remove(field).unwrap_or(Value::Null);
+        }
+        for (at, kept) in paths.kept {
+            self.paths.kept.insert(format!("{parent}{at}"), kept);
+        }
+    }
+
     fn recorded(&self, path: &str) -> Option<&str> {
         self.layout?
             .iter()
@@ -382,6 +476,10 @@ impl Trimmer<'_> {
 
 impl Visit for Trimmer<'_> {
     fn attrs(&mut self, _: Option<&mut Attrs>, _: &str) {}
+
+    fn json(&mut self, value: &mut Value, path: &str, owner: &str) {
+        self.trim_json(value, path, owner);
+    }
 
     fn list(&mut self, nodes: &mut Children, path: &str) {
         if self.skip.as_deref() == Some(path) {

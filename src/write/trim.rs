@@ -319,6 +319,10 @@ impl PathMap {
 }
 
 impl Trimmed {
+    pub(super) fn into_parts(self) -> (Value, PathMap) {
+        (self.doc, self.paths)
+    }
+
     /// The path in the supplied tree of a path of the copy.
     pub fn remap(&self, path: &str) -> String {
         self.paths.remap(path)

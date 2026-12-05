@@ -322,6 +322,88 @@ mod tests {
     }
 
     #[test]
+    fn opaque_slot_normalization_matches_wire_writer() -> Result<(), Box<dyn std::error::Error>> {
+        for wire in [
+            json!({"type":"document","astVersion":"2.0","children":[
+                {"type":"paragraph","children":[
+                    {"type":"citation_group","raw":"[@doe, p. 4]","children":[
+                        {"type":"citation","key":"doe","namespace":"citation","locator":{
+                            "label":"page","children":[
+                                {"type":"text","value":"4","attrs":{"keyValues":[["title","a\nb"]]}}
+                            ]
+                        }}
+                    ]}
+                ]}
+            ]}),
+            json!({"type":"document","astVersion":"2.0",
+              "extensions":[{"name":"sample.widget","version":"1","required":false,
+                             "slots":["body"]}],"children":[
+                {"type":"block_extension","name":"sample.widget","version":"1",
+                 "slots":{"body":[{"type":"paragraph","children":[
+                     {"type":"text","value":"one"},{"type":"text","value":" two "}
+                 ]}]},"children":[],"fallback":[]}
+            ]}),
+            json!({"type":"document","astVersion":"2.0",
+              "metadata":{"title":[{"type":"text","value":"one"},
+                                   {"type":"text","value":" two"}]},
+              "children":[]}),
+        ] {
+            assert_wire_parity(&wire)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn opaque_slot_variants_match_wire_writer() -> Result<(), Box<dyn std::error::Error>> {
+        let endings = ["", " ", "\t", "x", "x ", "x\t", "x\n", "[", "|", "*"];
+        for depth in 0..5 {
+            for ending in endings {
+                for attr in 0..5 {
+                    for sibling in [false, true] {
+                        for citation in [false, true] {
+                            let mut inner = json!({"type":"text","value":format!("x{ending}")});
+                            if attr % 2 == 0
+                                && let Some(fields) = inner.as_object_mut()
+                            {
+                                fields.insert(
+                                    "attrs".into(),
+                                    json!({"keyValues":[["title","a\nb"]]}),
+                                );
+                            }
+                            for _ in 0..depth {
+                                inner = json!({"type":"emphasis","children":[inner]});
+                            }
+                            let mut nodes = vec![inner];
+                            if sibling {
+                                nodes.push(json!({"type":"text","value":" y "}));
+                            }
+                            let tree = if citation {
+                                json!({"type":"document","astVersion":"2.0","children":[
+                                    {"type":"paragraph","children":[
+                                        {"type":"citation_group","raw":"[@doe]","children":[
+                                            {"type":"citation","key":"doe","namespace":"citation",
+                                             "locator":{"label":"page","children":nodes}}
+                                        ]}
+                                    ]}
+                                ]})
+                            } else {
+                                json!({"type":"document","astVersion":"2.0",
+                                  "extensions":[{"name":"sample.widget","version":"1",
+                                                 "required":false,"slots":["body"]}],
+                                  "children":[{"type":"block_extension","name":"sample.widget",
+                                    "version":"1","children":[],"fallback":[],
+                                    "slots":{"body":[{"type":"paragraph","children":nodes}]}}]})
+                            };
+                            assert_wire_parity(&tree)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn nested_caption_losses_match_between_wire_and_typed_views()
     -> Result<(), Box<dyn std::error::Error>> {
         let wire = json!({
