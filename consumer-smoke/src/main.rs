@@ -42,7 +42,10 @@ fn main() -> Result<(), Error> {
         api::migrate_tree(&serde_json::Value::Null, &api::MigrateOptions::default()),
         Err(Error::Tree(_))
     ));
-    assert_eq!(carve.format("# T\n\nx", &FormatOptions::default())?, "= T\n\nx\n");
+    assert_eq!(
+        carve.format("# T\n\nx", &FormatOptions::default())?,
+        "= T\n\nx\n"
+    );
     assert_eq!(carve.write(&tree, &w)?, "= T\n\nx\n");
     let imported = api::import_document("<p>Hi <strong>x</strong></p>", &ImportOptions::default())?;
     assert_eq!(imported.source, "Hi *x*\n");

@@ -56,6 +56,7 @@ impl FormatOptions {
 
 /// Stage-specific settings for a named writer target.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub enum WriteTargetOptions<'a> {
     /// Settings for the Carve tree writer and host-registered writers.
     Tree(&'a WriteOptions),
