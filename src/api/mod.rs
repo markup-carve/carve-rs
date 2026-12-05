@@ -31,6 +31,7 @@
 //! | `decodeTree`, `validateTree` | [`decode_tree`], [`validate_tree`] |
 //! | `migrateTree` | [`migrate_tree`], [`migrate_tree_with`] |
 //! | `diffTree`, `applyPatch` | [`diff_tree`], [`apply_patch`] |
+//! | `renderDiff` | [`render_diff`], [`Carve::render_diff`] |
 //! | `sourceFingerprint`, `treeFingerprint` | [`source_fingerprint`], [`tree_fingerprint`] |
 //! | `headingId` | [`heading_id`] |
 //! | `positionOf` | [`position_of`] (C2-T-041) |
@@ -53,7 +54,9 @@ mod options;
 mod patch;
 pub mod prosemirror;
 mod record;
+mod render_diff;
 pub(crate) mod render_view;
+pub use render_diff::render_diff;
 pub use render_view::render_view;
 pub(crate) mod standard;
 pub mod stream;
