@@ -289,4 +289,17 @@ let plain = host.write_to("plain", &tree, &export)?;
 
 The same patch gives Rust extension renderers and code-block callbacks typed AST nodes. An extension `Renderer::render` now receives `&api::ast::ArenaNode` instead of `&serde_json::Value`; match `ArenaNode::BlockExtension` or `ArenaNode::InlineExtension` to read core fields. `CodeBlockRenderer::new` now receives `&ast::CodeBlock`, so use `node.syntax` in place of `node["syntax"]`. The JSON boundary keeps its existing callback recipe.
 
+```rust
+// Before: fn render(&self, node: &serde_json::Value, cx: &RenderContext<'_>) -> Result<String, Error>;
+// After:  fn render(&self, node: &api::ast::ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<String, Error>;
+// Before: CodeBlockRenderer::new(|node, _| node["syntax"].as_str().map(str::to_string));
+// After:  CodeBlockRenderer::new(|node, _| node.syntax.map(str::to_string));
+```
+
 `api::render_view` and `Carve::render_view_tree` now return `api::RenderView`, whose `document` is an owned typed AST document and whose `origins` map holds typed snippet-copy origins. To send the same transient JSON tree over a protocol, use `serde_json::to_value(&view)?`; the JSON `renderView` call is unchanged.
+
+```rust
+// Before: let view: serde_json::Value = api::render_view(source, &options)?;
+// After:  let view: api::RenderView = api::render_view(source, &options)?;
+//         let protocol_tree = serde_json::to_value(&view)?;
+```
