@@ -1,6 +1,6 @@
 //! C2-T-034: a document `lang` or `dir` never refuses an import alone (carve#7545).
 //! Ports carve-js#6197; the inputs include those of CC-2954 to CC-2959.
-use std::io::Write;
+use crate::cli_stdin::WriteStdin;
 use std::process::{Command, Stdio};
 
 const PAGE: &str = "<!doctype html>\n<html lang=\"de\"><head><title>T</title></head><body><p>y</p></body></html>\n";
@@ -19,7 +19,7 @@ fn import(args: &[&str], html: &str) -> (i32, String, String) {
         .stdin
         .take()
         .unwrap()
-        .write_all(html.as_bytes())
+        .write_all_or_broken_pipe(html.as_bytes())
         .unwrap();
     let out = child.wait_with_output().unwrap();
     (

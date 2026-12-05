@@ -1,11 +1,11 @@
 //! carve#6975: an `<img>` without `src` keeps the image (C2-M-050), which the writer writes with an
 //! empty destination and reports with `image-src-unknown` (C2-W-011). The cases are CC-2518 to
 //! CC-2522 of the pinned carve spec.
+use crate::cli_stdin::WriteStdin;
 use crate::common;
 
 use carve::api::{self, ImportOptions, WriteOptions};
 use common::parse_json;
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn import(html: &str) -> (String, String, Vec<String>) {
@@ -90,7 +90,7 @@ fn cli(args: &[&str], stdin: &str) -> (Option<i32>, String, String) {
         .stdin
         .take()
         .unwrap()
-        .write_all(stdin.as_bytes())
+        .write_all_or_broken_pipe(stdin.as_bytes())
         .unwrap();
     let out = child.wait_with_output().unwrap();
     (

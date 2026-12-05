@@ -1,3 +1,5 @@
+#[path = "../support/cli_stdin.rs"]
+mod cli_stdin;
 // Integration tests grouped by area to share one Cargo test executable.
 mod block_image_nested_image_6470;
 mod block_image_note_alt;

@@ -1,7 +1,7 @@
 //! C2-T-054: the CLI exposes the transient view and keeps use provenance.
 
+use crate::cli_stdin::WriteStdin;
 use serde_json::Value;
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn ast(flags: &[&str]) -> (i32, String, String) {
@@ -16,7 +16,7 @@ fn ast(flags: &[&str]) -> (i32, String, String) {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"{$v}: X\n\n{{ $v }}\n")
+        .write_all_or_broken_pipe(b"{$v}: X\n\n{{ $v }}\n")
         .unwrap();
     let out = child.wait_with_output().unwrap();
     (

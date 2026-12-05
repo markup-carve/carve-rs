@@ -1,12 +1,12 @@
 //! carve#6804: the three alt states of an image (C2-A-115) through the CLI
 //! import (C2-T-034) and a render, import and render again (C2-H-080, C2-M-050).
+use crate::cli_stdin::WriteStdin;
 use crate::common;
 
 use carve::api::{self, ImportOptions};
 use carve::options::Options;
 use common::parse_json;
 use serde_json::Value;
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 const CLI_CASES: &[&str] = &[
@@ -35,14 +35,12 @@ fn run(case: &Value) -> Vec<String> {
         .spawn()
         .unwrap();
     // The binary may exit before reading stdin (usage error), closing the pipe.
-    if let Err(err) = child
+    child
         .stdin
         .take()
         .unwrap()
-        .write_all(case["stdin"].as_str().unwrap_or("").as_bytes())
-    {
-        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe, "{err}");
-    }
+        .write_all_or_broken_pipe(case["stdin"].as_str().unwrap_or("").as_bytes())
+        .unwrap();
     let out = child.wait_with_output().unwrap();
     let (stdout, stderr) = (
         String::from_utf8(out.stdout).unwrap(),

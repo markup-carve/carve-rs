@@ -1,5 +1,5 @@
+use crate::cli_stdin::WriteStdin;
 use serde_json::{Value, json};
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn run(args: &[&str], input: &str) -> (i32, String, String) {
@@ -14,7 +14,7 @@ fn run(args: &[&str], input: &str) -> (i32, String, String) {
         .stdin
         .take()
         .unwrap()
-        .write_all(input.as_bytes())
+        .write_all_or_broken_pipe(input.as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
     (

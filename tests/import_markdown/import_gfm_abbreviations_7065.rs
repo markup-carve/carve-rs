@@ -2,6 +2,7 @@
 //! The abbreviation assertion comes from the 0.1.18
 //! `MarkdownImportFixedPointTest::testImportUsesWriterSpellings`.
 
+use crate::cli_stdin::WriteStdin;
 use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
 
 fn gfm(source: &str) -> String {
@@ -89,7 +90,6 @@ fn trailing_nonbreaking_space_of_an_expansion_is_trimmed_as_in_carve_js() {
 
 #[test]
 fn cli_import_accepts_abbreviation_definitions_and_uses() {
-    use std::io::Write;
     use std::process::{Command, Stdio};
 
     let mut process = Command::new(env!("CARGO_BIN_EXE_carve"))
@@ -103,7 +103,7 @@ fn cli_import_accepts_abbreviation_definitions_and_uses() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"*[A]: a\n\n<abbr title=\"b\">A</abbr> here.\n")
+        .write_all_or_broken_pipe(b"*[A]: a\n\n<abbr title=\"b\">A</abbr> here.\n")
         .unwrap();
     let output = process.wait_with_output().expect("CLI output");
     assert!(

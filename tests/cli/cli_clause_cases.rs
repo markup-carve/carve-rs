@@ -2,11 +2,11 @@
 //! binary. `conformance.rs` leaves the `cli` kind to other gates, which ran only
 //! the extension and `headingShift` cases, so Djot import cases such as CC-2698
 //! and CC-2711 failed unseen (carve-rs#5304, carve-rs#5305).
+use crate::cli_stdin::WriteStdin;
 use crate::common;
 
 use common::parse_json;
 use serde_json::Value;
-use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -54,7 +54,7 @@ fn run_case(case: &Value) -> Option<String> {
     let stdin = case["stdin"].as_str().unwrap_or("").to_owned();
     let mut pipe = child.stdin.take().unwrap();
     let writer = std::thread::spawn(move || {
-        let _ = pipe.write_all(stdin.as_bytes());
+        pipe.write_all_or_broken_pipe(stdin.as_bytes()).unwrap();
     });
     let out = child.wait_with_output().unwrap();
     writer.join().unwrap();
