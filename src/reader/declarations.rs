@@ -1,7 +1,6 @@
 //! Extension declarations accepted by the tree reader.
 
-use super::{TreeError, reader};
-use serde_json::Value;
+use super::{TreeError, Value, reader};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
