@@ -3,7 +3,18 @@ use serde::Deserialize as _;
 
 #[test]
 fn parsed_and_decoded_trees_write_identically_across_clause_inputs()
--> Result<(), Box<dyn std::error::Error>> {
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .stack_size(16 * 1024 * 1024)
+            .spawn_scoped(scope, check_parity)?;
+        worker
+            .join()
+            .map_err(|_| std::io::Error::other("writer parity worker panicked"))?
+    })
+}
+
+fn check_parity() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let text = include_str!("../spec-conformance/clause-cases.json");
     let mut reader = serde_json::Deserializer::from_str(text);
     reader.disable_recursion_limit();
