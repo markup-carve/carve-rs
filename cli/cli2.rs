@@ -1457,7 +1457,7 @@ fn formatted(
         let tree = standard.decode_tree(&before)?;
         let mut write = WriteOptions::default();
         write.align_tables = settings.align_tables;
-        write.extensions = settings.extensions.clone();
+        write.extensions.clone_from(&settings.extensions);
         host.write(&tree, &write).map_err(api_fail)?
     } else {
         host.format(bytes, &settings).map_err(api_fail)?
