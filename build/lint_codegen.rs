@@ -2,12 +2,52 @@
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::sync::OnceLock;
+
+fn known_fields() -> &'static HashMap<String, String> {
+    static FIELDS: OnceLock<HashMap<String, String>> = OnceLock::new();
+    FIELDS.get_or_init(|| {
+        include_str!("../src/lint/data_interpreter.rs")
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim().strip_prefix("(\"")?;
+                let (name, variant) = line.split_once("\", F::")?;
+                Some((name.to_owned(), variant.trim_end_matches("),").to_owned()))
+            })
+            .collect()
+    })
+}
+
+fn path_code(path: &str) -> String {
+    let segments = path
+        .split('.')
+        .enumerate()
+        .map(|(at, part)| {
+            if at == 0 && part == "item" {
+                return "super::Seg::Item".to_owned();
+            }
+            if let Ok(index) = part.parse::<usize>() {
+                return format!("super::Seg::At({index})");
+            }
+            if let Some(index) = part.strip_prefix('-').and_then(|n| n.parse::<usize>().ok()) {
+                return format!("super::Seg::AtEnd({index})");
+            }
+            known_fields().get(part).map_or_else(
+                || format!("super::Seg::Key({part:?})"),
+                |variant| format!("super::Seg::Field(super::F::{variant})"),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("&[{segments}]")
+}
 
 pub(super) fn generate(model: &Value) -> String {
     let mut compiler = Compiler {
         code: String::new(),
         next: 0,
         next_site: 0,
+        next_prefilter: 0,
         model,
         memo: HashMap::new(),
     };
@@ -27,12 +67,14 @@ struct Compiler<'a> {
     code: String,
     next: usize,
     next_site: usize,
+    next_prefilter: usize,
     model: &'a Value,
     memo: HashMap<String, String>,
 }
 
 impl Compiler<'_> {
     fn rule(&mut self, rule: &Value) -> String {
+        let prefilter = self.prefilter(rule);
         let lets: Vec<_> = rule["let"]
             .as_object()
             .into_iter()
@@ -89,10 +131,133 @@ impl Compiler<'_> {
             entries.push(format!("EntryProgram {{ when: {when}, start: {start}, end: {end}, message: {message}, values: &[{values}] }}"));
         }
         format!(
-            "Program {{ lets: &[{}], when: {when}, range_start: {range_start}, range_end: {range_end}, each: {each}, entries: &[{}] }}",
+            "Program {{ lets: &[{}], when: {when}, range_start: {range_start}, range_end: {range_end}, each: {each}, entries: &[{}], prefilter: {prefilter} }}",
             let_codes.join(", "),
             entries.join(", ")
         )
+    }
+
+    fn prefilter(&mut self, rule: &Value) -> String {
+        let name = format!("prefilter_{}", self.next_prefilter);
+        self.next_prefilter += 1;
+        let when = rule.get("when").map_or_else(
+            || "None".to_owned(),
+            |value| format!("Some({})", self.prefilter_expr(value)),
+        );
+        let entries = rule["report"].as_array().expect("rule reports").iter().map(|entry| {
+            let when = entry.get("when").map_or_else(|| "None".to_owned(), |value| format!("Some({})", self.prefilter_expr(value)));
+            format!("{{ let when = {when}; let quick = when.as_ref().map(super::entry_quick_tests).unwrap_or_default(); PrefilterEntry {{ when, quick }} }}")
+        }).collect::<Vec<_>>().join(", ");
+        let each_pattern = rule
+            .get("each")
+            .and_then(|each| each["matches"].as_array())
+            .and_then(|items| items.get(1))
+            .and_then(Value::as_str)
+            .map_or_else(
+                || "None".to_owned(),
+                |pattern| format!("super::pattern({pattern:?}, \"\")"),
+            );
+        let _ = writeln!(
+            self.code,
+            "fn {name}() -> PrefilterBody {{ let when = {when}; let quick = when.as_ref().map(super::quick_tests).unwrap_or_default(); PrefilterBody {{ when, quick, entries: vec![{entries}], each_pattern: {each_pattern} }} }}"
+        );
+        name
+    }
+
+    fn prefilter_expr(&self, value: &Value) -> String {
+        let Some(object) = value.as_object() else {
+            return format!("Expr::Lit({})", literal(value));
+        };
+        let Some((op, arg)) = object
+            .get_key_value("match")
+            .or_else(|| object.iter().find(|(key, _)| key.as_str() != "at"))
+        else {
+            return "Expr::Unknown".to_owned();
+        };
+        let args = arg.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let a = |at: usize| args.get(at).unwrap_or(&Value::Null);
+        match op.as_str() {
+            "f" => format!(
+                "Expr::Field(super::path({:?}))",
+                arg.as_str().expect("field path")
+            ),
+            "has" => format!(
+                "Expr::Has(super::path({:?}))",
+                arg.as_str().expect("has path")
+            ),
+            "all" | "any" => {
+                let values = args
+                    .iter()
+                    .map(|value| self.prefilter_expr(value))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "Expr::{}(vec![{values}])",
+                    if op == "all" { "All" } else { "Any" }
+                )
+            }
+            "not" => format!("Expr::Not(Box::new({}))", self.prefilter_expr(arg)),
+            "eq" | "ne" | "lt" | "le" | "gt" | "ge" => {
+                if matches!(op.as_str(), "eq" | "ne") && a(0)["f"] == "shape" && a(1).is_string() {
+                    let shape = format!("Expr::ShapeIs({:?})", a(1).as_str().expect("shape"));
+                    return if op == "eq" {
+                        shape
+                    } else {
+                        format!("Expr::Not(Box::new({shape}))")
+                    };
+                }
+                let cmp = match op.as_str() {
+                    "eq" => "Eq",
+                    "ne" => "Ne",
+                    "lt" => "Lt",
+                    "le" => "Le",
+                    "gt" => "Gt",
+                    _ => "Ge",
+                };
+                format!(
+                    "Expr::Cmp(Cmp::{cmp}, Box::new(({}, {})))",
+                    self.prefilter_expr(a(0)),
+                    self.prefilter_expr(a(1))
+                )
+            }
+            "in" => {
+                let members = if let Some(name) = a(1).as_str() {
+                    &self.model[name]
+                } else {
+                    a(1)
+                };
+                let members = members
+                    .as_array()
+                    .expect("in set")
+                    .iter()
+                    .map(literal)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "Expr::In(Box::new({}), vec![{members}])",
+                    self.prefilter_expr(a(0))
+                )
+            }
+            "contains" | "starts" => format!(
+                "Expr::{}(Box::new(({}, {})))",
+                if op == "contains" {
+                    "Contains"
+                } else {
+                    "Starts"
+                },
+                self.prefilter_expr(a(0)),
+                self.prefilter_expr(a(1))
+            ),
+            "matches" => {
+                let pattern = a(1).as_str().expect("matches pattern");
+                let flags = a(2).as_str().unwrap_or("");
+                format!(
+                    "Expr::Matches {{ subject: Box::new({}), pattern: super::pattern({pattern:?}, {flags:?}), base: None }}",
+                    self.prefilter_expr(a(0))
+                )
+            }
+            _ => "Expr::Unknown".to_owned(),
+        }
     }
 
     fn opt_expr(&mut self, value: Option<&Value>, lets: &[String]) -> String {
@@ -130,8 +295,8 @@ impl Compiler<'_> {
         let a = |i: usize| args.get(i).unwrap_or(&Value::Null);
         match op.as_str() {
             "f" => format!(
-                "{{ static PATH: std::sync::OnceLock<super::Path> = std::sync::OnceLock::new(); e.generated_field_path(PATH.get_or_init(|| super::path({:?}))) }}",
-                arg.as_str().expect("field path")
+                "e.generated_field_path({})",
+                path_code(arg.as_str().expect("field path"))
             ),
             "v" => {
                 let index = lets
@@ -180,8 +345,8 @@ impl Compiler<'_> {
                 )
             }
             "has" => format!(
-                "{{ static PATH: std::sync::OnceLock<super::Path> = std::sync::OnceLock::new(); Val::Bool(!e.generated_field_path(PATH.get_or_init(|| super::path({:?}))).is_null()) }}",
-                arg.as_str().expect("has path")
+                "Val::Bool(!e.generated_field_path({}).is_null())",
+                path_code(arg.as_str().expect("has path"))
             ),
             "in" => {
                 let subject = self.expr(a(0), lets);
@@ -209,9 +374,28 @@ impl Compiler<'_> {
                 let subject = self.expr(a(0), lets);
                 let pattern = a(1).as_str().expect("matches pattern");
                 let flags = a(2).as_str().unwrap_or("");
-                let base = a(0)["f"].as_str().unwrap_or("");
+                let base = a(0)["f"]
+                    .as_str()
+                    .and_then(|path| {
+                        let (prefix, last) = path.rsplit_once('.').map_or(("", path), |pair| pair);
+                        let field = match last {
+                            "body" | "raw_body" => "body_start",
+                            "text" => "start",
+                            "opener_text" => "opener_start",
+                            _ => return None,
+                        };
+                        Some(if prefix.is_empty() {
+                            field.to_owned()
+                        } else {
+                            format!("{prefix}.{field}")
+                        })
+                    })
+                    .map_or_else(
+                        || "None".to_owned(),
+                        |path| format!("Some({})", path_code(&path)),
+                    );
                 format!(
-                    "{{ static PATTERN: std::sync::OnceLock<super::Pattern> = std::sync::OnceLock::new(); e.generated_matches({subject}, PATTERN.get_or_init(|| super::pattern({pattern:?}, {flags:?}).expect(\"pinned pattern\")), {base:?}) }}"
+                    "{{ static PATTERN: std::sync::OnceLock<super::Pattern> = std::sync::OnceLock::new(); e.generated_matches({subject}, PATTERN.get_or_init(|| super::pattern({pattern:?}, {flags:?}).expect(\"pinned pattern\")), {base}) }}"
                 )
             }
             "len" | "trim_end" | "words" | "text_from" | "json_escape" | "lower" | "nfc"
@@ -271,9 +455,14 @@ impl Compiler<'_> {
             })
             .unwrap_or_default();
         let field = arg["field"].as_str().unwrap_or("");
+        let field = if field.is_empty() {
+            "&[]".to_owned()
+        } else {
+            path_code(field)
+        };
         let indexed = arg.get("key").is_none_or(item_only);
         format!(
-            "e.generated_lookup(GeneratedLookup {{ site: {site}, indexed: {indexed}, over: {over:?}, types: &[{types}], key: {key}, value: {value}, from: {from}, field: {field:?}, before: {}, after: {}, all: {} }})",
+            "e.generated_lookup(GeneratedLookup {{ site: {site}, indexed: {indexed}, over: {over:?}, types: &[{types}], key: {key}, value: {value}, from: {from}, field: {field}, before: {}, after: {}, all: {} }})",
             arg["before"] == true,
             arg["after"] == true,
             arg["all"] == true

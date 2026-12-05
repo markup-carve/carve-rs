@@ -19,6 +19,8 @@ fn main() {
     println!("cargo:rerun-if-changed=spec-data");
     println!("cargo:rerun-if-changed=spec-conformance/writer-escape-tables.json");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=build/lint_codegen.rs");
+    println!("cargo:rerun-if-changed=src/lint/data_interpreter.rs");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
     let [arena, owned, conv, view] = gen_ast(
         &load(&dir, "ast-schema.json"),
@@ -64,8 +66,7 @@ fn gen_lint_catalog(catalog: &Value) -> String {
     out
 }
 
-/// The lint model split for lazy compilation (carve#6487): what rule selection reads of each rule, the
-/// rule itself as JSON to parse when a document first needs it, and the rest of the model.
+/// Rule selection metadata comes from the same model as the generated rule functions.
 fn gen_lint_model(model: &Value) -> String {
     let names = |value: &Value| -> Vec<String> {
         value
@@ -77,11 +78,11 @@ fn gen_lint_model(model: &Value) -> String {
             .collect()
     };
     let mut out = String::from(
-        "/// (id, over, types, verbatim, the rule as JSON) of a rule of the lint model.\n\
-         pub(super) type RuleRow = (&'static str, Option<&'static str>, Option<&'static [&'static str]>, &'static [&'static str], &'static str);\n\n\
-         /// Each rule of the lint model, in order.\n\
+        "pub(super) type RuleRow = (&'static str, Option<&'static str>, Option<&'static [&'static str]>, &'static [&'static str]);\n\n\
          pub(super) const RULES: &[RuleRow] = &[\n",
     );
+    let mut text_rules = 0;
+    let mut text_bracket = true;
     for rule in model["rules"].as_array().into_iter().flatten() {
         let types = rule.get("types").map_or_else(
             || "None".to_owned(),
@@ -90,22 +91,29 @@ fn gen_lint_model(model: &Value) -> String {
         let over = rule["over"]
             .as_str()
             .map_or_else(|| "None".to_owned(), |over| format!("Some({over:?})"));
+        if over == "Some(\"inline\")"
+            && rule["types"]
+                .as_array()
+                .is_some_and(|types| types.iter().any(|kind| kind == "text"))
+        {
+            text_rules += 1;
+            text_bracket &= rule["when"]["contains"].as_array().is_some_and(|args| {
+                args.first().is_some_and(|first| first["f"] == "text")
+                    && args.get(1).is_some_and(|second| second == "[")
+            });
+        }
         let _ = writeln!(
             out,
-            "    ({:?}, {over}, {types}, &[{}], {:?}),",
+            "    ({:?}, {over}, {types}, &[{}]),",
             rule["id"].as_str().unwrap_or(""),
-            names(&rule["verbatim"]).join(", "),
-            rule.to_string()
+            names(&rule["verbatim"]).join(", ")
         );
-    }
-    let mut rest = model.clone();
-    if let Some(object) = rest.as_object_mut() {
-        object.remove("rules");
     }
     let _ = writeln!(
         out,
-        "];\n\n/// The lint model without its rules.\npub(super) const MODEL: &str = {:?};",
-        rest.to_string()
+        "];\npub(super) const VERBATIM_LEAVES: &[&str] = &[{}];\npub(super) const TEXT_NEEDS_BRACKET: bool = {};",
+        names(&model["verbatim_leaves"]).join(", "),
+        text_rules > 0 && text_bracket
     );
     out
 }

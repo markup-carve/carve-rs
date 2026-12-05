@@ -697,6 +697,8 @@ pub(super) fn pattern(text: &str, flags: &str) -> Option<Pattern> {
 
 #[derive(Debug)]
 pub(super) enum Expr {
+    /// An operator for which no sound bucket prefilter exists.
+    Unknown,
     Lit(Val<'static>),
     Field(Path),
     Var(usize),
@@ -1499,7 +1501,8 @@ pub(super) fn quick_tests(when: &Expr) -> Vec<usize> {
 /// Whether an expression reads records other than its own: a lookup, or a test over a list.
 fn scans(expr: &Expr) -> bool {
     match expr {
-        Expr::Lookup(_)
+        Expr::Unknown
+        | Expr::Lookup(_)
         | Expr::Some { .. }
         | Expr::Count { .. }
         | Expr::Find { .. }
@@ -1548,7 +1551,7 @@ fn scans(expr: &Expr) -> bool {
 /// Whether a test can neither set groups nor fill a `let`, so skipping it changes nothing later.
 fn stateless(expr: &Expr) -> bool {
     match expr {
-        Expr::Var(_) => false,
+        Expr::Unknown | Expr::Var(_) => false,
         Expr::Matches {
             subject, pattern, ..
         } => pattern.as_ref().is_none_or(|p| p.groups.is_empty()) && stateless(subject),
@@ -1788,6 +1791,19 @@ pub(super) struct Program {
     pub range_end: Option<GeneratedExpr>,
     pub each: Option<EachProgram>,
     pub entries: &'static [EntryProgram],
+    pub prefilter: fn() -> PrefilterBody,
+}
+
+pub(super) struct PrefilterEntry {
+    pub when: Option<Expr>,
+    pub quick: Vec<usize>,
+}
+
+pub(super) struct PrefilterBody {
+    pub when: Option<Expr>,
+    pub quick: Vec<usize>,
+    pub entries: Vec<PrefilterEntry>,
+    pub each_pattern: Option<Pattern>,
 }
 
 pub(super) struct GeneratedLookup {
@@ -1798,7 +1814,7 @@ pub(super) struct GeneratedLookup {
     pub key: Option<GeneratedExpr>,
     pub value: Option<GeneratedExpr>,
     pub from: Option<GeneratedExpr>,
-    pub field: &'static str,
+    pub field: &'static [Seg],
     pub before: bool,
     pub after: bool,
     pub all: bool,
@@ -1806,7 +1822,10 @@ pub(super) struct GeneratedLookup {
 
 #[allow(dead_code, unused_variables)]
 mod generated {
-    use super::{EachProgram, EntryProgram, Eval, GeneratedLookup, Program, Val, truth};
+    use super::{
+        Cmp, EachProgram, EntryProgram, Eval, Expr, GeneratedLookup, PrefilterBody, PrefilterEntry,
+        Program, Val, truth,
+    };
     include!(concat!(env!("OUT_DIR"), "/lint_rules_gen.rs"));
 }
 
@@ -2156,21 +2175,18 @@ impl<'a> Eval<'_, 'a> {
         &mut self,
         subject: GeneratedExpr,
         pattern: &Pattern,
-        base: &str,
+        base: Option<&[Seg]>,
     ) -> Val<'a> {
         let value = subject(self);
         let Some(haystack) = self.str_of(&value) else {
             return Val::Bool(false);
         };
-        let base = base_path(base);
         if pattern.strip_quotes && !haystack.contains('\n') {
             let (start, end) = strip_quotes(haystack);
             self.spans.clear();
             self.spans
                 .extend(pattern.groups.iter().map(|&(name, _)| (name, start, end)));
-            self.base = base
-                .as_ref()
-                .map_or(0, |path| self.number(&self.resolve(path)).max(0) as usize);
+            self.base = base.map_or(0, |path| self.number(&self.resolve(path)).max(0) as usize);
             return Val::Bool(true);
         }
         if !pattern.may_match(haystack) {
@@ -2189,9 +2205,7 @@ impl<'a> Eval<'_, 'a> {
                 self.spans.push((name, span.start(), span.end()));
             }
         }
-        self.base = base
-            .as_ref()
-            .map_or(0, |path| self.number(&self.resolve(path)).max(0) as usize);
+        self.base = base.map_or(0, |path| self.number(&self.resolve(path)).max(0) as usize);
         Val::Bool(true)
     }
 
@@ -2204,15 +2218,10 @@ impl<'a> Eval<'_, 'a> {
         };
         let sought = lookup.value.map_or(Val::Null, |value| value(self));
         let key = self.key_of(&sought);
-        let field = if lookup.field.is_empty() {
-            Box::default()
-        } else {
-            path(lookup.field)
-        };
         if lookup.indexed {
-            self.generated_indexed_lookup(&lookup, over, &key, &field)
+            self.generated_indexed_lookup(&lookup, over, &key, lookup.field)
         } else {
-            self.generated_scan_lookup(&lookup, over, &key, &field)
+            self.generated_scan_lookup(&lookup, over, &key, lookup.field)
         }
     }
 
@@ -2779,6 +2788,7 @@ impl<'a> Eval<'_, 'a> {
 
     pub fn value(&mut self, expr: &Expr) -> Val<'a> {
         match expr {
+            Expr::Unknown => Val::Null,
             Expr::Lit(value) => value.clone(),
             Expr::Field(path) => self.resolve(path),
             Expr::Var(index) => self.variable(*index),
