@@ -64,6 +64,7 @@ pub use render_view::render_view;
 pub(crate) mod standard;
 pub mod stream;
 pub mod streaming;
+mod tree_read;
 pub mod writer;
 
 pub use crate::ast::owned::Document;
@@ -104,7 +105,7 @@ pub use info::{
     NODE_TYPES, NodeTypes, Position, SPEC_VERSION, SpecVersion, VERSION, heading_id, position_of,
 };
 pub use migrate::{MigrateOptions, Migrated, migrate_tree};
-pub use patch::{apply_patch, diff_tree, source_fingerprint, tree_fingerprint};
+pub use patch::{PatchOptions, apply_patch, diff_tree, source_fingerprint, tree_fingerprint};
 pub use prepared_lint::{LintArgument, PreparedLint, prepare_lint};
 pub use record::{Assessment, Entry, IncludedBy, Range};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
@@ -112,6 +113,9 @@ pub use record_code::RecordCode;
 pub use record_codes::DiagnosticCode;
 pub use stream::{StreamOutcome, try_render_html_streaming};
 pub use streaming::{StreamingSession, StreamingSnapshot};
+pub use tree_read::{
+    TreeReadOptions, decode_tree, decode_tree_with, validate_tree, validate_tree_with,
+};
 pub use writer::{CarveWriter, HtmlWriter, WriteOptions, Writer, Writers, Written};
 
 #[cfg(test)]
@@ -455,7 +459,15 @@ impl Tree {
     /// Reads JSON text; a bare tree keeps the text as its wire form, an
     /// envelope keeps its `document` with the envelope's declarations lifted.
     fn read(json: &str, top: Option<String>) -> Result<Self, Error> {
-        let (document, wire) = crate::reader::read_tree_json(json)?.into_parts();
+        Self::read_with(json, top, &[])
+    }
+
+    fn read_with(
+        json: &str,
+        top: Option<String>,
+        extensions: &[extension::ExtensionDeclaration],
+    ) -> Result<Self, Error> {
+        let (document, wire) = crate::reader::read_tree_json_with(json, extensions)?.into_parts();
         // C2-A-044: a NUL escape keeps the replaced wire form, not the input text.
         let nul = json.contains("\\u0000");
         let value = if nul {
@@ -2228,62 +2240,6 @@ pub fn encode_envelope(tree: &Tree) -> String {
         r#"{{"astVersion":{version}{extensions},"document":{}}}"#,
         tree.json()
     )
-}
-
-/// `decodeTree`: reads the JSON text of a 2.0 tree or envelope (C2-A-188).
-///
-/// # Errors
-///
-/// [`Error::Tree`] for a tree the schema or the reader refuses.
-pub fn decode_tree(json: &str) -> Result<Tree, Error> {
-    decode_tree_with(json, TreeReadOptions::default())
-}
-
-/// Optional sidecar passed to a tree reader (C2-T-005, C2-A-203).
-#[derive(Debug, Clone, Copy, Default)]
-#[non_exhaustive]
-pub struct TreeReadOptions<'a> {
-    /// Annotation ranges to check against this tree.
-    pub annotations: Option<&'a Value>,
-}
-
-/// Reads a tree and optionally checks its annotation ranges.
-///
-/// # Errors
-///
-/// [`Error::Tree`] for a refused tree or sidecar.
-pub fn decode_tree_with(json: &str, options: TreeReadOptions<'_>) -> Result<Tree, Error> {
-    let tree = Tree::read(json, None)?;
-    if let Some(annotations) = options.annotations {
-        let root: Value = deep_json(tree.json())
-            .map_err(|e: serde_json::Error| crate::reader::TreeError::Json(e.to_string()))?;
-        crate::reader::check_annotations(&root, annotations)?;
-    }
-    Ok(tree)
-}
-
-/// `validateTree`: runs the reader checks on a tree (C2-A-188).
-///
-/// # Errors
-///
-/// [`Error::Tree`] for the refusal.
-pub fn validate_tree(tree: &Tree) -> Result<(), Error> {
-    validate_tree_with(tree, TreeReadOptions::default())
-}
-
-/// Validates a tree and optionally checks its annotation ranges.
-///
-/// # Errors
-///
-/// [`Error::Tree`] for a refused tree or sidecar.
-pub fn validate_tree_with(tree: &Tree, options: TreeReadOptions<'_>) -> Result<(), Error> {
-    crate::reader::read_tree_json(tree.json())?;
-    if let Some(annotations) = options.annotations {
-        let root: Value = deep_json(tree.json())
-            .map_err(|e: serde_json::Error| crate::reader::TreeError::Json(e.to_string()))?;
-        crate::reader::check_annotations(&root, annotations)?;
-    }
-    Ok(())
 }
 
 /// Validates a version-2 source-layout record independently of a tree (C2-L-058).
