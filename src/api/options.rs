@@ -177,17 +177,13 @@ fn from_json_in(
     out.lint.includes.clone_from(&out.options.includes);
     out.lint.heading_ids = out.options.heading_ids;
     out.lint.extensions.clone_from(&out.extensions);
-    out.write.render = out.options.clone();
     // The host of the call claims every enabled extension; the writer reads back tabs alone.
     let tabs = |name: &&String| matches!(name.as_str(), "carve.tabs" | "carve.tab");
     out.write.extensions = out.extensions.iter().filter(tabs).cloned().collect();
-    out.format = FormatOptions {
-        align_tables: out.write.align_tables,
-        normalize: out.write.normalize,
-        extensions: out.extensions.clone(),
-        heading_ids: out.options.heading_ids,
-        includes: out.options.includes.clone(),
-    };
+    out.format.align_tables = out.write.align_tables;
+    out.format.extensions.clone_from(&out.extensions);
+    out.format.heading_ids = out.options.heading_ids;
+    out.format.includes.clone_from(&out.options.includes);
     Ok(out)
 }
 
@@ -441,7 +437,7 @@ fn boolean_slot<'o>(out: &'o mut CallOptions, name: &str) -> Option<&'o mut bool
         "sourceLines" => &mut o.source_lines,
         "strictLosses" => &mut o.strict_losses,
         "alignTables" => &mut out.write.align_tables,
-        "normalize" => &mut out.write.normalize,
+        "normalize" => &mut out.format.normalize,
         "upgrade" => &mut out.lint.upgrade,
         "listTable" => &mut out.list_table,
         _ => return None,

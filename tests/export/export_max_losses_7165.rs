@@ -76,12 +76,8 @@ fn export_to_returns_the_capped_record() {
 #[test]
 fn the_writer_keeps_every_loss() {
     let opts = {
-        let mut value = api::WriteOptions::default();
-        value.render = {
-            let mut value = Options::default();
-            value.max_losses = 0;
-            value
-        };
+        let mut value = ExportOptions::default();
+        value.max_losses = 0;
         value
     };
     let written = api::Carve::default()

@@ -1,6 +1,7 @@
 //! The 0.2 command-line contract in spec/0.2/tooling.md.
 use carve::api::{
-    self, Carve, Entry, ImportOptions, LintOptions, LossOptions, Options, WriteOptions,
+    self, Carve, Entry, FormatOptions, ImportOptions, LintOptions, LossOptions, Options,
+    WriteOptions,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -1440,7 +1441,7 @@ fn formatted(
     extensions: &[String],
 ) -> Result<(String, String), i32> {
     let host = &standard.host;
-    let mut settings = WriteOptions::default();
+    let mut settings = FormatOptions::default();
     settings.align_tables = bool_value(args, "align-tables", false);
     settings.normalize = bool_value(args, "normalize", false);
     settings.extensions = extensions.to_vec();
@@ -1454,7 +1455,8 @@ fn formatted(
     };
     let after = if bool_value(args, "from-ast", false) {
         let tree = standard.decode_tree(&before)?;
-        host.write(&tree, &settings).map_err(api_fail)?
+        host.write(&tree, &WriteOptions::from(&settings))
+            .map_err(api_fail)?
     } else {
         host.format(bytes, &settings).map_err(api_fail)?
     };
@@ -1647,13 +1649,11 @@ fn render_file(
     let write = |target: &str| {
         let mut writer_render = opts.clone();
         writer_render.strict_losses = false;
-        host.write_to(target, resolved_tree.unwrap(), &{
-            let mut write_options = WriteOptions::default();
-            write_options.render = writer_render;
-            write_options.ansi_colors = value(args, "color").and_then(Value::as_bool);
-            write_options
-        })
-        .map_err(api_fail)
+        let mut export = carve::export::ExportOptions::from_render(&writer_render);
+        export.use_colors = value(args, "color").and_then(Value::as_bool) != Some(false);
+        export.roundtrip = writer_render.roundtrip;
+        host.write_to(target, resolved_tree.unwrap(), &export)
+            .map_err(api_fail)
     };
     let written = target.map(write).transpose()?;
     let (retained, suppressed, lost) =

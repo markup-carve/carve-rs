@@ -8,25 +8,23 @@ use crate::options::HeadingIds;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// The options every writer takes. `align_tables` and `normalize` are the
-/// format options of `data/options.json`; `render` holds the render options a
-/// writer such as HTML reads.
+/// The options of a supplied-tree writer.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct WriteOptions {
     /// Align table columns in the written source.
     pub align_tables: bool,
-    /// Ignore authored layout while writing.
-    pub normalize: bool,
-    /// Options passed to the HTML renderer.
-    pub render: Options,
-    /// ANSI export only: false keeps terminal layout without SGR sequences.
-    pub ansi_colors: Option<bool>,
     /// The standard extensions the Carve writer enables, by name (`carve.tabs`).
     pub extensions: Vec<String>,
     /// The sidecar returned with the tree (C2-L-004), as its JSON value. The
-    /// Carve writer reads its spellings (C2-W-083); `normalize` ignores it.
+    /// Carve writer reads its spellings (C2-W-083).
     pub layout: Option<serde_json::Value>,
+}
+
+impl WriteOptions {
+    pub(crate) fn is_default(&self) -> bool {
+        !self.align_tables && self.extensions.is_empty() && self.layout.is_none()
+    }
 }
 
 /// Settings accepted by source formatting (C2-H-137). Render-only settings
@@ -68,19 +66,54 @@ impl TryFrom<&WriteOptions> for FormatOptions {
     type Error = Error;
 
     fn try_from(options: &WriteOptions) -> Result<Self, Self::Error> {
-        if options.render.profile != crate::options::Profile::default() {
-            return Err(Error::option("profile", "not an option of format"));
-        }
-        if !options.render.id_prefix.is_empty() {
-            return Err(Error::option("idPrefix", "not an option of format"));
+        if options.layout.is_some() {
+            return Err(Error::option("layout", "not an option of format"));
         }
         Ok(Self {
             align_tables: options.align_tables,
-            normalize: options.normalize,
+            normalize: false,
             extensions: options.extensions.clone(),
-            heading_ids: options.render.heading_ids,
-            includes: options.render.includes.clone(),
+            heading_ids: HeadingIds::default(),
+            includes: None,
         })
+    }
+}
+
+impl From<&FormatOptions> for WriteOptions {
+    fn from(options: &FormatOptions) -> Self {
+        Self {
+            align_tables: options.align_tables,
+            extensions: options.extensions.clone(),
+            layout: None,
+        }
+    }
+}
+
+/// Stage-specific settings for a named writer target.
+pub enum WriteTargetOptions<'a> {
+    /// Settings for the Carve tree writer and host-registered writers.
+    Tree(&'a WriteOptions),
+    /// Settings for HTML rendering.
+    Html(&'a Options),
+    /// Settings for Markdown, plain-text or ANSI export.
+    Export(&'a crate::export::ExportOptions),
+}
+
+impl<'a> From<&'a WriteOptions> for WriteTargetOptions<'a> {
+    fn from(options: &'a WriteOptions) -> Self {
+        Self::Tree(options)
+    }
+}
+
+impl<'a> From<&'a Options> for WriteTargetOptions<'a> {
+    fn from(options: &'a Options) -> Self {
+        Self::Html(options)
+    }
+}
+
+impl<'a> From<&'a crate::export::ExportOptions> for WriteTargetOptions<'a> {
+    fn from(options: &'a crate::export::ExportOptions) -> Self {
+        Self::Export(options)
     }
 }
 
@@ -119,7 +152,13 @@ impl Writer for HtmlWriter {
     }
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
-        let rendered = super::render_tree_with_diagnostics(tree, &opts.render)?;
+        if !opts.is_default() {
+            return Err(Error::option(
+                "options",
+                "HTML does not read tree writer settings",
+            ));
+        }
+        let rendered = super::render_tree_with_diagnostics(tree, &Options::default())?;
         Ok(Written {
             output: rendered.html,
             diagnostics: rendered.diagnostics,
@@ -141,7 +180,7 @@ impl Writer for CarveWriter {
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
         check_extensions(&opts.extensions)?;
-        let mut settings = crate::write::Settings {
+        let settings = crate::write::Settings {
             align_tables: opts.align_tables,
             extensions: opts.extensions.clone(),
             layout: None,
@@ -152,12 +191,6 @@ impl Writer for CarveWriter {
             parsed_source: false,
         }
         .with_layout(opts.layout.as_ref());
-        // C2-W-127: `normalize` writes as if there were no sidecar, but the authored-block fallback of C2-W-088 still
-        // reads its source.
-        if opts.normalize {
-            settings.layout = None;
-            settings.fallback_source = settings.source.take();
-        }
         // A tree from this engine's parse is already normalized. Its typed
         // view needs no JSON wire copy or scan of normalization facts.
         if tree.resolved_heading_ids().is_some()

@@ -155,8 +155,8 @@ The flags below were in the 0.1 `carve` command and have no row in [`spec/0.2/UP
 | 0.1 flag | 0.2 |
 |---|---|
 | `--html`, `--markdown`, `--md`, `--plain`, `--plain-text`, `--ansi` | `render --to html\|markdown\|plain\|ansi` |
-| Profile-aware plain and ANSI export | Set `ExportOptions::profile` or `WriteOptions::render.profile`; `render --to plain\|ansi --profile minimal` preserves degraded text such as `[img: a]` |
-| ANSI renderer without colors | Set `ExportOptions::use_colors` to `false`, `WriteOptions::ansi_colors` to `Some(false)`, or use `render --to ansi --no-color` |
+| Profile-aware plain and ANSI export | Set `ExportOptions::profile`; `render --to plain\|ansi --profile minimal` preserves degraded text such as `[img: a]` |
+| ANSI renderer without colors | Set `ExportOptions::use_colors` to `false`, or use `render --to ansi --no-color` |
 | `--carve`, `--to carve` | `carve fmt` writes Carve source; `carve flatten` writes it with includes expanded |
 | `--interactive` | `render --mode interactive` (the default); `--mode static` replaces `--static` |
 | `--max-depth`, `--max-bytes` (render, fmt, flatten, lint) | gone: the command uses the include limits of `data/limits.json`, 16 levels and 8 MiB. A library host lowers them with `Includes::depth` and `Includes::bytes` |
@@ -256,3 +256,33 @@ These inputs are the 0.2 sources that the upgrade rows give for the 0.1.14 test 
 - A list in a description starts at its marker, not at the description's content column. In `:: t\n:  [^f]: note\n\n    - nested\ntail\n` the list started at line 4, column 4, offset 23; in 0.2 at column 5, offset 24. The end stays at offset 37 (C2-A-148).
 - A supplied tree with an invalid attribute key is refused. A paragraph with the keys `bad name`, `=breakout` and `data-ok` rendered `<p data-ok="1">x</p>`; `render --from-ast` refuses it with `ast-json-invalid` at `/children/0/attrs/keyValues/0/0` (C2-A-035, C2-A-188).
 - A supplied tree deeper than 200 block or inline levels is refused before any writer runs: `carve[ast-json-invalid]: reader at : tree nesting exceeds 200 levels`, for every `--to` target. 0.1.14 rendered 448-deep trees in its non-HTML writers and 201-deep trees as HTML (C2-A-171).
+
+## Rust writer settings in the 0.2 patch series
+
+The 0.2.0 Rust API put source formatting, tree writing, HTML rendering and export settings into `WriteOptions`. The approved 0.2 patch split makes the stage explicit. For example:
+
+Before:
+
+```rust
+let mut options = carve::api::WriteOptions::default();
+options.normalize = true;
+let source = host.format(input, &options)?;
+options.render.profile = carve::options::Profile::Minimal;
+let html = host.write_to("html", &tree, &options)?;
+```
+
+After:
+
+```rust
+let mut format = carve::api::FormatOptions::default();
+format.normalize = true;
+let source = host.format(input, &format)?;
+let mut render = carve::api::Options::default();
+render.profile = carve::options::Profile::Minimal;
+let html = host.write_to("html", &tree, &render)?;
+let mut export = carve::export::ExportOptions::default();
+export.profile = carve::options::Profile::Minimal;
+let plain = host.write_to("plain", &tree, &export)?;
+```
+
+`Carve::write` takes `WriteOptions` for a supplied tree. `normalize` applies only to `format`; `write` always uses the supplied tree and optional layout sidecar. A named target refuses settings from a different stage.

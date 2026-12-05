@@ -337,12 +337,8 @@ fn the_html_writer_renders_the_tree() {
 fn the_html_writer_reports_strict_render_losses_as_errors() {
     let tree = api::parse("[a](javascript:x)", &opts()).unwrap();
     let options = {
-        let mut value = WriteOptions::default();
-        value.render = {
-            let mut value = opts();
-            value.strict_losses = true;
-            value
-        };
+        let mut value = opts();
+        value.strict_losses = true;
         value
     };
     let written = Carve::new().write_to("html", &tree, &options).unwrap();

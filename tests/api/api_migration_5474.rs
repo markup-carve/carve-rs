@@ -1,6 +1,6 @@
 use carve::api::{
-    self, Carve, ImportFormat, ImportOptions, Includes, LossOptions, MigrateOptions, Options,
-    WriteOptions,
+    self, Carve, FormatOptions, ImportFormat, ImportOptions, Includes, LossOptions, MigrateOptions,
+    Options,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -118,15 +118,20 @@ fn explicit_non_html_import_refuses_html_only_budgets() {
 
 #[test]
 fn internal_formatting_keeps_positions_when_parse_returns_omit_them() {
-    let mut options = WriteOptions::default();
-    options.render.includes = Some(Includes::new(Arc::new(|_| {
+    let mut options = FormatOptions::default();
+    options.includes = Some(Includes::new(Arc::new(|_| {
         Ok((b"included\n".to_vec(), "x".to_string()))
     })));
     let input = "# Header\n\n{{include x}}\n\n1. item\n";
     let expected = Carve::default()
         .format(input, &options)
         .expect("valid format");
-    options.render.positions = false;
+    let mut parse_options = Options::default();
+    parse_options.positions = false;
+    let parsed = Carve::default()
+        .parse(input, &parse_options)
+        .expect("valid parse");
+    assert!(!api::encode_tree(&parsed).contains("\"pos\""));
     let got = Carve::default()
         .format(input, &options)
         .expect("valid format");

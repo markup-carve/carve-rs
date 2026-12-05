@@ -6,7 +6,7 @@
 use crate::holds;
 
 use carve::api::{
-    self, Carve, EncodeOptions, Entry, Error, Options, Profile, WriteOptions, Written,
+    self, Carve, EncodeOptions, Entry, Error, FormatOptions, Options, WriteOptions, Written,
 };
 use holds::{Gate, Holds};
 use serde_json::Value;
@@ -38,7 +38,6 @@ fn options(v: &Value) -> WriteOptions {
     let mut o = {
         let mut value = WriteOptions::default();
         value.align_tables = v["alignTables"] == true;
-        value.normalize = v["normalize"] == true;
         value
     };
     o.extensions = v["extensions"]
@@ -48,14 +47,16 @@ fn options(v: &Value) -> WriteOptions {
         .filter_map(Value::as_str)
         .map(str::to_string)
         .collect();
-    if v["profile"] == "comment" {
-        o.render = {
-            let mut value = Options::default();
-            value.profile = Profile::Comment;
-            value
-        };
-    }
     o
+}
+
+fn format_options(v: &Value) -> FormatOptions {
+    let write = options(v);
+    let mut format = FormatOptions::default();
+    format.align_tables = write.align_tables;
+    format.normalize = v["normalize"] == true;
+    format.extensions = write.extensions;
+    format
 }
 
 fn entry_agrees(want: &Value, got: &Entry) -> bool {
@@ -264,15 +265,21 @@ fn writer_clause_cases() {
             }
             Some("format") => {
                 let input = c["input"].as_str().unwrap_or("");
-                if c["options"].get("headingShift").is_some() {
+                if c["options"].get("headingShift").is_some()
+                    || c["options"].get("profile").is_some()
+                {
                     // C2-T-005: a render option has no typed format field; the JSON boundary refuses it.
                     boundary_refusal(c, input, &mut problems);
                 } else if expected.get("refusal").is_some() {
-                    refusal(expected, &carve.format(input, &opts), &mut problems);
+                    refusal(
+                        expected,
+                        &carve.format(input, &format_options(&c["options"])),
+                        &mut problems,
+                    );
                 } else {
                     written(
                         expected,
-                        &carve.format_with_diagnostics(input, &opts),
+                        &carve.format_with_diagnostics(input, &format_options(&c["options"])),
                         &mut problems,
                     );
                 }
@@ -300,7 +307,7 @@ fn writer_examples() {
         let mut problems = Vec::new();
         written(
             &e["expected"],
-            &carve.format_with_diagnostics(input, &options(&e["options"])),
+            &carve.format_with_diagnostics(input, &format_options(&e["options"])),
             &mut problems,
         );
         if let Some(carve) = e["expected"]["carve"].as_str()

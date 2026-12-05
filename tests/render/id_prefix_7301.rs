@@ -85,17 +85,15 @@ fn non_html_json_exports_refuse_the_option() {
 
 #[test]
 fn typed_non_html_writers_refuse_the_option() {
-    use carve::api::{Carve, WriteOptions};
+    use carve::api::Carve;
     let host = Carve::new();
     let tree = carve::api::parse("# H\n", &Options::default()).unwrap();
-    let mut options = WriteOptions::default();
-    options.render.id_prefix = "u-".into();
+    let mut options = Options::default();
+    options.id_prefix = "u-".into();
     for target in ["carve", "markdown", "plain", "ansi"] {
         let error = host.write_to(target, &tree, &options).unwrap_err();
-        assert!(error.to_string().contains("idPrefix"), "{target}: {error}");
+        assert!(error.to_string().contains("options"), "{target}: {error}");
     }
-    let error = host.format("# H\n", &options).unwrap_err();
-    assert!(error.to_string().contains("idPrefix"), "{error}");
     let html = host.write_to("html", &tree, &options).unwrap().output;
     assert!(html.contains("id=\"u-H\""), "{html}");
 }
