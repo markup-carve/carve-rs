@@ -765,7 +765,7 @@ impl crate::html::ExtensionHook for Host<'_> {
                 captioned,
             };
             return Some(
-                super::img_fence::render(node, &|n| cx.attributes(n)).ok_or_else(|| {
+                super::img_fence::render(node, &|n| cx.attributes_on(n, "img")).ok_or_else(|| {
                     self.failed.borrow_mut().push(name.to_string());
                 }),
             );
