@@ -559,7 +559,14 @@ fn item_only(value: &Value) -> bool {
                     .as_str()
                     .is_some_and(|field| field == "item" || field.starts_with("item."));
             }
-            if name == "v" || name == "run" || name == "lookup" || name == "match" {
+            if name == "lookup" {
+                // A first-match lookup ignores its placement. A relative lookup
+                // needs an explicit candidate-only `from`: the default reads the
+                // outer subject and cannot be shared in the outer index.
+                let relative = value["before"] == true || value["after"] == true;
+                return (!relative || value.get("from").is_some()) && item_only(value);
+            }
+            if name == "v" || name == "run" || name == "match" {
                 return false;
             }
             item_only(value)
