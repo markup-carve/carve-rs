@@ -97,9 +97,8 @@ impl Writer for CarveWriter {
             settings.layout = None;
             settings.fallback_source = settings.source.take();
         }
-        // A tree from this engine's parse is already a checked owned tree.
-        // Rebuild its arena view for the typed writer, avoiding the JSON wire
-        // copy and its per-field lookups on a direct parse plus write call.
+        // A tree from this engine's parse is already normalized. Its typed
+        // view needs no JSON wire copy or scan of normalization facts.
         if tree.resolved_heading_ids().is_some()
             && settings.layout.is_none()
             && opts.extensions.is_empty()
@@ -109,6 +108,19 @@ impl Writer for CarveWriter {
             let pool = crate::write::Pool::new();
             let (output, diagnostics) =
                 crate::write::write_view(crate::view::V::Doc(&document), &pool, &settings);
+            return Ok(Written {
+                output,
+                diagnostics,
+            });
+        }
+        let arena = crate::Arena::new();
+        let document = tree.document().in_arena(&arena);
+        let view = crate::view::V::Doc(&document);
+        let facts = crate::write::JsonFacts::of_view(view);
+        if !facts.needs_normalizing() {
+            let pool = crate::write::Pool::new();
+            let (output, diagnostics) =
+                crate::write::write_owned_view(view, &pool, &settings, facts);
             return Ok(Written {
                 output,
                 diagnostics,

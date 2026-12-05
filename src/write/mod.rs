@@ -845,6 +845,39 @@ impl JsonFacts {
         facts
     }
 
+    /// Gather writer facts from an owned tree without constructing its JSON form.
+    pub(crate) fn of_view(doc: V<'_>) -> Self {
+        let mut facts = Self::of_parts();
+        let mut pending = vec![doc];
+        while let Some(value) = pending.pop() {
+            facts.estimate = facts.estimate.saturating_add(
+                value
+                    .as_str()
+                    .map_or(2, |text| text.len().saturating_mul(2).saturating_add(2)),
+            );
+            if let Some(items) = value.as_array() {
+                if !facts.adjacent_plain_text {
+                    let nodes: Vec<_> = items.iter().collect();
+                    facts.adjacent_plain_text = nodes.windows(2).any(|pair| {
+                        pair.iter().all(|node| {
+                            node.ty().as_str() == Some("text") && node.get("attrs").is_none()
+                        })
+                    });
+                }
+                pending.extend(items.iter());
+            } else if value.is_object() {
+                facts.read(value);
+                value.each(&mut |_, child| pending.push(child));
+            }
+        }
+        facts
+    }
+
+    /// Whether a supplied tree needs the writer's mutable normalization pass.
+    pub(crate) const fn needs_normalizing(&self) -> bool {
+        self.attribute_lines || self.adjacent_plain_text || self.spaced_text
+    }
+
     fn visit(&mut self, value: &Value) -> usize {
         match value {
             Value::String(s) => s.len().saturating_mul(2).saturating_add(2),
@@ -1505,6 +1538,22 @@ pub(crate) fn write_view<'t>(
     write_trimmed(doc, pool, settings, None, None)
 }
 
+/// A checked owned tree with facts gathered from its typed view.
+pub(crate) fn write_owned_view<'t>(
+    doc: V<'t>,
+    pool: &'t Pool,
+    settings: &Settings,
+    facts: JsonFacts,
+) -> (String, Vec<Entry>) {
+    let (source, entries) = write_trimmed(doc, pool, settings, None, Some(&facts));
+    if entries.iter().any(|entry| entry.code == "writer-refused") {
+        let value = doc.to_value();
+        (source, report_nested_empty_captions(&value, entries))
+    } else {
+        (source, entries)
+    }
+}
+
 /// [`write_view`] with the length of the source the tree was read from, which sizes the repair budget.
 /// `facts` are those of `doc` where it is a JSON value.
 fn write_trimmed<'t>(
@@ -1594,7 +1643,10 @@ fn write_tree<'t>(
     facts: Option<&JsonFacts>,
 ) -> (String, Vec<Entry>) {
     // A parse gives no such slot.
-    let may_flatten = !matches!(doc, V::Doc(_)) && facts.is_none_or(|f| f.block_slots);
+    let may_flatten = match facts {
+        Some(facts) => facts.block_slots,
+        None => !matches!(doc, V::Doc(_)),
+    };
     let flat = may_flatten.then(|| flatten::flatten(doc, pool)).flatten();
     // The facts of `doc` are not those of its copy.
     let facts = facts.filter(|_| flat.is_none());

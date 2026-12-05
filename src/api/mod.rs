@@ -54,6 +54,7 @@ mod options;
 mod patch;
 pub mod prosemirror;
 mod record;
+mod record_codes;
 mod render_diff;
 pub(crate) mod render_view;
 pub use render_diff::render_diff;
@@ -101,6 +102,8 @@ pub use info::{
 pub use migrate::{MigrateOptions, Migrated, migrate_tree_with};
 pub use patch::{apply_patch, diff_tree, source_fingerprint, tree_fingerprint};
 pub use record::{Assessment, Entry, IncludedBy, Range};
+pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
+pub use record_codes::DiagnosticCode;
 pub use stream::{StreamOutcome, try_render_html_streaming};
 pub use streaming::{StreamingSession, StreamingSnapshot};
 pub use writer::{CarveWriter, HtmlWriter, WriteOptions, Writer, Writers, Written};
