@@ -33,7 +33,7 @@ impl Carve {
         let input = input.into();
         super::check_length(input.len(), opts)?;
         let source_len = input.len();
-        let tree = self.parse(input, opts)?;
+        let tree = self.parse_claiming(input, opts)?.tree;
         self.render_view_tree_inner(&tree, opts, source_len)
     }
 

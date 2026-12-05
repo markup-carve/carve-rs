@@ -73,7 +73,12 @@ impl StreamingSession {
         self.tail.extend_from_slice(bytes);
         let raw = self.advance_syntax();
         let next_tree = if self.global_syntax || !self.can_retain() {
-            super::parse(self.source.as_slice(), &self.options)?
+            super::parse_collecting(
+                super::Input::Bytes(self.source.as_slice()),
+                &self.options,
+                &mut Vec::new(),
+            )?
+            .0
         } else {
             self.resolve_retained(raw)
         };
@@ -83,7 +88,7 @@ impl StreamingSession {
         let changed = changed_indexes(&self.block_values, &next_values);
         self.block_values = next_values;
         self.current = StreamingSnapshot {
-            tree: next_tree,
+            tree: next_tree.with_positions(self.options.positions)?,
             html,
             changed,
         };

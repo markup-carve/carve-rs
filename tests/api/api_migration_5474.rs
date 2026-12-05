@@ -133,3 +133,28 @@ fn internal_formatting_keeps_positions_when_parse_returns_omit_them() {
     assert_eq!(got, expected);
     assert!(got.contains("1. item"));
 }
+
+#[test]
+fn render_view_keeps_source_origins_when_parse_positions_are_off() {
+    let mut options = Options::default();
+    options.positions = false;
+    let view = Carve::default()
+        .render_view("{$v}: X\n\n{{ $v }}\n", &options)
+        .expect("valid render view");
+    assert_eq!(view["children"][1]["origin"]["use"]["startLine"], 3);
+}
+
+#[test]
+fn streaming_snapshots_omit_positions_on_both_parse_paths() {
+    let mut options = Options::default();
+    options.positions = false;
+    let mut session = api::StreamingSession::new(options.clone()).expect("valid session");
+    let retained = session.append("abc\n\n").expect("valid append");
+    assert!(!api::encode_tree(&retained.tree).contains("\"pos\""));
+    let full = session
+        .append("{$v}: X\n\n{{ $v }}\n")
+        .expect("valid append");
+    assert!(!api::encode_tree(&full.tree).contains("\"pos\""));
+    let fresh = api::parse("abc\n\n{$v}: X\n\n{{ $v }}\n", &options).expect("valid parse");
+    assert_eq!(api::encode_tree(&full.tree), api::encode_tree(&fresh));
+}
