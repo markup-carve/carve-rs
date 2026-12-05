@@ -155,6 +155,34 @@ pub fn int<'t>(n: impl Into<V<'t>>, field: &str) -> Option<i64> {
 
 pub fn has<'t>(n: impl Into<V<'t>>, field: &str) -> bool {
     let n: V<'t> = n.into();
+    if let V::Node(node) = n {
+        match field {
+            "attrs" => return node.attrs().is_some(),
+            "children" => return node.children().is_some(),
+            "caption" => return caption(n).is_some(),
+            "title" | "short" | "fallback" | "pairs" | "base" | "annotation"
+            | "longDescription" => return lists::get(node, field).is_some(),
+            "key" | "src" | "alt" | "role" | "label" | "tocTarget" | "groupLabel" | "align"
+            | "valign" | "span" => return scalars::text(node, field).is_some(),
+            "decorative" => return scalars::boolean(node, field).is_some(),
+            "rowHeadColumns" => return scalars::integer(node, field).is_some(),
+            "task" => {
+                return matches!(node, crate::ast::Node::ListItem(item) if item.task.is_some());
+            }
+            "slots" => {
+                return match node {
+                    crate::ast::Node::BlockExtension(item) => {
+                        item.slots.is_some_and(|value| !value.is_null())
+                    }
+                    crate::ast::Node::InlineExtension(item) => {
+                        item.slots.is_some_and(|value| !value.is_null())
+                    }
+                    _ => false,
+                };
+            }
+            _ => {}
+        }
+    }
     n.get(field).is_some_and(|v| !v.is_null())
 }
 

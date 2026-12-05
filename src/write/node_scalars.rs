@@ -53,6 +53,31 @@ fn other_text<'a>(node: &'a Node<'a>, field: &str) -> Option<&'a str> {
         .or_else(|| other_text_b(node, field))
         .or_else(|| other_text_c(node, field))
         .or_else(|| other_text_d(node, field))
+        .or_else(|| table_or_form(node, field))
+}
+
+fn table_or_form<'a>(node: &'a Node<'a>, field: &str) -> Option<&'a str> {
+    match field {
+        "form" => match node {
+            Node::Comment(n) => Some(n.form.as_str()),
+            _ => None,
+        },
+        "align" => match node {
+            Node::TableCell(n) => n.align.map(crate::ast::TableCellAlign::as_str),
+            Node::TableColumn(n) => n.align.map(crate::ast::TableColumnAlign::as_str),
+            _ => None,
+        },
+        "valign" => match node {
+            Node::TableCell(n) => n.valign.map(crate::ast::TableCellValign::as_str),
+            Node::TableColumn(n) => n.valign.map(crate::ast::TableColumnValign::as_str),
+            _ => None,
+        },
+        "span" => match node {
+            Node::TableCell(n) => n.span.map(crate::ast::TableCellSpan::as_str),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn other_text_a<'a>(node: &'a Node<'a>, field: &str) -> Option<&'a str> {
