@@ -702,7 +702,10 @@ fn claim_opener(
 impl Carve {
     pub(crate) fn render_block_fragments(&self, tree: &Tree, opts: &Options) -> Vec<String> {
         let arena = Arena::new();
-        let doc = tree.document().in_arena(&arena);
+        let mut doc = tree.document().in_arena(&arena);
+        crate::heading_shift::apply(doc.children, opts.heading_shift);
+        let _snippets = crate::expand_tree(&mut doc, opts, &arena, &mut Vec::new());
+        let _files = crate::resolve_tree(&mut doc, opts, &arena);
         if self.plain() {
             return crate::html::render_block_fragments(&doc, opts, None);
         }

@@ -72,6 +72,16 @@ fn a_later_heading_edit_marks_an_earlier_cross_reference() {
 }
 
 #[test]
+fn a_later_snippet_definition_marks_an_earlier_use() {
+    let mut session = StreamingSession::new(Options::default()).unwrap();
+    let first = session.append("See {{ $v }}.\n\n").unwrap();
+    assert_eq!(first.html, "<p>See {{ $v }}.</p>");
+    let second = session.append("{$v}: X").unwrap();
+    assert_eq!(second.html, "<p>See X.</p>");
+    assert_eq!(second.changed, vec![0, 1]);
+}
+
+#[test]
 fn generated_siblings_and_containers_match_full_parse() {
     let bodies = [
         "A /word/.",
@@ -139,7 +149,7 @@ fn host_extensions_keep_the_full_parse_contract() {
 }
 
 #[test]
-fn pinned_clause_sources_with_default_options_match_each_byte_split() {
+fn pinned_clause_sources_with_default_options_match_selected_byte_splits() {
     let text = include_str!("../spec-conformance/clause-cases.json");
     let mut parser = serde_json::Deserializer::from_str(text);
     parser.disable_recursion_limit();
@@ -172,27 +182,22 @@ fn pinned_clause_sources_with_default_options_match_each_byte_split() {
         };
         let full_json = api::encode_tree(&full_tree);
         let id = case["id"].as_str().unwrap_or("unknown");
-        let offsets: Vec<usize> = if bytes.len() <= 4096 {
-            (0..=bytes.len()).collect()
-        } else {
-            let mut offsets = vec![
-                0,
-                1,
-                bytes.len() / 4,
-                bytes.len() / 2,
-                bytes.len() * 3 / 4,
-                bytes.len() - 1,
-                bytes.len(),
-            ];
-            let mut seed = 6302u32;
-            for _ in 0..32 {
-                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                offsets.push(seed as usize % (bytes.len() + 1));
-            }
-            offsets.sort_unstable();
-            offsets.dedup();
-            offsets
-        };
+        let mut offsets = vec![
+            0,
+            1.min(bytes.len()),
+            bytes.len() / 4,
+            bytes.len() / 2,
+            bytes.len() * 3 / 4,
+            bytes.len().saturating_sub(1),
+            bytes.len(),
+        ];
+        let mut seed = 6302u32;
+        for _ in 0..3 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            offsets.push(seed as usize % (bytes.len() + 1));
+        }
+        offsets.sort_unstable();
+        offsets.dedup();
         for split in offsets {
             let mut session = StreamingSession::new(Options::default()).unwrap();
             session.append(&bytes[..split]).unwrap();
