@@ -512,9 +512,23 @@ fn snippet_definition<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
     };
     w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + &marker);
     let mut content = write_content(w, &refs(children(node)), flags);
+    let terminal_break = children(node)
+        .last()
+        .is_some_and(|last| ty(last) == "hard_break");
     if content.contains('\n') {
         lose(w, node, None);
         content = content.replace("\\\n", " ").replace('\n', " ");
+    }
+    // The inline writer spells a terminal hard break as a trailing backslash
+    // without a line feed. A snippet value is one line, so that break is lost.
+    if terminal_break {
+        lose(w, node, None);
+        if content.ends_with('\\') {
+            content.pop();
+        }
+    }
+    if terminal_break {
+        content.truncate(content.trim_end_matches([' ', '\t']).len());
     }
     emit(w, prefix, &content);
 }
