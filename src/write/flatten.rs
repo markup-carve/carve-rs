@@ -81,20 +81,17 @@ fn is_left_out(node: V<'_>) -> bool {
 
 /// A formatting node with a directly empty formatting child loses both at
 /// their own paths even when the diagnostic writer exhausted a repair round.
-pub(super) fn nested_empty_losses(caption: &Value, path: &str) -> Vec<(String, String)> {
-    fn visit(node: &Value, path: &str, out: &mut Vec<(String, String)>) {
-        let Some(kids) = node.get("children").and_then(Value::as_array) else {
+pub(super) fn nested_empty_losses(caption: V<'_>, path: &str) -> Vec<(String, String)> {
+    fn visit(node: V<'_>, path: &str, out: &mut Vec<(String, String)>) {
+        let Some(kids) = node.get("children").and_then(V::as_array) else {
             return;
         };
-        if needs_content(V::Json(node)) {
+        if needs_content(node) {
             for (index, child) in kids.iter().enumerate() {
-                if is_left_out(V::Json(child)) {
-                    let kind = ty(V::Json(node)).to_string();
+                if is_left_out(child) {
+                    let kind = ty(node).to_string();
                     out.push((path.to_string(), kind));
-                    out.push((
-                        format!("{path}/children/{index}"),
-                        ty(V::Json(child)).to_string(),
-                    ));
+                    out.push((format!("{path}/children/{index}"), ty(child).to_string()));
                 }
             }
         }

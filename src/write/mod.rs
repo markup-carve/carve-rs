@@ -1314,7 +1314,7 @@ fn has_adjacent_plain_text(value: &Value) -> bool {
 #[must_use]
 pub fn write_value(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
     let (source, entries) = write_value_with(doc, settings, JsonFacts::of(doc));
-    (source, report_nested_empty_captions(doc, entries))
+    (source, report_nested_empty_captions(V::Json(doc), entries))
 }
 
 /// C2-W-117: each original text value changed by a losing joined run keeps
