@@ -1035,38 +1035,38 @@ fn caption_title(caption: &Node<'_>, quotes: Option<&plain::QuoteGlyphs>, smart:
     let Node::Caption(c) = caption else {
         return String::new();
     };
-    let Some(first) = c.children.first() else {
-        return String::new();
-    };
     let mut parts = Vec::new();
-    let first_children = match first {
-        Node::Paragraph(p) => Some(&*p.children),
-        Node::Heading(h) => Some(&*h.children),
-        _ => None,
-    };
-    if let Some(children) = first_children {
-        if let Some(at) = children
-            .iter()
-            .position(|n| matches!(n, Node::CaptionNumber(_)))
+    let mut found_mark = false;
+    for (index, block) in c.children.iter().enumerate() {
+        let children = match block {
+            Node::Paragraph(p) => Some(&*p.children),
+            Node::Heading(h) => Some(&*h.children),
+            _ => None,
+        };
+        if !found_mark
+            && let Some(children) = children
+            && let Some(at) = children
+                .iter()
+                .position(|n| matches!(n, Node::CaptionNumber(_)))
         {
-            let tail = plain::text_of_with_style(
-                children.get(at + 1..).unwrap_or_default(),
-                quotes,
-                smart,
-            );
-            let trimmed =
-                tail.trim_start_matches(|c: char| c.is_whitespace() || ":;,.!?–—-".contains(c));
-            if !trimmed.is_empty() {
-                parts.push(trimmed.to_string());
+            found_mark = true;
+            if index == 0 || matches!(block, Node::Paragraph(_)) {
+                let tail = plain::text_of_with_style(
+                    children.get(at + 1..).unwrap_or_default(),
+                    quotes,
+                    smart,
+                );
+                let trimmed =
+                    tail.trim_start_matches(|c: char| c.is_whitespace() || ":;,.!?–—-".contains(c));
+                if !trimmed.is_empty() {
+                    parts.push(trimmed.to_string());
+                }
+            } else {
+                caption_block_text(block, quotes, smart, &mut parts);
             }
         } else {
-            caption_block_text(first, quotes, smart, &mut parts);
+            caption_block_text(block, quotes, smart, &mut parts);
         }
-    } else {
-        caption_block_text(first, quotes, smart, &mut parts);
-    }
-    for block in c.children.iter().skip(1) {
-        caption_block_text(block, quotes, smart, &mut parts);
     }
     parts.join(" ")
 }

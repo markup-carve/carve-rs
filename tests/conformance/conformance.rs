@@ -21,8 +21,6 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-2081", "html"),
     ("CC-2082", "html"),
     ("CC-2083", "html"),
-    // carve#7638: later caption number mark changes cross-reference title selection.
-    ("CC-3049", "html"),
     // carve#6928: textless and line-block task names.
     ("CC-3051", "html"),
     ("CC-3052", "html"),
