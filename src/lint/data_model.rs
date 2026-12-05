@@ -8,6 +8,9 @@ use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 
+pub(super) type GuardedKey = (usize, LookupKey, Vec<LookupKey>);
+pub(super) type GuardedMatches = Vec<(usize, u32)>;
+
 fn text_at(source: &str, from: usize, to: usize) -> &str {
     source
         .get(from.min(source.len())..to.min(source.len()))
@@ -482,7 +485,7 @@ pub(super) struct Records<'a> {
     /// The lookup indexes of this call, by site.
     lookups: RefCell<Vec<Option<LookupIndex>>>,
     /// Guarded candidates for one lookup key and its current rule context.
-    guarded: RefCell<HashMap<(usize, LookupKey, Vec<LookupKey>), Vec<(usize, u32)>>>,
+    guarded: RefCell<HashMap<GuardedKey, GuardedMatches>>,
     /// The attribute records of this call (C2-W-148).
     pub attributes: super::data_attrs::Table,
     tree: TreeFacts<'a>,
@@ -1822,14 +1825,11 @@ impl<'a> Records<'a> {
         lookups[id] = Some(index);
     }
 
-    pub fn guarded_found(
-        &self,
-        key: &(usize, LookupKey, Vec<LookupKey>),
-    ) -> Option<Vec<(usize, u32)>> {
+    pub fn guarded_found(&self, key: &GuardedKey) -> Option<GuardedMatches> {
         self.guarded.borrow().get(key).cloned()
     }
 
-    pub fn store_guarded(&self, key: (usize, LookupKey, Vec<LookupKey>), found: Vec<(usize, u32)>) {
+    pub fn store_guarded(&self, key: GuardedKey, found: GuardedMatches) {
         self.guarded.borrow_mut().insert(key, found);
     }
 

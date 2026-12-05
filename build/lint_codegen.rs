@@ -53,6 +53,7 @@ pub(super) fn generate(model: &Value) -> String {
         next_prefilter: 0,
         model,
         memo: HashMap::new(),
+        sites: HashMap::new(),
     };
     let mut rows = Vec::new();
     for rule in model["rules"].as_array().expect("lint rules") {
@@ -73,6 +74,7 @@ struct Compiler<'a> {
     next_prefilter: usize,
     model: &'a Value,
     memo: HashMap<String, String>,
+    sites: HashMap<String, usize>,
 }
 
 impl Compiler<'_> {
@@ -276,7 +278,7 @@ impl Compiler<'_> {
         let body = self.body(value, lets);
         let _ = writeln!(
             self.code,
-            "#[inline]\nfn {name}<'r, 'a>(e: &mut Eval<'r, 'a>) -> Val<'a> {{ {body} }}"
+            "#[inline]\nfn {name}<'a>(e: &mut Eval<'_, 'a>) -> Val<'a> {{ {body} }}"
         );
         self.memo.insert(key, name.clone());
         name
@@ -340,7 +342,7 @@ impl Compiler<'_> {
                 let left = self.expr(a(0), lets);
                 let right = self.expr(a(1), lets);
                 format!(
-                    "{{ let left = {left}(e); let right = {right}(e); e.generated_compare({op:?}, left, right) }}"
+                    "{{ let left = {left}(e); let right = {right}(e); e.generated_compare({op:?}, &left, &right) }}"
                 )
             }
             "has" => format!(
@@ -361,13 +363,13 @@ impl Compiler<'_> {
                     .map(literal)
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("{{ let subject = {subject}(e); e.generated_in(subject, &[{members}]) }}")
+                format!("{{ let subject = {subject}(e); e.generated_in(&subject, &[{members}]) }}")
             }
             "contains" | "starts" | "sub" | "index_of" | "nth" | "join" | "column"
             | "extend_left" | "skip_right" => {
                 let left = self.expr(a(0), lets);
                 let right = self.expr(a(1), lets);
-                format!("e.generated_binary({op:?}, {left}, {right})")
+                format!("e.generated_binary({op:?}, ({left}, {right}))")
             }
             _ => self.body_extended(op, arg, lets),
         }
@@ -402,7 +404,7 @@ impl Compiler<'_> {
                         |path| format!("Some({})", path_code(&path)),
                     );
                 format!(
-                    "{{ static PATTERN: std::sync::OnceLock<super::Pattern> = std::sync::OnceLock::new(); e.generated_matches({subject}, PATTERN.get_or_init(|| super::pattern({pattern:?}, {flags:?}).expect(\"pinned pattern\")), {base}) }}"
+                    "{{ static PATTERN: std::sync::OnceLock<Option<super::Pattern>> = std::sync::OnceLock::new(); e.generated_matches({subject}, PATTERN.get_or_init(|| super::pattern({pattern:?}, {flags:?})).as_ref(), {base}) }}"
                 )
             }
             "len" | "trim_end" | "words" | "text_from" | "json_escape" | "lower" | "nfc"
@@ -446,8 +448,14 @@ impl Compiler<'_> {
     }
 
     fn lookup(&mut self, arg: &Value, lets: &[String]) -> String {
-        let site = self.next_site;
-        self.next_site += 1;
+        let indexed = arg.get("key").is_none_or(item_only);
+        let site = if indexed {
+            self.site_for(arg, &arg["key"])
+        } else {
+            let site = self.next_site;
+            self.next_site += 1;
+            site
+        };
         let key = self.opt_expr(arg.get("key"), lets);
         let value = self.opt_expr(arg.get("value"), lets);
         let from = self.opt_expr(arg.get("from"), lets);
@@ -467,15 +475,28 @@ impl Compiler<'_> {
         } else {
             path_code(field)
         };
-        let indexed = arg.get("key").is_none_or(item_only);
         let guard = if indexed { None } else { self.guard(arg, lets) };
         let guard = guard.unwrap_or_else(|| "None".to_owned());
+        let side = if arg["before"] == true {
+            -1
+        } else {
+            i8::from(arg["after"] == true)
+        };
         format!(
-            "e.generated_lookup(GeneratedLookup {{ site: {site}, indexed: {indexed}, over: {over:?}, types: &[{types}], key: {key}, value: {value}, from: {from}, field: {field}, guard: {guard}, before: {}, after: {}, all: {} }})",
-            arg["before"] == true,
-            arg["after"] == true,
+            "e.generated_lookup(&GeneratedLookup {{ site: {site}, indexed: {indexed}, over: {over:?}, types: &[{types}], key: {key}, value: {value}, from: {from}, field: {field}, guard: {guard}, side: {side}, all: {} }})",
             arg["all"] == true
         )
+    }
+
+    fn site_for(&mut self, lookup: &Value, key: &Value) -> usize {
+        let signature = format!("{}:{}:{key}", lookup["over"], lookup["types"]);
+        if let Some(&site) = self.sites.get(&signature) {
+            return site;
+        }
+        let site = self.next_site;
+        self.next_site += 1;
+        self.sites.insert(signature, site);
+        site
     }
 
     fn guard(&mut self, arg: &Value, lets: &[String]) -> Option<String> {
@@ -489,8 +510,7 @@ impl Compiler<'_> {
         if !external_refs(test, &mut context) || context.is_empty() {
             return None;
         }
-        let site = self.next_site;
-        self.next_site += 1;
+        let site = self.site_for(arg, item_key);
         let test = self.expr(test, lets);
         let key = self.expr(item_key, lets);
         let miss = self.expr(miss, lets);

@@ -1252,8 +1252,7 @@ pub(super) struct GeneratedLookup {
     pub from: Option<GeneratedExpr>,
     pub field: &'static [Seg],
     pub guard: Option<GeneratedGuard>,
-    pub before: bool,
-    pub after: bool,
+    pub side: i8,
     pub all: bool,
 }
 
@@ -1317,13 +1316,13 @@ impl<'a> Eval<'_, 'a> {
             })
     }
 
-    fn generated_compare(&self, op: &str, left: Val<'a>, right: Val<'a>) -> Val<'a> {
+    fn generated_compare(&self, op: &str, left: &Val<'a>, right: &Val<'a>) -> Val<'a> {
         let answer = match op {
-            "eq" => self.same(&left, &right),
-            "ne" => !self.same(&left, &right),
+            "eq" => self.same(left, right),
+            "ne" => !self.same(left, right),
             _ if left.is_null() || right.is_null() => false,
             _ => {
-                let (left, right) = (self.number(&left), self.number(&right));
+                let (left, right) = (self.number(left), self.number(right));
                 match op {
                     "lt" => left < right,
                     "le" => left <= right,
@@ -1336,11 +1335,12 @@ impl<'a> Eval<'_, 'a> {
         Val::Bool(answer)
     }
 
-    fn generated_in(&self, subject: Val<'a>, members: &[Val<'static>]) -> Val<'a> {
-        Val::Bool(members.iter().any(|member| self.same(&subject, member)))
+    fn generated_in(&self, subject: &Val<'a>, members: &[Val<'static>]) -> Val<'a> {
+        Val::Bool(members.iter().any(|member| self.same(subject, member)))
     }
 
-    fn generated_binary(&mut self, op: &str, left: GeneratedExpr, right: GeneratedExpr) -> Val<'a> {
+    fn generated_binary(&mut self, op: &str, pair: (GeneratedExpr, GeneratedExpr)) -> Val<'a> {
+        let (left, right) = pair;
         let a = left(self);
         let b = right(self);
         match op {
@@ -1380,7 +1380,7 @@ impl<'a> Eval<'_, 'a> {
                 }
             }
             "extend_left" | "skip_right" => self.generated_shift(op == "extend_left", &a, &b),
-            _ => unreachable!("build validates generated binary operator"),
+            _ => Val::Null,
         }
     }
 
@@ -1484,7 +1484,7 @@ impl<'a> Eval<'_, 'a> {
             "quoted_list" | "plain_list" => {
                 self.generated_english_list(&value, op == "quoted_list")
             }
-            _ => unreachable!("build validates generated unary operator"),
+            _ => Val::Null,
         }
     }
 
@@ -1496,7 +1496,7 @@ impl<'a> Eval<'_, 'a> {
             "fold" => text.nfc().default_case_fold().nfc().collect(),
             "fold_space" => fold_space_text(&text),
             "percent_decode" => percent_decode(&text).unwrap_or_else(|| text.into_owned()),
-            _ => unreachable!("build validates generated text operator"),
+            _ => String::new(),
         };
         Val::Str(Cow::Owned(result))
     }
@@ -1544,7 +1544,7 @@ impl<'a> Eval<'_, 'a> {
                 }
                 Val::Str(Cow::Owned(out))
             }
-            _ => unreachable!("build validates generated sequence operator"),
+            _ => Val::Null,
         }
     }
 
@@ -1605,7 +1605,7 @@ impl<'a> Eval<'_, 'a> {
                     resolve_from(self.records, found, field)
                 }
             }
-            _ => unreachable!("build validates generated scan operator"),
+            _ => Val::Null,
         }
     }
 
@@ -1620,9 +1620,12 @@ impl<'a> Eval<'_, 'a> {
     fn generated_matches(
         &mut self,
         subject: GeneratedExpr,
-        pattern: &Pattern,
+        pattern: Option<&Pattern>,
         base: Option<&[Seg]>,
     ) -> Val<'a> {
+        let Some(pattern) = pattern else {
+            return Val::Bool(false);
+        };
         let value = subject(self);
         let Some(haystack) = self.str_of(&value) else {
             return Val::Bool(false);
@@ -1655,7 +1658,7 @@ impl<'a> Eval<'_, 'a> {
         Val::Bool(true)
     }
 
-    fn generated_lookup(&mut self, lookup: GeneratedLookup) -> Val<'a> {
+    fn generated_lookup(&mut self, lookup: &GeneratedLookup) -> Val<'a> {
         let over = match lookup.over {
             "inline" => LookupOver::Inline,
             "id" => LookupOver::Id,
@@ -1667,13 +1670,13 @@ impl<'a> Eval<'_, 'a> {
         if let Some(guard) = &lookup.guard {
             let miss = (guard.miss)(self);
             if key != self.key_of(&miss) {
-                return self.generated_guarded_lookup(&lookup, guard, over, &key);
+                return self.generated_guarded_lookup(lookup, guard, over, &key);
             }
         }
         if lookup.indexed {
-            self.generated_indexed_lookup(&lookup, over, &key, lookup.field)
+            self.generated_indexed_lookup(lookup, over, &key, lookup.field)
         } else {
-            self.generated_scan_lookup(&lookup, over, &key, lookup.field)
+            self.generated_scan_lookup(lookup, over, &key, lookup.field)
         }
     }
 
@@ -1849,12 +1852,7 @@ impl<'a> Eval<'_, 'a> {
             None => self.records.subject_field(&self.subject, F::Start),
         };
         let start = self.number(&from).max(0) as usize;
-        let side = if lookup.before {
-            -1
-        } else {
-            i8::from(lookup.after)
-        };
-        (start, side)
+        (start, lookup.side)
     }
 }
 

@@ -107,7 +107,7 @@ fn report(
         }
         let offset = |eval: &mut Eval<'_, '_>, f: Option<super::data_runtime::GeneratedExpr>| {
             f.map_or(0, |f| match f(eval) {
-                Val::Num(n) => n.max(0) as usize,
+                Val::Num(n) => usize::try_from(n).unwrap_or(0),
                 _ => 0,
             })
         };
@@ -207,7 +207,7 @@ fn run_each(
         return;
     };
     let base = match (each.base)(eval) {
-        Val::Num(n) => n.max(0) as usize,
+        Val::Num(n) => usize::try_from(n).unwrap_or(0),
         _ => 0,
     };
     if each.kind == "pairs" {
