@@ -11,6 +11,14 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::OnceLock;
 
+#[path = "node_fields.rs"]
+mod fields;
+#[path = "node_lists.rs"]
+mod lists;
+#[path = "node_scalars.rs"]
+mod scalars;
+pub use fields::{has, marker, marker_start, task, task_mark, width};
+
 /// The tables keyed by node type: fixed spec data, so the default hasher's
 /// protection buys nothing.
 type TypeMap<V> = HashMap<String, V, BuildHasherDefault<TypeHasher>>;
@@ -98,11 +106,39 @@ pub fn written_inlines<'t>(n: impl Into<V<'t>>) -> Vec<V<'t>> {
 
 pub fn list<'t>(n: impl Into<V<'t>>, field: &str) -> Option<Arr<'t>> {
     let n: V<'t> = n.into();
+    match n {
+        V::Doc(doc) if field == "children" => return Some(Arr::Nodes(doc.children)),
+        V::Node(node) => {
+            if let Some(items) = lists::get(node, field) {
+                return Some(items);
+            }
+        }
+        _ => {}
+    }
     n.get(field).and_then(V::as_array)
 }
 
 pub fn s<'t>(n: impl Into<V<'t>>, field: &str) -> Option<&'t str> {
     let n: V<'t> = n.into();
+    if let V::Node(node) = n
+        && let Some(value) = scalars::text(node, field)
+    {
+        return Some(value);
+    }
+    if let V::Marker(marker) = n {
+        return match field {
+            "kind" => Some(marker.kind),
+            "char" => marker.bullet,
+            "style" => marker.style,
+            "delimiter" => marker.delimiter,
+            _ => None,
+        };
+    }
+    if let V::Task(task) = n
+        && field == "mark"
+    {
+        return Some(task.mark);
+    }
     n.get(field).and_then(V::as_str)
 }
 
@@ -116,21 +152,43 @@ pub fn text<'t>(n: impl Into<V<'t>>) -> &'t str {
 
 pub fn flag<'t>(n: impl Into<V<'t>>, field: &str) -> bool {
     let n: V<'t> = n.into();
+    if let V::Node(node) = n
+        && let Some(value) = scalars::boolean(node, field)
+    {
+        return value;
+    }
     n.get(field).and_then(V::as_bool).unwrap_or(false)
 }
 
 pub fn int<'t>(n: impl Into<V<'t>>, field: &str) -> Option<i64> {
     let n: V<'t> = n.into();
+    if let V::Node(node) = n
+        && let Some(value) = scalars::integer(node, field)
+    {
+        return Some(value);
+    }
+    if let V::Marker(marker) = n
+        && field == "start"
+    {
+        return marker.start;
+    }
     n.get(field).and_then(V::as_i64)
-}
-
-pub fn has<'t>(n: impl Into<V<'t>>, field: &str) -> bool {
-    let n: V<'t> = n.into();
-    n.get(field).is_some_and(|v| !v.is_null())
 }
 
 pub fn caption<'t>(n: impl Into<V<'t>>) -> Option<V<'t>> {
     let n: V<'t> = n.into();
+    if let V::Node(node) = n {
+        use crate::ast::Node;
+        return match node {
+            Node::Paragraph(n) => n.caption.as_deref().map(V::Node),
+            Node::BlockQuote(n) => n.caption.as_deref().map(V::Node),
+            Node::CodeBlock(n) => n.caption.as_deref().map(V::Node),
+            Node::FigureGroup(n) => n.caption.as_deref().map(V::Node),
+            Node::Include(n) => n.caption.as_deref().map(V::Node),
+            Node::Table(n) => n.caption.as_deref().map(V::Node),
+            _ => None,
+        };
+    }
     n.get("caption").filter(|c| c.is_object())
 }
 
@@ -158,11 +216,19 @@ pub fn is_break(n: Option<V<'_>>) -> bool {
 
 pub fn attrs<'t>(n: impl Into<V<'t>>) -> Option<V<'t>> {
     let n: V<'t> = n.into();
+    match n {
+        V::Doc(doc) => return doc.attrs.map(V::Attrs),
+        V::Node(node) => return node.attrs().map(V::Attrs),
+        _ => {}
+    }
     n.get("attrs").filter(|a| a.is_object())
 }
 
 pub fn classes<'t>(n: impl Into<V<'t>>) -> Vec<&'t str> {
     let n: V<'t> = n.into();
+    if let Some(V::Attrs(attrs)) = attrs(n) {
+        return attrs.classes.to_vec();
+    }
     attrs(n)
         .and_then(|a| a.get("classes"))
         .and_then(V::as_array)
@@ -172,6 +238,9 @@ pub fn classes<'t>(n: impl Into<V<'t>>) -> Vec<&'t str> {
 
 pub fn key_values<'t>(n: impl Into<V<'t>>) -> Vec<(&'t str, &'t str)> {
     let n: V<'t> = n.into();
+    if let Some(V::Attrs(attrs)) = attrs(n) {
+        return attrs.key_values.to_vec();
+    }
     attrs(n)
         .and_then(|a| a.get("keyValues"))
         .and_then(V::as_array)
@@ -340,9 +409,9 @@ pub fn for_each_slot<'t>(n: V<'t>, source_order: bool, f: &mut dyn FnMut(Arr<'t>
     };
     if source_order
         && slots.title
-        && let Some(t) = n.get("title")
+        && let Some(t) = title(n)
     {
-        visit_value(t, "title", f);
+        f(t, "title", false);
     }
     for p in &slots.paths {
         if source_order && slots.title && is_step(p, "title") {
@@ -410,7 +479,7 @@ pub fn skipped_in(node: V<'_>, fields: Option<&Fields>, name: &str, span_marks: 
         return false;
     };
     match when.as_deref() {
-        Some("reference use") => node.get("key").is_some(),
+        Some("reference use") => has(node, "key"),
         Some("derived from authored span mark") => span_marks,
         _ => true,
     }

@@ -3,7 +3,7 @@
 
 use super::attrs::{BlockParts, brace_block, longest_bare_run, plain_block};
 use super::inline::{IN_CELL, TICKED_CELL, line_comment_text, refs, write_inlines};
-use super::node::{N, children, has, id, list, s, text, ty};
+use super::node::{N, children, has, id, int, list, s, text, ty, width};
 use super::state::{Writer, emit, lose, lose_key};
 use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WIDE};
 use crate::ast::Node as AstNode;
@@ -198,10 +198,7 @@ fn column_entry(column: V<'_>, field: &str) -> String {
             Some("baseline") | None => String::new(),
             Some(v) => v.to_string(),
         },
-        _ => column
-            .get("width")
-            .and_then(V::as_f64)
-            .map_or(String::new(), percentage_text),
+        _ => width(column).map_or(String::new(), percentage_text),
     }
 }
 
@@ -382,10 +379,7 @@ fn body_keys(table: V<'_>) -> Vec<(String, String)> {
     if bodies.iter().any(|b| has(b, "rowHeadColumns")) {
         let c: Vec<String> = bodies
             .iter()
-            .map(|b| {
-                b.get("rowHeadColumns")
-                    .map_or(String::new(), |v| v.to_string())
-            })
+            .map(|b| int(b, "rowHeadColumns").map_or(String::new(), |v| v.to_string()))
             .collect();
         keys.push(("body-header-cols".into(), c.join(",")));
     }
@@ -529,7 +523,7 @@ fn fragment_places(
     if wraps.len() != count {
         return None;
     }
-    let columns = cell.get("colspan").and_then(V::as_i64).unwrap_or(1);
+    let columns = int(cell, "colspan").unwrap_or(1);
     let mut places: Vec<(i64, i64)> = Vec::with_capacity(count);
     for wrap in super::state::content_order(wraps).iter() {
         let (line, col) = (wrap.line, wrap.col.unwrap_or(0));

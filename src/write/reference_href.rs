@@ -38,8 +38,7 @@ fn simple_headings(doc: N<'_>, source: &str, w: &Writer<'_>) -> Option<Headings>
             "heading" => {
                 let plain = node::plain_text(children(child));
                 let id = s(child, "generatedId")?;
-                if child
-                    .get("attrs")
+                if node::attrs(child)
                     .and_then(|attrs| attrs.get("id"))
                     .is_some()
                     || id != crate::resolve::slug::slug(&plain, HeadingIds::KeepCase)
@@ -93,8 +92,7 @@ impl<'t> HeadingWalk<'t> {
                         .collect();
                     if !key.is_empty() {
                         // A heading with no ID still wins its label and resolves to no target.
-                        let heading_id = node
-                            .get("attrs")
+                        let heading_id = node::attrs(node)
                             .and_then(|attrs| attrs.get("id"))
                             .and_then(V::as_str)
                             .or_else(|| s(node, "generatedId"));

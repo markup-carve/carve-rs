@@ -1,7 +1,7 @@
 //! The brace block of a node (C2-W-047 to C2-W-050), the fence runs of C2-W-038
 //! and the list markers of C2-W-044 and C2-W-045.
 
-use super::node::{attrs, children, classes, key_values, s, text, ty};
+use super::node::{attrs, children, classes, key_values, marker, marker_start, s, task, text, ty};
 use super::state::Writer;
 use crate::view::V;
 
@@ -280,7 +280,7 @@ fn numbered(delimiter: &str, start: i64, count: usize) -> ListMarkers {
 /// C2-W-044: a bare marker cannot precede a paragraph beginning `. `.
 /// Inspect text nodes together, since their boundaries do not affect spelling.
 fn item_starts_dot_space(item: V<'_>) -> bool {
-    if item.get("task").is_some() {
+    if task(item).is_some() {
         return false;
     }
     let Some(first) = children(item).first() else {
@@ -310,7 +310,7 @@ fn item_starts_dot_space(item: V<'_>) -> bool {
 /// The markers of the items of the list `node`, and the start value for its attribute line.
 pub fn list_markers(w: &Writer<'_>, node: V<'_>) -> ListMarkers {
     let count = super::node::children(node).len();
-    let marker = node.at("marker");
+    let marker = marker(node).unwrap_or(V::Null);
     let kind = s(marker, "kind").unwrap_or("bullet");
     if kind != "ordered" {
         let c = s(marker, "char").unwrap_or("-").to_string();
@@ -321,7 +321,7 @@ pub fn list_markers(w: &Writer<'_>, node: V<'_>) -> ListMarkers {
     }
     let style = s(marker, "style").unwrap_or("1");
     let delimiter = s(marker, "delimiter").unwrap_or(".");
-    let start = marker.get("start").and_then(V::as_i64).unwrap_or(1);
+    let start = marker_start(marker).unwrap_or(1);
     if style != "1" {
         return letter_markers(style, delimiter, start, count);
     }
@@ -351,7 +351,7 @@ pub fn list_markers(w: &Writer<'_>, node: V<'_>) -> ListMarkers {
 }
 
 fn marker_field<'a>(list: V<'a>, f: &str, default: &'a str) -> &'a str {
-    list.get("marker").and_then(|m| s(m, f)).unwrap_or(default)
+    marker(list).and_then(|m| s(m, f)).unwrap_or(default)
 }
 
 fn same_ordered_kind(a: V<'_>, b: V<'_>) -> bool {
@@ -368,11 +368,7 @@ fn same_ordered_kind(a: V<'_>, b: V<'_>) -> bool {
     }
     // C2-W-028 with C2-B-038, C2-B-039: the first written marker of `b` is a
     // sibling in `a` when it is a single letter of `a`'s style.
-    let start = b
-        .get("marker")
-        .and_then(|m| m.get("start"))
-        .and_then(V::as_i64)
-        .unwrap_or(1);
+    let start = marker(b).and_then(marker_start).unwrap_or(1);
     if second.eq_ignore_ascii_case("i") {
         matches!(start, 1 | 5 | 10 | 50 | 100 | 500 | 1000)
     } else {

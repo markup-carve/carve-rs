@@ -83,7 +83,7 @@ fn is_left_out(node: V<'_>) -> bool {
 /// their own paths even when the diagnostic writer exhausted a repair round.
 pub(super) fn nested_empty_losses(caption: V<'_>, path: &str) -> Vec<(String, String)> {
     fn visit(node: V<'_>, path: &str, out: &mut Vec<(String, String)>) {
-        let Some(kids) = node.get("children").and_then(V::as_array) else {
+        let Some(kids) = list(node, "children") else {
             return;
         };
         if needs_content(node) {

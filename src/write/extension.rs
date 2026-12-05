@@ -4,7 +4,7 @@
 
 use super::attrs::{longest_bare_run, quoted};
 use super::blocks::is_claimable_name;
-use super::node::{children, classes, has, s, trees_equal, ty};
+use super::node::{attrs, caption, children, classes, has, list, s, trees_equal, ty};
 use super::state::Writer;
 use super::{Definition, SourceScope};
 use crate::api::standard::plain_text;
@@ -185,11 +185,11 @@ fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {
     }
     let named = match ty(actual) {
         "code_block" => {
-            let caption = core.get("caption");
-            let read = actual.get("caption");
+            let expected_caption = core.get("caption");
+            let read = caption(actual);
             return s(actual, "syntax") == Some(name)
                 && s(actual, "value") == s(core, "value")
-                && match (caption, read) {
+                && match (expected_caption, read) {
                     (None, None) => true,
                     (Some(expected), Some(found)) => trees_equal(expected, found),
                     _ => false,
@@ -225,7 +225,7 @@ fn core_block(w: &Writer<'_>, node: V<'_>) -> Option<Rc<Value>> {
 /// [`core_block`] with the attributes of `node`.
 fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     let mut core = (*core_block(w, node)?).clone();
-    let mut attrs = node.get("attrs").map(V::to_value);
+    let mut attrs = attrs(node).map(V::to_value);
     if ty(&core) == "div" {
         let mut names = vec![s(node.get("source")?, "name")?];
         names.extend(classes(node));
@@ -238,11 +238,9 @@ fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     if let Some(attrs) = attrs {
         core.as_object_mut()?.insert("attrs".into(), attrs);
     }
-    if let Some(caption) = node
-        .get("fallback")
-        .and_then(V::as_array)
+    if let Some(caption) = list(node, "fallback")
         .and_then(|fallback| fallback.get(0))
-        .and_then(|fence| fence.get("caption"))
+        .and_then(caption)
     {
         core.as_object_mut()?
             .insert("caption".into(), caption.to_value());
@@ -268,7 +266,7 @@ fn core_inline(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     let mut core = serde_json::Map::new();
     core.insert("type".into(), "inline_extension".into());
     core.insert("name".into(), s(source, "name")?.into());
-    if let Some(attrs) = node.get("attrs") {
+    if let Some(attrs) = attrs(node) {
         core.insert("attrs".into(), attrs.to_value());
     }
     core.insert("children".into(), (*content).clone());

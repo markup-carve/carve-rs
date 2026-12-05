@@ -131,8 +131,7 @@ impl Writer for CarveWriter {
                 diagnostics,
             });
         }
-        let doc = tree.value()?;
-        let (output, diagnostics) = crate::write::write_value(&doc, &settings);
+        let (output, diagnostics) = crate::write::write_owned_normalized(tree, &settings, &facts);
         Ok(Written {
             output,
             diagnostics,

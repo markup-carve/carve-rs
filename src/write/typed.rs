@@ -5,6 +5,9 @@ use super::{
     write_trimmed,
 };
 
+#[path = "owned_normalize.rs"]
+mod owned_normalize;
+
 impl JsonFacts {
     /// Gather writer facts from an owned tree without constructing its JSON form.
     pub(crate) fn of_view(doc: V<'_>) -> Self {
@@ -117,11 +120,288 @@ pub(crate) fn write_owned_view<'t>(
     }
 }
 
+/// Normalize a caller-owned tree without materializing a JSON tree.
+pub(crate) fn write_owned_normalized(
+    tree: &crate::api::Tree,
+    settings: &Settings,
+    original_facts: &JsonFacts,
+) -> (String, Vec<Entry>) {
+    let mut normalized = tree.document().clone();
+    let (coalesced, mut losses) = owned_normalize::normalize(&mut normalized);
+    let mut moved = settings.clone();
+    moved.text_at = true;
+    forward_layout(&mut moved, &coalesced);
+    let trimmed = original_facts.spaced_text.then(|| {
+        let paths = owned_normalize::trim(&mut normalized, moved.layout.as_deref());
+        if let Some(layout) = &moved.layout {
+            moved.layout = Some(paths.forward_layout(layout));
+        }
+        paths
+    });
+    let arena = crate::Arena::new();
+    let document = normalized.in_arena(&arena);
+    let pool = Pool::new();
+    let view = V::Doc(&document);
+    let facts = JsonFacts::of_view(view);
+    let (source, mut written) = write_trimmed(view, &pool, &moved, None, Some(&facts));
+    if let Some(paths) = &trimmed {
+        for entry in &mut written {
+            if let Some(path) = &entry.path {
+                entry.path = Some(paths.remap(path));
+            }
+        }
+    }
+    let original_arena = crate::Arena::new();
+    let original = tree.document().in_arena(&original_arena);
+    let original_view = V::Doc(&original);
+    let additional = joined_value_losses(original_view, &coalesced, &written);
+    for entry in &mut written {
+        if let Some(path) = &entry.path {
+            entry.path = Some(coalesced.remap(path));
+        }
+    }
+    super::append_new_losses(&mut written, additional);
+    for entry in &mut losses {
+        if let Some(path) = &entry.path {
+            entry.path = Some(coalesced.remap(path));
+        }
+    }
+    written.extend(losses);
+    let entries = in_document_order(original_view, written);
+    (source, report_nested_empty_captions(original_view, entries))
+}
+
+fn forward_layout(settings: &mut Settings, coalesced: &super::Coalesced) {
+    if let Some(layout) = &mut settings.layout {
+        for entry in layout {
+            entry.path = coalesced.forward(&entry.path);
+            if let Some(wraps) = &mut entry.facts.wraps {
+                for wrap in wraps {
+                    wrap.offset = wrap
+                        .offset
+                        .saturating_add(coalesced.offsets.get(&wrap.path).copied().unwrap_or(0));
+                    wrap.path = coalesced.forward(&wrap.path);
+                }
+            }
+        }
+    }
+}
+
+fn joined_value_losses(doc: V<'_>, joined: &super::Coalesced, losses: &[Entry]) -> Vec<Entry> {
+    let fields: std::collections::HashMap<&str, &Entry> = losses
+        .iter()
+        .filter(|entry| entry.code == "field-unspellable")
+        .filter_map(|entry| {
+            let path = entry.path.as_deref()?;
+            Some((
+                path.split_once(super::TEXT_AT).map_or(path, |(p, _)| p),
+                entry,
+            ))
+        })
+        .collect();
+    let mut additional = Vec::new();
+    for path in joined.offsets.keys() {
+        let Some(value) = node::pointer(doc, path)
+            .and_then(|n| n.get("value"))
+            .and_then(V::as_str)
+        else {
+            continue;
+        };
+        if !value.contains('\n') && !value.starts_with([' ', '\t']) {
+            continue;
+        }
+        let field = format!("{path}/value");
+        if let Some(loss) = fields.get(joined.forward(&field).as_str()) {
+            let mut entry = (*loss).clone();
+            entry.path = Some(field);
+            additional.push(entry);
+        }
+    }
+    additional
+}
+
 #[cfg(test)]
 mod tests {
     use super::{V, flatten, node};
     use crate::api;
-    use serde_json::json;
+    use serde_json::{Value as JsonValue, json};
+
+    fn assert_wire_parity(wire: &JsonValue) -> Result<(), Box<dyn std::error::Error>> {
+        let tree = api::decode_tree(&wire.to_string())?;
+        let value = tree.value()?;
+        let expected = super::super::write_value(&value, &super::Settings::default());
+        let written =
+            api::Carve::new().write_with_diagnostics(&tree, &api::WriteOptions::default())?;
+        assert_eq!(written.output, expected.0, "{wire}");
+        assert_eq!(
+            serde_json::to_value(&written.diagnostics)?,
+            serde_json::to_value(&expected.1)?,
+            "{wire}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn mutable_owned_normalization_matches_wire_writer() -> Result<(), Box<dyn std::error::Error>> {
+        for wire in [
+            json!({"type":"document","astVersion":"2.0","children":[
+                {"type":"paragraph","children":[
+                    {"type":"text","value":"one"},{"type":"text","value":" two "}
+                ]}
+            ]}),
+            json!({"type":"document","astVersion":"2.0","children":[
+                {"type":"paragraph","children":[
+                    {"type":"text","value":"first "},{"type":"soft_break"},
+                    {"type":"text","value":"second "}
+                ]}
+            ]}),
+            json!({"type":"document","astVersion":"2.0","children":[
+                {"type":"paragraph","children":[
+                    {"type":"text","value":"one"},{"type":"text","value":" two"}
+                ]}
+            ]}),
+            json!({"type":"document","astVersion":"2.0","children":[
+                {"type":"paragraph","attrs":{"keyValues":[["title","a\nb"]]},
+                 "children":[{"type":"text","value":"text"}]}
+            ]}),
+            json!({"type":"document","astVersion":"2.0","children":[
+                {"type":"table","columns":[{"type":"table_column"}],"children":[
+                    {"type":"table_body","children":[
+                        {"type":"table_row","children":[
+                            {"type":"table_cell","header":false,"children":[
+                                {"type":"cell_paragraph","children":[
+                                    {"type":"text","value":"a"},
+                                    {"type":"text","value":"b"}
+                                ]}
+                            ]}
+                        ]}
+                    ]}
+                ]}
+            ]}),
+        ] {
+            assert_wire_parity(&wire)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn normalization_variants_match_wire_writer() -> Result<(), Box<dyn std::error::Error>> {
+        let ends = ["", " ", "\t", "x", "x ", "x\t", "x\n", "[", "|", "*"];
+        for depth in 0..5 {
+            for ending in ends {
+                for attr in 0..10 {
+                    for sibling in [false, true] {
+                        let mut first = json!({"type":"paragraph","children":[
+                            {"type":"text","value":"a"},
+                            {"type":"text","value":ending}
+                        ]});
+                        if attr % 3 == 0
+                            && let Some(fields) = first.as_object_mut()
+                        {
+                            fields.insert(
+                                "attrs".into(),
+                                json!({"keyValues":[["title",format!("a\nb{attr}")]]}),
+                            );
+                        }
+                        for _ in 0..depth {
+                            first = json!({"type":"block_quote","children":[first]});
+                        }
+                        let mut children = vec![first];
+                        if sibling {
+                            children.push(json!({"type":"paragraph","children":[
+                                {"type":"text","value":"after"}
+                            ]}));
+                        }
+                        assert_wire_parity(&json!({"type":"document","astVersion":"2.0",
+                            "children":children}))?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn opaque_slot_normalization_matches_wire_writer() -> Result<(), Box<dyn std::error::Error>> {
+        for wire in [
+            json!({"type":"document","astVersion":"2.0","children":[
+                {"type":"paragraph","children":[
+                    {"type":"citation_group","raw":"[@doe, p. 4]","children":[
+                        {"type":"citation","key":"doe","namespace":"citation","locator":{
+                            "label":"page","children":[
+                                {"type":"text","value":"4","attrs":{"keyValues":[["title","a\nb"]]}}
+                            ]
+                        }}
+                    ]}
+                ]}
+            ]}),
+            json!({"type":"document","astVersion":"2.0",
+              "extensions":[{"name":"sample.widget","version":"1","required":false,
+                             "slots":["body"]}],"children":[
+                {"type":"block_extension","name":"sample.widget","version":"1",
+                 "slots":{"body":[{"type":"paragraph","children":[
+                     {"type":"text","value":"one"},{"type":"text","value":" two "}
+                 ]}]},"children":[],"fallback":[]}
+            ]}),
+            json!({"type":"document","astVersion":"2.0",
+              "metadata":{"title":[{"type":"text","value":"one"},
+                                   {"type":"text","value":" two"}]},
+              "children":[]}),
+        ] {
+            assert_wire_parity(&wire)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn opaque_slot_variants_match_wire_writer() -> Result<(), Box<dyn std::error::Error>> {
+        let endings = ["", " ", "\t", "x", "x ", "x\t", "x\n", "[", "|", "*"];
+        for depth in 0..5 {
+            for ending in endings {
+                for attr in 0..5 {
+                    for sibling in [false, true] {
+                        for citation in [false, true] {
+                            let mut inner = json!({"type":"text","value":format!("x{ending}")});
+                            if attr % 2 == 0
+                                && let Some(fields) = inner.as_object_mut()
+                            {
+                                fields.insert(
+                                    "attrs".into(),
+                                    json!({"keyValues":[["title","a\nb"]]}),
+                                );
+                            }
+                            for _ in 0..depth {
+                                inner = json!({"type":"emphasis","children":[inner]});
+                            }
+                            let mut nodes = vec![inner];
+                            if sibling {
+                                nodes.push(json!({"type":"text","value":" y "}));
+                            }
+                            let tree = if citation {
+                                json!({"type":"document","astVersion":"2.0","children":[
+                                    {"type":"paragraph","children":[
+                                        {"type":"citation_group","raw":"[@doe]","children":[
+                                            {"type":"citation","key":"doe","namespace":"citation",
+                                             "locator":{"label":"page","children":nodes}}
+                                        ]}
+                                    ]}
+                                ]})
+                            } else {
+                                json!({"type":"document","astVersion":"2.0",
+                                  "extensions":[{"name":"sample.widget","version":"1",
+                                                 "required":false,"slots":["body"]}],
+                                  "children":[{"type":"block_extension","name":"sample.widget",
+                                    "version":"1","children":[],"fallback":[],
+                                    "slots":{"body":[{"type":"paragraph","children":nodes}]}}]})
+                            };
+                            assert_wire_parity(&tree)?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn nested_caption_losses_match_between_wire_and_typed_views()
