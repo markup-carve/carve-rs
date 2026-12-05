@@ -909,6 +909,9 @@ impl<'s> TreeParser<'s> {
         let mut last_row_event = None;
         for row in &lines[..caption_line] {
             let row = self.trim(row.clone());
+            if table_comment(&self.src[row.clone()]) {
+                continue;
+            }
             if row.is_empty() {
                 break;
             }
@@ -1732,6 +1735,9 @@ impl<'s> Kind<'s> {
                 if line_t.is_empty() {
                     *blankline = true;
                     true
+                } else if table_comment(line_t) {
+                    *blankline = true;
+                    true
                 } else if line_t.starts_with("^ ") || line_t.starts_with("^\t") {
                     *caption = true;
                     true
@@ -1829,6 +1835,11 @@ fn marked_code_fence(line: &str) -> Option<(u8, usize)> {
 fn caret_paragraph(line: &str) -> bool {
     line.strip_prefix('^')
         .is_some_and(|rest| rest.starts_with([' ', '\t']))
+}
+
+/// A comment-only attribute line changes no Djot table content or caption adjacency.
+fn table_comment(line: &str) -> bool {
+    line.starts_with("{%") && attr::valid(line) == line.len()
 }
 
 fn table_candidate(line: &str) -> bool {

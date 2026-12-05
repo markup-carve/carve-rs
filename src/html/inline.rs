@@ -425,6 +425,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     fn link_html(&mut self, n: &'r Node<'a>, l: &'r ast::Link<'a>, out: &mut String) {
+        if self.frozen_unresolved_link(l, out) {
+            return;
+        }
         let href = l.href.filter(|href| {
             l.key
                 .is_none_or(|key| self.link_definition(n, key).is_some())
@@ -463,6 +466,44 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         }
         self.anchor(n, l, href, out);
+    }
+
+    /// C2-H-177: a profile may hide a heading after an extension froze its use as a direct link.
+    fn frozen_unresolved_link(&mut self, l: &'r ast::Link<'a>, out: &mut String) -> bool {
+        let Some(href) = l.href else { return false };
+        if !self.hidden_heading(href) {
+            return false;
+        }
+        let Some(marker) = l.data.and_then(|data| data.as_object()).and_then(|data| {
+            data.values()
+                .filter_map(|v| v.as_str())
+                .find(|v| v.starts_with("heading-reference\0") || v.starts_with("heading-xref\0"))
+        }) else {
+            return false;
+        };
+        if let Some(key) = marker.strip_prefix("heading-xref\0") {
+            esc::text(&format!("</#{key}>"), out);
+        } else if let Some(rest) = marker.strip_prefix("heading-reference\0") {
+            let Some((form, key)) = rest.split_at_checked(1) else {
+                return false;
+            };
+            out.push('[');
+            self.inlines(&*l.children, out);
+            out.push(']');
+            push_label(
+                out,
+                Some(if form == "c" {
+                    1
+                } else if form == "s" {
+                    2
+                } else {
+                    0
+                }),
+                key,
+            );
+            out.push_str(&attr_text(l.attrs, l.lang));
+        }
+        true
     }
 
     fn anchor(&mut self, n: &'r Node<'a>, l: &'r ast::Link<'a>, href: &str, out: &mut String) {
