@@ -1,4 +1,4 @@
-use carve::api::{Carve, WriteOptions};
+use carve::api::Carve;
 
 #[test]
 fn rebuilt_column_keys_precede_rebuilt_row_keys_after_retained_keys() {
@@ -6,7 +6,7 @@ fn rebuilt_column_keys_precede_rebuilt_row_keys_after_retained_keys() {
     let expected = "{table z=2 a=1 aligns=left,right widths=10,20 header-rows=2 footer-rows=1}\n```csv\nh,i\ng,j\nx,y\nf,g\n```\n";
     assert_eq!(
         Carve::new()
-            .format(input, &WriteOptions::default())
+            .format(input, &carve::api::FormatOptions::default())
             .unwrap(),
         expected
     );

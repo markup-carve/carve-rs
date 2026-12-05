@@ -1,7 +1,7 @@
 //! Option validation (C2-H-137): option values from JSON, as the JSON
 //! boundary and the bindings pass them, and the lint options (C2-W-109).
 
-use super::{Error, LintOptions, Options, WriteOptions};
+use super::{Error, FormatOptions, LintOptions, Options, WriteOptions};
 use crate::options::{HeadingIds, Mode, Profile, Social, SoftBreak, UrlPolicy};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
@@ -86,6 +86,7 @@ pub(crate) struct CallOptions {
     pub options: Options,
     pub lint: LintOptions,
     pub write: WriteOptions,
+    pub format: FormatOptions,
     /// `extensions` by name: the standard extensions to enable.
     pub extensions: Vec<String>,
     /// `renderers`: the extensions whose standard renderer is registered.
@@ -176,10 +177,13 @@ fn from_json_in(
     out.lint.includes.clone_from(&out.options.includes);
     out.lint.heading_ids = out.options.heading_ids;
     out.lint.extensions.clone_from(&out.extensions);
-    out.write.render = out.options.clone();
     // The host of the call claims every enabled extension; the writer reads back tabs alone.
     let tabs = |name: &&String| matches!(name.as_str(), "carve.tabs" | "carve.tab");
     out.write.extensions = out.extensions.iter().filter(tabs).cloned().collect();
+    out.format.align_tables = out.write.align_tables;
+    out.format.extensions.clone_from(&out.extensions);
+    out.format.heading_ids = out.options.heading_ids;
+    out.format.includes.clone_from(&out.options.includes);
     Ok(out)
 }
 
@@ -433,7 +437,7 @@ fn boolean_slot<'o>(out: &'o mut CallOptions, name: &str) -> Option<&'o mut bool
         "sourceLines" => &mut o.source_lines,
         "strictLosses" => &mut o.strict_losses,
         "alignTables" => &mut out.write.align_tables,
-        "normalize" => &mut out.write.normalize,
+        "normalize" => &mut out.format.normalize,
         "upgrade" => &mut out.lint.upgrade,
         "listTable" => &mut out.list_table,
         _ => return None,

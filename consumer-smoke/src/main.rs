@@ -1,7 +1,8 @@
 //! Calls every public function of `carve::api` once, from outside the crate.
 
 use carve::api::{
-    self, Carve, EncodeOptions, Error, ImportOptions, LintOptions, Options, WriteOptions,
+    self, Carve, EncodeOptions, Error, FormatOptions, ImportOptions, LintOptions, Options,
+    WriteOptions,
 };
 
 mod public_api;
@@ -31,7 +32,7 @@ fn main() -> Result<(), Error> {
     let carve = Carve::new();
     let w = WriteOptions::default();
     assert_eq!(
-        carve.write_to("html", &tree, &w)?.output,
+        carve.write_to("html", &tree, &o)?.output,
         api::render("# T\n\nx", &o)?
     );
     let layout = api::parse_with_layout("x", &o)?.layout;
@@ -41,7 +42,10 @@ fn main() -> Result<(), Error> {
         api::migrate_tree(&serde_json::Value::Null, &api::MigrateOptions::default()),
         Err(Error::Tree(_))
     ));
-    assert_eq!(carve.format("# T\n\nx", &w)?, "= T\n\nx\n");
+    assert_eq!(
+        carve.format("# T\n\nx", &FormatOptions::default())?,
+        "= T\n\nx\n"
+    );
     assert_eq!(carve.write(&tree, &w)?, "= T\n\nx\n");
     let imported = api::import_document("<p>Hi <strong>x</strong></p>", &ImportOptions::default())?;
     assert_eq!(imported.source, "Hi *x*\n");

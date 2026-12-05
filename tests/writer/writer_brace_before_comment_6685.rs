@@ -1,7 +1,7 @@
 //! carve#6685, C2-W-088, C2-W-117: a paragraph whose first line is a whole attribute block keeps the backslash
 //! of its brace before a line comment line, which the bare line would turn into an attribute line.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, Options};
 use serde_json::Value;
 
 fn without_pos(v: &mut Value) {
@@ -25,7 +25,7 @@ fn shape(tree: &carve::api::Tree) -> Value {
 fn fmt(src: &str) -> (String, Vec<String>) {
     let carve = Carve::new();
     let written = carve
-        .format_with_diagnostics(src, &WriteOptions::default())
+        .format_with_diagnostics(src, &FormatOptions::default())
         .expect("a format");
     let original = carve.parse(src, &Options::default()).expect("a parse");
     let read_back = carve

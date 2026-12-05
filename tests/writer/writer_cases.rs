@@ -6,7 +6,7 @@
 use crate::holds;
 
 use carve::api::{
-    self, Carve, EncodeOptions, Entry, Error, Options, Profile, WriteOptions, Written,
+    self, Carve, EncodeOptions, Entry, Error, FormatOptions, Options, WriteOptions, Written,
 };
 use holds::{Gate, Holds};
 use serde_json::Value;
@@ -38,7 +38,6 @@ fn options(v: &Value) -> WriteOptions {
     let mut o = {
         let mut value = WriteOptions::default();
         value.align_tables = v["alignTables"] == true;
-        value.normalize = v["normalize"] == true;
         value
     };
     o.extensions = v["extensions"]
@@ -48,14 +47,16 @@ fn options(v: &Value) -> WriteOptions {
         .filter_map(Value::as_str)
         .map(str::to_string)
         .collect();
-    if v["profile"] == "comment" {
-        o.render = {
-            let mut value = Options::default();
-            value.profile = Profile::Comment;
-            value
-        };
-    }
     o
+}
+
+fn format_options(v: &Value) -> FormatOptions {
+    let write = options(v);
+    let mut format = carve::api::FormatOptions::default();
+    format.align_tables = write.align_tables;
+    format.normalize = v["normalize"] == true;
+    format.extensions = write.extensions;
+    format
 }
 
 fn entry_agrees(want: &Value, got: &Entry) -> bool {
@@ -187,7 +188,7 @@ fn strip(v: &mut Value) {
 #[test]
 fn delimited_table_body_keys_round_trip() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = carve::api::FormatOptions::default();
     for input in [
         // C2-L-036: a table without rows stays delimited, whatever its bodies.
         "{table body-rows=0,0}\n```csv\n```\n",
@@ -222,7 +223,12 @@ fn include_code_mode_writes_before_selection_and_transform_options() {
         "{{ parts/plans.csv @rows:3-4 @cols:\"Plan,Price\" @code:csv }}\n",
         expected,
     ] {
-        assert_eq!(carve.format(input, &opts).unwrap(), expected);
+        assert_eq!(
+            carve
+                .format(input, &carve::api::FormatOptions::default())
+                .unwrap(),
+            expected
+        );
         let tree = api::parse(input, &Options::default()).unwrap();
         assert_eq!(carve.write(&tree, &opts).unwrap(), expected);
     }
@@ -264,15 +270,21 @@ fn writer_clause_cases() {
             }
             Some("format") => {
                 let input = c["input"].as_str().unwrap_or("");
-                if c["options"].get("headingShift").is_some() {
+                if c["options"].get("headingShift").is_some()
+                    || c["options"].get("profile").is_some()
+                {
                     // C2-T-005: a render option has no typed format field; the JSON boundary refuses it.
                     boundary_refusal(c, input, &mut problems);
                 } else if expected.get("refusal").is_some() {
-                    refusal(expected, &carve.format(input, &opts), &mut problems);
+                    refusal(
+                        expected,
+                        &carve.format(input, &format_options(&c["options"])),
+                        &mut problems,
+                    );
                 } else {
                     written(
                         expected,
-                        &carve.format_with_diagnostics(input, &opts),
+                        &carve.format_with_diagnostics(input, &format_options(&c["options"])),
                         &mut problems,
                     );
                 }
@@ -300,7 +312,7 @@ fn writer_examples() {
         let mut problems = Vec::new();
         written(
             &e["expected"],
-            &carve.format_with_diagnostics(input, &options(&e["options"])),
+            &carve.format_with_diagnostics(input, &format_options(&e["options"])),
             &mut problems,
         );
         if let Some(carve) = e["expected"]["carve"].as_str()
@@ -358,7 +370,7 @@ fn format_round_trips_render_examples() {
         let id = e["id"].as_str().unwrap_or("");
         let input = e["input"].as_str().unwrap_or("");
         let mut problems = Vec::new();
-        let result = carve.format_with_diagnostics(input, &WriteOptions::default());
+        let result = carve.format_with_diagnostics(input, &carve::api::FormatOptions::default());
         let lossy = result.as_ref().is_ok_and(|w| {
             w.diagnostics.iter().any(|d| {
                 matches!(
@@ -376,7 +388,7 @@ fn format_round_trips_render_examples() {
                         "{input}\n--- formatted\n{once}--- reads back as another tree"
                     ));
                 }
-                match carve.format(once.as_str(), &WriteOptions::default()) {
+                match carve.format(once.as_str(), &carve::api::FormatOptions::default()) {
                     Ok(twice) if twice == once => {}
                     other => {
                         problems.push(format!("{input}\n--- once\n{once}--- twice\n{other:?}"));

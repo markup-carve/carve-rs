@@ -1,6 +1,6 @@
 //! markup-carve/carve#6585 A1: canonical output passes `unattached-caption` (C2-W-146, C2-W-092).
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 use carve::lint::{LintOptions, lint};
 
 #[test]
@@ -22,7 +22,7 @@ fn a_caret_line_that_stays_text_takes_a_backslash_in_any_container() {
     ];
     let carve = Carve::new();
     for (input, expected) in cases {
-        let written = carve.format(input, &WriteOptions::default()).unwrap();
+        let written = carve.format(input, &FormatOptions::default()).unwrap();
         assert_eq!(written, expected, "{input:?}");
         let found = lint(&written, &LintOptions::default());
         assert!(

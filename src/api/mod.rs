@@ -66,6 +66,7 @@ pub mod stream;
 pub mod streaming;
 mod tree_read;
 pub mod writer;
+mod writing;
 
 pub use crate::ast::owned::Document;
 
@@ -116,7 +117,10 @@ pub use streaming::{StreamingSession, StreamingSnapshot};
 pub use tree_read::{
     TreeReadOptions, decode_tree, decode_tree_with, validate_tree, validate_tree_with,
 };
-pub use writer::{CarveWriter, HtmlWriter, WriteOptions, Writer, Writers, Written};
+pub use writer::{
+    CarveWriter, FormatOptions, HtmlWriter, WriteOptions, WriteTargetOptions, Writer, Writers,
+    Written,
+};
 
 #[cfg(test)]
 mod imported_tree_tests {
@@ -1634,215 +1638,6 @@ impl Carve {
             diagnostics,
             suppressed_diagnostics: suppressed + dropped,
         })
-    }
-
-    /// `write`: the Carve source of a tree.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Write`] for a writer loss (C2-W-134).
-    pub fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<String, Error> {
-        refuse_losses(self.write_with_diagnostics(tree, opts)?)
-    }
-
-    /// `writeWithDiagnostics`: the Carve source of a tree and the record.
-    ///
-    /// # Errors
-    ///
-    /// As [`Carve::write`].
-    pub fn write_with_diagnostics(
-        &self,
-        tree: &Tree,
-        opts: &WriteOptions,
-    ) -> Result<Written, Error> {
-        self.write_to("carve", tree, opts)
-            .map_err(|e| unsupported_as(e, "write"))
-    }
-
-    /// Writes a tree with the writer of `target`: `html`, `carve`, the
-    /// exports `markdown`, `plain` and `ansi`, and the targets registered on
-    /// this host.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Option`] for a target with no writer, naming the known
-    /// targets; the writer's error.
-    pub fn write_to(
-        &self,
-        target: &str,
-        tree: &Tree,
-        opts: &WriteOptions,
-    ) -> Result<Written, Error> {
-        let Some(writer) = self.writers.get(target) else {
-            return Err(Error::option(
-                "target",
-                format!(
-                    "unknown writer target \"{target}\"; known targets: {}",
-                    self.writers.targets().join(", ")
-                ),
-            ));
-        };
-        let export_target = crate::export::Target::from_name(target);
-        if !opts.render.id_prefix.is_empty() && (target == "carve" || export_target.is_some()) {
-            return Err(Error::option(
-                "idPrefix",
-                format!("the {target} writer does not read it"),
-            ));
-        }
-        if let Some(export_target) = export_target {
-            let mut export_options = crate::export::ExportOptions::from_render(&opts.render);
-            export_options.quote_glyphs.clone_from(&self.host.quotes);
-            export_options.apostrophe.clone_from(&self.host.apostrophe);
-            export_options.use_colors = opts.ansi_colors.unwrap_or(true);
-            // The opt-in 0.1 Markdown carriers; the text targets ignore `roundtrip`.
-            export_options.roundtrip =
-                export_target == crate::export::Target::Markdown && opts.render.roundtrip;
-            return crate::export::export_to(export_target, tree, &export_options);
-        }
-        writer.write(tree, &self.with_standard(opts))
-    }
-
-    /// `opts` with the standard extensions this host enables, so the writer's
-    /// readback claims what this host's parse claims (C2-X-005).
-    fn with_standard<'o>(&self, opts: &'o WriteOptions) -> std::borrow::Cow<'o, WriteOptions> {
-        let tabs = "carve.tabs";
-        if !self.standard.tabs || opts.extensions.iter().any(|e| e == tabs) {
-            return std::borrow::Cow::Borrowed(opts);
-        }
-        let mut owned = opts.clone();
-        owned.extensions.push(tabs.into());
-        std::borrow::Cow::Owned(owned)
-    }
-
-    /// `format`: the canonical Carve source of a source (C2-W-001).
-    ///
-    /// # Errors
-    ///
-    /// As [`Carve::write`], and [`Error::Input`] for an input too long.
-    pub fn format<'a>(
-        &self,
-        input: impl Into<Input<'a>>,
-        opts: &WriteOptions,
-    ) -> Result<String, Error> {
-        refuse_losses(self.format_with_diagnostics(input, opts)?)
-    }
-
-    /// `formatWithDiagnostics`.
-    ///
-    /// # Errors
-    ///
-    /// As [`Carve::format`].
-    pub fn format_with_diagnostics<'a>(
-        &self,
-        input: impl Into<Input<'a>>,
-        opts: &WriteOptions,
-    ) -> Result<Written, Error> {
-        if self.writers.get("carve").is_none() {
-            return Err(Error::Unsupported { call: "format" });
-        }
-        // C2-H-137: format reads no render option.
-        if opts.render.profile != Profile::default() {
-            return Err(Error::option("profile", "not an option of format"));
-        }
-        if !opts.render.id_prefix.is_empty() {
-            return Err(Error::option("idPrefix", "not an option of format"));
-        }
-        writer::check_extensions(&opts.extensions)?;
-        let mut host = self.clone();
-        for name in &opts.extensions {
-            if format_has_extension(&host, name) {
-                continue;
-            }
-            host.enable_standard(name, false)?;
-        }
-        let opts = &*host.with_standard(opts);
-        let input = input.into();
-        let valid = match input {
-            Input::Text(_) => true,
-            Input::Bytes(b) => std::str::from_utf8(b).is_ok(),
-        };
-        let settings = crate::write::Settings {
-            align_tables: opts.align_tables,
-            extensions: opts.extensions.clone(),
-            layout: None,
-            source: valid.then(|| input.text().to_string()),
-            scope: None,
-            fallback_source: None,
-            text_at: false,
-            parsed_source: valid,
-        };
-        if valid && let Some(written) = format_arena(&host, input, opts, &settings)? {
-            return Ok(written);
-        }
-        let parsed = host.parse_claiming(input, &opts.render)?;
-        let doc = parsed.tree.value()?;
-        // C2-W-127: `normalize` writes as if there were no sidecar. Positions of a
-        // byte input with malformed UTF-8 do not index the replaced text.
-        let text = input.text();
-        let src = (valid && !opts.normalize).then_some(text.as_ref());
-        let (output, written) = crate::write::format_tree(&doc, src, &settings);
-        Ok(written_with(parsed.diagnostics, output, written))
-    }
-}
-
-fn format_has_extension(host: &Carve, name: &str) -> bool {
-    name == "carve.tab"
-        || host.brought.iter().any(|(_, via)| via == name)
-        || extensions::standard(name).is_some_and(|bundle| {
-            bundle
-                .extensions
-                .iter()
-                .all(|member| host.has_extension(&member.declaration.name))
-        })
-}
-
-/// `format` of a valid text input on the arena parse, where the owned tree would be the
-/// same: no include and no matcher of `host` that could claim a node. `None` otherwise.
-fn format_arena(
-    host: &Carve,
-    input: Input<'_>,
-    opts: &WriteOptions,
-    settings: &crate::write::Settings,
-) -> Result<Option<Written>, Error> {
-    if opts.render.includes.is_some()
-        || !host.standard.is_empty()
-        || !host.matchers.engine_only()
-        || host.extensions.has_transforms()
-    {
-        return Ok(None);
-    }
-    check_length(input.len(), &opts.render)?;
-    let pool = crate::write::Pool::new();
-    let text = input.text();
-    let arena = Arena::for_input(&text);
-    let mut found = Vec::new();
-    let Ok((mut doc, _, None)) = crate::prepare(&text, &opts.render, &arena, &mut found) else {
-        return Ok(None);
-    };
-    let (claims, changed) = host.claim_arena(&mut doc, &arena, &text)?;
-    if changed {
-        let _ = crate::resolve_tree_unflattened(&mut doc, &opts.render, &arena);
-    }
-    let doc = crate::view::V::Doc(arena.alloc(doc));
-    let src = (!opts.normalize).then_some(text.as_ref());
-    let (output, written) = crate::write::format_view(doc, &pool, src, settings);
-    let (mut diagnostics, _) = record::cap_includes(&found);
-    diagnostics.extend(claims);
-    input.remap(&mut diagnostics);
-    Ok(Some(written_with(diagnostics, output, written)))
-}
-
-/// The result of `format`: the parse record, then the writer's.
-fn written_with(parsed: Vec<Entry>, output: String, written: Vec<Entry>) -> Written {
-    // C2-N-005: a processor whose output is Carve source expands nothing.
-    let mut diagnostics: Vec<Entry> = parsed
-        .into_iter()
-        .filter(|e| e.code != "include-no-resolver")
-        .collect();
-    diagnostics.extend(written);
-    Written {
-        output,
-        diagnostics,
     }
 }
 

@@ -42,7 +42,7 @@ fn c2_b_234_term_keeps_markers_no_heading_takes() {
     );
     let escaped = "- :: a\n     \\- b\n";
     let written = carve::api::Carve::new()
-        .format(escaped, &carve::api::WriteOptions::default())
+        .format(escaped, &carve::api::FormatOptions::default())
         .unwrap();
     assert_eq!(written, escaped);
     assert_eq!(

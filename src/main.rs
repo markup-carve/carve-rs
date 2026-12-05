@@ -110,9 +110,15 @@ fn call_command(arguments: &[String]) -> i32 {
 fn write_to(target: &str, bytes: &[u8], opts: &carve::Options) -> String {
     let host = carve::api::Carve::new();
     let written = carve::api::parse(bytes, opts).and_then(|tree| {
-        let mut write = carve::api::WriteOptions::default();
-        write.render = opts.clone();
-        host.write_to(target, &tree, &write)
+        if target == "html" {
+            host.write_to(target, &tree, opts)
+        } else if carve::export::Target::from_name(target).is_some() {
+            let mut export = carve::export::ExportOptions::from_render(opts);
+            export.roundtrip = target == "markdown" && opts.roundtrip;
+            host.write_to(target, &tree, &export)
+        } else {
+            host.write_to(target, &tree, &carve::api::WriteOptions::default())
+        }
     });
     match written {
         Ok(w) => w.output.strip_suffix('\n').unwrap_or(&w.output).to_string(),

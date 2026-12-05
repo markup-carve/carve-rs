@@ -1,7 +1,7 @@
 //! carve#6687, C2-W-125 case six, C2-W-088: once another node follows the brace around a tag tail, the case-six
 //! backslash behind the name gives the tree alone, so neither brace takes a backslash.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, Options};
 use serde_json::Value;
 
 fn without_pos(v: &mut Value) {
@@ -25,7 +25,7 @@ fn shape(tree: &carve::api::Tree) -> Value {
 fn fmt(src: &str) -> (String, Vec<String>) {
     let carve = Carve::new();
     let written = carve
-        .format_with_diagnostics(src, &WriteOptions::default())
+        .format_with_diagnostics(src, &FormatOptions::default())
         .expect("a format");
     let original = carve.parse(src, &Options::default()).expect("a parse");
     let read_back = carve

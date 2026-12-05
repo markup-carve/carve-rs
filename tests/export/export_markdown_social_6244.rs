@@ -135,20 +135,10 @@ fn takes_social_on_the_markdown_export_only() {
         let err = export::export_to(target, &tree("@a"), &with_templates(templates())).unwrap_err();
         assert!(matches!(err, Error::Option { .. }), "{target:?}: {err:?}");
     }
-    let render = {
-        let mut value = Options::default();
-        value.social = Some(templates());
-        value
-    };
-    let writers = api::Writers::default();
-    let written = writers
+    let written = api::Writers::default()
         .get("plain")
         .unwrap()
-        .write(&tree("@a"), &{
-            let mut value = api::WriteOptions::default();
-            value.render = render;
-            value
-        })
+        .write(&tree("@a"), &api::WriteOptions::default())
         .unwrap();
     assert_eq!(written.output, "@a\n");
 }

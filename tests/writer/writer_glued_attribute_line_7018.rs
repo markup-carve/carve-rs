@@ -1,6 +1,6 @@
 //! A consumed glued attribute line reports one brace line kind for its paragraph.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, Options};
 use serde_json::Value;
 use std::fmt::Write as _;
 
@@ -33,7 +33,7 @@ fn glued_attribute_line_escapes_each_brace_line_of_the_paragraph() {
     let long_expected = format!("\\{long_run}\n\\{{c}} y\n");
     for normalize in [false, true] {
         let options = {
-            let mut value = WriteOptions::default();
+            let mut value = FormatOptions::default();
             value.normalize = normalize;
             value
         };

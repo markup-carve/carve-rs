@@ -1,11 +1,11 @@
 //! carve-rs#5366: the verbatim text of a reference ends at its label, whatever brackets its
 //! attribute values hold (C2-L-049, C2-W-003).
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 
 fn fmt(source: &str) -> String {
     Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &FormatOptions::default())
         .unwrap_or_else(|e| panic!("{source:?}: {e}"))
 }
 

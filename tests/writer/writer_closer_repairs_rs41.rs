@@ -12,11 +12,18 @@ fn check(source: &str, expected: &str) {
 fn check_paths(source: &str, expected: &str, plain: &str) {
     let carve = Carve::new();
     let options = WriteOptions::default();
-    let written = carve.format(source, &options).unwrap();
+    let written = carve
+        .format(source, &carve::api::FormatOptions::default())
+        .unwrap();
     assert_eq!(written, expected, "{source:?}");
     let tree = carve.parse(source, &Options::default()).unwrap();
     assert_eq!(carve.write(&tree, &options).unwrap(), plain, "{source:?}");
-    assert_eq!(carve.format(&written, &options).unwrap(), written);
+    assert_eq!(
+        carve
+            .format(&written, &carve::api::FormatOptions::default())
+            .unwrap(),
+        written
+    );
 }
 
 #[test]

@@ -10,7 +10,12 @@ fn nested_emphasis_text_can_force_the_outer_strong_to_brace() {
         ("*/a)\\*/*\n", "{*/a)*/*}\n"),
     ] {
         let tree = carve.parse(source, &Options::default()).unwrap();
-        assert_eq!(carve.format(source, &options).unwrap(), expected);
+        assert_eq!(
+            carve
+                .format(source, &carve::api::FormatOptions::default())
+                .unwrap(),
+            expected
+        );
         assert_eq!(carve.write(&tree, &options).unwrap(), expected);
     }
 }
@@ -22,5 +27,10 @@ fn a_literal_mark_run_inside_emphasis_does_not_brace_the_strong() {
     let source = "*x /a**/ y*\n";
     let tree = carve.parse(source, &Options::default()).unwrap();
     assert_eq!(carve.write(&tree, &options).unwrap(), source);
-    assert_eq!(carve.format(source, &options).unwrap(), source);
+    assert_eq!(
+        carve
+            .format(source, &carve::api::FormatOptions::default())
+            .unwrap(),
+        source
+    );
 }

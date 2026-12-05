@@ -1,7 +1,7 @@
 //! Ports the quote-source expectations of 0.1.14 `tests/quotes_only_typography.rs`.
 
 use carve::api::extensions::{self, IndexOptions, SmartQuotesOptions};
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, Options};
 use carve::export::{self, ExportOptions};
 
 fn straight_quotes() -> SmartQuotesOptions {
@@ -58,12 +58,15 @@ fn custom_quote_glyph_reaches_each_text_export() {
             expected
         );
         assert_eq!(
+            Carve::new()
+                .write_to(target.name(), &tree, &options)
+                .unwrap()
+                .output,
+            expected
+        );
+        assert_eq!(
             host()
-                .write_to(target.name(), &tree, &{
-                    let mut value = WriteOptions::default();
-                    value.render = smart();
-                    value
-                })
+                .write_to(target.name(), &tree, &ExportOptions::from_render(&smart()))
                 .unwrap()
                 .output,
             expected
@@ -169,11 +172,7 @@ fn five_hundred_apostrophe_variants_keep_the_selected_single_quote() {
 #[test]
 fn five_hundred_export_variants_keep_other_smart_punctuation() {
     let renderer = host();
-    let options = {
-        let mut value = WriteOptions::default();
-        value.render = smart();
-        value
-    };
+    let options = ExportOptions::from_render(&smart());
     for n in 0..500 {
         let source = format!("He said \"q{n}\"... a--b\n");
         let tree = api::parse(&source, &smart()).unwrap();

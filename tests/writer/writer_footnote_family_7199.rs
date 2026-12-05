@@ -1,5 +1,5 @@
 //! C2-W-003, C2-W-075, C2-W-079, C2-W-088: parity with carve-js#5998.
-use carve::api::{Carve, EncodeOptions, Options, WriteOptions, encode_tree_with};
+use carve::api::{Carve, EncodeOptions, FormatOptions, Options, encode_tree_with};
 
 fn tree_without_source_length(carve: &Carve, source: &str) -> serde_json::Value {
     let tree = carve.parse(source, &Options::default()).unwrap();
@@ -15,7 +15,7 @@ fn tree_without_source_length(carve: &Carve, source: &str) -> serde_json::Value 
 
 fn fmt(source: &str) -> String {
     Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &FormatOptions::default())
         .unwrap()
 }
 

@@ -5,7 +5,7 @@ use serde_json::json;
 fn superscript_content_brace_openers_keep_their_minimal_escapes() {
     let source = "{^a \\{^ b^} {^a \\{^ b^}\n";
     let written = Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &carve::api::FormatOptions::default())
         .unwrap();
     assert_eq!(written, source);
 }
@@ -15,7 +15,7 @@ fn superscript_with_escaped_carets_and_braces_round_trips() {
     let source = "{^\\^\\{\\^\\\\{\\^\\{x^}\n";
     let carve = Carve::new();
     let written = carve
-        .format_with_diagnostics(source, &WriteOptions::default())
+        .format_with_diagnostics(source, &carve::api::FormatOptions::default())
         .unwrap();
     assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
     let tree = |source: &str| {
@@ -31,7 +31,7 @@ fn superscript_with_escaped_carets_and_braces_round_trips() {
     assert_eq!(tree(&written.output), tree(source));
     assert_eq!(
         carve
-            .format(&written.output, &WriteOptions::default())
+            .format(&written.output, &carve::api::FormatOptions::default())
             .unwrap(),
         written.output
     );

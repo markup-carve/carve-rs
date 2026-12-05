@@ -1,5 +1,5 @@
 //! C2-B-154, C2-W-024: a heading continuation stands past the heading's marker, not at the container's body column (carve#6502).
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, Options, WriteOptions};
 
 #[test]
 fn heading_continuations_stand_past_the_marker_in_every_container() {
@@ -24,13 +24,16 @@ fn heading_continuations_stand_past_the_marker_in_every_container() {
     for input in &cases {
         for normalize in [false, true] {
             let options = {
-                let mut value = WriteOptions::default();
+                let mut value = FormatOptions::default();
                 value.normalize = normalize;
                 value
             };
             assert_eq!(&carve.format(input, &options).unwrap(), input);
             let tree = carve.parse(input, &Options::default()).unwrap();
-            assert_eq!(&carve.write(&tree, &options).unwrap(), input);
+            assert_eq!(
+                &carve.write(&tree, &WriteOptions::default()).unwrap(),
+                input
+            );
         }
     }
 }

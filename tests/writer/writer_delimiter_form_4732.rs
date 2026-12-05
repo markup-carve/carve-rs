@@ -7,7 +7,9 @@ fn check(source: &str) {
     let carve = Carve::new();
     let options = WriteOptions::default();
     assert_eq!(
-        carve.format(source, &options).unwrap(),
+        carve
+            .format(source, &carve::api::FormatOptions::default())
+            .unwrap(),
         source,
         "{source:?}"
     );

@@ -1,9 +1,9 @@
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 
 #[test]
 fn empty_continuation_in_task_item_survives_second_format() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     let input = "- [ ] ||\n      + |\n";
     let expected = "- [ ] | |\n  + |\n";
     let once = carve.format(input, &opts).unwrap();
@@ -14,7 +14,7 @@ fn empty_continuation_in_task_item_survives_second_format() {
 #[test]
 fn continuation_facts_follow_the_marker_in_changing_prefixes() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     for input in [
         "- | a |\n  + |\n",
         "> - [ ] | a |\n>   + |\n",
@@ -31,7 +31,7 @@ fn continuation_facts_follow_the_marker_in_changing_prefixes() {
 #[test]
 fn plus_in_footnote_label_does_not_steal_table_marker() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     let input = "[^a+b]: | x |\n        + y |\n\nRef [^a+b].\n";
     let expected = "[^a+b]: | x |\n  + y |\n\nRef [^a+b].\n";
     let once = carve.format(input, &opts).unwrap();
@@ -42,7 +42,7 @@ fn plus_in_footnote_label_does_not_steal_table_marker() {
 #[test]
 fn pipe_in_table_attribute_does_not_steal_row_marker() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     for input in [
         "{title=\"p|q\"}\n| a |\n+ b |\n",
         "{title=\"p|q\"}\n| a |\n+ |\n",
@@ -56,7 +56,7 @@ fn pipe_in_table_attribute_does_not_steal_row_marker() {
 #[test]
 fn caption_text_does_not_supply_table_continuation_facts() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     for input in [
         "| a |\n^ x + y\n",
         "| a |\n^ x + | y\n",
@@ -77,7 +77,7 @@ fn caption_text_does_not_supply_table_continuation_facts() {
 #[test]
 fn fuzz_caption_input_is_stable() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     // The original fmt fuzz input for #4550, after UTF-8 decoding.
     let input = "|= Name\0=={>}       |\n^ Table #\x01\0+\0: Drinks";
     let once = carve.format(input, &opts).unwrap();
@@ -88,7 +88,7 @@ fn fuzz_caption_input_is_stable() {
 #[test]
 fn terminal_hard_break_in_wrapped_cell_is_stable() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     for (input, expected) in [
         (
             "|= | < a | < |\n+ \\ | | c |\n",
@@ -105,7 +105,7 @@ fn terminal_hard_break_in_wrapped_cell_is_stable() {
 #[test]
 fn thousand_wrapped_hard_break_cells_are_fixed_points() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     for depth in 0..10 {
         let prefix = "> ".repeat(depth);
         for head in 0..10 {
@@ -122,7 +122,7 @@ fn thousand_wrapped_hard_break_cells_are_fixed_points() {
 #[test]
 fn aligned_wrapped_hard_break_cells_are_fixed_points() {
     let carve = Carve::new();
-    let mut opts = WriteOptions::default();
+    let mut opts = FormatOptions::default();
     opts.align_tables = true;
     for input in ["|= | < a | < |\n+ \\ | | c |\n", "|= a |\n+ | ba\\  |\n"] {
         let once = carve.format(input, &opts).unwrap();

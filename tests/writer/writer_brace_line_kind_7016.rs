@@ -1,6 +1,6 @@
 //! C2-W-088: a consumed attribute line reports the brace line kind for its whole paragraph.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, Options};
 use serde_json::Value;
 
 fn shape(source: &str) -> Value {
@@ -26,7 +26,7 @@ fn shape(source: &str) -> Value {
 fn consumed_attribute_line_escapes_each_brace_line_of_the_paragraph() {
     for normalize in [false, true] {
         let options = {
-            let mut value = WriteOptions::default();
+            let mut value = FormatOptions::default();
             value.normalize = normalize;
             value
         };

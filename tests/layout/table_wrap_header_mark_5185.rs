@@ -1,10 +1,10 @@
 //! C2-W-067, C2-L-020: a cell that is no header keeps its leading `=` as text, so its
 //! recorded continuation fragment stays on its row (carve-rs#5185).
-use carve::api::{Carve, WriteOptions};
+use carve::api::Carve;
 
 fn fmt(input: &str) -> String {
     Carve::new()
-        .format(input, &WriteOptions::default())
+        .format(input, &carve::api::FormatOptions::default())
         .unwrap()
 }
 

@@ -487,11 +487,13 @@ impl Writer for ExportWriter {
     }
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
-        let mut options = ExportOptions {
-            use_colors: opts.ansi_colors.unwrap_or(true),
-            roundtrip: self.0 == Target::Markdown && opts.render.roundtrip,
-            ..ExportOptions::from_render(&opts.render)
-        };
+        if !opts.is_default() {
+            return Err(Error::option(
+                "options",
+                "export does not read tree writer settings",
+            ));
+        }
+        let mut options = ExportOptions::from_render(&crate::options::Options::default());
         // `social` is a render option the HTML render shares; only the Markdown export reads it.
         if self.0 != Target::Markdown {
             options.social = None;

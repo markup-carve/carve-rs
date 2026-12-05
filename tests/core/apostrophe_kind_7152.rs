@@ -2,7 +2,7 @@
 //! (C2-I-105, C2-X-075). Ports carve-js `test/apostrophe-kind-7152.test.ts`.
 
 use carve::api::extensions::{self, SmartQuotesOptions};
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, Options};
 use carve::export::{self, ExportOptions};
 use serde_json::Value;
 
@@ -114,7 +114,7 @@ fn the_apostrophe_writes_back_as_typed() {
     for source in ["It's '90s\n", "x{% c %}'s\n"] {
         assert_eq!(
             Carve::new()
-                .format(source, &WriteOptions::default())
+                .format(source, &carve::api::FormatOptions::default())
                 .unwrap(),
             source
         );

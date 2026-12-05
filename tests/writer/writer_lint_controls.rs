@@ -10,7 +10,7 @@ const FENCE: &str = "```";
 
 fn format(src: &str) -> String {
     Carve::new()
-        .format(src, &WriteOptions::default())
+        .format(src, &carve::api::FormatOptions::default())
         .unwrap_or_else(|e| panic!("{src:?}: {e}"))
 }
 

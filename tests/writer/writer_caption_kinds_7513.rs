@@ -1,6 +1,6 @@
 //! carve#7513: C2-W-088 and C2-W-146 hold for the text of captions and titles as for that of paragraphs.
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 
 const TEXTS: [&str; 8] = [
     r"\`a b\` c\`",
@@ -25,7 +25,7 @@ const OWNERS: [(&str, &str); 7] = [
 
 fn format(source: &str) -> String {
     Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &FormatOptions::default())
         .unwrap()
 }
 

@@ -39,9 +39,9 @@ pub fn check() {
     );
     let mut render = api::Options::default();
     render.heading_shift = 1;
-    let mut write = api::WriteOptions::default();
-    write.render = render;
-    let _ = write;
+    let write = api::WriteOptions::default();
+    let format = api::FormatOptions::default();
+    let _ = (render, write, format);
 
     let node = ast::Node::Text(Box::default());
     assert_eq!(

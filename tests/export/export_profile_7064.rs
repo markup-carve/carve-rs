@@ -1,7 +1,7 @@
 //! Ports carve-rs 0.1.14 `tests/profiles.rs::applies_to_non_html_renderers_too`.
 
 use crate::cli_stdin::WriteStdin;
-use carve::api::{self, Options, WriteOptions};
+use carve::api::{self, Options};
 use carve::export::{self, ExportOptions};
 use carve::options::Profile;
 use std::process::{Command, Stdio};
@@ -34,15 +34,7 @@ fn profile_degrades_the_resolved_export_view() {
     );
     assert_eq!(
         api::Carve::new()
-            .write_to("plain", &tree, &{
-                let mut value = WriteOptions::default();
-                value.render = {
-                    let mut value = Options::default();
-                    value.profile = Profile::Minimal;
-                    value
-                };
-                value
-            })
+            .write_to("plain", &tree, &minimal)
             .unwrap()
             .output,
         "[img: a]\n"

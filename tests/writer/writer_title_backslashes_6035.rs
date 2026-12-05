@@ -1,11 +1,11 @@
 //! C2-W-040: a container title is written from the inline writer's output,
 //! and only a bare double quote takes one more backslash (carve-js#6035).
 
-use carve::api::{self, Options, WriteOptions};
+use carve::api::{self, FormatOptions, Options};
 
 fn fmt(source: &str) -> String {
     api::Carve::default()
-        .format(source, &WriteOptions::default())
+        .format(source, &FormatOptions::default())
         .unwrap()
 }
 

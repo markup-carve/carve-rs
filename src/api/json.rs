@@ -209,10 +209,7 @@ fn host_includes(
     }
     opts.options.includes = Some(includes);
     opts.lint.includes.clone_from(&opts.options.includes);
-    opts.write
-        .render
-        .includes
-        .clone_from(&opts.options.includes);
+    opts.format.includes.clone_from(&opts.options.includes);
     Ok(())
 }
 
@@ -287,7 +284,7 @@ fn lint_call(req: &Value, opts: &CallOptions) -> Result<Value, Error> {
 
 fn format_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let bytes = source(req)?;
-    let written = host.format_with_diagnostics(input(&bytes), &opts.write)?;
+    let written = host.format_with_diagnostics(input(&bytes), &opts.format)?;
     if name == "format" {
         super::refuse_losses(written.clone())?;
     }
@@ -545,6 +542,12 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
 fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let tree = tree(req)?;
     let written = match req.get("target").and_then(Value::as_str) {
+        Some(target) if target == "html" => host.write_to(target, &tree, &opts.options)?,
+        Some(target) if crate::export::Target::from_name(target).is_some() => {
+            let mut export = crate::export::ExportOptions::from_render(&opts.options);
+            export.roundtrip = target == "markdown" && opts.options.roundtrip;
+            host.write_to(target, &tree, &export)?
+        }
         Some(target) => host.write_to(target, &tree, &opts.write)?,
         None => host.write_with_diagnostics(&tree, &opts.write)?,
     };

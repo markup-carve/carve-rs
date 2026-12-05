@@ -1,7 +1,7 @@
 //! carve#6733, carve#6559 shape 2: with kind `{` reported, the first `{` of every text `{` run takes the backslash
 //! whatever mark follows it, and the escape stays (C2-W-088, C2-W-091).
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, Options};
 
 fn semantic_tree(tree: &carve::api::Tree) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
@@ -24,7 +24,7 @@ fn semantic_tree(tree: &carve::api::Tree) -> serde_json::Value {
 #[test]
 fn a_text_brace_before_a_strong_or_emphasis_mark_keeps_the_kind_escape() {
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     for (source, expected) in [
         (
             "1. \\`^{/\\`c`c`\\{a}\\` {**}/}\n",

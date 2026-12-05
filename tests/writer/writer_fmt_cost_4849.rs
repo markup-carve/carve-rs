@@ -1,10 +1,10 @@
 //! carve-rs#4849: the short forms keep the outputs all three engines agree on.
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 
 fn fmt(src: &str) -> String {
     Carve::new()
-        .format(src, &WriteOptions::default())
+        .format(src, &FormatOptions::default())
         .unwrap_or_else(|e| panic!("{e:?}"))
 }
 

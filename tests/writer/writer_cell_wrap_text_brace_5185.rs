@@ -1,11 +1,11 @@
 //! C2-W-067, C2-L-020 (carve-rs#5185): a cell's leading `{}` is text where the cell has no attributes, so the
 //! continuation row keeps its recorded fragment.
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 
 fn fmt(source: &str) -> String {
     Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &FormatOptions::default())
         .unwrap()
 }
 

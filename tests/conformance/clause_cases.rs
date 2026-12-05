@@ -1,4 +1,4 @@
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 use carve::options::{Options, Profile};
 use serde_json::{Value, json};
 
@@ -129,7 +129,7 @@ fn c2_b_119_glued_name_opens_div_without_lint_warning() {
 #[test]
 fn c2_b_119_c2_i_094_c2_i_129_writer_spelling() {
     let writer = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     assert_eq!(
         writer.format(":::note\nx\n:::\n", &opts).unwrap(),
         "::: note\nx\n:::\n"

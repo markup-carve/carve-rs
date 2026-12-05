@@ -1,4 +1,4 @@
-use carve::api::{Carve, Options, WriteOptions, extensions};
+use carve::api::{Carve, Options, extensions};
 
 #[test]
 fn valid_utf8_bytes_keep_details_output_in_render_and_format() {
@@ -16,9 +16,10 @@ fn valid_utf8_bytes_keep_details_output_in_render_and_format() {
             "{input}"
         );
         assert_eq!(
-            host.format(input.as_bytes(), &WriteOptions::default())
+            host.format(input.as_bytes(), &carve::api::FormatOptions::default())
                 .unwrap(),
-            host.format(input, &WriteOptions::default()).unwrap(),
+            host.format(input, &carve::api::FormatOptions::default())
+                .unwrap(),
             "{input}"
         );
     }

@@ -15,7 +15,9 @@ fn nested_links_write_the_reference_bytes() {
         (82, include_str!("../data/writer-6411/n82.out")),
     ] {
         let source = nested_links(n);
-        let written = carve.format(&source, &options).unwrap();
+        let written = carve
+            .format(&source, &carve::api::FormatOptions::default())
+            .unwrap();
         assert_eq!(written, expected, "n = {n}");
         let tree = carve.parse(&source, &Options::default()).unwrap();
         assert_eq!(carve.write(&tree, &options).unwrap(), expected, "n = {n}");
@@ -27,7 +29,7 @@ fn nested_links_write_the_reference_bytes() {
 fn closer_repairs_give_no_kind_in_a_probe() {
     let source = "^{^{^{^{^^}\\{^^{^^}^{^^}{^^^^{^^}\\{^{^^^}^}^}^}^}^}\n";
     let written = Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &carve::api::FormatOptions::default())
         .unwrap();
     assert_eq!(
         written,

@@ -1,12 +1,12 @@
 //! Writer readback for spans of closing brackets and deep unclosed brackets (#4598, #4599), delimited
 //! tables with a foot or body header rows (carve#6423), and lint of code fence titles (#4604).
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, Options};
 use carve::lint::{LintOptions, lint};
 
 fn assert_unchanged(input: &str) {
     let carve = Carve::new();
     assert_eq!(
-        carve.format(input, &WriteOptions::default()).unwrap(),
+        carve.format(input, &FormatOptions::default()).unwrap(),
         input,
         "{input:?}"
     );
@@ -28,7 +28,7 @@ fn unclosed_brackets(n: usize) -> String {
 fn unclosed_brackets_past_the_depth_cap_read_back() {
     assert_unchanged(&unclosed_brackets(6));
     let carve = Carve::new();
-    let (write, read) = (WriteOptions::default(), Options::default());
+    let (write, read) = (FormatOptions::default(), Options::default());
     for n in [711, 900, 2_000, 3_008] {
         let input = unclosed_brackets(n);
         let out = carve.format(&input, &write).unwrap();

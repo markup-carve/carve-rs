@@ -29,7 +29,9 @@ fn places(src: &str) -> Vec<(u64, Option<u64>, u64)> {
 }
 
 fn format(src: &str) -> String {
-    Carve::new().format(src, &WriteOptions::default()).unwrap()
+    Carve::new()
+        .format(src, &carve::api::FormatOptions::default())
+        .unwrap()
 }
 
 #[test]

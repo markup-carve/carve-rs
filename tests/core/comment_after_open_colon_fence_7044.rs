@@ -3,7 +3,7 @@
 //! Port of carve-php 0.1.18
 //! `tests/TestCase/Parser/BelowColumnCommentInChildContainerTest.php::testBelowColumnCommentLineDoesNotCloseItsItem`.
 
-use carve::api::{self, Carve, EncodeOptions, Options, WriteOptions};
+use carve::api::{self, Carve, EncodeOptions, Options};
 use serde_json::Value;
 use std::fmt::Write as _;
 
@@ -21,7 +21,7 @@ fn tree(source: &str) -> Value {
 
 fn fmt(source: &str) -> String {
     Carve::new()
-        .format(source, &WriteOptions::default())
+        .format(source, &carve::api::FormatOptions::default())
         .unwrap()
 }
 

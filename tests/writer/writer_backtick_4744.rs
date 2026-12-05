@@ -11,6 +11,11 @@ fn code_openers_repaired_by_kind_include_the_span_text() {
     ] {
         let tree = carve.parse(source, &Options::default()).unwrap();
         assert_eq!(carve.write(&tree, &options).unwrap(), expected);
-        assert_eq!(carve.format(expected, &options).unwrap(), expected);
+        assert_eq!(
+            carve
+                .format(expected, &carve::api::FormatOptions::default())
+                .unwrap(),
+            expected
+        );
     }
 }

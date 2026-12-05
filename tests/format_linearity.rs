@@ -1,14 +1,14 @@
 //! fmt time linear in the input: the shapes are repeated at n, 2n, 4n and 8n,
 //! and each doubling may take at most 2.6 times as long, as in `linearity.rs`.
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 use std::time::{Duration, Instant};
 
 const LIMIT: f64 = 2.6;
 const FLOOR: Duration = Duration::from_millis(4);
 
 fn time_of(carve: &Carve, src: &str) -> Duration {
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     (0..5)
         .map(|_| {
             let t = Instant::now();

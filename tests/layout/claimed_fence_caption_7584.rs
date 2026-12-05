@@ -244,7 +244,7 @@ fn format_uses_an_already_registered_claiming_extension() {
         .register(extensions::mermaid(PresetOptions::default()))
         .unwrap();
     let options = {
-        let mut value = WriteOptions::default();
+        let mut value = carve::api::FormatOptions::default();
         value.extensions = vec!["carve.fencedRender.mermaid".into()];
         value
     };

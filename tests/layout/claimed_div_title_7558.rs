@@ -82,7 +82,7 @@ fn write(tree: &Value) -> (String, Vec<String>) {
 #[test]
 fn c2_x_027_keeps_each_title_with_and_without_the_extension() {
     let (plain, host) = (Carve::new(), host());
-    let options = WriteOptions::default();
+    let options = carve::api::FormatOptions::default();
     for title in TITLES {
         for form in forms(title) {
             let text = plain
@@ -175,7 +175,7 @@ fn c2_x_027_cc_2963_to_cc_2966() {
 #[test]
 fn c2_x_005_claims_a_tabs_div_before_its_content() {
     let host = host();
-    let options = WriteOptions::default();
+    let options = carve::api::FormatOptions::default();
     for source in [
         ":::: tabs\n::: tab \"A\"\nSee :term[x].\n:::\n::::\n",
         "::::: tabs\n:::: tab \"A\"\n::: details \"The *big* one\"\nx\n:::\n::::\n:::::\n",

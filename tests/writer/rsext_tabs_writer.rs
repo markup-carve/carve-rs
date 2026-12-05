@@ -1,10 +1,10 @@
 //! Writer regressions of the `carve.tabs` source form (lane rsext).
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 
 fn format_tabs(src: &str) -> (String, Vec<String>) {
     let opts = {
-        let mut value = WriteOptions::default();
+        let mut value = FormatOptions::default();
         value.extensions = vec!["carve.tabs".into()];
         value
     };
