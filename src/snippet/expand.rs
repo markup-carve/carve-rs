@@ -38,6 +38,8 @@ pub(crate) struct Side {
     /// The definitions of included files, which a roundtrip template marks.
     pub included_defs: crate::hash::AddrSet<usize>,
     pub budget: Option<Budget>,
+    /// Provenance belongs only to a requested render view, never to the interchange tree.
+    pub origins: AddrMap<usize, Value>,
 }
 
 thread_local! {
@@ -82,6 +84,11 @@ pub(crate) fn copy_scope(n: &Node<'_>) -> Option<usize> {
             .as_ref()
             .and_then(|side| side.scope.get(&n.payload_addr()).copied())
     })
+}
+
+/// The origin of a copied root in the active render view.
+pub(crate) fn copy_origin(n: &Node<'_>) -> Option<Value> {
+    with_side(|side| side.and_then(|s| s.origins.get(&n.payload_addr()).cloned()))
 }
 
 /// Holds the side tables for one render; they go when it drops.
@@ -350,6 +357,8 @@ pub(crate) struct Settings {
     /// The tree is as the parser built it in `arena`, includes expanded, so
     /// the arena's fact stands for a walk of the tree.
     pub parsed: bool,
+    /// Only the public render-view call tracks admitted copy roots.
+    pub origins: bool,
 }
 
 struct Pass<'a, 'p> {
@@ -367,6 +376,7 @@ struct Pass<'a, 'p> {
     findings: &'p mut Vec<Finding>,
     side: Side,
     file: Option<String>,
+    origin: Option<Value>,
 }
 
 /// Whether tree JSON holds a note reference, or a use whose definition holds one.
@@ -526,6 +536,14 @@ impl<'a> Pass<'a, '_> {
             return vec![self.refuse_budget(u, pos, code)];
         }
         self.admitted += 1;
+        let outer_origin = self.origin.clone();
+        if self.settings.origins {
+            let mut origin = serde_json::json!({"kind":"snippet","name":u.name,"use":pos});
+            if let Some(parent) = &outer_origin {
+                origin["parent"] = parent.clone();
+            }
+            self.origin = Some(origin);
+        }
         let carrier = Carrier {
             n: self.admitted,
             block,
@@ -538,6 +556,15 @@ impl<'a> Pass<'a, '_> {
         } else {
             self.unwrapped(slice, single, carrier)
         };
+        if let Some(origin) = self.origin.as_ref() {
+            for node in &placed {
+                self.side
+                    .origins
+                    .entry(node.payload_addr())
+                    .or_insert_with(|| origin.clone());
+            }
+        }
+        self.origin = outer_origin;
         for node in &placed {
             self.side.scope.insert(node.payload_addr(), include);
         }
@@ -798,6 +825,7 @@ pub(crate) fn expand<'a>(
         findings,
         side: Side::default(),
         file: None,
+        origin: None,
     };
     pass.walk_list(&mut doc.children);
     let mut side = pass.side;

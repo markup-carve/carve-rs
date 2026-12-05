@@ -54,7 +54,7 @@ fn through_host(c: &Value) -> bool {
 
 /// C2-T-005: operations outside this core gate.
 const LATER: &[&str] = &[
-    "write", "import", "lint", "format", "layout", "migrate", "cli", "patch",
+    "write", "import", "lint", "format", "layout", "migrate", "cli", "patch", "view",
 ];
 
 fn load(name: &str) -> Value {
@@ -376,6 +376,45 @@ fn c2_conformance_clause_cases() {
         }
     }
     run.finish("clause-cases");
+}
+
+#[test]
+fn c2_t_054_render_view_clause_cases() {
+    let corpus = load("clause-cases.json");
+    let mut run = run("render-view-clause-cases", &[]);
+    let mut seen = 0;
+    for c in corpus["cases"].as_array().into_iter().flatten() {
+        if c["kind"] != "view" {
+            continue;
+        }
+        seen += 1;
+        let id = c["id"].as_str().unwrap_or("");
+        let input = c["input"].as_str().unwrap_or("");
+        let opts = options(&c["options"], c.get("files"));
+        let limits = carve::snippet::Limits {
+            depth: c["host"]["limits"]["snippetDepth"]
+                .as_u64()
+                .map(|n| n as usize),
+            nodes: c["host"]["limits"]["snippetNodes"]
+                .as_u64()
+                .map(|n| n as usize),
+            derived: c["host"]["limits"]["derivedTextBytes"]
+                .as_u64()
+                .map(|n| n as usize),
+        };
+        let got = carve::snippet::with_limits(limits, || {
+            carve::api::Carve::new().render_view(input, &opts).unwrap()
+        });
+        let children = &c["expected"]["children"];
+        let mut got_children = got["children"].clone();
+        without_unstated_pos(children, &mut got_children);
+        let (want, actual) = (sorted(children), sorted(&got_children));
+        run.check(id, "children", want == actual, || {
+            format!("{input}\n--- expected\n{want}\n--- got\n{actual}")
+        });
+    }
+    assert_eq!(seen, 5);
+    run.finish("render-view-clause-cases");
 }
 
 #[test]

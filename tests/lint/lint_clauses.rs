@@ -108,7 +108,10 @@ fn included_by_agrees(chain: &[Value], actual: &Diagnostic) -> bool {
 
 /// `(case id, cause)`: rulings this engine has not ported yet.
 #[rustfmt::skip]
-const HELD: Holds = &[];
+const HELD: Holds = &[
+    ("CC-3024", "carve#7619: snippet heading lint is a separate port"),
+    ("CC-3026", "carve#7619: snippet heading lint is a separate port"),
+];
 
 #[test]
 fn pinned_lint_clause_cases() {

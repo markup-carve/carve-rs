@@ -52,6 +52,8 @@ mod options;
 mod patch;
 pub mod prosemirror;
 mod record;
+mod render_view;
+pub use render_view::render_view;
 pub(crate) mod standard;
 pub mod stream;
 pub mod writer;
@@ -1197,7 +1199,7 @@ impl Carve {
             Input::Text(text) => Some(text),
             Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
         };
-        let mut rendered = self.render_view(parsed.tree, opts, refuse_loss, source)?;
+        let mut rendered = self.render_pipeline(parsed.tree, opts, refuse_loss, source)?;
         let mut diagnostics = parsed.diagnostics;
         diagnostics.append(&mut rendered.diagnostics);
         rendered.diagnostics = diagnostics;
@@ -1381,7 +1383,7 @@ impl Carve {
             let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
             return Ok(finish_render(rendered, opts, true)?.html);
         }
-        Ok(self.render_view(tree.clone(), opts, true, None)?.html)
+        Ok(self.render_pipeline(tree.clone(), opts, true, None)?.html)
     }
 
     /// `renderWithDiagnostics` of a supplied tree with the registered extensions.
@@ -1397,10 +1399,10 @@ impl Carve {
         if self.plain() {
             return render_tree_with_diagnostics(tree, opts);
         }
-        self.render_view(tree.clone(), opts, false, None)
+        self.render_pipeline(tree.clone(), opts, false, None)
     }
 
-    fn render_view(
+    fn render_pipeline(
         &self,
         tree: Tree,
         opts: &Options,

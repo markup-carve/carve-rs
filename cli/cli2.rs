@@ -284,6 +284,12 @@ fn enum_flag_value(name: &str, input: &str, row: &Value) -> bool {
     }
 }
 fn validate_args(parsed: &Args) -> Result<(), String> {
+    if parsed.command == "ast"
+        && str_value(parsed, "view") == Some("render")
+        && yes(parsed, "envelope")
+    {
+        return Err("--envelope needs --view parsed".into());
+    }
     validate_modes(parsed)?;
     validate_format_output(parsed)?;
     validate_output_report(parsed)?;
@@ -1040,6 +1046,18 @@ fn ast_file(
     opts: &Options,
     include_reports: &mut Vec<Value>,
 ) -> Result<i32, i32> {
+    if str_value(args, "view") == Some("render") {
+        let mut view = host.render_view(bytes, opts).map_err(api_fail)?;
+        if !bool_value(args, "positions", true) {
+            omit_view_positions(&mut view);
+        }
+        output(&format!("{view}\n"))?;
+        if str_value(args, "report-includes").is_some() {
+            let tree = host.parse(bytes, opts).map_err(api_fail)?;
+            include_reports.push(include_report(path, &tree));
+        }
+        return Ok(0);
+    }
     let tree = host.parse(bytes, opts).map_err(api_fail)?;
     let positions = bool_value(args, "positions", true);
     let mut encode_options = api::EncodeOptions::default();
@@ -1061,6 +1079,23 @@ fn ast_file(
         include_reports.push(include_report(path, &tree));
     }
     Ok(0)
+}
+
+fn omit_view_positions(value: &mut Value) {
+    let mut pending = vec![value];
+    while let Some(node) = pending.pop() {
+        match node {
+            Value::Object(map) => {
+                if map.contains_key("type") {
+                    map.remove("pos");
+                    map.remove("segments");
+                }
+                pending.extend(map.values_mut());
+            }
+            Value::Array(items) => pending.extend(items.iter_mut()),
+            _ => {}
+        }
+    }
 }
 
 fn diagnostics_file(
