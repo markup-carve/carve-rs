@@ -14,6 +14,7 @@ mod ast_schema;
 mod common;
 #[path = "../support/holds.rs"]
 mod holds;
+mod render_diff_6274;
 mod render_view_7414;
 mod rsapi3_api;
 mod rsapi3_bugs;

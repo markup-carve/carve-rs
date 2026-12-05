@@ -588,6 +588,7 @@ pub(crate) struct Host<'a> {
     used_ids: &'a dyn Fn() -> super::standard::UsedIds,
     /// The declarations of the view, so a slot's extension nodes read back.
     declared: Option<&'a Value>,
+    escape_opaque: bool,
 }
 
 impl<'a> Host<'a> {
@@ -598,6 +599,7 @@ impl<'a> Host<'a> {
         opts: &'a Options,
         used_ids: &'a dyn Fn() -> super::standard::UsedIds,
         declared: Option<&'a Value>,
+        escape_opaque: bool,
     ) -> Self {
         Self {
             registry,
@@ -609,6 +611,7 @@ impl<'a> Host<'a> {
             ids: RefCell::new(None),
             used_ids,
             declared: declared.filter(|d| d.is_array()),
+            escape_opaque,
         }
     }
 
@@ -751,9 +754,20 @@ impl crate::html::ExtensionHook for Host<'_> {
             depth,
             captioned,
         };
-        Some(renderer.render(node, &cx).map_err(|_| {
-            self.failed.borrow_mut().push(name.to_string());
-        }))
+        Some(
+            renderer
+                .render(node, &cx)
+                .map(|html| {
+                    if self.escape_opaque {
+                        crate::html::esc::text_str(&html)
+                    } else {
+                        html
+                    }
+                })
+                .map_err(|_| {
+                    self.failed.borrow_mut().push(name.to_string());
+                }),
+        )
     }
 
     fn render_node(
@@ -782,9 +796,19 @@ impl crate::html::ExtensionHook for Host<'_> {
             captioned,
         };
         let rendered = renderer.render_typed(node, &cx)?;
-        Some(Some(rendered.map_err(|_| {
-            self.failed.borrow_mut().push(name.to_string());
-        })))
+        Some(Some(
+            rendered
+                .map(|html| {
+                    if self.escape_opaque {
+                        crate::html::esc::text_str(&html)
+                    } else {
+                        html
+                    }
+                })
+                .map_err(|_| {
+                    self.failed.borrow_mut().push(name.to_string());
+                }),
+        ))
     }
 }
 

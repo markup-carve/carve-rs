@@ -41,6 +41,7 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `migrateTree` | `api::migrate_tree(&Value) -> Result<Tree, Error>`, `api::migrate_tree_with(&Value, &MigrateOptions)` returns `Migrated { tree, envelope, diagnostics, layout }` (C2-A-178 to C2-A-180) | available |
 | `positionOf` | `api::position_of(input, offset) -> Result<Position, Error>` (C2-T-041) | available |
 | `diffTree`, `applyPatch` | `api::diff_tree(&Tree, &Tree) -> Vec<Value>`, `api::apply_patch(&Tree, &[Value], Option<&str>) -> Result<Tree, Error>` | available |
+| `renderDiff` | `api::render_diff(&Tree, &Tree, &Options) -> Result<String, Error>`; `Carve::render_diff` uses registered host renderers | available |
 | `sourceFingerprint`, `treeFingerprint` | `api::source_fingerprint(&[u8])`, `api::tree_fingerprint(&Tree)`: `sha256:` and the hex SHA-256 of the source or of `encode_tree` | available |
 | `headingId` | `api::heading_id(text, HeadingIds) -> Option<String>`: the generated id without the duplicate suffix, `None` under `off` | available |
 | `VERSION`, `SPEC_VERSION`, `NODE_TYPES` | `api::VERSION`, `api::SPEC_VERSION`, `api::NODE_TYPES` from the pinned `ast-schema.json` | available |
