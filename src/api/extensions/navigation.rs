@@ -860,7 +860,10 @@ fn placed_head(
             cx.next_id("toc-title")
         };
         if !id.is_empty() {
-            name = format!(" aria-labelledby=\"{}\"", cx.escape_attribute(&id));
+            name = format!(
+                " aria-labelledby=\"{}\"",
+                cx.attribute("aria-labelledby", &id, None)
+            );
         }
         let title_html = cx.render_inlines(title_slot.unwrap_or(&Value::Null))?;
         let _ = writeln!(
@@ -870,7 +873,7 @@ fn placed_head(
             if id.is_empty() {
                 String::new()
             } else {
-                format!(" id=\"{}\"", cx.escape_attribute(&id))
+                format!(" id=\"{}\"", cx.attribute("id", &id, None))
             }
         );
     }

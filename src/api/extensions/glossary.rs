@@ -156,8 +156,8 @@ impl Renderer for Term {
         Ok(match href {
             Some(href) => format!(
                 "<a href=\"{}\"{}>{text}</a>",
-                cx.escape_attribute(href),
-                app::inline_attrs(node, cx, "term", &["href", "HREF"])
+                cx.attribute("href", href, Some("a")),
+                app::inline_attrs_on(node, cx, "term", &["href", "HREF"], Some("a"))
             ),
             None => format!(
                 "<span{}>{text}</span>",
