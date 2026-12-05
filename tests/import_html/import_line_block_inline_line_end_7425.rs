@@ -92,12 +92,9 @@ fn elements_outside_a_stanza_stay_whole() {
 fn the_copies_count_against_max_nodes() {
     let html = stanza(&format!("<em>{}b</em>", "a\n".repeat(50)));
     let run = |max| {
-        api::Carve::default().import_document_with_node_budget(
-            &html,
-            &ImportOptions::default(),
-            &api::LossOptions::default(),
-            max,
-        )
+        let mut options = ImportOptions::default();
+        options.max_nodes = Some(max);
+        api::Carve::default().import_document(&html, &options)
     };
     assert!(matches!(run(20), Err(Error::ImportLimit)));
     assert!(run(1000).is_ok());

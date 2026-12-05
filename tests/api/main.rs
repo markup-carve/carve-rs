@@ -1,6 +1,7 @@
 // Integration tests grouped by area to share one Cargo test executable.
 mod api;
 mod api_extensions;
+mod api_migration_5474;
 mod api_spoiler_selection;
 mod api_standard;
 mod api_std_blocks;

@@ -29,7 +29,7 @@
 //! | `includeDependencies` | [`include_dependencies`] |
 //! | `encodeTree`, `encodeEnvelope` | [`encode_tree`], [`encode_tree_with`], [`encode_envelope`] |
 //! | `decodeTree`, `validateTree` | [`decode_tree`], [`validate_tree`] |
-//! | `migrateTree` | [`migrate_tree`], [`migrate_tree_with`] |
+//! | `migrateTree` | [`migrate_tree`] |
 //! | `diffTree`, `applyPatch` | [`diff_tree`], [`apply_patch`] |
 //! | `renderDiff` | [`render_diff`], [`Carve::render_diff`] |
 //! | `sourceFingerprint`, `treeFingerprint` | [`source_fingerprint`], [`tree_fingerprint`] |
@@ -103,7 +103,7 @@ pub use incremental::{
 pub use info::{
     NODE_TYPES, NodeTypes, Position, SPEC_VERSION, SpecVersion, VERSION, heading_id, position_of,
 };
-pub use migrate::{MigrateOptions, Migrated, migrate_tree_with};
+pub use migrate::{MigrateOptions, Migrated, migrate_tree};
 pub use patch::{apply_patch, diff_tree, source_fingerprint, tree_fingerprint};
 pub use prepared_lint::{LintArgument, PreparedLint, prepare_lint};
 pub use record::{Assessment, Entry, IncludedBy, Range};
@@ -393,6 +393,20 @@ impl Tree {
             map.insert("type".into(), "document".into());
         }
         Ok(value)
+    }
+
+    fn with_positions(mut self, positions: bool) -> Self {
+        if positions {
+            return self;
+        }
+        self.document.with_mut(|document| {
+            document.pos = None;
+            for node in &mut document.children {
+                clear_node_positions(node);
+            }
+        });
+        self.json = std::sync::OnceLock::new();
+        self
     }
 
     /// A tree of the engine's own parse, whose wire form is the owned
@@ -967,8 +981,18 @@ impl Carve {
         input: impl Into<Input<'a>>,
         opts: &Options,
     ) -> Result<Parsed, Error> {
+        let mut parsed = self.parse_claiming(input, opts)?;
+        parsed.tree = parsed.tree.with_positions(opts.positions);
+        Ok(parsed)
+    }
+
+    fn parse_claiming<'a>(
+        &self,
+        input: impl Into<Input<'a>>,
+        opts: &Options,
+    ) -> Result<Parsed, Error> {
         let input = input.into();
-        let mut parsed = parse_with_diagnostics(input, opts)?;
+        let mut parsed = parse_with_diagnostics_full(input, opts)?;
         if !self.may_claim(&parsed.tree) {
             return Ok(parsed);
         }
@@ -1249,7 +1273,7 @@ impl Carve {
         {
             return rendered;
         }
-        let parsed = self.parse_with_diagnostics(input, opts)?;
+        let parsed = self.parse_claiming(input, opts)?;
         let source = match input {
             Input::Text(text) => Some(text),
             Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
@@ -1738,7 +1762,7 @@ impl Carve {
         if valid && let Some(written) = format_arena(&host, input, opts, &settings)? {
             return Ok(written);
         }
-        let parsed = host.parse_with_diagnostics(input, &opts.render)?;
+        let parsed = host.parse_claiming(input, &opts.render)?;
         let doc = parsed.tree.value()?;
         // C2-W-127: `normalize` writes as if there were no sidecar. Positions of a
         // byte input with malformed UTF-8 do not index the replaced text.
@@ -1874,7 +1898,9 @@ pub(crate) fn deep_json(text: &str) -> serde_json::Result<Value> {
 ///
 /// [`Error::Input`] for a source longer than its profile accepts.
 pub fn parse<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<Tree, Error> {
-    Ok(parse_collecting(input.into(), opts, &mut Vec::new())?.0)
+    Ok(parse_collecting(input.into(), opts, &mut Vec::new())?
+        .0
+        .with_positions(opts.positions))
 }
 
 /// [`parse`], adding the parse diagnostics to `diags` where the tree came
@@ -1934,6 +1960,15 @@ pub fn parse_with_diagnostics<'a>(
     input: impl Into<Input<'a>>,
     opts: &Options,
 ) -> Result<Parsed, Error> {
+    let mut parsed = parse_with_diagnostics_full(input, opts)?;
+    parsed.tree = parsed.tree.with_positions(opts.positions);
+    Ok(parsed)
+}
+
+fn parse_with_diagnostics_full<'a>(
+    input: impl Into<Input<'a>>,
+    opts: &Options,
+) -> Result<Parsed, Error> {
     let input = input.into();
     let mut found = Vec::new();
     let (tree, collected) = parse_collecting(input, opts, &mut found)?;
@@ -1973,10 +2008,10 @@ fn parse_with_layout_for<'a>(
     let input = input.into();
     let text = input.text();
     let source = text.as_ref();
-    let parsed = host.parse_with_diagnostics(input, opts)?;
+    let parsed = host.parse_claiming(input, opts)?;
     let layout = layout::build(source, &parsed.tree, input)?;
     Ok(ParsedLayout {
-        tree: parsed.tree,
+        tree: parsed.tree.with_positions(opts.positions),
         diagnostics: parsed.diagnostics,
         suppressed_diagnostics: parsed.suppressed_diagnostics,
         layout,
@@ -2157,6 +2192,13 @@ pub fn encode_tree_with(tree: &Tree, opts: EncodeOptions) -> String {
     crate::tree_number::to_string(&value)
 }
 
+fn clear_node_positions(node: &mut crate::ast::owned::Node) {
+    if let Some(pos) = node.pos_slot() {
+        *pos = None;
+    }
+    node.for_each_child_mut(&mut clear_node_positions);
+}
+
 fn strip_positions(value: &mut Value) {
     let mut pending = vec![value];
     while let Some(v) = pending.pop() {
@@ -2251,16 +2293,6 @@ pub fn validate_tree_with(tree: &Tree, options: TreeReadOptions<'_>) -> Result<(
 /// [`Error::Layout`] with a JSON Pointer to the rejected field.
 pub fn validate_layout(layout: &Value) -> Result<(), Error> {
     layout::validate(layout)
-}
-
-/// `migrateTree` (C2-A-178): a 1.x or draft tree, bare or in an envelope,
-/// upgraded to contract 2.0.
-///
-/// # Errors
-///
-/// As [`migrate_tree_with`].
-pub fn migrate_tree(json: &Value) -> Result<Tree, Error> {
-    migrate_tree_with(json, &MigrateOptions::default()).map(|m| m.tree)
 }
 
 /// C2-H-024: a heading an early claim copied into a slot was never given its

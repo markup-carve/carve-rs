@@ -151,14 +151,9 @@ fn check_entry(
         ..Default::default()
     };
     let result = carve::snippet::with_limits(limits, || {
-        opts.and_then(|opts| match budget {
-            Some(max) => api::Carve::default().import_document_with_node_budget(
-                html,
-                &opts,
-                &api::LossOptions::default(),
-                max,
-            ),
-            None => api::import_document(html, &opts),
+        opts.and_then(|mut opts| {
+            opts.max_nodes = budget;
+            api::import_document(html, &opts)
         })
     });
     if let Some(want) = expected.get("refusal") {

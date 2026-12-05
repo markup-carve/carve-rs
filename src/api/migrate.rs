@@ -9,7 +9,7 @@ use super::{Entry, Error, Tree};
 use crate::reader::TreeError;
 use serde_json::{Map, Value, json};
 
-/// The options of [`migrate_tree_with`].
+/// The options of [`migrate_tree`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MigrateOptions {
@@ -1012,7 +1012,7 @@ fn migrate_document(
 ///
 /// [`Error::Tree`] for a value that is no document, an unknown AST version,
 /// or a result the reader refuses.
-pub fn migrate_tree_with(json: &Value, opts: &MigrateOptions) -> Result<Migrated, Error> {
+pub fn migrate_tree(json: &Value, opts: &MigrateOptions) -> Result<Migrated, Error> {
     // Reading JSON text up to the reader bound of 32768 levels recurses past the default stack.
     if cfg!(target_family = "wasm") {
         return migrate_tree_inner(json, opts);

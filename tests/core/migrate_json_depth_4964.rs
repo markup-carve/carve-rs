@@ -39,7 +39,7 @@ fn nested_sections(levels: usize) -> String {
 }
 
 fn migrate(text: String) -> Result<api::Migrated, api::Error> {
-    api::migrate_tree_with(&Value::String(text), &MigrateOptions::default())
+    api::migrate_tree(&Value::String(text), &MigrateOptions::default())
 }
 
 fn refusal(text: String) -> String {

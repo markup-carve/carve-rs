@@ -1614,7 +1614,7 @@ fn import_file(
 
 fn migrate_file(path: &str, bytes: &[u8]) -> Result<i32, i32> {
     let source = strict_text(path, bytes)?;
-    let migrated = api::migrate_tree_with(
+    let migrated = api::migrate_tree(
         &Value::String(source.to_owned()),
         &api::MigrateOptions::default(),
     )

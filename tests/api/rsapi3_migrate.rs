@@ -33,7 +33,7 @@ fn c2_a_178_migrate_clause_cases() {
         let id = c["id"].as_str().unwrap_or("");
         gate.case(id, || {
             let source = c["options"]["source"].as_str().map(str::to_string);
-            let migrated = api::migrate_tree_with(&c["tree"], &{
+            let migrated = api::migrate_tree(&c["tree"], &{
                 let mut value = MigrateOptions::default();
                 value.source = source;
                 value
@@ -91,7 +91,7 @@ fn migrate_tree_on_the_json_boundary() {
 fn migrate_tree_losses_and_refusals() {
     let old = json!({"type": "document", "astVersion": "1.2", "children": [
         {"type": "paragraph", "children": [{"type": "math", "value": "x", "label": "1"}]}]});
-    let migrated = api::migrate_tree_with(&old, &MigrateOptions::default()).unwrap();
+    let migrated = api::migrate_tree(&old, &MigrateOptions::default()).unwrap();
     assert_eq!(migrated.diagnostics.len(), 1);
     assert_eq!(migrated.diagnostics[0].code, "migration-loss");
     assert_eq!(
@@ -102,7 +102,7 @@ fn migrate_tree_losses_and_refusals() {
         json!({}),
         json!({"type": "document", "astVersion": "9.9", "children": []}),
     ] {
-        let err = api::migrate_tree(&bad).unwrap_err();
+        let err = api::migrate_tree(&bad, &MigrateOptions::default()).unwrap_err();
         assert_eq!(err.spec_name(), "CarveTreeError", "{err}");
     }
 }
@@ -130,8 +130,8 @@ fn a_short_caption_is_migrated() {
         "shortCaption": [{"type": "escaped_text", "value": "*"}],
         "children": [{"type": "code_block", "content": "x\n"}],
     }]});
-    let migrated = api::migrate_tree(&old).unwrap();
-    let tree: serde_json::Value = serde_json::from_str(&api::encode_tree(&migrated)).unwrap();
+    let migrated = api::migrate_tree(&old, &MigrateOptions::default()).unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&api::encode_tree(&migrated.tree)).unwrap();
     assert_eq!(
         tree["children"][0]["caption"]["short"],
         json!([{"type": "text", "value": "*"}]),

@@ -127,6 +127,8 @@ pub enum Mode {
 #[allow(clippy::struct_excessive_bools)] // the option list is booleans by spec (C2-H-137)
 #[non_exhaustive]
 pub struct Options {
+    /// Keep source positions in a tree returned by `api::parse`.
+    pub positions: bool,
     pub heading_ids: HeadingIds,
     pub mode: Mode,
     pub symbols: BTreeMap<String, String>,
@@ -294,6 +296,7 @@ impl std::fmt::Debug for SocialResolver {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            positions: true,
             heading_ids: HeadingIds::default(),
             mode: Mode::default(),
             symbols: BTreeMap::new(),

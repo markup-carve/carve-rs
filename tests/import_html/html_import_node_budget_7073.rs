@@ -2,16 +2,33 @@
 //! carve-js 0.1.17 `test/html-import.test.ts` and
 //! carve-php 0.1.18 `tests/HtmlImportSpanBoundTest.php`.
 
-use carve::api::{self, Error, ImportOptions, LossOptions};
+use carve::api::{self, Error, ImportOptions};
 use serde_json::{Value, json};
 
+trait BoundedImport {
+    fn bounded_import(
+        &self,
+        html: &str,
+        options: &ImportOptions,
+        max_nodes: usize,
+    ) -> Result<api::Imported, Error>;
+}
+
+impl BoundedImport for api::Carve {
+    fn bounded_import(
+        &self,
+        html: &str,
+        options: &ImportOptions,
+        max_nodes: usize,
+    ) -> Result<api::Imported, Error> {
+        let mut options = options.clone();
+        options.max_nodes = Some(max_nodes);
+        self.import_document(html, &options)
+    }
+}
+
 fn import(html: &str, max_nodes: usize) -> Result<api::Imported, Error> {
-    api::Carve::default().import_document_with_node_budget(
-        html,
-        &ImportOptions::default(),
-        &LossOptions::default(),
-        max_nodes,
-    )
+    api::Carve::default().bounded_import(html, &ImportOptions::default(), max_nodes)
 }
 
 #[test]
@@ -66,12 +83,7 @@ fn mixed_spans_charge_all_covered_slots_in_both_table_paths() {
             value.list_table = list_table;
             value
         };
-        let got = api::Carve::default().import_document_with_node_budget(
-            html,
-            &options,
-            &LossOptions::default(),
-            17,
-        );
+        let got = api::Carve::default().bounded_import(html, &options, 17);
         assert_eq!(got.unwrap_err(), Error::ImportLimit);
     }
 }
@@ -93,18 +105,13 @@ fn budget_counts_parsed_header_row_spans_before_head_split() {
     let html = "<table><tr><th rowspan=\"2\">x</th></tr><tr><td>y</td></tr></table>";
     let host = api::Carve::default();
     let options = ImportOptions::default();
-    let losses = LossOptions::default();
     // The HTML parser inserts a tbody. Its eight parsed nodes plus the one
     // extra slot of the authored rowspan are charged before table reshaping.
     assert_eq!(
-        host.import_document_with_node_budget(html, &options, &losses, 8)
-            .unwrap_err(),
+        host.bounded_import(html, &options, 8).unwrap_err(),
         Error::ImportLimit
     );
-    assert!(
-        host.import_document_with_node_budget(html, &options, &losses, 9)
-            .is_ok()
-    );
+    assert!(host.bounded_import(html, &options, 9).is_ok());
 }
 
 #[test]
@@ -127,9 +134,7 @@ fn five_hundred_span_budget_variants_keep_the_same_tree() {
         };
         let unbounded = api::import_document(&html, &opts).unwrap();
         let host = api::Carve::default();
-        let bounded = host
-            .import_document_with_node_budget(&html, &opts, &LossOptions::default(), 10_000)
-            .unwrap();
+        let bounded = host.bounded_import(&html, &opts, 10_000).unwrap();
         assert_eq!(bounded.source, unbounded.source, "case {case}");
         assert_eq!(
             api::encode_tree(&bounded.tree),
@@ -140,10 +145,7 @@ fn five_hundred_span_budget_variants_keep_the_same_tree() {
         let mut high = 10_000;
         while low < high {
             let mid = low + (high - low) / 2;
-            if host
-                .import_document_with_node_budget(&html, &opts, &LossOptions::default(), mid)
-                .is_ok()
-            {
+            if host.bounded_import(&html, &opts, mid).is_ok() {
                 high = mid;
             } else {
                 low = mid + 1;
@@ -151,14 +153,12 @@ fn five_hundred_span_budget_variants_keep_the_same_tree() {
         }
         assert!(low > 0);
         assert_eq!(
-            host.import_document_with_node_budget(&html, &opts, &LossOptions::default(), low - 1)
-                .unwrap_err(),
+            host.bounded_import(&html, &opts, low - 1).unwrap_err(),
             Error::ImportLimit,
             "case {case}"
         );
         assert!(
-            host.import_document_with_node_budget(&html, &opts, &LossOptions::default(), low)
-                .is_ok(),
+            host.bounded_import(&html, &opts, low).is_ok(),
             "case {case}"
         );
     }
