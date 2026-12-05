@@ -16,7 +16,7 @@ fn line_column(input: &str, offset: usize) -> (u64, u64) {
 
 fn located(entry: &Entry, html: &str) -> (String, Option<(u64, u64)>) {
     let at = entry.range.map(|r| line_column(html, r.start_offset));
-    (entry.code.clone(), at)
+    (entry.code.to_string(), at)
 }
 
 #[test]

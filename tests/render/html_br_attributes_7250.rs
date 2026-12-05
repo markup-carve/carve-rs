@@ -38,7 +38,7 @@ fn codes(imported: &api::Imported) -> Vec<(String, String)> {
         .iter()
         .map(|e| {
             let at = e.path.clone().unwrap_or_else(|| e.message.clone());
-            (e.code.clone(), at)
+            (e.code.to_string(), at)
         })
         .collect()
 }
@@ -265,7 +265,7 @@ fn no_host_atoms_leave_their_attributes_out() {
             let entries: Vec<_> = out
                 .diagnostics
                 .iter()
-                .map(|e| (e.code.clone(), e.path.clone().unwrap_or_default()))
+                .map(|e| (e.code.to_string(), e.path.clone().unwrap_or_default()))
                 .collect();
             assert_eq!(
                 entries,

@@ -6,7 +6,11 @@ const IGNORED: &str = "import-carrier-ignored";
 
 fn check(html: &str, source: &str, codes: &[&str]) {
     let result = api::import_document(html, &ImportOptions::default()).expect("import");
-    let found: Vec<String> = result.diagnostics.into_iter().map(|d| d.code).collect();
+    let found: Vec<String> = result
+        .diagnostics
+        .into_iter()
+        .map(|d| d.code.to_string())
+        .collect();
     assert_eq!(result.source, source, "{html}");
     assert_eq!(found, codes, "{html}");
 }

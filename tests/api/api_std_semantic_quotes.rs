@@ -39,7 +39,7 @@ fn lint_codes(source: &str, extensions: &[&str]) -> Vec<String> {
     api::lint(source, &opts)
         .unwrap()
         .into_iter()
-        .map(|e| e.code)
+        .map(|e| e.code.to_string())
         .collect()
 }
 

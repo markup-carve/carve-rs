@@ -1,5 +1,9 @@
 # Migrating from carve-lang 0.1.15
 
+## Diagnostic record fields in 0.2.x
+
+The public Rust fields `Entry::code`, `Entry::severity`, `Entry::channel`, `Assessment::fidelity`, and `Assessment::confidence` now hold `RecordCode`, `Severity`, `DiagnosticChannel`, `Fidelity`, and `Confidence` enums. Code that reads those fields as `String` must use `.as_str()` or match the enum. Constructors still accept string values; `Other(String)` keeps host-defined spellings. The JSON record keeps exactly the same string fields and values. This intentional Rust API change follows the maintainer's ruling on carve-rs#5472.
+
 This page lists the public API of the last 0.1 release, carve-lang 0.1.15, that the [README migration table](../README.md#migrating-from-01) does not name, and what a 0.1 user moves to. The README table covers the calls the bindings use; this page covers the rest of the 0.1 crate root. [Results that change in 0.2](#results-that-change-in-02) lists the 0.1.14 outputs that 0.2 changes on purpose. The full 0.1.15 reference stays on [docs.rs](https://docs.rs/carve-lang/0.1.15/carve/). The output comparisons below use 0.1.14 as their measured baseline.
 
 Read the CHANGELOG's mentions of the `carve2` crate as release history: `carve2` never shipped. A 0.1 user moves from carve-lang 0.1.15 straight to carve-lang 0.2, whose library is `carve::api`.

@@ -71,7 +71,11 @@ fn write(tree: &Value) -> (String, Vec<String>) {
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
-    let codes = written.diagnostics.into_iter().map(|e| e.code).collect();
+    let codes = written
+        .diagnostics
+        .into_iter()
+        .map(|e| e.code.to_string())
+        .collect();
     (written.output, codes)
 }
 

@@ -50,8 +50,9 @@ fn arena_render_matches_the_tree_path() {
                     .render_tree_with_diagnostics(&parsed.tree, &opts)
                     .unwrap();
                 assert_eq!(direct.html, tree.html, "{source}");
-                let codes =
-                    |d: &[carve::api::Entry]| d.iter().map(|e| e.code.clone()).collect::<Vec<_>>();
+                let codes = |d: &[carve::api::Entry]| {
+                    d.iter().map(|e| e.code.to_string()).collect::<Vec<_>>()
+                };
                 let mut both = codes(&parsed.diagnostics);
                 both.extend(codes(&tree.diagnostics));
                 assert_eq!(codes(&direct.diagnostics), both, "{source}");

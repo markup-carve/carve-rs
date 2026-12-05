@@ -623,9 +623,9 @@ pub(crate) fn finish(
 
 fn entry(a: Assessed) -> Entry {
     Entry {
-        code: code(a.kind),
-        severity: a.severity.to_owned(),
-        channel: "import-assessment".to_owned(),
+        code: code(a.kind).into(),
+        severity: a.severity.to_owned().into(),
+        channel: "import-assessment".to_owned().into(),
         message: a.message,
         path: None,
         range: None,
@@ -634,8 +634,8 @@ fn entry(a: Assessed) -> Entry {
         included_by: Vec::new(),
         assessment: Some(Assessment {
             source_line: a.line,
-            fidelity: a.fidelity.to_owned(),
-            confidence: a.confidence.to_owned(),
+            fidelity: a.fidelity.to_owned().into(),
+            confidence: a.confidence.to_owned().into(),
         }),
     }
 }

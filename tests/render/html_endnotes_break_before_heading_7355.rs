@@ -9,7 +9,7 @@ const LIST: &str = "<ol><li id=\"fn1\"><p>Note</p></li></ol>";
 fn imported(body: &str) -> (String, Vec<String>) {
     let html = format!("{REFERENCE}<section role=\"doc-endnotes\">{body}</section>");
     let got = api::import_document(&html, &ImportOptions::default()).expect("import");
-    let codes = got.diagnostics.iter().map(|d| d.code.clone()).collect();
+    let codes = got.diagnostics.iter().map(|d| d.code.to_string()).collect();
     (got.source, codes)
 }
 

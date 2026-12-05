@@ -1316,7 +1316,7 @@ fn flatten_file(
     let causes: Vec<_> = parsed
         .diagnostics
         .iter()
-        .filter(|e| e.code.starts_with("include-"))
+        .filter(|e| e.code.as_str().starts_with("include-"))
         .cloned()
         .collect();
     if !causes.is_empty() {
@@ -1569,7 +1569,10 @@ fn import_file(
         .diagnostics
         .into_iter()
         .filter(|e| e.channel != "import-assessment")
-        .filter(|e| !(e.channel == "render-loss" && opts.allow_losses.contains(&e.code)))
+        .filter(|e| {
+            !(e.channel == "render-loss"
+                && opts.allow_losses.iter().any(|code| code == e.code.as_str()))
+        })
         .partition(|e| e.channel != "render-loss");
     let writer_loss = losses.iter().any(is_refusing_loss);
     let lost = !losses.is_empty();
@@ -1701,8 +1704,9 @@ fn render_losses(
     parsed: Option<&api::Parsed>,
     opts: &Options,
 ) -> (Vec<Entry>, usize, bool) {
-    let is_reportable_loss =
-        |e: &&Entry| e.channel == "render-loss" && !opts.allow_losses.contains(&e.code);
+    let is_reportable_loss = |e: &&Entry| {
+        e.channel == "render-loss" && !opts.allow_losses.iter().any(|code| code == e.code.as_str())
+    };
     let all: Vec<Entry> = if written.is_none() {
         rendered
             .diagnostics
@@ -2114,11 +2118,11 @@ fn collect_fix_candidates(
         let Some(slice) = source.get(range.start_offset..range.end_offset) else {
             continue;
         };
-        if let Some(replacement) = fix_fragment(&entry.code, slice)
+        if let Some(replacement) = fix_fragment(entry.code.as_str(), slice)
             && replacement != slice
         {
-            if !order.contains(&entry.code) {
-                order.push(entry.code.clone());
+            if !order.iter().any(|code| code == entry.code.as_str()) {
+                order.push(entry.code.to_string());
             }
             let start = if entry.code == "heading-closing-hashes"
                 && range.start_offset > 0
@@ -2131,7 +2135,7 @@ fn collect_fix_candidates(
             candidates
                 .entry((start, range.end_offset))
                 .or_default()
-                .push((entry.code, replacement));
+                .push((entry.code.to_string(), replacement));
         }
     }
     Ok((candidates, order, headings))

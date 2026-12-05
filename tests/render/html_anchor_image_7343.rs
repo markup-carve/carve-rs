@@ -4,7 +4,11 @@ use carve::api::{self, ImportOptions};
 
 fn imported(html: &str) -> (String, Vec<String>, serde_json::Value) {
     let result = api::import_document(html, &ImportOptions::default()).expect("import");
-    let codes = result.diagnostics.iter().map(|d| d.code.clone()).collect();
+    let codes = result
+        .diagnostics
+        .iter()
+        .map(|d| d.code.to_string())
+        .collect();
     let tree = serde_json::to_value(result.tree.document()).expect("tree JSON");
     (result.source, codes, tree)
 }

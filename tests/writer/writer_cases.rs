@@ -61,8 +61,12 @@ fn options(v: &Value) -> WriteOptions {
 fn entry_agrees(want: &Value, got: &Entry) -> bool {
     let code = want.as_str().or_else(|| want["code"].as_str());
     code == Some(got.code.as_str())
-        && want["channel"].as_str().is_none_or(|v| v == got.channel)
-        && want["severity"].as_str().is_none_or(|v| v == got.severity)
+        && want["channel"]
+            .as_str()
+            .is_none_or(|v| v == got.channel.as_str())
+        && want["severity"]
+            .as_str()
+            .is_none_or(|v| v == got.severity.as_str())
         && want["path"]
             .as_str()
             .is_none_or(|v| Some(v) == got.path.as_deref())

@@ -202,7 +202,7 @@ fn include_cause_entries_are_capped_at_one_hundred() {
     let kept = p
         .diagnostics
         .iter()
-        .filter(|e| e.code.starts_with("include-"))
+        .filter(|e| e.code.as_str().starts_with("include-"))
         .count();
     assert_eq!(kept, 100);
     assert_eq!(p.suppressed_diagnostics, 5);

@@ -17,7 +17,7 @@ fn import(source: &str, format: ImportFormat) -> (String, Vec<String>) {
         .diagnostics
         .iter()
         .filter(|e| e.channel == "render-loss" || e.code == "import-attribute-dropped")
-        .map(|e| e.code.clone())
+        .map(|e| e.code.to_string())
         .collect();
     codes.sort();
     let source = carve

@@ -24,7 +24,7 @@ fn empty_body_rows_ends_the_head_above_the_foot() {
         let codes: Vec<String> = api::lint(src, &LintOptions::default())
             .unwrap()
             .into_iter()
-            .map(|e| e.code)
+            .map(|e| e.code.to_string())
             .collect();
         assert!(
             !codes.iter().any(|c| c == "table-row-count-clamped"),

@@ -45,7 +45,7 @@ fn findings(src: &str) -> BTreeMap<String, usize> {
     let mut found = BTreeMap::new();
     for entry in api::lint(src, &LintOptions::default()).unwrap_or_default() {
         if entry.channel != "parse" {
-            *found.entry(entry.code).or_insert(0) += 1;
+            *found.entry(entry.code.to_string()).or_insert(0) += 1;
         }
     }
     found

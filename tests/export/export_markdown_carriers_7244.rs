@@ -12,7 +12,11 @@ fn export(source: &str, roundtrip: bool) -> (String, Vec<String>) {
         value
     };
     let result = export::to_markdown(&tree, &options).unwrap();
-    let codes = result.diagnostics.iter().map(|d| d.code.clone()).collect();
+    let codes = result
+        .diagnostics
+        .iter()
+        .map(|d| d.code.to_string())
+        .collect();
     (result.output, codes)
 }
 

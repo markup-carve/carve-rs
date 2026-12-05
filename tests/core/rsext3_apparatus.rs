@@ -10,7 +10,7 @@ fn html(input: &str, bundle: extensions::Bundle) -> String {
         result
             .diagnostics
             .iter()
-            .all(|entry| !entry.code.starts_with("extension-")),
+            .all(|entry| !entry.code.as_str().starts_with("extension-")),
         "{:?}",
         result.diagnostics
     );
@@ -107,7 +107,7 @@ fn standard_cite_and_references_share_the_registered_claim() {
             result
                 .diagnostics
                 .iter()
-                .all(|entry| !entry.code.starts_with("extension-")),
+                .all(|entry| !entry.code.as_str().starts_with("extension-")),
             "{:?}",
             result.diagnostics
         );

@@ -32,8 +32,12 @@ fn line_column(input: &str, offset: usize) -> (u64, u64) {
 fn agrees(want: &Value, got: &api::Entry, html: &str) -> bool {
     let at = got.range.map(|r| line_column(html, r.start_offset));
     want["code"].as_str() == Some(got.code.as_str())
-        && want["channel"].as_str().is_none_or(|v| v == got.channel)
-        && want["severity"].as_str().is_none_or(|v| v == got.severity)
+        && want["channel"]
+            .as_str()
+            .is_none_or(|v| v == got.channel.as_str())
+        && want["severity"]
+            .as_str()
+            .is_none_or(|v| v == got.severity.as_str())
         && want["path"]
             .as_str()
             .is_none_or(|v| got.path.as_deref() == Some(v))

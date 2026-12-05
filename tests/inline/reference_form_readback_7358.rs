@@ -7,7 +7,11 @@ fn import(html: &str) -> (String, Vec<String>) {
     let result = api::import_document(html, &ImportOptions::default()).expect("import");
     (
         result.source,
-        result.diagnostics.into_iter().map(|d| d.code).collect(),
+        result
+            .diagnostics
+            .into_iter()
+            .map(|d| d.code.to_string())
+            .collect(),
     )
 }
 

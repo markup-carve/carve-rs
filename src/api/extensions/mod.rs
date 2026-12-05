@@ -1314,9 +1314,9 @@ fn remaining_attrs(attrs: &Value) -> Option<Value> {
 
 fn entry(code: &str, message: &str) -> Entry {
     Entry {
-        code: code.to_string(),
-        severity: "warning".to_string(),
-        channel: "render-loss".to_string(),
+        code: code.to_string().into(),
+        severity: "warning".to_string().into(),
+        channel: "render-loss".to_string().into(),
         message: message.to_string(),
         path: None,
         range: None,

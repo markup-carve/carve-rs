@@ -108,8 +108,12 @@ fn agrees(want: &Value, got: &Entry, input: &str) -> bool {
     let code = want.as_str().or_else(|| want["code"].as_str());
     let at = got.range.map(|r| line_column(input, r.start_offset));
     code == Some(got.code.as_str())
-        && want["channel"].as_str().is_none_or(|v| v == got.channel)
-        && want["severity"].as_str().is_none_or(|v| v == got.severity)
+        && want["channel"]
+            .as_str()
+            .is_none_or(|v| v == got.channel.as_str())
+        && want["severity"]
+            .as_str()
+            .is_none_or(|v| v == got.severity.as_str())
         && want["line"]
             .as_u64()
             .is_none_or(|v| at.is_some_and(|a| a.0 == v))
