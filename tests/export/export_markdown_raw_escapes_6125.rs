@@ -12,6 +12,9 @@ fn markdown(source: &str) -> String {
 #[test]
 fn table_shaped_paragraph_text_stays_a_paragraph() {
     for (source, expected) in [
+        ("\\| a \\|", "\\| a |\n"),
+        ("\\| a \\|\nnext", "\\| a |\nnext\n"),
+        ("plain\n\\| a \\|", "plain\n\\| a |\n"),
         ("\\| a \\|\n\\| \\-\\-\\- \\|", "\\| a |\n\\| --- |\n"),
         ("a \\| b\n\\-\\-\\-\\|\\-\\-\\-", "a | b\n---\\|---\n"),
         ("a\n\\:-:", "a\n\\:-:\n"),
@@ -54,6 +57,13 @@ fn raw_html_escapes_rules_pipes_and_emphasis() {
         markdown("```=html\na | b\n---|---\n```"),
         "a | b\n---\\|---\n"
     );
+}
+
+#[test]
+fn raw_html_escapes_lone_leading_pipes() {
+    assert_eq!(markdown("```=html\n| only\n```"), "\\| only\n");
+    assert_eq!(markdown("```=html\na\n\n| only\n```"), "a\n\n\\| only\n");
+    assert_eq!(markdown("```=html\na\n| only\n```"), "a\n\\| only\n");
 }
 
 #[test]
