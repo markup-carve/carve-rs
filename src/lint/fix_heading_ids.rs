@@ -226,6 +226,161 @@ fn reference_edit(source: &str, node: &Value, old: &str, new: &str) -> Option<Ed
     })
 }
 
+fn stem(id: &str) -> Option<&str> {
+    id.rsplit_once('-')
+        .filter(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
+        .map(|(stem, _)| stem)
+}
+
+fn is_raw(node: &Value) -> bool {
+    matches!(
+        node.get("type").and_then(Value::as_str),
+        Some("raw_block" | "raw_inline")
+    )
+}
+
+struct Ids {
+    /// The generated id of each heading, by the offset where it starts.
+    generated: HashMap<usize, String>,
+    taken: HashSet<String>,
+    /// Generated ids without their last number: such an id may be the `-2` of a repeated one and shift with it.
+    stems: HashSet<String>,
+}
+
+fn resolved_ids(resolved: &[&Value], authored: &[&Value]) -> Ids {
+    let mut ids = Ids {
+        generated: HashMap::new(),
+        taken: HashSet::new(),
+        stems: HashSet::new(),
+    };
+    for node in resolved {
+        if let Some(id) = node
+            .get("attrs")
+            .and_then(|a| a.get("id"))
+            .and_then(Value::as_str)
+        {
+            ids.taken.insert(id.to_string());
+        }
+        if node.get("type").and_then(Value::as_str) != Some("heading") {
+            continue;
+        }
+        if let (Some(at), Some(id)) = (
+            offset(node, "startOffset"),
+            node.get("generatedId").and_then(Value::as_str),
+        ) {
+            ids.generated.insert(at, id.to_string());
+            ids.taken.insert(id.to_string());
+            ids.stems.extend(stem(id).map(str::to_string));
+        }
+    }
+    for node in authored.iter().filter(|n| is_raw(n)) {
+        if let Some(raw) = node.get("value").and_then(Value::as_str) {
+            ids.taken.extend(raw_ids(raw).map(str::to_string));
+        }
+    }
+    ids
+}
+
+fn references_by_id<'a>(all: &[&'a Value]) -> HashMap<String, Vec<&'a Value>> {
+    let mut found: HashMap<String, Vec<&Value>> = HashMap::new();
+    for node in all {
+        if let Some(id) = reference_id(node) {
+            found
+                .entry(decoded(id).unwrap_or_else(|| id.to_string()))
+                .or_default()
+                .push(node);
+        }
+    }
+    found
+}
+
+struct Context<'a> {
+    source: &'a str,
+    mode: HeadingIds,
+    ids: Ids,
+    references: HashMap<String, Vec<&'a Value>>,
+    raw: HashSet<String>,
+}
+
+/// The id for the heading, or `None` where it has none, is taken, or would shift the id of another heading.
+fn new_id(heading: &Value, old: &str, context: &Context) -> Option<String> {
+    let text = api::standard::plain_text(heading.get("children")?.as_array()?);
+    if !text.chars().any(char::is_alphanumeric) {
+        return None;
+    }
+    let ids = &context.ids;
+    if ids.stems.contains(old) || stem(old).is_some_and(|base| ids.taken.contains(base)) {
+        return None;
+    }
+    let id = api::heading_id(text.trim(), context.mode)?;
+    if ids.taken.contains(&id) && id != old {
+        return None;
+    }
+    id_block(&id).map(|_| id)
+}
+
+fn reference_edits(context: &Context, old: &str, id: &str) -> Option<Vec<Edit>> {
+    context
+        .references
+        .get(old)
+        .into_iter()
+        .flatten()
+        .filter(|node| {
+            node.get("type").and_then(Value::as_str) != Some("link")
+                || node.get("refForm").is_none()
+        })
+        .map(|node| reference_edit(context.source, node, old, id))
+        .collect()
+}
+
+/// The offset of the snippet use that the heading's finding reports, and the edits of its fix.
+fn heading_plan(heading: &Value, context: &mut Context) -> Option<(usize, Vec<Edit>)> {
+    if heading
+        .get("attrs")
+        .and_then(|a| a.get("id"))
+        .and_then(Value::as_str)
+        .is_some()
+    {
+        return None;
+    }
+    let old = context
+        .ids
+        .generated
+        .get(&offset(heading, "startOffset")?)?
+        .clone();
+    let (use_start, _, _) = super::snippets::first_use(V::Json(heading))?;
+    let id = new_id(heading, &old, context)?;
+    if context.raw.contains(&old) {
+        return None;
+    }
+    let mut edits = vec![insertion(context.source, heading, &id)?];
+    edits.extend(reference_edits(context, &old, &id)?);
+    context.ids.taken.insert(id);
+    Some((use_start, edits))
+}
+
+/// The source with the edits applied, or `None` where two of them overlap.
+fn splice(source: &str, mut edits: Vec<Edit>) -> Option<String> {
+    edits.sort_by_key(|e| (e.start, e.end));
+    if edits.windows(2).any(|pair| {
+        pair.first()
+            .zip(pair.get(1))
+            .is_some_and(|(left, right)| left.end > right.start)
+    }) {
+        return None;
+    }
+    let mut output =
+        String::with_capacity(source.len() + edits.iter().map(|e| e.text.len()).sum::<usize>());
+    let mut cursor = 0;
+    for edit in edits {
+        output.push_str(source.get(cursor..edit.start)?);
+        output.push_str(&edit.text);
+        cursor = edit.end;
+    }
+    output.push_str(source.get(cursor..)?);
+    Some(output)
+}
+
 /// The source with the fix of each heading whose finding starts at an offset in `reported`, and their number. Without
 /// `lint_settings` the mode of the ids is unknown, so a reference to an id that the default mode does not give stops them.
 #[must_use]
@@ -247,155 +402,49 @@ pub fn apply(
     let document: Value = serde_json::from_str(&api::encode_tree(&tree)).ok()?;
     let mut all = Vec::new();
     walk(&document, &mut all);
-    // The headings of an included file take ids too, and this pass does not read them.
     let raw = raw_words(&all)?;
+    // The headings of an included file take ids too, and this pass does not read them.
     if all
         .iter()
         .any(|n| n.get("type").and_then(Value::as_str) == Some("include"))
     {
         return None;
     }
-    let headings: Vec<_> = all
-        .iter()
-        .copied()
-        .filter(|n| n.get("type").and_then(Value::as_str) == Some("heading"))
-        .collect();
     let (resolved, _, _) =
         crate::resolved_owned_expanded(tree.document(), &parse_options, &mut Vec::new());
     let resolved = api::deep_json(&crate::owned_json(&resolved)).ok()?;
     let mut resolved_nodes = Vec::new();
     walk(&resolved, &mut resolved_nodes);
-    let mut generated = HashMap::new();
-    let mut rendered = Vec::new();
-    for node in &resolved_nodes {
-        if node.get("type").and_then(Value::as_str) == Some("heading")
-            && let (Some(at), Some(id)) = (
-                offset(node, "startOffset"),
-                node.get("generatedId").and_then(Value::as_str),
-            )
-        {
-            generated.insert(at, id.to_string());
-            rendered.push(id.to_string());
-        }
-    }
-    let mut taken: HashSet<String> = resolved_nodes
-        .iter()
-        .filter_map(|n| n.get("attrs")?.get("id")?.as_str().map(str::to_string))
-        .collect();
-    taken.extend(rendered.iter().cloned());
-    for node in &all {
-        if matches!(
-            node.get("type").and_then(Value::as_str),
-            Some("raw_block" | "raw_inline")
-        ) && let Some(raw) = node.get("value").and_then(Value::as_str)
-        {
-            taken.extend(raw_ids(raw).map(str::to_string));
-        }
-    }
-    let stems: HashSet<&str> = rendered
-        .iter()
-        .filter_map(|id| {
-            id.rsplit_once('-')
-                .filter(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
-                .map(|(stem, _)| stem)
-        })
-        .collect();
-    let mut references: HashMap<String, Vec<&Value>> = HashMap::new();
-    for node in &all {
-        if let Some(id) = reference_id(node) {
-            references
-                .entry(decoded(id).unwrap_or_else(|| id.to_string()))
-                .or_default()
-                .push(node);
-        }
-    }
-    if lint_settings.is_none() && references.keys().any(|id| !taken.contains(id)) {
+    let mut context = Context {
+        source,
+        mode: options.heading_ids,
+        ids: resolved_ids(&resolved_nodes, &all),
+        references: references_by_id(&all),
+        raw,
+    };
+    if lint_settings.is_none()
+        && context
+            .references
+            .keys()
+            .any(|id| !context.ids.taken.contains(id))
+    {
         return None;
     }
     let mut edits = Vec::new();
     let mut count = 0;
-    for heading in headings {
-        let Some(old) = offset(heading, "startOffset").and_then(|at| generated.get(&at)) else {
-            continue;
-        };
-        if heading
-            .get("attrs")
-            .and_then(|a| a.get("id"))
-            .and_then(Value::as_str)
-            .is_some()
+    for heading in all
+        .iter()
+        .filter(|n| n.get("type").and_then(Value::as_str) == Some("heading"))
+    {
+        if let Some((use_start, plan)) = heading_plan(heading, &mut context)
+            && reported.contains(&use_start)
         {
-            continue;
-        }
-        let text = api::standard::plain_text(heading.get("children")?.as_array()?);
-        let Some((use_start, _, _)) = super::snippets::first_use(V::Json(heading)) else {
-            continue;
-        };
-        if !text.chars().any(char::is_alphanumeric) {
-            continue;
-        }
-        let base = old
-            .rsplit_once('-')
-            .filter(|(_, suffix)| suffix.bytes().all(|b| b.is_ascii_digit()))
-            .map(|(stem, _)| stem);
-        if stems.contains(old.as_str()) || base.is_some_and(|stem| taken.contains(stem)) {
-            continue;
-        }
-        let id = api::heading_id(text.trim(), options.heading_ids)?;
-        if taken.contains(&id) && id != *old {
-            continue;
-        }
-        if id_block(&id).is_none() {
-            continue;
-        }
-        if raw.contains(old) {
-            continue;
-        }
-        let Some(line) = insertion(source, heading, &id) else {
-            continue;
-        };
-        let mut group = vec![line];
-        let mut valid = true;
-        for node in references.get(old.as_str()).into_iter().flatten() {
-            if node.get("type").and_then(Value::as_str) == Some("link")
-                && node.get("refForm").is_some()
-            {
-                continue;
-            }
-            if let Some(edit) = reference_edit(source, node, old, &id) {
-                group.push(edit);
-            } else {
-                valid = false;
-                break;
-            }
-        }
-        if !valid {
-            continue;
-        }
-        taken.insert(id);
-        if reported.contains(&use_start) {
             count += 1;
-            edits.extend(group);
+            edits.extend(plan);
         }
     }
     if edits.is_empty() {
         return None;
     }
-    edits.sort_by_key(|e| (e.start, e.end));
-    if edits.windows(2).any(|pair| {
-        pair.first()
-            .zip(pair.get(1))
-            .is_some_and(|(left, right)| left.end > right.start)
-    }) {
-        return None;
-    }
-    let mut output =
-        String::with_capacity(source.len() + edits.iter().map(|e| e.text.len()).sum::<usize>());
-    let mut cursor = 0;
-    for edit in edits {
-        output.push_str(&source[cursor..edit.start]);
-        output.push_str(&edit.text);
-        cursor = edit.end;
-    }
-    output.push_str(&source[cursor..]);
-    Some((output, count))
+    splice(source, edits).map(|output| (output, count))
 }
