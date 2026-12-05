@@ -36,6 +36,7 @@ mod djot_import_broken_outer_link_5116;
 mod djot_import_caption_7107;
 mod djot_import_caption_comment_5437;
 mod djot_import_colon_span_5190;
+mod djot_import_comment_only_inline_5417;
 mod djot_import_description_boundary_5823;
 mod djot_import_destination_5207;
 mod djot_import_frontmatter_5121;
