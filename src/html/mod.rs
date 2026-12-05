@@ -350,13 +350,13 @@ pub(crate) struct Renderer<'r, 'a> {
 
 impl<'r, 'a> Renderer<'r, 'a> {
     fn xref_label_text(&self, target: &str, display: Option<XrefDisplay>) -> Option<&str> {
-        if self.opts.xref_display {
-            if let Some((title, full)) = self.xref_forms.get(target) {
-                match display {
-                    Some(XrefDisplay::Title) => return Some(title),
-                    Some(XrefDisplay::Full) => return Some(full),
-                    _ => {}
-                }
+        if self.opts.xref_display
+            && let Some((title, full)) = self.xref_forms.get(target)
+        {
+            match display {
+                Some(XrefDisplay::Title) => return Some(title),
+                Some(XrefDisplay::Full) => return Some(full),
+                _ => {}
             }
         }
         self.xref_text.get(target).map(String::as_str)
@@ -1017,7 +1017,11 @@ fn caption_title(caption: &Node<'_>, quotes: Option<&plain::QuoteGlyphs>, smart:
             .iter()
             .position(|n| matches!(n, Node::CaptionNumber(_)))
         {
-            let tail = plain::text_of_with_style(&children[at + 1..], quotes, smart);
+            let tail = plain::text_of_with_style(
+                children.get(at + 1..).unwrap_or_default(),
+                quotes,
+                smart,
+            );
             let trimmed =
                 tail.trim_start_matches(|c: char| c.is_whitespace() || ":;,.!?–—-".contains(c));
             if !trimmed.is_empty() {
@@ -1029,7 +1033,7 @@ fn caption_title(caption: &Node<'_>, quotes: Option<&plain::QuoteGlyphs>, smart:
     } else {
         caption_block_text(first, quotes, smart, &mut parts);
     }
-    for block in &c.children[1..] {
+    for block in c.children.iter().skip(1) {
         caption_block_text(block, quotes, smart, &mut parts);
     }
     parts.join(" ")
