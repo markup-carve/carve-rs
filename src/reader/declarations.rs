@@ -7,10 +7,6 @@ use std::sync::OnceLock;
 
 static CATALOG: OnceLock<Value> = OnceLock::new();
 
-pub(crate) fn extension_names(root: &Value) -> Result<HashMap<String, Value>, TreeError> {
-    extension_names_with(root, &[])
-}
-
 pub(super) fn extension_names_with(
     root: &Value,
     extensions: &[crate::api::extension::ExtensionDeclaration],

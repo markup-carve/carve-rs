@@ -16,7 +16,6 @@ mod identity;
 mod registered;
 mod schema;
 pub(crate) use annotations::check_annotations;
-pub(crate) use declarations::extension_names;
 use declarations::extension_names_with;
 
 /// A refused supplied tree, with its JSON path and the gate that refused it.

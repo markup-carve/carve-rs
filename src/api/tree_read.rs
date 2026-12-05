@@ -31,7 +31,7 @@ pub fn decode_tree_with(json: &str, options: TreeReadOptions<'_>) -> Result<Tree
     if let Some(annotations) = options.annotations {
         let root: Value = deep_json(tree.json())
             .map_err(|e: serde_json::Error| crate::reader::TreeError::Json(e.to_string()))?;
-        crate::reader::check_annotations(&root, annotations)?;
+        crate::reader::check_annotations(&root, annotations, options.extensions)?;
     }
     Ok(tree)
 }
@@ -55,7 +55,7 @@ pub fn validate_tree_with(tree: &Tree, options: TreeReadOptions<'_>) -> Result<(
     if let Some(annotations) = options.annotations {
         let root: Value = deep_json(tree.json())
             .map_err(|e: serde_json::Error| crate::reader::TreeError::Json(e.to_string()))?;
-        crate::reader::check_annotations(&root, annotations)?;
+        crate::reader::check_annotations(&root, annotations, options.extensions)?;
     }
     Ok(())
 }
