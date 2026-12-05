@@ -173,7 +173,7 @@ pub struct Options {
 ///
 /// let mut opts = Options::default();
 /// opts.code_block_renderer = Some(CodeBlockRenderer::new(|node, default_html| {
-///     (node["syntax"] == "ts").then(|| format!("<div class=\"hl\">{default_html}</div>"))
+///     (node.syntax == Some("ts")).then(|| format!("<div class=\"hl\">{default_html}</div>"))
 /// }));
 /// let html = carve::api::render("```ts\nx\n```\n", &opts)?;
 /// assert_eq!(html, "<div class=\"hl\"><pre><code class=\"language-ts\">x\n</code></pre></div>");
@@ -183,12 +183,12 @@ pub struct Options {
 pub struct CodeBlockRenderer(pub std::sync::Arc<CodeBlockFn>);
 
 /// The host function of a [`CodeBlockRenderer`].
-pub type CodeBlockFn = dyn Fn(&serde_json::Value, &str) -> Option<String> + Send + Sync;
+pub type CodeBlockFn = dyn Fn(&crate::ast::CodeBlock<'_>, &str) -> Option<String> + Send + Sync;
 
 impl CodeBlockRenderer {
     /// The renderer of a host function.
     pub fn new(
-        render: impl Fn(&serde_json::Value, &str) -> Option<String> + Send + Sync + 'static,
+        render: impl Fn(&crate::ast::CodeBlock<'_>, &str) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         Self(std::sync::Arc::new(render))
     }

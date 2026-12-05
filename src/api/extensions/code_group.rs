@@ -4,7 +4,8 @@ use super::{
     Bundle, Claim, Form, Made, Matcher, Parts, authored, classes, declaration, key_values, typed,
     with_attrs,
 };
-use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
+use crate::api::extension::JsonRenderer;
+use crate::api::{Channel, Error, Extension, RenderContext};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -351,8 +352,8 @@ impl Interactive {
     }
 }
 
-impl Renderer for Interactive {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for Interactive {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         self.group(Group::Json(node), cx)
     }
 
@@ -367,8 +368,8 @@ impl Renderer for Interactive {
 
 struct BuildTime(Arc<Look>);
 
-impl Renderer for BuildTime {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for BuildTime {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         self.0.build_time(Group::Json(node), cx)
     }
 

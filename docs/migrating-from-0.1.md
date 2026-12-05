@@ -286,3 +286,7 @@ let plain = host.write_to("plain", &tree, &export)?;
 ```
 
 `Carve::write` takes `WriteOptions` for a supplied tree. `normalize` applies only to `format`; `write` always uses the supplied tree and optional layout sidecar. A named target refuses settings from a different stage.
+
+The same patch gives Rust extension renderers and code-block callbacks typed AST nodes. An extension `Renderer::render` now receives `&api::ast::ArenaNode` instead of `&serde_json::Value`; match `ArenaNode::BlockExtension` or `ArenaNode::InlineExtension` to read core fields. `CodeBlockRenderer::new` now receives `&ast::CodeBlock`, so use `node.syntax` in place of `node["syntax"]`. The JSON boundary keeps its existing callback recipe.
+
+`api::render_view` and `Carve::render_view_tree` now return `api::RenderView`, whose `document` is an owned typed AST document and whose `origins` map holds typed snippet-copy origins. To send the same transient JSON tree over a protocol, use `serde_json::to_value(&view)?`; the JSON `renderView` call is unchanged.

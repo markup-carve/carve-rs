@@ -272,22 +272,45 @@ impl RenderContext<'_> {
 /// A host renderer of extension nodes (C2-X-033, C2-X-034): trusted code
 /// whose HTML is written unchanged.
 pub trait Renderer: Send + Sync {
-    /// Writes the HTML of one extension node, given as its JSON value.
+    /// Writes the HTML of one typed extension node.
     ///
     /// # Errors
     ///
     /// Any error; the engine writes the fallback and reports
     /// `extension-renderer-failed` (C2-X-050).
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error>;
+    fn render(
+        &self,
+        node: &super::ast::ArenaNode<'_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<String, Error>;
+}
 
-    /// The typed form of [`Renderer::render`]. Returning `None` invokes the
-    /// compatibility renderer with a JSON value instead.
+/// Internal bridge for the standard renderers while their recipes use the
+/// interchange representation. Hosts implement [`Renderer`] with typed nodes.
+pub(crate) trait JsonRenderer: Send + Sync {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error>;
+
     fn render_typed(
         &self,
         _node: &super::ast::ArenaNode<'_>,
         _cx: &RenderContext<'_>,
     ) -> Option<Result<String, Error>> {
         None
+    }
+}
+
+impl<T: JsonRenderer> Renderer for T {
+    fn render(
+        &self,
+        node: &super::ast::ArenaNode<'_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<String, Error> {
+        if let Some(result) = JsonRenderer::render_typed(self, node, cx) {
+            return result;
+        }
+        let value = serde_json::to_value(node)
+            .map_err(|error| Error::option("renderer", error.to_string()))?;
+        self.render_json(&value, cx)
     }
 }
 
@@ -790,27 +813,7 @@ impl crate::html::ExtensionHook for Host<'_> {
                 }),
             );
         }
-        let renderer = self.renderer(name, version)?;
-        let cx = RenderContext {
-            host: self,
-            block,
-            depth,
-            captioned,
-        };
-        Some(
-            renderer
-                .render(node, &cx)
-                .map(|html| {
-                    if self.escape_opaque {
-                        crate::html::esc::text_str(&html)
-                    } else {
-                        html
-                    }
-                })
-                .map_err(|_| {
-                    self.failed.borrow_mut().push(name.to_string());
-                }),
-        )
+        None
     }
 
     fn render_node(
@@ -839,7 +842,7 @@ impl crate::html::ExtensionHook for Host<'_> {
             depth,
             captioned,
         };
-        let rendered = renderer.render_typed(node, &cx)?;
+        let rendered = renderer.render(node, &cx);
         Some(Some(
             rendered
                 .map(|html| {

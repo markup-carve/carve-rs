@@ -4,6 +4,7 @@ use super::{
     Bundle, Claim, Form, Made, Matcher, Parts, bare_fallback, classes, declaration, fence_source,
     key_values, moved_fallback, payload_text, typed, typed_payload, with_attrs,
 };
+use crate::api::extension::JsonRenderer;
 use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -51,8 +52,8 @@ fn typed_open(node: &crate::ast::BlockExtension<'_>, cx: &RenderContext<'_>) -> 
 
 struct Interactive;
 
-impl Renderer for Interactive {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for Interactive {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         Ok(format!(
             "{}\\[{}\\]</div>",
             open(node, cx),
@@ -76,8 +77,8 @@ impl Renderer for Interactive {
 
 struct BuildTime(MathBuilder);
 
-impl Renderer for BuildTime {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for BuildTime {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         Ok(format!(
             "{}{}</div>",
             open(node, cx),

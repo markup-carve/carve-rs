@@ -3,22 +3,82 @@
 use super::{Carve, Error, Input, Options, Tree};
 use crate::ast::{self, Node};
 use crate::hash::AddrMap;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
+
+/// A snippet-copy origin in the transient render view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct RenderOrigin {
+    /// The origin kind; render views currently admit snippet copies.
+    pub kind: OriginKind,
+    /// The snippet name.
+    pub name: String,
+    /// The source position of the use, when available.
+    #[serde(rename = "use")]
+    pub use_position: Option<ast::Pos>,
+    /// The containing snippet-copy origin, if nested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Box<Self>>,
+}
+
+/// A render-view origin kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum OriginKind {
+    /// A snippet use admitted by resolution.
+    Snippet,
+}
+
+/// The typed resolved tree and its transient snippet-copy origins.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct RenderView {
+    /// The resolved AST document, before document transforms.
+    pub document: ast::owned::Document,
+    /// Origins keyed by JSON pointer to the node bearing each origin.
+    pub origins: BTreeMap<String, RenderOrigin>,
+}
+
+impl Serialize for RenderView {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::Error as _;
+        let mut value = serde_json::to_value(&self.document).map_err(S::Error::custom)?;
+        let fields = value
+            .as_object_mut()
+            .ok_or_else(|| S::Error::custom("render-view document is not an object"))?;
+        fields.insert("type".into(), Value::String("document".into()));
+        for (path, origin) in &self.origins {
+            let Some(node) = value.pointer_mut(path).and_then(Value::as_object_mut) else {
+                return Err(S::Error::custom(format!(
+                    "render-view origin path {path} is absent"
+                )));
+            };
+            node.insert(
+                "origin".into(),
+                serde_json::to_value(origin).map_err(S::Error::custom)?,
+            );
+        }
+        value.serialize(serializer)
+    }
+}
 
 /// `renderView`: the resolved tree before document transforms and HTML (C2-T-054).
 ///
 /// # Errors
 ///
 /// The same input and option errors as [`super::parse`].
-pub fn render_view<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<Value, Error> {
+pub fn render_view<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<RenderView, Error> {
     Carve::new().render_view(input, opts)
 }
 
 impl Carve {
     /// Returns the resolved render view with admitted snippet-copy origins.
     ///
-    /// The returned JSON tree is transient. Its `origin` fields are not fields
+    /// The returned typed tree is transient. Its `origin` fields are not fields
     /// of an interchange tree and must not be passed to a tree reader or writer.
     ///
     /// # Errors
@@ -28,7 +88,7 @@ impl Carve {
         &self,
         input: impl Into<Input<'a>>,
         opts: &Options,
-    ) -> Result<Value, Error> {
+    ) -> Result<RenderView, Error> {
         super::options::validate_id_prefix(opts)?;
         let input = input.into();
         super::check_length(input.len(), opts)?;
@@ -42,7 +102,7 @@ impl Carve {
     /// # Errors
     ///
     /// The same option errors as [`Self::render_tree`].
-    pub fn render_view_tree(&self, tree: &Tree, opts: &Options) -> Result<Value, Error> {
+    pub fn render_view_tree(&self, tree: &Tree, opts: &Options) -> Result<RenderView, Error> {
         super::options::validate_id_prefix(opts)?;
         let source_len = usize::try_from(tree.document().src_byte_length.unwrap_or(0)).unwrap_or(0);
         self.render_view_tree_inner(tree, opts, source_len)
@@ -53,7 +113,7 @@ impl Carve {
         tree: &Tree,
         opts: &Options,
         source_len: usize,
-    ) -> Result<Value, Error> {
+    ) -> Result<RenderView, Error> {
         crate::resolve::plain::with_text_typography(
             opts.smart_typography,
             self.text_quotes(opts),
@@ -70,7 +130,16 @@ impl Carve {
                 };
                 let _guard = crate::snippet::expand::expand(&mut doc, &arena, settings, &mut found);
                 let _files = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
-                view_value(&doc)
+                let document = doc.owned();
+                let mut origins = BTreeMap::new();
+                crate::snippet::expand::with_side(|side| {
+                    if side.is_some_and(|side| !side.origins.is_empty()) {
+                        let value = view_value(&doc)?;
+                        collect_origins(&value, "", &mut origins)?;
+                    }
+                    Ok::<(), Error>(())
+                })?;
+                Ok(RenderView { document, origins })
             },
         )
     }
@@ -147,4 +216,35 @@ fn view_value(doc: &ast::Document<'_>) -> Result<Value, Error> {
         }
     });
     Ok(value)
+}
+
+fn collect_origins(
+    value: &Value,
+    path: &str,
+    origins: &mut BTreeMap<String, RenderOrigin>,
+) -> Result<(), Error> {
+    match value {
+        Value::Object(fields) => {
+            if fields.contains_key("type")
+                && let Some(origin) = fields.get("origin")
+            {
+                let origin = serde_json::from_value(origin.clone())
+                    .map_err(|error| Error::option("renderView", error.to_string()))?;
+                origins.insert(path.into(), origin);
+            }
+            for (key, child) in fields {
+                if key != "origin" {
+                    let escaped = key.replace('~', "~0").replace('/', "~1");
+                    collect_origins(child, &format!("{path}/{escaped}"), origins)?;
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (index, child) in items.iter().enumerate() {
+                collect_origins(child, &format!("{path}/{index}"), origins)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }

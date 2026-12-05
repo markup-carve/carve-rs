@@ -3,7 +3,8 @@
 use super::{
     Bundle, Parts, classes, declaration, key_values, payload_text, typed, typed_payload, with_attrs,
 };
-use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Renderer, Tree};
+use crate::api::extension::JsonRenderer;
+use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
 use crate::ast::owned::{self, Node};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -447,8 +448,8 @@ impl Code {
     }
 }
 
-impl Renderer for Code {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for Code {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         Ok(Self::html(
             payload_text(node),
             node.pointer("/props/language").and_then(Value::as_str),
@@ -499,8 +500,8 @@ impl List {
     }
 }
 
-impl Renderer for List {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for List {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let items = Self::items(node.get("slots"), cx)?;
         let attrs = node.get("attrs");
         let mut cls = vec![Value::from("callouts")];

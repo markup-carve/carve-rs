@@ -239,8 +239,13 @@ fn c2_x_050_a_failing_transform_keeps_its_input() {
 struct Boxed;
 
 impl Renderer for Boxed {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let body = cx.render_blocks(&node["slots"]["body"])?;
+    fn render(
+        &self,
+        node: &api::ast::ArenaNode<'_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<String, Error> {
+        let value = serde_json::to_value(node).map_err(|_| Error::Unsupported { call: "test" })?;
+        let body = cx.render_blocks(&value["slots"]["body"])?;
         let tag = if cx.mode() == Mode::Static {
             "aside"
         } else {
@@ -256,7 +261,11 @@ impl Renderer for Boxed {
 struct Broken;
 
 impl Renderer for Broken {
-    fn render(&self, _node: &Value, _cx: &RenderContext<'_>) -> Result<String, Error> {
+    fn render(
+        &self,
+        _node: &api::ast::ArenaNode<'_>,
+        _cx: &RenderContext<'_>,
+    ) -> Result<String, Error> {
         Err(Error::Unsupported { call: "test" })
     }
 }

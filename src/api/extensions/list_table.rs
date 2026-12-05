@@ -2,7 +2,8 @@
 //! written as a table.
 
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration, key_values, with_attrs};
-use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
+use crate::api::extension::JsonRenderer;
+use crate::api::{Channel, Error, Extension, RenderContext};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -551,8 +552,8 @@ impl ListTable {
     }
 }
 
-impl Renderer for ListTable {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for ListTable {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         match Self::table(node, cx)? {
             Some(html) => Ok(html),
             None => cx.render_blocks(node.get("fallback").unwrap_or(&json!([]))),

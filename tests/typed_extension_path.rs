@@ -1,21 +1,17 @@
 use carve::api::{
     self, Carve, Channel, Error, Extension, ExtensionDeclaration, Options, RenderContext, Renderer,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 struct TypedRenderer;
 
 impl Renderer for TypedRenderer {
-    fn render(&self, _node: &Value, _cx: &RenderContext<'_>) -> Result<String, Error> {
-        Ok("<em>wire</em>".into())
-    }
-
-    fn render_typed(
+    fn render(
         &self,
         node: &api::ast::ArenaNode<'_>,
         cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        Some(Ok(format!("<em{}>typed</em>", cx.attributes_node(node))))
+    ) -> Result<String, Error> {
+        Ok(format!("<em{}>typed</em>", cx.attributes_node(node)))
     }
 }
 

@@ -69,10 +69,20 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
     impl carve::api::Renderer for Summary {
         fn render(
             &self,
-            node: &serde_json::Value,
+            node: &carve::api::ast::ArenaNode<'_>,
             cx: &carve::api::RenderContext<'_>,
         ) -> Result<String, carve::api::Error> {
-            cx.render_inlines(&node["slots"]["title"])
+            let carve::api::ast::ArenaNode::BlockExtension(extension) = node else {
+                return Err(carve::api::Error::Unsupported {
+                    call: "summary node",
+                });
+            };
+            let Some(title) = extension.slots.and_then(|slots| slots.get("title")) else {
+                return Err(carve::api::Error::Unsupported {
+                    call: "summary title",
+                });
+            };
+            cx.render_inlines(title)
         }
     }
     let mut bundle = extensions::details();

@@ -2,6 +2,7 @@
 //! with a link renderer.
 
 use super::{Bundle, Claim, Engine, Form, Matcher, classes, declaration, key_values, with_attrs};
+use crate::api::extension::JsonRenderer;
 use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -99,8 +100,8 @@ struct Link {
     new_window: bool,
 }
 
-impl Renderer for Link {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for Link {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let fallback = node.get("fallback").cloned().unwrap_or_else(|| json!([]));
         let display = cx.plain_text(fallback.as_array().map_or(&[][..], Vec::as_slice));
         let source = node

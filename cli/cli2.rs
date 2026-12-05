@@ -1064,7 +1064,11 @@ fn ast_file(
     include_reports: &mut Vec<Value>,
 ) -> Result<i32, i32> {
     if str_value(args, "view") == Some("render") {
-        let mut view = host.render_view(bytes, opts).map_err(api_fail)?;
+        let view = host.render_view(bytes, opts).map_err(api_fail)?;
+        let mut view = serde_json::to_value(view).map_err(|error| {
+            eprintln!("carve[ast]: {error}");
+            2
+        })?;
         if !bool_value(args, "positions", true) {
             omit_view_positions(&mut view);
         }

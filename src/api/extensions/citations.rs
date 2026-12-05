@@ -1,10 +1,11 @@
 //! The provisional citations bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
+use crate::api::extension::JsonRenderer;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
-use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Renderer, Tree};
+use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -480,8 +481,8 @@ fn place(
 struct Cite {
     mode: CitationMode,
 }
-impl Renderer for Cite {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for Cite {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let Some(refs) = node.pointer("/props/refs").and_then(Value::as_array) else {
             return cx.render_inlines(node.get("fallback").unwrap_or(&Value::Null));
         };

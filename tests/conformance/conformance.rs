@@ -413,6 +413,7 @@ fn c2_t_054_render_view_clause_cases() {
         let got = carve::snippet::with_limits(limits, || {
             carve::api::Carve::new().render_view(input, &opts).unwrap()
         });
+        let got = serde_json::to_value(got).unwrap();
         let children = &c["expected"]["children"];
         let mut got_children = got["children"].clone();
         without_unstated_pos(children, &mut got_children);

@@ -29,7 +29,7 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `parseWithDiagnostics` | `api::parse_with_diagnostics` returns `Parsed { tree, diagnostics, suppressed_diagnostics }` | available |
 | `parseWithLayout` | `api::parse_with_layout` returns `ParsedLayout { tree, diagnostics, suppressed_diagnostics, layout }` | available |
 | `render` | `api::render(input, &Options)`, `api::render_tree(&Tree, &Options)` | available |
-| `renderView` | `api::render_view(input, &Options)`, `Carve::render_view` and `Carve::render_view_tree` return a transient JSON tree with snippet origins; `carve ast --view render` exposes it on the CLI | available |
+| `renderView` | `api::render_view(input, &Options)`, `Carve::render_view` and `Carve::render_view_tree` return a typed `RenderView` document with typed snippet origins; `carve ast --view render` exposes its JSON form on the CLI | available |
 | `renderWithDiagnostics` | `api::render_with_diagnostics`, `api::render_tree_with_diagnostics` return `Rendered { html, diagnostics, suppressed_diagnostics }` | available |
 | `format`, `formatWithDiagnostics` | `Carve::format`, `Carve::format_with_diagnostics` | available |
 | `write`, `writeWithDiagnostics` | `Carve::write`, `Carve::write_with_diagnostics`, `Carve::write_to(target, ...)` | `html`, `carve`, `markdown`, `plain` and `ansi` built in |
@@ -213,7 +213,7 @@ assert!(ansi.output.contains("\x1b[1mthis\x1b[0m"));
 
 `ExportOptions` holds `smart_typography` (default true), `strict_losses` (refuses with `Error::Export`, which carries the losses), `url_policy` (a denied destination is written empty and reported), `profile` (default `full`; other profiles degrade constructs before export), and `max_losses` (default 100: the record keeps the first losses, the output does not change). `export::export_with_report(Target, ...)` returns `Exported { output, diagnostics, suppressed_diagnostics }` with the count of the losses past the cap; under `strict_losses` with losses past it the error is `Error::ExportCapped`, which keeps the same first losses and the count. The registry writers keep every loss. The losses are entries of the `render-loss` channel with the pointer of their node. `export::export_to(Target, ...)` writes by target; `Carve::write_to("markdown" | "plain" | "ansi", &tree, &export_options)` accepts the same typed `ExportOptions`. ANSI reads `ExportOptions::use_colors`; setting it to `false` keeps terminal layout without SGR sequences. On the command line, `carve render --to markdown|plain|ansi FILE` writes the other formats; `render --to ansi --no-color` turns styling off. `ExportOptions::roundtrip` (Markdown only, flag `render --to markdown --roundtrip`) writes the opener and closer of each flattened colon-fence container in `<!-- carve: ... -->` comments, so GFM import restores an admonition; the plain-text and ANSI exports refuse it.
 
-The `codeBlockRenderer` render option is `Options::code_block_renderer`: a `CodeBlockRenderer` wrapping a host function from a code block node (its JSON value) and the block's default HTML to the HTML written in its place, or `None` for the default (C2-H-206, C2-H-207). It runs for every ordinary code block, in containers and expanded includes too, but not for a raw block, a code span or a block outside the profile.
+The `codeBlockRenderer` render option is `Options::code_block_renderer`: a `CodeBlockRenderer` wrapping a host function from a typed `ast::CodeBlock` and the block's default HTML to the HTML written in its place, or `None` for the default (C2-H-206, C2-H-207). It runs for every ordinary code block, in containers and expanded includes too, but not for a raw block, a code span or a block outside the profile.
 
 ## ProseMirror / Tiptap bridge
 
@@ -252,13 +252,18 @@ HTML import clamps `colspan` to 1,000 before building a table. To bound a caller
 
 ```rust
 use carve::api::{self, Carve, Channel, Error, Extension, ExtensionDeclaration, Options, RenderContext, Renderer};
-use serde_json::Value;
 
 struct Note;
 
 impl Renderer for Note {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        Ok(format!("<aside>{}</aside>", cx.render_blocks(&node["slots"]["body"])?))
+    fn render(&self, node: &api::ast::ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<String, Error> {
+        let api::ast::ArenaNode::BlockExtension(extension) = node else {
+            return Err(Error::Unsupported { call: "note renderer" });
+        };
+        let Some(body) = extension.slots.and_then(|slots| slots.get("body")) else {
+            return Err(Error::Unsupported { call: "note body" });
+        };
+        Ok(format!("<aside>{}</aside>", cx.render_blocks(body)?))
     }
 }
 

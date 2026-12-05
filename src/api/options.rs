@@ -400,7 +400,7 @@ fn code_block_renderer(v: &Value) -> Result<Option<crate::options::CodeBlockRend
     };
     Ok(Some(crate::options::CodeBlockRenderer::new(
         move |node, default_html| {
-            let own_syntax = node.get("syntax").and_then(Value::as_str);
+            let own_syntax = node.syntax;
             if syntax.as_deref().is_some_and(|s| Some(s) != own_syntax) {
                 return None;
             }
