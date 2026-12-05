@@ -124,6 +124,7 @@ pub use api::incremental::{
     parse_snapshot_with_identity, parse_snapshot_with_prior_tree, reparse,
 };
 pub use api::stream::{StreamOutcome, try_render_html_streaming};
+pub use api::streaming::{StreamingSession, StreamingSnapshot};
 
 #[doc(hidden)]
 /// Parses source into the pre-resolve tree (stage parse), in `arena`. Text

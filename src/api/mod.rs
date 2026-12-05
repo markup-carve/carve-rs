@@ -60,6 +60,7 @@ pub use render_diff::render_diff;
 pub use render_view::render_view;
 pub(crate) mod standard;
 pub mod stream;
+pub mod streaming;
 pub mod writer;
 
 pub use crate::ast::owned::Document;
@@ -101,6 +102,7 @@ pub use migrate::{MigrateOptions, Migrated, migrate_tree_with};
 pub use patch::{apply_patch, diff_tree, source_fingerprint, tree_fingerprint};
 pub use record::{Assessment, Entry, IncludedBy, Range};
 pub use stream::{StreamOutcome, try_render_html_streaming};
+pub use streaming::{StreamingSession, StreamingSnapshot};
 pub use writer::{CarveWriter, HtmlWriter, WriteOptions, Writer, Writers, Written};
 
 use crate::Arena;
@@ -698,6 +700,15 @@ fn claim_opener(
 }
 
 impl Carve {
+    /// Starts an append-only streaming parse and render session with this host.
+    ///
+    /// # Errors
+    ///
+    /// As [`StreamingSession::new`].
+    pub fn create_streaming_session(&self, options: Options) -> Result<StreamingSession, Error> {
+        StreamingSession::with_host(self.clone(), options)
+    }
+
     /// A host with the built-in writers.
     #[must_use]
     pub fn new() -> Self {
