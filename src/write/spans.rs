@@ -3,6 +3,7 @@
 //! The writer writes a copy of the tree with the marks added; a loss path is mapped back to the
 //! supplied tree, and an added mark reports at its covering cell.
 
+use super::node::{has, list as node_list, s, ty};
 use crate::view::{Arr, V};
 use serde_json::{Value, json};
 
@@ -35,7 +36,7 @@ fn count(cell: V<'_>, field: &str) -> i64 {
 }
 
 fn span_of(cell: Option<V<'_>>) -> Option<&str> {
-    cell.and_then(|c| c.get("span")).and_then(V::as_str)
+    cell.and_then(|c| s(c, "span"))
 }
 
 fn mark(span: &str) -> Value {
@@ -53,23 +54,21 @@ fn has_counts(table: V<'_>) -> bool {
 }
 
 fn list(node: V<'_>) -> Arr<'_> {
-    node.get("children")
-        .and_then(V::as_array)
-        .unwrap_or_else(Arr::empty)
+    node_list(node, "children").unwrap_or_else(Arr::empty)
 }
 
 fn groups(table: V<'_>) -> impl Iterator<Item = (usize, V<'_>)> {
     list(table)
         .iter()
         .enumerate()
-        .filter(|(_, g)| g.get("type").and_then(V::as_str) != Some("comment"))
+        .filter(|(_, g)| ty(*g) != "comment")
 }
 
 fn rows(group: V<'_>) -> impl Iterator<Item = (usize, V<'_>)> {
     list(group)
         .iter()
         .enumerate()
-        .filter(|(_, r)| r.get("type").and_then(V::as_str) == Some("table_row"))
+        .filter(|(_, r)| ty(*r) == "table_row")
 }
 
 fn cells(row: V<'_>) -> Arr<'_> {
@@ -121,7 +120,7 @@ impl GroupMarks {
             }
             let colspan = usize::try_from(count(cell, "colspan").max(1)).unwrap_or(1);
             // The marks the tree holds behind the cell count toward its colspan; the rest are added.
-            let held = if cell.get("span").is_some() {
+            let held = if has(cell, "span") {
                 colspan - 1
             } else {
                 (1..colspan)
@@ -365,9 +364,7 @@ fn has_any_counts(node: V<'_>) -> bool {
         return false;
     }
     let counted = |field| node.get(field).and_then(V::as_i64).unwrap_or(1) > 1;
-    if node.get("type").and_then(V::as_str) == Some("table_cell")
-        && (counted("colspan") || counted("rowspan"))
-    {
+    if ty(node) == "table_cell" && (counted("colspan") || counted("rowspan")) {
         return true;
     }
     let mut found = false;

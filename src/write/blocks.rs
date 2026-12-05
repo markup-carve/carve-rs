@@ -10,7 +10,10 @@ use super::inline::{
     BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, label_text, line_comment_text, write_content,
     write_inlines,
 };
-use super::node::{N, caption, children, classes, has, id, int, list, s, text, ty};
+use super::node::{
+    N, caption, children, classes, has, id, int, list, marker, marker_start, s, task, task_mark,
+    text, ty,
+};
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
 use super::table::{table_attribute, write_table};
 use crate::view::{Arr, V};
@@ -633,9 +636,8 @@ fn list_item<'t>(
 ) {
     let head = format!("{marker}{}", plain_block(node));
     let gap = marker_gap(marker);
-    let task = node
-        .get("task")
-        .and_then(|t| s(t, "mark"))
+    let task = task(node)
+        .and_then(task_mark)
         .map_or(String::new(), |m| format!("[{m}] "));
     w.bare_dot_head = (marker == ".").then(|| format!("{head}{gap}"));
     body(
@@ -1564,13 +1566,9 @@ fn is_nested_list(w: &Writer<'_>, before: V<'_>, node: V<'_>, at: usize) -> bool
     if at != 1 || ty(node) != "list" || ty(before) != "paragraph" {
         return false;
     }
-    let marker = node.get("marker");
+    let marker = marker(node);
     if marker.and_then(|m| s(m, "kind")) == Some("ordered")
-        && marker
-            .and_then(|m| m.get("start"))
-            .and_then(V::as_i64)
-            .unwrap_or(1)
-            != 1
+        && marker.and_then(marker_start).unwrap_or(1) != 1
     {
         return false;
     }

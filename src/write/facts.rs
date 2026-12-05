@@ -2,7 +2,7 @@
 //! sidecar (C2-L-009), or read from the source of a `format` call by the
 //! positions of its parse.
 
-use super::node::{N, children, classes, id, list, s, span, text, ty};
+use super::node::{N, attrs, caption, children, classes, id, int, list, marker, s, span, text, ty};
 use super::state::{Facts, Wrap, Writer};
 use crate::hash::{AddrMap, AddrSet};
 use crate::inline::{Label, label};
@@ -231,7 +231,7 @@ fn node_facts(
     let mut facts = Facts::default();
     match ty(node) {
         "list" => {
-            let ordered = node.get("marker").and_then(|m| s(m, "kind")) == Some("ordered");
+            let ordered = marker(node).and_then(|m| s(m, "kind")) == Some("ordered");
             let (start, _) = children(node).first().and_then(span).filter(|_| ordered)?;
             facts.bare = Some(src.as_bytes().get(start) == Some(&b'.'));
         }
@@ -246,7 +246,7 @@ fn node_facts(
             });
         }
         "table" => table_facts(node, src, path, quote_depth, out, &mut facts),
-        "link" | "image" if node.get("key").is_some() => {
+        "link" | "image" if s(node, "key").is_some() => {
             facts.raw_ref = raw_ref(node, src, quote_depth);
         }
         "include" => facts.option_spelling = option_spelling(node, src, quote_depth),
@@ -465,8 +465,7 @@ fn rows(table: V<'_>, src: &str, first_row: Option<usize>, path: &str, out: &mut
     };
     // A table's source span includes its caption. Caption text cannot supply
     // row or continuation spelling facts, even when it contains `+` or `|`.
-    let end = table
-        .get("caption")
+    let end = caption(table)
         .and_then(span)
         .map_or(table_end, |(caption_start, _)| caption_start.min(table_end));
     let line_start = src
@@ -536,14 +535,13 @@ fn row_facts(
             continue;
         }
         // C2-B-184: a cell over several columns takes its own column first, then each covered one.
-        let span = cell
-            .get("colspan")
-            .and_then(V::as_u64)
+        let span = int(cell, "colspan")
+            .and_then(|n| u64::try_from(n).ok())
             .and_then(|n| usize::try_from(n).ok())
             .filter(|&n| n > 1);
         // Each fragment with its continuation row and covered column.
         let header = super::node::flag(cell, "header");
-        let attributed = cell.get("attrs").is_some();
+        let attributed = attrs(cell).is_some();
         let mut parts = vec![(
             first
                 .get(c)

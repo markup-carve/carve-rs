@@ -11,10 +11,13 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::OnceLock;
 
+#[path = "node_fields.rs"]
+mod fields;
 #[path = "node_lists.rs"]
 mod lists;
 #[path = "node_scalars.rs"]
 mod scalars;
+pub use fields::{has, marker, marker_start, task, task_mark, width};
 
 /// The tables keyed by node type: fixed spec data, so the default hasher's
 /// protection buys nothing.
@@ -122,6 +125,20 @@ pub fn s<'t>(n: impl Into<V<'t>>, field: &str) -> Option<&'t str> {
     {
         return Some(value);
     }
+    if let V::Marker(marker) = n {
+        return match field {
+            "kind" => Some(marker.kind),
+            "char" => marker.bullet,
+            "style" => marker.style,
+            "delimiter" => marker.delimiter,
+            _ => None,
+        };
+    }
+    if let V::Task(task) = n
+        && field == "mark"
+    {
+        return Some(task.mark);
+    }
     n.get(field).and_then(V::as_str)
 }
 
@@ -150,40 +167,12 @@ pub fn int<'t>(n: impl Into<V<'t>>, field: &str) -> Option<i64> {
     {
         return Some(value);
     }
-    n.get(field).and_then(V::as_i64)
-}
-
-pub fn has<'t>(n: impl Into<V<'t>>, field: &str) -> bool {
-    let n: V<'t> = n.into();
-    if let V::Node(node) = n {
-        match field {
-            "attrs" => return node.attrs().is_some(),
-            "children" => return node.children().is_some(),
-            "caption" => return caption(n).is_some(),
-            "title" | "short" | "fallback" | "pairs" | "base" | "annotation"
-            | "longDescription" => return lists::get(node, field).is_some(),
-            "key" | "src" | "alt" | "role" | "label" | "tocTarget" | "groupLabel" | "align"
-            | "valign" | "span" => return scalars::text(node, field).is_some(),
-            "decorative" => return scalars::boolean(node, field).is_some(),
-            "rowHeadColumns" => return scalars::integer(node, field).is_some(),
-            "task" => {
-                return matches!(node, crate::ast::Node::ListItem(item) if item.task.is_some());
-            }
-            "slots" => {
-                return match node {
-                    crate::ast::Node::BlockExtension(item) => {
-                        item.slots.is_some_and(|value| !value.is_null())
-                    }
-                    crate::ast::Node::InlineExtension(item) => {
-                        item.slots.is_some_and(|value| !value.is_null())
-                    }
-                    _ => false,
-                };
-            }
-            _ => {}
-        }
+    if let V::Marker(marker) = n
+        && field == "start"
+    {
+        return marker.start;
     }
-    n.get(field).is_some_and(|v| !v.is_null())
+    n.get(field).and_then(V::as_i64)
 }
 
 pub fn caption<'t>(n: impl Into<V<'t>>) -> Option<V<'t>> {
@@ -420,9 +409,9 @@ pub fn for_each_slot<'t>(n: V<'t>, source_order: bool, f: &mut dyn FnMut(Arr<'t>
     };
     if source_order
         && slots.title
-        && let Some(t) = n.get("title")
+        && let Some(t) = title(n)
     {
-        visit_value(t, "title", f);
+        f(t, "title", false);
     }
     for p in &slots.paths {
         if source_order && slots.title && is_step(p, "title") {
@@ -490,7 +479,7 @@ pub fn skipped_in(node: V<'_>, fields: Option<&Fields>, name: &str, span_marks: 
         return false;
     };
     match when.as_deref() {
-        Some("reference use") => node.get("key").is_some(),
+        Some("reference use") => has(node, "key"),
         Some("derived from authored span mark") => span_marks,
         _ => true,
     }

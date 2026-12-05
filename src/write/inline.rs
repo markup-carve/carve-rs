@@ -985,7 +985,7 @@ fn label_char(
 }
 
 fn image_node(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
-    if !has(node, "alt") && node.get("decorative").and_then(V::as_bool) != Some(true) {
+    if !has(node, "alt") && !super::node::flag(node, "decorative") {
         w.unknown_alts.insert(id(node));
     }
     if !has(node, "src") && !has(node, "key") {
