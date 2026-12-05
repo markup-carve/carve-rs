@@ -82,6 +82,28 @@ fn a_later_snippet_definition_marks_an_earlier_use() {
 }
 
 #[test]
+fn a_later_glossary_definition_marks_an_earlier_term() {
+    let mut host = Carve::new();
+    host.enable_standard("carve.glossary", true).unwrap();
+    let options = Options::default();
+    let mut session = host.create_streaming_session(options.clone()).unwrap();
+    let first = session.append("See :term[API].\n\n").unwrap();
+    let second = session
+        .append("::: glossary\n:: API\n: An interface.\n:::\n")
+        .unwrap();
+    assert_ne!(first.html, second.html);
+    assert_eq!(second.changed, vec![0, 1]);
+    assert_eq!(
+        second.html,
+        host.render(
+            "See :term[API].\n\n::: glossary\n:: API\n: An interface.\n:::\n",
+            &options
+        )
+        .unwrap()
+    );
+}
+
+#[test]
 fn generated_siblings_and_containers_match_full_parse() {
     let bodies = [
         "A /word/.",

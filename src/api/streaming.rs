@@ -82,7 +82,7 @@ impl StreamingSession {
         };
         // Rendering can read source-dependent facts in addition to the tree.
         let html = self.host.render(self.source.as_slice(), &self.options)?;
-        let next_values = block_values(&self.host, &next_tree, &self.options);
+        let next_values = block_values(&self.host, &next_tree, &self.options)?;
         let changed = changed_indexes(&self.block_values, &next_values);
         self.block_values = next_values;
         self.current = StreamingSnapshot {
@@ -265,9 +265,13 @@ fn global_node(node: &Node, depth: usize) -> bool {
     found
 }
 
-fn block_values(host: &Carve, tree: &Tree, options: &Options) -> Vec<(Node, String)> {
-    let html = host.render_block_fragments(tree, options);
-    tree.document().children.iter().cloned().zip(html).collect()
+fn block_values(
+    host: &Carve,
+    tree: &Tree,
+    options: &Options,
+) -> Result<Vec<(Node, String)>, Error> {
+    let html = host.render_block_fragments(tree, options)?;
+    Ok(tree.document().children.iter().cloned().zip(html).collect())
 }
 
 fn changed_indexes(before: &[(Node, String)], after: &[(Node, String)]) -> Vec<usize> {

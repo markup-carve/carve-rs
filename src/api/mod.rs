@@ -700,16 +700,29 @@ fn claim_opener(
 }
 
 impl Carve {
-    pub(crate) fn render_block_fragments(&self, tree: &Tree, opts: &Options) -> Vec<String> {
+    pub(crate) fn render_block_fragments(
+        &self,
+        tree: &Tree,
+        opts: &Options,
+    ) -> Result<Vec<String>, Error> {
+        if !self.plain() {
+            let mut fragments = Vec::new();
+            let _ = self.render_pipeline(tree.clone(), opts, true, None, Some(&mut fragments))?;
+            return Ok(fragments);
+        }
         let arena = Arena::new();
         let mut doc = tree.document().in_arena(&arena);
         crate::heading_shift::apply(doc.children, opts.heading_shift);
         let _snippets = crate::expand_tree(&mut doc, opts, &arena, &mut Vec::new());
         let _files = crate::resolve_tree(&mut doc, opts, &arena);
+        Ok(self.render_doc_fragments(&doc, opts))
+    }
+
+    fn render_doc_fragments(&self, doc: &crate::ast::Document<'_>, opts: &Options) -> Vec<String> {
         if self.plain() {
-            return crate::html::render_block_fragments(&doc, opts, None);
+            return crate::html::render_block_fragments(doc, opts, None);
         }
-        let used_ids = || standard::UsedIds::of_arena(&doc);
+        let used_ids = || standard::UsedIds::of_arena(doc);
         let hook = extension::Host::new(
             &self.extensions,
             self.standard,
@@ -719,7 +732,7 @@ impl Carve {
             doc.extensions,
             self.diff_inert_renderer,
         );
-        crate::html::render_block_fragments(&doc, opts, Some(&hook))
+        crate::html::render_block_fragments(doc, opts, Some(&hook))
     }
 
     /// Starts an append-only streaming parse and render session with this host.
@@ -1239,7 +1252,7 @@ impl Carve {
             Input::Text(text) => Some(text),
             Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
         };
-        let mut rendered = self.render_pipeline(parsed.tree, opts, refuse_loss, source)?;
+        let mut rendered = self.render_pipeline(parsed.tree, opts, refuse_loss, source, None)?;
         let mut diagnostics = parsed.diagnostics;
         diagnostics.append(&mut rendered.diagnostics);
         rendered.diagnostics = diagnostics;
@@ -1423,7 +1436,9 @@ impl Carve {
             let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
             return Ok(finish_render(rendered, opts, true)?.html);
         }
-        Ok(self.render_pipeline(tree.clone(), opts, true, None)?.html)
+        Ok(self
+            .render_pipeline(tree.clone(), opts, true, None, None)?
+            .html)
     }
 
     /// `renderWithDiagnostics` of a supplied tree with the registered extensions.
@@ -1439,7 +1454,7 @@ impl Carve {
         if self.plain() {
             return render_tree_with_diagnostics(tree, opts);
         }
-        self.render_pipeline(tree.clone(), opts, false, None)
+        self.render_pipeline(tree.clone(), opts, false, None, None)
     }
 
     fn render_pipeline(
@@ -1448,11 +1463,12 @@ impl Carve {
         opts: &Options,
         refuse_loss: bool,
         source: Option<&str>,
+        fragments: Option<&mut Vec<String>>,
     ) -> Result<Rendered, Error> {
         crate::resolve::plain::with_text_typography(
             opts.smart_typography,
             self.text_quotes(opts),
-            || self.render_view_quoted(tree, opts, refuse_loss, source),
+            || self.render_view_quoted(tree, opts, refuse_loss, source, fragments),
         )
     }
 
@@ -1462,6 +1478,7 @@ impl Carve {
         opts: &Options,
         refuse_loss: bool,
         source: Option<&str>,
+        fragments: Option<&mut Vec<String>>,
     ) -> Result<Rendered, Error> {
         let mut tree = tree;
         let mut shifted = None;
@@ -1526,6 +1543,9 @@ impl Carve {
             transform_entries = entries;
         }
         let files = crate::resolve_tree(&mut doc, opts, &arena);
+        if let Some(fragments) = fragments {
+            *fragments = self.render_doc_fragments(&doc, opts);
+        }
         self.render_arena(
             &doc,
             files.as_ref(),
