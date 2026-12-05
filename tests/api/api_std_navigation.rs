@@ -8,6 +8,25 @@ fn html(source: &str, bundle: extensions::Bundle) -> String {
 }
 
 #[test]
+fn hidden_heading_uses_keep_their_source_spelling_after_navigation_transforms() {
+    let source = "= Foo\n\nSee [Foo][] [alias][Foo] [Foo] </#Foo>.\n";
+    for extension in [
+        extensions::heading_numbers(extensions::HeadingNumbersOptions::default()),
+        extensions::heading_permalinks(extensions::HeadingPermalinksOptions::default()),
+    ] {
+        let mut host = Carve::new();
+        host.register(extension).unwrap();
+        let mut options = Options::default();
+        options.profile = carve::options::Profile::Comment;
+        let out = host.render(source, &options).unwrap();
+        assert!(
+            out.contains("<p>See [Foo][] [alias][Foo] [Foo] &lt;/#Foo&gt;.</p>"),
+            "{out}"
+        );
+    }
+}
+
+#[test]
 fn external_links_cover_links_and_autolinks() {
     let out = html(
         "[a](https://x.org) <http://y.org> [b](/local)\n",

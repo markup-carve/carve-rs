@@ -2,7 +2,7 @@
 
 use super::{Bundle, declaration};
 use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Renderer, Tree};
-use references::Reference;
+use references::{Reference, frozen_xref, marked_data};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -135,7 +135,7 @@ fn derived(nodes: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn freeze_xrefs(doc: &mut Value) {
+fn freeze_xrefs(doc: &mut Value, owner: &str) {
     let mut by_id = BTreeMap::new();
     visit_read(doc, &mut |node| heading_title(node, &mut by_id));
     if by_id.is_empty() {
@@ -152,11 +152,28 @@ fn freeze_xrefs(doc: &mut Value) {
     );
     rewrite(doc, &mut Vec::new(), &mut |node, _| {
         let key = title_xref_key(node)?;
-        let children = titles.frozen_json(key)?.to_vec();
-        Some(vec![
-            json!({"type":"link","href":format!("#{key}"),"children":children}),
-        ])
+        let children = titles.frozen_json(key, owner)?.to_vec();
+        Some(vec![frozen_xref_link(node, key, children, owner)])
     });
+}
+
+fn frozen_xref_link(node: &Value, key: &str, children: Vec<Value>, owner: &str) -> Value {
+    let mut link = Map::new();
+    link.insert("type".into(), "link".into());
+    link.insert("href".into(), format!("#{key}").into());
+    link.insert("children".into(), Value::Array(children));
+    if let Some(attrs) = node.get("attrs") {
+        link.insert("attrs".into(), attrs.clone());
+    }
+    link.insert(
+        "data".into(),
+        marked_data(
+            node.get("data").cloned().map(Box::new),
+            owner,
+            frozen_xref(key),
+        ),
+    );
+    Value::Object(link)
 }
 
 /// Records the title of the first heading with an id.
@@ -331,7 +348,7 @@ impl DocumentTransform for HeadingPermalinks {
         let mut doc = view.into_document();
         references::freeze(&mut doc, "carve.headingPermalinks");
         edit(&Tree::lazy_view(doc, top), |doc| {
-            freeze_xrefs(doc);
+            freeze_xrefs(doc, "carve.headingPermalinks");
             if self.0.lowercase_ids {
                 retarget_lowered_ids(doc, &self.0.levels);
             }
@@ -451,11 +468,10 @@ fn number_xref(
     {
         return false;
     }
-    let Some((number, title)) = node
-        .get("key")
-        .and_then(Value::as_str)
-        .and_then(|id| labels.get(id))
-    else {
+    let Some(key) = node.get("key").and_then(Value::as_str).map(str::to_string) else {
+        return false;
+    };
+    let Some((number, title)) = labels.get(&key) else {
         return false;
     };
     let children = match options.crossref {
@@ -470,6 +486,12 @@ fn number_xref(
     };
     node.insert("type".into(), "link".into());
     node.insert("children".into(), Value::Array(children));
+    let data = marked_data(
+        node.remove("data").map(Box::new),
+        "carve.headingNumbers",
+        frozen_xref(&key),
+    );
+    node.insert("data".into(), data);
     node.remove("namespace");
     node.remove("key");
     true
@@ -522,7 +544,7 @@ impl DocumentTransform for HeadingNumbers {
         let mut titles = tree::heading_texts(doc);
         let labels = tree::number_headings(doc, self.0.min_level);
         tree::number_xrefs(doc, &labels, &mut titles, &self.0);
-        tree::freeze_xrefs(doc, &mut titles);
+        tree::freeze_xrefs(doc, &mut titles, "carve.headingNumbers");
     }
 }
 #[must_use]
@@ -1305,4 +1327,42 @@ impl DocumentTransform for LinkPolicy {
 #[must_use]
 pub fn link_policy(options: LinkPolicyOptions) -> Bundle {
     bundle("carve.linkPolicy", LinkPolicy(options))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frozen_slot_xref_keeps_host_annotations_and_attributes() {
+        let xref = json!({
+            "type": "xref", "namespace": "heading", "key": "Foo",
+            "attrs": {"classes": ["host"]}, "data": {"host": "annotation"}
+        });
+        let link = frozen_xref_link(
+            &xref,
+            "Foo",
+            vec![json!({"type": "text", "value": "Foo"})],
+            "carve.headingPermalinks",
+        );
+        assert_eq!(link.get("attrs"), xref.get("attrs"));
+        assert_eq!(link.pointer("/data/host"), Some(&json!("annotation")));
+        assert_eq!(
+            link.pointer("/data/carve.headingPermalinks"),
+            Some(&json!(frozen_xref("Foo")))
+        );
+
+        let mut slot = xref.as_object().cloned().unwrap_or_default();
+        let labels = BTreeMap::from([("Foo".into(), ("1".into(), Vec::new()))]);
+        let options = HeadingNumbersOptions {
+            crossref: CrossrefStyle::Number,
+            ..Default::default()
+        };
+        assert!(number_xref(&mut slot, &labels, &options));
+        assert_eq!(slot.get("attrs"), xref.get("attrs"));
+        assert_eq!(
+            slot.get("data").and_then(|v| v.get("host")),
+            Some(&json!("annotation"))
+        );
+    }
 }

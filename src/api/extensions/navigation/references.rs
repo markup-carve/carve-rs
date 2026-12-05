@@ -2,9 +2,10 @@
 //! looked up as the resolver does: own file first, then outward (C2-N-054).
 
 use super::{heading_id, tree, visit, visit_read};
+use crate::ast::LinkRefForm;
 use crate::ast::owned::{self, Node};
 use crate::snippet::expand::{copy_files, has_copies};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
 /// A reference link in the tree or in an extension slot.
@@ -151,8 +152,10 @@ impl Targets {
             .is_some_and(|id| self.ids.contains(id))
             && (key.is_some_and(|key| namespace == Some("link") && !self.defines(key, file))
                 || frozen.and_then(Value::as_object).is_some_and(|data| {
-                    data.values()
-                        .any(|v| v.as_str() == Some("heading-reference"))
+                    data.values().any(|v| {
+                        v.as_str()
+                            .is_some_and(|s| s.starts_with("heading-reference\0"))
+                    })
                 }))
     }
 }
@@ -202,17 +205,58 @@ pub(super) fn heading_references(doc: &mut owned::Document, f: &mut dyn FnMut(Re
 pub(super) fn freeze(doc: &mut owned::Document, owner: &str) {
     heading_references(doc, &mut |reference| match reference {
         Reference::Link(link) if link.key.is_some() => {
+            let key = link.key.as_deref().unwrap_or_default();
+            let marker = frozen_reference(key, link.ref_form);
+            let mut data = link
+                .data
+                .take()
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default();
+            data.insert(owner.into(), marker.into());
             link.key = None;
             link.namespace = None;
             link.ref_form = None;
-            link.data = Some(Box::new(json!({ owner: "heading-reference" })));
+            link.data = Some(Box::new(Value::Object(data)));
         }
         Reference::Slot(node) if node.contains_key("key") => {
+            let key = node.get("key").and_then(Value::as_str).unwrap_or_default();
+            let form = match node.get("refForm").and_then(Value::as_str) {
+                Some("collapsed") => Some(LinkRefForm::Collapsed),
+                Some("shortcut") => Some(LinkRefForm::Shortcut),
+                _ => Some(LinkRefForm::Full),
+            };
+            let marker = frozen_reference(key, form);
+            let mut data = node
+                .remove("data")
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default();
+            data.insert(owner.into(), marker.into());
             node.remove("key");
             node.remove("namespace");
             node.remove("refForm");
-            node.insert("data".into(), json!({ owner: "heading-reference" }));
+            node.insert("data".into(), Value::Object(data));
         }
         _ => {}
     });
+}
+
+fn frozen_reference(key: &str, form: Option<LinkRefForm>) -> String {
+    let form = match form {
+        Some(LinkRefForm::Collapsed) => 'c',
+        Some(LinkRefForm::Shortcut) => 's',
+        _ => 'f',
+    };
+    format!("heading-reference\0{form}{key}")
+}
+
+pub(super) fn frozen_xref(key: &str) -> String {
+    format!("heading-xref\0{key}")
+}
+
+pub(super) fn marked_data(data: Option<Box<Value>>, owner: &str, marker: String) -> Value {
+    let mut data = data
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    data.insert(owner.into(), marker.into());
+    Value::Object(data)
 }

@@ -2,9 +2,10 @@
 //! The walks visit what the JSON `visit` and `rewrite` of the parent module
 //! visit; extension slots stay JSON there and take the JSON forms.
 
+use super::references::{frozen_xref, marked_data};
 use super::{
-    CrossrefStyle, HeadingNumbersOptions, count_heading, heading_title, nest, number_xrefs_json,
-    rewrite, title_xref_key, visit_read,
+    CrossrefStyle, HeadingNumbersOptions, count_heading, frozen_xref_link, heading_title, nest,
+    number_xrefs_json, rewrite, title_xref_key, visit_read,
 };
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Attrs, Node};
@@ -185,7 +186,7 @@ impl Numbering<'_> {
                     let titles = &mut *self.titles;
                     self.copies
                         .entry(x.key.to_string())
-                        .or_insert_with(|| titles.copy(title))
+                        .or_insert_with(|| titles.copy(title, "carve.headingNumbers"))
                         .as_slice()
                 }
                 _ => &[],
@@ -210,7 +211,15 @@ impl Numbering<'_> {
             let labels = self.json_labels.get_or_insert_with(|| {
                 labels
                     .iter()
-                    .map(|(id, (n, title))| (id.clone(), (n.clone(), to_json(&titles.copy(title)))))
+                    .map(|(id, (n, title))| {
+                        (
+                            id.clone(),
+                            (
+                                n.clone(),
+                                to_json(&titles.copy(title, "carve.headingNumbers")),
+                            ),
+                        )
+                    })
                     .collect()
             });
             number_xrefs_json(slots, labels, self.options);
@@ -236,7 +245,11 @@ fn numbered(
     };
     Some(Node::Link(Box::new(owned::Link {
         attrs: x.attrs.take(),
-        data: x.data.take(),
+        data: Some(Box::new(marked_data(
+            x.data.take(),
+            "carve.headingNumbers",
+            frozen_xref(x.key.as_str()),
+        ))),
         dir: x.dir.take(),
         href: x.href.take(),
         lang: x.lang.take(),
@@ -309,7 +322,7 @@ impl Titles {
 
     /// carve#6540: a copy of `title` in which a cross-reference to a heading
     /// is a link holding that heading's plain title, so nothing is copied again.
-    pub(super) fn copy(&mut self, title: &[Node]) -> Vec<Node> {
+    pub(super) fn copy(&mut self, title: &[Node], owner: &str) -> Vec<Node> {
         let mut nodes = title.to_vec();
         walk(&mut nodes, true, &mut |at| match at {
             At::Node(node) => {
@@ -325,6 +338,11 @@ impl Titles {
                 *node = Node::Link(Box::new(owned::Link {
                     href: Some(format!("#{}", x.key.as_str()).into()),
                     attrs: x.attrs.clone(),
+                    data: Some(Box::new(marked_data(
+                        x.data.clone(),
+                        owner,
+                        frozen_xref(x.key.as_str()),
+                    ))),
                     children: std::iter::once(text(plain, None)).collect(),
                     ..Default::default()
                 }));
@@ -334,11 +352,12 @@ impl Titles {
                 rewrite(slots, &mut Vec::new(), &mut |node, _| {
                     let key = title_xref_key(node)?;
                     let plain = self.plain(key)?;
-                    Some(vec![json!({
-                        "type": "link",
-                        "href": format!("#{key}"),
-                        "children": [{"type": "text", "value": plain}],
-                    })])
+                    Some(vec![frozen_xref_link(
+                        node,
+                        key,
+                        vec![json!({"type": "text", "value": plain})],
+                        owner,
+                    )])
                 });
                 true
             }
@@ -347,25 +366,25 @@ impl Titles {
     }
 
     /// The children of the link a title cross-reference to `key` becomes.
-    pub(super) fn frozen(&mut self, key: &str) -> Option<&[Node]> {
+    pub(super) fn frozen(&mut self, key: &str, owner: &str) -> Option<&[Node]> {
         if !self.frozen.contains_key(key) {
             let title = self.texts.get(key)?.clone();
-            let copy = self.copy(&title);
+            let copy = self.copy(&title, owner);
             self.frozen.insert(key.to_string(), copy);
         }
         self.frozen.get(key).map(Vec::as_slice)
     }
 
-    pub(super) fn frozen_json(&mut self, key: &str) -> Option<&[Value]> {
+    pub(super) fn frozen_json(&mut self, key: &str, owner: &str) -> Option<&[Value]> {
         if !self.frozen_json.contains_key(key) {
-            let json = to_json(self.frozen(key)?);
+            let json = to_json(self.frozen(key, owner)?);
             self.frozen_json.insert(key.to_string(), json);
         }
         self.frozen_json.get(key).map(Vec::as_slice)
     }
 }
 
-pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles) {
+pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner: &str) {
     if titles.is_empty() {
         return;
     }
@@ -378,11 +397,17 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles) {
                 return true;
             }
             let key = x.key.to_string();
-            let Some(children) = titles.frozen(&key) else {
+            let Some(children) = titles.frozen(&key, owner) else {
                 return true;
             };
             *node = Node::Link(Box::new(owned::Link {
                 href: Some(format!("#{key}").into()),
+                attrs: x.attrs.clone(),
+                data: Some(Box::new(marked_data(
+                    x.data.clone(),
+                    owner,
+                    frozen_xref(&key),
+                ))),
                 children: children.iter().cloned().collect(),
                 ..Default::default()
             }));
@@ -391,10 +416,8 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles) {
         At::Slots(slots) => {
             rewrite(slots, &mut Vec::new(), &mut |node, _| {
                 let key = title_xref_key(node)?;
-                let children = titles.frozen_json(key)?.to_vec();
-                Some(vec![
-                    json!({"type":"link","href":format!("#{key}"),"children":children}),
-                ])
+                let children = titles.frozen_json(key, owner)?.to_vec();
+                Some(vec![frozen_xref_link(node, key, children, owner)])
             });
             true
         }
