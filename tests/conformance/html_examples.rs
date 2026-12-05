@@ -8,11 +8,7 @@ use common::options_of;
 use holds::{Gate, Holds};
 
 /// `(example id, cause)`.
-const HELD: Holds = &[
-    // carve#6928: task checkbox names are pending in Rust.
-    ("html-84", "carve#6928"),
-    ("syntax-blocks-246", "carve#6928"),
-];
+const HELD: Holds = &[];
 
 #[test]
 fn c2_h_001_oracle_trees_render_the_expected_html() {
