@@ -41,28 +41,35 @@ pub(super) fn certifies_plain_rows(w: &Writer<'_>, group: Arr<'_>) -> bool {
 fn certifies_plain_table(w: &Writer<'_>, table: &crate::ast::Table<'_>) -> bool {
     if !plain_meta!(table)
         || table.caption.is_some()
-        || table.children.len() != 1
         || table.columns.is_empty()
         || !table.columns.iter().all(plain_column)
     {
         return false;
     }
-    let Some(AstNode::TableBody(body)) = table.children.first() else {
-        return false;
+    let (head, body) = match &*table.children {
+        [AstNode::TableBody(body)] => (None, body),
+        [AstNode::TableHead(head), AstNode::TableBody(body)] if plain_meta!(head) => {
+            (Some(head), body)
+        }
+        _ => return false,
     };
     if !plain_meta!(body)
         || body.row_head_columns.is_some()
         || body.children.is_empty()
-        || body.children.len() != w.lines.len()
+        || body.children.len() + head.map_or(0, |h| h.children.len()) != w.lines.len()
     {
         return false;
     }
-    body.children.iter().zip(&w.lines).all(|(node, written)| {
-        let AstNode::TableRow(row) = node else {
-            return false;
-        };
-        plain_row(row, table.columns.len(), written)
-    })
+    head.into_iter()
+        .flat_map(|h| h.children.iter())
+        .chain(body.children.iter())
+        .zip(&w.lines)
+        .all(|(node, written)| {
+            let AstNode::TableRow(row) = node else {
+                return false;
+            };
+            plain_row(row, table.columns.len(), written)
+        })
 }
 
 fn plain_column(node: &AstNode<'_>) -> bool {
@@ -93,7 +100,6 @@ fn plain_row(row: &crate::ast::TableRow<'_>, ncols: usize, written: &str) -> boo
 
 fn plain_cell_options(cell: &crate::ast::TableCell<'_>) -> bool {
     plain_meta!(cell)
-        && !cell.header
         && cell.align.is_none()
         && cell.valign.is_none()
         && cell.span.is_none()
@@ -118,15 +124,24 @@ fn plain_cell<'a>(cell: &crate::ast::TableCell<'_>, written: &'a str) -> Option<
         Some(AstNode::Text(t)) if plain_meta!(t) && !t.value.is_empty() => t.value,
         _ => return None,
     };
-    let value = value
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric())
-        .then_some(value)?;
-    consume_plain_cell(written, value)
+    if !plain_word(value) {
+        return None;
+    }
+    consume_plain_cell(written, value, cell.header)
 }
 
-fn consume_plain_cell<'a>(written: &'a str, value: &str) -> Option<&'a str> {
-    let rest = written.strip_prefix(' ')?.strip_prefix(value)?;
+fn plain_word(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b' ')
+        && !value.starts_with(' ')
+        && !value.ends_with(' ')
+        && !value.contains("  ")
+}
+
+fn consume_plain_cell<'a>(written: &'a str, value: &str, header: bool) -> Option<&'a str> {
+    let prefix = if header { "= " } else { " " };
+    let rest = written.strip_prefix(prefix)?.strip_prefix(value)?;
     let rest = if value.is_empty() {
         rest
     } else {

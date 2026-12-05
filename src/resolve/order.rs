@@ -142,7 +142,7 @@ impl<'r, 'a> Order<'r, 'a> {
             }
         };
         let mut o = Order {
-            found: (collect && files.is_none()).then(Vec::new),
+            found: collect.then(Vec::new),
             ..Order::default()
         };
         let top = Ctx {
@@ -212,7 +212,10 @@ impl<'r, 'a> Order<'r, 'a> {
                 return;
             }
             // Definitions are read as notes, in the order of their numbers.
-            Node::Footnote(_) if matches!(defs, Defs::Files(..)) => {
+            Node::Footnote(note) if matches!(defs, Defs::Files(..)) => {
+                if let Some(found) = self.found.as_mut().filter(|_| ctx.note == 0) {
+                    crate::resolve::every_node(note.children, found, depth + 1);
+                }
                 self.visits.pop();
                 return;
             }
@@ -443,15 +446,27 @@ mod tests {
     fn assert_gathered(input: &str, name: &str) -> Result<(), Box<dyn std::error::Error>> {
         let arena = crate::Arena::new();
         let doc = crate::parse_in(input, &arena)?;
-        let mut order = Order::build_collecting(&doc, None);
-        let Some(found) = order.take_found() else {
-            return Err(std::io::Error::other(format!("{name}: no gathered nodes")).into());
-        };
+        let files = crate::resolve::files::Files::build(&doc, std::collections::HashMap::new());
         let mut expected = Vec::new();
         crate::resolve::every_node(doc.children, &mut expected, 1);
-        assert_eq!(found.len(), expected.len(), "{name}");
-        for (index, (got, want)) in found.iter().zip(expected).enumerate() {
-            assert!(std::ptr::eq(*got, want), "{name}: node {index}");
+        for scoped in [None, Some(&files)] {
+            let mut order = Order::build_collecting(&doc, scoped);
+            let Some(found) = order.take_found() else {
+                return Err(std::io::Error::other(format!("{name}: no gathered nodes")).into());
+            };
+            assert_eq!(
+                found.len(),
+                expected.len(),
+                "{name}: scoped={}",
+                scoped.is_some()
+            );
+            for (index, (got, want)) in found.iter().zip(&expected).enumerate() {
+                assert!(
+                    std::ptr::eq(*got, *want),
+                    "{name}: scoped={}, node {index}",
+                    scoped.is_some()
+                );
+            }
         }
         Ok(())
     }
