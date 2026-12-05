@@ -624,6 +624,7 @@ pub struct Parsed {
 /// An owned document, parse record, and lint facts prepared with one set of
 /// lint options (C2-T-005). Pass a reference to [`lint`] to read its record.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct PreparedLint {
     document: Tree,
     parse_record: Vec<Entry>,
@@ -2127,6 +2128,7 @@ fn limit(
 
 /// Source or a previously prepared lint handle.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum LintInput<'a> {
     /// Source text or bytes to lint now.
     Source(Input<'a>),
