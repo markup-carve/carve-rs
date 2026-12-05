@@ -64,6 +64,15 @@
       "clauses": ["C2-H-137", "C2-H-208", "C2-H-209", "C2-T-010"]
     },
     {
+      "name": "idPrefix",
+      "kind": "render",
+      "read_by": "render",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._~-]*$",
+      "default": "",
+      "clauses": ["C2-H-137", "C2-H-223", "C2-T-010"]
+    },
+    {
       "name": "includes",
       "kind": "parse",
       "read_by": "parse",
@@ -86,6 +95,7 @@
         "codeGroup": "Code examples",
         "endnotes": "Footnotes",
         "tocNav": "Table of contents",
+        "task": "Task",
         "admonitionNote": "Note",
         "admonitionTip": "Tip",
         "admonitionWarning": "Warning",
@@ -95,7 +105,7 @@
         "admonitionExample": "Example",
         "admonitionQuote": "Quote"
       },
-      "clauses": ["C2-H-091", "C2-H-125", "C2-H-137", "C2-H-155", "C2-M-101"]
+      "clauses": ["C2-H-091", "C2-H-125", "C2-H-137", "C2-H-155", "C2-H-174", "C2-M-101"]
     },
     {
       "name": "listTable",

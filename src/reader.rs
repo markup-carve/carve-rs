@@ -1017,6 +1017,18 @@ pub(crate) fn extension_names(root: &Value) -> Result<HashMap<String, Value>, Tr
                 "carve.identity version 1 must be optional and have no slots",
             ));
         }
+        if name == "carve.range"
+            && decl["version"] == "1"
+            && (decl["required"] != false
+                || decl["slots"]
+                    .as_array()
+                    .is_none_or(|slots| !slots.is_empty()))
+        {
+            return Err(reader(
+                "/extensions",
+                "carve.range version 1 must be optional and have no slots",
+            ));
+        }
     }
     Ok(names)
 }
