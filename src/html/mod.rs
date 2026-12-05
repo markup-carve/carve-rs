@@ -1037,7 +1037,7 @@ fn caption_title(caption: &Node<'_>, quotes: Option<&plain::QuoteGlyphs>, smart:
     };
     let mut parts = Vec::new();
     let mut found_mark = false;
-    for block in c.children.iter() {
+    for (index, block) in c.children.iter().enumerate() {
         let children = match block {
             Node::Paragraph(p) => Some(&*p.children),
             Node::Heading(h) => Some(&*h.children),
@@ -1050,11 +1050,15 @@ fn caption_title(caption: &Node<'_>, quotes: Option<&plain::QuoteGlyphs>, smart:
                 .position(|n| matches!(n, Node::CaptionNumber(_)))
         {
             found_mark = true;
-            let tail = plain::text_of_with_style(&children[at + 1..], quotes, smart);
-            let trimmed =
-                tail.trim_start_matches(|c: char| c.is_whitespace() || ":;,.!?–—-".contains(c));
-            if !trimmed.is_empty() {
-                parts.push(trimmed.to_string());
+            if index == 0 || matches!(block, Node::Paragraph(_)) {
+                let tail = plain::text_of_with_style(&children[at + 1..], quotes, smart);
+                let trimmed =
+                    tail.trim_start_matches(|c: char| c.is_whitespace() || ":;,.!?–—-".contains(c));
+                if !trimmed.is_empty() {
+                    parts.push(trimmed.to_string());
+                }
+            } else {
+                caption_block_text(block, quotes, smart, &mut parts);
             }
         } else {
             caption_block_text(block, quotes, smart, &mut parts);

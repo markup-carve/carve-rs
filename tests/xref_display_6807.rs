@@ -64,3 +64,30 @@ fn duplicate_target_and_captionless_panel_follow_first_target_and_empty_title() 
         );
     }
 }
+
+#[test]
+fn a_later_heading_mark_does_not_change_the_existing_title() {
+    let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":[
+        {"type":"paragraph","role":"math","attrs":{"id":"e1"},
+         "children":[{"type":"math","display":true,"value":"E=mc^2"}],
+         "caption":{"type":"caption","children":[
+             {"type":"paragraph","children":[{"type":"text","value":"Intro"}]},
+             {"type":"heading","level":1,"children":[
+                 {"type":"text","value":"Heading "},{"type":"caption_number","n":9},
+                 {"type":"text","value":": Extra"}]},
+             {"type":"paragraph","children":[
+                 {"type":"text","value":"Equation "},{"type":"caption_number","n":1},
+                 {"type":"text","value":": Mass"}]}
+         ]}},
+        {"type":"paragraph","children":[
+            {"type":"xref","namespace":"heading","key":"e1","display":"title"}]}
+    ]});
+    let tree = decode_tree(&tree.to_string()).expect("tree");
+    let mut opts = Options::default();
+    opts.xref_display = true;
+    let html = render_tree(&tree, &opts).expect("HTML");
+    assert!(
+        html.ends_with("<p><a href=\"#e1\">Intro Heading : Extra Equation 1: Mass</a></p>"),
+        "{html}"
+    );
+}
