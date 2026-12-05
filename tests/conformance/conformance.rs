@@ -84,6 +84,7 @@ fn lint_channel() -> BTreeMap<String, String> {
 #[must_use]
 pub fn options(v: &Value, files: Option<&Value>) -> Options {
     let mut o = Options::default();
+    o.xref_display = v["xrefDisplay"].as_bool().unwrap_or(false);
     if let Some(h) = v["headingIds"].as_str().and_then(HeadingIds::from_name) {
         o.heading_ids = h;
     }

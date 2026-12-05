@@ -89,6 +89,27 @@ assert!(next.reused_previous_tree);
 # Ok::<(), carve::api::Error>(())
 ```
 
+For append-only input, `api::StreamingSession::new(options)` returns a session
+with `append`, `snapshot` and `finish`. Each append accepts
+text or bytes, including a byte chunk ending inside a UTF-8 character. Its
+snapshot owns the resolved tree, complete HTML and zero-based indexes of
+top-level blocks whose tree value or HTML changed. A later definition can mark
+an earlier block as changed. `snapshot` and `finish` return an empty `changed`
+list, and `append` after `finish` returns an option error naming `session`.
+
+```rust
+use carve::api::{Options, StreamingSession};
+
+let mut session = StreamingSession::new(Options::default())?;
+let first = session.append("See [target][].\n\n")?;
+assert_eq!(first.html, "<p>See [target][].</p>");
+let second = session.append("[target]: /later")?;
+assert_eq!(second.changed, vec![0, 1]);
+assert_eq!(second.html, "<p>See <a href=\"/later\">target</a>.</p>");
+assert_eq!(first.html, "<p>See [target][].</p>");
+# Ok::<(), carve::api::Error>(())
+```
+
 ## Options
 
 `api::Options` holds the parse, resolution and render options of `data/options.json` (`heading_ids`, `mode`, `profile`, `raw_html`, `url_policy`, `includes` and the rest). `api::LintOptions` holds `rules`, `platforms`, `upgrade`, `heading_ids` and `includes`; `carve lint --heading-ids MODE` uses that same heading ID policy for fragment links. The migration notices, the five rules whose default in `data/lint-rules.json` is `upgrade` (`deprecated-indented-line-under-heading`, `comment-fence-closer-with-text`, `sigil-after-letter`, `blank-reference-label`, `tight-list-item-with-blank-line`), are off for a 0.2 document. They run when the line-1 frontmatter declares a version below 0.2 (`carve: 0.1` or `carve-version: 0.1.13`), or under `upgrade` (`carve lint --upgrade`); `rules` still turns each one on or off by id and wins over both (C2-W-156). The JSON `importDocument` call accepts `labels` for generated accessible names, such as `admonitionNote`; `ImportOptions::labels` is the same map for Rust callers. Pass the map the HTML was rendered with, and an HTML import drops a tabs or code-group name generated from `tabsGroup` or `codeGroup` instead of keeping it as an authored `aria-label`. A key left out keeps its English default; an unknown key is `Error::Option`. `api::WriteOptions` holds `align_tables`, `normalize` and the render options a writer reads.
