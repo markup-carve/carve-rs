@@ -60,8 +60,10 @@ fn loss_options_in_rust() {
         value.max_losses = 0;
         value
     };
+    let mut options = ImportOptions::default();
+    options.max_losses = limits.max_losses;
     let imported = api::Carve::default()
-        .import_document_with("<p>a<wbr>b</p>", &ImportOptions::default(), &limits)
+        .import_document("<p>a<wbr>b</p>", &options)
         .unwrap();
     assert_eq!(imported.diagnostics.len(), 0);
     assert_eq!(imported.suppressed_diagnostics, 1);

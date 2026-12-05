@@ -3,23 +3,18 @@
 //! `test/code-span-child-markup.test.ts:54,59,60`), restored under the ruling
 //! on carve-js#5846 and tracked in carve#7164.
 
-use carve::api::{self, Error, ImportBudget, ImportOptions, LossOptions};
+use carve::api::{self, Error, ImportOptions};
 use serde_json::{Value, json};
 
 fn import(html: &str, max_nodes: Option<usize>, max_depth: Option<usize>) -> Result<String, Error> {
-    let budget = {
-        let mut value = ImportBudget::default();
+    let options = {
+        let mut value = ImportOptions::default();
         value.max_nodes = max_nodes;
         value.max_depth = max_depth;
         value
     };
     api::Carve::default()
-        .import_document_with_budget(
-            html,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-            budget,
-        )
+        .import_document(html, &options)
         .map(|imported| imported.source)
 }
 

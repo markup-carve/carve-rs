@@ -38,7 +38,7 @@ fn main() -> Result<(), Error> {
     assert_eq!(layout["version"], 2);
     assert_eq!(layout["source"], "x");
     assert!(matches!(
-        api::migrate_tree(&serde_json::Value::Null),
+        api::migrate_tree(&serde_json::Value::Null, &api::MigrateOptions::default()),
         Err(Error::Tree(_))
     ));
     assert_eq!(carve.format("# T\n\nx", &w)?, "= T\n\nx\n");

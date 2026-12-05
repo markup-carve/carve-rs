@@ -68,7 +68,7 @@ fn loss_code_ids() -> &'static [String] {
     })
 }
 
-fn loss_codes(v: &Value) -> Result<Vec<String>, Error> {
+pub(super) fn loss_codes(v: &Value) -> Result<Vec<String>, Error> {
     let codes = string_list("allowLosses", v)?;
     match codes.iter().find(|c| !loss_code_ids().contains(c)) {
         Some(c) => Err(Error::option(

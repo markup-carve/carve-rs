@@ -8,7 +8,7 @@ fn old_image_promotion_with_a_leading_comment_migrates() {
     let old = json!({"type":"document","children":[{"type":"paragraph","blockImage":true,
         "children":[{"type":"comment","block":false,"delimited":true,"content":""},
                     {"type":"image","src":"x.png","alt":"alt"}]}]});
-    let migrated = api::migrate_tree_with(&old, &MigrateOptions::default()).unwrap();
+    let migrated = api::migrate_tree(&old, &MigrateOptions::default()).unwrap();
     let got: Value = serde_json::from_str(&api::encode_tree(&migrated.tree)).unwrap();
     assert_eq!(got["children"][0]["role"], "image");
     assert_eq!(

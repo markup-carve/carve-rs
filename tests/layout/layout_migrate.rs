@@ -10,7 +10,7 @@ fn migrated_spelling_is_beside_the_tree() {
             "type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"a"}]}]
         }]
     }]});
-    let migrated = api::migrate_tree_with(&old, &MigrateOptions::default()).unwrap();
+    let migrated = api::migrate_tree(&old, &MigrateOptions::default()).unwrap();
     assert_eq!(
         migrated.layout,
         json!({
@@ -30,7 +30,7 @@ fn migrated_spelling_is_beside_the_tree() {
 fn source_supplies_measured_layout_for_migration() {
     let old = json!({"type":"document","astVersion":"2.0","children":[]});
     let source = "# Title\n".to_string();
-    let migrated = api::migrate_tree_with(&old, &{
+    let migrated = api::migrate_tree(&old, &{
         let mut value = MigrateOptions::default();
         value.source = Some(source.clone());
         value

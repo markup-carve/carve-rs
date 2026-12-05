@@ -518,21 +518,19 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         } else {
             std::collections::BTreeMap::new()
         },
+        allow_losses: opts.options.allow_losses.clone(),
+        max_losses: opts.options.max_losses,
+        max_nodes: opts.max_nodes,
+        max_depth: opts.max_depth,
     };
     let losses = super::LossOptions {
         allow_losses: opts.options.allow_losses.clone(),
         max_losses: opts.options.max_losses,
     };
-    let budget = super::ImportBudget {
-        max_nodes: opts.max_nodes,
-        max_depth: opts.max_depth,
-    };
     let imported = if let Some(ids) = &opts.preserve_heading_ids {
         host.import_from_with_heading_ids(input, format, &settings, &losses, ids)
-    } else if format == super::ImportFormat::Html {
-        host.import_document_with_budget(input, &settings, &losses, budget)
     } else {
-        host.import_from(input, format, &settings, &losses)
+        host.import_document(input, &settings)
     }?;
     Ok(json!({
         "tree": tree_value(&imported.tree),
@@ -717,7 +715,7 @@ fn migrate_call(req: &Value) -> Result<Value, Error> {
                 .to_string(),
         ),
     };
-    let migrated = super::migrate_tree_with(tree, &super::MigrateOptions { source })?;
+    let migrated = super::migrate_tree(tree, &super::MigrateOptions { source })?;
     let mut out = json!({
         "tree": tree_value(&migrated.tree),
         "diagnostics": entries(&migrated.diagnostics),

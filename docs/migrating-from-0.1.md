@@ -47,6 +47,44 @@ The 0.2 public AST nodes, options, records, and extension declarations are non-e
 
 In 0.1, `carve::profile` was the profile filter: the `Profile` type and the link policy that ran before rendering. In 0.2, `carve::profile` is the stage-timing hook module of the `bench/` timing program. It exists only with the `profile` Cargo feature, which is off by default, and it is no host API. The profile is now the `Options::profile` field (`api::Profile`), and the link policy is the `api::extensions::link_policy` factory.
 
+## Rust API changes in 0.2.x (carve-rs#5474)
+
+`migrate_tree` now returns the full `Migrated` result and takes `MigrateOptions`. For an input envelope, `envelope` is present; diagnostics and layout remain available.
+
+```rust
+// Before
+let tree = api::migrate_tree(&old)?;
+let full = api::migrate_tree_with(&old, &MigrateOptions::default())?;
+
+// After
+let full = api::migrate_tree(&old, &MigrateOptions::default())?;
+let tree = &full.tree;
+```
+
+`parse` now accepts `Options::positions = false` when the returned tree should omit source positions. It defaults to `true`.
+
+```rust
+let mut options = Options::default();
+options.positions = false;
+let tree = api::parse("Hello", &options)?;
+assert!(!api::encode_tree(&tree).contains("\"pos\""));
+```
+
+Import losses and budgets now live in one `ImportOptions` value. The `import_document_with`, `import_document_with_node_budget` and `import_document_with_budget` methods are removed.
+
+```rust
+// Before
+let imported = host.import_document_with_budget(html, &options, &losses, budget)?;
+
+// After
+let mut options = ImportOptions::default();
+options.allow_losses = vec!["import-element-dropped".into()];
+options.max_losses = 10;
+options.max_nodes = Some(1_000);
+options.max_depth = Some(32);
+let imported = host.import_document(html, &options)?;
+```
+
 ## Removed root items by area
 
 `gone` means 0.2 has no counterpart.
@@ -77,7 +115,7 @@ In 0.1, `carve::profile` was the profile filter: the `Profile` type and the link
 | `DEFAULT_MAX_RESOLVER_CALLS`, `DEFAULT_MAX_WARNINGS` | gone: 0.2 has no resolver-call or warning budget |
 | `LintWarning`, `accessibility`, `AccessibilityDiagnostic`, `AccessibilitySeverity` | `api::lint` returns `api::Entry` rows; the accessibility checks are catalog rules |
 | `Options::lint_caption_looking_paragraph` | the catalog rule `caption-looking-paragraph`. It is on by default, where the 0.1 option was off; turn it off with `LintOptions::rules` (`"caption-looking-paragraph"` to `"off"`) |
-| `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `ImportOptions::default()` (HTML) or set `ImportOptions::from` to another `ImportFormat` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, call `Carve::import_document_with_node_budget` with `max_nodes`; the JSON option is `maxNodes`. Overflow is `Error::ImportLimit`. The old `max_depth` is `Carve::import_document_with_budget` with `ImportBudget configured from `ImportBudget::default()`` (JSON `maxDepth`); overflow is `Error::ImportDepthLimit` |
+| `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `ImportOptions::default()` (HTML) or set `ImportOptions::from` to another `ImportFormat` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, set `ImportOptions::max_nodes`; the JSON option is `maxNodes`. Overflow is `Error::ImportLimit`. The old `max_depth` is `ImportOptions::max_depth` (JSON `maxDepth`); overflow is `Error::ImportDepthLimit` |
 | `HtmlImportAdapter` | `api::ImportAdapter` |
 | `markdown_import`, `markdown_to_ast`, `markdown_to_carve`, `try_markdown_to_carve`, `migrate_markdown`, `djot_migrate`, `SourceFormat` | `api::import_document` or `Carve::import_from` with `ImportFormat::Markdown`, `Gfm` or `Djot` |
 | `migrate_case_only_references` | gone from this crate, which has no 0.1 engine to read 0.1 source. Run `carve upgrade --migrate` of the JavaScript engine (`npm install -g @markup-carve/carve`) on each stored 0.1 file: it respells a cross-reference or reference label that misses its only target by case, record `case-reference` (U-429 of [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md)). On 0.2 source, `api::lint` reports such references |

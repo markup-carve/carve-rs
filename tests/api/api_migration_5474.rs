@@ -1,0 +1,72 @@
+use carve::api::{self, Carve, ImportOptions, MigrateOptions, Options};
+use serde_json::json;
+
+#[test]
+fn migration_returns_the_full_result_through_its_only_name() {
+    let old = json!({"astVersion":"1.2","document":{
+        "type":"document","astVersion":"1.2","children":[{
+            "type":"paragraph","children":[{"type":"math","value":"x","label":"1"}]
+        }]
+    }});
+    let result = api::migrate_tree(&old, &MigrateOptions::default()).expect("valid API result");
+    assert!(result.envelope.is_some());
+    assert_eq!(result.diagnostics[0].code, "migration-loss");
+    assert!(api::encode_tree(&result.tree).contains("\"astVersion\":\"2.0\""));
+}
+
+#[test]
+fn parse_can_return_a_tree_without_positions() {
+    let mut options = Options::default();
+    let input = "= Title\n\n- first\n- second\n";
+    let original = api::parse(input, &options).expect("valid API result");
+    assert!(api::encode_tree(&original).contains("\"pos\""));
+    options.positions = false;
+    for parsed in [
+        api::parse(input, &options),
+        Carve::default().parse(input, &options),
+    ] {
+        let tree = parsed.expect("valid API result");
+        assert!(!api::encode_tree(&tree).contains("\"pos\""));
+        assert_eq!(
+            api::render_tree(&tree, &Options::default()).expect("valid API result"),
+            api::render_tree(&original, &Options::default()).expect("valid API result")
+        );
+    }
+    let diagnosed = api::parse_with_diagnostics(input, &options).expect("valid API result");
+    assert!(!api::encode_tree(&diagnosed.tree).contains("\"pos\""));
+    let laid_out = api::parse_with_layout(input, &options).expect("valid API result");
+    assert!(!api::encode_tree(&laid_out.tree).contains("\"pos\""));
+    assert_eq!(laid_out.layout["source"], input);
+}
+
+#[test]
+fn one_import_options_value_controls_losses_and_budgets() {
+    let html = "<p>a<wbr>b<wbr>c</p>";
+    let mut options = ImportOptions::default();
+    options.strict_losses = true;
+    options.allow_losses.push("import-element-dropped".into());
+    options.max_losses = 0;
+    options.max_nodes = Some(8);
+    let imported = api::import_document(html, &options).expect("valid API result");
+    assert_eq!(imported.source, "abc\n");
+    assert!(imported.diagnostics.is_empty());
+    assert_eq!(imported.suppressed_diagnostics, 0);
+    options.max_nodes = Some(1);
+    assert_eq!(
+        api::import_document(html, &options).unwrap_err(),
+        api::Error::ImportLimit
+    );
+
+    let parsed = ImportOptions::from_json(Some(&json!({
+        "from": "html",
+        "allowLosses": ["import-element-dropped"],
+        "maxLosses": 4,
+        "maxNodes": 12,
+        "maxDepth": 3
+    })))
+    .expect("valid API result");
+    assert_eq!(parsed.allow_losses, ["import-element-dropped"]);
+    assert_eq!(parsed.max_losses, 4);
+    assert_eq!(parsed.max_nodes, Some(12));
+    assert_eq!(parsed.max_depth, Some(3));
+}
