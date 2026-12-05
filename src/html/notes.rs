@@ -160,12 +160,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 out.push(' ');
             }
             out.push_str("<a href=\"#");
-            out.push_str(&super::attrs::escaped(
+            super::attrs::write_escaped(
                 &self.opts.id_prefix,
                 "id",
                 self.mark_ids.get(&addr(r)).map_or("", String::as_str),
                 None,
-            ));
+                &mut out,
+            );
             out.push_str("\" role=\"doc-backlink\" aria-label=\"");
             esc::attr(label, &mut out);
             if many {

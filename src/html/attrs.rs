@@ -356,7 +356,7 @@ fn attr(out: &mut String, k: &str, v: Option<&str>, f: Filter<'_>, element: Opti
     out.push_str(k);
     if let Some(v) = v {
         out.push_str("=\"");
-        esc::attr(&prefix_value(f.id_prefix, k, v, element), out);
+        write_escaped(f.id_prefix, k, v, element, out);
         out.push('"');
     }
 }
@@ -422,8 +422,23 @@ pub fn prefix_value<'a>(
 #[must_use]
 pub fn escaped(prefix: &str, name: &str, value: &str, element: Option<&str>) -> String {
     let mut out = String::new();
-    esc::attr(&prefix_value(prefix, name, value, element), &mut out);
+    write_escaped(prefix, name, value, element, &mut out);
     out
+}
+
+/// Write a mapped attribute into an existing output buffer.
+pub fn write_escaped(
+    prefix: &str,
+    name: &str,
+    value: &str,
+    element: Option<&str>,
+    out: &mut String,
+) {
+    if prefix.is_empty() {
+        esc::attr(value, out);
+    } else {
+        esc::attr(&prefix_value(prefix, name, value, element), out);
+    }
 }
 
 #[cfg(test)]
