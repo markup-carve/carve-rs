@@ -4,7 +4,7 @@
 //! spells it as an empty braced comment before the space.
 
 use crate::import::value::{Value, obj};
-use crate::jotdown::{Container, Event};
+use crate::jotdown::Event;
 
 /// A marker absent from the input, or `None` when the input has no comment.
 pub(super) fn marker(input: &str) -> Option<String> {
@@ -27,34 +27,48 @@ pub(super) fn marker(input: &str) -> Option<String> {
     Some(marker)
 }
 
-/// Marks a text that opens with a space or tab at the start of a block's text
-/// or after a line break, where djot.js leaves one only behind a comment.
-pub(super) fn mark(events: &mut [Event<'_>], marker: Option<&str>) {
-    let Some(marker) = marker else {
+/// Candidate comment closers, found once so each event does not rescan the document prefix.
+pub(super) fn comment_ends(source: &str, enabled: bool) -> Vec<usize> {
+    let mut ends = Vec::new();
+    if !enabled {
+        return ends;
+    }
+    let mut from = 0;
+    for (close, _) in source.match_indices("%}") {
+        if source[from..close].contains("{%") {
+            ends.push(close + 2);
+        }
+        from = close + 2;
+    }
+    ends
+}
+
+/// A space after a dropped comment needs a carrier through the HTML import.
+/// Source offsets distinguish it from an unrelated indented line elsewhere.
+pub(super) fn mark_text(
+    event: &mut Event<'_>,
+    source: &str,
+    at: usize,
+    marker: Option<&str>,
+    comment_ends: &[usize],
+    refused_indent: bool,
+) {
+    let (Some(marker), Event::Str(text)) = (marker, event) else {
         return;
     };
-    let mut at_start = false;
-    for event in events.iter_mut() {
-        match event {
-            Event::Attributes(_) => continue,
-            Event::Str(text) if at_start && text.starts_with([' ', '\t']) => {
-                *text = format!("{marker}{text}").into();
-            }
-            _ => {}
-        }
-        at_start = matches!(
-            event,
-            Event::Softbreak
-                | Event::Hardbreak
-                | Event::Start(
-                    Container::Paragraph
-                        | Container::Heading { .. }
-                        | Container::TableCell { .. }
-                        | Container::Caption
-                        | Container::DescriptionTerm,
-                    _,
-                )
-        );
+    if !text.starts_with([' ', '\t']) {
+        return;
+    }
+    if refused_indent {
+        *text = format!("{marker}{text}").into();
+        return;
+    }
+    let index = comment_ends.partition_point(|&end| end <= at);
+    let Some(&close) = index.checked_sub(1).and_then(|i| comment_ends.get(i)) else {
+        return;
+    };
+    if source[close..at].trim().is_empty() {
+        *text = format!("{marker}{text}").into();
     }
 }
 
