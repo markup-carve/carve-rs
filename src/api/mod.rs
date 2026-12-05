@@ -395,16 +395,18 @@ impl Tree {
         Ok(value)
     }
 
-    fn with_positions(self, positions: bool) -> Result<Self, Error> {
+    fn with_positions(mut self, positions: bool) -> Result<Self, Error> {
         if positions {
             return Ok(self);
         }
-        let mut value = self.value()?;
-        strip_positions(&mut value);
-        let mut tree = Self::trusted(value, self.top)?;
-        tree.sources = self.sources;
-        tree.heading_ids = self.heading_ids;
-        Ok(tree)
+        self.document.with_mut(|document| {
+            document.pos = None;
+            for node in &mut document.children {
+                clear_node_positions(node);
+            }
+        });
+        self.json = std::sync::OnceLock::new();
+        Ok(self)
     }
 
     /// A tree of the engine's own parse, whose wire form is the owned
@@ -2188,6 +2190,13 @@ pub fn encode_tree_with(tree: &Tree, opts: EncodeOptions) -> String {
     };
     strip_positions(&mut value);
     crate::tree_number::to_string(&value)
+}
+
+fn clear_node_positions(node: &mut crate::ast::owned::Node) {
+    if let Some(pos) = node.pos_slot() {
+        *pos = None;
+    }
+    node.for_each_child_mut(&mut clear_node_positions);
 }
 
 fn strip_positions(value: &mut Value) {
