@@ -253,10 +253,10 @@ pub(super) fn frozen_xref(key: &str) -> String {
     format!("heading-xref\0{key}")
 }
 
-pub(super) fn marked_data(data: Option<Box<Value>>, owner: &str, marker: String) -> Box<Value> {
+pub(super) fn marked_data(data: Option<Box<Value>>, owner: &str, marker: String) -> Value {
     let mut data = data
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
     data.insert(owner.into(), marker.into());
-    Box::new(Value::Object(data))
+    Value::Object(data)
 }

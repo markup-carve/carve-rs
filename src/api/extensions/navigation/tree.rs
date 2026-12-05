@@ -4,8 +4,8 @@
 
 use super::references::{frozen_xref, marked_data};
 use super::{
-    CrossrefStyle, HeadingNumbersOptions, count_heading, heading_title, nest, number_xrefs_json,
-    rewrite, title_xref_key, visit_read,
+    CrossrefStyle, HeadingNumbersOptions, count_heading, frozen_xref_link, heading_title, nest,
+    number_xrefs_json, rewrite, title_xref_key, visit_read,
 };
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Attrs, Node};
@@ -245,11 +245,11 @@ fn numbered(
     };
     Some(Node::Link(Box::new(owned::Link {
         attrs: x.attrs.take(),
-        data: Some(marked_data(
+        data: Some(Box::new(marked_data(
             x.data.take(),
             "carve.headingNumbers",
             frozen_xref(x.key.as_str()),
-        )),
+        ))),
         dir: x.dir.take(),
         href: x.href.take(),
         lang: x.lang.take(),
@@ -338,11 +338,11 @@ impl Titles {
                 *node = Node::Link(Box::new(owned::Link {
                     href: Some(format!("#{}", x.key.as_str()).into()),
                     attrs: x.attrs.clone(),
-                    data: Some(marked_data(
+                    data: Some(Box::new(marked_data(
                         x.data.clone(),
                         owner,
                         frozen_xref(x.key.as_str()),
-                    )),
+                    ))),
                     children: std::iter::once(text(plain, None)).collect(),
                     ..Default::default()
                 }));
@@ -352,12 +352,12 @@ impl Titles {
                 rewrite(slots, &mut Vec::new(), &mut |node, _| {
                     let key = title_xref_key(node)?;
                     let plain = self.plain(key)?;
-                    Some(vec![json!({
-                        "type": "link",
-                        "href": format!("#{key}"),
-                        "data": {owner: frozen_xref(key)},
-                        "children": [{"type": "text", "value": plain}],
-                    })])
+                    Some(vec![frozen_xref_link(
+                        node,
+                        key,
+                        vec![json!({"type": "text", "value": plain})],
+                        owner,
+                    )])
                 });
                 true
             }
@@ -403,7 +403,11 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner
             *node = Node::Link(Box::new(owned::Link {
                 href: Some(format!("#{key}").into()),
                 attrs: x.attrs.clone(),
-                data: Some(marked_data(x.data.clone(), owner, frozen_xref(&key))),
+                data: Some(Box::new(marked_data(
+                    x.data.clone(),
+                    owner,
+                    frozen_xref(&key),
+                ))),
                 children: children.iter().cloned().collect(),
                 ..Default::default()
             }));
@@ -413,10 +417,7 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner
             rewrite(slots, &mut Vec::new(), &mut |node, _| {
                 let key = title_xref_key(node)?;
                 let children = titles.frozen_json(key, owner)?.to_vec();
-                Some(vec![
-                    json!({"type":"link","href":format!("#{key}"),"children":children,
-                        "data": {owner: frozen_xref(key)}}),
-                ])
+                Some(vec![frozen_xref_link(node, key, children, owner)])
             });
             true
         }

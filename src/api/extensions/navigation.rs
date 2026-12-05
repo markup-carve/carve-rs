@@ -2,7 +2,7 @@
 
 use super::{Bundle, declaration};
 use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Renderer, Tree};
-use references::{Reference, frozen_xref};
+use references::{Reference, frozen_xref, marked_data};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -153,11 +153,27 @@ fn freeze_xrefs(doc: &mut Value, owner: &str) {
     rewrite(doc, &mut Vec::new(), &mut |node, _| {
         let key = title_xref_key(node)?;
         let children = titles.frozen_json(key, owner)?.to_vec();
-        Some(vec![
-            json!({"type":"link","href":format!("#{key}"),"children":children,
-            "data": {owner: frozen_xref(key)}}),
-        ])
+        Some(vec![frozen_xref_link(node, key, children, owner)])
     });
+}
+
+fn frozen_xref_link(node: &Value, key: &str, children: Vec<Value>, owner: &str) -> Value {
+    let mut link = Map::new();
+    link.insert("type".into(), "link".into());
+    link.insert("href".into(), format!("#{key}").into());
+    link.insert("children".into(), Value::Array(children));
+    if let Some(attrs) = node.get("attrs") {
+        link.insert("attrs".into(), attrs.clone());
+    }
+    link.insert(
+        "data".into(),
+        marked_data(
+            node.get("data").cloned().map(Box::new),
+            owner,
+            frozen_xref(key),
+        ),
+    );
+    Value::Object(link)
 }
 
 /// Records the title of the first heading with an id.
@@ -470,10 +486,12 @@ fn number_xref(
     };
     node.insert("type".into(), "link".into());
     node.insert("children".into(), Value::Array(children));
-    node.insert(
-        "data".into(),
-        json!({"carve.headingNumbers": frozen_xref(&key)}),
+    let data = marked_data(
+        node.remove("data").map(Box::new),
+        "carve.headingNumbers",
+        frozen_xref(&key),
     );
+    node.insert("data".into(), data);
     node.remove("namespace");
     node.remove("key");
     true
@@ -1309,4 +1327,42 @@ impl DocumentTransform for LinkPolicy {
 #[must_use]
 pub fn link_policy(options: LinkPolicyOptions) -> Bundle {
     bundle("carve.linkPolicy", LinkPolicy(options))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frozen_slot_xref_keeps_host_annotations_and_attributes() {
+        let xref = json!({
+            "type": "xref", "namespace": "heading", "key": "Foo",
+            "attrs": {"classes": ["host"]}, "data": {"host": "annotation"}
+        });
+        let link = frozen_xref_link(
+            &xref,
+            "Foo",
+            vec![json!({"type": "text", "value": "Foo"})],
+            "carve.headingPermalinks",
+        );
+        assert_eq!(link.get("attrs"), xref.get("attrs"));
+        assert_eq!(link.pointer("/data/host"), Some(&json!("annotation")));
+        assert_eq!(
+            link.pointer("/data/carve.headingPermalinks"),
+            Some(&json!(frozen_xref("Foo")))
+        );
+
+        let mut slot = xref.as_object().cloned().unwrap_or_default();
+        let labels = BTreeMap::from([("Foo".into(), ("1".into(), Vec::new()))]);
+        let options = HeadingNumbersOptions {
+            crossref: CrossrefStyle::Number,
+            ..Default::default()
+        };
+        assert!(number_xref(&mut slot, &labels, &options));
+        assert_eq!(slot.get("attrs"), xref.get("attrs"));
+        assert_eq!(
+            slot.get("data").and_then(|v| v.get("host")),
+            Some(&json!("annotation"))
+        );
+    }
 }
