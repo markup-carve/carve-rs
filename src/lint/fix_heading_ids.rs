@@ -122,8 +122,8 @@ fn decoded(fragment: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// The fragments that raw content names; `None` where a character reference may hide one.
-fn raw_fragments(all: &[&Value]) -> Option<HashSet<String>> {
+/// The words of raw content, any of which may name an id; `None` where a character reference may hide one.
+fn raw_words(all: &[&Value]) -> Option<HashSet<String>> {
     let mut found = HashSet::new();
     for node in all {
         if !matches!(
@@ -147,18 +147,36 @@ fn raw_fragments(all: &[&Value]) -> Option<HashSet<String>> {
                 let fragment = tail
                     .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
                     .next()
-                    .and_then(|fragment| fragment.split(":~:").next())
                     .unwrap_or("");
                 if fragment.contains('&') {
                     return None;
                 }
-                if let Some(id) = decoded(fragment) {
-                    found.insert(id);
-                }
             }
+            let words =
+                raw.split(|c: char| c.is_whitespace() || "\"'`<>=#()[]{},;:&./?!\\".contains(c));
+            found.extend(words.filter_map(decoded));
         }
     }
     Some(found)
+}
+
+/// The ids that the elements of raw content carry.
+fn raw_ids(raw: &str) -> impl Iterator<Item = &str> {
+    raw.match_indices('=').filter_map(|(equals, _)| {
+        let name = raw[..equals].trim_end();
+        let at = name.len().checked_sub(2)?;
+        let before = name.get(..at)?.chars().next_back();
+        if !name.get(at..)?.eq_ignore_ascii_case("id")
+            || before.is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        {
+            return None;
+        }
+        let value = raw[equals + 1..].trim_start();
+        let value = value.strip_prefix(['"', '\'']).unwrap_or(value);
+        value
+            .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
+            .next()
+    })
 }
 
 /// The literal fragment at the destination of a reference definition, after its label.
@@ -230,7 +248,7 @@ pub fn apply(
     let mut all = Vec::new();
     walk(&document, &mut all);
     // The headings of an included file take ids too, and this pass does not read them.
-    let raw = raw_fragments(&all)?;
+    let raw = raw_words(&all)?;
     if all
         .iter()
         .any(|n| n.get("type").and_then(Value::as_str) == Some("include"))
@@ -265,6 +283,15 @@ pub fn apply(
         .filter_map(|n| n.get("attrs")?.get("id")?.as_str().map(str::to_string))
         .collect();
     taken.extend(rendered.iter().cloned());
+    for node in &all {
+        if matches!(
+            node.get("type").and_then(Value::as_str),
+            Some("raw_block" | "raw_inline")
+        ) && let Some(raw) = node.get("value").and_then(Value::as_str)
+        {
+            taken.extend(raw_ids(raw).map(str::to_string));
+        }
+    }
     let stems: HashSet<&str> = rendered
         .iter()
         .filter_map(|id| {
