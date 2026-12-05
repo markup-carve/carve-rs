@@ -486,10 +486,13 @@ impl Renderer for Cite {
             let id = reference
                 .get("id")
                 .and_then(Value::as_str)
-                .map(|id| format!(" id=\"{}\"", cx.escape_attribute(id)))
+                .map(|id| format!(" id=\"{}\"", cx.attribute("id", id, Some("a"))))
                 .unwrap_or_default();
-            let href =
-                cx.escape_attribute(reference.get("href").and_then(Value::as_str).unwrap_or(""));
+            let href = cx.attribute(
+                "href",
+                reference.get("href").and_then(Value::as_str).unwrap_or(""),
+                Some("a"),
+            );
             let key =
                 cx.escape_attribute(reference.get("key").and_then(Value::as_str).unwrap_or(""));
             let label = cx.escape(reference.get("label").and_then(Value::as_str).unwrap_or(""));

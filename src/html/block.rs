@@ -928,7 +928,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if let Some(t) = title {
             let inner = self.leaf(t);
             let id = id
-                .map(|i| format!(" id=\"{}\"", attr_str(&i)))
+                .map(|i| {
+                    format!(
+                        " id=\"{}\"",
+                        super::attrs::escaped(&self.opts.id_prefix, "id", &i, None)
+                    )
+                })
                 .unwrap_or_default();
             out.push(format!("<p class=\"admonition-title\"{id}>{inner}</p>"));
         }

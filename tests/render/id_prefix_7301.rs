@@ -1,0 +1,96 @@
+//! C2-H-223 staged IP cases: identifier mapping at the HTML emission boundary.
+
+use carve::api::{Options, json as api_json};
+use serde_json::{Value, json};
+
+#[test]
+fn staged_ip_cases_match_the_spec() {
+    let rows: Value =
+        serde_json::from_str(include_str!("../../spec-conformance/id-prefix.json")).unwrap();
+    for row in rows["cases"].as_array().unwrap() {
+        let mut req = json!({"call":"render", "options":row["options"]});
+        if let Some(tree) = row.get("tree") {
+            req["tree"] = tree.clone();
+        } else {
+            req["source"] = row["input"].clone();
+        }
+        let response: Value = serde_json::from_str(&api_json::call(&req.to_string())).unwrap();
+        assert_eq!(
+            response["ok"]["html"], row["expected"]["html"],
+            "{}: {response}",
+            row["id"]
+        );
+        req["options"]["idPrefix"] = json!("");
+        let response: Value = serde_json::from_str(&api_json::call(&req.to_string())).unwrap();
+        assert_eq!(
+            response["ok"]["html"], row["before"]["html"],
+            "{} default: {response}",
+            row["id"]
+        );
+    }
+}
+
+#[test]
+fn invalid_prefix_is_refused_by_json_boundary() {
+    for value in [
+        json!("bad%"),
+        json!("a b"),
+        json!("é"),
+        json!(5),
+        Value::Null,
+    ] {
+        let req = json!({"call":"render", "source":"= H\n", "options":{"idPrefix":value}});
+        let response: Value = serde_json::from_str(&api_json::call(&req.to_string())).unwrap();
+        assert_eq!(response["error"]["name"], "CarveOptionError", "{response}");
+    }
+}
+
+#[test]
+fn raw_html_keeps_its_literal_identifiers() {
+    let mut options = Options::default();
+    options.id_prefix = "u-".into();
+    options.raw_html = true;
+    let got = carve::api::render("`<a id=\"raw\" href=\"#raw\">x</a>`{=html}\n", &options).unwrap();
+    assert!(got.contains("<a id=\"raw\" href=\"#raw\">x</a>"), "{got}");
+}
+
+#[test]
+fn attribute_mapping_covers_reference_tokens_and_named_elements() {
+    use carve::html::attrs::prefix_value;
+    for name in [
+        "aria-describedby",
+        "aria-labelledby",
+        "aria-controls",
+        "aria-owns",
+        "aria-activedescendant",
+        "aria-details",
+        "aria-errormessage",
+        "aria-flowto",
+        "for",
+        "headers",
+        "list",
+        "form",
+        "itemref",
+    ] {
+        assert_eq!(
+            prefix_value("u-", name, "a\t b\n c", None),
+            "u-a\t u-b\n u-c",
+            "{name}"
+        );
+        assert_eq!(prefix_value("u-", name, "", None), "", "{name}");
+    }
+    assert_eq!(prefix_value("u-", "href", "#target", None), "#u-target");
+    assert_eq!(prefix_value("u-", "href", "#", None), "#");
+    assert_eq!(
+        prefix_value("u-", "href", "other.crv#target", None),
+        "other.crv#target"
+    );
+    for element in ["a", "img", "form", "embed", "iframe", "object"] {
+        assert_eq!(
+            prefix_value("u-", "name", "config", Some(element)),
+            "u-config",
+            "{element}"
+        );
+    }
+    assert_eq!(prefix_value("u-", "name", "config", Some("p")), "config");
+}

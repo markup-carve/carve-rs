@@ -167,6 +167,16 @@ pub(super) fn inline_attrs(
     base: &str,
     drop: &[&str],
 ) -> String {
+    inline_attrs_on(node, cx, base, drop, None)
+}
+
+pub(super) fn inline_attrs_on(
+    node: &Value,
+    cx: &RenderContext<'_>,
+    base: &str,
+    drop: &[&str],
+    element: Option<&'static str>,
+) -> String {
     let attrs = node.get("attrs");
     let mut names = vec![Value::from(base)];
     names.extend(classes(attrs));
@@ -179,7 +189,8 @@ pub(super) fn inline_attrs(
                 .is_some_and(|name| drop.contains(&name))
         })
         .collect();
-    cx.attributes(&with_attrs(node, names, pairs))
+    let node = with_attrs(node, names, pairs);
+    element.map_or_else(|| cx.attributes(&node), |tag| cx.attributes_on(&node, tag))
 }
 
 pub(super) fn view(view: &Tree) -> Result<Value, Error> {

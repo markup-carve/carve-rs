@@ -161,7 +161,7 @@ impl Renderer for Marker {
                 |id| {
                     format!(
                         "<span id=\"{}\" class=\"index-term\"></span>",
-                        cx.escape_attribute(id)
+                        cx.attribute("id", id, None)
                     )
                 },
             ))

@@ -41,6 +41,8 @@ pub type Val<'a> = Option<Cow<'a, str>>;
 /// C2-H-009.
 #[derive(Default)]
 pub struct El<'a> {
+    /// Element name when `name` may create a browser named property.
+    pub element: Option<&'static str>,
     pub structural: Vec<(&'static str, Val<'a>)>,
     pub carriers: Vec<(&'static str, Val<'a>)>,
     /// The id the element carries: authored, or the one it owns (a section,
@@ -83,6 +85,7 @@ pub struct Filter<'p> {
     pub roundtrip: bool,
     /// C2-H-161: the tokens of a URL list attribute meet the policy too.
     pub policy: Option<&'p crate::options::UrlPolicy>,
+    pub id_prefix: &'p str,
 }
 
 impl<'a> El<'a> {
@@ -118,60 +121,78 @@ impl<'a> El<'a> {
             return;
         }
         let (keys, align_at) = self.keys(f);
-        self.write_prefix(out);
-        self.write_keys(keys, align_at, out);
-        self.write_generated(out);
+        self.write_prefix(f, out);
+        self.write_keys(keys, align_at, f, out);
+        self.write_generated(f, out);
     }
 
-    fn write_prefix(&mut self, out: &mut String) {
+    fn write_prefix(&mut self, f: Filter<'_>, out: &mut String) {
         if self.class_first {
             self.write_class(out);
         }
         if self.id_first {
-            attr(out, "id", self.id.take().as_deref());
+            attr(out, "id", self.id.take().as_deref(), f, self.element);
         }
         for (k, v) in self.structural.iter().chain(&self.carriers) {
-            attr(out, k, v.as_deref());
+            attr(out, k, v.as_deref(), f, self.element);
         }
         if let Some(id) = self.id.take() {
-            attr(out, "id", Some(&id));
+            attr(out, "id", Some(&id), f, self.element);
         }
         if !self.class_first {
             self.write_class(out);
         }
         if let Some(lang) = self.lang {
-            attr(out, "lang", Some(url::filter_value("lang", lang)));
+            attr(
+                out,
+                "lang",
+                Some(url::filter_value("lang", lang)),
+                f,
+                self.element,
+            );
         }
         if let Some(dir) = self.dir {
-            attr(out, "dir", Some(url::filter_value("dir", dir)));
+            attr(
+                out,
+                "dir",
+                Some(url::filter_value("dir", dir)),
+                f,
+                self.element,
+            );
         }
     }
 
     /// C2-H-009: without an authored `style`, the style of an `align` key
     /// stands at `align_at`, the place of that key among the written keys.
-    fn write_keys(&self, keys: Vec<(&str, &str)>, align_at: Option<usize>, out: &mut String) {
+    fn write_keys(
+        &self,
+        keys: Vec<(&str, &str)>,
+        align_at: Option<usize>,
+        f: Filter<'_>,
+        out: &mut String,
+    ) {
         let has_style = keys.iter().any(|(k, _)| k.eq_ignore_ascii_case("style"));
         let generated = !has_style && (self.style_before.is_some() || !self.style_after.is_empty());
         let align_at = align_at.filter(|_| generated);
         let len = keys.len();
         for (i, (k, v)) in keys.into_iter().enumerate() {
             if align_at == Some(i) {
-                attr(out, "style", Some(&self.merge_style(None)));
+                attr(out, "style", Some(&self.merge_style(None)), f, self.element);
             }
             if k.eq_ignore_ascii_case("style") {
-                attr(out, k, Some(&self.merge_style(Some(v))));
+                attr(out, k, Some(&self.merge_style(Some(v))), f, self.element);
             } else {
-                attr(out, k, Some(v));
+                attr(out, k, Some(v), f, self.element);
             }
         }
         if generated && !matches!(align_at, Some(i) if i < len) {
-            attr(out, "style", Some(&self.merge_style(None)));
+            attr(out, "style", Some(&self.merge_style(None)), f, self.element);
         }
     }
 
-    fn write_generated(&self, out: &mut String) {
+    fn write_generated(&self, f: Filter<'_>, out: &mut String) {
         for (k, v) in &self.generated {
-            attr(out, k, v.as_deref());
+            attr(out, k, v.as_deref(), f, self.element);
         }
         if let Some(tail) = &self.snippet {
             out.push_str(tail);
@@ -330,14 +351,77 @@ impl<'a> El<'a> {
     }
 }
 
-fn attr(out: &mut String, k: &str, v: Option<&str>) {
+fn attr(out: &mut String, k: &str, v: Option<&str>, f: Filter<'_>, element: Option<&str>) {
     out.push(' ');
     out.push_str(k);
     if let Some(v) = v {
         out.push_str("=\"");
-        esc::attr(v, out);
+        esc::attr(&prefix_value(f.id_prefix, k, v, element), out);
         out.push('"');
     }
+}
+
+/// C2-H-223: map the value at the HTML emission boundary, after resolution.
+pub fn prefix_value<'a>(
+    prefix: &str,
+    name: &str,
+    value: &'a str,
+    element: Option<&str>,
+) -> Cow<'a, str> {
+    if prefix.is_empty() {
+        return Cow::Borrowed(value);
+    }
+    if name.eq_ignore_ascii_case("id")
+        || (name.eq_ignore_ascii_case("name")
+            && element.is_some_and(|e| {
+                matches!(
+                    e.to_ascii_lowercase().as_str(),
+                    "a" | "img" | "form" | "embed" | "iframe" | "object"
+                )
+            }))
+    {
+        return Cow::Owned(format!("{prefix}{value}"));
+    }
+    if name.eq_ignore_ascii_case("href") && value.starts_with('#') && value.len() > 1 {
+        return Cow::Owned(format!("#{prefix}{}", &value[1..]));
+    }
+    if matches!(
+        name.to_ascii_lowercase().as_str(),
+        "aria-describedby"
+            | "aria-labelledby"
+            | "aria-controls"
+            | "aria-owns"
+            | "aria-activedescendant"
+            | "aria-details"
+            | "aria-errormessage"
+            | "aria-flowto"
+            | "for"
+            | "headers"
+            | "list"
+            | "form"
+            | "itemref"
+    ) && !value.is_empty()
+    {
+        let mut out = String::with_capacity(value.len() + prefix.len());
+        let mut in_token = false;
+        for ch in value.chars() {
+            let space = matches!(ch, '\t' | '\n' | '\u{c}' | '\r' | ' ');
+            if !space && !in_token {
+                out.push_str(prefix);
+            }
+            out.push(ch);
+            in_token = !space;
+        }
+        return Cow::Owned(out);
+    }
+    Cow::Borrowed(value)
+}
+
+/// Escape an attribute written outside [`El`] with the same mapping.
+pub fn escaped(prefix: &str, name: &str, value: &str, element: Option<&str>) -> String {
+    let mut out = String::new();
+    esc::attr(&prefix_value(prefix, name, value, element), &mut out);
+    out
 }
 
 #[cfg(test)]
@@ -359,7 +443,8 @@ mod tests {
         assert_eq!(
             el.write(Filter {
                 roundtrip: false,
-                policy: None
+                policy: None,
+                id_prefix: "",
             }),
             r#" id="i" class="c" lang="en" k="v""#
         );
@@ -379,7 +464,8 @@ mod tests {
         assert_eq!(
             el.write(Filter {
                 roundtrip: false,
-                policy: None
+                policy: None,
+                id_prefix: "",
             }),
             " lang=\"ar\" dir=\"rtl\" title=\"t\" style=\"color: red; text-align: left;\" data-z=\"z\""
         );
@@ -398,7 +484,8 @@ mod tests {
         assert_eq!(
             el.write(Filter {
                 roundtrip: false,
-                policy: None
+                policy: None,
+                id_prefix: "",
             }),
             r#" style="color: red; text-align: left;""#
         );
@@ -413,14 +500,16 @@ mod tests {
         assert_eq!(
             El::new(Some(&a), None).write(Filter {
                 roundtrip: true,
-                policy: None
+                policy: None,
+                id_prefix: "",
             }),
             ""
         );
         assert_eq!(
             El::new(Some(&a), None).write(Filter {
                 roundtrip: false,
-                policy: None
+                policy: None,
+                id_prefix: "",
             }),
             ""
         );

@@ -196,6 +196,28 @@ fn set_named_option(
         out.options.xref_display = boolean(name, value)?;
         return Ok(());
     }
+    if name == "idPrefix" {
+        if !call_stages.contains(&"render") {
+            return Err(Error::option(
+                name,
+                format!("the call {call} does not read it"),
+            ));
+        }
+        let value = value
+            .as_str()
+            .ok_or_else(|| Error::option(name, "not text"))?;
+        if !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
+        {
+            return Err(Error::option(
+                name,
+                "contains a character outside ASCII letters, digits, hyphens, underscores, dots and tildes",
+            ));
+        }
+        out.options.id_prefix = value.to_string();
+        return Ok(());
+    }
     let Some(row) = option_rows().iter().find(|r| r["name"] == name) else {
         return Err(Error::option(name, "unknown option"));
     };
