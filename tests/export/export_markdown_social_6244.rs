@@ -1,9 +1,9 @@
 //! carve-php#6244: Markdown export links a mention or a tag that `social` resolves.
 
+use crate::cli_stdin::WriteStdin;
 use carve::api::{self, Error, Options};
 use carve::export::{self, ExportOptions, Target};
 use carve::options::{Profile, Social, SocialResolver, SocialResolvers};
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn tree(source: &str) -> api::Tree {
@@ -171,7 +171,7 @@ fn render_to_markdown_passes_social_through_the_cli() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"@alice #bug\n")
+        .write_all_or_broken_pipe(b"@alice #bug\n")
         .unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success());

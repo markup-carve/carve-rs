@@ -1,7 +1,7 @@
+use crate::cli_stdin::WriteStdin;
 use carve::api;
 use carve::include::{Cause, Includes, Request};
 use carve::lint::{LintOptions, lint};
-use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -154,7 +154,12 @@ fn fix_without_an_edit_preserves_cr_and_crlf() {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        child.stdin.take().unwrap().write_all(source).unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all_or_broken_pipe(source)
+            .unwrap();
         let result = child.wait_with_output().unwrap();
         assert_eq!(result.stdout, source);
     }

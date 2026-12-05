@@ -1,6 +1,6 @@
 //! `render --quote-locale` (carve-rs#4838): the 0.1 engine flag for the
 //! `locale` of `carve.smartQuotes`.
-use std::io::Write;
+use crate::cli_stdin::WriteStdin;
 use std::process::{Command, Stdio};
 
 fn run(args: &[&str], input: &str) -> (i32, String, String) {
@@ -14,9 +14,12 @@ fn run(args: &[&str], input: &str) -> (i32, String, String) {
         .spawn()
         .unwrap();
     // A usage error exits before reading stdin, so the write may hit a closed pipe.
-    if let Err(err) = child.stdin.take().unwrap().write_all(input.as_bytes()) {
-        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe, "{err}");
-    }
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all_or_broken_pipe(input.as_bytes())
+        .unwrap();
     let output = child.wait_with_output().unwrap();
     (
         output.status.code().unwrap(),

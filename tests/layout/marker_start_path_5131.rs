@@ -1,6 +1,6 @@
+use crate::cli_stdin::WriteStdin;
 use carve::reader::{TreeError, read_tree_value};
 use serde_json::{Value, json};
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn tree(start: &Value) -> Value {
@@ -44,7 +44,7 @@ fn call_reports_the_start_pointer_and_status() {
         .stdin
         .take()
         .unwrap()
-        .write_all(request.as_bytes())
+        .write_all_or_broken_pipe(request.as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
     let response: Value = serde_json::from_slice(&output.stdout).unwrap();

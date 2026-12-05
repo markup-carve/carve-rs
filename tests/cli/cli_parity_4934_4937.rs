@@ -1,5 +1,5 @@
 //! CLI contract regressions for carve-rs#4934 through #4937.
-use std::io::Write;
+use crate::cli_stdin::WriteStdin;
 use std::process::{Command, Stdio};
 
 fn run(args: &[&str], input: &[u8]) -> (i32, String, String) {
@@ -10,7 +10,12 @@ fn run(args: &[&str], input: &[u8]) -> (i32, String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all_or_broken_pipe(input)
+        .unwrap();
     let output = child.wait_with_output().unwrap();
     (
         output.status.code().unwrap(),

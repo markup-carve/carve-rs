@@ -1,4 +1,4 @@
-use std::io::Write;
+use crate::cli_stdin::WriteStdin;
 use std::process::{Command, Stdio};
 
 fn fix(source: &str) -> (i32, String) {
@@ -11,9 +11,12 @@ fn fix(source: &str) -> (i32, String) {
         .spawn()
         .unwrap();
     // The binary may exit before reading stdin (usage error), closing the pipe.
-    if let Err(err) = child.stdin.take().unwrap().write_all(source.as_bytes()) {
-        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe, "{err}");
-    }
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all_or_broken_pipe(source.as_bytes())
+        .unwrap();
     let output = child.wait_with_output().unwrap();
     (
         output.status.code().unwrap(),

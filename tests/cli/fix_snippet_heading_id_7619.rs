@@ -1,4 +1,4 @@
-use std::io::Write;
+use crate::cli_stdin::WriteStdin;
 use std::process::{Command, Stdio};
 
 fn fixed(source: &str, flags: &[&str]) -> String {
@@ -15,7 +15,7 @@ fn fixed(source: &str, flags: &[&str]) -> String {
         .stdin
         .take()
         .unwrap()
-        .write_all(source.as_bytes())
+        .write_all_or_broken_pipe(source.as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();

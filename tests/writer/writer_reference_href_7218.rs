@@ -1,8 +1,8 @@
 //! carve#7218: a supplied keyed link's href must agree with the source that reads back.
 
+use crate::cli_stdin::WriteStdin;
 use carve::api::{self, Carve, Options, WriteOptions};
 use serde_json::{Value, json};
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn written(document: &Value) -> (String, Vec<(String, String)>, bool) {
@@ -172,7 +172,7 @@ fn cli_refuses_without_writing_source() {
         .stdin
         .take()
         .unwrap()
-        .write_all(input.to_string().as_bytes())
+        .write_all_or_broken_pipe(input.to_string().as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(1));

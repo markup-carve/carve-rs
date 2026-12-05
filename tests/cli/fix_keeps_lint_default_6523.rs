@@ -1,11 +1,11 @@
 //! C2-T-049: `fix` keeps the lint default of every rule (carve#6523).
+use crate::cli_stdin::WriteStdin;
 use crate::common;
 use crate::holds;
 
 use common::parse_json;
 use holds::{Gate, Holds};
 use serde_json::Value;
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 /// `(case id, cause)`.
@@ -49,14 +49,12 @@ fn fix_clause_cases() {
             .spawn()
             .unwrap();
         // The binary may exit before reading stdin (usage error), closing the pipe.
-        if let Err(err) = child
+        child
             .stdin
             .take()
             .unwrap()
-            .write_all(case["stdin"].as_str().unwrap_or("").as_bytes())
-        {
-            assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe, "{err}");
-        }
+            .write_all_or_broken_pipe(case["stdin"].as_str().unwrap_or("").as_bytes())
+            .unwrap();
         let out = child.wait_with_output().unwrap();
         let want = &case["expected"];
         let status = want["status"].as_i64();

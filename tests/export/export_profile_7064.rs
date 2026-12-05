@@ -1,9 +1,9 @@
 //! Ports carve-rs 0.1.14 `tests/profiles.rs::applies_to_non_html_renderers_too`.
 
+use crate::cli_stdin::WriteStdin;
 use carve::api::{self, Options, WriteOptions};
 use carve::export::{self, ExportOptions};
 use carve::options::Profile;
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 #[test]
@@ -250,7 +250,7 @@ fn cli(args: &[&str], input: &str) -> std::process::Output {
         .stdin
         .take()
         .unwrap()
-        .write_all(input.as_bytes())
+        .write_all_or_broken_pipe(input.as_bytes())
         .unwrap();
     child.wait_with_output().unwrap()
 }

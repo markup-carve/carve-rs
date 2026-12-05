@@ -1,5 +1,8 @@
 //! Containment and limits of include expansion with the file resolver
 //! (C2-N-011 to C2-N-014, C2-N-064 to C2-N-068).
+#[path = "support/cli_stdin.rs"]
+mod cli_stdin;
+use crate::cli_stdin::WriteStdin;
 use carve::include::{Includes, fs};
 use carve::options::Options;
 use std::path::{Path, PathBuf};
@@ -265,7 +268,6 @@ fn c2_n_014_a_root_that_is_not_absolute_is_refused() {
 /// directory, standard input only under a named root, and nothing with `--no-includes`.
 #[test]
 fn c2_n_004_command_line_roots() {
-    use std::io::Write as _;
     let t = Tree::new("cli");
     t.file("root/main.crv", b"{{ ch/a.crv }}\n")
         .file("root/ch/a.crv", b"A.\n\n{{ ../../outside/secret.crv }}\n");
@@ -278,10 +280,13 @@ fn c2_n_004_command_line_roots() {
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        if let Some(input) = stdin
-            && let Err(err) = child.stdin.take().unwrap().write_all(input)
-        {
-            assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe, "{err}");
+        if let Some(input) = stdin {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all_or_broken_pipe(input)
+                .unwrap();
         }
         drop(child.stdin.take());
         String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()

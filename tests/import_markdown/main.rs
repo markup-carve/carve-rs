@@ -1,3 +1,5 @@
+#[path = "../support/cli_stdin.rs"]
+mod cli_stdin;
 // Integration tests grouped by area to share one Cargo test executable.
 mod gfm_admonition_carriers_7217;
 mod gfm_assessments_7059;

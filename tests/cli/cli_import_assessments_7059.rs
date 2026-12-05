@@ -1,6 +1,6 @@
 //! carve#7059: `carve import` keeps GFM construct assessments off its output,
 //! as carve-js `import/test/import.test.ts` does.
-use std::io::Write;
+use crate::cli_stdin::WriteStdin;
 use std::process::{Command, Stdio};
 
 fn run(args: &[&str], input: &str) -> (i32, String, String) {
@@ -17,7 +17,7 @@ fn run(args: &[&str], input: &str) -> (i32, String, String) {
         .stdin
         .take()
         .unwrap()
-        .write_all(input.as_bytes())
+        .write_all_or_broken_pipe(input.as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
     (

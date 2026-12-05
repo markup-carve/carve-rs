@@ -1,4 +1,4 @@
-use std::io::Write;
+use crate::cli_stdin::WriteStdin;
 use std::process::{Command, Stdio};
 
 fn run(args: &[&str]) -> (i32, String, String) {
@@ -70,7 +70,12 @@ fn bare_command_renders_piped_input() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(b"# Title\n").unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all_or_broken_pipe(b"# Title\n")
+        .unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
     assert!(output.stderr.is_empty());

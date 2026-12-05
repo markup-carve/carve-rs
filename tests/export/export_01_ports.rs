@@ -1,10 +1,10 @@
 //! 0.1 export assertions ported to the 0.2 tree and public export API.
 
+use crate::cli_stdin::WriteStdin;
 use carve::api::{self, Carve, Options, WriteOptions};
 use carve::export::{self, ExportOptions};
 use carve::include::{Cause, Includes, Request};
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -228,7 +228,7 @@ fn cli_reports_the_export_target_losses_5021() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"{.outer k=one}\n![a](b){.inner k=two}\n")
+        .write_all_or_broken_pipe(b"{.outer k=one}\n![a](b){.inner k=two}\n")
         .unwrap();
     let result = child.wait_with_output().unwrap();
     assert!(result.status.success());
@@ -262,7 +262,7 @@ fn cli_caps_selected_export_losses_5021() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"{.outer k=one}\n![a](b){.inner k=two}\n")
+        .write_all_or_broken_pipe(b"{.outer k=one}\n![a](b){.inner k=two}\n")
         .unwrap();
     let result = child.wait_with_output().unwrap();
     assert!(result.status.success());
@@ -295,7 +295,7 @@ fn cli_allows_selected_export_loss_5021() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"{.outer k=one}\n![a](b){.inner k=two}\n")
+        .write_all_or_broken_pipe(b"{.outer k=one}\n![a](b){.inner k=two}\n")
         .unwrap();
     let result = child.wait_with_output().unwrap();
     assert!(result.status.success());
@@ -314,7 +314,12 @@ fn cli_strict_export_keeps_source_diagnostics_5021() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(b"```\nx\n").unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all_or_broken_pipe(b"```\nx\n")
+        .unwrap();
     let result = child.wait_with_output().unwrap();
     assert_eq!(result.status.code(), Some(1));
 }
@@ -341,7 +346,7 @@ fn cli_export_reports_source_losses_5021() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"`x`{=latex}\n")
+        .write_all_or_broken_pipe(b"`x`{=latex}\n")
         .unwrap();
     let result = child.wait_with_output().unwrap();
     assert_eq!(result.status.code(), Some(1));

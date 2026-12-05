@@ -1,5 +1,5 @@
 //! Source writing belongs to `fmt`; the removed render target is a usage error.
-use std::io::Write;
+use crate::cli_stdin::WriteStdin;
 use std::process::{Command, Stdio};
 
 /// A head with no rows, which no source spells (C2-W-011).
@@ -17,9 +17,12 @@ fn run(args: &[&str], input: &str) -> (i32, String, String) {
         .spawn()
         .unwrap();
     // The binary may exit before reading stdin (usage error), closing the pipe.
-    if let Err(err) = child.stdin.take().unwrap().write_all(input.as_bytes()) {
-        assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe, "{err}");
-    }
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all_or_broken_pipe(input.as_bytes())
+        .unwrap();
     let output = child.wait_with_output().unwrap();
     (
         output.status.code().unwrap(),
