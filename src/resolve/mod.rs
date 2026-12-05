@@ -213,9 +213,9 @@ fn compute<'a>(
         every_node(&*doc.children, &mut all, 1);
         all
     });
-    let ids = heading_ids(&all, &order, opts.heading_ids, &mut res, arena, dups);
+    let (ids, needs) = heading_ids(&all, &order, opts.heading_ids, &mut res, arena, dups);
     let captions = caption_numbers(&order, opts, &mut res);
-    let mut index = Index::new(doc, &order, &ids, &captions, Needs::of(&all));
+    let mut index = Index::new(doc, &order, &ids, &captions, needs);
     index.files = files;
     for n in all {
         index.reference(n, &mut res, arena);
@@ -360,10 +360,12 @@ fn heading_ids<'a>(
     res: &mut AddrMap<usize, Res<'a>>,
     arena: &'a Arena,
     dups: &mut Vec<Duplicate>,
-) -> AddrMap<usize, &'a str> {
+) -> (AddrMap<usize, &'a str>, Needs) {
     let mut taken = slug::Taken::default();
+    let mut needs = Needs::default();
     // C2-N-072: an include's own id is no anchor and is not reserved.
     for n in all.iter().filter(|n| !matches!(n, Node::Include(_))) {
+        needs.read(n);
         if let Some(id) = n.attrs().and_then(|a| a.id)
             && !taken.reserve(id)
         {
@@ -407,7 +409,7 @@ fn heading_ids<'a>(
             res.insert(addr(v.node), Res::GeneratedId(id));
         }
     }
-    ids
+    (ids, needs)
 }
 
 /// C2-N-027: the heading ids of one file's own parse, before it meets any other file.
@@ -430,6 +432,7 @@ pub(crate) fn heading_ids_alone<'a>(
         arena,
         &mut Vec::new(),
     )
+    .0
 }
 
 /// C2-H-149 to C2-H-151 and C2-H-170: one count per sequence key, in
@@ -484,7 +487,7 @@ pub fn label_key(
 }
 
 /// The lookup tables the references of a tree read.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Needs {
     /// A reference link that can fall back to a heading (C2-I-084).
     headings: bool,
@@ -493,22 +496,14 @@ struct Needs {
 }
 
 impl Needs {
-    fn of(all: &[&Node<'_>]) -> Self {
-        let mut needs = Needs {
-            headings: false,
-            targets: false,
-        };
-        for n in all {
-            match n {
-                Node::Link(l) if l.namespace == Some("link") && l.key.is_some() => {
-                    needs.headings |=
-                        !matches!(l.ref_form, Some(crate::ast::LinkRefForm::Shortcut));
-                }
-                Node::Xref(_) => needs.targets = true,
-                _ => {}
+    fn read(&mut self, n: &Node<'_>) {
+        match n {
+            Node::Link(l) if l.namespace == Some("link") && l.key.is_some() => {
+                self.headings |= !matches!(l.ref_form, Some(crate::ast::LinkRefForm::Shortcut));
             }
+            Node::Xref(_) => self.targets = true,
+            _ => {}
         }
-        needs
     }
 }
 
@@ -717,6 +712,17 @@ pub(crate) fn heading_key_plain(key: &str, arena: &Arena) -> String {
 /// expansion is final once its own result is set, so document order holds.
 fn apply<'a>(n: &mut Node<'a>, res: &AddrMap<usize, Res<'a>>, remaining: &mut usize, depth: usize) {
     if depth > crate::resolve::WALK_CAP {
+        return;
+    }
+    // These leaves never take a result or hold an abbreviation expansion.
+    if matches!(
+        n,
+        Node::Text(_)
+            | Node::SoftBreak(_)
+            | Node::HardBreak(_)
+            | Node::NonBreakingSpace(_)
+            | Node::SmartPunctuation(_)
+    ) {
         return;
     }
     if !res.is_empty()
