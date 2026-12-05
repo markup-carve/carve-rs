@@ -84,11 +84,13 @@ fn lint_channel() -> BTreeMap<String, String> {
 #[must_use]
 pub fn options(v: &Value, files: Option<&Value>) -> Options {
     let mut o = Options::default();
-    for (key, value) in v["labels"].as_object().into_iter().flatten() {
-        if let Some(text) = value.as_str() {
-            o.labels.insert(key.clone(), text.to_string());
-        }
-    }
+    o.labels.extend(
+        v["labels"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_string()))),
+    );
     o.xref_display = v["xrefDisplay"].as_bool().unwrap_or(false);
     if let Some(h) = v["headingIds"].as_str().and_then(HeadingIds::from_name) {
         o.heading_ids = h;
