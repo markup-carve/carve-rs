@@ -43,8 +43,9 @@ fn host_uses_typed_renderer_for_block_and_inline_nodes() -> Result<(), Box<dyn s
     });
     let tree = api::decode_tree(&value.to_string())?;
     let rendered = host.render_tree_with_diagnostics(&tree, &Options::default())?;
-    assert!(rendered.html.contains("<em id=\"inline\">typed</em>"));
-    assert!(rendered.html.contains("<em id=\"block\">typed</em>"));
-    assert!(!rendered.html.contains("<em>wire</em>"));
+    assert_eq!(
+        rendered.html,
+        "<p><em id=\"inline\">typed</em></p>\n<em id=\"block\">typed</em>"
+    );
     Ok(())
 }
