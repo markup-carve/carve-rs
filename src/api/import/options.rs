@@ -1,7 +1,7 @@
 //! Import settings and caller budgets.
 
 use super::super::{Error, ImportFormat};
-use serde_json::Value;
+use super::Value;
 use std::collections::BTreeMap;
 
 /// The editor that wrote the HTML, the option `adapter` (C2-M-102).
