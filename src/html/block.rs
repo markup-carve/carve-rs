@@ -1043,7 +1043,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         );
         // C2-H-206, C2-H-207: the host's HTML, unfiltered, or the default.
         let s = match &self.opts.code_block_renderer {
-            Some(host) => (host.0)(c, &s).unwrap_or(s),
+            Some(host) => {
+                super::code_block_callback::render(host, c, captioned, kept, &s).unwrap_or(s)
+            }
             None => s,
         };
         self.line(depth, &s);

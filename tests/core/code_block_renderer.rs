@@ -93,6 +93,28 @@ fn the_function_receives_the_node_and_runs_on_a_supplied_tree() {
     assert_eq!(seen[0].2.as_deref(), Some("c"));
 }
 
+#[test]
+fn a_captioned_callback_receives_the_inner_typed_block() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let mut options = Options::default();
+    options.code_block_renderer = Some(CodeBlockRenderer::new(move |node, _| {
+        log.lock().unwrap().push((
+            node.caption.is_none(),
+            node.attrs.and_then(|attrs| attrs.id).map(str::to_string),
+            node.lang.map(str::to_string),
+            node.dir.map(str::to_string),
+            node.syntax.map(str::to_string),
+        ));
+        None
+    }));
+    render("{#f}\n```ts\nx\n```\n^ cap\n", &options);
+    assert_eq!(
+        &*seen.lock().unwrap(),
+        &[(true, None, None, None, Some("ts".into()))]
+    );
+}
+
 /// The cases of `clause-cases.json` that name the option, through the
 /// boundary's harness form; the include case runs above through a resolver.
 #[test]
