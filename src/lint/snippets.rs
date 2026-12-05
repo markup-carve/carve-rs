@@ -63,7 +63,7 @@ fn id_marker(source: &str, block: usize, start: usize) -> Option<usize> {
 }
 
 struct Scan<'s, 'v> {
-    positions: Source<'s>,
+    positions: &'s Source<'s>,
     used: HashSet<&'v str>,
     seen: HashSet<&'v str>,
     unused: bool,
@@ -196,7 +196,13 @@ fn heading_uses(node: V<'_>, path: &str, positions: &Source<'_>, out: &mut Vec<D
     });
 }
 
-pub(super) fn scan(source: &str, tree: V<'_>, opts: &LintOptions, out: &mut Vec<Diagnostic>) {
+pub(super) fn scan<'s>(
+    source: &'s str,
+    positions: &'s Source<'s>,
+    tree: V<'_>,
+    opts: &LintOptions,
+    out: &mut Vec<Diagnostic>,
+) {
     if !source.contains("{{") && !source.contains("{$") {
         return;
     }
@@ -208,7 +214,7 @@ pub(super) fn scan(source: &str, tree: V<'_>, opts: &LintOptions, out: &mut Vec<
         return;
     };
     let mut scan = Scan {
-        positions: Source::new(source),
+        positions,
         used: HashSet::new(),
         seen: HashSet::new(),
         unused,
@@ -224,6 +230,6 @@ pub(super) fn scan(source: &str, tree: V<'_>, opts: &LintOptions, out: &mut Vec<
         }
     }
     if scan.heading_ids {
-        heading_uses(tree, "", &scan.positions, out);
+        heading_uses(tree, "", scan.positions, out);
     }
 }

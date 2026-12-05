@@ -1,17 +1,16 @@
 //! Rule selection and reporting from the pinned 0.2 lint model, compiled once per process.
 #![allow(clippy::indexing_slicing, clippy::cast_possible_truncation)]
 
-use super::data_interpreter::{
-    Eval, Expr, F, Facts, Pattern, Scope, Val, entry_quick_tests, field_expr, held_literals, holds,
-    pattern, quick_rejects, quick_tests,
-};
 use super::data_model::{LineRec, Node, Records, Subject};
+use super::data_runtime::{
+    EachProgram, Eval, Expr, F, Facts, PrefilterBody, Program, Val, held_literals, holds,
+    quick_rejects,
+};
 use super::pairs;
 use super::{Holder, LintOptions, Range, active_catalog, lines::Line};
 use crate::diagnostic::Diagnostic;
 use crate::source::Source;
 use crate::view::V;
-use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -22,13 +21,6 @@ mod generated {
     include!(concat!(env!("OUT_DIR"), "/lint_model_gen.rs"));
 }
 
-/// The lint model without its rules: the field lists and leaf sets the rules name.
-#[allow(clippy::expect_used)] // The pinned model is a checked build input.
-fn model() -> &'static Value {
-    static MODEL: OnceLock<Value> = OnceLock::new();
-    MODEL.get_or_init(|| serde_json::from_str(generated::MODEL).expect("pinned lint model"))
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Over {
     Line,
@@ -37,65 +29,22 @@ enum Over {
     Attribute,
 }
 
-struct Entry {
-    when: Option<Expr>,
-    /// The quick tests of `when` that run before anything stateful.
-    quick: Vec<usize>,
-    message: usize,
-    start: Option<&'static Expr>,
-    end: Option<&'static Expr>,
-    own_start: Option<Expr>,
-    own_end: Option<Expr>,
-    values: Vec<(&'static str, Expr)>,
-}
-
-struct Each {
-    subject: Expr,
-    pattern: Option<Pattern>,
-    /// `pairs`: the mark of the pair scan and whether it is strict (C2-W-147).
-    pairs: Option<(&'static str, bool)>,
-    base: Option<Expr>,
-}
-
-/// A rule of the model: what rule selection reads, and the rest compiled when a document first reaches
-/// it, so a call pays only for the rules its document can trigger (carve#6487).
+/// A rule of the pinned model and its generated Rust program.
 struct Rule {
     id: &'static str,
     over: Over,
     types: Option<&'static [&'static str]>,
     verbatim: &'static [&'static str],
-    json: &'static str,
-    value: OnceLock<&'static Value>,
-    body: OnceLock<Body>,
-}
-
-impl Rule {
-    /// The rule as the model writes it, parsed once; compiled expressions borrow from it for good.
-    #[allow(clippy::expect_used)] // The pinned model is a checked build input.
-    fn value(&self) -> &'static Value {
-        self.value.get_or_init(|| {
-            Box::leak(Box::new(
-                serde_json::from_str(self.json).expect("pinned lint rule"),
-            ))
-        })
-    }
+    body: OnceLock<PrefilterBody>,
+    program: &'static Program,
 }
 
 impl std::ops::Deref for Rule {
-    type Target = Body;
+    type Target = PrefilterBody;
 
-    fn deref(&self) -> &Body {
-        self.body.get_or_init(|| compile_rule(self.value()))
+    fn deref(&self) -> &PrefilterBody {
+        self.body.get_or_init(|| (self.program.prefilter)())
     }
-}
-
-struct Body {
-    lets: Vec<Expr>,
-    when: Option<Expr>,
-    each: Option<Each>,
-    entries: Vec<Entry>,
-    /// The quick tests of `when`, by index into its top-level `all`.
-    quick: Vec<usize>,
 }
 
 struct Compiled {
@@ -106,118 +55,13 @@ struct Compiled {
     text_needs_bracket: bool,
 }
 
-fn names(value: &'static Value) -> Vec<&'static str> {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect()
-}
-
-fn compile_rule(rule: &'static Value) -> Body {
-    let let_names: Vec<&'static str> = rule
-        .get("let")
-        .and_then(Value::as_object)
-        .map(|lets| lets.keys().map(String::as_str).collect())
-        .unwrap_or_default();
-    let scope = Scope {
-        model: model(),
-        lets: &let_names,
-        rule,
-    };
-    let lets = let_names
-        .iter()
-        .map(|name| scope.compile(&rule["let"][*name]))
-        .collect();
-    let values = |object: &'static Value| -> Vec<(&'static str, &'static Value)> {
-        object
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(key, value)| (key.as_str(), value))
-            .collect()
-    };
-    let shared = values(&rule["values"]);
-    let mut entries: Vec<Entry> = rule["report"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|entry| {
-            let mut merged = shared.clone();
-            for (key, value) in values(&entry["values"]) {
-                if let Some(slot) = merged.iter_mut().find(|(name, _)| *name == key) {
-                    slot.1 = value;
-                } else {
-                    merged.push((key, value));
-                }
-            }
-            let when = entry.get("when").map(|when| scope.compile(when));
-            Entry {
-                quick: when.as_ref().map(entry_quick_tests).unwrap_or_default(),
-                when,
-                message: entry["message"].as_u64().unwrap_or(0) as usize,
-                start: None,
-                end: None,
-                own_start: entry.get("start").map(|start| scope.compile(start)),
-                own_end: entry.get("end").map(|end| scope.compile(end)),
-                values: merged
-                    .into_iter()
-                    .map(|(key, value)| (key, scope.compile(value)))
-                    .collect(),
-            }
-        })
-        .collect();
-    let each = rule.get("each").and_then(|each| {
-        let pairs = each["pairs"].as_array();
-        let items = pairs.or_else(|| each["matches"].as_array())?;
-        let subject = items.first()?;
-        let base = match subject.get("f").and_then(Value::as_str) {
-            Some("text") => Some(field_expr("start")),
-            Some("body") => Some(field_expr("body_start")),
-            _ => None,
-        };
-        Some(Each {
-            subject: scope.compile(subject),
-            pattern: items
-                .get(1)
-                .and_then(Value::as_str)
-                .filter(|_| pairs.is_none())
-                .and_then(|text| pattern(text, "")),
-            pairs: pairs.and_then(|items| {
-                let mark = items.get(1)?.as_str()?;
-                Some((mark, items.get(2).and_then(Value::as_str) == Some("strict")))
-            }),
-            base,
-        })
-    });
-    let when = rule.get("when").map(|when| scope.compile(when));
-    // An entry without its own range reads the rule's; both live as long as the rule list.
-    let range: Option<&'static (Expr, Expr)> = rule.get("range").map(|range| {
-        &*Box::leak(Box::new((
-            scope.compile(&range["start"]),
-            scope.compile(&range["end"]),
-        )))
-    });
-    for entry in &mut entries {
-        entry.start = range.map(|(start, _)| start);
-        entry.end = range.map(|(_, end)| end);
-    }
-    Body {
-        lets,
-        each,
-        entries,
-        quick: when.as_ref().map(quick_tests).unwrap_or_default(),
-        when,
-    }
-}
-
 fn compiled() -> &'static Compiled {
     static COMPILED: OnceLock<Compiled> = OnceLock::new();
     COMPILED.get_or_init(|| {
         let rules: Vec<Rule> = generated::RULES
             .iter()
-            .map(|&(id, over, types, verbatim, json)| Rule {
+            .enumerate()
+            .map(|(index, &(id, over, types, verbatim))| Rule {
                 id,
                 over: match over {
                     Some("block") => Over::Block,
@@ -227,31 +71,15 @@ fn compiled() -> &'static Compiled {
                 },
                 types,
                 verbatim,
-                json,
-                value: OnceLock::new(),
                 body: OnceLock::new(),
+                program: &super::data_runtime::PROGRAMS[index],
             })
             .collect();
-        let text_rules: Vec<&Rule> = rules
-            .iter()
-            .filter(|rule| {
-                rule.over == Over::Inline && rule.types.is_some_and(|types| types.contains(&"text"))
-            })
-            .collect();
-        let text_needs_bracket = !text_rules.is_empty()
-            && text_rules.iter().all(|rule| {
-                rule.value()["when"]["contains"]
-                    .as_array()
-                    .is_some_and(|args| {
-                        args.first().is_some_and(|value| value["f"] == "text")
-                            && args.get(1).is_some_and(|value| value == "[")
-                    })
-            });
         Compiled {
             ids: rules.iter().map(|rule| rule.id).collect(),
             rules,
-            verbatim_leaves: names(&model()["verbatim_leaves"]),
-            text_needs_bracket,
+            verbatim_leaves: generated::VERBATIM_LEAVES.to_vec(),
+            text_needs_bracket: generated::TEXT_NEEDS_BRACKET,
         }
     })
 }
@@ -267,15 +95,24 @@ fn report(
     out: &mut Vec<Diagnostic>,
     path: &dyn Fn() -> String,
 ) {
-    for (at, entry) in rule.entries.iter().enumerate() {
+    for (at, entry) in rule.program.entries.iter().enumerate() {
         if at < 64 && open & (1 << at) == 0 {
             continue;
         }
-        if !entry.when.as_ref().is_none_or(|when| eval.test(when)) {
+        if !entry
+            .when
+            .is_none_or(|when| super::data_runtime::truth(&when(eval)))
+        {
             continue;
         }
-        let start = eval.offset(entry.own_start.as_ref().or(entry.start));
-        let end = eval.offset(entry.own_end.as_ref().or(entry.end));
+        let offset = |eval: &mut Eval<'_, '_>, f: Option<super::data_runtime::GeneratedExpr>| {
+            f.map_or(0, |f| match f(eval) {
+                Val::Num(n) => usize::try_from(n).unwrap_or(0),
+                _ => 0,
+            })
+        };
+        let start = offset(eval, entry.start.or(rule.program.range_start));
+        let end = offset(eval, entry.end.or(rule.program.range_end));
         let source = eval.records.positions();
         if start > end || end > source.text().len() {
             return;
@@ -283,7 +120,12 @@ fn report(
         let values: Vec<(&str, std::borrow::Cow<'_, str>)> = entry
             .values
             .iter()
-            .map(|(key, expression)| (*key, eval.string(expression)))
+            .map(|(key, expression)| {
+                (*key, {
+                    let value = expression(eval);
+                    eval.generated_text(&value)
+                })
+            })
             .collect();
         let refs: Vec<(&str, &str)> = values
             .iter()
@@ -291,7 +133,7 @@ fn report(
             .collect();
         let mut diagnostic = Diagnostic::nth(
             rule.id,
-            entry.message,
+            entry.message as usize,
             &refs,
             None,
             Some(source.pos(start, end)),
@@ -331,16 +173,20 @@ fn run_rule<'a>(
         subject,
         line: line.text,
         line_start: line.start,
-        lets: &rule.lets,
+        generated_lets: Some(rule.program.lets),
         vars: Vec::new(),
         item: None,
         spans: Vec::new(),
         base: 0,
     };
-    if !rule.when.as_ref().is_none_or(|when| eval.test(when)) {
+    if !rule
+        .program
+        .when
+        .is_none_or(|when| super::data_runtime::truth(&when(&mut eval)))
+    {
         return;
     }
-    let Some(each) = &rule.each else {
+    let Some(each) = &rule.program.each else {
         report(rule, open, &mut eval, out, path);
         return;
     };
@@ -351,17 +197,21 @@ fn run_rule<'a>(
 fn run_each(
     rule: &'static Rule,
     open: u64,
-    each: &Each,
+    each: &EachProgram,
     eval: &mut Eval<'_, '_>,
     out: &mut Vec<Diagnostic>,
     path: &dyn Fn() -> String,
 ) {
-    let subject = eval.value(&each.subject);
+    let subject = (each.subject)(eval);
     let Val::Str(text) = subject else {
         return;
     };
-    let base = eval.offset(each.base.as_ref());
-    if let Some((mark, strict)) = each.pairs {
+    let base = match (each.base)(eval) {
+        Val::Num(n) => usize::try_from(n).unwrap_or(0),
+        _ => 0,
+    };
+    if each.kind == "pairs" {
+        let (mark, strict) = (each.pattern, each.strict);
         for pair in pairs::scan(&text, mark, strict) {
             eval.spans.clear();
             eval.spans.extend(pair);
@@ -370,7 +220,7 @@ fn run_each(
         }
         return;
     }
-    let Some(pattern) = &each.pattern else {
+    let Some(pattern) = rule.each_pattern.as_ref() else {
         return;
     };
     if let Some(branches) = &pattern.branches {
