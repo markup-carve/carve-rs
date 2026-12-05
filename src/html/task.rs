@@ -3,9 +3,10 @@
 use super::Renderer;
 use crate::ast::Node;
 use crate::resolve::plain::{QuoteGlyphs, text_of_with_style};
+use std::borrow::Cow;
 
 impl Renderer<'_, '_> {
-    pub(super) fn task_label(&self, children: &[Node]) -> String {
+    pub(super) fn task_label(&self, children: &[Node]) -> Cow<'_, str> {
         let quotes = self
             .opts
             .smart_typography
@@ -22,7 +23,7 @@ impl Renderer<'_, '_> {
             .collect::<Vec<_>>()
             .join(" ");
         if !direct.trim().is_empty() {
-            return direct;
+            return Cow::Owned(direct);
         }
 
         let mut collector = TaskTextCollector {
@@ -37,13 +38,13 @@ impl Renderer<'_, '_> {
             collector.visit(node, 0);
         }
         if !collector.parts.is_empty() {
-            return collector.parts.join(" ");
+            return Cow::Owned(collector.parts.join(" "));
         }
         let fallback = self.opts.label("task");
         if fallback.trim().is_empty() {
-            "Task".to_string()
+            Cow::Borrowed("Task")
         } else {
-            fallback.to_string()
+            Cow::Borrowed(fallback)
         }
     }
 }

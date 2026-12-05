@@ -783,6 +783,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// The checkbox of a task item (C2-H-032, C2-H-174).
     fn task_box(&self, children: &[Node], checked: bool) -> String {
         let label = self.task_label(children);
+        if label == "Task" {
+            return if checked {
+                "<input type=\"checkbox\" checked disabled aria-label=\"Task\"> "
+            } else {
+                "<input type=\"checkbox\" disabled aria-label=\"Task\"> "
+            }
+            .to_string();
+        }
         let mut s = String::from("<input type=\"checkbox\"");
         if checked {
             s.push_str(" checked");
