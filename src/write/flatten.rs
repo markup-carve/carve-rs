@@ -358,6 +358,17 @@ impl<'t> Flat<'t> {
     }
 
     fn add(&mut self, slot: N<'t>) {
+        // Flattening replaces block content with one text run. Keep losses of
+        // original text fields that cannot survive that replacement.
+        if !is_table_cell(slot) {
+            let mut pending: Vec<_> = children(slot).iter().collect();
+            while let Some(node) = pending.pop() {
+                if ty(node) == "text" && text(node).contains('\n') {
+                    self.lost.push((node, Some("value")));
+                }
+                pending.extend(children(node));
+            }
+        }
         let parts = self.flatten(slot);
         let mut content = self.as_parsed(parts, is_table_cell(slot));
         if let Some(Out::Text(first)) = content.first_mut() {

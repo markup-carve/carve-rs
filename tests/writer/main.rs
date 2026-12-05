@@ -23,6 +23,7 @@ mod writer_bracket_run_6681;
 mod writer_bracketed_content_4766;
 mod writer_break_lines_4631;
 mod writer_caption_kinds_7513;
+mod writer_caption_line_feed_5371;
 mod writer_caption_losses_5380;
 mod writer_caret_lines_6585;
 mod writer_cases;
