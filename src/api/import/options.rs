@@ -139,7 +139,7 @@ impl ImportOptions {
         if !map.contains_key("from") {
             return Err(Error::option("from", "required"));
         }
-        out.check_budget_format()?;
+        out.check_budget_format(out.from)?;
         Ok(out)
     }
 
@@ -192,8 +192,8 @@ impl ImportOptions {
         }
     }
 
-    pub(super) fn check_budget_format(&self) -> Result<(), Error> {
-        if self.from == ImportFormat::Html {
+    pub(super) fn check_budget_format(&self, format: ImportFormat) -> Result<(), Error> {
+        if format == ImportFormat::Html {
             return Ok(());
         }
         if self.max_nodes.is_some() {

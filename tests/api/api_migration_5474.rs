@@ -89,6 +89,34 @@ fn explicit_html_import_uses_the_same_node_budget() {
 }
 
 #[test]
+fn explicit_non_html_import_refuses_html_only_budgets() {
+    let host = Carve::default();
+    for (field, set_budget) in [("maxNodes", true), ("maxDepth", false)] {
+        let mut options = ImportOptions::default();
+        if set_budget {
+            options.max_nodes = Some(0);
+        } else {
+            options.max_depth = Some(0);
+        }
+        let error = host
+            .import_from(
+                "x",
+                ImportFormat::Markdown,
+                &options,
+                &LossOptions::default(),
+            )
+            .expect_err("HTML-only option must be refused");
+        assert_eq!(
+            error,
+            api::Error::Option {
+                option: field.into(),
+                message: "HTML only".into(),
+            }
+        );
+    }
+}
+
+#[test]
 fn internal_formatting_keeps_positions_when_parse_returns_omit_them() {
     let mut options = WriteOptions::default();
     options.render.includes = Some(Includes::new(Arc::new(|_| {

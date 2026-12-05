@@ -362,7 +362,6 @@ impl super::Carve {
     /// [`Error::Render`] for an importer or writer loss under `strict_losses`
     /// (C2-M-082, C2-T-034); [`Error::Write`] for a writer loss without it.
     pub fn import_document(&self, html: &str, opts: &ImportOptions) -> Result<Imported, Error> {
-        opts.check_budget_format()?;
         let limits = opts.limits();
         if opts.from == super::ImportFormat::Html {
             self.import_html(html, opts, &limits, opts.budget())
@@ -453,6 +452,7 @@ impl super::Carve {
         repair_local_fragments: bool,
         published_ids: Option<&[String]>,
     ) -> Result<Imported, Error> {
+        opts.check_budget_format(format)?;
         let markdown = matches!(
             format,
             super::ImportFormat::Markdown | super::ImportFormat::Gfm
