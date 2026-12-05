@@ -189,39 +189,31 @@ fn definition_fragment(part: &str, fragment: &str) -> Option<usize> {
         .then(|| part.len() - tail.len())
 }
 
-fn reference_edit(source: &str, node: &Value, old: &str, new: &str) -> Option<Edit> {
-    let start = offset(node, "startOffset")?;
-    let end = offset(node, "endOffset")?;
-    let part = source.get(start..end)?;
-    let needle = match node.get("type")?.as_str()? {
-        "xref" => format!("</#{old}>"),
-        "link" => format!("](#{old}"),
-        _ => format!("#{old}"),
+/// Where the fragment `#old` of a reference starts in its source `part`, and how far before it the edit starts.
+fn fragment_at(kind: &str, part: &str, old: &str) -> Option<(usize, usize)> {
+    let (needle, prefix) = match kind {
+        "xref" => (format!("</#{old}>"), 2),
+        "link" => (format!("](#{old}"), 2),
+        _ => (format!("#{old}"), 0),
     };
-    let at = if node.get("type")?.as_str()? == "link_reference_definition" {
+    let at = if kind == "link_reference_definition" {
         definition_fragment(part, &needle)?
     } else {
         part.find(&needle)?
     };
-    if part[at + needle.len()..].contains(&needle) {
-        return None;
-    }
-    let prefix = if node.get("type")?.as_str()? == "link_reference_definition" {
-        0
-    } else {
-        2
-    };
-    if node.get("type")?.as_str()? == "link"
-        && !matches!(
-            part.as_bytes().get(at + needle.len()),
-            Some(b')' | b' ' | b'\t')
-        )
-    {
-        return None;
-    }
+    let rest = part.get(at + needle.len()..)?;
+    let closed = kind != "link" || matches!(rest.bytes().next(), Some(b')' | b' ' | b'\t'));
+    (closed && !rest.contains(&needle)).then_some((at, prefix))
+}
+
+fn reference_edit(source: &str, node: &Value, old: &str, new: &str) -> Option<Edit> {
+    let start = offset(node, "startOffset")?;
+    let part = source.get(start..offset(node, "endOffset")?)?;
+    let (at, prefix) = fragment_at(node.get("type")?.as_str()?, part, old)?;
+    let from = start + at + prefix;
     Some(Edit {
-        start: start + at + prefix,
-        end: start + at + prefix + old.len() + 1,
+        start: from,
+        end: from + old.len() + 1,
         text: format!("#{new}"),
     })
 }
