@@ -58,6 +58,13 @@ fn custom_quote_glyph_reaches_each_text_export() {
             expected
         );
         assert_eq!(
+            Carve::new()
+                .write_to(target.name(), &tree, &options)
+                .unwrap()
+                .output,
+            expected
+        );
+        assert_eq!(
             host()
                 .write_to(target.name(), &tree, &ExportOptions::from_render(&smart()))
                 .unwrap()

@@ -90,8 +90,12 @@ impl Carve {
                 ));
             }
         };
-        export.quote_glyphs.clone_from(&self.host.quotes);
-        export.apostrophe.clone_from(&self.host.apostrophe);
+        if export.quote_glyphs.is_none() {
+            export.quote_glyphs.clone_from(&self.host.quotes);
+        }
+        if export.apostrophe.is_none() {
+            export.apostrophe.clone_from(&self.host.apostrophe);
+        }
         export.roundtrip &= target == crate::export::Target::Markdown;
         crate::export::export_to(target, tree, &export)
     }
