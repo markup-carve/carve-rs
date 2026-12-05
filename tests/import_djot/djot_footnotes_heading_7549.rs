@@ -57,6 +57,9 @@ fn an_empty_heading_id_leaves_its_other_attributes_on_the_heading_5406() {
         assert_eq!(source, format!("{{.lead}}\n{heading} R\n"));
         assert!(messages.is_empty(), "{messages:?}");
     }
+    let (source, messages) = djot("{id=old id=\"\" .lead}\n# R\n");
+    assert_eq!(source, "{.lead}\n= R\n");
+    assert!(messages.is_empty(), "{messages:?}");
 }
 
 #[test]

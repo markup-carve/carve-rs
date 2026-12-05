@@ -2925,10 +2925,9 @@ impl<'s> Parser<'s> {
                         } else {
                             Attributes::new()
                         };
-                        if matches!(cont, Container::Heading { .. }) {
-                            attrs.retain(|(kind, value)| {
-                                kind.key() != Some("id") || !value.to_string().is_empty()
-                            });
+                        if matches!(&cont, Container::Heading { id, .. } if id.is_empty()) {
+                            // The last id wins; an empty last value cancels earlier ids too.
+                            attrs.retain(|(kind, _)| kind.key() != Some("id"));
                         }
                         if matches!(cont, Container::DescriptionTerm) {
                             // The term opens the item: djot.js gives the item these attributes
