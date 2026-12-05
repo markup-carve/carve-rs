@@ -21,3 +21,4 @@ mod common;
 mod fix_keeps_lint_default_6523;
 #[path = "../support/holds.rs"]
 mod holds;
+mod render_view_7414;

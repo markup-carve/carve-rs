@@ -30,3 +30,17 @@ fn json_boundary_returns_a_render_view() {
     assert_eq!(reply["ok"]["tree"]["children"][1]["origin"]["name"], "v");
     assert_eq!(reply["ok"]["tree"]["children"][1]["pos"]["startLine"], 3);
 }
+
+#[test]
+fn supplied_tree_without_positions_keeps_null_origin_use() {
+    let options = Options::default();
+    let parsed = api::parse("{$v}: X\n\n{{ $v }}\n", &options).unwrap();
+    let mut encode_options = api::EncodeOptions::default();
+    encode_options.positions = false;
+    let stripped = api::encode_tree_with(&parsed, encode_options);
+    let tree = api::decode_tree(&stripped).unwrap();
+    let before = api::encode_tree(&tree);
+    let view = Carve::new().render_view_tree(&tree, &options).unwrap();
+    assert_eq!(view["children"][1]["origin"]["use"], Value::Null);
+    assert_eq!(api::encode_tree(&tree), before);
+}
