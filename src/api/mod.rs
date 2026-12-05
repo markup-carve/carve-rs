@@ -54,6 +54,7 @@ mod options;
 mod patch;
 pub mod prosemirror;
 mod record;
+mod record_codes;
 mod render_diff;
 pub(crate) mod render_view;
 pub use render_diff::render_diff;
@@ -68,6 +69,8 @@ pub use crate::ast::owned::Document;
 /// The node types of the owned 2.0 tree (`ast.md`), generated from
 /// `data/ast-schema.json`.
 pub mod ast {
+    /// A borrowed arena node supplied to a typed extension renderer.
+    pub use crate::ast::Node as ArenaNode;
     pub use crate::ast::Pos;
     pub use crate::ast::owned::*;
     pub use crate::ast::{
@@ -101,6 +104,8 @@ pub use info::{
 pub use migrate::{MigrateOptions, Migrated, migrate_tree_with};
 pub use patch::{apply_patch, diff_tree, source_fingerprint, tree_fingerprint};
 pub use record::{Assessment, Entry, IncludedBy, Range};
+pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
+pub use record_codes::DiagnosticCode;
 pub use stream::{StreamOutcome, try_render_html_streaming};
 pub use streaming::{StreamingSession, StreamingSnapshot};
 pub use writer::{CarveWriter, HtmlWriter, WriteOptions, Writer, Writers, Written};
@@ -114,7 +119,9 @@ use serde_json::Value;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Input<'a> {
+    /// Selects the `Text` form.
     Text(&'a str),
+    /// Selects the `Bytes` form.
     Bytes(&'a [u8]),
 }
 
@@ -580,8 +587,11 @@ impl Default for EncodeOptions {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Parsed {
+    /// The resulting typed document tree.
     pub tree: Tree,
+    /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
+    /// The number of diagnostics omitted by the configured cap.
     pub suppressed_diagnostics: usize,
 }
 
@@ -589,9 +599,13 @@ pub struct Parsed {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ParsedLayout {
+    /// The resulting typed document tree.
     pub tree: Tree,
+    /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
+    /// The number of diagnostics omitted by the configured cap.
     pub suppressed_diagnostics: usize,
+    /// The source-layout sidecar for this tree.
     pub layout: Value,
 }
 
@@ -599,8 +613,11 @@ pub struct ParsedLayout {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Rendered {
+    /// The rendered HTML.
     pub html: String,
+    /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
+    /// The number of diagnostics omitted by the configured cap.
     pub suppressed_diagnostics: usize,
 }
 

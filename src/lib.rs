@@ -22,6 +22,7 @@
 //! `docs/migrating-from-0.1.md` in the repository maps the rest of the 0.1
 //! crate root and lists the results that change.
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 #![warn(clippy::pedantic)]
 // No panics on any input: the quality bar of the stage, enforced.
 #![deny(

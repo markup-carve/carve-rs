@@ -30,6 +30,7 @@ pub(crate) use spans::{RowSlot, table_slots};
 mod state;
 mod table;
 mod trim;
+mod typed;
 mod width_data;
 
 pub(crate) use blocks::{include_spelling, is_claimable_name};
@@ -50,6 +51,8 @@ use node::{N, children, has, id, span, text, ty};
 use serde_json::Value;
 use state::{GroupCertificate, Writer, lose};
 use std::collections::HashSet;
+use typed::report_nested_empty_captions;
+pub(crate) use typed::write_owned_view;
 
 pub(crate) use scope::{Definition, SourceScope};
 
@@ -1314,64 +1317,6 @@ pub fn write_value(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
     (source, report_nested_empty_captions(doc, entries))
 }
 
-/// A stopped repair of a caption with directly empty nested formatting has
-/// exact node losses. The host's provisional refusal does not name a loss.
-fn report_nested_empty_captions(doc: &Value, mut entries: Vec<Entry>) -> Vec<Entry> {
-    if !entries.iter().any(|entry| entry.code == "writer-refused") {
-        return entries;
-    }
-    let mut hosts = HashSet::new();
-    let mut added = Vec::new();
-    for entry in &entries {
-        if entry.code != "writer-refused" {
-            continue;
-        }
-        let Some(host) = entry.path.as_deref() else {
-            continue;
-        };
-        let caption_path = format!("{host}/caption");
-        if !entries.iter().any(|loss| {
-            loss.code == "structure-unspellable"
-                && loss
-                    .path
-                    .as_deref()
-                    .is_some_and(|path| path.starts_with(&caption_path))
-        }) {
-            continue;
-        }
-        let Some(caption) = doc.pointer(&caption_path) else {
-            continue;
-        };
-        let losses = flatten::nested_empty_losses(caption, &caption_path);
-        if !losses.is_empty() {
-            hosts.insert(host.to_string());
-            added.extend(losses);
-        }
-    }
-    if hosts.is_empty() {
-        return entries;
-    }
-    entries.retain(|entry| {
-        entry.code != "writer-refused"
-            || !entry.path.as_ref().is_some_and(|path| hosts.contains(path))
-    });
-    let mut seen: HashSet<_> = entries
-        .iter()
-        .filter_map(|entry| entry.path.clone())
-        .collect();
-    for (path, kind) in added {
-        if seen.insert(path.clone()) {
-            entries.push(loss_entry(
-                "structure-unspellable",
-                format!("Carve source cannot spell a {kind} node here"),
-                path,
-                None,
-            ));
-        }
-    }
-    in_document_order(V::Json(doc), entries)
-}
-
 /// C2-W-117: each original text value changed by a losing joined run keeps
 /// its own field entry, even when the joined write emitted only one.
 fn joined_value_losses(doc: &Value, joined: &Coalesced, losses: &[Entry]) -> Vec<Entry> {
@@ -1594,7 +1539,10 @@ fn write_tree<'t>(
     facts: Option<&JsonFacts>,
 ) -> (String, Vec<Entry>) {
     // A parse gives no such slot.
-    let may_flatten = !matches!(doc, V::Doc(_)) && facts.is_none_or(|f| f.block_slots);
+    let may_flatten = match facts {
+        Some(facts) => facts.block_slots,
+        None => !matches!(doc, V::Doc(_)),
+    };
     let flat = may_flatten.then(|| flatten::flatten(doc, pool)).flatten();
     // The facts of `doc` are not those of its copy.
     let facts = facts.filter(|_| flat.is_none());

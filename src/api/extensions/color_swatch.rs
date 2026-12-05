@@ -8,8 +8,10 @@ use serde_json::{Value, json};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SwatchPosition {
+    /// Selects the `Before` form.
     #[default]
     Before,
+    /// Selects the `After` form.
     After,
     /// The chip alone, the value as its `title`.
     None,
@@ -19,9 +21,12 @@ pub enum SwatchPosition {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SwatchShape {
+    /// Selects the `Square` form.
     #[default]
     Square,
+    /// Selects the `Round` form.
     Round,
+    /// Selects the `Ring` form.
     Ring,
 }
 
@@ -29,7 +34,9 @@ pub enum SwatchShape {
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct ColorSwatchOptions {
+    /// Where the generated element is placed.
     pub position: SwatchPosition,
+    /// The shape of the generated element.
     pub shape: SwatchShape,
     /// A light background of the color behind the swatch.
     pub tint: bool,

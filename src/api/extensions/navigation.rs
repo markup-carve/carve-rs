@@ -215,8 +215,11 @@ fn heading_id(map: &Map<String, Value>) -> Option<String> {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ExternalLinksOptions {
+    /// The target of generated links.
     pub target: String,
+    /// Link relation tokens added to the output.
     pub rel: String,
+    /// Whether generated links carry `nofollow`.
     pub nofollow: bool,
 }
 impl Default for ExternalLinksOptions {
@@ -277,22 +280,32 @@ impl DocumentTransform for ExternalLinks {
         })
     }
 }
+/// Creates the `external_links` extension bundle.
 #[must_use]
 pub fn external_links(options: ExternalLinksOptions) -> Bundle {
     bundle("carve.externalLinks", ExternalLinks(options))
 }
 
+/// Options for heading permalinks.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // independent public extension options
 #[non_exhaustive]
 pub struct HeadingPermalinksOptions {
+    /// The symbol used by the permalink.
     pub symbol: String,
+    /// The CSS class added to the output element.
     pub css_class: String,
+    /// The accessible label on the generated link.
     pub aria_label: String,
+    /// The heading levels that receive this feature.
     pub levels: Vec<u8>,
+    /// Whether to put the feature before heading content.
     pub prepend: bool,
+    /// Whether the feature appears only on hover.
     pub show_on_hover: bool,
+    /// Whether clicking copies the heading URL.
     pub copy_to_clipboard: bool,
+    /// Whether generated IDs are lowercased.
     pub lowercase_ids: bool,
 }
 impl Default for HeadingPermalinksOptions {
@@ -399,24 +412,33 @@ impl DocumentTransform for HeadingPermalinks {
         })
     }
 }
+/// Creates the `heading_permalinks` extension bundle.
 #[must_use]
 pub fn heading_permalinks(options: HeadingPermalinksOptions) -> Bundle {
     bundle("carve.headingPermalinks", HeadingPermalinks(options))
 }
 
+/// The display form of a heading cross reference.
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub enum CrossrefStyle {
+    /// Selects the `Number` form.
     Number,
+    /// Selects the `NumberTitle` form.
     #[default]
     NumberTitle,
+    /// Selects the `Title` form.
     Title,
 }
+/// Options for heading numbering.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct HeadingNumbersOptions {
+    /// The shallowest heading level included.
     pub min_level: u8,
+    /// The visible or accessible label.
     pub label: String,
+    /// The display form of cross references.
     pub crossref: CrossrefStyle,
 }
 impl Default for HeadingNumbersOptions {
@@ -547,35 +569,51 @@ impl DocumentTransform for HeadingNumbers {
         tree::freeze_xrefs(doc, &mut titles, "carve.headingNumbers");
     }
 }
+/// Creates the `heading_numbers` extension bundle.
 #[must_use]
 pub fn heading_numbers(options: HeadingNumbersOptions) -> Bundle {
     bundle("carve.headingNumbers", HeadingNumbers(options))
 }
 
+/// The list element for the table of contents.
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub enum ListType {
+    /// Selects the `Ul` form.
     #[default]
     Ul,
+    /// Selects the `Ol` form.
     Ol,
 }
+/// Where the table of contents is placed.
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub enum Position {
+    /// Selects the `Top` form.
     #[default]
     Top,
+    /// Selects the `Bottom` form.
     Bottom,
 }
+/// Options for a table of contents.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct TableOfContentsOptions {
+    /// The shallowest heading level included.
     pub min_level: u8,
+    /// The deepest heading level included.
     pub max_level: u8,
+    /// The list element used for the contents.
     pub list_type: ListType,
+    /// The CSS class added to the output element.
     pub css_class: String,
+    /// Where the generated element is placed.
     pub position: Position,
+    /// Whether the control can collapse.
     pub collapsible: bool,
+    /// The label of a collapsible control.
     pub summary: String,
+    /// Whether a collapsible control starts open.
     pub open: bool,
 }
 impl Default for TableOfContentsOptions {
@@ -753,6 +791,7 @@ impl DocumentTransform for TableOfContents {
         })
     }
 }
+/// Creates the `table_of_contents` extension bundle.
 #[must_use]
 pub fn table_of_contents(options: TableOfContentsOptions) -> Bundle {
     toc_bundle("carve.toc", TableOfContents(options), false)
@@ -777,6 +816,7 @@ impl DocumentTransform for TocPlacement {
     }
 }
 
+/// Creates the `toc_placement` extension bundle.
 #[must_use]
 pub fn toc_placement() -> Bundle {
     toc_bundle("carve.tocPlacement", TocPlacement, true)
@@ -964,9 +1004,11 @@ fn toc_bundle(name: &str, transform: impl DocumentTransform + 'static, placed: b
     }
 }
 
+/// Options for heading references.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct HeadingReferenceOptions {
+    /// The CSS class added to the output element.
     pub css_class: String,
 }
 impl Default for HeadingReferenceOptions {
@@ -1011,14 +1053,17 @@ impl HeadingReference {
         }
     }
 }
+/// Creates the `heading_reference` extension bundle.
 #[must_use]
 pub fn heading_reference(options: HeadingReferenceOptions) -> Bundle {
     bundle("carve.headingReference", HeadingReference(options))
 }
 
+/// Options for autolink.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct AutolinkOptions {
+    /// URL schemes accepted by this feature.
     pub allowed_schemes: Vec<String>,
 }
 impl Default for AutolinkOptions {
@@ -1107,21 +1152,31 @@ impl DocumentTransform for Autolink {
         })
     }
 }
+/// Creates the `autolink` extension bundle.
 #[must_use]
 pub fn autolink(options: AutolinkOptions) -> Bundle {
     bundle("carve.autolink", Autolink(options))
 }
 
+/// Options for URL filtering.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct LinkPolicyOptions {
+    /// URL schemes accepted by this feature.
     pub allowed_schemes: Option<Vec<String>>,
+    /// URL schemes refused by this feature.
     pub denied_schemes: Vec<String>,
+    /// Domains accepted by this feature.
     pub allowed_domains: Option<Vec<String>>,
+    /// Domains refused by this feature.
     pub denied_domains: Vec<String>,
+    /// Whether external URLs are accepted.
     pub allow_external: bool,
+    /// Whether internal URLs are accepted.
     pub allow_internal: bool,
+    /// Link relation tokens added to the output.
     pub rel: Vec<String>,
+    /// The host used to classify relative URLs.
     pub base_host: Option<String>,
 }
 impl Default for LinkPolicyOptions {
@@ -1327,6 +1382,7 @@ impl DocumentTransform for LinkPolicy {
         })
     }
 }
+/// Creates the `link_policy` extension bundle.
 #[must_use]
 pub fn link_policy(options: LinkPolicyOptions) -> Bundle {
     bundle("carve.linkPolicy", LinkPolicy(options))

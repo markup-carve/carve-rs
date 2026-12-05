@@ -17,8 +17,11 @@ use std::sync::Arc;
 pub struct ExtensionDeclaration {
     /// The qualified name (C2-A-123).
     pub name: String,
+    /// The version required by this extension.
     pub version: String,
+    /// Whether this extension must be recognized to read the tree.
     pub required: bool,
+    /// The tree slots this extension declares.
     pub slots: Vec<String>,
 }
 
@@ -158,6 +161,21 @@ impl RenderContext<'_> {
         self.attributes_styled_on(node, Vec::new(), None)
     }
 
+    /// Writes the attributes of an arena node without a JSON conversion.
+    #[must_use]
+    pub fn attributes_node(&self, node: &crate::ast::Node<'_>) -> String {
+        use crate::html::attrs::{El, Filter};
+        let mut element = El::new(node.attrs(), None);
+        if self.block && self.host.opts.source_lines {
+            element.source_line = node.pos().map(|pos| pos.start_line);
+        }
+        element.write(Filter {
+            roundtrip: self.host.opts.roundtrip,
+            policy: Some(&self.host.opts.url_policy),
+            id_prefix: &self.host.opts.id_prefix,
+        })
+    }
+
     /// Node attributes on an element eligible for a named `name` property.
     pub(crate) fn attributes_on(&self, node: &Value, element: &'static str) -> String {
         self.attributes_styled_on(node, Vec::new(), Some(element))
@@ -262,12 +280,11 @@ pub trait Renderer: Send + Sync {
     /// `extension-renderer-failed` (C2-X-050).
     fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error>;
 
-    /// The typed form of [`Renderer::render`] for engine renderers, with the
-    /// same result; `None` renders the node's JSON value instead.
-    #[doc(hidden)]
+    /// The typed form of [`Renderer::render`]. Returning `None` invokes the
+    /// compatibility renderer with a JSON value instead.
     fn render_typed(
         &self,
-        _node: &crate::ast::Node<'_>,
+        _node: &super::ast::ArenaNode<'_>,
         _cx: &RenderContext<'_>,
     ) -> Option<Result<String, Error>> {
         None
@@ -317,8 +334,11 @@ pub trait DocumentTransform: Send + Sync {
 /// One registration: a declaration with its renderers and an optional transform.
 #[non_exhaustive]
 pub struct Extension {
+    /// The extension declaration.
     pub declaration: ExtensionDeclaration,
+    /// Renderers registered for this extension.
     pub renderers: Vec<(Channel, Box<dyn Renderer>)>,
+    /// An optional document transform.
     pub transform: Option<Box<dyn DocumentTransform>>,
 }
 
@@ -802,6 +822,7 @@ impl crate::html::ExtensionHook for Host<'_> {
     ) -> Option<Option<Result<String, ()>>> {
         let (name, version) = match node {
             crate::ast::Node::BlockExtension(e) => (e.name, Some(e.version)),
+            crate::ast::Node::InlineExtension(e) => (e.name, e.version),
             _ => return None,
         };
         let standard =
@@ -840,7 +861,9 @@ impl crate::html::ExtensionHook for Host<'_> {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct InsertTransform {
+    /// The source position after which the value is inserted.
     pub after: String,
+    /// The tree node inserted by this edit.
     pub node: Value,
 }
 
@@ -878,7 +901,9 @@ impl DocumentTransform for InsertTransform {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct SetValueTransform {
+    /// The source position after which the value is inserted.
     pub after: String,
+    /// The value inserted by this edit.
     pub value: String,
 }
 
@@ -914,7 +939,9 @@ impl DocumentTransform for SetValueTransform {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct SetLevelTransform {
+    /// The source position after which the value is inserted.
     pub after: String,
+    /// The heading level used by this edit.
     pub level: i64,
 }
 

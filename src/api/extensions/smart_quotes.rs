@@ -47,9 +47,13 @@ pub const SMART_QUOTE_LOCALES: &[(&str, QuoteCharacters)] = &[
 pub struct SmartQuotesOptions {
     /// Exact locale, then its language; an unknown locale uses English.
     pub locale: Option<String>,
+    /// The opening double quotation glyph.
     pub open_double_quote: Option<String>,
+    /// The closing double quotation glyph.
     pub close_double_quote: Option<String>,
+    /// The opening single quotation glyph.
     pub open_single_quote: Option<String>,
+    /// The closing single quotation glyph.
     pub close_single_quote: Option<String>,
 }
 

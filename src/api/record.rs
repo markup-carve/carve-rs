@@ -3,12 +3,164 @@
 use crate::diagnostic::Diagnostic;
 use serde::Serialize;
 
+use super::DiagnosticCode;
+
+/// A diagnostic's stable severity, or `None` for an extension value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Severity {
+    /// Advisory information.
+    Hint,
+    /// A warning about the source or output.
+    Warning,
+    /// An error in the source or output.
+    Error,
+    /// An import assessment with no loss.
+    Info,
+}
+
+impl Severity {
+    /// Reads a severity from its wire spelling.
+    #[must_use]
+    pub fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "hint" => Some(Self::Hint),
+            "warning" => Some(Self::Warning),
+            "error" => Some(Self::Error),
+            "info" => Some(Self::Info),
+            _ => None,
+        }
+    }
+
+    /// The severity's wire spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Hint => "hint",
+            Self::Warning => "warning",
+            Self::Error => "error",
+            Self::Info => "info",
+        }
+    }
+}
+
+/// A stable record channel, or `None` for an extension channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DiagnosticChannel {
+    /// Source parser findings.
+    Parse,
+    /// Rendering or writing losses.
+    RenderLoss,
+    /// Lint rule findings.
+    Lint,
+    /// Import construct assessments.
+    ImportAssessment,
+}
+
+impl DiagnosticChannel {
+    /// Reads a channel from its wire spelling.
+    #[must_use]
+    pub fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "parse" => Some(Self::Parse),
+            "render-loss" => Some(Self::RenderLoss),
+            "lint" => Some(Self::Lint),
+            "import-assessment" => Some(Self::ImportAssessment),
+            _ => None,
+        }
+    }
+
+    /// The channel's wire spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Parse => "parse",
+            Self::RenderLoss => "render-loss",
+            Self::Lint => "lint",
+            Self::ImportAssessment => "import-assessment",
+        }
+    }
+}
+
+/// How much of an imported construct survives in the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Fidelity {
+    /// The construct kept its representation.
+    Preserved,
+    /// The construct kept its meaning in a normalized form.
+    Normalized,
+    /// Some meaning was lost.
+    Degraded,
+    /// The construct was omitted.
+    Dropped,
+}
+
+impl Fidelity {
+    /// Reads import fidelity from its wire spelling.
+    #[must_use]
+    pub fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "preserved" => Some(Self::Preserved),
+            "normalized" => Some(Self::Normalized),
+            "degraded" => Some(Self::Degraded),
+            "dropped" => Some(Self::Dropped),
+            _ => None,
+        }
+    }
+
+    /// The fidelity's wire spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Preserved => "preserved",
+            Self::Normalized => "normalized",
+            Self::Degraded => "degraded",
+            Self::Dropped => "dropped",
+        }
+    }
+}
+
+/// The certainty of an import assessment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Confidence {
+    /// The construct was read directly.
+    Exact,
+    /// The construct was inferred from source context.
+    Inferred,
+}
+
+impl Confidence {
+    /// Reads assessment confidence from its wire spelling.
+    #[must_use]
+    pub fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "exact" => Some(Self::Exact),
+            "inferred" => Some(Self::Inferred),
+            _ => None,
+        }
+    }
+
+    /// The confidence's wire spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Exact => "exact",
+            Self::Inferred => "inferred",
+        }
+    }
+}
+
 /// A range in UTF-8 bytes of the source (C2-T-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Range {
+    /// The inclusive starting byte offset.
     pub start_offset: usize,
+    /// The exclusive ending byte offset.
     pub end_offset: usize,
 }
 
@@ -29,15 +181,18 @@ impl Range {
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Entry {
+    /// The diagnostic code as a wire string.
     pub code: String,
     /// `hint`, `warning` or `error`; `info` for an import assessment.
     pub severity: String,
     /// `parse`, `render-loss`, `lint` or `import-assessment`.
     pub channel: String,
+    /// The diagnostic message.
     pub message: String,
     /// An RFC 6901 pointer into the tree, where the entry is about a node.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The source byte range, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<Range>,
     /// The id of the included file the range is counted in (C2-N-063).
@@ -55,6 +210,24 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// The known catalog code, if `code` belongs to the pinned catalog.
+    #[must_use]
+    pub fn typed_code(&self) -> Option<DiagnosticCode> {
+        DiagnosticCode::from_catalog(&self.code)
+    }
+
+    /// The known severity, if `severity` has a standard spelling.
+    #[must_use]
+    pub fn typed_severity(&self) -> Option<Severity> {
+        Severity::from_wire(&self.severity)
+    }
+
+    /// The known channel, if `channel` has a standard spelling.
+    #[must_use]
+    pub fn typed_channel(&self) -> Option<DiagnosticChannel> {
+        DiagnosticChannel::from_wire(&self.channel)
+    }
+
     /// A diagnostic entry; optional fields start absent.
     #[must_use]
     pub fn new(
@@ -92,6 +265,18 @@ pub struct Assessment {
 }
 
 impl Assessment {
+    /// The known fidelity, if `fidelity` has a standard spelling.
+    #[must_use]
+    pub fn typed_fidelity(&self) -> Option<Fidelity> {
+        Fidelity::from_wire(&self.fidelity)
+    }
+
+    /// The known confidence, if `confidence` has a standard spelling.
+    #[must_use]
+    pub fn typed_confidence(&self) -> Option<Confidence> {
+        Confidence::from_wire(&self.confidence)
+    }
+
     /// An assessment of a source construct.
     #[must_use]
     pub fn new(
@@ -114,6 +299,7 @@ pub struct IncludedBy {
     /// The including file; absent for the top-level document.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// The source byte range, when known.
     pub range: Range,
 }
 

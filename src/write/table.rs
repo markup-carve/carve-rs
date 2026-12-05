@@ -48,7 +48,9 @@ fn certifies_plain_table(w: &Writer<'_>, table: &crate::ast::Table<'_>) -> bool 
     }
     let (head, body) = match &*table.children {
         [AstNode::TableBody(body)] => (None, body),
-        [AstNode::TableHead(head), AstNode::TableBody(body)] if plain_meta!(head) => {
+        [AstNode::TableHead(head), AstNode::TableBody(body)]
+            if plain_meta!(head) && !head.children.is_empty() =>
+        {
             (Some(head), body)
         }
         _ => return false,

@@ -28,15 +28,21 @@ pub type Highlighter = Arc<dyn Fn(&str, Option<&str>) -> String + Send + Sync>;
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct CodeGroupOptions {
+    /// The output mode selected by this extension.
     pub mode: CodeGroupMode,
+    /// The CSS class of the group wrapper.
     pub wrapper_class: Option<String>,
+    /// The CSS class of each group panel.
     pub panel_class: Option<String>,
+    /// The CSS class of each panel label.
     pub label_class: Option<String>,
+    /// The CSS class of the selector control.
     pub radio_class: Option<String>,
     /// The prefix of the generated ids; default `codegroup`.
     pub id_prefix: Option<String>,
     /// The name of the group; default the `codeGroup` label (C2-H-125).
     pub group_label: Option<String>,
+    /// The optional source highlighter.
     pub highlighter: Option<Highlighter>,
 }
 

@@ -16,8 +16,10 @@ const OWN: &[&str] = &["locator", "prefix", "suffix", "mode"];
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CitationMode {
+    /// Selects the `Numbered` form.
     #[default]
     Numbered,
+    /// Selects the `AuthorDate` form.
     AuthorDate,
 }
 
@@ -25,7 +27,9 @@ pub enum CitationMode {
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct CitationsOptions {
+    /// The output mode selected by this extension.
     pub mode: CitationMode,
+    /// Bibliography entries used to resolve citations.
     pub bibliography: Option<Vec<Value>>,
 }
 
