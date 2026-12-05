@@ -18,12 +18,16 @@ impl JsonFacts {
             );
             if let Some(items) = value.as_array() {
                 if !facts.adjacent_plain_text {
-                    let nodes: Vec<_> = items.iter().collect();
-                    facts.adjacent_plain_text = nodes.windows(2).any(|pair| {
-                        pair.iter().all(|node| {
-                            node.ty().as_str() == Some("text") && node.get("attrs").is_none()
-                        })
-                    });
+                    let mut previous_plain = false;
+                    for node in items {
+                        let plain =
+                            node.ty().as_str() == Some("text") && node.get("attrs").is_none();
+                        if previous_plain && plain {
+                            facts.adjacent_plain_text = true;
+                            break;
+                        }
+                        previous_plain = plain;
+                    }
                 }
                 pending.extend(items.iter());
             } else if value.is_object() {
