@@ -137,3 +137,26 @@ fn standard_wikilink_uses_the_same_mapping() {
         "<p><a href=\"#u-config\" class=\"wikilink\" data-wikilink=\"\" name=\"u-cookie\">#config</a></p>"
     );
 }
+
+#[test]
+fn image_fence_named_property_uses_the_same_mapping() {
+    for (syntax, extension) in [
+        ("img", "carve.imgFence.img"),
+        ("image", "carve.imgFence.image"),
+    ] {
+        let req = json!({
+            "call":"render",
+            "source":format!("{{name=foo #bar}}\n```{syntax}\n<svg/>\n```\n"),
+            "options":{
+                "extensions":[extension],
+                "renderers":{(extension):"standard"},
+                "idPrefix":"u-"
+            }
+        });
+        let response: Value = serde_json::from_str(&api_json::call(&req.to_string())).unwrap();
+        let html = response["ok"]["html"].as_str().unwrap_or_default();
+        assert!(html.starts_with("<img "), "{syntax}: {response}");
+        assert!(html.contains(" id=\"u-bar\""), "{syntax}: {html}");
+        assert!(html.contains(" name=\"u-foo\""), "{syntax}: {html}");
+    }
+}
