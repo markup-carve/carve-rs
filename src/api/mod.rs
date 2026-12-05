@@ -395,9 +395,9 @@ impl Tree {
         Ok(value)
     }
 
-    fn with_positions(mut self, positions: bool) -> Result<Self, Error> {
+    fn with_positions(mut self, positions: bool) -> Self {
         if positions {
-            return Ok(self);
+            return self;
         }
         self.document.with_mut(|document| {
             document.pos = None;
@@ -406,7 +406,7 @@ impl Tree {
             }
         });
         self.json = std::sync::OnceLock::new();
-        Ok(self)
+        self
     }
 
     /// A tree of the engine's own parse, whose wire form is the owned
@@ -982,7 +982,7 @@ impl Carve {
         opts: &Options,
     ) -> Result<Parsed, Error> {
         let mut parsed = self.parse_claiming(input, opts)?;
-        parsed.tree = parsed.tree.with_positions(opts.positions)?;
+        parsed.tree = parsed.tree.with_positions(opts.positions);
         Ok(parsed)
     }
 
@@ -1898,9 +1898,9 @@ pub(crate) fn deep_json(text: &str) -> serde_json::Result<Value> {
 ///
 /// [`Error::Input`] for a source longer than its profile accepts.
 pub fn parse<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<Tree, Error> {
-    parse_collecting(input.into(), opts, &mut Vec::new())?
+    Ok(parse_collecting(input.into(), opts, &mut Vec::new())?
         .0
-        .with_positions(opts.positions)
+        .with_positions(opts.positions))
 }
 
 /// [`parse`], adding the parse diagnostics to `diags` where the tree came
@@ -1961,7 +1961,7 @@ pub fn parse_with_diagnostics<'a>(
     opts: &Options,
 ) -> Result<Parsed, Error> {
     let mut parsed = parse_with_diagnostics_full(input, opts)?;
-    parsed.tree = parsed.tree.with_positions(opts.positions)?;
+    parsed.tree = parsed.tree.with_positions(opts.positions);
     Ok(parsed)
 }
 
@@ -2011,7 +2011,7 @@ fn parse_with_layout_for<'a>(
     let parsed = host.parse_claiming(input, opts)?;
     let layout = layout::build(source, &parsed.tree, input)?;
     Ok(ParsedLayout {
-        tree: parsed.tree.with_positions(opts.positions)?,
+        tree: parsed.tree.with_positions(opts.positions),
         diagnostics: parsed.diagnostics,
         suppressed_diagnostics: parsed.suppressed_diagnostics,
         layout,

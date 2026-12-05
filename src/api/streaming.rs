@@ -88,7 +88,7 @@ impl StreamingSession {
         let changed = changed_indexes(&self.block_values, &next_values);
         self.block_values = next_values;
         self.current = StreamingSnapshot {
-            tree: next_tree.with_positions(self.options.positions)?,
+            tree: next_tree.with_positions(self.options.positions),
             html,
             changed,
         };
