@@ -394,13 +394,13 @@ fn c2_t_054_render_view_clause_cases() {
         let limits = carve::snippet::Limits {
             depth: c["host"]["limits"]["snippetDepth"]
                 .as_u64()
-                .map(|n| n as usize),
+                .and_then(|n| usize::try_from(n).ok()),
             nodes: c["host"]["limits"]["snippetNodes"]
                 .as_u64()
-                .map(|n| n as usize),
+                .and_then(|n| usize::try_from(n).ok()),
             derived: c["host"]["limits"]["derivedTextBytes"]
                 .as_u64()
-                .map(|n| n as usize),
+                .and_then(|n| usize::try_from(n).ok()),
         };
         let got = carve::snippet::with_limits(limits, || {
             carve::api::Carve::new().render_view(input, &opts).unwrap()
