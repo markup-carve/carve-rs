@@ -24,7 +24,7 @@
 //! | `renderWithDiagnostics` | [`render_with_diagnostics`], [`render_tree_with_diagnostics`] |
 //! | `format`, `formatWithDiagnostics` | [`Carve::format`], [`Carve::format_with_diagnostics`] |
 //! | `write`, `writeWithDiagnostics` | [`Carve::write`], [`Carve::write_with_diagnostics`], [`Carve::write_to`] |
-//! | `lint` | [`lint`] |
+//! | `prepareLint`, `lint` | [`prepare_lint`], [`lint`] |
 //! | `importDocument` | [`import_document`] |
 //! | `includeDependencies` | [`include_dependencies`] |
 //! | `encodeTree`, `encodeEnvelope` | [`encode_tree`], [`encode_tree_with`], [`encode_envelope`] |
@@ -619,6 +619,37 @@ pub struct Parsed {
     pub diagnostics: Vec<Entry>,
     /// The number of diagnostics omitted by the configured cap.
     pub suppressed_diagnostics: usize,
+}
+
+/// An owned document, parse record, and lint facts prepared with one set of
+/// lint options (C2-T-005). Pass a reference to [`lint`] to read its record.
+#[derive(Debug, Clone)]
+pub struct PreparedLint {
+    document: Tree,
+    parse_record: Vec<Entry>,
+    options: LintOptions,
+    lint_record: Vec<Entry>,
+    suppressed_diagnostics: usize,
+}
+
+impl PreparedLint {
+    /// The resolved document prepared for lint.
+    #[must_use]
+    pub fn document(&self) -> &Tree {
+        &self.document
+    }
+
+    /// The parse channel record retained with the document.
+    #[must_use]
+    pub fn parse_record(&self) -> &[Entry] {
+        &self.parse_record
+    }
+
+    /// The lint options captured at preparation.
+    #[must_use]
+    pub fn options(&self) -> &LintOptions {
+        &self.options
+    }
 }
 
 /// A parsed tree and its version-2 source-layout sidecar (C2-A-003).
@@ -2094,6 +2125,81 @@ fn limit(
     Ok((cut, !codes.is_empty()))
 }
 
+/// Source or a previously prepared lint handle.
+#[derive(Debug, Clone, Copy)]
+pub enum LintInput<'a> {
+    /// Source text or bytes to lint now.
+    Source(Input<'a>),
+    /// A handle whose options and record were retained by [`prepare_lint`].
+    Prepared(&'a PreparedLint),
+}
+
+impl<'a> From<Input<'a>> for LintInput<'a> {
+    fn from(input: Input<'a>) -> Self {
+        Self::Source(input)
+    }
+}
+
+impl<'a> From<&'a str> for LintInput<'a> {
+    fn from(input: &'a str) -> Self {
+        Self::Source(input.into())
+    }
+}
+
+impl<'a> From<&'a String> for LintInput<'a> {
+    fn from(input: &'a String) -> Self {
+        Self::Source(input.into())
+    }
+}
+
+impl<'a> From<&'a [u8]> for LintInput<'a> {
+    fn from(input: &'a [u8]) -> Self {
+        Self::Source(input.into())
+    }
+}
+
+impl<'a> From<&'a Vec<u8>> for LintInput<'a> {
+    fn from(input: &'a Vec<u8>) -> Self {
+        Self::Source(input.into())
+    }
+}
+
+impl<'a> From<&'a PreparedLint> for LintInput<'a> {
+    fn from(input: &'a PreparedLint) -> Self {
+        Self::Prepared(input)
+    }
+}
+
+/// Prepare a resolved document, parse record, and lint facts for later linting.
+/// Options are captured here; the options argument to [`lint`] is ignored for
+/// a prepared handle.
+///
+/// # Errors
+///
+/// As [`parse_with_diagnostics`] or [`lint`].
+pub fn prepare_lint<'a>(
+    input: impl Into<Input<'a>>,
+    opts: &LintOptions,
+) -> Result<PreparedLint, Error> {
+    options::check_lint(opts)?;
+    let input = input.into();
+    let parse_opts = Options {
+        heading_ids: opts.heading_ids,
+        raw_html: opts.raw_html,
+        includes: opts.includes.clone(),
+        ..Options::default()
+    };
+    let parsed = parse_with_diagnostics(input, &parse_opts)?;
+    let (lint_record, suppressed_diagnostics) = lint_source_with_suppressed(input, opts)?;
+    Ok(PreparedLint {
+        document: parsed.tree,
+        parse_record: parsed.diagnostics,
+        options: opts.clone(),
+        lint_record,
+        suppressed_diagnostics,
+    })
+}
+
 /// `lint`: the record of a lint run, parse entries and lint findings
 /// (C2-W-103, C2-T-031).
 ///
@@ -2101,7 +2207,7 @@ fn limit(
 ///
 /// [`Error::Option`] for an unknown rule id, a setting other than `on` or
 /// `off`, or an unknown platform (C2-W-109).
-pub fn lint<'a>(input: impl Into<Input<'a>>, opts: &LintOptions) -> Result<Vec<Entry>, Error> {
+pub fn lint<'a>(input: impl Into<LintInput<'a>>, opts: &LintOptions) -> Result<Vec<Entry>, Error> {
     lint_with_suppressed(input, opts).map(|(entries, _)| entries)
 }
 
@@ -2111,11 +2217,22 @@ pub fn lint<'a>(input: impl Into<Input<'a>>, opts: &LintOptions) -> Result<Vec<E
 ///
 /// The same option errors as [`lint`].
 pub fn lint_with_suppressed<'a>(
-    input: impl Into<Input<'a>>,
+    input: impl Into<LintInput<'a>>,
+    opts: &LintOptions,
+) -> Result<(Vec<Entry>, usize), Error> {
+    match input.into() {
+        LintInput::Source(input) => lint_source_with_suppressed(input, opts),
+        LintInput::Prepared(handle) => {
+            Ok((handle.lint_record.clone(), handle.suppressed_diagnostics))
+        }
+    }
+}
+
+fn lint_source_with_suppressed(
+    input: Input<'_>,
     opts: &LintOptions,
 ) -> Result<(Vec<Entry>, usize), Error> {
     options::check_lint(opts)?;
-    let input = input.into();
     let (mut entries, suppressed) = record::cap_includes(&crate::lint::lint(&input.text(), opts));
     input.remap(&mut entries);
     Ok((entries, suppressed))

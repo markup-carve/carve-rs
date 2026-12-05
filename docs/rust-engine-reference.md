@@ -34,6 +34,7 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `format`, `formatWithDiagnostics` | `Carve::format`, `Carve::format_with_diagnostics` | available |
 | `write`, `writeWithDiagnostics` | `Carve::write`, `Carve::write_with_diagnostics`, `Carve::write_to(target, ...)` | `html`, `carve`, `markdown`, `plain` and `ansi` built in |
 | `lint` | `api::lint(input, &LintOptions) -> Result<Vec<Entry>, Error>` | available |
+| `prepareLint` | `api::prepare_lint(input, &LintOptions) -> Result<PreparedLint, Error>`; pass `&PreparedLint` to `api::lint` | available |
 | `importDocument` | `api::import_document(input, &ImportOptions)`, `Carve::import_document` (format from `ImportOptions::from`, HTML by default) return `Imported { tree, source, diagnostics, suppressed_diagnostics }`; `Carve::import_document_with(input, &ImportOptions, &LossOptions)` adds `allowLosses` and `maxLosses`; `Carve::import_from(input, ImportFormat, &ImportOptions, &LossOptions)` imports `Html`, `Markdown` (CommonMark), `Gfm` or `Djot` through the HTML hub; `Carve::import_from_with_heading_ids(..., &ids)` (JSON `preserveHeadingIds`, Markdown and GFM only) keeps the anchors of a published page: one id per heading in document order, and each id the renderer would not generate becomes the heading's authored id (`{#legacy-hello}` above `= Hello World`). Another count is `Error::ImportInput` | available |
 | `includeDependencies` | `api::include_dependencies(&Tree)` | available |
 | `encodeTree`, `encodeEnvelope` | `api::encode_tree`, `api::encode_tree_with(&Tree, EncodeOptions)`, `api::encode_envelope` | available |
@@ -111,6 +112,21 @@ assert_eq!(first.html, "<p>See [target][].</p>");
 ```
 
 ## Options
+
+`api::prepare_lint` retains a resolved document, the parse record, and lint
+findings. The handle owns its results and the options used to produce them, so
+the options passed to `api::lint` with a prepared handle are ignored. Inspect
+`document()` and `parse_record()` before or after linting it:
+
+```rust
+use carve::api::{self, LintOptions};
+
+let options = LintOptions::default();
+let prepared = api::prepare_lint("Hello\n", &options)?;
+assert!(!api::encode_tree(prepared.document()).is_empty());
+assert_eq!(api::lint(&prepared, &options)?, api::lint("Hello\n", &options)?);
+# Ok::<(), api::Error>(())
+```
 
 `api::Options` holds the parse, resolution and render options of `data/options.json` (`heading_ids`, `mode`, `profile`, `raw_html`, `url_policy`, `includes` and the rest). `api::LintOptions` holds `rules`, `platforms`, `upgrade`, `heading_ids` and `includes`; `carve lint --heading-ids MODE` uses that same heading ID policy for fragment links. The migration notices, the five rules whose default in `data/lint-rules.json` is `upgrade` (`deprecated-indented-line-under-heading`, `comment-fence-closer-with-text`, `sigil-after-letter`, `blank-reference-label`, `tight-list-item-with-blank-line`), are off for a 0.2 document. They run when the line-1 frontmatter declares a version below 0.2 (`carve: 0.1` or `carve-version: 0.1.13`), or under `upgrade` (`carve lint --upgrade`); `rules` still turns each one on or off by id and wins over both (C2-W-156). The JSON `importDocument` call accepts `labels` for generated accessible names, such as `admonitionNote`; `ImportOptions::labels` is the same map for Rust callers. Pass the map the HTML was rendered with, and an HTML import drops a tabs or code-group name generated from `tabsGroup` or `codeGroup` instead of keeping it as an authored `aria-label`. A key left out keeps its English default; an unknown key is `Error::Option`. `api::WriteOptions` holds `align_tables`, `normalize` and the render options a writer reads.
 
