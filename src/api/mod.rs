@@ -1722,7 +1722,7 @@ impl Carve {
     pub fn format<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        opts: &FormatOptions,
+        opts: impl TryInto<FormatOptions, Error = Error>,
     ) -> Result<String, Error> {
         refuse_losses(self.format_with_diagnostics(input, opts)?)
     }
@@ -1735,11 +1735,12 @@ impl Carve {
     pub fn format_with_diagnostics<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        opts: &FormatOptions,
+        opts: impl TryInto<FormatOptions, Error = Error>,
     ) -> Result<Written, Error> {
         if self.writers.get("carve").is_none() {
             return Err(Error::Unsupported { call: "format" });
         }
+        let opts = opts.try_into()?;
         writer::check_extensions(&opts.extensions)?;
         let mut host = self.clone();
         for name in &opts.extensions {

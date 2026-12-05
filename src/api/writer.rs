@@ -56,6 +56,34 @@ impl FormatOptions {
     }
 }
 
+impl TryFrom<&FormatOptions> for FormatOptions {
+    type Error = Error;
+
+    fn try_from(options: &FormatOptions) -> Result<Self, Self::Error> {
+        Ok(options.clone())
+    }
+}
+
+impl TryFrom<&WriteOptions> for FormatOptions {
+    type Error = Error;
+
+    fn try_from(options: &WriteOptions) -> Result<Self, Self::Error> {
+        if options.render.profile != crate::options::Profile::default() {
+            return Err(Error::option("profile", "not an option of format"));
+        }
+        if !options.render.id_prefix.is_empty() {
+            return Err(Error::option("idPrefix", "not an option of format"));
+        }
+        Ok(Self {
+            align_tables: options.align_tables,
+            normalize: options.normalize,
+            extensions: options.extensions.clone(),
+            heading_ids: options.render.heading_ids,
+            includes: options.render.includes.clone(),
+        })
+    }
+}
+
 /// The output of a writer and its record (C2-W-134).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
