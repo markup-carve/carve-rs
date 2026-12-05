@@ -10,6 +10,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "build/lint_codegen.rs"]
+mod lint_codegen;
+
 fn main() {
     let dir =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("spec-data");
@@ -35,6 +38,10 @@ fn main() {
     write(
         &out.join("lint_model_gen.rs"),
         &gen_lint_model(&load(&dir, "lint-model.json")),
+    );
+    write(
+        &out.join("lint_rules_gen.rs"),
+        &lint_codegen::generate(&load(&dir, "lint-model.json")),
     );
 }
 

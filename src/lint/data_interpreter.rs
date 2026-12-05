@@ -1756,10 +1756,319 @@ pub(super) struct Eval<'r, 'a> {
     pub line: &'a str,
     pub line_start: usize,
     pub lets: &'static [Expr],
+    pub generated_lets: Option<&'static [GeneratedExpr]>,
     pub vars: Vec<Option<Val<'a>>>,
     pub item: Option<Val<'a>>,
     pub spans: Vec<(&'static str, usize, usize)>,
     pub base: usize,
+}
+
+pub(super) type GeneratedExpr = for<'r, 'a> fn(&mut Eval<'r, 'a>) -> Val<'a>;
+
+pub(super) struct EntryProgram {
+    pub when: Option<GeneratedExpr>,
+    pub start: Option<GeneratedExpr>,
+    pub end: Option<GeneratedExpr>,
+    pub message: u64,
+    pub values: &'static [(&'static str, GeneratedExpr)],
+}
+
+pub(super) struct EachProgram {
+    pub subject: GeneratedExpr,
+    pub kind: &'static str,
+    pub pattern: &'static str,
+    pub strict: bool,
+    pub base: GeneratedExpr,
+}
+
+pub(super) struct Program {
+    pub lets: &'static [GeneratedExpr],
+    pub when: Option<GeneratedExpr>,
+    pub range_start: Option<GeneratedExpr>,
+    pub range_end: Option<GeneratedExpr>,
+    pub each: Option<EachProgram>,
+    pub entries: &'static [EntryProgram],
+}
+
+pub(super) struct GeneratedLookup {
+    pub site: usize,
+    pub over: &'static str,
+    pub types: &'static [&'static str],
+    pub key: Option<GeneratedExpr>,
+    pub value: Option<GeneratedExpr>,
+    pub from: Option<GeneratedExpr>,
+    pub field: &'static str,
+    pub before: bool,
+    pub after: bool,
+    pub all: bool,
+}
+
+#[allow(dead_code, unused_variables)]
+mod generated {
+    use super::{EachProgram, EntryProgram, Eval, GeneratedLookup, Program, Val, truth};
+    include!(concat!(env!("OUT_DIR"), "/lint_rules_gen.rs"));
+}
+
+pub(super) use generated::PROGRAMS;
+
+impl<'a> Eval<'_, 'a> {
+    pub(super) fn generated_text(&self, value: &Val<'a>) -> Cow<'a, str> {
+        self.text(value)
+    }
+    fn generated_field_path(&self, path: &[Seg]) -> Val<'a> {
+        self.resolve(path)
+    }
+
+    fn generated_variable(&mut self, index: usize) -> Val<'a> {
+        let Some(lets) = self.generated_lets else { return Val::Null; };
+        if self.vars.len() < lets.len() { self.vars.resize(lets.len(), None); }
+        if let Some(Some(value)) = self.vars.get(index) { return value.clone(); }
+        let Some(compute) = lets.get(index) else { return Val::Null; };
+        let spans = self.spans.clone();
+        let base = self.base;
+        let value = compute(self);
+        self.spans = spans;
+        self.base = base;
+        if let Some(slot) = self.vars.get_mut(index) { *slot = Some(value.clone()); }
+        value
+    }
+
+    fn generated_match(&self, name: &str, end: bool) -> Val<'a> {
+        self.spans.iter().find(|(known, _, _)| *known == name)
+            .map_or(Val::Null, |(_, start, stop)| Val::num(self.base + if end { *stop } else { *start }))
+    }
+
+    fn generated_compare(&self, op: &str, left: Val<'a>, right: Val<'a>) -> Val<'a> {
+        let answer = match op {
+            "eq" => self.same(&left, &right),
+            "ne" => !self.same(&left, &right),
+            _ if left.is_null() || right.is_null() => false,
+            _ => {
+                let (left, right) = (self.number(&left), self.number(&right));
+                match op { "lt" => left < right, "le" => left <= right, "gt" => left > right, "ge" => left >= right, _ => false }
+            }
+        };
+        Val::Bool(answer)
+    }
+
+    fn generated_in(&self, subject: Val<'a>, members: &[Val<'static>]) -> Val<'a> {
+        Val::Bool(members.iter().any(|member| self.same(&subject, member)))
+    }
+
+    fn generated_binary(&mut self, op: &str, left: GeneratedExpr, right: GeneratedExpr) -> Val<'a> {
+        let a = left(self);
+        let b = right(self);
+        match op {
+            "contains" => {
+                if let Val::Ancestors(leaf) = a {
+                    return Val::Bool(self.str_of(&b).is_some_and(|needle| self.records.ancestors(leaf).any(|kind| kind == needle)));
+                }
+                if self.records.is_list(&a) {
+                    return Val::Bool((0..self.records.list_len(&a)).any(|at| self.same(&self.records.list_item(&a, at), &b)));
+                }
+                Val::Bool(self.str_of(&a).zip(self.str_of(&b)).is_some_and(|(haystack, needle)| holds(haystack, needle)))
+            }
+            "starts" => Val::Bool(self.str_of(&a).zip(self.str_of(&b)).is_some_and(|(text, prefix)| text.starts_with(prefix))),
+            "sub" => if a.is_null() || b.is_null() { Val::Null } else { Val::Num(self.number(&a) - self.number(&b)) },
+            "index_of" => {
+                if self.records.is_list(&a) {
+                    Val::Num((0..self.records.list_len(&a)).find(|&at| self.same(&self.records.list_item(&a, at), &b)).map_or(-1, |at| at as i64))
+                } else { Val::Num(self.text(&a).find(self.text(&b).as_ref()).map_or(-1, |at| at as i64)) }
+            }
+            "nth" => {
+                let at = self.number(&b);
+                let len = self.records.list_len(&a) as i64;
+                let at = if at < 0 { len + at } else { at };
+                if at < 0 { Val::Null } else { self.records.list_item(&a, at as usize) }
+            }
+            "join" => {
+                let glue = self.text(&b);
+                let mut out = String::new();
+                for at in 0..self.records.list_len(&a) {
+                    if at > 0 { out.push_str(&glue); }
+                    out.push_str(&self.text(&self.records.list_item(&a, at)));
+                }
+                Val::Str(Cow::Owned(out))
+            }
+            "column" => if a.is_null() { Val::Null } else { Val::num(self.records.column_at(self.number(&a).max(0) as usize, self.number(&b).max(0) as usize)) },
+            "extend_left" | "skip_right" => self.generated_shift(op == "extend_left", &a, &b),
+            _ => unreachable!("build validates generated binary operator"),
+        }
+    }
+
+    fn generated_shift(&self, left: bool, position: &Val<'a>, chars: &Val<'a>) -> Val<'a> {
+        let mut at = self.number(position).max(0) as usize;
+        let chars = self.text(chars);
+        let bytes = self.line.as_bytes();
+        if left {
+            while at > self.line_start && bytes.get(at - self.line_start - 1).is_some_and(|byte| chars.as_bytes().contains(byte)) { at -= 1; }
+        } else {
+            while bytes.get(at.saturating_sub(self.line_start)).is_some_and(|byte| chars.as_bytes().contains(byte)) { at += 1; }
+        }
+        Val::num(at)
+    }
+
+    fn generated_unary(&mut self, op: &str, arg: GeneratedExpr) -> Val<'a> {
+        let value = arg(self);
+        match op {
+            "len" => match value {
+                Val::Str(_) => Val::num(self.str_of(&value).map_or(0, str::len)),
+                Val::Null => Val::Null,
+                list => Val::num(self.records.list_len(&list)),
+            },
+            "trim_end" => Val::Str(match self.text(&value) {
+                Cow::Borrowed(s) => Cow::Borrowed(s.trim_end_matches([' ', '\t'])),
+                Cow::Owned(s) => Cow::Owned(s.trim_end_matches([' ', '\t']).to_owned()),
+            }),
+            "words" => Val::Str(Cow::Owned(self.text(&value).replace('_', " "))),
+            "text_from" => {
+                let from = self.number(&value).max(0) as usize;
+                Val::Str(Cow::Borrowed(self.line.get(from.saturating_sub(self.line_start)..).unwrap_or("").trim_end_matches([' ', '\t'])))
+            }
+            "json_escape" => {
+                let quoted = serde_json::to_string(&*self.text(&value)).unwrap_or_default();
+                Val::Str(Cow::Owned(quoted[1..quoted.len() - 1].to_owned()))
+            }
+            "lower" => Val::Str(Cow::Owned(self.text(&value).to_lowercase())),
+            "nfc" => Val::Str(Cow::Owned(self.text(&value).nfc().collect())),
+            "fold" => Val::Str(Cow::Owned(self.text(&value).nfc().default_case_fold().nfc().collect())),
+            "fold_space" => Val::Str(Cow::Owned(fold_space_text(&self.text(&value)))),
+            "percent_decode" => {
+                let text = self.text(&value);
+                Val::Str(Cow::Owned(percent_decode(&text).unwrap_or_else(|| text.into_owned())))
+            }
+            "attribute_line" => Val::Bool(super::lines::valid_attribute_line(&self.text(&value))),
+            "quoted_list" | "plain_list" => {
+                let quoted = op == "quoted_list";
+                let len = self.records.list_len(&value);
+                let mut out = String::new();
+                for at in 0..len {
+                    if at > 0 { out.push_str(if at + 1 == len { if len == 2 { " and " } else { ", and " } } else { ", " }); }
+                    if quoted { out.push('"'); }
+                    out.push_str(&self.text(&self.records.list_item(&value, at)));
+                    if quoted { out.push('"'); }
+                }
+                Val::Str(Cow::Owned(out))
+            }
+            _ => unreachable!("build validates generated unary operator"),
+        }
+    }
+
+    fn generated_sequence(&mut self, op: &str, args: &[GeneratedExpr]) -> Val<'a> {
+        match op {
+            "add" => {
+                let mut sum = 0;
+                for arg in args {
+                    let value = arg(self);
+                    if value.is_null() { return Val::Null; }
+                    sum += self.number(&value);
+                }
+                Val::Num(sum)
+            }
+            "concat" => {
+                let mut out = String::new();
+                for arg in args { let value = arg(self); out.push_str(&self.text(&value)); }
+                Val::Str(Cow::Owned(out))
+            }
+            _ => unreachable!("build validates generated sequence operator"),
+        }
+    }
+
+    fn generated_slice(&mut self, text: GeneratedExpr, from: GeneratedExpr, to: Option<GeneratedExpr>) -> Val<'a> {
+        let text = text(self);
+        let text = self.text(&text);
+        let from = from(self);
+        let from = self.number(&from).max(0) as usize;
+        let to = match to { Some(to) => { let value = to(self); self.number(&value).max(0) as usize }, None => text.len() };
+        let range = from.min(text.len())..to.min(text.len());
+        Val::Str(match text {
+            Cow::Borrowed(s) => Cow::Borrowed(s.get(range).unwrap_or("")),
+            Cow::Owned(s) => Cow::Owned(s.get(range).unwrap_or("").to_owned()),
+        })
+    }
+
+    fn generated_scan(&mut self, op: &str, list: GeneratedExpr, test: GeneratedExpr, from: u64, field: &str) -> Val<'a> {
+        let list = list(self);
+        let before = self.item.take();
+        let mut count = 0;
+        let mut found = Val::Null;
+        for at in from as usize..self.records.list_len(&list) {
+            self.item = Some(self.records.list_item(&list, at));
+            if truth(&test(self)) {
+                count += 1;
+                found = self.item.clone().unwrap_or(Val::Null);
+                if op != "count" { break; }
+            }
+        }
+        self.item = before;
+        match op {
+            "some" => Val::Bool(count > 0),
+            "count" => Val::num(count),
+            "find" => if field.is_empty() { found } else { resolve_from(self.records, found, &path(field)) },
+            _ => unreachable!("build validates generated scan operator"),
+        }
+    }
+
+    fn generated_run(&self, name: &str) -> Val<'a> {
+        match name { "extensions" => self.records.extensions(), "id_extensions" => self.records.id_extensions(), _ => Val::Null }
+    }
+
+    fn generated_matches(&mut self, subject: GeneratedExpr, pattern: &Pattern, base: &str) -> Val<'a> {
+        let value = subject(self);
+        let Some(haystack) = self.str_of(&value) else { return Val::Bool(false); };
+        let base = base_path(base);
+        if pattern.strip_quotes && !haystack.contains('\n') {
+            let (start, end) = strip_quotes(haystack);
+            self.spans.clear();
+            self.spans.extend(pattern.groups.iter().map(|&(name, _)| (name, start, end)));
+            self.base = base.as_ref().map_or(0, |path| self.number(&self.resolve(path)).max(0) as usize);
+            return Val::Bool(true);
+        }
+        if !pattern.may_match(haystack) { return Val::Bool(false); }
+        let found = pattern.re.is_match(haystack);
+        if pattern.groups.is_empty() || !found { return Val::Bool(found); }
+        let Some(found) = pattern.re.captures(haystack) else { return Val::Bool(false); };
+        self.spans.clear();
+        for &(name, index) in &pattern.groups {
+            if let Some(span) = found.get(index) { self.spans.push((name, span.start(), span.end())); }
+        }
+        self.base = base.as_ref().map_or(0, |path| self.number(&self.resolve(path)).max(0) as usize);
+        Val::Bool(true)
+    }
+
+    fn generated_lookup(&mut self, lookup: GeneratedLookup) -> Val<'a> {
+        let over = match lookup.over {
+            "inline" => LookupOver::Inline,
+            "id" => LookupOver::Id,
+            "line" => LookupOver::Line,
+            _ => LookupOver::Block,
+        };
+        let record = |at| match over {
+            LookupOver::Block | LookupOver::Inline => Val::Rec(at),
+            LookupOver::Id => Val::IdRec(at),
+            LookupOver::Line => Val::Line(at),
+        };
+        let sought = lookup.value.map_or(Val::Null, |value| value(self));
+        let key = self.key_of(&sought);
+        let saved_item = self.item.take();
+        let saved_spans = self.spans.clone();
+        let mut found = Vec::new();
+        for (at, start) in self.records.lookup_records(over, lookup.types) {
+            self.item = Some(record(at));
+            let value = lookup.key.map_or(Val::Null, |key| key(self));
+            if self.key_of(&value) == key { found.push((start, at)); }
+        }
+        self.item = saved_item;
+        self.spans = saved_spans;
+        let field = if lookup.field.is_empty() { Box::default() } else { path(lookup.field) };
+        if lookup.all {
+            return Val::List(found.into_iter().map(|(_, at)| resolve_from(self.records, record(at), &field)).collect::<Vec<_>>().into());
+        }
+        let from = match lookup.from { Some(from) => from(self), None => self.records.subject_field(&self.subject, F::Start) };
+        let start = self.number(&from).max(0) as usize;
+        let side = if lookup.before { -1 } else { i8::from(lookup.after) };
+        pick(&found, start, side).map_or(Val::Null, |at| resolve_from(self.records, record(at), &field))
+    }
 }
 
 pub(super) fn truth(value: &Val<'_>) -> bool {

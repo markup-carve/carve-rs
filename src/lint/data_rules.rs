@@ -2,7 +2,7 @@
 #![allow(clippy::indexing_slicing, clippy::cast_possible_truncation)]
 
 use super::data_interpreter::{
-    Eval, Expr, F, Facts, Pattern, Scope, Val, entry_quick_tests, field_expr, held_literals, holds,
+    EachProgram, Eval, Expr, F, Facts, Pattern, Program, Scope, Val, entry_quick_tests, field_expr, held_literals, holds,
     pattern, quick_rejects, quick_tests,
 };
 use super::data_model::{LineRec, Node, Records, Subject};
@@ -67,6 +67,7 @@ struct Rule {
     json: &'static str,
     value: OnceLock<&'static Value>,
     body: OnceLock<Body>,
+    program: &'static Program,
 }
 
 impl Rule {
@@ -216,8 +217,8 @@ fn compiled() -> &'static Compiled {
     static COMPILED: OnceLock<Compiled> = OnceLock::new();
     COMPILED.get_or_init(|| {
         let rules: Vec<Rule> = generated::RULES
-            .iter()
-            .map(|&(id, over, types, verbatim, json)| Rule {
+            .iter().enumerate()
+            .map(|(index, &(id, over, types, verbatim, json))| Rule {
                 id,
                 over: match over {
                     Some("block") => Over::Block,
@@ -230,6 +231,7 @@ fn compiled() -> &'static Compiled {
                 json,
                 value: OnceLock::new(),
                 body: OnceLock::new(),
+                program: &super::data_interpreter::PROGRAMS[index],
             })
             .collect();
         let text_rules: Vec<&Rule> = rules
@@ -267,15 +269,16 @@ fn report(
     out: &mut Vec<Diagnostic>,
     path: &dyn Fn() -> String,
 ) {
-    for (at, entry) in rule.entries.iter().enumerate() {
+    for (at, entry) in rule.program.entries.iter().enumerate() {
         if at < 64 && open & (1 << at) == 0 {
             continue;
         }
-        if !entry.when.as_ref().is_none_or(|when| eval.test(when)) {
+        if !entry.when.is_none_or(|when| super::data_interpreter::truth(&when(eval))) {
             continue;
         }
-        let start = eval.offset(entry.own_start.as_ref().or(entry.start));
-        let end = eval.offset(entry.own_end.as_ref().or(entry.end));
+        let offset = |eval: &mut Eval<'_, '_>, f: Option<super::data_interpreter::GeneratedExpr>| f.map_or(0, |f| match f(eval) { Val::Num(n) => n.max(0) as usize, _ => 0 });
+        let start = offset(eval, entry.start.or(rule.program.range_start));
+        let end = offset(eval, entry.end.or(rule.program.range_end));
         let source = eval.records.positions();
         if start > end || end > source.text().len() {
             return;
@@ -283,7 +286,7 @@ fn report(
         let values: Vec<(&str, std::borrow::Cow<'_, str>)> = entry
             .values
             .iter()
-            .map(|(key, expression)| (*key, eval.string(expression)))
+            .map(|(key, expression)| (*key, { let value = expression(eval); eval.generated_text(&value) }))
             .collect();
         let refs: Vec<(&str, &str)> = values
             .iter()
@@ -291,7 +294,7 @@ fn report(
             .collect();
         let mut diagnostic = Diagnostic::nth(
             rule.id,
-            entry.message,
+            entry.message as usize,
             &refs,
             None,
             Some(source.pos(start, end)),
@@ -332,15 +335,16 @@ fn run_rule<'a>(
         line: line.text,
         line_start: line.start,
         lets: &rule.lets,
+        generated_lets: Some(rule.program.lets),
         vars: Vec::new(),
         item: None,
         spans: Vec::new(),
         base: 0,
     };
-    if !rule.when.as_ref().is_none_or(|when| eval.test(when)) {
+    if !rule.program.when.is_none_or(|when| super::data_interpreter::truth(&when(&mut eval))) {
         return;
     }
-    let Some(each) = &rule.each else {
+    let Some(each) = &rule.program.each else {
         report(rule, open, &mut eval, out, path);
         return;
     };
@@ -351,17 +355,18 @@ fn run_rule<'a>(
 fn run_each(
     rule: &'static Rule,
     open: u64,
-    each: &Each,
+    each: &EachProgram,
     eval: &mut Eval<'_, '_>,
     out: &mut Vec<Diagnostic>,
     path: &dyn Fn() -> String,
 ) {
-    let subject = eval.value(&each.subject);
+    let subject = (each.subject)(eval);
     let Val::Str(text) = subject else {
         return;
     };
-    let base = eval.offset(each.base.as_ref());
-    if let Some((mark, strict)) = each.pairs {
+    let base = match (each.base)(eval) { Val::Num(n) => n.max(0) as usize, _ => 0 };
+    if each.kind == "pairs" {
+        let (mark, strict) = (each.pattern, each.strict);
         for pair in pairs::scan(&text, mark, strict) {
             eval.spans.clear();
             eval.spans.extend(pair);
@@ -370,7 +375,7 @@ fn run_each(
         }
         return;
     }
-    let Some(pattern) = &each.pattern else {
+    let Some(pattern) = rule.each.as_ref().and_then(|each| each.pattern.as_ref()) else {
         return;
     };
     if let Some(branches) = &pattern.branches {
