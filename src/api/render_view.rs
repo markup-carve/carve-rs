@@ -75,7 +75,7 @@ impl Carve {
 }
 
 /// The slot order is the same order used by the generated AST child walker.
-fn slot_rows() -> &'static Value {
+pub(crate) fn slot_rows() -> &'static Value {
     static ROWS: OnceLock<Value> = OnceLock::new();
     ROWS.get_or_init(|| {
         serde_json::from_str(include_str!("../../spec-data/node-slots.json")).unwrap_or_default()

@@ -134,6 +134,31 @@ fn supplied_document_metadata_expands_in_the_render_view() {
 }
 
 #[test]
+fn document_metadata_uses_follow_declared_slot_order_at_the_budget() {
+    let parsed = api::parse("{$v}: X\n\nA\n", &Options::default()).unwrap();
+    let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+    tree["metadata"] = json!({
+        "subtitle": [{ "type": "snippet_use", "name": "v", "mode": "inline" }],
+        "title": [{ "type": "snippet_use", "name": "v", "mode": "inline" }]
+    });
+    let supplied = api::decode_tree(&tree.to_string()).unwrap();
+    let view = carve::snippet::with_limits(
+        carve::snippet::Limits {
+            nodes: Some(1),
+            ..Default::default()
+        },
+        || {
+            Carve::new()
+                .render_view_tree(&supplied, &Options::default())
+                .unwrap()
+        },
+    );
+    assert_eq!(view["metadata"]["title"][0]["value"], "X");
+    assert_eq!(view["metadata"]["subtitle"][0]["value"], "{{ $v }}");
+    assert!(view["metadata"]["subtitle"][0].get("origin").is_none());
+}
+
+#[test]
 fn include_caption_and_metadata_expand_in_the_render_view() {
     let source = "{$v}: X\n\n{{ a.txt @code }}\n^ {{ $v }}\n";
     let parsed = api::parse(source, &Options::default()).unwrap();

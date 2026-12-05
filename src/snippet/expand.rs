@@ -759,6 +759,30 @@ impl<'a> Pass<'a, '_> {
         }
     }
 
+    fn walk_json_path(&mut self, value: &mut Value, path: &[&str]) {
+        let Some((head, tail)) = path.split_first() else {
+            self.walk_json(value);
+            return;
+        };
+        if *head == "*" {
+            match value {
+                Value::Array(items) => {
+                    for item in items {
+                        self.walk_json_path(item, tail);
+                    }
+                }
+                Value::Object(fields) => {
+                    for item in fields.values_mut() {
+                        self.walk_json_path(item, tail);
+                    }
+                }
+                _ => {}
+            }
+        } else if let Some(next) = value.get_mut(*head) {
+            self.walk_json_path(next, tail);
+        }
+    }
+
     #[allow(clippy::mut_mut)] // a list with a use is rebuilt into a new arena slice
     fn walk_list(&mut self, list: &mut &'a mut [Node<'a>]) {
         if !list.iter().any(|n| matches!(n, Node::SnippetUse(_))) {
@@ -792,23 +816,37 @@ impl<'a> Pass<'a, '_> {
                 if let Some(caption) = &mut i.caption {
                     self.walk_node(caption);
                 }
-                self.walk_json_field(&mut i.metadata);
+                self.walk_json_field(&mut i.metadata, "include", "metadata");
             }
-            _ => n.for_each_slot_mut(&mut |slot| match slot {
-                SlotMut::List(l) => self.walk_list(l),
-                SlotMut::One(c) => self.walk_node(c),
-                SlotMut::Json(field) => self.walk_json_field(field),
-            }),
+            _ => {
+                let ty = n.type_name();
+                n.for_each_slot_mut(&mut |slot| match slot {
+                    SlotMut::List(l) => self.walk_list(l),
+                    SlotMut::One(c) => self.walk_node(c),
+                    SlotMut::Json(field, root) => self.walk_json_field(field, ty, root),
+                });
+            }
         }
     }
 
-    fn walk_json_field(&mut self, field: &mut Option<&'a Value>) {
+    fn walk_json_field(&mut self, field: &mut Option<&'a Value>, ty: &str, root: &str) {
         if !self.settings.origins {
             return;
         }
         if let Some(value) = field.as_ref() {
             let mut copy = (**value).clone();
-            self.walk_json(&mut copy);
+            let rows = crate::api::render_view::slot_rows();
+            let slots = rows.get("nodes").and_then(|nodes| nodes.get(ty));
+            for path in slots.and_then(Value::as_array).into_iter().flatten() {
+                let Some(path) = path.as_str().and_then(|path| path.strip_prefix(root)) else {
+                    continue;
+                };
+                let Some(path) = path.strip_prefix('.') else {
+                    continue;
+                };
+                let parts: Vec<_> = path.split('.').collect();
+                self.walk_json_path(&mut copy, &parts);
+            }
             *field = Some(self.arena.alloc(copy));
         }
     }
@@ -894,7 +932,7 @@ pub(crate) fn expand<'a>(
         origin: None,
     };
     pass.walk_list(&mut doc.children);
-    pass.walk_json_field(&mut doc.metadata);
+    pass.walk_json_field(&mut doc.metadata, "document", "metadata");
     let mut side = pass.side;
     side.budget = Some(pass.budget);
     side.included_defs = included_defs;
@@ -1235,7 +1273,7 @@ fn refuse_node<'a>(
         _ => n.for_each_slot_mut(&mut |slot| match slot {
             SlotMut::List(l) => refuse_list(l, arena, authored, false, found),
             SlotMut::One(c) => refuse_node(c, arena, authored, false, found),
-            SlotMut::Json(_) => {}
+            SlotMut::Json(..) => {}
         }),
     }
 }

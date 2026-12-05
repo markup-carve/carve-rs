@@ -917,7 +917,7 @@ fn walk_bodies(
                 let field = rust_ident(root);
                 let _ = writeln!(
                     lists,
-                    "                if n.{field}.is_some() {{ f(crate::ast::SlotMut::Json(&mut n.{field})); }}"
+                    "                if n.{field}.is_some() {{ f(crate::ast::SlotMut::Json(&mut n.{field}, \"{root}\")); }}"
                 );
             }
             continue;
