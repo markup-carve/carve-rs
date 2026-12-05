@@ -1,6 +1,11 @@
 //! Extension declarations accepted by the tree reader.
 
-use super::*;
+use super::{TreeError, reader};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+static CATALOG: OnceLock<Value> = OnceLock::new();
 
 pub(crate) fn extension_names(root: &Value) -> Result<HashMap<String, Value>, TreeError> {
     extension_names_with(root, &[])
@@ -74,7 +79,6 @@ fn known_extension(
     }) {
         return true;
     }
-    static CATALOG: OnceLock<Value> = OnceLock::new();
     let catalog = CATALOG.get_or_init(|| {
         serde_json::from_str(include_str!("../../spec-data/extensions.json")).unwrap_or(Value::Null)
     });

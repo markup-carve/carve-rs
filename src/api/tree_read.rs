@@ -1,6 +1,6 @@
 //! Public tree reader calls with host extension declarations.
 
-use super::*;
+use super::{Error, Tree, Value, deep_json, extension};
 
 /// `decodeTree`: reads the JSON text of a 2.0 tree or envelope (C2-A-188).
 ///
