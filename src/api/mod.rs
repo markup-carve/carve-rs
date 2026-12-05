@@ -69,6 +69,8 @@ pub use crate::ast::owned::Document;
 /// The node types of the owned 2.0 tree (`ast.md`), generated from
 /// `data/ast-schema.json`.
 pub mod ast {
+    /// A borrowed arena node supplied to a typed extension renderer.
+    pub use crate::ast::Node as ArenaNode;
     pub use crate::ast::Pos;
     pub use crate::ast::owned::*;
     pub use crate::ast::{

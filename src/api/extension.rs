@@ -161,6 +161,21 @@ impl RenderContext<'_> {
         self.attributes_styled_on(node, Vec::new(), None)
     }
 
+    /// Writes the attributes of an arena node without a JSON conversion.
+    #[must_use]
+    pub fn attributes_node(&self, node: &crate::ast::Node<'_>) -> String {
+        use crate::html::attrs::{El, Filter};
+        let mut element = El::new(node.attrs(), None);
+        if self.block && self.host.opts.source_lines {
+            element.source_line = node.pos().map(|pos| pos.start_line);
+        }
+        element.write(Filter {
+            roundtrip: self.host.opts.roundtrip,
+            policy: Some(&self.host.opts.url_policy),
+            id_prefix: &self.host.opts.id_prefix,
+        })
+    }
+
     /// Node attributes on an element eligible for a named `name` property.
     pub(crate) fn attributes_on(&self, node: &Value, element: &'static str) -> String {
         self.attributes_styled_on(node, Vec::new(), Some(element))
@@ -265,12 +280,11 @@ pub trait Renderer: Send + Sync {
     /// `extension-renderer-failed` (C2-X-050).
     fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error>;
 
-    /// The typed form of [`Renderer::render`] for engine renderers, with the
-    /// same result; `None` renders the node's JSON value instead.
-    #[doc(hidden)]
+    /// The typed form of [`Renderer::render`]. Returning `None` invokes the
+    /// compatibility renderer with a JSON value instead.
     fn render_typed(
         &self,
-        _node: &crate::ast::Node<'_>,
+        _node: &super::ast::ArenaNode<'_>,
         _cx: &RenderContext<'_>,
     ) -> Option<Result<String, Error>> {
         None
@@ -808,6 +822,7 @@ impl crate::html::ExtensionHook for Host<'_> {
     ) -> Option<Option<Result<String, ()>>> {
         let (name, version) = match node {
             crate::ast::Node::BlockExtension(e) => (e.name, Some(e.version)),
+            crate::ast::Node::InlineExtension(e) => (e.name, e.version),
             _ => return None,
         };
         let standard =
