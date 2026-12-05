@@ -94,3 +94,22 @@ fn attribute_mapping_covers_reference_tokens_and_named_elements() {
     }
     assert_eq!(prefix_value("u-", "name", "config", Some("p")), "config");
 }
+
+#[test]
+fn standard_wikilink_uses_the_same_mapping() {
+    use carve::api::{Carve, extensions};
+    let mut host = Carve::new();
+    host.register(extensions::wikilinks(
+        extensions::WikilinksOptions::default(),
+    ))
+    .unwrap();
+    let mut options = Options::default();
+    options.id_prefix = "u-".into();
+    let got = host
+        .render(":wiki[#config]{name=cookie}\n", &options)
+        .unwrap();
+    assert_eq!(
+        got,
+        "<p><a href=\"#u-config\" class=\"wikilink\" data-wikilink=\"\" name=\"u-cookie\">#config</a></p>"
+    );
+}
