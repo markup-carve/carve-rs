@@ -6,7 +6,7 @@ use serde_json::Value;
 #[test]
 fn xref_display_readiness_cases() {
     let cases: Vec<Value> =
-        serde_json::from_str(include_str!("../data/xref_display_6807.json")).expect("cases");
+        serde_json::from_str(include_str!("data/xref_display_6807.json")).expect("cases");
     for case in cases {
         let id = case["id"].as_str().expect("case id");
         let tree = decode_tree(&case["tree"].to_string()).expect(id);
@@ -32,7 +32,7 @@ fn xref_display_readiness_cases() {
 #[test]
 fn duplicate_target_and_captionless_panel_follow_first_target_and_empty_title() {
     let cases: Vec<Value> =
-        serde_json::from_str(include_str!("../data/xref_display_6807.json")).expect("cases");
+        serde_json::from_str(include_str!("data/xref_display_6807.json")).expect("cases");
     let mut duplicate = cases[1]["tree"].clone();
     duplicate["children"]
         .as_array_mut()

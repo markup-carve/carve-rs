@@ -21,4 +21,3 @@ mod html_span_edges_7454;
 mod html_text_span_7333;
 mod render_loss_included_by_4862;
 mod svg_sanitize;
-mod xref_display_6807;
