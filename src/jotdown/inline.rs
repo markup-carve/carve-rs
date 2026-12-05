@@ -856,6 +856,27 @@ impl<'s> Parser<'s> {
                 if e_opener == self.events.len() - 1
                     && !matches!(opener, Opener::Link { .. } | Opener::Span { .. })
                 {
+                    let between = &self.input.src
+                        [self.events[e_opener].span.end..self.input.span.start];
+                    if only_comments(between) {
+                        self.truncate_openers(o);
+                        if let DelimEventKind::Quote(ty) = DelimEventKind::from(opener) {
+                            self.events[e_opener].kind = EventKind::Atom(Quote {
+                                ty,
+                                left: true,
+                                paired: true,
+                            });
+                            return Some(self.push(EventKind::Atom(Quote {
+                                ty,
+                                left: false,
+                                paired: true,
+                            })));
+                        }
+                        self.events.truncate(e_attr);
+                        // Keep a zero-width event so the hub does not mistake the
+                        // following space for a space after a leading comment.
+                        return Some(self.push(EventKind::Atom(Escape)));
+                    }
                     // empty container
                     return None;
                 }
@@ -1452,6 +1473,19 @@ impl Opener {
 }
 
 const OPENER_CLASSES: usize = 17;
+
+/// A comment does not provide content for a paired inline delimiter.
+fn only_comments(mut source: &str) -> bool {
+    let mut found = false;
+    while let Some(rest) = source.trim_start().strip_prefix("{%") {
+        let Some((_, tail)) = rest.split_once("%}") else {
+            return false;
+        };
+        found = true;
+        source = tail;
+    }
+    found && source.trim().is_empty()
+}
 
 /// The class of the openers a token closes, the inverse of `Opener::class`.
 fn closer_class(kind: lex::Kind) -> Option<usize> {
