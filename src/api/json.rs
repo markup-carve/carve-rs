@@ -303,6 +303,7 @@ fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
         return Ok(
             json!({ "tree": tree_value(&super::decode_tree_with(text, super::TreeReadOptions {
             annotations: req.get("annotations"),
+            ..super::TreeReadOptions::default()
         })?) }),
         );
     }
@@ -314,6 +315,7 @@ fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
                 &tree,
                 super::TreeReadOptions {
                     annotations: req.get("annotations"),
+                    ..super::TreeReadOptions::default()
                 },
             )?;
             json!({})
@@ -659,7 +661,10 @@ fn apply_patch_call(req: &Value) -> Result<Value, Error> {
     let patched = super::apply_patch(
         &tree(req)?,
         super::patch::operations(req.get("patch"))?,
-        fingerprint,
+        super::PatchOptions {
+            fingerprint,
+            ..super::PatchOptions::default()
+        },
     )?;
     Ok(json!({ "tree": tree_value(&patched) }))
 }

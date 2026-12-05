@@ -159,7 +159,8 @@ fn diff_then_apply_gives_the_second_tree() {
                 api::parse(y, &Options::default()).unwrap(),
             );
             let patch = api::diff_tree(&a, &b);
-            let got = api::apply_patch(&a, &patch, Some(&api::tree_fingerprint(&a))).unwrap();
+            let fingerprint = api::tree_fingerprint(&a);
+            let got = api::apply_patch(&a, &patch, Some(fingerprint.as_str())).unwrap();
             let want: Value = serde_json::from_str(&api::encode_tree(&b)).unwrap();
             let got: Value = serde_json::from_str(&api::encode_tree(&got)).unwrap();
             assert_eq!(got, want, "{x:?} -> {y:?}");

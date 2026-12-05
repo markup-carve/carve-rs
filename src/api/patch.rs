@@ -2,7 +2,7 @@
 //! addressed with RFC 6901 pointers as diagnostics are, and the fingerprints
 //! that bind a patch to the tree it was made against (carve-js#5075).
 
-use super::{Error, Tree};
+use super::{Error, Tree, TreeReadOptions};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -34,12 +34,20 @@ pub fn diff_tree(a: &Tree, b: &Tree) -> Vec<Value> {
 
 /// Applies a JSON Patch to the encoded tree and decodes the result.
 ///
+/// Pass [`PatchOptions`] to supply extension declarations for the result.
+/// An `Option<&str>` fingerprint is accepted as a shorthand.
+///
 /// # Errors
 ///
 /// [`Error::Patch`] when `fingerprint` is not that of `tree`, an operation
 /// fails, or the result is no tree of contract 2.0. `tree` is not changed.
-pub fn apply_patch(tree: &Tree, patch: &[Value], fingerprint: Option<&str>) -> Result<Tree, Error> {
-    if let Some(want) = fingerprint {
+pub fn apply_patch<'a>(
+    tree: &Tree,
+    patch: &[Value],
+    options: impl Into<PatchOptions<'a>>,
+) -> Result<Tree, Error> {
+    let options = options.into();
+    if let Some(want) = options.fingerprint {
         let actual = tree_fingerprint(tree);
         if actual != want {
             return Err(refuse(
@@ -52,7 +60,7 @@ pub fn apply_patch(tree: &Tree, patch: &[Value], fingerprint: Option<&str>) -> R
     for (index, operation) in patch.iter().enumerate() {
         root = apply_operation(root, operation, index)?;
     }
-    super::decode_tree(&root.to_string()).map_err(|e| match e {
+    super::decode_tree_with(&root.to_string(), options.read).map_err(|e| match e {
         Error::Tree(t) => {
             let (at, why) = match &t {
                 crate::reader::TreeError::Json(r) => (String::new(), r.clone()),
@@ -66,6 +74,25 @@ pub fn apply_patch(tree: &Tree, patch: &[Value], fingerprint: Option<&str>) -> R
         }
         other => other,
     })
+}
+
+/// Reader settings for the result of a tree patch.
+#[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct PatchOptions<'a> {
+    /// Expected fingerprint of the input tree.
+    pub fingerprint: Option<&'a str>,
+    /// Declarations and sidecars supplied to the result reader.
+    pub read: TreeReadOptions<'a>,
+}
+
+impl<'a> From<Option<&'a str>> for PatchOptions<'a> {
+    fn from(fingerprint: Option<&'a str>) -> Self {
+        Self {
+            fingerprint,
+            ..Self::default()
+        }
+    }
 }
 
 fn wire(tree: &Tree) -> Result<Value, Error> {

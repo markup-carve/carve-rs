@@ -49,6 +49,23 @@ In 0.1, `carve::profile` was the profile filter: the `Profile` type and the link
 
 ## Rust API changes in 0.2.x (carve-rs#5474)
 
+Tree decoding, validation, and patching now accept one set of host extension declarations. A custom required extension must match the registered name, version, and slot order. Use the existing `TreeReadOptions` on decode and validate, and `PatchOptions::read` on patch. A call without custom extensions can still use the default reader.
+
+```rust
+// Before: a custom required extension was refused by the reader.
+let tree = api::decode_tree(&json)?;
+let patched = api::apply_patch(&tree, &patch, None)?;
+
+// After: register the same declarations for each read boundary.
+let mut read = api::TreeReadOptions::default();
+read.extensions = &declarations;
+let tree = api::decode_tree_with(&json, read)?;
+api::validate_tree_with(&tree, read)?;
+let mut patch_options = api::PatchOptions::default();
+patch_options.read = read;
+let patched = api::apply_patch(&tree, &patch, patch_options)?;
+```
+
 `migrate_tree` now returns the full `Migrated` result and takes `MigrateOptions`. For an input envelope, `envelope` is present; diagnostics and layout remain available.
 
 ```rust

@@ -11,10 +11,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 mod annotations;
+mod declarations;
 mod identity;
 mod registered;
 mod schema;
 pub(crate) use annotations::check_annotations;
+use declarations::extension_names_with;
 
 /// A refused supplied tree, with its JSON path and the gate that refused it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -389,27 +391,37 @@ fn schema_include(node: &Value, path: &str) -> Result<(), TreeError> {
 ///
 /// A typed syntax, schema, reader or owned-type error.
 pub fn read_tree_json(input: &str) -> Result<ReadTree, TreeError> {
+    read_tree_json_with(input, &[])
+}
+
+pub(crate) fn read_tree_json_with(
+    input: &str,
+    extensions: &[crate::api::extension::ExtensionDeclaration],
+) -> Result<ReadTree, TreeError> {
     check_json_depth(input)?;
     // wasm32 targets have no threads; the default stack of the host applies.
     if cfg!(target_family = "wasm") {
-        return read_tree_json_inner(input);
+        return read_tree_json_inner(input, extensions);
     }
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(128 * 1024 * 1024)
-            .spawn_scoped(scope, || read_tree_json_inner(input))
+            .spawn_scoped(scope, || read_tree_json_inner(input, extensions))
             .map_err(|e| TreeError::Json(e.to_string()))?
             .join()
             .map_err(|_| TreeError::Json("tree decoding failed".into()))?
     })
 }
 
-fn read_tree_json_inner(input: &str) -> Result<ReadTree, TreeError> {
+fn read_tree_json_inner(
+    input: &str,
+    extensions: &[crate::api::extension::ExtensionDeclaration],
+) -> Result<ReadTree, TreeError> {
     let mut parser = serde_json::Deserializer::from_str(input);
     parser.disable_recursion_limit();
     let value = Value::deserialize(&mut parser).map_err(|e| TreeError::Json(e.to_string()))?;
     parser.end().map_err(|e| TreeError::Json(e.to_string()))?;
-    read_tree_value_inner(value, Some(input.len()))
+    read_tree_value_inner(value, Some(input.len()), extensions)
 }
 
 pub(crate) fn check_json_depth(input: &str) -> Result<(), TreeError> {
@@ -436,12 +448,12 @@ pub(crate) fn lost_number(path: &str) -> TreeError {
 pub fn read_tree_value(value: Value) -> Result<ReadTree, TreeError> {
     check_depth(&value)?;
     if cfg!(target_family = "wasm") {
-        return read_tree_value_inner(value, None);
+        return read_tree_value_inner(value, None, &[]);
     }
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(128 * 1024 * 1024)
-            .spawn_scoped(scope, move || read_tree_value_inner(value, None))
+            .spawn_scoped(scope, move || read_tree_value_inner(value, None, &[]))
             .map_err(|e| TreeError::Json(e.to_string()))?
             .join()
             .map_err(|_| TreeError::Json("tree decoding failed".into()))?
@@ -451,6 +463,7 @@ pub fn read_tree_value(value: Value) -> Result<ReadTree, TreeError> {
 fn read_tree_value_inner(
     mut value: Value,
     json_bytes: Option<usize>,
+    extensions: &[crate::api::extension::ExtensionDeclaration],
 ) -> Result<ReadTree, TreeError> {
     check_depth(&value)?;
     if !replace_nul(&mut value) {
@@ -461,7 +474,7 @@ fn read_tree_value_inner(
     schema::validate(&value, definitions()?)?;
     let wire = value.clone();
     if let Some(document) = value.get("document") {
-        envelope(&value)?;
+        envelope(&value, extensions)?;
         if value.get("astVersion") != document.get("astVersion") {
             return Err(reader(
                 "/document/astVersion",
@@ -473,7 +486,7 @@ fn read_tree_value_inner(
         value = inside;
     }
     check_schema(&value)?;
-    check_reader(&value)?;
+    check_reader(&value, extensions)?;
     value.as_object_mut().map(|m| m.remove("type"));
     let mut document: owned::Document =
         serde_json::from_value(value).map_err(|e| TreeError::Decode {
@@ -538,8 +551,11 @@ pub(crate) fn lift_envelope_declarations(document: &mut Value, external: Option<
     }
 }
 
-fn envelope(value: &Value) -> Result<(), TreeError> {
-    extension_names(value)?;
+fn envelope(
+    value: &Value,
+    extensions: &[crate::api::extension::ExtensionDeclaration],
+) -> Result<(), TreeError> {
+    extension_names_with(value, extensions)?;
     fields_only(
         value,
         "",
@@ -681,8 +697,11 @@ fn check_known_types(root: &Value) -> Result<(), TreeError> {
     Ok(())
 }
 
-fn check_reader(root: &Value) -> Result<(), TreeError> {
-    let declarations = extension_names(root)?;
+fn check_reader(
+    root: &Value,
+    extensions: &[crate::api::extension::ExtensionDeclaration],
+) -> Result<(), TreeError> {
+    let declarations = extension_names_with(root, extensions)?;
     identity::check(root, &declarations)?;
     check_annotation_ids(root)?;
     check_unqualified_depth(root)?;
@@ -982,69 +1001,6 @@ fn check_annotation_ids(root: &Value) -> Result<(), TreeError> {
         }
     }
     Ok(())
-}
-
-pub(crate) fn extension_names(root: &Value) -> Result<HashMap<String, Value>, TreeError> {
-    let mut names = HashMap::new();
-    for (i, decl) in root["extensions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        let name = decl["name"].as_str().unwrap_or("");
-        if names.insert(name.to_string(), decl.clone()).is_some() {
-            return Err(reader(
-                &format!("/extensions/{i}"),
-                "duplicate extension declaration",
-            ));
-        }
-        if decl["required"].as_bool() == Some(true) && !known_extension(decl) {
-            return Err(reader(
-                &format!("/extensions/{i}"),
-                "unknown required extension",
-            ));
-        }
-        if name == "carve.identity"
-            && decl["version"] == "1"
-            && (decl["required"] != false
-                || decl["slots"]
-                    .as_array()
-                    .is_none_or(|slots| !slots.is_empty()))
-        {
-            return Err(reader(
-                "/extensions",
-                "carve.identity version 1 must be optional and have no slots",
-            ));
-        }
-        if name == "carve.range"
-            && decl["version"] == "1"
-            && (decl["required"] != false
-                || decl["slots"]
-                    .as_array()
-                    .is_none_or(|slots| !slots.is_empty()))
-        {
-            return Err(reader(
-                "/extensions",
-                "carve.range version 1 must be optional and have no slots",
-            ));
-        }
-    }
-    Ok(names)
-}
-
-fn known_extension(declaration: &Value) -> bool {
-    static CATALOG: OnceLock<Value> = OnceLock::new();
-    let catalog = CATALOG.get_or_init(|| {
-        serde_json::from_str(include_str!("../spec-data/extensions.json")).unwrap_or(Value::Null)
-    });
-    catalog["extensions"].as_array().is_some_and(|rows| {
-        rows.iter().any(|row| {
-            declaration["name"] == row["name"]
-                && declaration["version"] == row["version"]
-                && declaration["slots"] == row["slotOrder"]
-        })
-    })
 }
 
 fn check_object(

@@ -1,6 +1,6 @@
 //! C2-A-203, C2-A-207 and C2-A-214 annotation-range sidecar checks.
 
-use super::{TreeError, check_opaque, extension_names, reader, schema};
+use super::{TreeError, check_opaque, extension_names_with, reader, schema};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -151,9 +151,10 @@ fn check_range_data(
 fn checked_ranges<'a>(
     root: &Value,
     annotations: &'a Value,
+    extensions: &[crate::api::extension::ExtensionDeclaration],
 ) -> Result<HashMap<&'a str, &'a Value>, TreeError> {
     schema::validate(annotations, sidecar_schema()?)?;
-    let declarations = extension_names(root)?;
+    let declarations = extension_names_with(root, extensions)?;
     let mut ranges = HashMap::new();
     for (index, range) in annotations["ranges"]
         .as_array()
@@ -259,7 +260,11 @@ fn check_bindings(root: &Value, ranges: &HashMap<&str, &Value>) -> Result<(), Tr
 }
 
 /// Checks the supplied range schema and its binding to the already accepted tree.
-pub(crate) fn check_annotations(root: &Value, annotations: &Value) -> Result<(), TreeError> {
-    let ranges = checked_ranges(root, annotations)?;
+pub(crate) fn check_annotations(
+    root: &Value,
+    annotations: &Value,
+    extensions: &[crate::api::extension::ExtensionDeclaration],
+) -> Result<(), TreeError> {
+    let ranges = checked_ranges(root, annotations, extensions)?;
     check_bindings(root, &ranges)
 }

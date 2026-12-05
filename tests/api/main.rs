@@ -2,6 +2,7 @@
 mod api;
 mod api_extensions;
 mod api_migration_5474;
+mod api_registry_5474;
 mod api_spoiler_selection;
 mod api_standard;
 mod api_std_blocks;
