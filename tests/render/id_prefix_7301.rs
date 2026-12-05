@@ -46,6 +46,17 @@ fn invalid_prefix_is_refused_by_json_boundary() {
 }
 
 #[test]
+fn invalid_prefix_is_refused_by_typed_api() {
+    let mut options = Options::default();
+    options.id_prefix = "bad%".into();
+    let error = carve::api::render("= H\n", &options).unwrap_err();
+    assert!(error.to_string().contains("idPrefix"), "{error}");
+    let tree = carve::api::parse("= H\n", &Options::default()).unwrap();
+    let error = carve::api::render_tree(&tree, &options).unwrap_err();
+    assert!(error.to_string().contains("idPrefix"), "{error}");
+}
+
+#[test]
 fn non_html_json_exports_refuse_the_option() {
     for target in ["markdown", "plain", "ansi"] {
         let req =

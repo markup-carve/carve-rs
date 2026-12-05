@@ -212,15 +212,7 @@ fn set_named_option(
         let value = value
             .as_str()
             .ok_or_else(|| Error::option(name, "not text"))?;
-        if !value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
-        {
-            return Err(Error::option(
-                name,
-                "contains a character outside ASCII letters, digits, hyphens, underscores, dots and tildes",
-            ));
-        }
+        valid_id_prefix(value)?;
         out.options.id_prefix = value.to_string();
         return Ok(());
     }
@@ -234,6 +226,24 @@ fn set_named_option(
         ));
     }
     set(out, name, value)
+}
+
+fn valid_id_prefix(value: &str) -> Result<(), Error> {
+    if value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
+    {
+        Ok(())
+    } else {
+        Err(Error::option(
+            "idPrefix",
+            "contains a character outside ASCII letters, digits, hyphens, underscores, dots and tildes",
+        ))
+    }
+}
+
+pub(crate) fn validate_id_prefix(opts: &Options) -> Result<(), Error> {
+    valid_id_prefix(&opts.id_prefix)
 }
 
 /// The engine options of `importDocument` outside `data/options.json`.
