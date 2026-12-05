@@ -87,11 +87,41 @@ fn generated_diff_render_comparison() {
     };
     let text = std::fs::read_to_string(path).unwrap();
     let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
-    let opts = Options::default();
     let mut failures = Vec::new();
     for (index, row) in rows.iter().enumerate() {
-        let old = api::parse(row["old"].as_str().unwrap(), &opts).unwrap();
-        let next = api::parse(row["next"].as_str().unwrap(), &opts).unwrap();
+        let old = api::parse(row["old"].as_str().unwrap(), &Options::default()).unwrap();
+        let next = api::parse(row["next"].as_str().unwrap(), &Options::default()).unwrap();
+        let mut opts = Options::default();
+        if let Some(value) = row
+            .pointer("/options/sections")
+            .and_then(serde_json::Value::as_bool)
+        {
+            opts.sections = value;
+        }
+        if let Some(value) = row
+            .pointer("/options/rawHtml")
+            .and_then(serde_json::Value::as_bool)
+        {
+            opts.raw_html = value;
+        }
+        if let Some(value) = row
+            .pointer("/options/roundtrip")
+            .and_then(serde_json::Value::as_bool)
+        {
+            opts.roundtrip = value;
+        }
+        if let Some(value) = row
+            .pointer("/options/sourceLines")
+            .and_then(serde_json::Value::as_bool)
+        {
+            opts.source_lines = value;
+        }
+        if let Some(value) = row
+            .pointer("/options/smartTypography")
+            .and_then(serde_json::Value::as_bool)
+        {
+            opts.smart_typography = value;
+        }
         let actual = api::render_diff(&old, &next, &opts).unwrap();
         if actual != row["expected"].as_str().unwrap() {
             failures.push(format!(
@@ -107,4 +137,46 @@ fn generated_diff_render_comparison() {
         rows.len(),
         failures.into_iter().take(20).collect::<Vec<_>>().join("\n")
     );
+}
+
+#[test]
+fn live_footnote_targets_follow_the_after_tree() {
+    let before = "First[^a].\n\nSecond[^b].\n\n[^a]: A.\n[^b]: B.\n";
+    let after = "First changed[^a].\n\nSecond[^b].\n\n[^a]: A.\n[^b]: B.\n";
+    let opts = Options::default();
+    let html = api::render_diff(
+        &api::parse(before, &opts).unwrap(),
+        &api::parse(after, &opts).unwrap(),
+        &opts,
+    )
+    .unwrap();
+    assert!(
+        html.contains("id=\"fnref2\" href=\"#fn2\" role=\"doc-noteref\"><sup>2</sup>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn ordered_items_keep_their_after_ordinals() {
+    let opts = Options::default();
+    let before = api::parse("1. One\n2. Two\n3. Three\n", &opts).unwrap();
+    let after = api::parse("1. One\n2. Three\n", &opts).unwrap();
+    let html = api::render_diff(&before, &after, &opts).unwrap();
+    assert!(html.contains("<li value=\"2\">Three</li>"), "{html}");
+}
+
+#[test]
+fn deleted_code_renderer_output_is_escaped() {
+    let mut opts = Options::default();
+    opts.code_block_renderer = Some(carve::options::CodeBlockRenderer::new(|_, _| {
+        Some("<img src=x onerror=alert(1)>".into())
+    }));
+    let before = api::parse("```\nold\n```\n", &Options::default()).unwrap();
+    let after = api::parse("", &Options::default()).unwrap();
+    let html = api::render_diff(&before, &after, &opts).unwrap();
+    assert!(
+        html.contains("&lt;img src=x onerror=alert(1)&gt;"),
+        "{html}"
+    );
+    assert!(!html.contains("<img"), "{html}");
 }

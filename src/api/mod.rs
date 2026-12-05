@@ -615,6 +615,8 @@ pub struct Carve {
     quote_glyphs: Option<crate::resolve::plain::QuoteGlyphs>,
     /// Each extension `enable_standard` registered, with the name that brought it.
     brought: Vec<(String, String)>,
+    /// Escape opaque host output while rendering an old-only diff fragment.
+    diff_inert_renderer: bool,
 }
 
 /// Claims change heading plain text and can invalidate resolved references.
@@ -1523,6 +1525,7 @@ impl Carve {
             opts,
             &used_ids,
             doc.extensions,
+            self.diff_inert_renderer,
         );
         let rendered =
             crate::render_arena_hooked(doc, opts, files, &host, input.shift_override, input.source);

@@ -1,8 +1,12 @@
 //! Readable HTML changes between two trees (C2-H-219 to C2-H-222).
+// Alignment indices are bounded by their slice lengths, and the remaining
+// expectations are for fixed regexes and Step variants constructed here.
+#![allow(clippy::indexing_slicing, clippy::expect_used)]
 
 use super::{Carve, Error, Options, Tree};
 use finl_unicode::categories::{CharacterCategories, MajorCategory};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 const OPEN_INS: &str = "<ins class=\"carve-diff\">";
 const OPEN_DEL: &str = "<del class=\"carve-diff\">";
@@ -15,6 +19,7 @@ enum Kind {
     New,
 }
 
+#[derive(Clone, Copy)]
 struct Step<'a> {
     kind: Kind,
     old: Option<&'a Value>,
@@ -72,15 +77,14 @@ impl Carve {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        Ok(reconcile_ids(&html, &self.render_tree(after, opts)?))
+        Ok(reconcile_live(&html, &self.render_tree(after, opts)?))
     }
 }
 
 fn children(node: &Value) -> &[Value] {
     node.get("children")
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
+        .map_or(&[], Vec::as_slice)
 }
 
 fn kind(node: &Value) -> &str {
@@ -199,13 +203,8 @@ fn packed_anchors(old: &[Value], next: &[Value]) -> Vec<(usize, usize)> {
             current[j] = value;
             let can_match = diagonal || (value == current[j + 1] && can_match_right);
             let at = i * width + j;
-            directions[at >> 2] |= (if diagonal {
-                2
-            } else if can_match {
-                1
-            } else {
-                0
-            }) << ((at & 3) * 2);
+            directions[at >> 2] |=
+                (if diagonal { 2 } else { u8::from(can_match) }) << ((at & 3) * 2);
             can_match_right = can_match;
         }
         std::mem::swap(&mut following, &mut current);
@@ -450,20 +449,122 @@ fn note_section(html: &str) -> String {
     String::new()
 }
 
-fn reconcile_ids(html: &str, canonical: &str) -> String {
-    let re = regex::Regex::new(r#"\bid="[^"]*""#).expect("fixed id regex");
-    let ids = re
-        .find_iter(canonical)
-        .map(|m| m.as_str().to_string())
-        .collect::<Vec<_>>();
-    if re.find_iter(html).count() != ids.len() {
-        return html.to_string();
+fn tag_end(html: &str, start: usize) -> Option<usize> {
+    let mut quote = None;
+    for (offset, ch) in html[start..].char_indices() {
+        match (quote, ch) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '"' | '\'') => quote = Some(ch),
+            (None, '>') => return Some(start + offset + 1),
+            _ => {}
+        }
     }
-    let mut at = 0;
-    re.replace_all(html, |_: &regex::Captures<'_>| {
-        let id = ids[at].clone();
-        at += 1;
-        id
+    None
+}
+
+fn map_live_tags(html: &str, mut visit: impl FnMut(&str) -> String) -> String {
+    let re = regex::Regex::new(r"</?[A-Za-z]").expect("fixed tag regex");
+    let mut out = String::new();
+    let mut last = 0;
+    let mut hidden: Vec<bool> = Vec::new();
+    for found in re.find_iter(html) {
+        if found.start() < last {
+            continue;
+        }
+        let Some(end) = tag_end(html, found.start()) else {
+            break;
+        };
+        out.push_str(&html[last..found.start()]);
+        let tag = &html[found.start()..end];
+        if tag.starts_with("</del") {
+            hidden.pop();
+            out.push_str(tag);
+        } else if tag.starts_with("<del") {
+            let behind = hidden.last().copied().unwrap_or(false);
+            hidden.push(behind || tag.contains("class=\"carve-diff\""));
+            out.push_str(tag);
+        } else if hidden.last() == Some(&true) {
+            out.push_str(tag);
+        } else {
+            out.push_str(&visit(tag));
+        }
+        last = end;
+    }
+    out.push_str(&html[last..]);
+    out
+}
+
+fn identity_pattern() -> regex::Regex {
+    regex::Regex::new(r#"(?i)(\s)(id|name|href|for|aria-labelledby|aria-describedby|aria-controls|aria-owns|headers)=(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
+        .expect("fixed identity regex")
+}
+
+fn identity_values(html: &str, re: &regex::Regex) -> HashMap<String, Vec<String>> {
+    let mut values: HashMap<String, Vec<String>> = HashMap::new();
+    map_live_tags(html, |tag| {
+        for caps in re.captures_iter(tag) {
+            let key = caps[2].to_ascii_lowercase();
+            let value = caps
+                .get(3)
+                .or_else(|| caps.get(4))
+                .or_else(|| caps.get(5))
+                .map_or("", |m| m.as_str());
+            values.entry(key).or_default().push(value.to_string());
+        }
+        tag.to_string()
+    });
+    values
+}
+
+fn reconcile_live(html: &str, canonical: &str) -> String {
+    let re = identity_pattern();
+    let expected = identity_values(canonical, &re);
+    let actual = identity_values(html, &re);
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let adjusted = map_live_tags(html, |tag| {
+        re.replace_all(tag, |caps: &regex::Captures<'_>| {
+            let key = caps[2].to_ascii_lowercase();
+            let at = seen.entry(key.clone()).or_default();
+            let current = *at;
+            *at += 1;
+            let Some(values) = expected
+                .get(&key)
+                .filter(|e| actual.get(&key).is_some_and(|a| a.len() == e.len()))
+            else {
+                return caps[0].to_string();
+            };
+            let quote = if caps.get(3).is_some() {
+                "\""
+            } else if caps.get(4).is_some() {
+                "'"
+            } else {
+                ""
+            };
+            format!("{}{}={quote}{}{quote}", &caps[1], &caps[2], values[current])
+        })
+        .into_owned()
+    });
+    reconcile_note_labels(&adjusted, canonical)
+}
+
+fn reconcile_note_labels(html: &str, canonical: &str) -> String {
+    let re = regex::Regex::new(
+        r#"(?s)<a\b[^>]*id="([^"]+)"[^>]*role="doc-noteref"[^>]*><sup>(.*?)</sup></a>"#,
+    )
+    .expect("fixed note reference regex");
+    let labels = re
+        .captures_iter(canonical)
+        .map(|c| (c[1].to_string(), c[2].to_string()))
+        .collect::<HashMap<_, _>>();
+    re.replace_all(html, |caps: &regex::Captures<'_>| {
+        let Some(label) = labels.get(&caps[1]) else {
+            return caps[0].to_string();
+        };
+        caps[0].replacen(
+            &format!("<sup>{}</sup>", &caps[2]),
+            &format!("<sup>{label}</sup>"),
+            1,
+        )
     })
     .into_owned()
 }
@@ -531,6 +632,25 @@ fn inert(html: &str) -> String {
 }
 
 impl Diff<'_> {
+    fn old_options(&self) -> Options {
+        let mut options = self.opts.clone();
+        options.raw_html = false;
+        options.roundtrip = false;
+        options.source_lines = false;
+        options.code_block_renderer = options.code_block_renderer.take().map(|renderer| {
+            crate::options::CodeBlockRenderer::new(move |node, default| {
+                (renderer.0)(node, default).map(|html| crate::html::esc::text_str(&html))
+            })
+        });
+        options
+    }
+
+    fn old_host(&self) -> Carve {
+        let mut host = self.host.clone();
+        host.diff_inert_renderer = true;
+        host
+    }
+
     fn notes(&self, before: &Tree, after: &Tree) -> Result<String, Error> {
         if !children(self.old)
             .iter()
@@ -539,11 +659,7 @@ impl Diff<'_> {
         {
             return Ok(String::new());
         }
-        let mut old_options = self.opts.clone();
-        old_options.raw_html = false;
-        old_options.roundtrip = false;
-        old_options.source_lines = false;
-        let old = note_section(&self.host.render_tree(before, &old_options)?);
+        let old = note_section(&self.old_host().render_tree(before, &self.old_options())?);
         let next = note_section(&self.host.render_tree(after, self.opts)?);
         if old == next {
             return Ok(next);
@@ -621,13 +737,14 @@ impl Diff<'_> {
         );
         one["children"] = json!(kept);
         let tree = Tree::from_value(&one)?;
-        let mut options = self.opts.clone();
-        if deleted {
-            options.raw_html = false;
-            options.roundtrip = false;
-            options.source_lines = false;
-        }
-        let mut html = self.host.render_tree(&tree, &options)?;
+        let options = if deleted {
+            self.old_options()
+        } else {
+            self.opts.clone()
+        };
+        let inert_host = deleted.then(|| self.old_host());
+        let host = inert_host.as_ref().unwrap_or(self.host);
+        let mut html = host.render_tree(&tree, &options)?;
         if let Some(at) = html.find("\n<section role=\"doc-endnotes\"") {
             html.truncate(at);
         }
@@ -828,8 +945,26 @@ impl Diff<'_> {
     fn list(&self, a: &Value, b: &Value) -> Result<String, Error> {
         let html = self.fragment(self.next, b, false)?;
         let mut items = Vec::new();
+        let mut live_index = 0i64;
+        let mut removed = false;
+        let ordered = b.pointer("/marker/kind").and_then(Value::as_str) == Some("ordered");
+        let start = b
+            .pointer("/marker/start")
+            .and_then(Value::as_i64)
+            .unwrap_or(1);
         for step in align(children(a), children(b), compatible) {
-            items.push(self.list_item_step(a, b, step)?);
+            let has_next = step.next.is_some();
+            if step.kind == Kind::Old {
+                removed = true;
+            }
+            let mut item = self.list_item_step(a, b, step)?;
+            if has_next {
+                if removed && ordered {
+                    item = set_li_value(&item, start + live_index);
+                }
+                live_index += 1;
+            }
+            items.push(item);
         }
         let Some(first) = html.find("<li") else {
             return Ok(html);
@@ -1111,8 +1246,8 @@ impl Diff<'_> {
         let mut cells = Vec::new();
         let (mut oi, mut ni) = (0, 0);
         for step in align(old_cells, next_cells, compatible) {
-            let before = step.old.map(|_| old_parts[oi]).unwrap_or("");
-            let after = step.next.map(|_| next_parts[ni]).unwrap_or("");
+            let before = step.old.map_or("", |_| old_parts[oi]);
+            let after = step.next.map_or("", |_| next_parts[ni]);
             oi += usize::from(step.old.is_some());
             ni += usize::from(step.next.is_some());
             match step.kind {
@@ -1122,12 +1257,10 @@ impl Diff<'_> {
                 Kind::Pair => {
                     let left = children(step.old.expect("pair"))
                         .first()
-                        .map(children)
-                        .unwrap_or(&[]);
+                        .map_or(&[] as &[Value], children);
                     let right = children(step.next.expect("pair"))
                         .first()
-                        .map(children)
-                        .unwrap_or(&[]);
+                        .map_or(&[] as &[Value], children);
                     cells.push(with_inside(after, &self.inlines(left, right)?));
                 }
             }
@@ -1171,6 +1304,16 @@ impl Diff<'_> {
             &html[found.end()..]
         ))
     }
+}
+
+fn set_li_value(html: &str, value: i64) -> String {
+    let Some(open_end) = html.find('>') else {
+        return html.to_string();
+    };
+    if !html.starts_with("<li") || html[..open_end].contains(" value=") {
+        return html.to_string();
+    }
+    format!("<li value=\"{value}\"{}", &html[3..])
 }
 
 fn token_class(ch: char) -> u8 {
