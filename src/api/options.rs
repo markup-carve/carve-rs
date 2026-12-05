@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 pub(crate) fn stages(call: &str) -> Option<&'static [&'static str]> {
     Some(match call {
         "parse" | "parseWithDiagnostics" | "parseWithLayout" => &["parse", "resolve"],
-        "render" | "renderWithDiagnostics" => &["parse", "resolve", "render"],
+        "render" | "renderWithDiagnostics" | "renderView" => &["parse", "resolve", "render"],
         "format" | "formatWithDiagnostics" => &["format", "parse"],
         "write" | "writeWithDiagnostics" => &["format"],
         "lint" => &["lint", "parse"],

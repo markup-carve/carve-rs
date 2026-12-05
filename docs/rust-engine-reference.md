@@ -29,6 +29,7 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `parseWithDiagnostics` | `api::parse_with_diagnostics` returns `Parsed { tree, diagnostics, suppressed_diagnostics }` | available |
 | `parseWithLayout` | `api::parse_with_layout` returns `ParsedLayout { tree, diagnostics, suppressed_diagnostics, layout }` | available |
 | `render` | `api::render(input, &Options)`, `api::render_tree(&Tree, &Options)` | available |
+| `renderView` | `api::render_view(input, &Options)`, `Carve::render_view` and `Carve::render_view_tree` return a transient JSON tree with snippet origins; `carve ast --view render` exposes it on the CLI | available |
 | `renderWithDiagnostics` | `api::render_with_diagnostics`, `api::render_tree_with_diagnostics` return `Rendered { html, diagnostics, suppressed_diagnostics }` | available |
 | `format`, `formatWithDiagnostics` | `Carve::format`, `Carve::format_with_diagnostics` | available |
 | `write`, `writeWithDiagnostics` | `Carve::write`, `Carve::write_with_diagnostics`, `Carve::write_to(target, ...)` | `html`, `carve`, `markdown`, `plain` and `ansi` built in |

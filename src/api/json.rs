@@ -91,6 +91,7 @@ fn lost_tree_number(request: &str, req: Option<&Value>) -> Option<Error> {
         Some(Some(
             "render"
             | "renderWithDiagnostics"
+            | "renderView"
             | "write"
             | "writeWithDiagnostics"
             | "migrateTree"
@@ -180,7 +181,7 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         return parse_call(host, name, req, &opts);
     }
     match name {
-        "render" | "renderWithDiagnostics" => render_call(host, name, req, &opts),
+        "render" | "renderWithDiagnostics" | "renderView" => render_call(host, name, req, &opts),
         "lint" => lint_call(req, &opts),
         "format" | "formatWithDiagnostics" => format_call(host, name, req, &opts),
         "write" | "writeWithDiagnostics" => write_call(host, req, &opts),
@@ -361,12 +362,18 @@ fn render_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Res
     let o = &opts.options;
     if req.get("tree").is_some() {
         let tree = tree(req)?;
+        if name == "renderView" {
+            return Ok(json!({ "tree": host.render_view_tree(&tree, o)? }));
+        }
         if name == "render" {
             return Ok(json!({ "html": host.render_tree(&tree, o)? }));
         }
         return Ok(rendered(&host.render_tree_with_diagnostics(&tree, o)?));
     }
     let bytes = source(req)?;
+    if name == "renderView" {
+        return Ok(json!({ "tree": host.render_view(input(&bytes), o)? }));
+    }
     if name == "render" {
         return Ok(json!({ "html": host.render(input(&bytes), o)? }));
     }
