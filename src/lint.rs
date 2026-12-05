@@ -326,8 +326,14 @@ fn lint_core<'a>(
             .collect();
         nodes::scan(source, opts, items, &references, &mut out);
     }
-    if let Some(tree) = tree {
-        snippets::scan(source, tree, opts, &mut out);
+    if let Some(tree) = tree
+        && (source.contains("{$")
+            || (source.contains("{{")
+                && values
+                    .iter()
+                    .any(|value| value.get("type").and_then(V::as_str) == Some("snippet_use"))))
+    {
+        snippets::scan(source, &parsed, tree, opts, &mut out);
     }
     if let Some(tree) = tree {
         out.retain(|finding| !data_rules::modeled_ids().contains(finding.code));
