@@ -44,3 +44,22 @@ fn supplied_tree_without_positions_keeps_null_origin_use() {
     assert_eq!(view["children"][1]["origin"]["use"], Value::Null);
     assert_eq!(api::encode_tree(&tree), before);
 }
+
+#[test]
+fn roundtrip_carriers_do_not_enter_the_render_view() {
+    let source = "{$v}: X\n\nA {{ $v }} B.\n";
+    let default = api::render_view(source, &Options::default()).unwrap();
+    let mut roundtrip = Options::default();
+    roundtrip.roundtrip = true;
+    assert_eq!(api::render_view(source, &roundtrip).unwrap(), default);
+}
+
+#[test]
+fn caption_slot_keeps_its_inline_copy_origin() {
+    let source = "{$v}: X\n\n![a](a.png)\n^ {{ $v }}\n";
+    let view = api::render_view(source, &Options::default()).unwrap();
+    assert_eq!(
+        view["children"][1]["caption"]["children"][0]["children"][0]["origin"]["name"],
+        "v"
+    );
+}
