@@ -68,6 +68,56 @@ fn semantic_span_nests_with_the_core_keys_and_keeps_an_authored_title_outside() 
 }
 
 #[test]
+fn semantic_quote_wraps_other_keys_and_uses_only_a_valued_cite_as_its_source() {
+    let html = |s: &str| html_with(s, extensions::semantic_span(), &Options::default());
+    assert_eq!(html("[hello]{q}"), "<p><q>hello</q></p>");
+    assert_eq!(
+        html("[hello]{q cite=\"https://example.org/a\"}"),
+        "<p><q cite=\"https://example.org/a\">hello</q></p>"
+    );
+    assert_eq!(
+        html("[hello]{cite=\"https://example.org/a\" q}"),
+        "<p><q cite=\"https://example.org/a\">hello</q></p>"
+    );
+    assert_eq!(html("[hello]{q cite}"), "<p><q><cite>hello</cite></q></p>");
+    assert_eq!(
+        html("[hello]{q cite=\"\"}"),
+        "<p><q><cite>hello</cite></q></p>"
+    );
+    assert_eq!(
+        html("[hello]{q cite=\"https://example.org/a\" dfn=term}"),
+        "<p><q cite=\"https://example.org/a\"><dfn title=\"term\">hello</dfn></q></p>"
+    );
+    assert_eq!(
+        html("[hello]{q cite=\"javascript:alert(1)\"}"),
+        "<p><q cite=\"\">hello</q></p>"
+    );
+    assert_eq!(
+        html("[hello]{cite=\"https://example.org/a\"}"),
+        "<p><cite>hello</cite></p>"
+    );
+    assert_eq!(
+        api::render("[hello]{q}", &Options::default()).unwrap(),
+        "<p><span q=\"\">hello</span></p>"
+    );
+}
+
+#[test]
+fn semantic_quote_citation_value_is_not_reported_as_ignored() {
+    assert!(
+        !lint_codes(
+            "[hello]{q cite=\"https://example.org/a\"}\n",
+            &["carve.semanticSpan"]
+        )
+        .contains(&"semantic-attribute-value-ignored".into())
+    );
+    assert!(
+        lint_codes("[hello]{cite=source}\n", &["carve.semanticSpan"])
+            .contains(&"semantic-attribute-value-ignored".into())
+    );
+}
+
+#[test]
 fn semantic_span_makes_lint_report_the_added_keys_outside_a_span() {
     let source = "{samp}\nOutput text.\n";
     assert_eq!(

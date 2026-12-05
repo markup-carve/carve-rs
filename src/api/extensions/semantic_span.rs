@@ -1,10 +1,10 @@
-//! `semanticSpan`: the span keys `samp`, `var`, `cite` and `dfn` beside the
+//! `semanticSpan`: the span keys `samp`, `var`, `cite`, `dfn` and `q` beside the
 //! core three, for render and lint (carve-js#5060).
 
 use super::{Bundle, HostFields, SemanticKeys, declaration};
 use crate::api::Extension;
 
-/// The 0.1 order from inside out (C2-H-075); a `dfn` value fills `title`.
+/// Semantic keys from inside out; `q` wraps the existing elements (C2-X-066).
 pub const SEMANTIC_SPAN_KEYS: SemanticKeys = &[
     ("abbr", Some("title")),
     ("time", Some("datetime")),
@@ -13,6 +13,7 @@ pub const SEMANTIC_SPAN_KEYS: SemanticKeys = &[
     ("kbd", None),
     ("cite", None),
     ("dfn", Some("title")),
+    ("q", None),
 ];
 
 /// The `carve.semanticSpan` bundle.
