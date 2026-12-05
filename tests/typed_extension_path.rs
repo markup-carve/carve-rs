@@ -45,3 +45,32 @@ fn host_uses_typed_renderer_for_block_and_inline_nodes() -> Result<(), Box<dyn s
     );
     Ok(())
 }
+
+#[test]
+fn captioned_extension_keeps_the_figure_with_a_typed_callback()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut host = Carve::new();
+    let mut extension = Extension::new(ExtensionDeclaration::new("ex.typed", "1"));
+    extension
+        .renderers
+        .push((Channel::Interactive, Box::new(TypedRenderer)));
+    host.register_extension(extension)?;
+    let value = json!({
+        "type": "document", "astVersion": "2.0",
+        "extensions": [{"name":"ex.typed", "version":"1", "required":false, "slots":[]}],
+        "children": [{
+            "type":"block_extension", "name":"ex.typed", "version":"1",
+            "children": [], "fallback": [{
+                "type":"code_block", "syntax":"ts", "value":"x\n",
+                "caption":{"type":"caption", "children":[{"type":"paragraph", "children":[
+                    {"type":"text", "value":"cap"}
+                ]}]}
+            }]
+        }]
+    });
+    let tree = api::decode_tree(&value.to_string())?;
+    let html = host.render_tree(&tree, &Options::default())?;
+    assert!(html.contains("<em>typed</em>"), "{html}");
+    assert!(html.contains("<figcaption>cap</figcaption>"), "{html}");
+    Ok(())
+}
