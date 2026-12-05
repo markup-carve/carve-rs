@@ -31,6 +31,27 @@ pub fn render(doc: &Document<'_>, opts: &Options) -> String {
     r.out
 }
 
+/// Each root block's HTML with the complete document's references, notes and
+/// cross-reference targets available. The fragments are for change detection;
+/// the ordinary renderer still writes the complete document HTML.
+pub(crate) fn render_block_fragments<'r>(
+    doc: &'r Document<'_>,
+    opts: &'r Options,
+    hook: Option<&'r dyn ExtensionHook>,
+) -> Vec<String> {
+    let mut r = Renderer::new(doc, opts);
+    r.hook = hook;
+    doc.children
+        .iter()
+        .map(|child| {
+            r.out.clear();
+            r.started = false;
+            r.block(child, 0);
+            r.out.clone()
+        })
+        .collect()
+}
+
 /// Renders and returns the render losses beside the HTML (C2-H-132).
 #[must_use]
 pub fn render_with_losses(doc: &Document<'_>, opts: &Options) -> (String, Vec<&'static str>) {

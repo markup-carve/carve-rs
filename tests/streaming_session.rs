@@ -58,6 +58,20 @@ fn a_later_definition_marks_the_old_block_as_changed() {
 }
 
 #[test]
+fn a_later_heading_edit_marks_an_earlier_cross_reference() {
+    let mut session = StreamingSession::new(Options::default()).unwrap();
+    let first = session.append("See </#t>.\n\n{#t}\n= Foo").unwrap();
+    assert!(first.html.contains("href=\"#t\">Foo</a>"));
+    let second = session.append("bar").unwrap();
+    assert!(second.html.contains("href=\"#t\">Foobar</a>"));
+    assert_eq!(second.changed, vec![0, 1]);
+    assert_eq!(
+        second.html,
+        api::render("See </#t>.\n\n{#t}\n= Foobar", &Options::default()).unwrap()
+    );
+}
+
+#[test]
 fn generated_siblings_and_containers_match_full_parse() {
     let bodies = [
         "A /word/.",

@@ -78,16 +78,7 @@ impl StreamingSession {
         let next_tree = if self.global_syntax || !self.can_retain() {
             self.host.parse(self.source.as_slice(), &self.options)?
         } else {
-            let arena = Arena::new();
-            let mut borrowed = raw.in_arena(&arena);
-            crate::resolve::resolve(&mut borrowed, &self.options, &arena);
-            Tree::parsed(
-                borrowed.owned(),
-                None,
-                None,
-                std::collections::HashMap::new(),
-                self.options.heading_ids,
-            )
+            self.resolve_retained(raw)
         };
         // Rendering can read source-dependent facts in addition to the tree.
         let html = self.host.render(self.source.as_slice(), &self.options)?;
@@ -128,6 +119,28 @@ impl StreamingSession {
             && self.options.mode == crate::options::Mode::Interactive
     }
 
+    /// Full-tree assembly belongs to the resolution pass, not tail parsing.
+    fn resolve_retained(&mut self, mut tail: Document) -> Tree {
+        let prefix_len = self.retained.len();
+        let mut children = std::mem::take(&mut self.retained);
+        children.append(&mut tail.children);
+        tail.children = children;
+        tail.src_byte_length = i64::try_from(self.source.len()).ok();
+        let arena = Arena::new();
+        let mut borrowed = tail.in_arena(&arena);
+        crate::resolve::resolve(&mut borrowed, &self.options, &arena);
+        let tree = Tree::parsed(
+            borrowed.owned(),
+            None,
+            None,
+            std::collections::HashMap::new(),
+            self.options.heading_ids,
+        );
+        self.retained = std::mem::take(&mut tail.children);
+        self.retained.truncate(prefix_len);
+        tree
+    }
+
     fn advance_syntax(&mut self) -> Document {
         if !self.can_retain() || self.global_syntax {
             return parse_raw(&self.source, true);
@@ -153,10 +166,6 @@ impl StreamingSession {
             return parse_raw(&self.source, true);
         }
         shift_children(&mut tail.children, self.retained_bytes, self.retained_lines);
-        let mut children = self.retained.clone();
-        children.append(&mut tail.children);
-        tail.children = children;
-        tail.src_byte_length = i64::try_from(self.source.len()).ok();
         tail
     }
 }
@@ -257,29 +266,8 @@ fn global_node(node: &Node, depth: usize) -> bool {
 }
 
 fn block_values(host: &Carve, tree: &Tree, options: &Options) -> Vec<(Node, String)> {
-    let mut shell = tree.document().clone();
-    shell.children.clear();
-    tree.document()
-        .children
-        .iter()
-        .map(|child| {
-            let mut isolated = shell.clone();
-            isolated.children.push(child.clone());
-            let html = host
-                .render_tree(
-                    &Tree::parsed(
-                        isolated,
-                        None,
-                        None,
-                        std::collections::HashMap::new(),
-                        options.heading_ids,
-                    ),
-                    options,
-                )
-                .unwrap_or_default();
-            (child.clone(), html)
-        })
-        .collect()
+    let html = host.render_block_fragments(tree, options);
+    tree.document().children.iter().cloned().zip(html).collect()
 }
 
 fn changed_indexes(before: &[(Node, String)], after: &[(Node, String)]) -> Vec<usize> {
@@ -295,7 +283,7 @@ mod bench {
 
     /// Parse-phase only: the conformance target excludes resolution and HTML.
     #[test]
-    #[ignore]
+    #[ignore = "parse-phase timing is run explicitly on optimized builds"]
     fn streaming_parse_phase() {
         let kib = std::env::var("STREAM_KIB")
             .ok()

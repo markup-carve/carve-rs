@@ -700,6 +700,24 @@ fn claim_opener(
 }
 
 impl Carve {
+    pub(crate) fn render_block_fragments(&self, tree: &Tree, opts: &Options) -> Vec<String> {
+        let arena = Arena::new();
+        let doc = tree.document().in_arena(&arena);
+        if self.plain() {
+            return crate::html::render_block_fragments(&doc, opts, None);
+        }
+        let used_ids = || standard::UsedIds::of_arena(&doc);
+        let hook = extension::Host::new(
+            &self.extensions,
+            self.standard,
+            &self.host,
+            opts,
+            &used_ids,
+            doc.extensions,
+        );
+        crate::html::render_block_fragments(&doc, opts, Some(&hook))
+    }
+
     /// Starts an append-only streaming parse and render session with this host.
     ///
     /// # Errors
