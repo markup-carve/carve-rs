@@ -362,6 +362,7 @@ fn attr(out: &mut String, k: &str, v: Option<&str>, f: Filter<'_>, element: Opti
 }
 
 /// C2-H-223: map the value at the HTML emission boundary, after resolution.
+#[must_use]
 pub fn prefix_value<'a>(
     prefix: &str,
     name: &str,
@@ -418,6 +419,7 @@ pub fn prefix_value<'a>(
 }
 
 /// Escape an attribute written outside [`El`] with the same mapping.
+#[must_use]
 pub fn escaped(prefix: &str, name: &str, value: &str, element: Option<&str>) -> String {
     let mut out = String::new();
     esc::attr(&prefix_value(prefix, name, value, element), &mut out);
