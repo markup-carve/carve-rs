@@ -67,7 +67,7 @@ impl Carve {
                 };
                 let _guard = crate::snippet::expand::expand(&mut doc, &arena, settings, &mut found);
                 let _files = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
-                Ok(view_value(&doc))
+                view_value(&doc)
             },
         )
     }
@@ -77,19 +77,21 @@ impl Carve {
 fn slot_rows() -> &'static Value {
     static ROWS: OnceLock<Value> = OnceLock::new();
     ROWS.get_or_init(|| {
-        serde_json::from_str(include_str!("../../spec-data/node-slots.json")).unwrap()
+        serde_json::from_str(include_str!("../../spec-data/node-slots.json")).unwrap_or_default()
     })
 }
 
 fn stamp_node(node: &Node<'_>, value: &mut Value) {
-    if let Some(origin) = crate::snippet::expand::copy_origin(node) {
-        value["origin"] = origin;
+    if let Some(origin) = crate::snippet::expand::copy_origin(node)
+        && let Some(fields) = value.as_object_mut()
+    {
+        fields.insert("origin".into(), origin);
     }
-    let ty = value["type"].as_str().unwrap_or("");
-    let slots = &slot_rows()["nodes"][ty];
+    let ty = value.get("type").and_then(Value::as_str).unwrap_or("");
+    let slots = slot_rows().get("nodes").and_then(|nodes| nodes.get(ty));
     let mut paths = Vec::new();
     for key in slots
-        .as_array()
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
@@ -113,10 +115,10 @@ fn stamp_node(node: &Node<'_>, value: &mut Value) {
     }
     let mut next = paths.into_iter();
     node.for_each_child(&mut |child| {
-        if let Some(path) = next.next() {
-            if let Some(item) = value.pointer_mut(&path) {
-                stamp_node(child, item);
-            }
+        if let Some(path) = next.next()
+            && let Some(item) = value.pointer_mut(&path)
+        {
+            stamp_node(child, item);
         }
     });
     debug_assert!(
@@ -125,13 +127,17 @@ fn stamp_node(node: &Node<'_>, value: &mut Value) {
     );
 }
 
-fn view_value(doc: &ast::Document<'_>) -> Value {
-    let mut value = serde_json::to_value(doc).expect("typed AST serializes");
-    value["type"] = Value::String("document".into());
-    if let Some(children) = value["children"].as_array_mut() {
+fn view_value(doc: &ast::Document<'_>) -> Result<Value, Error> {
+    let mut value = serde_json::to_value(doc)
+        .map_err(|error| Error::option("renderView", format!("cannot serialize tree: {error}")))?;
+    let fields = value
+        .as_object_mut()
+        .ok_or_else(|| Error::option("renderView", "the document is not an object"))?;
+    fields.insert("type".into(), Value::String("document".into()));
+    if let Some(children) = fields.get_mut("children").and_then(Value::as_array_mut) {
         for (node, child) in doc.children.iter().zip(children) {
             stamp_node(node, child);
         }
     }
-    value
+    Ok(value)
 }

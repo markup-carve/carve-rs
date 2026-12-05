@@ -539,8 +539,10 @@ impl<'a> Pass<'a, '_> {
         let outer_origin = self.origin.clone();
         if self.settings.origins {
             let mut origin = serde_json::json!({"kind":"snippet","name":u.name,"use":pos});
-            if let Some(parent) = &outer_origin {
-                origin["parent"] = parent.clone();
+            if let Some(parent) = &outer_origin
+                && let Some(fields) = origin.as_object_mut()
+            {
+                fields.insert("parent".into(), parent.clone());
             }
             self.origin = Some(origin);
         }
