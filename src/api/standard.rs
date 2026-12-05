@@ -767,7 +767,7 @@ fn wrapper_keeps(node: &Value, key: &str) -> bool {
 fn tabs_wrapper(node: &Value, cx: &super::RenderContext<'_>, aria: bool, label: &str) -> String {
     let mut wrapper = String::from("<div");
     if let Some(id) = at(node, "/attrs/id").as_str() {
-        let _ = write!(wrapper, " id=\"{}\"", cx.escape_attribute(id));
+        let _ = write!(wrapper, " id=\"{}\"", cx.attribute("id", id, None));
     }
     let mut classes = String::from("tabs");
     if let Some(authored) = at(node, "/attrs/classes").as_array() {
@@ -795,7 +795,11 @@ fn tabs_wrapper(node: &Value, cx: &super::RenderContext<'_>, aria: bool, label: 
             has_role |= key.eq_ignore_ascii_case("role");
             has_name |= key.eq_ignore_ascii_case("aria-label")
                 || key.eq_ignore_ascii_case("aria-labelledby");
-            let _ = write!(wrapper, " {key}=\"{}\"", cx.escape_attribute(value));
+            let _ = write!(
+                wrapper,
+                " {key}=\"{}\"",
+                cx.attribute(key, value, Some("div"))
+            );
         }
     }
     if !has_role {
@@ -885,12 +889,16 @@ pub(crate) fn render_tabs(
     let mut panels = String::new();
     for (i, (tab, (title, name))) in tabs.iter().zip(&titles).enumerate() {
         let id = format!("{group}-{i}");
+        let control_id = cx.attribute("id", &id, None);
         if aria {
             let panel = format!("{id}-panel");
+            let panel_id = cx.attribute("id", &panel, None);
+            let controls = cx.attribute("aria-controls", &panel, None);
+            let labelled = cx.attribute("aria-labelledby", &id, None);
             let selected_here = i == selected;
             let _ = write!(
                 out,
-                "<button type=\"button\" role=\"tab\" id=\"{id}\" aria-selected=\"{selected_here}\" aria-controls=\"{panel}\"{}>{}</button>",
+                "<button type=\"button\" role=\"tab\" id=\"{control_id}\" aria-selected=\"{selected_here}\" aria-controls=\"{controls}\"{}>{}</button>",
                 if selected_here {
                     ""
                 } else {
@@ -900,14 +908,16 @@ pub(crate) fn render_tabs(
             );
             let _ = write!(
                 panels,
-                "<div class=\"tab-panel\" role=\"tabpanel\" id=\"{panel}\" aria-labelledby=\"{id}\"{}>{}</div>",
+                "<div class=\"tab-panel\" role=\"tabpanel\" id=\"{panel_id}\" aria-labelledby=\"{labelled}\"{}>{}</div>",
                 if selected_here { "" } else { " hidden" },
                 cx.render_blocks(at(tab, "/slots/body"))?
             );
         } else {
+            let group_name = cx.attribute("id", &group, None);
+            let label_for = cx.attribute("for", &id, None);
             let _ = write!(
                 out,
-                r#"<input type="radio" name="{group}" id="{id}"{}><label for="{id}">{}</label>"#,
+                r#"<input type="radio" name="{group_name}" id="{control_id}"{}><label for="{label_for}">{}</label>"#,
                 if i == selected { " checked" } else { "" },
                 tab_label_html(title, name, cx)?
             );

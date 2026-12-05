@@ -137,6 +137,8 @@ pub struct Options {
     pub roundtrip: bool,
     /// C2-H-096: honor the requested cross-reference display form in HTML.
     pub xref_display: bool,
+    /// C2-H-223: prefix emitted HTML identifiers and references to them.
+    pub id_prefix: String,
     pub raw_html: bool,
     pub url_policy: UrlPolicy,
     pub profile: Profile,
@@ -304,6 +306,7 @@ impl Default for Options {
             smart_typography: tables::DEFAULT_SMART_TYPOGRAPHY,
             roundtrip: tables::DEFAULT_ROUNDTRIP,
             xref_display: false,
+            id_prefix: String::new(),
             raw_html: tables::DEFAULT_RAW_HTML,
             url_policy: UrlPolicy::default(),
             profile: Profile::default(),

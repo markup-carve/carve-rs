@@ -157,7 +157,7 @@ impl Renderer for Link {
             page.clone()
         };
         // C2-H-161: the page is taken from text, so it is no authored value.
-        let mut written = cx.attributes(&with_attrs(node, cls, kv));
+        let mut written = cx.attributes_on(&with_attrs(node, cls, kv), "a");
         let at = after_id_and_class(&written);
         written.insert_str(
             at,
@@ -165,7 +165,7 @@ impl Renderer for Link {
         );
         Ok(format!(
             r#"<a href="{}"{}>{}</a>"#,
-            cx.escape_attribute(&href),
+            cx.attribute("href", &href, Some("a")),
             written,
             cx.escape(&shown)
         ))

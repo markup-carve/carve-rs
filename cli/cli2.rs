@@ -350,6 +350,11 @@ fn validate_output_report(parsed: &Args) -> Result<(), String> {
 }
 
 fn validate_input(parsed: &Args) -> Result<(), String> {
+    if parsed.values.contains_key("id-prefix")
+        && str_value(parsed, "to").is_some_and(|to| to != "html")
+    {
+        return Err("--id-prefix applies to HTML output only".into());
+    }
     if parsed.values.contains_key("color") && str_value(parsed, "to") != Some("ansi") {
         return Err("--color needs --to ansi".into());
     }
@@ -524,6 +529,17 @@ fn options(args: &Args, path: &str) -> Result<Options, i32> {
     Ok(result)
 }
 fn set_simple_options(args: &Args, options: &mut Options) -> Result<(), i32> {
+    if let Some(prefix) = str_value(args, "id-prefix") {
+        if !prefix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
+        {
+            return Err(usage(
+                "--id-prefix contains a character outside ASCII letters, digits, hyphens, underscores, dots and tildes",
+            ));
+        }
+        options.id_prefix = prefix.to_string();
+    }
     options.raw_html = bool_value(args, "raw-html", options.raw_html);
     options.roundtrip = bool_value(args, "roundtrip", options.roundtrip);
     options.sections = bool_value(args, "sections", options.sections);

@@ -100,6 +100,12 @@ impl RenderContext<'_> {
         out
     }
 
+    /// Escape an emitted attribute after the C2-H-223 identifier mapping.
+    #[must_use]
+    pub fn attribute(&self, name: &str, value: &str, element: Option<&str>) -> String {
+        crate::html::attrs::escaped(&self.host.opts.id_prefix, name, value, element)
+    }
+
     /// The HTML of a list of block nodes, such as a block slot, written with
     /// the options and renderers of the call.
     ///
@@ -149,12 +155,26 @@ impl RenderContext<'_> {
     /// every core element writes it: ` id="..." class="..." ...`.
     #[must_use]
     pub fn attributes(&self, node: &Value) -> String {
-        self.attributes_styled(node, Vec::new())
+        self.attributes_styled_on(node, Vec::new(), None)
+    }
+
+    /// Node attributes on an element eligible for a named `name` property.
+    pub(crate) fn attributes_on(&self, node: &Value, element: &'static str) -> String {
+        self.attributes_styled_on(node, Vec::new(), Some(element))
     }
 
     /// [`RenderContext::attributes`] with `style_after` declarations that
     /// follow an authored `style` in its value (C2-H-057).
     pub(crate) fn attributes_styled(&self, node: &Value, style_after: Vec<String>) -> String {
+        self.attributes_styled_on(node, style_after, None)
+    }
+
+    fn attributes_styled_on(
+        &self,
+        node: &Value,
+        style_after: Vec<String>,
+        tag: Option<&'static str>,
+    ) -> String {
         use crate::html::attrs::{El, Filter};
         let attrs: Option<crate::ast::owned::Attrs> = node
             .get("attrs")
@@ -174,6 +194,7 @@ impl RenderContext<'_> {
             key_values: &keys,
         });
         let mut element = El::new(borrowed.as_ref(), None);
+        element.element = tag;
         if self.block && self.host.opts.source_lines {
             element.source_line = node
                 .pointer("/pos/startLine")
@@ -184,6 +205,7 @@ impl RenderContext<'_> {
         element.write(Filter {
             roundtrip: self.host.opts.roundtrip,
             policy: Some(&self.host.opts.url_policy),
+            id_prefix: &self.host.opts.id_prefix,
         })
     }
 
@@ -207,6 +229,7 @@ impl RenderContext<'_> {
         element.write(Filter {
             roundtrip: self.host.opts.roundtrip,
             policy: Some(&self.host.opts.url_policy),
+            id_prefix: &self.host.opts.id_prefix,
         })
     }
 
@@ -742,7 +765,7 @@ impl crate::html::ExtensionHook for Host<'_> {
                 captioned,
             };
             return Some(
-                super::img_fence::render(node, &|n| cx.attributes(n)).ok_or_else(|| {
+                super::img_fence::render(node, &|n| cx.attributes_on(n, "img")).ok_or_else(|| {
                     self.failed.borrow_mut().push(name.to_string());
                 }),
             );

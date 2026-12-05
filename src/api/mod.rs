@@ -1192,6 +1192,7 @@ impl Carve {
         opts: &Options,
         refuse_loss: bool,
     ) -> Result<Rendered, Error> {
+        options::validate_id_prefix(opts)?;
         check_length(input.len(), opts)?;
         if let Some(text) = self.arena_render_text(input, opts)
             && let Some(rendered) = self.render_text(
@@ -1388,6 +1389,7 @@ impl Carve {
     ///
     /// As [`render_tree`].
     pub fn render_tree(&self, tree: &Tree, opts: &Options) -> Result<String, Error> {
+        options::validate_id_prefix(opts)?;
         if self.plain() {
             let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
             return Ok(finish_render(rendered, opts, true)?.html);
@@ -1418,6 +1420,7 @@ impl Carve {
         refuse_loss: bool,
         source: Option<&str>,
     ) -> Result<Rendered, Error> {
+        options::validate_id_prefix(opts)?;
         crate::resolve::plain::with_text_typography(
             opts.smart_typography,
             self.text_quotes(opts),
@@ -1933,6 +1936,7 @@ fn parse_with_layout_for<'a>(
 /// [`Error::Render`] for a loss under `strictLosses`.
 pub fn render<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<String, Error> {
     let input = input.into();
+    options::validate_id_prefix(opts)?;
     check_length(input.len(), opts)?;
     Ok(match input {
         Input::Text(s) => crate::try_render(s, opts)?,
@@ -1946,6 +1950,7 @@ pub fn render<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<String,
 ///
 /// [`Error::Render`] for a loss under `strictLosses`.
 pub fn render_tree(tree: &Tree, opts: &Options) -> Result<String, Error> {
+    options::validate_id_prefix(opts)?;
     Ok(crate::render_tree(tree.document(), opts)?)
 }
 
@@ -1961,6 +1966,7 @@ pub fn render_with_diagnostics<'a>(
     opts: &Options,
 ) -> Result<Rendered, Error> {
     let input = input.into();
+    options::validate_id_prefix(opts)?;
     check_length(input.len(), opts)?;
     let rendered = crate::render_with_diagnostics(&input.text(), opts);
     let mut rendered = finish_render(rendered, opts, false)?;
@@ -1974,6 +1980,7 @@ pub fn render_with_diagnostics<'a>(
 ///
 /// As [`render_tree`].
 pub fn render_tree_with_diagnostics(tree: &Tree, opts: &Options) -> Result<Rendered, Error> {
+    options::validate_id_prefix(opts)?;
     let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
     finish_render(rendered, opts, false)
 }

@@ -511,6 +511,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let merged = merge_def(def.and_then(|d| d.attrs), l.attrs);
         let merged = merged.as_ref().map(Merged::attrs);
         let mut el = El::new(merged.as_ref(), l.lang.or(def.and_then(|d| d.lang))).with_dir(l.dir);
+        el.element = Some("a");
         let file = self.file_of(l.pos.as_ref());
         el.structural.push((
             "href",
@@ -582,6 +583,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         }
         let mut el = El::new(a.attrs, a.lang).with_dir(a.dir);
+        el.element = Some("a");
         el.snippet = self.snippet_tail(n);
         let file = self.file_of(a.pos.as_ref());
         el.structural.push((
@@ -630,6 +632,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let merged = merge_image_attrs(def.and_then(|d| d.attrs), paragraph_attrs, i.attrs);
         let merged = merged.as_ref().map(Merged::attrs);
         let mut el = El::new(merged.as_ref(), i.lang.or(paragraph_lang)).with_dir(i.dir);
+        el.element = Some("img");
         let file = self.file_of(i.pos.as_ref());
         el.structural.push((
             "src",
@@ -666,6 +669,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         };
         let mut el = El::new(n.attrs(), lang_of(n)).with_dir(n.dir());
+        el.element = Some("a");
         el.id = self
             .mark_ids
             .get(&addr(n))
@@ -716,6 +720,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         }
         let mut el = El::new(x.attrs, x.lang).with_dir(x.dir);
+        el.element = Some("a");
         let file = self.file_of(x.pos.as_ref());
         el.structural.push((
             "href",
@@ -880,6 +885,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
             None => "span",
         };
+        if tag == "a" {
+            el.element = Some("a");
+        }
         let _ = write!(out, "<{tag}{}>", el.write(self.filter()));
         if tag == "span" {
             out.push_str("<strong>");
