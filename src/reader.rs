@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 mod annotations;
+mod identity;
 mod registered;
 mod schema;
 pub(crate) use annotations::check_annotations;
@@ -682,6 +683,7 @@ fn check_known_types(root: &Value) -> Result<(), TreeError> {
 
 fn check_reader(root: &Value) -> Result<(), TreeError> {
     let declarations = extension_names(root)?;
+    identity::check(root, &declarations)?;
     check_annotation_ids(root)?;
     check_unqualified_depth(root)?;
     registered::validate(root)?;
@@ -1003,6 +1005,18 @@ pub(crate) fn extension_names(root: &Value) -> Result<HashMap<String, Value>, Tr
                 "unknown required extension",
             ));
         }
+        if name == "carve.identity"
+            && decl["version"] == "1"
+            && (decl["required"] != false
+                || decl["slots"]
+                    .as_array()
+                    .is_none_or(|slots| !slots.is_empty()))
+        {
+            return Err(reader(
+                "/extensions",
+                "carve.identity version 1 must be optional and have no slots",
+            ));
+        }
     }
     Ok(names)
 }
@@ -1142,6 +1156,13 @@ fn check_data(
             return Err(reader(&format!("{path}/{key}"), "undeclared data key"));
         }
         check_opaque(value, &format!("{path}/{key}"))?;
+        if key == "carve.identity"
+            && declarations
+                .get(key)
+                .is_some_and(|entry| entry["version"] == "1")
+        {
+            identity::check_value(value, &format!("{path}/{key}"))?;
+        }
     }
     Ok(())
 }

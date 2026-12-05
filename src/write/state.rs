@@ -117,6 +117,8 @@ pub struct Writer<'t> {
     pub pool: &'t typed_arena::Arena<Value>,
     pub matchers: Vec<Matcher>,
     pub extensions: Vec<String>,
+    /// Whether the supplied tree declares the recognized host identity namespace.
+    pub identity_v1: bool,
     pub lines: Vec<String>,
     pub lead: Option<String>,
     /// Pending lead width before the innermost quote mark, beyond the continuation prefix (C2-B-003).
@@ -309,6 +311,7 @@ impl<'t> Writer<'t> {
             pool,
             matchers: Vec::new(),
             extensions: Vec::new(),
+            identity_v1: false,
             lines: Vec::new(),
             lead: None,
             lead_skip: 0,

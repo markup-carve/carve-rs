@@ -134,6 +134,7 @@ pub struct Check<'t> {
     pub value_at: AddrMap<usize, usize>,
     pub flags: u32,
     pub span_marks: bool,
+    pub identity_v1: Option<()>,
     pub owner: Option<N<'t>>,
     pub chains: Vec<(N<'t>, usize, Built)>,
     pub source: Option<String>,
@@ -244,8 +245,9 @@ fn is_compared(c: &Check<'_>, node: V<'_>, fields: Option<&Fields>, name: &str) 
         && node.get("data").filter(|d| d.is_object()).is_some_and(|d| {
             let mut standard = true;
             d.each(&mut |k, _| {
-                standard =
-                    standard && matches!(k, "carve.source" | "carve.style" | "carve.annotation");
+                standard = standard
+                    && (matches!(k, "carve.source" | "carve.style" | "carve.annotation")
+                        || (c.identity_v1.is_some() && k == "carve.identity"));
             });
             standard
         })
@@ -2566,6 +2568,7 @@ fn probe_round_in<'t>(
     let mut probe = Check {
         flags,
         source: Some(source),
+        identity_v1: w.identity_v1.then_some(()),
         ..Check::default()
     };
     compare_inlines(w, &mut probe, expected, children(block), e);
@@ -4608,6 +4611,7 @@ fn compare_written<'t>(
 fn compare_raw<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
     let mut probe = Check {
         flags: c.flags,
+        identity_v1: c.identity_v1,
         ..Check::default()
     };
     compare_fields(w, &mut probe, e, a);

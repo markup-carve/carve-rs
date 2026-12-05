@@ -68,7 +68,7 @@ to `[Node]`, supports mutable list operations, and converts to or from
 These keep the 0.1 names and are also exported at the crate root.
 
 - `api::try_render_html_streaming(source, &Options, sink) -> StreamOutcome` renders and hands the HTML to `sink` in UTF-8 chunks of at most 4096 bytes. On `StreamOutcome::Complete` the chunks concatenate to `api::render`. A render that `api::render` refuses returns `StreamOutcome::NeedsAst` and never calls the sink.
-- `api::parse_snapshot(source)` and `api::parse_snapshot_with_identity(source)` return `Result<IncrementalParse, IncrementalParseError>` containing `IncrementalParse { document, source_layout_json, snapshot, changed_source, reused_previous_tree, parsed_source_bytes, node_identity }`. `api::reparse(snapshot, &[TextChange])` applies nonoverlapping UTF-8 byte-range edits in the previous snapshot's coordinates and returns the next `IncrementalParse`. Its tree and layout always equal a fresh `api::parse_with_layout` of the new source. An edit inside a document of one-line plain paragraphs parses only the edited paragraph. With identity, a node outside the edited ranges whose content did not change keeps its id.
+- `api::parse_snapshot(source)`, `api::parse_snapshot_with_identity(source)` and `api::parse_snapshot_with_prior_tree(source, &tree)` return `Result<IncrementalParse, IncrementalParseError>` containing `IncrementalParse { document, source_layout_json, snapshot, changed_source, reused_previous_tree, parsed_source_bytes, node_identity }`. `api::reparse(snapshot, &[TextChange])` applies nonoverlapping UTF-8 byte-range edits in the previous snapshot's coordinates and returns the next `IncrementalParse`. The source-derived tree and layout equal a fresh `api::parse_with_layout` of the new source. The prior-tree form also carries host-supplied `carve.identity` data to uniquely matched nodes across reparses; a plain parse generates no host ids. An edit inside a document of one-line plain paragraphs parses only the edited paragraph. The session sidecar separately keeps an unchanged node's id outside edited ranges.
 
 ```rust
 use carve::api::{self, Options, StreamOutcome, TextChange};
@@ -397,7 +397,7 @@ The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1
 | `create_ast_patch`, `apply_ast_patch`, `ast_patch_to_json`, `ast_patch_from_json` | `api::diff_tree`, `api::apply_patch` (C2-T-043, C2-T-044): patches are JSON values in the 0.2 form, so a 0.1 patch is not read |
 | `create_reversible_ast_patch`, `apply_reversible_ast_patch` | gone: 0.2 has no reversible patch |
 | `merge_ast`, `merge_ast_with_resolver` | gone: no merge API in 0.2 |
-| `parse_snapshot`, `parse_snapshot_with_identity`, `reparse` | same names in `api` and at the crate root: the snapshots hold 0.2 trees |
+| `parse_snapshot`, `parse_snapshot_with_identity`, `parse_snapshot_with_prior_tree`, `reparse` | same names in `api` and at the crate root: the snapshots hold 0.2 trees |
 | `try_render_html_streaming` | same name in `api` and at the crate root |
 | `to_prosemirror`, `from_prosemirror`, `from_prosemirror_with_report` | `api::prosemirror` (the kit's 0.2 schema; see the ProseMirror section) |
 | `decision_trace` | gone: a 0.1 debugging aid |
