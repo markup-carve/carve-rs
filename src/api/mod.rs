@@ -110,6 +110,32 @@ pub use stream::{StreamOutcome, try_render_html_streaming};
 pub use streaming::{StreamingSession, StreamingSnapshot};
 pub use writer::{CarveWriter, HtmlWriter, WriteOptions, Writer, Writers, Written};
 
+#[cfg(test)]
+mod imported_tree_tests {
+    use super::{Error, Tree};
+
+    #[test]
+    fn malformed_imported_tree_is_an_error() {
+        for n in 0..256 {
+            let invalid_children = [
+                serde_json::json!(format!("not an array {n}")),
+                serde_json::json!(n),
+                serde_json::json!(n % 2 == 0),
+                serde_json::json!({"value": n}),
+            ];
+            for children in invalid_children {
+                let value = serde_json::json!({
+                    "type": "document",
+                    "astVersion": "2.0",
+                    "children": children
+                });
+                let result = Tree::trusted_imported_value(value.into());
+                assert!(matches!(result, Err(Error::Tree(_))));
+            }
+        }
+    }
+}
+
 use crate::Arena;
 use serde_json::Value;
 
@@ -244,27 +270,24 @@ pub struct TreeSummary {
     pub source_bytes: usize,
 }
 
-/// The owned AST, or the importer's JSON value decoded on first use: an
-/// import whose caller reads only the source never pays the decode.
+/// The owned AST, placed in the public slot on first use after an import.
 #[derive(Debug)]
 struct Lazy {
     document: std::sync::OnceLock<Document>,
-    /// Taken by the decode, so a decoded tree holds one form.
-    value: std::sync::Mutex<Option<Undecoded>>,
-}
-
-/// A tree [`Lazy`] has not decoded yet.
-#[derive(Debug, Clone)]
-enum Undecoded {
-    /// The importer's own tree, converted to JSON only by the decode (carve-rs#5011).
-    Imp(crate::import::value::Value),
+    /// Validated during import; moved to `document` on first access.
+    pending: std::sync::Mutex<Document>,
 }
 
 impl Clone for Lazy {
     fn clone(&self) -> Self {
         Self {
             document: self.document.clone(),
-            value: std::sync::Mutex::new(self.value.lock().ok().and_then(|v| v.clone())),
+            pending: std::sync::Mutex::new(
+                self.pending
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+            ),
         }
     }
 }
@@ -273,35 +296,38 @@ impl From<Document> for Lazy {
     fn from(document: Document) -> Self {
         Self {
             document: document.into(),
-            value: std::sync::Mutex::new(None),
+            pending: std::sync::Mutex::new(Document::default()),
         }
     }
 }
 
 impl Lazy {
-    /// `value` without its `type`, which [`Tree::trusted_imported_value`] has decoded in a debug build.
-    fn imported(value: Undecoded) -> Self {
+    fn imported(document: Document) -> Self {
         Self {
             document: std::sync::OnceLock::new(),
-            value: std::sync::Mutex::new(Some(value)),
+            pending: std::sync::Mutex::new(document),
         }
     }
 
-    fn decode(value: Option<Undecoded>) -> Document {
-        value
-            .map(|Undecoded::Imp(v)| v.into_json())
-            .and_then(|v| serde_json::from_value::<Document>(v).ok())
-            .unwrap_or_default()
-    }
-
     fn get(&self) -> &Document {
-        self.document
-            .get_or_init(|| Self::decode(self.value.lock().ok().and_then(|mut v| v.take())))
+        self.document.get_or_init(|| {
+            std::mem::take(
+                &mut *self
+                    .pending
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+        })
     }
 
     fn take(&mut self) -> Document {
-        let value = self.value.get_mut().ok().and_then(Option::take);
-        self.document.take().unwrap_or_else(|| Self::decode(value))
+        self.document.take().unwrap_or_else(|| {
+            std::mem::take(
+                self.pending
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+        })
     }
 
     fn with_mut<R>(&mut self, f: impl FnOnce(&mut Document) -> R) -> R {
@@ -462,29 +488,27 @@ impl Tree {
         Self::trusted_inner(value, top, false)
     }
 
-    /// The importer's own tree, which holds only schema fields. A debug build
-    /// proves it decodes on every import; the owned tree and its wire form are
-    /// built when a caller first requests them.
+    /// The importer's schema fields are decoded before import can succeed.
+    /// The owned tree moves to its public slot, and its wire form is encoded,
+    /// only when a caller first requests them.
     pub(crate) fn trusted_imported_value(
         mut value: crate::import::value::Value,
     ) -> Result<Self, Error> {
         if let Some(map) = value.as_object_mut() {
             map.remove("type");
         }
-        if cfg!(debug_assertions) {
-            <Document as serde::Deserialize>::deserialize(&value.to_json()).map_err(|e| {
-                Error::Tree(crate::reader::TreeError::Decode {
-                    path: String::new(),
-                    reason: e.to_string(),
-                })
-            })?;
-        }
-        Ok(Self::undecoded(Undecoded::Imp(value)))
+        let document = crate::import::value::decode_document(value).map_err(|e| {
+            Error::Tree(crate::reader::TreeError::Decode {
+                path: String::new(),
+                reason: e.to_string(),
+            })
+        })?;
+        Ok(Self::imported(document))
     }
 
-    fn undecoded(value: Undecoded) -> Self {
+    fn imported(document: Document) -> Self {
         Self {
-            document: Lazy::imported(value),
+            document: Lazy::imported(document),
             json: std::sync::OnceLock::new(),
             canonical: true,
             top: None,
