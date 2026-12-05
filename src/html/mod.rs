@@ -20,6 +20,7 @@ use crate::resolve::order::{Order, addr, caption_of, is_panel, mark_of};
 use crate::resolve::{label_key, plain, slug};
 use crate::source::SourceView;
 use attrs::{El, Filter};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 /// Renders a resolved tree (C2-H-001).
@@ -662,20 +663,23 @@ impl<'r, 'a> Renderer<'r, 'a> {
             target_texts(&self.order, self.opts, quotes, self.opts.smart_typography)
         {
             if self.opts.xref_display {
-                if let Some(title) = title {
-                    let full = if title.is_empty() {
-                        text.clone()
-                    } else {
-                        format!("{text}: {title}")
-                    };
-                    self.xref_forms
-                        .entry(id.clone())
-                        .or_insert_with(|| (esc::text_str(&title), esc::text_str(&full)));
+                if let Entry::Vacant(slot) = self.xref_text.entry(id.clone()) {
+                    if let Some(title) = title {
+                        let full = if title.is_empty() {
+                            text.clone()
+                        } else {
+                            format!("{text}: {title}")
+                        };
+                        self.xref_forms
+                            .insert(id, (esc::text_str(&title), esc::text_str(&full)));
+                    }
+                    slot.insert(esc::text_str(&text));
                 }
+            } else {
+                self.xref_text
+                    .entry(id)
+                    .or_insert_with(|| esc::text_str(&text));
             }
-            self.xref_text
-                .entry(id)
-                .or_insert_with(|| esc::text_str(&text));
         }
     }
 
@@ -985,10 +989,10 @@ fn panel_targets(
             } else {
                 format!("{label} {number}{letter}")
             };
-            let title = opts
-                .xref_display
-                .then(|| caption_of(panel).map(|caption| caption_title(caption, quotes, smart)))
-                .flatten();
+            let title = opts.xref_display.then(|| {
+                caption_of(panel)
+                    .map_or_else(String::new, |caption| caption_title(caption, quotes, smart))
+            });
             Some((id.to_string(), text, title))
         })
         .collect()
