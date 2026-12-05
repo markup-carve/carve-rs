@@ -1051,7 +1051,11 @@ fn caption_title(caption: &Node<'_>, quotes: Option<&plain::QuoteGlyphs>, smart:
         {
             found_mark = true;
             if index == 0 || matches!(block, Node::Paragraph(_)) {
-                let tail = plain::text_of_with_style(&children[at + 1..], quotes, smart);
+                let tail = plain::text_of_with_style(
+                    children.get(at + 1..).unwrap_or_default(),
+                    quotes,
+                    smart,
+                );
                 let trimmed =
                     tail.trim_start_matches(|c: char| c.is_whitespace() || ":;,.!?–—-".contains(c));
                 if !trimmed.is_empty() {
