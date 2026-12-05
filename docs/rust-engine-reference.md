@@ -90,8 +90,7 @@ assert!(next.reused_previous_tree);
 ```
 
 For append-only input, `api::StreamingSession::new(options)` returns a session
-with `append`, `snapshot` and `finish`. A `Carve` host with registered
-extensions uses `host.create_streaming_session(options)`. Each append accepts
+with `append`, `snapshot` and `finish`. Each append accepts
 text or bytes, including a byte chunk ending inside a UTF-8 character. Its
 snapshot owns the resolved tree, complete HTML and zero-based indexes of
 top-level blocks whose tree value or HTML changed. A later definition can mark

@@ -1,6 +1,6 @@
 //! Append-only parse sessions (C2-T-056 through C2-T-060).
 
-use super::{Carve, Error, Options, Tree};
+use super::{Error, Options, Tree};
 use crate::ast::owned::{Children, Document, Node};
 use crate::{Arena, block, source::Source, tree};
 
@@ -16,7 +16,6 @@ pub struct StreamingSnapshot {
 /// An append-only parsing session. Each returned snapshot owns its contents.
 #[non_exhaustive]
 pub struct StreamingSession {
-    host: Carve,
     options: Options,
     source: Vec<u8>,
     tail: Vec<u8>,
@@ -36,14 +35,9 @@ impl StreamingSession {
     ///
     /// The same options as [`super::parse`] and [`super::render`].
     pub fn new(options: Options) -> Result<Self, Error> {
-        Self::with_host(Carve::new(), options)
-    }
-
-    pub(crate) fn with_host(host: Carve, options: Options) -> Result<Self, Error> {
-        let tree = host.parse("", &options)?;
-        let html = host.render("", &options)?;
+        let tree = super::parse("", &options)?;
+        let html = super::render("", &options)?;
         Ok(Self {
-            host,
             options,
             source: Vec::new(),
             tail: Vec::new(),
@@ -76,13 +70,13 @@ impl StreamingSession {
         self.tail.extend_from_slice(bytes);
         let raw = self.advance_syntax();
         let next_tree = if self.global_syntax || !self.can_retain() {
-            self.host.parse(self.source.as_slice(), &self.options)?
+            super::parse(self.source.as_slice(), &self.options)?
         } else {
             self.resolve_retained(raw)
         };
         // Rendering can read source-dependent facts in addition to the tree.
-        let html = self.host.render(self.source.as_slice(), &self.options)?;
-        let next_values = block_values(&self.host, &next_tree, &self.options)?;
+        let html = super::render(self.source.as_slice(), &self.options)?;
+        let next_values = block_values(&next_tree, &self.options);
         let changed = changed_indexes(&self.block_values, &next_values);
         self.block_values = next_values;
         self.current = StreamingSnapshot {
@@ -113,8 +107,7 @@ impl StreamingSession {
     }
 
     fn can_retain(&self) -> bool {
-        self.host.plain()
-            && self.options.includes.is_none()
+        self.options.includes.is_none()
             && self.options.profile == crate::options::Profile::Full
             && self.options.mode == crate::options::Mode::Interactive
     }
@@ -265,20 +258,20 @@ fn global_node(node: &Node, depth: usize) -> bool {
     found
 }
 
-fn block_values(
-    host: &Carve,
-    tree: &Tree,
-    options: &Options,
-) -> Result<Vec<(Node, String)>, Error> {
-    let html = host.render_block_fragments(tree, options)?;
-    Ok(tree
-        .document()
+fn block_values(tree: &Tree, options: &Options) -> Vec<(Node, String)> {
+    let arena = Arena::new();
+    let mut doc = tree.document().in_arena(&arena);
+    crate::heading_shift::apply(doc.children, options.heading_shift);
+    let _snippets = crate::expand_tree(&mut doc, options, &arena, &mut Vec::new());
+    let _files = crate::resolve_tree(&mut doc, options, &arena);
+    let html = crate::html::render_block_fragments(&doc, options, None);
+    tree.document()
         .children
         .iter()
         .cloned()
         .enumerate()
         .map(|(index, node)| (node, html.get(index).cloned().unwrap_or_default()))
-        .collect())
+        .collect()
 }
 
 fn changed_indexes(before: &[(Node, String)], after: &[(Node, String)]) -> Vec<usize> {

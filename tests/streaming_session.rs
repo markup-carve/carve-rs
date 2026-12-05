@@ -1,7 +1,4 @@
-use carve::api::{
-    self, Carve, DocumentTransform, Error, Extension, ExtensionDeclaration, Options,
-    StreamingSession, Tree,
-};
+use carve::api::{self, Error, Options, StreamingSession};
 
 fn assert_full(session: &StreamingSession, source: &[u8]) {
     let options = Options::default();
@@ -85,28 +82,6 @@ fn a_later_snippet_definition_marks_an_earlier_use() {
 }
 
 #[test]
-fn a_later_glossary_definition_marks_an_earlier_term() {
-    let mut host = Carve::new();
-    host.enable_standard("carve.glossary", true).unwrap();
-    let options = Options::default();
-    let mut session = host.create_streaming_session(options.clone()).unwrap();
-    let first = session.append("See :term[API].\n\n").unwrap();
-    let second = session
-        .append("::: glossary\n:: API\n: An interface.\n:::\n")
-        .unwrap();
-    assert_ne!(first.html, second.html);
-    assert_eq!(second.changed, vec![0, 1]);
-    assert_eq!(
-        second.html,
-        host.render(
-            "See :term[API].\n\n::: glossary\n:: API\n: An interface.\n:::\n",
-            &options
-        )
-        .unwrap()
-    );
-}
-
-#[test]
 fn adjacent_roundtrip_definitions_change_the_first_rendered_run() {
     let mut options = Options::default();
     options.roundtrip = true;
@@ -122,32 +97,6 @@ fn adjacent_roundtrip_definitions_change_the_first_rendered_run() {
         let source = format!("{first}{second}");
         assert_eq!(after.html, api::render(&source, &options).unwrap());
     }
-}
-
-struct DropAll;
-
-impl DocumentTransform for DropAll {
-    fn transform(&self, _view: Tree) -> Result<Tree, Error> {
-        api::decode_tree(r#"{"type":"document","astVersion":"2.0","children":[]}"#)
-    }
-}
-
-#[test]
-fn a_host_transform_removing_blocks_still_marks_the_source_tree_change() {
-    let mut declaration = ExtensionDeclaration::new("", "");
-    declaration.name = "ex.drop".into();
-    declaration.version = "1".into();
-    let mut extension = Extension::new(declaration);
-    extension.transform = Some(Box::new(DropAll));
-    let mut host = Carve::new();
-    host.register_extension(extension).unwrap();
-    let mut session = host.create_streaming_session(Options::default()).unwrap();
-    let first = session.append("A").unwrap();
-    assert_eq!(first.tree.document().children.len(), 1);
-    assert!(first.html.is_empty());
-    assert_eq!(first.changed, vec![0]);
-    let second = session.append("B").unwrap();
-    assert_eq!(second.changed, vec![0]);
 }
 
 #[test]
@@ -192,29 +141,6 @@ fn generated_siblings_and_containers_match_full_parse() {
         }
     }
     assert_eq!(checked, 1000);
-}
-
-#[test]
-fn host_extensions_keep_the_full_parse_contract() {
-    let mut host = Carve::new();
-    host.enable_standard("carve.tabs", true).unwrap();
-    let options = Options::default();
-    let mut session = host.create_streaming_session(options.clone()).unwrap();
-    let source = b"::: tabs\n::: tab One\nA\n:::\n:::";
-    let first = session.append(&source[..source.len() / 2]).unwrap();
-    assert_eq!(
-        api::encode_tree(&first.tree),
-        api::encode_tree(&host.parse(&source[..source.len() / 2], &options).unwrap())
-    );
-    let second = session.append(&source[source.len() / 2..]).unwrap();
-    assert_eq!(
-        api::encode_tree(&second.tree),
-        api::encode_tree(&host.parse(source.as_slice(), &options).unwrap())
-    );
-    assert_eq!(
-        second.html,
-        host.render(source.as_slice(), &options).unwrap()
-    );
 }
 
 #[test]
