@@ -34,6 +34,37 @@ fn json_boundary_returns_a_render_view() {
 }
 
 #[test]
+fn authored_extension_props_are_not_snippet_origins() -> Result<(), Box<dyn std::error::Error>> {
+    let parsed = api::parse("{$v}: X\n\n{{ $v }}\n", &Options::default())?;
+    let mut supplied: Value = serde_json::from_str(&api::encode_tree(&parsed))?;
+    supplied["extensions"] = json!([{
+        "name": "ex.typed", "version": "1", "required": false, "slots": []
+    }]);
+    supplied["children"].as_array_mut().unwrap().push(json!({
+        "type": "block_extension", "name": "ex.typed", "version": "1",
+        "children": [], "fallback": [],
+        "props": {"payload": {"type": "item", "origin": "external"}}
+    }));
+    let declaration = api::ExtensionDeclaration::new("ex.typed", "1");
+    let tree = api::decode_tree_with(
+        &supplied.to_string(),
+        api::TreeReadOptions {
+            extensions: std::slice::from_ref(&declaration),
+            ..Default::default()
+        },
+    )?;
+    let view = Carve::new().render_view_tree(&tree, &Options::default())?;
+    assert_eq!(view.origins.len(), 1);
+    assert!(view.origins.contains_key("/children/1"));
+    let value = serde_json::to_value(view)?;
+    assert_eq!(
+        value["children"][2]["props"]["payload"]["origin"],
+        "external"
+    );
+    Ok(())
+}
+
+#[test]
 fn supplied_tree_without_positions_keeps_null_origin_use() {
     let options = Options::default();
     let parsed = api::parse("{$v}: X\n\n{{ $v }}\n", &options).unwrap();

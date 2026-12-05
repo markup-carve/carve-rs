@@ -223,28 +223,63 @@ fn collect_origins(
     path: &str,
     origins: &mut BTreeMap<String, RenderOrigin>,
 ) -> Result<(), Error> {
-    match value {
-        Value::Object(fields) => {
-            if fields.contains_key("type")
-                && let Some(origin) = fields.get("origin")
-            {
-                let origin = serde_json::from_value(origin.clone())
-                    .map_err(|error| Error::option("renderView", error.to_string()))?;
-                origins.insert(path.into(), origin);
-            }
+    let Some(fields) = value.as_object() else {
+        return Ok(());
+    };
+    if let Some(origin) = fields.get("origin") {
+        let origin = serde_json::from_value(origin.clone())
+            .map_err(|error| Error::option("renderView", error.to_string()))?;
+        origins.insert(path.into(), origin);
+    }
+    let ty = fields.get("type").and_then(Value::as_str).unwrap_or("");
+    let slots = slot_rows().get("nodes").and_then(|nodes| nodes.get(ty));
+    for row in slots
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        let parts: Vec<_> = row.split('.').collect();
+        collect_slot(value, path, &parts, origins)?;
+    }
+    Ok(())
+}
+
+fn collect_slot(
+    value: &Value,
+    path: &str,
+    parts: &[&str],
+    origins: &mut BTreeMap<String, RenderOrigin>,
+) -> Result<(), Error> {
+    let Some((&head, tail)) = parts.split_first() else {
+        return collect_slot_nodes(value, path, origins);
+    };
+    if head == "*" {
+        if let Some(fields) = value.as_object() {
             for (key, child) in fields {
-                if key != "origin" {
-                    let escaped = key.replace('~', "~0").replace('/', "~1");
-                    collect_origins(child, &format!("{path}/{escaped}"), origins)?;
-                }
+                let escaped = key.replace('~', "~0").replace('/', "~1");
+                collect_slot(child, &format!("{path}/{escaped}"), tail, origins)?;
             }
         }
-        Value::Array(items) => {
-            for (index, child) in items.iter().enumerate() {
+    } else if let Some(child) = value.get(head) {
+        collect_slot(child, &format!("{path}/{head}"), tail, origins)?;
+    }
+    Ok(())
+}
+
+fn collect_slot_nodes(
+    value: &Value,
+    path: &str,
+    origins: &mut BTreeMap<String, RenderOrigin>,
+) -> Result<(), Error> {
+    if let Some(items) = value.as_array() {
+        for (index, child) in items.iter().enumerate() {
+            if child.get("type").is_some() {
                 collect_origins(child, &format!("{path}/{index}"), origins)?;
             }
         }
-        _ => {}
+    } else if value.get("type").is_some() {
+        collect_origins(value, path, origins)?;
     }
     Ok(())
 }
