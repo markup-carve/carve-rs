@@ -84,3 +84,48 @@ fn fuzz_caption_input_is_stable() {
     assert!(!once.contains("+ |"), "{once:?}");
     assert_eq!(carve.format(once.as_str(), &opts).unwrap(), once);
 }
+
+#[test]
+fn terminal_hard_break_in_wrapped_cell_is_stable() {
+    let carve = Carve::new();
+    let opts = WriteOptions::default();
+    for (input, expected) in [
+        (
+            "|= | < a | < |\n+ \\ | | c |\n",
+            "|= \\  | < a | < |\n+ | | c |\n",
+        ),
+        ("|= a |\n+ | ba\\  |\n", "|= a |= ba\\  |\n+ | |\n"),
+    ] {
+        let once = carve.format(input, &opts).unwrap();
+        assert_eq!(once, expected, "input: {input:?}");
+        assert_eq!(carve.format(&once, &opts).unwrap(), once);
+    }
+}
+
+#[test]
+fn thousand_wrapped_hard_break_cells_are_fixed_points() {
+    let carve = Carve::new();
+    let opts = WriteOptions::default();
+    for depth in 0..10 {
+        let prefix = "> ".repeat(depth);
+        for head in 0..10 {
+            for body in 0..10 {
+                let input = format!("{prefix}|= h{head} |\n{prefix}+ | b{body}\\  |\n");
+                let once = carve.format(&input, &opts).unwrap();
+                let twice = carve.format(&once, &opts).unwrap();
+                assert_eq!(twice, once, "input: {input:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn aligned_wrapped_hard_break_cells_are_fixed_points() {
+    let carve = Carve::new();
+    let mut opts = WriteOptions::default();
+    opts.align_tables = true;
+    for input in ["|= | < a | < |\n+ \\ | | c |\n", "|= a |\n+ | ba\\  |\n"] {
+        let once = carve.format(input, &opts).unwrap();
+        assert_eq!(carve.format(&once, &opts).unwrap(), once);
+    }
+}

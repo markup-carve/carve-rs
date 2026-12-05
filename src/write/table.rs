@@ -582,6 +582,25 @@ fn written_cell<'t>(
         };
     }
     let content = cell_content(w, cell, flags);
+    // A wrap at the first inline node and a terminal hard break supply two
+    // line endings, but only the first is a continuation boundary. Move the
+    // content into the first slot and leave the final continuation empty.
+    let content = if content.starts_with('\n')
+        && content.ends_with("\\\n")
+        && children(cell)
+            .first()
+            .and_then(|block| children(block).last())
+            .is_some_and(|last| ty(last) == "hard_break")
+        && w.fact(cell)
+            .and_then(|f| f.wraps.as_ref())
+            .is_some_and(|wraps| wraps.first().is_some_and(|wrap| wrap.offset == 0))
+    {
+        // The fallback join would have supplied this space after the break;
+        // keep it when the fragments now fit their recorded positions.
+        format!("{} \n", &content[1..content.len() - 1])
+    } else {
+        content
+    };
     if !content.contains('\n') {
         return WrittenCell {
             prefix: cell_prefix(w, cell, bare),
