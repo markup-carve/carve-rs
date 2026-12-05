@@ -230,6 +230,6 @@ pub(super) fn scan<'s>(
         }
     }
     if scan.heading_ids {
-        heading_uses(tree, "", &scan.positions, out);
+        heading_uses(tree, "", scan.positions, out);
     }
 }
