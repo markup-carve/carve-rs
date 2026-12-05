@@ -164,7 +164,7 @@ pub struct Options {
 }
 
 /// `codeBlockRenderer` (C2-H-206, C2-H-207): a host function from a code
-/// block node, as its JSON value, and the block's default HTML to the HTML
+/// typed block node and the block's default HTML to the HTML
 /// written in its place, or `None` for the default. The HTML is trusted: no
 /// filter or profile touches it.
 ///
