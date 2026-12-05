@@ -52,10 +52,6 @@ impl Chunk {
         &self.text
     }
 
-    pub fn into_text(self) -> String {
-        self.text
-    }
-
     /// The tree with the definitions of the document `w` writes.
     pub fn parse<'c>(&'c self, w: &mut Writer<'_>) -> V<'c> {
         let keys = std::sync::Arc::clone(&w.link_keys);
@@ -147,6 +143,8 @@ pub struct Check<'t> {
     /// Escapes of a closer that ended a node early (C2-W-125 case five): a
     /// probe round gives them no kind (C2-W-088, CC-1568).
     pub closers: HashSet<(usize, usize)>,
+    /// An apparent construct that reads on from a tree node's own opener.
+    pub read_on: HashSet<(usize, usize)>,
     /// C2-W-088: the escapes of block openers behind the marker of another block on the same line, which give no kind.
     pub own_escapes: HashSet<(usize, usize)>,
     /// The text whose start the parse read as a task box (`escape_task_box`).
@@ -747,8 +745,12 @@ fn text_at<'t>(nodes: &[N<'t>], at: usize) -> Option<N<'t>> {
 }
 
 fn escape_after<'t>(w: &Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
-    let Some(node) = text_at(es, i + 1) else { return false };
-    if !escape_at(w, c, node, 0) { return false; }
+    let Some(node) = text_at(es, i + 1) else {
+        return false;
+    };
+    if !escape_at(w, c, node, 0) {
+        return false;
+    }
     c.behind.insert((id(node), 0));
     true
 }
@@ -1034,7 +1036,11 @@ fn escape_lone_bracket<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> bool 
 /// C2-W-125 case five: escapes each bracket of the content of `e` without a partner there, the `[` that
 /// reads the node on and the `]` that ends it early. Returns the escapes, each with whether it stands
 /// inside a mark of the content.
-pub(super) fn lone_brackets<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> Vec<(N<'t>, usize, bool)> {
+pub(super) fn lone_brackets<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+) -> Vec<(N<'t>, usize, bool)> {
     let mut lone = scan_lone_brackets(w, c, e);
     lone.retain(|&(t, at, _)| escape_at(w, c, t, at));
     lone
@@ -1072,162 +1078,6 @@ fn scan_lone_brackets<'t>(w: &Writer<'_>, c: &Check<'_>, e: N<'t>) -> Vec<(N<'t>
     lone
 }
 
-fn has_attribute_opener(value: &str) -> bool {
-    value.as_bytes().windows(2).any(|pair| {
-        matches!(pair, [b'{', next] if next.is_ascii_alphanumeric() || b"_.#:".contains(next))
-    })
-}
-
-/// Place the bracket escapes that a bracketed node needs to keep its own
-/// closer before probing nested content. At the inline depth cap, an opener is
-/// text and cannot consume the closer (C2-I-118).
-pub fn seed_lone_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> bool {
-    let mut pending: Vec<N<'t>> = group.iter().collect();
-    let mut bracketed = Vec::new();
-    while let Some(node) = pending.pop() {
-        // Pair, note and attribute-block repairs choose escapes by round. Their
-        // spelling can depend on when a bracket was escaped.
-        match ty(node) {
-            "emphasis" | "strong" => return false,
-            "text"
-                if text(node).contains(['*', '/'])
-                    || text(node).contains("^[")
-                    || has_attribute_opener(text(node)) =>
-            {
-                return false;
-            }
-            "span" | "inline_footnote" | "inline_extension" => bracketed.push(node),
-            _ => {}
-        }
-        super::node::for_each_slot(node, false, &mut |kids, _, _| {
-            pending.extend(kids.iter());
-        });
-    }
-    if bracketed.is_empty() {
-        return false;
-    }
-    seed_below_cap(w, group)
-}
-
-/// The reader's depth cap (C2-I-118).
-const SEED_CAP: usize = crate::tables::INLINE_DEPTH;
-
-/// One inline level of [`seed_below_cap`]: its nodes, the next one, the reader's stack below the level, and the
-/// stack entries its text took so far (`[` a later `]` pops, braced openers that stay).
-struct SeedLevel<'t> {
-    kids: Arr<'t>,
-    next: usize,
-    below: Option<usize>,
-    brackets: usize,
-    braced: usize,
-}
-
-impl<'t> SeedLevel<'t> {
-    fn new(kids: Arr<'t>, below: Option<usize>) -> Self {
-        Self {
-            kids,
-            next: 0,
-            below,
-            brackets: 0,
-            braced: 0,
-        }
-    }
-
-    /// The stack entries the bare brackets and braced openers of the text node `n` take, `below` under the level.
-    fn take_text(&mut self, w: &Writer<'t>, c: &Check<'t>, n: N<'t>, below: usize) {
-        let b = text(n).as_bytes();
-        // Adjacent text nodes are written as one run, so a braced mark may start the next one.
-        let after = self
-            .kids
-            .get(self.next)
-            .filter(|k| ty(*k) == "text")
-            .and_then(|k| text(k).as_bytes().first().copied());
-        let braced = |at: usize| {
-            b.get(at + 1).copied().or(after).is_some_and(|m| {
-                crate::tables::WRITER_BRACED_CLOSER_MARKS
-                    .as_bytes()
-                    .contains(&m)
-            })
-        };
-        for (at, &x) in b.iter().enumerate() {
-            if !matches!(x, b'[' | b']' | b'{') || is_escaped(w, c, n, at) {
-                continue;
-            }
-            let room = below + self.brackets + self.braced < SEED_CAP;
-            match x {
-                b'[' if room => self.brackets += 1,
-                b']' => self.brackets = self.brackets.saturating_sub(1),
-                b'{' if room && braced(at) => self.braced += 1,
-                _ => {}
-            }
-        }
-    }
-}
-
-/// C2-I-118: the reader's stack also holds the unclosed `[` and braced openers of the text before a node, so the
-/// content of a bracketed node is past the cap where they fill it, and its lone brackets need no backslash. The
-/// walk follows source order and seeds each node as it reaches it, so its content reads those seeds.
-fn seed_below_cap<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> bool {
-    let c = Check::default();
-    let mut levels = vec![SeedLevel::new(group, None)];
-    let mut changed = false;
-    while let Some(level) = levels.last_mut() {
-        let Some(n) = level.kids.get(level.next) else {
-            levels.pop();
-            continue;
-        };
-        level.next += 1;
-        if let Some(below) = level.below
-            && ty(n) == "text"
-        {
-            level.take_text(w, &c, n, below);
-            continue;
-        }
-        let inner = match level.below {
-            Some(below) => Some(below + level.brackets + level.braced + 1),
-            None => is_inline_parent(n).then_some(0),
-        };
-        if inner.is_some_and(|d| d > 0 && d < SEED_CAP)
-            && matches!(ty(n), "span" | "inline_footnote" | "inline_extension")
-            && !text_brackets_reach_cap(n)
-        {
-            for (text, at, _) in scan_lone_brackets(w, &c, n) {
-                changed |=
-                    w.sp.escapes
-                        .get(&id(text))
-                        .is_none_or(|offsets| offsets.binary_search(&at).is_err());
-                w.add_escape(text, at);
-            }
-        }
-        let mut slots = Vec::new();
-        super::node::for_each_slot(n, true, &mut |kids, _, _| slots.push(kids));
-        levels.extend(
-            slots
-                .into_iter()
-                .rev()
-                .map(|kids| SeedLevel::new(kids, inner)),
-        );
-    }
-    changed
-}
-
-/// C2-I-118: a text run at the bracket depth cap is settled by readback rounds.
-fn text_brackets_reach_cap(node: V<'_>) -> bool {
-    let mut count = 0;
-    for n in children(node) {
-        if ty(n) == "text" {
-            count += text(n).bytes().filter(|&b| b == b'[').count();
-            if count >= SEED_CAP {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// C2-W-125 case eight: a text `^[` stays bare before a later link whose text starts with a caret, so the `]`
-/// that closed it early takes the backslash before the first write. A collapsed or shortcut reference spells its
-/// caret through its key and is left to the rounds.
 pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
     let mut found = Vec::new();
     let mut links = Vec::new();
@@ -1245,70 +1095,6 @@ pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
 }
 
 /// Whether a link below `doc` has text that starts with a caret.
-pub fn holds_caret_link(doc: V<'_>) -> bool {
-    // An arena tree is walked through its typed slots: the generic slot walk costs a share of every `fmt`.
-    let typed = match doc {
-        V::Doc(d) => typed_caret_links(d.children.iter()),
-        V::Node(n) => typed_caret_link(n),
-        _ => None,
-    };
-    if let Some(found) = typed {
-        return found;
-    }
-    let mut nodes = Vec::new();
-    super::node::descendants(doc, &mut nodes);
-    nodes
-        .into_iter()
-        .any(|n| ty(n) == "link" && super::inline::leading_caret(n))
-}
-
-/// [`super::inline::leading_caret`] of every link below `n`, on the typed tree; `None` where no caret link was
-/// found and a JSON slot (a citation locator, extension slots) holds nodes the typed children do not reach.
-fn typed_caret_link(n: &crate::ast::Node<'_>) -> Option<bool> {
-    use crate::ast::Node;
-    match n {
-        Node::Link(l) if caret_text(l.children) => return Some(true),
-        Node::Text(_) => return Some(false),
-        _ => {}
-    }
-    let (mut found, mut json) = (false, false);
-    n.for_each_child(&mut |c| {
-        if !found {
-            match typed_caret_link(c) {
-                Some(true) => found = true,
-                None => json = true,
-                Some(false) => {}
-            }
-        }
-    });
-    if found {
-        return Some(true);
-    }
-    json |= matches!(n, Node::Citation(c) if c.locator.is_some())
-        || matches!(n, Node::BlockExtension(e) if e.slots.is_some())
-        || matches!(n, Node::InlineExtension(e) if e.slots.is_some());
-    (!json).then_some(false)
-}
-
-/// [`super::inline::leading_caret`] of a link holding `kids`.
-fn caret_text(kids: &[crate::ast::Node<'_>]) -> bool {
-    matches!(kids.first(), Some(crate::ast::Node::Text(t)) if t.value.strip_prefix('^').is_some_and(|rest| {
-        rest.chars().next().map_or(kids.len() == 1, char::is_whitespace)
-    }))
-}
-
-fn typed_caret_links<'a>(nodes: impl Iterator<Item = &'a crate::ast::Node<'a>>) -> Option<bool> {
-    let mut json = false;
-    for n in nodes {
-        match typed_caret_link(n) {
-            Some(true) => return Some(true),
-            None => json = true,
-            Some(false) => {}
-        }
-    }
-    (!json).then_some(false)
-}
-
 fn scan_text_note_closers<'t>(
     w: &Writer<'_>,
     kids: Arr<'t>,
@@ -1373,216 +1159,6 @@ fn scan_note_text<'t>(k: N<'t>, depth: &mut usize, closers: &mut Vec<(N<'t>, usi
 /// The first write of a group of one paragraph places the backslashes the rounds would reach there, where no other
 /// repair runs in the paragraph (C2-W-091 keeps a backslash an earlier round placed). Called on the first round of a
 /// pass; the result tells the writes of the pass to place the backslash of case nine.
-pub fn seed_group<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> bool {
-    let Some(paragraph) = group.first().filter(|p| ty(*p) == "paragraph") else {
-        return false;
-    };
-    let kids = children(paragraph);
-    let (mut links, mut names, mut braced) = (false, false, false);
-    for k in kids {
-        match ty(k) {
-            "link" => links = true,
-            "tag" | "mention" => names = true,
-            "underline" | "delete" => braced = true,
-            _ => {}
-        }
-    }
-    if links && w.link_keys.is_empty() {
-        seed_link_closers(w, kids);
-    }
-    if names {
-        seed_lengtheners(w, kids);
-    }
-    braced && quiet_braced(kids)
-}
-
-/// C2-W-125 case five, C2-W-088: in a paragraph whose only brackets of text are plain `[` and the one `]` of the
-/// text of inline links, the first write places what the rounds would: the backslash on each such `]`, and where a
-/// text `[` stands before such a link, which the bare link closer would take, on every text `[` of the paragraph.
-fn seed_link_closers<'t>(w: &mut Writer<'t>, kids: Arr<'t>) {
-    if !kids
-        .iter()
-        .any(|k| ty(k) == "link" && text(children(k).first().unwrap_or(k)).contains(']'))
-    {
-        return;
-    }
-    let mut closers: Vec<(N<'t>, usize)> = Vec::new();
-    let mut openers: Vec<(N<'t>, usize)> = Vec::new();
-    let mut below = false;
-    let mut plain = true;
-    for (i, k) in kids.iter().enumerate() {
-        match ty(k) {
-            "text" => match plain_openers(k, i == 0) {
-                Some(at) => openers.extend(at.into_iter().map(|a| (k, a))),
-                None => plain = false,
-            },
-            "link" => match lone_closer(k) {
-                Some(Some(at)) => {
-                    below |= !openers.is_empty();
-                    closers.push((children(k).first().unwrap_or(k), at));
-                }
-                Some(None) => {}
-                None => plain = false,
-            },
-            _ => plain &= !holds_bracket(k),
-        }
-        if !plain {
-            break;
-        }
-    }
-    if !plain {
-        return;
-    }
-    if below {
-        closers.extend(openers);
-    }
-    for (n, at) in closers {
-        w.add_escape(n, at);
-    }
-}
-
-/// C2-W-125 case six: in a paragraph of text, tags, mentions and smart punctuation whose text opens nothing but a
-/// brace glued before a tag or a mention, a text whose first character such a node reads into its name takes the
-/// backslash in the first write, where that backslash alone keeps the name. Up to [`MAX_SEEDED_NAMES`] of them,
-/// so that the brace trials of the rounds stay retested.
-fn seed_lengtheners<'t>(w: &mut Writer<'t>, kids: Arr<'t>) {
-    let mut found = Vec::new();
-    for (i, k) in kids.iter().enumerate() {
-        match ty(k) {
-            "tag" | "mention" | "smart_punctuation" => {}
-            "text" => {
-                let b = text(k).as_bytes();
-                let glued = kids
-                    .get(i + 1)
-                    .is_some_and(|n| matches!(ty(n), "tag" | "mention"));
-                let quiet = b.iter().enumerate().all(|(at, &x)| {
-                    x.is_ascii_alphanumeric()
-                        || b" .,_-}".contains(&x)
-                        || (x == b'{' && glued && at + 1 == b.len())
-                });
-                if !quiet {
-                    return;
-                }
-                if i > 0 && kids.get(i - 1).is_some_and(|n| lengthens(n, text(k))) {
-                    found.push(k);
-                }
-            }
-            _ => return,
-        }
-    }
-    if found.len() > MAX_SEEDED_NAMES {
-        return;
-    }
-    for n in found {
-        w.add_escape(n, 0);
-    }
-}
-
-const MAX_SEEDED_NAMES: usize = 4;
-
-fn lengthens(node: V<'_>, next: &str) -> bool {
-    let name = match ty(node) {
-        "tag" => s(node, "name"),
-        "mention" => s(node, "target"),
-        _ => None,
-    };
-    let Some(name) = name.filter(|_| !has(node, "attrs")) else {
-        return false;
-    };
-    if !next
-        .as_bytes()
-        .first()
-        .is_some_and(u8::is_ascii_punctuation)
-    {
-        return false;
-    }
-    let keeps = |joined: String| crate::inline::sigil_name(&joined, 0) == Some(name.len());
-    !keeps(format!("{name}{next}")) && keeps(format!("{name}\\{next}"))
-}
-
-/// A paragraph with a braced underline or delete whose other text, inside emphasis and strong too, opens nothing.
-fn quiet_braced(kids: Arr<'_>) -> bool {
-    let quiet = |n: V<'_>| {
-        ty(n) == "text"
-            && text(n)
-                .bytes()
-                .all(|x| x.is_ascii_alphanumeric() || b" .,".contains(&x))
-    };
-    kids.iter().all(|k| match ty(k) {
-        "underline" | "delete" => true,
-        "strong" | "emphasis" => children(k).iter().all(quiet),
-        _ => quiet(k),
-    })
-}
-
-/// The offsets of the `[` of a text that holds no other bracket, each behind a space or at the start of the
-/// paragraph; `None` where the text holds another bracket or a backslash.
-fn plain_openers(n: V<'_>, first: bool) -> Option<Vec<usize>> {
-    let b = text(n).as_bytes();
-    if b.contains(&b']') || b.contains(&b'\\') {
-        return None;
-    }
-    let mut out = Vec::new();
-    for (at, &x) in b.iter().enumerate() {
-        if x != b'[' {
-            continue;
-        }
-        let spaced = at.checked_sub(1).map_or(first, |p| b.get(p) == Some(&b' '));
-        if !spaced || matches!(b.get(at + 1), None | Some(b'^')) {
-            return None;
-        }
-        out.push(at);
-    }
-    Some(out)
-}
-
-/// An inline link without attributes whose content is one text: `Some(Some(at))` where its only bracket is the
-/// `]` at `at`, `Some(None)` where it holds none, `None` for any other link.
-fn lone_closer(link: V<'_>) -> Option<Option<usize>> {
-    let kids = children(link);
-    let only = kids
-        .first()
-        .filter(|k| kids.len() == 1 && ty(k) == "text")?;
-    if has(link, "attrs")
-        || has(link, "key")
-        || s(link, "href")
-            .is_none_or(|h| h.is_empty() || h.contains(|c: char| "[](){}<>\\ ".contains(c)))
-    {
-        return None;
-    }
-    let b = text(only).as_bytes();
-    if b.contains(&b'[') || b.contains(&b'\\') {
-        return None;
-    }
-    let mut closers = b
-        .iter()
-        .enumerate()
-        .filter(|(_, x)| **x == b']')
-        .map(|(at, _)| at);
-    let Some(at) = closers.next() else {
-        return Some(None);
-    };
-    if closers.next().is_some()
-        || b.first() == Some(&b'^')
-        || matches!(b.get(at + 1), Some(b'[' | b'{'))
-    {
-        return None;
-    }
-    Some(Some(at))
-}
-
-fn holds_bracket(n: V<'_>) -> bool {
-    if ty(n) == "text" {
-        return text(n).contains(['[', ']']);
-    }
-    let mut kids = Vec::new();
-    super::node::descendants(n, &mut kids);
-    !matches!(ty(n), "strong" | "emphasis")
-        || kids
-            .iter()
-            .any(|k| ty(*k) != "text" || text(*k).contains(['[', ']', '\\']))
-}
-
 fn content_flags(c: &Check<'_>, e: V<'_>) -> u32 {
     (c.flags & !AT_PAIRED_END)
         | match ty(e) {
@@ -2105,168 +1681,6 @@ fn openers_before<'t>(
 }
 
 /// The group's unmatched text brackets before one just escaped, in source order reversed.
-pub fn group_openers_before<'t>(
-    w: &Writer<'t>,
-    group: Arr<'t>,
-    only: (N<'t>, usize),
-) -> Vec<(N<'t>, usize)> {
-    let mut pending: Vec<N<'t>> = group.iter().rev().collect();
-    let mut texts = Vec::new();
-    while let Some(node) = pending.pop() {
-        if ty(node) == "text" {
-            texts.push(node);
-            if id(node) == id(only.0) {
-                break;
-            }
-        }
-        let mut slots = Vec::new();
-        super::node::for_each_slot(node, true, &mut |kids, _, _| slots.extend(kids.iter()));
-        pending.extend(slots.into_iter().rev());
-    }
-    if texts.last().is_none_or(|&n| id(n) != id(only.0)) {
-        return Vec::new();
-    }
-    scan_group_openers(w, &texts, only)
-}
-
-const MAX_CHAIN_PERIOD: usize = 4;
-
-/// The escapes that continue `steps` where each position in a period keeps its text-node and character shift.
-pub fn periodic_chain_openers<'t>(
-    w: &Writer<'t>,
-    group: Arr<'t>,
-    steps: &[(N<'t>, usize)],
-) -> Vec<(N<'t>, usize)> {
-    if steps.len() < 3 {
-        return Vec::new();
-    }
-    let mut pending: Vec<N<'t>> = group.iter().rev().collect();
-    let mut texts = Vec::new();
-    while let Some(node) = pending.pop() {
-        if ty(node) == "text" {
-            texts.push(node);
-        }
-        let mut slots = Vec::new();
-        super::node::for_each_slot(node, true, &mut |kids, _, _| slots.extend(kids.iter()));
-        pending.extend(slots.into_iter().rev());
-    }
-    let index: AddrMap<usize, usize> = texts.iter().enumerate().map(|(i, &n)| (id(n), i)).collect();
-    let Some(keyed) = steps
-        .iter()
-        .map(|&(node, at)| index.get(&id(node)).map(|&i| (i, at)))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Vec::new();
-    };
-    (1..=MAX_CHAIN_PERIOD)
-        .find_map(|period| chain_shifts(&keyed, period).map(|shifts| (period, shifts)))
-        .map_or_else(Vec::new, |(period, shifts)| {
-            extend_chain(w, &texts, keyed, period, &shifts)
-        })
-}
-
-/// Each position's shift over two complete periods, with no stationary step.
-fn chain_shifts(keyed: &[(usize, usize)], period: usize) -> Option<Vec<(isize, isize)>> {
-    let start = keyed.len().checked_sub(period)?;
-    if start < 2 * period {
-        return None;
-    }
-    let mut shifts = Vec::with_capacity(period);
-    for slot in 0..period {
-        let shift = chain_shift(keyed, start + slot, start + slot - period)?;
-        if shift == (0, 0) {
-            return None;
-        }
-        shifts.push(shift);
-    }
-    for slot in 0..period {
-        if chain_shift(keyed, start + slot - period, start + slot - 2 * period)?
-            != *shifts.get(slot)?
-        {
-            return None;
-        }
-    }
-    Some(shifts)
-}
-
-fn chain_shift(keyed: &[(usize, usize)], here: usize, prior: usize) -> Option<(isize, isize)> {
-    let here = keyed.get(here)?;
-    let prior = keyed.get(prior)?;
-    let difference = |a: usize, b: usize| {
-        isize::try_from(a)
-            .ok()?
-            .checked_sub(isize::try_from(b).ok()?)
-    };
-    Some((difference(here.0, prior.0)?, difference(here.1, prior.1)?))
-}
-
-fn extend_chain<'t>(
-    w: &Writer<'t>,
-    texts: &[N<'t>],
-    mut keyed: Vec<(usize, usize)>,
-    period: usize,
-    shifts: &[(isize, isize)],
-) -> Vec<(N<'t>, usize)> {
-    let mut next = Vec::new();
-    let mut taken: HashSet<(usize, usize)> = keyed.iter().copied().collect();
-    while let Some(&(from, at)) = keyed.get(keyed.len() - period) {
-        let Some(&shift) = shifts.get(next.len() % period) else {
-            break;
-        };
-        let (Some(index), Some(offset)) = (
-            from.checked_add_signed(shift.0),
-            at.checked_add_signed(shift.1),
-        ) else {
-            break;
-        };
-        let (Some(&node), Some(&analog)) = (texts.get(index), texts.get(from)) else {
-            break;
-        };
-        let byte = text(analog).as_bytes().get(at);
-        if byte.is_none()
-            || text(node).as_bytes().get(offset) != byte
-            || w.escapes_of(node).contains(&offset)
-            || !taken.insert((index, offset))
-        {
-            break;
-        }
-        keyed.push((index, offset));
-        next.push((node, offset));
-    }
-    next
-}
-
-fn scan_group_openers<'t>(w: &Writer<'t>, texts: &[N<'t>], only: Bracket<'t>) -> Vec<Bracket<'t>> {
-    let mut openers = Vec::new();
-    let mut depth = 0;
-    for &node in texts.iter().rev() {
-        let bytes = text(node).as_bytes();
-        let end = if id(node) == id(only.0) {
-            only.1
-        } else {
-            bytes.len()
-        };
-        let mut escaped = w.escapes_of(node).iter().rev().peekable();
-        for at in (0..end).rev() {
-            while escaped.peek().is_some_and(|&&skip| skip > at) {
-                escaped.next();
-            }
-            if escaped.peek().is_some_and(|&&skip| skip == at) {
-                escaped.next();
-                continue;
-            }
-            match bytes.get(at) {
-                Some(b']') => depth += 1,
-                Some(b'[') if depth > 0 => depth -= 1,
-                Some(b'[') => openers.push((node, at)),
-                _ => {}
-            }
-        }
-    }
-    openers
-}
-
-/// The other direction of a chain crosses only verbatim code and one-character text brackets.
 fn forward_probe_openers<'t>(
     probe: &Spelling<'t>,
     expected: &[N<'t>],
@@ -3151,23 +2565,73 @@ fn early_note_closer<'t>(
     None
 }
 
-/// Whether the parse holds a construct the tree does not hold. In a group with a caret pair, case eight can keep a
-/// text `^[` bare, so there only a construct on another text `[` counts.
-pub fn reports_construct(c: &Check<'_>, group: Arr<'_>) -> bool {
-    if c.constructs.is_empty() {
-        return false;
+/// Whether a link below `doc` has text that starts with a caret.
+pub fn holds_caret_link(doc: V<'_>) -> bool {
+    // An arena tree is walked through its typed slots: the generic slot walk costs a share of every `fmt`.
+    let typed = match doc {
+        V::Doc(d) => typed_caret_links(d.children.iter()),
+        V::Node(n) => typed_caret_link(n),
+        _ => None,
+    };
+    if let Some(found) = typed {
+        return found;
     }
-    if !group.iter().any(holds_caret_pair) {
-        return true;
-    }
-    c.constructs.iter().any(|&(n, at)| {
-        let b = text(n).as_bytes();
-        b.get(at) == Some(&b'[') && (at == 0 || b.get(at - 1) != Some(&b'^'))
-    })
+    let mut nodes = Vec::new();
+    super::node::descendants(doc, &mut nodes);
+    nodes
+        .into_iter()
+        .any(|n| ty(n) == "link" && super::inline::leading_caret(n))
 }
 
-/// Whether `node` or a node below it is link or span text starting with a caret, whose bracket forms
-/// `[^`. One inside an inline footnote opens nothing there (C2-I-089).
+/// [`super::inline::leading_caret`] of every link below `n`, on the typed tree; `None` where no caret link was
+/// found and a JSON slot (a citation locator, extension slots) holds nodes the typed children do not reach.
+fn typed_caret_link(n: &crate::ast::Node<'_>) -> Option<bool> {
+    use crate::ast::Node;
+    match n {
+        Node::Link(l) if caret_text(l.children) => return Some(true),
+        Node::Text(_) => return Some(false),
+        _ => {}
+    }
+    let (mut found, mut json) = (false, false);
+    n.for_each_child(&mut |c| {
+        if !found {
+            match typed_caret_link(c) {
+                Some(true) => found = true,
+                None => json = true,
+                Some(false) => {}
+            }
+        }
+    });
+    if found {
+        return Some(true);
+    }
+    json |= matches!(n, Node::Citation(c) if c.locator.is_some())
+        || matches!(n, Node::BlockExtension(e) if e.slots.is_some())
+        || matches!(n, Node::InlineExtension(e) if e.slots.is_some());
+    (!json).then_some(false)
+}
+
+/// [`super::inline::leading_caret`] of a link holding `kids`.
+fn caret_text(kids: &[crate::ast::Node<'_>]) -> bool {
+    matches!(kids.first(), Some(crate::ast::Node::Text(t)) if t.value.strip_prefix('^').is_some_and(|rest| {
+        rest.chars().next().map_or(kids.len() == 1, char::is_whitespace)
+    }))
+}
+
+fn typed_caret_links<'a>(nodes: impl Iterator<Item = &'a crate::ast::Node<'a>>) -> Option<bool> {
+    let mut json = false;
+    for n in nodes {
+        match typed_caret_link(n) {
+            Some(true) => return Some(true),
+            None => json = true,
+            Some(false) => {}
+        }
+    }
+    (!json).then_some(false)
+}
+
+/// Whether the parse holds a construct the tree does not hold. In a group with a caret pair, case eight can keep a
+/// text `^[` bare, so there only a construct on another text `[` counts.
 fn holds_caret_pair(node: V<'_>) -> bool {
     let leading = matches!(ty(node), "link" | "span")
         && children(node)
@@ -3566,8 +3030,11 @@ fn match_characters<'t>(
         if !escape_at(w, c, e, at.vi + k) {
             lose_value(c, e, at.vi + k);
         } else if at.vi + k == 0
-            && at.i.checked_sub(1).and_then(|i| es.get(i)).is_some_and(|prior|
-                closing_mark(ty(*prior)) == value.first().copied())
+            && at
+                .i
+                .checked_sub(1)
+                .and_then(|i| es.get(i))
+                .is_some_and(|prior| closing_mark(ty(*prior)) == value.first().copied())
         {
             c.behind.insert((id(e), 0));
         }
@@ -3901,7 +3368,8 @@ fn skip_construct<'t>(
             .collect();
         // As in `escape_reading_brace`, the parse behind the read-on content is not compared.
         c.cut |= !read_on.is_empty();
-        c.closers.extend(read_on);
+        c.closers.extend(read_on.iter().copied());
+        c.read_on.extend(read_on);
     }
     let placed = c.escapes.get(placed..).unwrap_or(&[]).to_vec();
     c.constructs.extend(placed);
@@ -3945,38 +3413,6 @@ fn record_capped<'t>(c: &mut Check<'t>, e: N<'t>, from: usize, end: Option<usize
 /// construct one bracket later. Where the escape of such an opener is all a round asks, the escapes of every bare
 /// `[` of the text up to the end of the construct are placed at once, returned in the order the rounds would place
 /// them; the rounds' end trims them back (`trim_capped_runs`).
-pub fn escape_capped_run<'t>(w: &Writer<'t>, c: &mut Check<'t>) -> Vec<(N<'t>, usize)> {
-    let capped = std::mem::take(&mut c.capped);
-    let Some(&(e, opener, stop)) = capped.first() else {
-        return Vec::new();
-    };
-    if c.escapes.len() != 1 || c.retracted.len() + c.forms.len() > 0 {
-        return Vec::new();
-    }
-    if c.escapes
-        .first()
-        .is_none_or(|&(n, at)| id(n) != id(e) || at != opener)
-    {
-        return Vec::new();
-    }
-    let b = text(e).as_bytes();
-    let tail = b.get(opener + 1..stop.min(b.len())).unwrap_or(&[]);
-    // Only past the depth cap: the text must hold at least as many brackets as the reader pushes.
-    if text(e).matches('[').count() < crate::tables::INLINE_DEPTH {
-        return Vec::new();
-    }
-    let mut placed = Vec::new();
-    for (k, _) in tail.iter().enumerate().filter(|(_, x)| **x == b'[') {
-        let at = opener + 1 + k;
-        if escape_at(w, c, e, at) {
-            placed.push((e, at));
-        }
-    }
-    placed
-}
-
-/// Whether the text `next` can read on into the end of the spelling of `node`: a closing backtick run, a name, or a
-/// link tail or label behind a shortcut reference (C2-I-069, C2-I-072).
 fn reads_on(node: V<'_>, next: V<'_>) -> bool {
     if has(node, "attrs") {
         return false;
@@ -4410,146 +3846,6 @@ fn lost_content<'t>(w: &mut Writer<'t>, node: N<'t>) -> Vec<N<'t>> {
 
 /// C2-A-175: `tree` with each lost ruby or small caps replaced by what its spelling reads as, or `None` where it
 /// holds none. Such a node never reads back as itself, so a trial is judged on the tree it can give.
-pub fn with_lost_content_read<'t>(w: &mut Writer<'t>, tree: N<'t>) -> Option<Value> {
-    let mut changed = false;
-    let out = read_lost(w, tree, &mut changed);
-    changed.then_some(out)
-}
-
-fn read_lost<'t>(w: &mut Writer<'t>, v: V<'t>, changed: &mut bool) -> Value {
-    if let Some(items) = v.as_array() {
-        let mut out: Vec<Value> = Vec::new();
-        for item in items {
-            if item.is_object() && has_no_spelling(w, item) {
-                *changed = true;
-                for read in read_alone(w, item) {
-                    push_merged(&mut out, read);
-                }
-            } else {
-                push_merged(&mut out, read_lost(w, item, changed));
-            }
-        }
-        return Value::Array(out);
-    }
-    if !v.is_object() {
-        return v.to_value();
-    }
-    let mut fields: Vec<(&'t str, V<'t>)> = Vec::new();
-    v.each(&mut |key, child| fields.push((key, child)));
-    let mut map = serde_json::Map::new();
-    for (key, child) in fields {
-        map.insert(key.to_string(), read_lost(w, child, changed));
-    }
-    Value::Object(map)
-}
-
-/// Adjacent plain text nodes as the parse gives them, one node.
-fn push_merged(out: &mut Vec<Value>, item: Value) {
-    if let Some(last) = out.last_mut()
-        && is_plain_text(last)
-        && is_plain_text(&item)
-    {
-        let joined = format!(
-            "{}{}",
-            last.get("value").and_then(Value::as_str).unwrap_or(""),
-            item.get("value").and_then(Value::as_str).unwrap_or("")
-        );
-        *last = serde_json::json!({"type": "text", "value": joined});
-        return;
-    }
-    out.push(item);
-}
-
-fn is_plain_text(item: &Value) -> bool {
-    item.as_object().is_some_and(|map| {
-        map.get("type").and_then(Value::as_str) == Some("text")
-            && map
-                .keys()
-                .all(|k| k == "type" || k == "value" || k == "pos")
-    })
-}
-
-const LEAD: &str = "a ";
-
-fn read_alone<'t>(w: &mut Writer<'t>, node: N<'t>) -> Vec<Value> {
-    // A leading word keeps a spelling that starts like a block opener inline; the space keeps it apart from it.
-    let chunk = Chunk::new(format!("{LEAD}{}\n", write_inlines(w, &[node], 0)));
-    let doc = chunk.parse(w);
-    let read = children(doc).first();
-    let mut inlines: Vec<Value> = match read {
-        Some(p) if ty(p) == "paragraph" => children(p).iter().map(V::to_value).collect(),
-        _ => Vec::new(),
-    };
-    let lead = inlines
-        .first()
-        .filter(|f| f.get("type").and_then(Value::as_str) == Some("text"))
-        .and_then(|f| f.get("value").and_then(Value::as_str))
-        .filter(|v| v.starts_with(LEAD))
-        .map(str::to_string);
-    let Some(value) = lead else {
-        return vec![node.to_value()];
-    };
-    if value == LEAD {
-        inlines.remove(0);
-    } else if let Some(Value::Object(first)) = inlines.first_mut() {
-        first.insert(
-            "value".into(),
-            Value::String(value[LEAD.len()..].to_string()),
-        );
-    }
-    inlines
-}
-
-/// C2-A-175: a ruby or small caps has no spelling, so its loss alone is no sign of a pass that failed, where the
-/// group reads back as its tree with each such node read as its content.
-pub fn only_unspelled_lost<'t>(
-    w: &mut Writer<'t>,
-    group: Arr<'t>,
-    source: String,
-    reported: usize,
-) -> bool {
-    let mut unspelled = AddrSet::default();
-    for block in group {
-        unspelled_below(w, block, &mut unspelled);
-    }
-    let losses = w.sp.losses.get(reported..).unwrap_or(&[]);
-    if !losses
-        .iter()
-        .all(|l| l.node.is_some_and(|n| unspelled.contains(&n)))
-    {
-        return false;
-    }
-    let chunk = Chunk::new(source);
-    let parsed = children(chunk.parse(w));
-    if parsed.len() != group.len() {
-        return false;
-    }
-    group
-        .iter()
-        .zip(parsed)
-        .all(|(e, a)| match with_lost_content_read(w, e) {
-            Some(read) => super::node::trees_equal(&read, a),
-            None => super::node::trees_equal(e, a),
-        })
-}
-
-fn unspelled_below(w: &Writer<'_>, v: V<'_>, out: &mut AddrSet<usize>) {
-    if let Some(items) = v.as_array() {
-        for item in items {
-            unspelled_below(w, item, out);
-        }
-        return;
-    }
-    if !v.is_object() {
-        return;
-    }
-    if has_no_spelling(w, v) {
-        out.insert(id(v));
-    }
-    v.each(&mut |_, child| unspelled_below(w, child, out));
-}
-
-/// The stand-in for a parenthesis of the ruby fallback, which takes no escape.
 fn pair_mark<'t>(w: &mut Writer<'t>, pair: N<'t>, mark: &str) -> N<'t> {
     let node = w.stand_in(pair, "ruby", mark);
     w.lost_content.insert(id(node));
@@ -4973,19 +4269,8 @@ fn value_offset(content: &str, t: &WrittenText<'_>, at: usize) -> Option<usize> 
 }
 
 /// Reports the openers `unheld` of an earlier comparison of the same round in `c`.
-pub fn report_again<'t>(w: &Writer<'t>, c: &mut Check<'t>, unheld: &[(N<'t>, usize)]) {
-    for &(n, at) in unheld {
-        if escape_at(w, c, n, at) {
-            c.constructs.push((n, at));
-        }
-    }
-}
-
-/// C2-W-088: report every unheld construct in the parsed leaf, including
-/// nested constructs beyond the comparison's first mismatch.
 fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
-    let (Some(source), Some((start, _))) = (c.source.clone(), span(a))
-    else {
+    let (Some(source), Some((start, _))) = (c.source.clone(), span(a)) else {
         return;
     };
     let content = super::inline::write_content(w, &refs(children(e)), c.flags);
