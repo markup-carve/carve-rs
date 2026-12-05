@@ -54,6 +54,7 @@ mod options;
 mod patch;
 pub mod prosemirror;
 mod record;
+mod record_code;
 mod record_codes;
 mod render_diff;
 pub(crate) mod render_view;
@@ -105,6 +106,7 @@ pub use migrate::{MigrateOptions, Migrated, migrate_tree_with};
 pub use patch::{apply_patch, diff_tree, source_fingerprint, tree_fingerprint};
 pub use record::{Assessment, Entry, IncludedBy, Range};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
+pub use record_code::RecordCode;
 pub use record_codes::DiagnosticCode;
 pub use stream::{StreamOutcome, try_render_html_streaming};
 pub use streaming::{StreamingSession, StreamingSnapshot};
@@ -2069,7 +2071,7 @@ fn limit(
     refuse_loss: bool,
 ) -> Result<(usize, bool), Error> {
     let loss = |e: &Entry| e.channel == "render-loss";
-    diagnostics.retain(|e| !(loss(e) && opts.allows(&e.code)));
+    diagnostics.retain(|e| !(loss(e) && opts.allows(e.code.as_str())));
     let mut codes: Vec<String> = Vec::new();
     let mut kept = 0usize;
     let mut cut = dropped.len();
@@ -2077,7 +2079,7 @@ fn limit(
         if !loss(e) {
             return true;
         }
-        codes.push(e.code.clone());
+        codes.push(e.code.to_string());
         kept += 1;
         cut += usize::from(kept > opts.max_losses);
         if opts.strict_losses {

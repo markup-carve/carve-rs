@@ -68,7 +68,7 @@ fn joined_candidates_cannot_open_or_close() {
                 !carve::api::lint(opener.as_str(), &upgrade())
                     .unwrap()
                     .iter()
-                    .any(|e| e.code.starts_with("deprecated-bare-")),
+                    .any(|e| e.code.as_str().starts_with("deprecated-bare-")),
                 "{opener}"
             );
             let closer = format!("{mark}a{mark}{join}b{mark}\n");
@@ -76,7 +76,7 @@ fn joined_candidates_cannot_open_or_close() {
             assert!(
                 entries
                     .iter()
-                    .any(|e| e.code.starts_with("deprecated-bare-")),
+                    .any(|e| e.code.as_str().starts_with("deprecated-bare-")),
                 "{closer}"
             );
         }

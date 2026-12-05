@@ -9,7 +9,11 @@ fn format_tabs(src: &str) -> (String, Vec<String>) {
         value
     };
     let written = Carve::new().format_with_diagnostics(src, &opts).unwrap();
-    let codes = written.diagnostics.iter().map(|d| d.code.clone()).collect();
+    let codes = written
+        .diagnostics
+        .iter()
+        .map(|d| d.code.to_string())
+        .collect();
     (written.output, codes)
 }
 

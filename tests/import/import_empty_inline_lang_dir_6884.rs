@@ -6,7 +6,10 @@ fn import(html: &str) -> (String, Vec<String>) {
     let got = api::import_document(html, &ImportOptions::default()).expect("import");
     (
         got.source,
-        got.diagnostics.into_iter().map(|d| d.code).collect(),
+        got.diagnostics
+            .into_iter()
+            .map(|d| d.code.to_string())
+            .collect(),
     )
 }
 

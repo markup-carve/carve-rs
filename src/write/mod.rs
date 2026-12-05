@@ -1314,7 +1314,7 @@ fn has_adjacent_plain_text(value: &Value) -> bool {
 #[must_use]
 pub fn write_value(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
     let (source, entries) = write_value_with(doc, settings, JsonFacts::of(doc));
-    (source, report_nested_empty_captions(doc, entries))
+    (source, report_nested_empty_captions(V::Json(doc), entries))
 }
 
 /// C2-W-117: each original text value changed by a losing joined run keeps
@@ -2253,7 +2253,7 @@ fn in_document_order(doc: V<'_>, entries: Vec<Entry>) -> Vec<Entry> {
 
 fn loss_entry(code: &str, message: String, path: String, range: Option<Range>) -> Entry {
     Entry {
-        code: code.to_string(),
+        code: code.into(),
         severity: "warning".into(),
         channel: "render-loss".into(),
         message,

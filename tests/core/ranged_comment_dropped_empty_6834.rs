@@ -10,7 +10,7 @@ const LOST: &str = "Ranged comment read as a point comment; its range is lost";
 fn import(inner: &str) -> (String, Vec<String>, Vec<String>) {
     let html = format!("{START}{inner}{END}");
     let got = api::import_document(&html, &ImportOptions::default()).expect("import");
-    let mut codes: Vec<String> = got.diagnostics.iter().map(|d| d.code.clone()).collect();
+    let mut codes: Vec<String> = got.diagnostics.iter().map(|d| d.code.to_string()).collect();
     codes.sort();
     let messages = got.diagnostics.iter().map(|d| d.message.clone()).collect();
     (got.source, codes, messages)

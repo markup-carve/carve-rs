@@ -2,7 +2,11 @@ use carve::api::{self, ImportOptions};
 
 fn imported(html: &str) -> (String, Vec<String>) {
     let result = api::import_document(html, &ImportOptions::default()).unwrap();
-    let codes = result.diagnostics.into_iter().map(|d| d.code).collect();
+    let codes = result
+        .diagnostics
+        .into_iter()
+        .map(|d| d.code.to_string())
+        .collect();
     (result.source, codes)
 }
 

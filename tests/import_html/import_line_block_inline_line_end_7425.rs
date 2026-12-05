@@ -15,7 +15,7 @@ fn import(html: &str) -> api::Imported {
 fn unspellable(got: &api::Imported) -> bool {
     got.diagnostics
         .iter()
-        .any(|e| e.code.ends_with("unspellable"))
+        .any(|e| e.code.as_str().ends_with("unspellable"))
 }
 
 fn check(html: &str, body: &str, codes: &[&str]) {

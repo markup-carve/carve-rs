@@ -1,7 +1,7 @@
 //! The typed owned-tree writer path and shared refusal diagnostics.
 
 use super::{
-    Entry, HashSet, JsonFacts, Pool, Settings, V, Value, flatten, in_document_order, loss_entry,
+    Entry, HashSet, JsonFacts, Pool, Settings, V, flatten, in_document_order, loss_entry, node,
     write_trimmed,
 };
 
@@ -18,12 +18,16 @@ impl JsonFacts {
             );
             if let Some(items) = value.as_array() {
                 if !facts.adjacent_plain_text {
-                    let nodes: Vec<_> = items.iter().collect();
-                    facts.adjacent_plain_text = nodes.windows(2).any(|pair| {
-                        pair.iter().all(|node| {
-                            node.ty().as_str() == Some("text") && node.get("attrs").is_none()
-                        })
-                    });
+                    let mut previous_plain = false;
+                    for node in items {
+                        let plain =
+                            node.ty().as_str() == Some("text") && node.get("attrs").is_none();
+                        if previous_plain && plain {
+                            facts.adjacent_plain_text = true;
+                            break;
+                        }
+                        previous_plain = plain;
+                    }
                 }
                 pending.extend(items.iter());
             } else if value.is_object() {
@@ -42,7 +46,7 @@ impl JsonFacts {
 
 /// A stopped repair of a caption with directly empty nested formatting has
 /// exact node losses. The host's provisional refusal does not name a loss.
-pub(super) fn report_nested_empty_captions(doc: &Value, mut entries: Vec<Entry>) -> Vec<Entry> {
+pub(super) fn report_nested_empty_captions(doc: V<'_>, mut entries: Vec<Entry>) -> Vec<Entry> {
     if !entries.iter().any(|entry| entry.code == "writer-refused") {
         return entries;
     }
@@ -65,7 +69,7 @@ pub(super) fn report_nested_empty_captions(doc: &Value, mut entries: Vec<Entry>)
         }) {
             continue;
         }
-        let Some(caption) = doc.pointer(&caption_path) else {
+        let Some(caption) = node::pointer(doc, &caption_path) else {
             continue;
         };
         let losses = flatten::nested_empty_losses(caption, &caption_path);
@@ -95,7 +99,7 @@ pub(super) fn report_nested_empty_captions(doc: &Value, mut entries: Vec<Entry>)
             ));
         }
     }
-    in_document_order(V::Json(doc), entries)
+    in_document_order(doc, entries)
 }
 
 /// A checked owned tree with facts gathered from its typed view.
@@ -107,9 +111,53 @@ pub(crate) fn write_owned_view<'t>(
 ) -> (String, Vec<Entry>) {
     let (source, entries) = write_trimmed(doc, pool, settings, None, Some(&facts));
     if entries.iter().any(|entry| entry.code == "writer-refused") {
-        let value = doc.to_value();
-        (source, report_nested_empty_captions(&value, entries))
+        (source, report_nested_empty_captions(doc, entries))
     } else {
         (source, entries)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{V, flatten, node};
+    use crate::api;
+    use serde_json::json;
+
+    #[test]
+    fn nested_caption_losses_match_between_wire_and_typed_views()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let wire = json!({
+            "type": "document",
+            "astVersion": "2.0",
+            "children": [{
+                "type": "paragraph",
+                "role": "image",
+                "children": [{"type": "image", "alt": "a", "src": "b"}],
+                "caption": {
+                    "type": "caption",
+                    "children": [{
+                        "type": "paragraph",
+                        "children": [{
+                            "type": "emphasis",
+                            "children": [{"type": "strong", "children": []}]
+                        }]
+                    }]
+                }
+            }]
+        });
+        let decoded = api::decode_tree(&wire.to_string())?;
+        let arena = crate::Arena::new();
+        let document = decoded.document().in_arena(&arena);
+        let path = "/children/0/caption";
+        let json_caption = node::pointer(V::Json(&wire), path).ok_or("wire caption missing")?;
+        let typed_caption =
+            node::pointer(V::Doc(&document), path).ok_or("typed caption missing")?;
+        let json_losses = flatten::nested_empty_losses(json_caption, path);
+        assert_eq!(json_losses.len(), 2);
+        assert_eq!(
+            json_losses,
+            flatten::nested_empty_losses(typed_caption, path)
+        );
+        Ok(())
     }
 }

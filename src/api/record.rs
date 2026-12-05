@@ -1,12 +1,53 @@
 //! Entries of the diagnostics record (C2-A-173, C2-T-020).
 
 use crate::diagnostic::Diagnostic;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
+use std::fmt;
 
-use super::DiagnosticCode;
+use super::RecordCode;
 
-/// A diagnostic's stable severity, or `None` for an extension value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+macro_rules! wire_enum {
+    ($name:ident) => {
+        impl From<&str> for $name {
+            fn from(value: &str) -> Self {
+                Self::from_wire(value).unwrap_or_else(|| Self::Other(value.to_string()))
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(value: String) -> Self {
+                Self::from_wire(&value).unwrap_or(Self::Other(value))
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+
+        impl PartialEq<&str> for $name {
+            fn eq(&self, other: &&str) -> bool {
+                self.as_str() == *other
+            }
+        }
+
+        impl PartialEq<String> for $name {
+            fn eq(&self, other: &String) -> bool {
+                self.as_str() == other
+            }
+        }
+    };
+}
+
+/// A diagnostic's stable severity or a host-defined extension value.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Severity {
     /// Advisory information.
@@ -17,6 +58,8 @@ pub enum Severity {
     Error,
     /// An import assessment with no loss.
     Info,
+    /// A host-defined severity.
+    Other(String),
 }
 
 impl Severity {
@@ -34,18 +77,21 @@ impl Severity {
 
     /// The severity's wire spelling.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Hint => "hint",
             Self::Warning => "warning",
             Self::Error => "error",
             Self::Info => "info",
+            Self::Other(value) => value,
         }
     }
 }
 
-/// A stable record channel, or `None` for an extension channel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+wire_enum!(Severity);
+
+/// A stable record channel or a host-defined extension channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DiagnosticChannel {
     /// Source parser findings.
@@ -56,6 +102,8 @@ pub enum DiagnosticChannel {
     Lint,
     /// Import construct assessments.
     ImportAssessment,
+    /// A host-defined channel.
+    Other(String),
 }
 
 impl DiagnosticChannel {
@@ -73,18 +121,21 @@ impl DiagnosticChannel {
 
     /// The channel's wire spelling.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Parse => "parse",
             Self::RenderLoss => "render-loss",
             Self::Lint => "lint",
             Self::ImportAssessment => "import-assessment",
+            Self::Other(value) => value,
         }
     }
 }
 
+wire_enum!(DiagnosticChannel);
+
 /// How much of an imported construct survives in the tree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Fidelity {
     /// The construct kept its representation.
@@ -95,6 +146,8 @@ pub enum Fidelity {
     Degraded,
     /// The construct was omitted.
     Dropped,
+    /// A host-defined fidelity.
+    Other(String),
 }
 
 impl Fidelity {
@@ -112,24 +165,29 @@ impl Fidelity {
 
     /// The fidelity's wire spelling.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Preserved => "preserved",
             Self::Normalized => "normalized",
             Self::Degraded => "degraded",
             Self::Dropped => "dropped",
+            Self::Other(value) => value,
         }
     }
 }
 
+wire_enum!(Fidelity);
+
 /// The certainty of an import assessment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Confidence {
     /// The construct was read directly.
     Exact,
     /// The construct was inferred from source context.
     Inferred,
+    /// A host-defined confidence value.
+    Other(String),
 }
 
 impl Confidence {
@@ -145,13 +203,16 @@ impl Confidence {
 
     /// The confidence's wire spelling.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Exact => "exact",
             Self::Inferred => "inferred",
+            Self::Other(value) => value,
         }
     }
 }
+
+wire_enum!(Confidence);
 
 /// A range in UTF-8 bytes of the source (C2-T-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -181,12 +242,12 @@ impl Range {
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Entry {
-    /// The diagnostic code as a wire string.
-    pub code: String,
+    /// The pinned or host-defined diagnostic code.
+    pub code: RecordCode,
     /// `hint`, `warning` or `error`; `info` for an import assessment.
-    pub severity: String,
+    pub severity: Severity,
     /// `parse`, `render-loss`, `lint` or `import-assessment`.
-    pub channel: String,
+    pub channel: DiagnosticChannel,
     /// The diagnostic message.
     pub message: String,
     /// An RFC 6901 pointer into the tree, where the entry is about a node.
@@ -210,30 +271,12 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// The known catalog code, if `code` belongs to the pinned catalog.
-    #[must_use]
-    pub fn typed_code(&self) -> Option<DiagnosticCode> {
-        DiagnosticCode::from_catalog(&self.code)
-    }
-
-    /// The known severity, if `severity` has a standard spelling.
-    #[must_use]
-    pub fn typed_severity(&self) -> Option<Severity> {
-        Severity::from_wire(&self.severity)
-    }
-
-    /// The known channel, if `channel` has a standard spelling.
-    #[must_use]
-    pub fn typed_channel(&self) -> Option<DiagnosticChannel> {
-        DiagnosticChannel::from_wire(&self.channel)
-    }
-
     /// A diagnostic entry; optional fields start absent.
     #[must_use]
     pub fn new(
-        code: impl Into<String>,
-        severity: impl Into<String>,
-        channel: impl Into<String>,
+        code: impl Into<RecordCode>,
+        severity: impl Into<Severity>,
+        channel: impl Into<DiagnosticChannel>,
         message: impl Into<String>,
     ) -> Self {
         Self {
@@ -259,30 +302,18 @@ pub struct Assessment {
     /// The 1-based line of the construct in the input.
     pub source_line: usize,
     /// `preserved`, `normalized`, `degraded` or `dropped`.
-    pub fidelity: String,
+    pub fidelity: Fidelity,
     /// `exact` or `inferred`.
-    pub confidence: String,
+    pub confidence: Confidence,
 }
 
 impl Assessment {
-    /// The known fidelity, if `fidelity` has a standard spelling.
-    #[must_use]
-    pub fn typed_fidelity(&self) -> Option<Fidelity> {
-        Fidelity::from_wire(&self.fidelity)
-    }
-
-    /// The known confidence, if `confidence` has a standard spelling.
-    #[must_use]
-    pub fn typed_confidence(&self) -> Option<Confidence> {
-        Confidence::from_wire(&self.confidence)
-    }
-
     /// An assessment of a source construct.
     #[must_use]
     pub fn new(
         source_line: usize,
-        fidelity: impl Into<String>,
-        confidence: impl Into<String>,
+        fidelity: impl Into<Fidelity>,
+        confidence: impl Into<Confidence>,
     ) -> Self {
         Self {
             source_line,
@@ -314,9 +345,9 @@ impl IncludedBy {
 impl From<&Diagnostic> for Entry {
     fn from(d: &Diagnostic) -> Self {
         Self {
-            code: d.code.to_string(),
-            severity: d.severity.to_string(),
-            channel: d.channel.to_string(),
+            code: d.code.into(),
+            severity: d.severity.into(),
+            channel: d.channel.into(),
             message: d.message.clone(),
             path: d.path.clone(),
             range: d.pos.map(|p| Range {

@@ -419,8 +419,8 @@ impl<'v> Exporter<'v> {
                 let place = found.get(&l.node);
                 let range = place.and(l.range);
                 Entry {
-                    code: l.code.to_string(),
-                    severity: l.severity.to_string(),
+                    code: l.code.into(),
+                    severity: l.severity.into(),
                     channel: "render-loss".into(),
                     message: l.message.clone(),
                     path: Some(place.map(|p| p.0.clone()).unwrap_or_default()),

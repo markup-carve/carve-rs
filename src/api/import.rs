@@ -823,8 +823,13 @@ impl super::Carve {
             .unwrap_or_else(|| crate::write::JsonFacts::of_imported(&imported.tree));
         let (source, writer_diagnostics) =
             crate::write::write_imported(&imported.tree, &settings, facts);
-        let allowed =
-            |e: &Entry| e.channel == "render-loss" && limits.allow_losses.contains(&e.code);
+        let allowed = |e: &Entry| {
+            e.channel == "render-loss"
+                && limits
+                    .allow_losses
+                    .iter()
+                    .any(|code| code == e.code.as_str())
+        };
         let mut diagnostics = imported.diagnostics;
         diagnostics.extend(writer_diagnostics);
         if djot {
@@ -893,7 +898,7 @@ fn hub_diagnostics(
     }
     // A range would index the intermediate HTML.
     for e in diagnostics.iter_mut() {
-        if e.code.starts_with("import-") {
+        if e.code.as_str().starts_with("import-") {
             e.range = None;
         }
     }
@@ -950,7 +955,7 @@ fn losses(entries: &[Entry]) -> Vec<String> {
     entries
         .iter()
         .filter(|e| e.channel == "render-loss")
-        .map(|e| e.code.clone())
+        .map(|e| e.code.to_string())
         .collect()
 }
 

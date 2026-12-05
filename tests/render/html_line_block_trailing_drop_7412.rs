@@ -18,7 +18,7 @@ fn entries(input: &str) -> Vec<(String, Option<String>, usize, usize)> {
         .map(|e| {
             let range = e.range.as_ref().unwrap();
             (
-                e.code.clone(),
+                e.code.to_string(),
                 e.foreign_type.clone(),
                 range.start_offset,
                 range.end_offset,

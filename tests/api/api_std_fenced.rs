@@ -42,7 +42,7 @@ fn codes(source: &str, bundle: Bundle, mode: Mode) -> Vec<String> {
         .unwrap()
         .diagnostics
         .into_iter()
-        .map(|e| e.code)
+        .map(|e| e.code.to_string())
         .collect()
 }
 

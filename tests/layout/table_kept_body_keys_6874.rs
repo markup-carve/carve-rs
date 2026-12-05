@@ -10,7 +10,7 @@ fn written(tree: &Value) -> (String, Vec<(String, Option<String>)>) {
     let codes = w
         .diagnostics
         .into_iter()
-        .map(|d| (d.code, d.path))
+        .map(|d| (d.code.to_string(), d.path))
         .collect();
     (w.output, codes)
 }

@@ -7,7 +7,7 @@ fn import(html: &str) -> (String, Vec<String>) {
     let got = import_document(html, &ImportOptions::default()).expect("HTML import");
     (
         got.source,
-        got.diagnostics.iter().map(|d| d.code.clone()).collect(),
+        got.diagnostics.iter().map(|d| d.code.to_string()).collect(),
     )
 }
 

@@ -10,7 +10,7 @@ fn import_with(html: &str, raw_html: bool) -> (String, Vec<String>) {
         value
     };
     let got = api::import_document(html, &options).expect("import");
-    let codes = got.diagnostics.iter().map(|d| d.code.clone()).collect();
+    let codes = got.diagnostics.iter().map(|d| d.code.to_string()).collect();
     (got.source, codes)
 }
 

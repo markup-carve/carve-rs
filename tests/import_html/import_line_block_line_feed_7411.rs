@@ -20,7 +20,7 @@ fn import(html: &str, raw_html: bool) -> (String, Vec<Found>) {
         .iter()
         .map(|e| {
             (
-                e.code.clone(),
+                e.code.to_string(),
                 e.range.map(|r| (r.start_offset, r.end_offset)),
             )
         })

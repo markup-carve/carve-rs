@@ -22,7 +22,7 @@ fn constructs(input: &str) -> (String, Vec<(String, usize)>) {
         })
         .map(|entry| {
             (
-                entry.code.clone(),
+                entry.code.to_string(),
                 entry.assessment.as_ref().expect("assessment").source_line,
             )
         })

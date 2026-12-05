@@ -36,7 +36,7 @@ fn chains(source: &str, files: &[(&str, &str)], top: Option<&str>) -> Vec<(Strin
         .filter(|e: &&Entry| e.file.is_some())
         .map(|e| {
             let v = serde_json::to_value(e).unwrap();
-            (e.code.clone(), v["includedBy"].clone())
+            (e.code.to_string(), v["includedBy"].clone())
         })
         .collect()
 }

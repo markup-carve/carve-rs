@@ -19,7 +19,7 @@ fn import(input: &str) -> Imported {
         .iter()
         .map(|d| {
             (
-                d.code.clone(),
+                d.code.to_string(),
                 d.range.as_ref().map(|r| (r.start_offset, r.end_offset)),
             )
         })

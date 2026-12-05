@@ -9,7 +9,11 @@ const REF: &str = r##"<p>a<a id="fnref1" href="#fn1" role="doc-noteref"><sup>1</
 
 fn import(html: &str) -> (String, Vec<String>) {
     let got = import_document(html, &ImportOptions::default()).expect("HTML import");
-    let codes = got.diagnostics.into_iter().map(|d| d.code).collect();
+    let codes = got
+        .diagnostics
+        .into_iter()
+        .map(|d| d.code.to_string())
+        .collect();
     (got.source, codes)
 }
 

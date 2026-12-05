@@ -14,7 +14,12 @@ fn written(document: &Value) -> (String, Vec<(String, String)>, bool) {
     let diagnostics = result
         .diagnostics
         .iter()
-        .map(|entry| (entry.code.clone(), entry.path.clone().unwrap_or_default()))
+        .map(|entry| {
+            (
+                entry.code.to_string(),
+                entry.path.clone().unwrap_or_default(),
+            )
+        })
         .collect();
     let refused = writer.write(&tree, &WriteOptions::default()).is_err();
     (result.output, diagnostics, refused)

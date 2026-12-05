@@ -19,11 +19,11 @@ fn diagnostics(input: &str) -> (String, Vec<Entry>) {
 fn fields(entry: &Entry) -> (String, usize, String, String, String) {
     let assessment = entry.assessment.as_ref().expect("assessment");
     (
-        entry.code.clone(),
+        entry.code.to_string(),
         assessment.source_line,
-        assessment.fidelity.clone(),
-        entry.severity.clone(),
-        assessment.confidence.clone(),
+        assessment.fidelity.as_str().to_string(),
+        entry.severity.as_str().to_string(),
+        assessment.confidence.as_str().to_string(),
     )
 }
 

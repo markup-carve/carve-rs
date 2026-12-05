@@ -28,11 +28,11 @@ fn project(input: &str) -> Vec<(String, usize, usize, usize, String)> {
             assert_eq!(e.channel, "render-loss");
             assert_eq!(e.foreign_type.as_deref(), Some("footnote"));
             (
-                e.code,
+                e.code.to_string(),
                 assessment.source_line,
                 range.start_offset,
                 range.end_offset,
-                assessment.fidelity,
+                assessment.fidelity.as_str().to_string(),
             )
         })
         .collect()

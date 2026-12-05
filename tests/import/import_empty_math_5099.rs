@@ -7,7 +7,7 @@ fn html(input: &str) -> (String, Vec<String>) {
     let codes = imported
         .diagnostics
         .iter()
-        .map(|d| d.code.clone())
+        .map(|d| d.code.to_string())
         .collect();
     (imported.source, codes)
 }

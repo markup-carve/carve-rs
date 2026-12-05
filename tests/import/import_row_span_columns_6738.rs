@@ -18,7 +18,7 @@ fn import(html: &str) -> (String, usize, Vec<(String, String)>) {
     let entries = got
         .diagnostics
         .iter()
-        .map(|d| (d.code.clone(), d.path.clone().unwrap_or_default()))
+        .map(|d| (d.code.to_string(), d.path.clone().unwrap_or_default()))
         .collect();
     (got.source, columns, entries)
 }

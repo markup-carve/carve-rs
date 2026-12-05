@@ -12,7 +12,11 @@ fn import(html: &str, adapter: ImportAdapter) -> (String, Vec<String>) {
         value
     };
     let got = import_document(html, &options).expect("HTML import");
-    let codes = got.diagnostics.into_iter().map(|d| d.code).collect();
+    let codes = got
+        .diagnostics
+        .into_iter()
+        .map(|d| d.code.to_string())
+        .collect();
     (got.source, codes)
 }
 
