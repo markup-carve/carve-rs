@@ -1886,6 +1886,8 @@ fn next_djot_event<'s>(
         impl Iterator<Item = (crate::jotdown::Event<'s>, std::ops::Range<usize>)>,
     >,
     source: &'s str,
+    space_marker: Option<&str>,
+    comment_ends: &[usize],
 ) -> Option<crate::jotdown::Event<'s>> {
     use crate::jotdown::{Container, Event};
     let (mut event, span) = loop {
@@ -1900,12 +1902,24 @@ fn next_djot_event<'s>(
         break (event, span);
     };
     notes.see(&event, &span, source);
+    let refused_indent = match &event {
+        Event::Str(text) if text.starts_with('>') => rejected_crlf_indent(source, span.start),
+        _ => None,
+    };
     if let Event::Str(text) = &mut event
         && text.starts_with('>')
-        && let Some(prefix) = rejected_crlf_indent(source, span.start)
+        && let Some(prefix) = refused_indent
     {
         *text = format!("{prefix}{text}").into();
     }
+    djot_space::mark_text(
+        &mut event,
+        source,
+        span.start,
+        space_marker,
+        comment_ends,
+        refused_indent.is_some(),
+    );
     if matches!(event, Event::Start(Container::Verbatim, _))
         && matches!(parser.peek(), Some((Event::End(Container::Verbatim), _)))
     {
@@ -2057,7 +2071,14 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let unresolved = std::cell::RefCell::new(Vec::new());
     let dropped = std::cell::RefCell::new(Vec::new());
     let mut parser = djot_events(input, Some(&unresolved), Some(&dropped)).peekable();
-    while let Some(mut event) = next_djot_event(&mut sink.djot_notes, &mut parser, input) {
+    let comment_ends = djot_space::comment_ends(input, sink.djot_space.is_some());
+    while let Some(mut event) = next_djot_event(
+        &mut sink.djot_notes,
+        &mut parser,
+        input,
+        sink.djot_space.as_deref(),
+        &comment_ends,
+    ) {
         correct_djot_email(&mut event);
         if let Some((format, text)) = raw.as_mut() {
             match event {
@@ -2152,7 +2173,6 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
         .collect();
     record_djot_whitespace_losses(input, &events, &raw_image_text_indices, sink);
     events = mark_trailing_breaks(events, input, sink);
-    djot_space::mark(&mut events, sink.djot_space.as_deref());
     sink.djot_heading_refs = djot_heading_refs::mark(&mut events, input);
     encode_djot_destinations(&mut events);
     let marker = crate::jotdown::html::nested_link_marker(input);
