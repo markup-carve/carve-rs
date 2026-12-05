@@ -254,9 +254,9 @@ impl Cx {
             "warning"
         };
         self.diagnostics.push(Entry {
-            code: code.name().to_string().into(),
-            severity: severity.to_string().into(),
-            channel: "render-loss".to_string().into(),
+            code: code.name().into(),
+            severity: severity.into(),
+            channel: "render-loss".into(),
             message,
             path: None,
             range: span.map(|(s, e)| Range {

@@ -522,9 +522,9 @@ impl Registry {
 
 fn failure_entry(code: &str, message: &str) -> Entry {
     Entry {
-        code: code.to_string().into(),
-        severity: "warning".to_string().into(),
-        channel: "render-loss".to_string().into(),
+        code: code.into(),
+        severity: "warning".into(),
+        channel: "render-loss".into(),
         message: message.to_string(),
         path: None,
         range: None,

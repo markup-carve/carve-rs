@@ -1,4 +1,8 @@
-use carve::api::{DiagnosticChannel, DiagnosticCode, Severity};
+use carve::api::{
+    self, Carve, DiagnosticChannel, DiagnosticCode, ImportFormat, ImportOptions, LossOptions,
+    Options, RecordCode, Severity,
+};
+use carve::export::{self, EXPORT_LOSS_CODES, ExportOptions};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -14,7 +18,7 @@ struct Code {
 }
 
 #[test]
-fn html_import_codes_have_typed_record_accessors() -> Result<(), Box<dyn std::error::Error>> {
+fn html_import_codes_have_typed_record_fields() -> Result<(), Box<dyn std::error::Error>> {
     let catalog: Catalog = serde_json::from_str(include_str!("../spec-data/import-html.json"))?;
     for row in &catalog.codes {
         let code = DiagnosticCode::from_catalog(&row.id).ok_or("catalog code is not typed")?;
@@ -22,5 +26,33 @@ fn html_import_codes_have_typed_record_accessors() -> Result<(), Box<dyn std::er
         assert!(Severity::from_wire(&row.severity).is_some());
         assert!(DiagnosticChannel::from_wire(&row.channel).is_some());
     }
+    Ok(())
+}
+
+#[test]
+fn gfm_assessments_and_export_losses_are_known_codes() -> Result<(), Box<dyn std::error::Error>> {
+    let imported = Carve::new().import_from(
+        "Hello\n",
+        ImportFormat::Gfm,
+        &ImportOptions::default(),
+        &LossOptions::default(),
+    )?;
+    assert!(
+        imported
+            .diagnostics
+            .iter()
+            .any(|entry| { entry.code == RecordCode::Known(DiagnosticCode::MarkdownParagraph) })
+    );
+
+    for code in EXPORT_LOSS_CODES {
+        assert!(DiagnosticCode::from_catalog(code).is_some(), "{code}");
+    }
+    let tree = api::parse("::: wrapper\nx\n:::\n", &Options::default())?;
+    let mut options = ExportOptions::default();
+    options.roundtrip = true;
+    let exported = export::to_markdown(&tree, &options)?;
+    assert!(exported.diagnostics.iter().any(|entry| {
+        entry.code == RecordCode::Known(DiagnosticCode::MarkdownContainerFlattened)
+    }));
     Ok(())
 }

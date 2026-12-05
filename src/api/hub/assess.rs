@@ -6,6 +6,7 @@
 
 use super::enclosing::enclosing;
 use crate::api::record::{Assessment, Entry};
+use crate::api::{DiagnosticCode, RecordCode};
 use crate::import::value::Value;
 use comrak::nodes::{AstNode, NodeValue};
 use std::collections::{HashMap, HashSet};
@@ -622,10 +623,12 @@ pub(crate) fn finish(
 }
 
 fn entry(a: Assessed) -> Entry {
+    let code = DiagnosticCode::from_gfm_kind(a.kind)
+        .map_or_else(|| code(a.kind).into(), RecordCode::Known);
     Entry {
-        code: code(a.kind).into(),
-        severity: a.severity.to_owned().into(),
-        channel: "import-assessment".to_owned().into(),
+        code,
+        severity: a.severity.into(),
+        channel: "import-assessment".into(),
         message: a.message,
         path: None,
         range: None,
@@ -634,8 +637,8 @@ fn entry(a: Assessed) -> Entry {
         included_by: Vec::new(),
         assessment: Some(Assessment {
             source_line: a.line,
-            fidelity: a.fidelity.to_owned().into(),
-            confidence: a.confidence.to_owned().into(),
+            fidelity: a.fidelity.into(),
+            confidence: a.confidence.into(),
         }),
     }
 }

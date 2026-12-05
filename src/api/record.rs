@@ -345,9 +345,9 @@ impl IncludedBy {
 impl From<&Diagnostic> for Entry {
     fn from(d: &Diagnostic) -> Self {
         Self {
-            code: d.code.to_string().into(),
-            severity: d.severity.to_string().into(),
-            channel: d.channel.to_string().into(),
+            code: d.code.into(),
+            severity: d.severity.into(),
+            channel: d.channel.into(),
             message: d.message.clone(),
             path: d.path.clone(),
             range: d.pos.map(|p| Range {

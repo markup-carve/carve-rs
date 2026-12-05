@@ -2253,7 +2253,7 @@ fn in_document_order(doc: V<'_>, entries: Vec<Entry>) -> Vec<Entry> {
 
 fn loss_entry(code: &str, message: String, path: String, range: Option<Range>) -> Entry {
     Entry {
-        code: code.to_string().into(),
+        code: code.into(),
         severity: "warning".into(),
         channel: "render-loss".into(),
         message,
