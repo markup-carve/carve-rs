@@ -80,7 +80,6 @@ impl Writer for CarveWriter {
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
         check_extensions(&opts.extensions)?;
-        let doc = tree.value()?;
         let mut settings = crate::write::Settings {
             align_tables: opts.align_tables,
             extensions: opts.extensions.clone(),
@@ -98,6 +97,24 @@ impl Writer for CarveWriter {
             settings.layout = None;
             settings.fallback_source = settings.source.take();
         }
+        // A tree from this engine's parse is already a checked owned tree.
+        // Rebuild its arena view for the typed writer, avoiding the JSON wire
+        // copy and its per-field lookups on a direct parse plus write call.
+        if tree.resolved_heading_ids().is_some()
+            && settings.layout.is_none()
+            && opts.extensions.is_empty()
+        {
+            let arena = crate::Arena::new();
+            let document = tree.document().in_arena(&arena);
+            let pool = crate::write::Pool::new();
+            let (output, diagnostics) =
+                crate::write::write_view(crate::view::V::Doc(&document), &pool, &settings);
+            return Ok(Written {
+                output,
+                diagnostics,
+            });
+        }
+        let doc = tree.value()?;
         let (output, diagnostics) = crate::write::write_value(&doc, &settings);
         Ok(Written {
             output,
