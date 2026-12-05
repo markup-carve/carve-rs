@@ -2,8 +2,8 @@
 #![allow(clippy::indexing_slicing, clippy::cast_possible_truncation)]
 
 use super::data_interpreter::{
-    EachProgram, Eval, Expr, F, Facts, Pattern, Program, Scope, Val, entry_quick_tests, field_expr, held_literals, holds,
-    pattern, quick_rejects, quick_tests,
+    EachProgram, Eval, Expr, F, Facts, Pattern, Program, Scope, Val, entry_quick_tests, field_expr,
+    held_literals, holds, pattern, quick_rejects, quick_tests,
 };
 use super::data_model::{LineRec, Node, Records, Subject};
 use super::pairs;
@@ -217,7 +217,8 @@ fn compiled() -> &'static Compiled {
     static COMPILED: OnceLock<Compiled> = OnceLock::new();
     COMPILED.get_or_init(|| {
         let rules: Vec<Rule> = generated::RULES
-            .iter().enumerate()
+            .iter()
+            .enumerate()
             .map(|(index, &(id, over, types, verbatim, json))| Rule {
                 id,
                 over: match over {
@@ -273,10 +274,19 @@ fn report(
         if at < 64 && open & (1 << at) == 0 {
             continue;
         }
-        if !entry.when.is_none_or(|when| super::data_interpreter::truth(&when(eval))) {
+        if !entry
+            .when
+            .is_none_or(|when| super::data_interpreter::truth(&when(eval)))
+        {
             continue;
         }
-        let offset = |eval: &mut Eval<'_, '_>, f: Option<super::data_interpreter::GeneratedExpr>| f.map_or(0, |f| match f(eval) { Val::Num(n) => n.max(0) as usize, _ => 0 });
+        let offset = |eval: &mut Eval<'_, '_>,
+                      f: Option<super::data_interpreter::GeneratedExpr>| {
+            f.map_or(0, |f| match f(eval) {
+                Val::Num(n) => n.max(0) as usize,
+                _ => 0,
+            })
+        };
         let start = offset(eval, entry.start.or(rule.program.range_start));
         let end = offset(eval, entry.end.or(rule.program.range_end));
         let source = eval.records.positions();
@@ -286,7 +296,12 @@ fn report(
         let values: Vec<(&str, std::borrow::Cow<'_, str>)> = entry
             .values
             .iter()
-            .map(|(key, expression)| (*key, { let value = expression(eval); eval.generated_text(&value) }))
+            .map(|(key, expression)| {
+                (*key, {
+                    let value = expression(eval);
+                    eval.generated_text(&value)
+                })
+            })
             .collect();
         let refs: Vec<(&str, &str)> = values
             .iter()
@@ -341,7 +356,11 @@ fn run_rule<'a>(
         spans: Vec::new(),
         base: 0,
     };
-    if !rule.program.when.is_none_or(|when| super::data_interpreter::truth(&when(&mut eval))) {
+    if !rule
+        .program
+        .when
+        .is_none_or(|when| super::data_interpreter::truth(&when(&mut eval)))
+    {
         return;
     }
     let Some(each) = &rule.program.each else {
@@ -364,7 +383,10 @@ fn run_each(
     let Val::Str(text) = subject else {
         return;
     };
-    let base = match (each.base)(eval) { Val::Num(n) => n.max(0) as usize, _ => 0 };
+    let base = match (each.base)(eval) {
+        Val::Num(n) => n.max(0) as usize,
+        _ => 0,
+    };
     if each.kind == "pairs" {
         let (mark, strict) = (each.pattern, each.strict);
         for pair in pairs::scan(&text, mark, strict) {
