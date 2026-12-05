@@ -41,15 +41,25 @@ pub(crate) fn render_block_fragments<'r>(
 ) -> Vec<String> {
     let mut r = Renderer::new(doc, opts);
     r.hook = hook;
-    doc.children
-        .iter()
-        .map(|child| {
-            r.out.clear();
-            r.started = false;
+    let mut fragments = vec![String::new(); doc.children.len()];
+    let mut index = 0;
+    while let Some(child) = doc.children.get(index) {
+        r.out.clear();
+        r.started = false;
+        let run = if opts.roundtrip && matches!(child, Node::AbbreviationDef(_)) {
+            r.abbreviation_run(doc.children.get(index..).unwrap_or_default(), 0)
+        } else if opts.roundtrip && matches!(child, Node::SnippetDefinition(_)) {
+            r.snippet_run(doc.children.get(index..).unwrap_or_default(), 0)
+        } else {
             r.block(child, 0);
-            r.out.clone()
-        })
-        .collect()
+            1
+        };
+        if let Some(fragment) = fragments.get_mut(index) {
+            fragment.clone_from(&r.out);
+        }
+        index += run.max(1);
+    }
+    fragments
 }
 
 /// Renders and returns the render losses beside the HTML (C2-H-132).

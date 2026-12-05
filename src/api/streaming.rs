@@ -271,7 +271,14 @@ fn block_values(
     options: &Options,
 ) -> Result<Vec<(Node, String)>, Error> {
     let html = host.render_block_fragments(tree, options)?;
-    Ok(tree.document().children.iter().cloned().zip(html).collect())
+    Ok(tree
+        .document()
+        .children
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(index, node)| (node, html.get(index).cloned().unwrap_or_default()))
+        .collect())
 }
 
 fn changed_indexes(before: &[(Node, String)], after: &[(Node, String)]) -> Vec<usize> {

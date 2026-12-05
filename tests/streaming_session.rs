@@ -1,4 +1,7 @@
-use carve::api::{self, Carve, Error, Options, StreamingSession};
+use carve::api::{
+    self, Carve, DocumentTransform, Error, Extension, ExtensionDeclaration, Options,
+    StreamingSession, Tree,
+};
 
 fn assert_full(session: &StreamingSession, source: &[u8]) {
     let options = Options::default();
@@ -101,6 +104,50 @@ fn a_later_glossary_definition_marks_an_earlier_term() {
         )
         .unwrap()
     );
+}
+
+#[test]
+fn adjacent_roundtrip_definitions_change_the_first_rendered_run() {
+    let mut options = Options::default();
+    options.roundtrip = true;
+    for (first, second) in [
+        ("*[A]: One\n", "*[B]: Two\n"),
+        ("{$a}: One\n", "{$b}: Two\n"),
+    ] {
+        let mut session = StreamingSession::new(options.clone()).unwrap();
+        let before = session.append(first).unwrap();
+        let after = session.append(second).unwrap();
+        assert_ne!(before.html, after.html);
+        assert_eq!(after.changed, vec![0, 1], "{first:?} then {second:?}");
+        let source = format!("{first}{second}");
+        assert_eq!(after.html, api::render(&source, &options).unwrap());
+    }
+}
+
+struct DropAll;
+
+impl DocumentTransform for DropAll {
+    fn transform(&self, _view: Tree) -> Result<Tree, Error> {
+        api::decode_tree(r#"{"type":"document","astVersion":"2.0","children":[]}"#)
+    }
+}
+
+#[test]
+fn a_host_transform_removing_blocks_still_marks_the_source_tree_change() {
+    let mut declaration = ExtensionDeclaration::new("", "");
+    declaration.name = "ex.drop".into();
+    declaration.version = "1".into();
+    let mut extension = Extension::new(declaration);
+    extension.transform = Some(Box::new(DropAll));
+    let mut host = Carve::new();
+    host.register_extension(extension).unwrap();
+    let mut session = host.create_streaming_session(Options::default()).unwrap();
+    let first = session.append("A").unwrap();
+    assert_eq!(first.tree.document().children.len(), 1);
+    assert!(first.html.is_empty());
+    assert_eq!(first.changed, vec![0]);
+    let second = session.append("B").unwrap();
+    assert_eq!(second.changed, vec![0]);
 }
 
 #[test]
