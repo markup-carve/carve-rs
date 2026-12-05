@@ -3,7 +3,7 @@ use carve::api::{
     self, Carve, Entry, ImportOptions, LintOptions, LossOptions, Options, WriteOptions,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
@@ -1176,10 +1176,18 @@ struct FixedSource {
     counts: Vec<(String, usize)>,
 }
 
+fn add_count(counts: &mut Vec<(String, usize)>, code: String, count: usize) {
+    if let Some((_, total)) = counts.iter_mut().find(|(existing, _)| *existing == code) {
+        *total += count;
+    } else {
+        counts.push((code, count));
+    }
+}
+
 fn apply_fixes(bytes: &[u8], options: &LintOptions) -> Result<FixedSource, i32> {
     const MAX_PASSES: usize = 10;
     let mut source = String::from_utf8_lossy(bytes).into_owned();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut counts: Vec<(String, usize)> = Vec::new();
     for _ in 0..MAX_PASSES {
         if !seen.insert(source.clone()) {
@@ -1188,7 +1196,7 @@ fn apply_fixes(bytes: &[u8], options: &LintOptions) -> Result<FixedSource, i32> 
                 counts,
             });
         }
-        let (candidates, order) = collect_fix_candidates(&source, options)?;
+        let (candidates, order, headings) = collect_fix_candidates(&source, options)?;
         let mut changes: Vec<_> = candidates
             .into_iter()
             .filter_map(|(range, replacements)| {
@@ -1210,19 +1218,22 @@ fn apply_fixes(bytes: &[u8], options: &LintOptions) -> Result<FixedSource, i32> 
             applied = true;
         }
         if !applied {
-            return Ok(FixedSource {
-                source: source.into_bytes(),
-                counts,
-            });
+            // The edits of a heading hold only together, so they wait for a pass without other edits.
+            let Some((fixed, count)) =
+                carve::lint::fix_heading_ids(&source, Some(options), &headings)
+            else {
+                return Ok(FixedSource {
+                    source: source.into_bytes(),
+                    counts,
+                });
+            };
+            source = fixed;
+            add_count(&mut counts, "snippet-in-heading-id".into(), count);
+            continue;
         }
         for code in order {
             if let Some(count) = applied_counts.remove(&code) {
-                if let Some((_, total)) = counts.iter_mut().find(|(existing, _)| *existing == code)
-                {
-                    *total += count;
-                } else {
-                    counts.push((code, count));
-                }
+                add_count(&mut counts, code, count);
             }
         }
     }
@@ -2072,14 +2083,18 @@ type FixCandidates = BTreeMap<(usize, usize), Vec<(String, String)>>;
 fn collect_fix_candidates(
     source: &str,
     options: &LintOptions,
-) -> Result<(FixCandidates, Vec<String>), i32> {
+) -> Result<(FixCandidates, Vec<String>, BTreeSet<usize>), i32> {
     let entries = api::lint(source.as_bytes(), options).map_err(api_fail)?;
     let mut candidates = FixCandidates::new();
     let mut order = Vec::new();
+    let mut headings = BTreeSet::new();
     for entry in entries {
         let Some(range) = entry.range else {
             continue;
         };
+        if entry.code == "snippet-in-heading-id" && entry.file.is_none() {
+            headings.insert(range.start_offset);
+        }
         let Some(slice) = source.get(range.start_offset..range.end_offset) else {
             continue;
         };
@@ -2103,7 +2118,7 @@ fn collect_fix_candidates(
                 .push((entry.code, replacement));
         }
     }
-    Ok((candidates, order))
+    Ok((candidates, order, headings))
 }
 
 fn lint_options(

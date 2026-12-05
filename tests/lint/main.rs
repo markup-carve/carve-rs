@@ -31,6 +31,7 @@ mod lint_ported_rules;
 mod lint_rules;
 mod lint_rulings;
 mod lint_snippet_footnotes_6921;
+mod lint_snippet_heading_id_7619;
 mod lintfix4_next2;
 mod lintrow3e_regressions;
 mod lintrows3;

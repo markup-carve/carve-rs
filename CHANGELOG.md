@@ -13,6 +13,7 @@ which the published crate does not carry.
 
 ### Fixes
 
+- Lint warns when a snippet use contributes to a generated heading id; `carve fix` pins a safe id and updates its references.
 - Keep the core inline span in a tabs fallback inside a claimed div (#5422).
 
 ## [0.2.0] - 2026-12-04

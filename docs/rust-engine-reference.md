@@ -326,6 +326,7 @@ The response is `{"ok": RESULT}` or an error with the row of C2-T-040:
 | `carve render` (also with no command) | writes HTML, or with `--to markdown\|plain\|ansi` an export; `--from-ast` reads a JSON tree |
 | `carve fmt` | writes canonical Carve source; `--check`, `--diff`, `--write` |
 | `carve lint`, `carve fix` | the lint catalog; `fix` (or `lint --fix`) applies the fixes |
+
 | `carve diagnostics` | the parse diagnostics, and with `--includes` the include diagnostics; `--json` for JSON |
 | `carve ast` | the tree as JSON; `--envelope`, `--positions` |
 | `carve import --from html\|markdown\|gfm\|djot` | converts a document to Carve; `--directory` converts a Markdown folder. A file that source cannot spell without loss fails, except for the `lang` or `dir` of a whole HTML page, which is only reported |
@@ -333,6 +334,8 @@ The response is `{"ok": RESULT}` or an error with the row of C2-T-040:
 | `carve flatten` | writes the source with includes expanded |
 | `carve region [--code] NAME [file]` | prints the lines of an include region as JSON |
 | `carve call` | one request of the JSON boundary on standard input (see below) |
+
+`snippet-in-heading-id` warns when a snippet use contributes to a generated heading id. `carve fix` adds an id line above the heading and updates Carve links and cross-references when the new id is available and every reference can be rewritten.
 
 The 0.1 rewrite command `carve upgrade` is part of carve-js, not of this crate.
 
