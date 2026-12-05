@@ -2908,12 +2908,28 @@ impl<'s> Parser<'s> {
                         },
                     };
                     if enter {
-                        let attrs = if let Some((attrs, span)) = self.take_block_attributes() {
+                        // djot.js treats an empty heading id as no section id. In that case
+                        // the pending group belongs to the heading, not its synthetic section.
+                        let empty_section_id = matches!(&cont, Container::Section { id } if id.is_empty())
+                            && self.block_attributes.as_ref().is_some_and(|(attrs, _)| {
+                                attrs.get_value("id").is_some_and(|id| id.to_string().is_empty())
+                            });
+                        let taken = if empty_section_id {
+                            None
+                        } else {
+                            self.take_block_attributes()
+                        };
+                        let mut attrs = if let Some((attrs, span)) = taken {
                             ev_span.start = span.start;
                             attrs
                         } else {
                             Attributes::new()
                         };
+                        if matches!(cont, Container::Heading { .. }) {
+                            attrs.retain(|(kind, value)| {
+                                kind.key() != Some("id") || !value.to_string().is_empty()
+                            });
+                        }
                         if matches!(cont, Container::DescriptionTerm) {
                             // The term opens the item: djot.js gives the item these attributes
                             // and renders none of them.

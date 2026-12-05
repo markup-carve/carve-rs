@@ -49,6 +49,17 @@ fn a_heading_without_an_id_keeps_its_class() {
 }
 
 #[test]
+fn an_empty_heading_id_leaves_its_other_attributes_on_the_heading_5406() {
+    for level in 1..=6 {
+        let marks = "#".repeat(level);
+        let heading = "=".repeat(level);
+        let (source, messages) = djot(&format!("{{id=\"\" .lead}}\n{marks} R\n"));
+        assert_eq!(source, format!("{{.lead}}\n{heading} R\n"));
+        assert!(messages.is_empty(), "{messages:?}");
+    }
+}
+
+#[test]
 fn marked_headings_inside_marked_sections_stay() {
     let input = "{#a .footnotes}\n# A\n\n1. x\n\n{#b role=doc-endnotes}\n## B\n\n***\n\n1. y\n";
     assert_eq!(

@@ -618,7 +618,7 @@ impl<'s> Renderer<'s> {
                 }
                 | Container::Section { id } = &c
                 {
-                    if !id_written {
+                    if !id_written && !id.is_empty() {
                         out.write_str(r#" id=""#)?;
                         write_attr(id, out)?;
                         out.write_char('"')?;
