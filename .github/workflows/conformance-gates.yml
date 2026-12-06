@@ -28,3 +28,15 @@ jobs:
     uses: markup-carve/carve/.github/workflows/engine-gates.yml@main
     with:
       engine: rs
+
+  # A test or guide line named by markup-carve/carve resources/compat/01-assertions/ must not disappear here
+  # without a companion ledger PR in carve; otherwise carve main turns red on its compat-01 check.
+  ledger-refs:
+    name: carve 0.1 ledger references resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: node scripts/check-ledger-refs.mjs --engine carve-rs
