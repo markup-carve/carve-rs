@@ -205,7 +205,9 @@ fn compare(left: &Value, right: &Value, path: &str, changes: &mut Vec<TreeChange
         return;
     }
     match (left, right) {
-        (Value::Array(a), Value::Array(b)) => compare_array(a, b, path, changes),
+        (Value::Array(a), Value::Array(b)) if is_node_array(a, b, path) => {
+            compare_array(a, b, path, changes);
+        }
         (Value::Object(a), Value::Object(b)) => {
             for (key, value) in b {
                 if is_position_field(path, key) {
@@ -237,13 +239,31 @@ fn compare(left: &Value, right: &Value, path: &str, changes: &mut Vec<TreeChange
     }
 }
 
+fn is_node_array(left: &[Value], right: &[Value], path: &str) -> bool {
+    let slot = path.rsplit('/').next().unwrap_or("");
+    matches!(slot, "children" | "columns" | "fallback" | "short")
+        && !path
+            .split('/')
+            .any(|part| part == "data" || part == "attrs")
+        && left
+            .iter()
+            .chain(right)
+            .all(|node| node.get("type").and_then(Value::as_str).is_some())
+}
+
 fn compare_array(left: &[Value], right: &[Value], path: &str, changes: &mut Vec<TreeChange>) {
     let mut matched = vec![None; right.len()];
     let mut used = vec![false; left.len()];
     match_exact(left, right, &mut matched, &mut used);
     match_by_identity(left, right, &mut matched, &mut used);
     match_by_type(left, right, &mut matched, &mut used);
-    let reorder = left.len() == right.len() && used.iter().all(|used| *used);
+    let reorder = left.len() == right.len()
+        && used.iter().all(|used| *used)
+        && right.iter().zip(&matched).all(|(new, prior)| {
+            prior
+                .and_then(|i| left.get(i))
+                .is_some_and(|old| without_positions(old, "") == without_positions(new, ""))
+        });
     let identified_moves = moved_identified(left, right, &matched);
     for (j, (value, match_index)) in right.iter().zip(&matched).enumerate() {
         let at = format!("{path}/{j}");

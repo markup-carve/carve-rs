@@ -274,3 +274,28 @@ fn identified_node_crosses_unidentified_sibling() {
         "{changes:?}"
     );
 }
+
+#[test]
+fn replacement_shift_preserves_survivor_and_data_array_is_field_change() {
+    let before = api::parse("a\n\nb\n", &Options::default()).unwrap();
+    let after = api::parse("b\n\nc\n", &Options::default()).unwrap();
+    let changes = summarize_tree_changes(&before, &after).unwrap();
+    assert!(
+        !changes
+            .iter()
+            .any(|change| change.path == "/children/1" && change.kind == TreeChangeKind::Removed),
+        "{changes:?}"
+    );
+    let tree = serde_json::json!({"type":"document","astVersion":"2.0",
+        "extensions":[{"name":"ex.opaque","version":"1","required":false,"slots":[]}],
+        "children":[{"type":"paragraph","data":{"ex.opaque":{"items":[1,2]}},
+            "children":[{"type":"text","value":"a"}]}]});
+    let original = api::decode_tree(&tree.to_string()).unwrap();
+    let mut modified_tree = tree;
+    modified_tree["children"][0]["data"]["ex.opaque"]["items"] = serde_json::json!([2, 1]);
+    let updated = api::decode_tree(&modified_tree.to_string()).unwrap();
+    let field_changes = summarize_tree_changes(&original, &updated).unwrap();
+    assert_eq!(field_changes.len(), 1, "{field_changes:?}");
+    assert_eq!(field_changes[0].kind, TreeChangeKind::Changed);
+    assert_eq!(field_changes[0].field.as_deref(), Some("items"));
+}
