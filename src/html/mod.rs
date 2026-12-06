@@ -2,7 +2,7 @@
 
 mod abbreviation;
 mod fragments;
-pub(crate) use fragments::render_block_fragments;
+pub(crate) use fragments::{render_block_fragments, render_independent_fragments};
 pub mod attrs;
 mod block;
 mod code_block_callback;

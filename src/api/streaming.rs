@@ -82,9 +82,15 @@ impl StreamingSession {
         } else {
             self.resolve_retained(raw)
         };
-        // Rendering can read source-dependent facts in addition to the tree.
-        let html = super::render(self.source.as_slice(), &self.options)?;
-        let next_values = block_values(&next_tree, &self.options);
+        let (html, next_values) = if let Some(snapshot) = self.independent_snapshot(&next_tree) {
+            snapshot
+        } else {
+            // Rendering can read source-dependent facts in addition to the tree.
+            (
+                super::render(self.source.as_slice(), &self.options)?,
+                block_values(&next_tree, &self.options),
+            )
+        };
         let changed = changed_indexes(&self.block_values, &next_values);
         self.block_values = next_values;
         self.current = StreamingSnapshot {
@@ -118,6 +124,42 @@ impl StreamingSession {
         self.options.includes.is_none()
             && self.options.profile == crate::options::Profile::Full
             && self.options.mode == crate::options::Mode::Interactive
+    }
+
+    /// Plain paragraphs have no document-wide render effects. Reuse their HTML
+    /// when their resolved nodes have not changed since the prior append.
+    fn independent_snapshot(&self, tree: &Tree) -> Option<(String, Vec<(Node, String)>)> {
+        if !self.can_retain()
+            || self.global_syntax
+            || self.options.source_lines
+            || self.options.roundtrip
+            || !self
+                .source
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b' ' | b'\n'))
+        {
+            return None;
+        }
+        let nodes = &tree.document().children;
+        if !nodes.iter().all(independent_paragraph) {
+            return None;
+        }
+        let previous: Vec<Option<&str>> = nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| {
+                self.block_values
+                    .get(index)
+                    .filter(|(old, _)| old == node)
+                    .map(|(_, html)| html.as_str())
+            })
+            .collect();
+        let arena = Arena::new();
+        let doc = tree.document().in_arena(&arena);
+        let fragments = crate::html::render_independent_fragments(&doc, &self.options, &previous);
+        let html = fragments.join("\n");
+        let values = nodes.iter().cloned().zip(fragments).collect();
+        Some((html, values))
     }
 
     /// Full-tree assembly belongs to the resolution pass, not tail parsing.
@@ -266,6 +308,15 @@ fn global_node(node: &Node, depth: usize) -> bool {
     found
 }
 
+fn independent_paragraph(node: &Node) -> bool {
+    if !matches!(node, Node::Paragraph(_)) {
+        return false;
+    }
+    let mut plain = true;
+    node.for_each_child(&mut |child| plain &= matches!(child, Node::Text(_)));
+    plain
+}
+
 fn block_values(tree: &Tree, options: &Options) -> Vec<(Node, String)> {
     let arena = Arena::new();
     let mut doc = tree.document().in_arena(&arena);
@@ -331,5 +382,77 @@ mod bench {
             bytes.len() / 64 * repeats,
             began.elapsed().as_nanos()
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)] // Test setup and comparison failures should name the failed call.
+mod reuse_tests {
+    use super::{Options, StreamingSession, block_values, changed_indexes};
+    use crate::api;
+
+    #[test]
+    fn two_thousand_append_sequences_match_fresh_snapshots() {
+        for case in 0..2_000 {
+            check_sequence(case, chunks(case));
+        }
+    }
+
+    fn chunks(case: usize) -> [String; 3] {
+        match case / 1_000 {
+            0 => [
+                format!("alpha{} beta{}\n\n", case % 37, case % 11),
+                format!("gamma{} delta{}\n\n", case % 19, case % 13),
+                format!("epsilon{} zeta{}", case % 29, case % 17),
+            ],
+            _ => match case % 4 {
+                0 => {
+                    let prefix = "> ".repeat(1 + case % 3);
+                    [
+                        format!("{prefix}alpha{case}\n\n"),
+                        format!("{prefix}beta{case}\n\n"),
+                        format!("{prefix}gamma{case}"),
+                    ]
+                }
+                1 => [
+                    format!("- alpha{case}\n\n"),
+                    format!("- beta{case}\n\n"),
+                    format!("- gamma{case}"),
+                ],
+                2 => [
+                    format!("# alpha{case}\n\n"),
+                    format!("beta{case}\n\n"),
+                    format!("gamma{case}"),
+                ],
+                _ => [
+                    format!("*alpha{case}*\n\n"),
+                    format!("/beta{case}/\n\n"),
+                    format!("gamma{case}"),
+                ],
+            },
+        }
+    }
+
+    fn check_sequence(case: usize, chunks: [String; 3]) {
+        let mut options = Options::default();
+        options.positions = case % 2 == 0;
+        options.source_lines = case % 5 == 0;
+        options.roundtrip = case % 7 == 0;
+        let mut session = StreamingSession::new(options.clone()).expect("valid options");
+        let mut source = String::new();
+        let mut before = block_values(&api::parse("", &options).expect("empty tree"), &options);
+        for chunk in chunks {
+            source.push_str(&chunk);
+            let snapshot = session.append(chunk).expect("valid append");
+            let fresh = api::parse(&source, &options).expect("fresh tree");
+            let expected = block_values(&fresh, &options);
+            assert_eq!(api::encode_tree(&snapshot.tree), api::encode_tree(&fresh));
+            assert_eq!(
+                snapshot.html,
+                api::render(&source, &options).expect("fresh HTML")
+            );
+            assert_eq!(snapshot.changed, changed_indexes(&before, &expected));
+            before = expected;
+        }
     }
 }
