@@ -11,7 +11,9 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RootError {
+    /// The root path is not absolute.
     NotAbsolute,
+    /// The root does not resolve to a canonical directory.
     Unreadable,
 }
 

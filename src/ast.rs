@@ -12,11 +12,17 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Pos {
+    /// `startLine`.
     pub start_line: u32,
+    /// `endLine`.
     pub end_line: u32,
+    /// `startColumn`.
     pub start_column: u32,
+    /// `endColumn`.
     pub end_column: u32,
+    /// `startOffset`.
     pub start_offset: u32,
+    /// `endOffset`.
     pub end_offset: u32,
 }
 
@@ -48,10 +54,13 @@ fn empty<T>(s: &&[T]) -> bool {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Attrs<'a> {
+    /// The id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<&'a str>,
+    /// The classes in order.
     #[serde(skip_serializing_if = "empty")]
     pub classes: &'a [&'a str],
+    /// The key-value pairs in order.
     #[serde(rename = "keyValues", skip_serializing_if = "empty")]
     pub key_values: &'a [(&'a str, &'a str)],
 }
@@ -91,13 +100,18 @@ impl<'a> Attrs<'a> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Marker<'a> {
+    /// `kind`.
     pub kind: &'a str,
+    /// `char`.
     #[serde(rename = "char", skip_serializing_if = "Option::is_none")]
     pub bullet: Option<&'a str>,
+    /// `style`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<&'a str>,
+    /// `delimiter`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delimiter: Option<&'a str>,
+    /// `start`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start: Option<i64>,
 }
@@ -120,6 +134,7 @@ impl Marker<'_> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Task<'a> {
+    /// `mark`.
     pub mark: &'a str,
 }
 
@@ -162,7 +177,7 @@ pub mod owned {
     /// converted to or from a `Vec<Node>`. Its storage layout is private.
     ///
     /// ```
-    /// use carve::ast::owned::{Children, Node, Text};
+    /// use carve::api::ast::{Children, Node, Text};
     /// let mut children = Children::new();
     /// children.push(Node::Text(Box::new(Text::default())));
     /// assert_eq!(children.len(), 1);
@@ -379,10 +394,13 @@ pub mod owned {
     #[serde(deny_unknown_fields)]
     #[non_exhaustive]
     pub struct Attrs {
+        /// The id.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub id: Option<String>,
+        /// The classes in order.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub classes: Vec<String>,
+        /// The key-value pairs in order.
         #[serde(rename = "keyValues", default, skip_serializing_if = "Vec::is_empty")]
         pub key_values: Vec<(String, String)>,
     }
@@ -527,13 +545,18 @@ pub mod owned {
     #[serde(deny_unknown_fields)]
     #[non_exhaustive]
     pub struct Marker {
+        /// `kind`.
         pub kind: String,
+        /// `char`.
         #[serde(rename = "char", default, skip_serializing_if = "Option::is_none")]
         pub bullet: Option<String>,
+        /// `style`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub style: Option<String>,
+        /// `delimiter`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub delimiter: Option<String>,
+        /// `start`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub start: Option<i64>,
     }
@@ -543,6 +566,7 @@ pub mod owned {
     #[serde(deny_unknown_fields)]
     #[non_exhaustive]
     pub struct Task {
+        /// `mark`.
         pub mark: String,
     }
 
@@ -582,21 +606,35 @@ pub mod owned {
         }
     }
 
-    include!(concat!(env!("OUT_DIR"), "/ast_owned_gen.rs"));
+    // Generated from the schema field by field; `ast.md` documents each node.
+    #[allow(missing_docs)]
+    mod generated {
+        include!(concat!(env!("OUT_DIR"), "/ast_owned_gen.rs"));
+    }
+    pub use generated::*;
 }
 
 /// One node-bearing slot of a node, for [`Node::for_each_slot_mut`].
 #[allow(clippy::mut_mut)] // a list slot is replaced by a rebuilt slice, so its reference is lent mutably
 #[non_exhaustive]
 pub enum SlotMut<'s, 'a> {
+    /// A list of nodes.
     List(&'s mut &'a mut [Node<'a>]),
+    /// A single node.
     One(&'s mut Node<'a>),
     /// An opaque JSON field whose declared subpaths hold AST nodes.
     Json(&'s mut Option<&'a serde_json::Value>, &'static str),
 }
 
-include!(concat!(env!("OUT_DIR"), "/ast_gen.rs"));
-include!(concat!(env!("OUT_DIR"), "/ast_conv_gen.rs"));
+// Generated from the schema field by field; `ast.md` documents each node.
+#[allow(missing_docs, clippy::wildcard_imports)]
+pub(crate) mod generated {
+    use super::*;
+
+    include!(concat!(env!("OUT_DIR"), "/ast_gen.rs"));
+    include!(concat!(env!("OUT_DIR"), "/ast_conv_gen.rs"));
+}
+pub use generated::*;
 
 // Generated field lookups for the lint view: one closure per field keeps the generator uniform.
 #[allow(clippy::wildcard_imports, clippy::redundant_closure)]

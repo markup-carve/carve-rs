@@ -1,7 +1,7 @@
 //! C2-W-109 lint command and exit codes.
 
-use carve::diagnostic::Diagnostic;
-use carve::lint::{LintOptions, lint};
+use crate::diagnostic::Diagnostic;
+use crate::lint::{LintOptions, lint};
 use serde_json::{Value, json};
 use std::io::Read;
 
@@ -106,7 +106,7 @@ fn value_arg(args: &[String], index: usize, cli: &mut Cli) -> Result<Option<usiz
         "--extension" if value == "citations" => {}
         "--include-root" => cli.include_root = Some(value.clone()),
         "--heading-ids" => {
-            cli.options.heading_ids = carve::options::HeadingIds::from_name(value)
+            cli.options.heading_ids = crate::options::HeadingIds::from_name(value)
                 .ok_or_else(|| option_error("unknown heading id mode"))?;
         }
         _ => return Err(option_error("unknown platform or extension")),
@@ -146,10 +146,10 @@ fn run_files(mut cli: Cli) -> i32 {
         return option_error("cannot read include root");
     }
     if let Some(root) = &root {
-        let Ok(resolver) = carve::include::fs::resolver(root) else {
+        let Ok(resolver) = crate::include::fs::resolver(root) else {
             return option_error("invalid include root");
         };
-        cli.options.includes = Some(carve::include::Includes::new(resolver));
+        cli.options.includes = Some(crate::include::Includes::new(resolver));
     }
     let mut findings = Vec::new();
     let mut failed = false;

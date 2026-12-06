@@ -139,10 +139,10 @@ The display text of every refusal is unchanged.
 | `apply_profile`, `profile_filter`, `ProfileFilterResult`, `ProfileViolation`, `ProfileViolationError`, `DisallowedAction` | `Options::profile` on `api::parse` and `api::render`. 0.2 has no standalone filter call |
 | `LinkPolicy` | `api::extensions::link_policy(LinkPolicyOptions)` |
 | `prepare_doc_with_includes`, `PreparedWithIncludes`, `IncludeResult` | `Options::includes` on `api::parse`: the tree it returns is resolved |
-| `IncludeResolver`, `FileSystemResolver` | `api::Resolver`; the `fs` feature's resolver over a root directory is `carve::include::fs::resolver` |
+| `IncludeResolver`, `FileSystemResolver` | `api::Resolver`; the `fs` feature's resolver over a root directory is `api::fs::resolver` |
 | `IncludeDependency` | `api::Dependency` from `api::include_dependencies` |
 | `IncludeWarning`, `IncludeDenial` | diagnostics (`api::Entry`) of `parse_with_diagnostics` and `render_with_diagnostics` |
-| `IncludeRegion`, `IncludeRegionError`, `IncludeRegionMode` | `include::region_lines`, see the README table |
+| `IncludeRegion`, `IncludeRegionError`, `IncludeRegionMode` | `api::region_lines`, see the README table |
 | `DEFAULT_MAX_DEPTH`, `DEFAULT_MAX_FILE_BYTES` | `Includes::depth` and `Includes::bytes`: a host may lower them below the limits of `data/limits.json`, never raise them |
 | `DEFAULT_MAX_RESOLVER_CALLS`, `DEFAULT_MAX_WARNINGS` | gone: 0.2 has no resolver-call or warning budget |
 | `LintWarning`, `accessibility`, `AccessibilityDiagnostic`, `AccessibilitySeverity` | `api::lint` returns `api::Entry` rows; the accessibility checks are catalog rules |
@@ -162,6 +162,32 @@ The display text of every refusal is unchanged.
 | `SocialLinkKind`, `SocialLinkResolver`, `SocialLinkResolverInput` | `api::Social` and `Options::social_resolvers` (`SocialResolvers`, `SocialRequest`) |
 | `parse_experimental_event_blocks`, `parse_experimental_event_blocks_with_options` | gone, together with the experimental event parser and its two Cargo flags |
 | `Stamp`, `StampForm` | gone: version stamps belong to the 0.1 upgrade flow |
+
+## Crate root and engine modules in the 0.2 patch series
+
+The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `block`, `chars`, `diagnostic`, `hash`, `html`, `include`, `inline`, `lint`, `options`, `reader`, `resolve`, `snippet`, `source`, `tables`, `tree`) and root calls such as `carve::render`, `carve::try_render`, `carve::tree_json`, `carve::parse_in` and `carve::Arena`, hidden from the documentation but importable. They are private now. The public crate is `api`, `export`, `profile` (with its feature) and `run_command_line` (with `fs`). Every documented item has a path under `api`:
+
+| 0.2.0 path | Now |
+|---|---|
+| `carve::options::{Options, HeadingIds, Mode, Profile, Social, SoftBreak, UrlPolicy}` | the same names under `api` |
+| `carve::options::{CodeBlockRenderer, CodeBlockFn}` | `api::CodeBlockRenderer`, `api::CodeBlockFn` |
+| `carve::options::{SocialResolvers, SocialResolver, SocialRequest, SocialKind, SocialFn}` | the same names under `api` |
+| `carve::include::{Includes, Request, Resolver, Cause, Dependency}` | the same names under `api` |
+| `carve::include::fs::{resolver, resolver_with, RootError}` | `api::fs::{resolver, resolver_with, RootError}` |
+| `carve::include::region_lines` | `api::region_lines` |
+| `carve::lint::LintOptions` | `api::LintOptions`; lint runs through `api::lint` |
+| `carve::reader::TreeError` | `api::TreeError` |
+| `carve::ast::owned::*` | `api::ast::*` |
+| arena node structs such as `carve::ast::BlockExtension` (the variants of `ArenaNode`) and `carve::ast::CodeBlock` | `api::ast::arena::*` |
+| root `IncrementalParse`, `IncrementalParseError`, `ParserSnapshot`, `TextChange`, `parse_snapshot*`, `reparse` | the same names under `api` |
+| root `StreamOutcome`, `try_render_html_streaming`, `StreamingSession`, `StreamingSnapshot` | the same names under `api` |
+| root `try_migrate_markdown_for_directory*` | the same names under `api` |
+| root `render`, `try_render`, `render_with_diagnostics`, `tree_json`, `to_json`, `parse`, `parse_in`, `parse_resolved*`, `render_tree*`, `Rendered`, `RenderError`, `Arena` | the calls of `api` (`api::render`, `api::render_with_diagnostics`, `api::parse`, `api::encode_tree`, `api::render_tree`); errors are `api::Error` |
+
+```rust
+// Before: use carve::include::fs::resolver; use carve::options::Profile;
+// After:  use carve::api::{fs::resolver, Profile};
+```
 
 ## Command line
 
@@ -282,7 +308,7 @@ Before:
 let mut options = carve::api::WriteOptions::default();
 options.normalize = true;
 let source = host.format(input, &options)?;
-options.render.profile = carve::options::Profile::Minimal;
+options.render.profile = carve::api::Profile::Minimal;
 let html = host.write_to("html", &tree, &options)?;
 ```
 
@@ -293,10 +319,10 @@ let mut format = carve::api::FormatOptions::default();
 format.normalize = true;
 let source = host.format(input, &format)?;
 let mut render = carve::api::Options::default();
-render.profile = carve::options::Profile::Minimal;
+render.profile = carve::api::Profile::Minimal;
 let html = host.write_to("html", &tree, &render)?;
 let mut export = carve::export::ExportOptions::default();
-export.profile = carve::options::Profile::Minimal;
+export.profile = carve::api::Profile::Minimal;
 let plain = host.write_to("plain", &tree, &export)?;
 ```
 

@@ -1,5 +1,5 @@
 fn run_directory(args: &Args, source: &str) -> i32 {
-    match crate::migrate_directory::run(
+    match crate::command_line::migrate_directory::run(
         source,
         str_value(args, "output").unwrap_or(""),
         bool_value(args, "strict-losses", false),
@@ -71,7 +71,7 @@ pub fn region_command(args: &[String]) -> i32 {
         Err(code) => return code,
     };
     let source = String::from_utf8_lossy(&bytes);
-    if let Ok((start, end)) = carve::include::region_lines(&source, name, code) {
+    if let Ok((start, end)) = crate::include::region_lines(&source, name, code) {
         output(&format!("{}\n", json!({"start":start,"end":end}))).map_or_else(|code| code, |()| 0)
     } else {
         eprintln!("carve region: include-region-invalid");

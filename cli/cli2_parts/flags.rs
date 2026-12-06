@@ -498,8 +498,8 @@ fn includes(path: &str, args: &Args, options: &mut Options) -> Result<(), i32> {
     };
     let root = std::fs::canonicalize(&root)
         .map_err(|e| usage(format!("the include root cannot be read: {e}")))?;
-    let resolver = carve::include::fs::resolver(&root).map_err(|e| usage(format!("{e:?}")))?;
-    let mut inc = carve::include::Includes::new(resolver);
+    let resolver = crate::include::fs::resolver(&root).map_err(|e| usage(format!("{e:?}")))?;
+    let mut inc = crate::include::Includes::new(resolver);
     if path != "-" {
         inc.file = std::fs::canonicalize(path).ok().and_then(|p| {
             p.strip_prefix(&root)
@@ -621,7 +621,7 @@ fn set_loss_options(args: &Args, options: &mut Options) -> Result<(), i32> {
                 .unwrap()
                 .iter()
                 .any(|rule| rule["id"] == code && rule["channel"] == "render-loss")
-                && !carve::export::EXPORT_LOSS_CODES.contains(&code)
+                && !crate::export::EXPORT_LOSS_CODES.contains(&code)
             {
                 return Err(usage(format!(
                     "{code} is no code of the render-loss channel"

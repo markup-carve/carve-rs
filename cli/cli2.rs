@@ -1,5 +1,5 @@
 //! The 0.2 command-line contract in spec/0.2/tooling.md.
-use carve::api::{
+use crate::api::{
     self, Carve, Entry, FormatOptions, ImportOptions, LintOptions, LossOptions, Options,
     WriteOptions,
 };

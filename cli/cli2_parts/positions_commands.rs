@@ -1,7 +1,7 @@
 /// C2-N-087: the text of each included file an entry names, to count its line and column in.
 fn included_sources(
     entries: &[Entry],
-    includes: Option<&carve::include::Includes>,
+    includes: Option<&crate::include::Includes>,
 ) -> BTreeMap<String, Vec<u8>> {
     let mut sources = BTreeMap::new();
     let Some(includes) = includes else {
@@ -19,7 +19,7 @@ fn included_sources(
         if sources.contains_key(name) || includes.file.as_deref() == Some(name) {
             continue;
         }
-        let request = carve::include::Request::new(name, None, &options, None);
+        let request = crate::include::Request::new(name, None, &options, None);
         if let Ok((bytes, _)) = (includes.resolver)(&request) {
             sources.insert(name.to_string(), bytes);
         }
@@ -52,7 +52,7 @@ impl<'b> Places<'b> {
 fn located(
     entries: &[Entry],
     bytes: &[u8],
-    includes: Option<&carve::include::Includes>,
+    includes: Option<&crate::include::Includes>,
 ) -> Vec<Value> {
     if entries.is_empty() {
         return Vec::new();
@@ -84,7 +84,7 @@ fn lines(
     bytes: &[u8],
     entries: &[Entry],
     stderr: bool,
-    includes: Option<&carve::include::Includes>,
+    includes: Option<&crate::include::Includes>,
 ) -> Result<(), i32> {
     if entries.is_empty() {
         return Ok(());
@@ -120,7 +120,7 @@ fn loss_report(
     entries: &[Entry],
     bytes: &[u8],
     suppressed: usize,
-    includes: Option<&carve::include::Includes>,
+    includes: Option<&crate::include::Includes>,
 ) -> Value {
     json!({"file":display(path),"diagnostics":located(entries,bytes,includes),"suppressed":suppressed})
 }
@@ -429,7 +429,7 @@ fn fix_fragment(code: &str, text: &str) -> Option<String> {
         // C2-T-049 permits the edit only if its replacement parses as the
         // construct it promises. Braces inside a pair need this check.
         "djot-superscript-caret" => paired("^", "^", "{^", "^}").filter(|replacement| {
-            let tree = carve::tree_json(replacement, &carve::Options::default());
+            let tree = crate::tree_json(replacement, &crate::Options::default());
             serde_json::from_str::<Value>(&tree)
                 .ok()
                 .is_some_and(|tree| tree["children"][0]["children"][0]["type"] == "superscript")
@@ -492,7 +492,7 @@ fn apply_fixes(bytes: &[u8], options: &LintOptions) -> Result<FixedSource, i32> 
         if !applied {
             // The edits of a heading hold only together, so they wait for a pass without other edits.
             let Some((fixed, count)) =
-                carve::lint::fix_heading_ids(&source, Some(options), &headings)
+                crate::lint::fix_heading_ids(&source, Some(options), &headings)
             else {
                 return Ok(FixedSource {
                     source: source.into_bytes(),

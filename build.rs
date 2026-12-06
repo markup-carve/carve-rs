@@ -13,6 +13,18 @@ use std::path::{Path, PathBuf};
 #[path = "build/lint_codegen.rs"]
 mod lint_codegen;
 
+/// The repository's own tests reach the engine modules (`engine_modules!` in
+/// src/lib.rs). The published package holds no `tests/`, so a downstream build
+/// sees only the public API; `CARVE_PUBLIC_ONLY` builds that view in a checkout.
+fn internals_cfg() {
+    println!("cargo:rustc-check-cfg=cfg(carve_internal)");
+    println!("cargo:rerun-if-env-changed=CARVE_PUBLIC_ONLY");
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+    if manifest.join("tests").is_dir() && std::env::var_os("CARVE_PUBLIC_ONLY").is_none() {
+        println!("cargo:rustc-cfg=carve_internal");
+    }
+}
+
 fn main() {
     let dir =
         PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("spec-data");
@@ -21,6 +33,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build/lint_codegen.rs");
     println!("cargo:rerun-if-changed=src/lint/data_runtime.rs");
+    internals_cfg();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
     let [arena, owned, conv, view] = gen_ast(
         &load(&dir, "ast-schema.json"),
