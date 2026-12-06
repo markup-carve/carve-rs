@@ -190,7 +190,10 @@ pub(super) fn inline_attrs_on(
         })
         .collect();
     let node = with_attrs(node, names, pairs);
-    element.map_or_else(|| cx.attributes(&node), |tag| cx.attributes_on(&node, tag))
+    element.map_or_else(
+        || cx.attributes_json(&node),
+        |tag| cx.attributes_on(&node, tag),
+    )
 }
 
 pub(super) fn view(view: &Tree) -> Result<Value, Error> {
@@ -204,6 +207,6 @@ pub(super) fn finish(view: &Tree, doc: Value) -> Result<Tree, Error> {
 pub(super) struct Body;
 impl crate::api::extension::JsonRenderer for Body {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        cx.render_blocks(node.pointer("/slots/body").unwrap_or(&Value::Null))
+        cx.render_blocks_json(node.pointer("/slots/body").unwrap_or(&Value::Null))
     }
 }

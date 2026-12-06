@@ -90,7 +90,8 @@ pub use crate::lint::LintOptions;
 pub use crate::options::{HeadingIds, Mode, Options, Profile, Social, SoftBreak, UrlPolicy};
 pub use error::Error;
 pub use extension::{
-    Channel, DocumentTransform, Extension, ExtensionDeclaration, RenderContext, Renderer,
+    Channel, DocumentTransform, Extension, ExtensionDeclaration, RenderContext, RenderNodes,
+    Renderer,
 };
 pub use hub::ImportFormat;
 pub use import::{

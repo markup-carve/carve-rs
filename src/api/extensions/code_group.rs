@@ -102,7 +102,7 @@ fn code_of(node: &Value) -> Option<Cow<'_, Value>> {
     }
 }
 
-fn panels<'n>(slots: Option<&'n Value>, cx: &RenderContext<'_>) -> Vec<Panel<'n>> {
+fn panels(slots: Option<&Value>) -> Vec<Panel<'_>> {
     let mut out: Vec<Panel> = Vec::new();
     for child in slots
         .and_then(|s| s.get("panels"))
@@ -116,7 +116,7 @@ fn panels<'n>(slots: Option<&'n Value>, cx: &RenderContext<'_>) -> Vec<Panel<'n>
         let title = block
             .get("title")
             .and_then(Value::as_array)
-            .map(|t| cx.plain_text(t).trim().to_string())
+            .map(|t| crate::api::standard::plain_text(t).trim().to_string())
             .unwrap_or_default();
         let group = block
             .get("groupLabel")
@@ -215,7 +215,7 @@ impl Look {
                 .into_iter()
                 .filter(|c| c.as_str() != Some(&self.wrapper)),
         );
-        format!("<div{}>", cx.attributes(&with_attrs(node, cls, kv)))
+        format!("<div{}>", cx.attributes_json(&with_attrs(node, cls, kv)))
     }
 
     fn typed_wrapper(
@@ -253,7 +253,7 @@ impl Look {
     }
 
     fn css(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let panels = panels(node.slots(), cx);
+        let panels = panels(node.slots());
         let group = cx.next_id(&self.prefix);
         let a = |v: &str| cx.escape_attribute(v);
         let (mut controls, mut bodies) = (String::new(), String::new());
@@ -285,7 +285,7 @@ impl Look {
     }
 
     fn aria(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let panels = panels(node.slots(), cx);
+        let panels = panels(node.slots());
         let group = cx.next_id(&self.prefix);
         let a = |v: &str| cx.escape_attribute(v);
         let (mut controls, mut bodies) = (String::new(), String::new());
@@ -324,7 +324,7 @@ impl Look {
     fn build_time(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
         let a = |v: &str| cx.escape_attribute(v);
         let mut sections = String::new();
-        for p in panels(node.slots(), cx) {
+        for p in panels(node.slots()) {
             let _ = write!(
                 sections,
                 r#"<section class="{}"><h3 class="{}">{}</h3>{}</section>"#,

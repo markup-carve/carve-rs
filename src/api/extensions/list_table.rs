@@ -305,7 +305,7 @@ fn author_attrs_styled(
 /// The source line of a block element, without authored attributes.
 fn source_line(node: Option<&Value>, cx: &RenderContext<'_>) -> String {
     match node.and_then(|n| n.get("pos")) {
-        Some(pos) if cx.options().source_lines => cx.attributes(&json!({ "pos": pos })),
+        Some(pos) if cx.options().source_lines => cx.attributes_json(&json!({ "pos": pos })),
         _ => String::new(),
     }
 }
@@ -449,11 +449,11 @@ fn cell_content(item: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
     if let [para] = blocks
         && is(Some(para), "paragraph")
     {
-        return cx.render_inlines(para.get("children").unwrap_or(&json!([])));
+        return cx.render_inlines_json(para.get("children").unwrap_or(&json!([])));
     }
     Ok(blocks
         .iter()
-        .map(|b| cx.render_blocks(&json!([b])))
+        .map(|b| cx.render_blocks_json(&json!([b])))
         .collect::<Result<Vec<_>, _>>()?
         .join("\n"))
 }
@@ -521,7 +521,7 @@ impl ListTable {
             .cloned()
             .unwrap_or_else(|| json!([]));
         let caption = if title.as_array().is_some_and(|t| !t.is_empty()) {
-            format!("  <caption>{}</caption>\n", cx.render_inlines(&title)?)
+            format!("  <caption>{}</caption>\n", cx.render_inlines_json(&title)?)
         } else {
             String::new()
         };
@@ -556,7 +556,7 @@ impl JsonRenderer for ListTable {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         match Self::table(node, cx)? {
             Some(html) => Ok(html),
-            None => cx.render_blocks(node.get("fallback").unwrap_or(&json!([]))),
+            None => cx.render_blocks_json(node.get("fallback").unwrap_or(&json!([]))),
         }
     }
 }

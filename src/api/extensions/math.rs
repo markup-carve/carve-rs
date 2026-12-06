@@ -37,7 +37,7 @@ fn open(node: &Value, cx: &RenderContext<'_>) -> String {
             .is_some_and(|name| name.eq_ignore_ascii_case("role"))
     });
     keys.push(json!(["role", "math"]));
-    format!("<div{}>", cx.attributes(&with_attrs(node, cls, keys)))
+    format!("<div{}>", cx.attributes_json(&with_attrs(node, cls, keys)))
 }
 
 /// [`open`] of a typed node.

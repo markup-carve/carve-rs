@@ -906,7 +906,7 @@ fn placed_head(
                 cx.attribute("aria-labelledby", &id, None)
             );
         }
-        let title_html = cx.render_inlines(title_slot.unwrap_or(&Value::Null))?;
+        let title_html = cx.render_inlines_json(title_slot.unwrap_or(&Value::Null))?;
         let _ = writeln!(
             head,
             "{}<p class=\"admonition-title\"{}>{title_html}</p>",
@@ -942,11 +942,11 @@ impl TocRenderer {
         cx: &RenderContext<'_>,
     ) -> Result<String, Error> {
         let slot = |name: &str| slots.and_then(|s| s.get(name));
-        let list = cx.render_blocks(slot("list").unwrap_or(&Value::Null))?;
+        let list = cx.render_blocks_json(slot("list").unwrap_or(&Value::Null))?;
         let depth = cx.block_depth();
         let lead = "  ".repeat(depth);
         let list = indent_html(&list, depth + 1);
-        let attrs = cx.attributes(node);
+        let attrs = cx.attributes_json(node);
         if self.placed {
             let (head, name) = placed_head(node, slot("title"), cx, depth)?;
             let nav = match (head.is_empty(), list.is_empty()) {
@@ -954,7 +954,7 @@ impl TocRenderer {
                 (false, true) => format!("<nav{attrs}{name}>\n{head}{lead}</nav>"),
                 _ => format!("<nav{attrs}{name}>\n{head}{list}\n{lead}</nav>"),
             };
-            let body = cx.render_blocks(slot("body").unwrap_or(&Value::Null))?;
+            let body = cx.render_blocks_json(slot("body").unwrap_or(&Value::Null))?;
             return Ok(if body.is_empty() {
                 nav
             } else {

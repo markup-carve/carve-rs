@@ -1,7 +1,35 @@
 //! Context helpers supplied to typed extension render callbacks.
 
+use std::borrow::Cow;
+
 use super::{Error, Host, Options, Value};
+use crate::api::ast::{ArenaNode, Node};
 use crate::options::Mode;
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Typed nodes a [`RenderContext`] helper renders: the borrowed nodes of the
+/// node a renderer receives, or owned nodes such as a decoded slot.
+pub trait RenderNodes: sealed::Sealed {
+    #[doc(hidden)]
+    fn owned_nodes(&self) -> Cow<'_, [Node]>;
+}
+
+impl sealed::Sealed for [ArenaNode<'_>] {}
+impl RenderNodes for [ArenaNode<'_>] {
+    fn owned_nodes(&self) -> Cow<'_, [Node]> {
+        Cow::Owned(self.iter().map(ArenaNode::owned).collect())
+    }
+}
+
+impl sealed::Sealed for [Node] {}
+impl RenderNodes for [Node] {
+    fn owned_nodes(&self) -> Cow<'_, [Node]> {
+        Cow::Borrowed(self)
+    }
+}
 
 /// What a renderer receives beside the node (C2-X-033).
 pub struct RenderContext<'a> {
@@ -57,15 +85,39 @@ impl RenderContext<'_> {
 
     /// The HTML of a list of block nodes, such as a block slot, written with
     /// the options and renderers of the call.
+    #[must_use]
+    pub fn render_blocks<N: RenderNodes + ?Sized>(&self, nodes: &N) -> String {
+        self.host.render_nodes(&nodes.owned_nodes())
+    }
+
+    /// The nodes of slot `name` of an extension node, `None` when the node
+    /// is no extension or has no such slot.
     ///
     /// # Errors
     ///
-    /// [`Error::Tree`] for nodes the reader refuses.
-    pub fn render_blocks(&self, nodes: &Value) -> Result<String, Error> {
+    /// [`Error::Option`] for a slot value that holds no list of nodes.
+    pub fn slot(&self, node: &ArenaNode<'_>, name: &str) -> Result<Option<Vec<Node>>, Error> {
+        let slots = match node {
+            ArenaNode::BlockExtension(extension) => extension.slots,
+            ArenaNode::InlineExtension(extension) => extension.slots,
+            _ => None,
+        };
+        slots
+            .and_then(|slots| slots.get(name))
+            .map(|value| {
+                serde::Deserialize::deserialize(value)
+                    .map_err(|e: serde_json::Error| Error::option("slots", e.to_string()))
+            })
+            .transpose()
+    }
+
+    /// The standard renderers' form of [`RenderContext::render_blocks`] over
+    /// interchange values.
+    pub(crate) fn render_blocks_json(&self, nodes: &Value) -> Result<String, Error> {
         self.host.render_list(nodes)
     }
 
-    /// [`RenderContext::render_blocks`] as the body of a container at
+    /// [`RenderContext::render_blocks_json`] as the body of a container at
     /// `depth`: every line indented by it, no top-level sections.
     pub(crate) fn render_blocks_at(&self, nodes: &Value, depth: usize) -> Result<String, Error> {
         let children: Vec<crate::ast::owned::Node> = serde::Deserialize::deserialize(nodes)
@@ -73,7 +125,7 @@ impl RenderContext<'_> {
         Ok(self.host.render_nodes_at(&children, Some(depth)))
     }
 
-    /// [`RenderContext::render_blocks`] of one block node.
+    /// [`RenderContext::render_blocks_json`] of one block node.
     pub(crate) fn render_block(&self, node: &Value) -> Result<String, Error> {
         let node: crate::ast::owned::Node = serde::Deserialize::deserialize(node)
             .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
@@ -82,8 +134,10 @@ impl RenderContext<'_> {
 
     /// The plain text of inline nodes, as an accessible name reads it.
     #[must_use]
-    pub fn plain_text(&self, nodes: &[Value]) -> String {
-        crate::api::standard::plain_text(nodes)
+    pub fn plain_text<N: RenderNodes + ?Sized>(&self, nodes: &N) -> String {
+        let mut out = String::new();
+        crate::api::standard::owned_plain_text(&nodes.owned_nodes(), &mut out, 0);
+        out
     }
 
     /// The `labels` render option (C2-H-125).
@@ -103,13 +157,7 @@ impl RenderContext<'_> {
     /// and, for a block under `sourceLines`, its source line), written as
     /// every core element writes it: ` id="..." class="..." ...`.
     #[must_use]
-    pub fn attributes(&self, node: &Value) -> String {
-        self.attributes_styled_on(node, Vec::new(), None)
-    }
-
-    /// Writes the attributes of an arena node without a JSON conversion.
-    #[must_use]
-    pub fn attributes_node(&self, node: &crate::ast::Node<'_>) -> String {
+    pub fn attributes(&self, node: &ArenaNode<'_>) -> String {
         use crate::html::attrs::{El, Filter};
         let mut element = El::new(node.attrs(), None);
         if self.block && self.host.opts.source_lines {
@@ -120,6 +168,11 @@ impl RenderContext<'_> {
             policy: Some(&self.host.opts.url_policy),
             id_prefix: &self.host.opts.id_prefix,
         })
+    }
+
+    /// [`RenderContext::attributes`] of an interchange value.
+    pub(crate) fn attributes_json(&self, node: &Value) -> String {
+        self.attributes_styled_on(node, Vec::new(), None)
     }
 
     /// Node attributes on an element eligible for a named `name` property.
@@ -198,11 +251,20 @@ impl RenderContext<'_> {
     }
 
     /// The HTML of a list of inline nodes, such as an inline slot.
-    ///
-    /// # Errors
-    ///
-    /// As [`RenderContext::render_blocks`].
-    pub fn render_inlines(&self, nodes: &Value) -> Result<String, Error> {
+    #[must_use]
+    pub fn render_inlines<N: RenderNodes + ?Sized>(&self, nodes: &N) -> String {
+        let paragraph = Node::Paragraph(Box::new(crate::ast::owned::Paragraph {
+            children: nodes.owned_nodes().iter().cloned().collect(),
+            ..Default::default()
+        }));
+        let html = self.host.render_nodes(&[paragraph]);
+        html.strip_prefix("<p>")
+            .and_then(|h| h.strip_suffix("</p>"))
+            .map_or(html.clone(), str::to_string)
+    }
+
+    /// [`RenderContext::render_inlines`] over interchange values.
+    pub(crate) fn render_inlines_json(&self, nodes: &Value) -> Result<String, Error> {
         let paragraph = Value::Array(vec![serde_json::json!({
             "type": "paragraph",
             "children": nodes,

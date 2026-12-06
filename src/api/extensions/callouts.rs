@@ -453,7 +453,7 @@ impl JsonRenderer for Code {
         Ok(Self::html(
             payload_text(node),
             node.pointer("/props/language").and_then(Value::as_str),
-            &cx.attributes(node),
+            &cx.attributes_json(node),
             cx,
         ))
     }
@@ -493,7 +493,7 @@ impl List {
             let _ = write!(
                 items,
                 r#"<li value="{n}">{}</li>"#,
-                cx.render_inlines(&Value::Array(rest))?
+                cx.render_inlines_json(&Value::Array(rest))?
             );
         }
         Ok(items)
@@ -508,7 +508,7 @@ impl JsonRenderer for List {
         cls.extend(classes(attrs));
         Ok(format!(
             "<ol{}>{items}</ol>",
-            cx.attributes(&with_attrs(node, cls, key_values(attrs)))
+            cx.attributes_json(&with_attrs(node, cls, key_values(attrs)))
         ))
     }
 

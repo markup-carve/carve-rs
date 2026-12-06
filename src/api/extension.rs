@@ -58,7 +58,7 @@ impl Channel {
 }
 
 mod render_context;
-pub use render_context::RenderContext;
+pub use render_context::{RenderContext, RenderNodes};
 
 /// A host renderer of extension nodes (C2-X-033, C2-X-034): trusted code
 /// whose HTML is written unchanged.

@@ -484,7 +484,7 @@ struct Cite {
 impl JsonRenderer for Cite {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let Some(refs) = node.pointer("/props/refs").and_then(Value::as_array) else {
-            return cx.render_inlines(node.get("fallback").unwrap_or(&Value::Null));
+            return cx.render_inlines_json(node.get("fallback").unwrap_or(&Value::Null));
         };
         let mut items = Vec::new();
         for reference in refs {
