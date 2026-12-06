@@ -56,7 +56,10 @@ fn c2_b_253_equivalent_pairs_read_as_one_tree() {
 /// C2-W-162: the `plus-attach` fixes of an input that attaches give exactly its plus-free form.
 #[test]
 fn c2_w_162_fixes_write_the_plus_free_form() {
-    let path = format!("{}/spec-conformance/equivalent.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/spec-conformance/equivalent.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let corpus: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap_or_default())
         .unwrap_or(Value::Null);
     let mut failed = Vec::new();
@@ -80,7 +83,10 @@ fn c2_w_162_fixes_write_the_plus_free_form() {
         }
     }
     assert!(checked > 0, "no attaching cases");
-    assert!(failed.is_empty(), "fixes differ from the plus-free form: {failed:?}");
+    assert!(
+        failed.is_empty(),
+        "fixes differ from the plus-free form: {failed:?}"
+    );
 }
 
 #[test]
@@ -92,4 +98,81 @@ fn c2_w_162_fix_offsets_count_in_the_authored_source() {
     assert_eq!(&source[*plus..=*plus], "+");
     assert_eq!(&source[*start..*end], "+\ntext");
     assert_eq!(text, "\n  text");
+}
+
+/// C2-B-251, C2-B-253: reading a region behind the host prefix gives the tree of
+/// the source with that prefix written out, over hosts, plus forms, targets and
+/// the lines that follow them.
+#[test]
+fn c2_b_253_generated_variants_read_as_their_plus_free_form() {
+    let hosts = [
+        "- a\n+\n",
+        "10. a\n+\n",
+        "- [ ] a\n+\n",
+        "> a\n+\n",
+        "> - a\n+\n",
+        "- > a\n+\n",
+        "- outer\n  - inner\n+\n",
+        "[^n]: note\n\n      > Quote\n+\n",
+        "- a\n  b\n+\n",
+        "- a\n+   \n",
+        "- +\n",
+        "1. +\n",
+        "- [ ] +\n",
+        "> - +\n",
+        "- - +\n",
+    ];
+    let targets = [
+        "text",
+        "```\nx\n```",
+        "> q",
+        "- d",
+        "* d",
+        "| a |\n| b |",
+        "{.x}\ntext",
+        "%% c\ntext",
+        "::: note\nx\n\ny\n:::",
+        "***",
+        "![i](a.png)\n^ cap",
+        "== H",
+        "+",
+        "  indented",
+        "",
+        "```\nx",
+    ];
+    let followers = [
+        "",
+        "\n- b",
+        "\nafter",
+        "\n\nafter",
+        "\n* c",
+        "\n> z",
+        "\n  more",
+        "\n```\ny\n```",
+    ];
+    let mut failed = Vec::new();
+    let mut checked = 0;
+    for host in hosts {
+        for target in targets {
+            for follower in followers {
+                let input = format!("{host}{target}{follower}\n");
+                let mut plus_free = input.clone();
+                let mut fixes = carve::lint::plus_fixes(&input);
+                fixes.sort_by_key(|fix| std::cmp::Reverse(fix.1));
+                for (_, start, end, replacement) in fixes {
+                    plus_free.replace_range(start..end, &replacement);
+                }
+                checked += 1;
+                if tree(&input) != tree(&plus_free) {
+                    failed.push(input);
+                }
+            }
+        }
+    }
+    assert!(checked > 1500, "{checked} variants");
+    assert!(
+        failed.is_empty(),
+        "{} of {checked} variants differ: {failed:#?}",
+        failed.len()
+    );
 }
