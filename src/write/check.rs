@@ -4388,14 +4388,12 @@ fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
     pending.reverse();
     while let Some(node) = pending.pop() {
         pending.extend(children(node).iter().collect::<Vec<_>>().into_iter().rev());
-        match unheld_opener(&map, &lines, &content, node, 0) {
-            Some((x, offset)) => {
-                if !reads_into_closer(x.owner, x.node, offset) && escape_at(w, c, x.node, offset) {
-                    c.constructs.push((x.node, offset));
-                    c.unheld.push((x.node, offset));
-                }
-            }
-            None => {}
+        if let Some((x, offset)) = unheld_opener(&map, &lines, &content, node, 0)
+            && !reads_into_closer(x.owner, x.node, offset)
+            && escape_at(w, c, x.node, offset)
+        {
+            c.constructs.push((x.node, offset));
+            c.unheld.push((x.node, offset));
         }
     }
 }

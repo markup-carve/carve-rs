@@ -136,7 +136,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
-        self.fallback(&bare, &verified, choices, original, original_losses);
+        self.fallback(&bare, &verified, &choices, original, original_losses);
     }
 
     fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {
@@ -210,14 +210,14 @@ impl<'t> StageB<'_, 't, '_> {
         &mut self,
         bare: &Check<'t>,
         verified: &Check<'t>,
-        choices: Choices<'t>,
+        choices: &Choices<'t>,
         original: SavedGroup<'t>,
         losses: usize,
     ) {
         let bulk = SavedGroup::new(self.w, self.group);
         let bulk_losses = self.w.sp.losses.len();
         original.restore(self.w, losses, self.group);
-        self.apply_fallback(verified, &choices);
+        self.apply_fallback(verified, choices);
         self.write();
         if !self.may_parse() {
             return;
@@ -383,12 +383,12 @@ fn drop_case_eight_carets(w: &mut Writer<'_>, group: Arr<'_>) {
     }
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
-        if w.case_eight_links.contains(&id(node)) && ty(node) == "link" {
-            if let Some(first) = children(node).first().filter(|n| ty(*n) == "text") {
-                if let Some(offsets) = w.sp.escapes.get_mut(&id(first)) {
-                    offsets.retain(|at| *at != 0);
-                }
-            }
+        if w.case_eight_links.contains(&id(node))
+            && ty(node) == "link"
+            && let Some(first) = children(node).first().filter(|n| ty(*n) == "text")
+            && let Some(offsets) = w.sp.escapes.get_mut(&id(first))
+        {
+            offsets.retain(|at| *at != 0);
         }
         super::node::for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
     }
@@ -400,7 +400,12 @@ fn escape_comment_text<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>
         if ty(node) == "text" {
             let value = text(node).as_bytes();
             for (at, pair) in value.windows(2).enumerate() {
-                if pair == b"%%" && at > 0 && value[at - 1].is_ascii_whitespace() {
+                if pair == b"%%"
+                    && at
+                        .checked_sub(1)
+                        .and_then(|i| value.get(i))
+                        .is_some_and(u8::is_ascii_whitespace)
+                {
                     super::check::escape_at(w, check, node, at);
                 }
             }
@@ -450,12 +455,16 @@ fn repair_before_siblings<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
     let mut next = HashMap::new();
     let mut successor = vec![None; pairs.len()];
     for at in (0..pairs.len()).rev() {
-        let (node, kind) = pairs[at];
+        let Some(&(node, kind)) = pairs.get(at) else {
+            continue;
+        };
         let Some(&mark) = text(node).as_bytes().last() else {
             continue;
         };
         let key = (mark, kind);
-        successor[at] = next.get(&key).copied();
+        if let Some(slot) = successor.get_mut(at) {
+            *slot = next.get(&key).copied();
+        }
         if !held.contains(&id(node)) {
             next.insert(key, node);
         }
@@ -467,7 +476,9 @@ fn repair_before_siblings<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
         let Some(&at) = positions.get(&id(node)) else {
             continue;
         };
-        let Some(next) = successor[at] else { continue };
+        let Some(next) = successor.get(at).copied().flatten() else {
+            continue;
+        };
         if let Some(last) = text(next).len().checked_sub(1) {
             super::check::escape_at(w, check, next, last);
         }
@@ -492,10 +503,13 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
     if w.sp.losses.len() == before {
         return;
     }
-    let lost: HashSet<_> = w.sp.losses[before..]
-        .iter()
-        .filter_map(|loss| loss.node)
-        .collect();
+    let lost: HashSet<_> =
+        w.sp.losses
+            .get(before..)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|loss| loss.node)
+            .collect();
     let mut drop = HashSet::new();
     let mut within = HashMap::new();
     let mut nodes: Vec<_> = group.iter().map(|node| (node, false)).collect();
@@ -573,12 +587,12 @@ fn repair_nested_closers<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'
         }
         let next = super::check::closing_mark(ty(node)).filter(|mark| !marks.contains(mark));
         super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            for child in slot.iter() {
+            for child in slot {
                 let mut inherited = marks.clone();
-                if ty(child) != "text" {
-                    if let Some(mark) = next {
-                        inherited.push(mark);
-                    }
+                if ty(child) != "text"
+                    && let Some(mark) = next
+                {
+                    inherited.push(mark);
                 }
                 pending.push((child, inherited));
             }
@@ -622,10 +636,10 @@ fn report_losses<'t>(
     last: Option<crate::view::V<'_>>,
     before: usize,
 ) {
-    let relevant = if !verified.losses.is_empty() {
-        verified
-    } else {
+    let relevant = if verified.losses.is_empty() {
         bare
+    } else {
+        verified
     };
     for (node, field) in &relevant.losses {
         if field.is_none() {
@@ -684,7 +698,7 @@ fn quote_rescue<'t>(
 
 /// The quote after a key and equals sign is a repair position only when its
 /// apparent value contains a brace opener. Traverse slots, not JSON fields.
-fn quoted_openers<'t>(group: Arr<'t>) -> Vec<(N<'t>, usize)> {
+fn quoted_openers(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
     let mut out = Vec::new();
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
@@ -765,7 +779,7 @@ fn depth_rescue<'t>(
     false
 }
 
-fn capped_brackets<'t>(group: Arr<'t>) -> Vec<(N<'t>, usize)> {
+fn capped_brackets(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
     let mut out = Vec::new();
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
