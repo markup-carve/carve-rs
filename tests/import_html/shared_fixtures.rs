@@ -117,7 +117,7 @@ fn options(fixture: &FixtureOptions) -> ImportOptions {
     options.raw_html = fixture.raw_html;
     options.list_table = fixture.list_table;
     options.labels = fixture.labels.clone();
-    options.allow_losses = fixture.allow_losses.clone();
+    options.allow_losses.clone_from(&fixture.allow_losses);
     options.strict_losses = fixture.strict_losses;
     if let Some(max_losses) = fixture.max_losses {
         options.max_losses = max_losses;
