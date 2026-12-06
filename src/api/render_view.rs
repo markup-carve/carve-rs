@@ -36,6 +36,7 @@ pub enum OriginKind {
 /// A node's position in the render view's schema-declared depth-first walk.
 /// The document is index zero; every node-bearing slot follows schema order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
 pub struct RenderNodeIndex(pub usize);
 
 /// The typed resolved tree and its transient snippet-copy origins.
