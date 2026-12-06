@@ -1,6 +1,12 @@
 //! Ordered, parse-free repairs for a missing Stage B inline node (C2-W-125).
 
-use super::*;
+use super::{
+    Check, N, Writer, change_form, children, closing_mark, escape_after, escape_at,
+    escape_attribute_key, escape_before, escape_before_extension, escape_closer_before_brace,
+    escape_in_content, escape_key_caret, escape_lone_bracket, escape_owner_mark, escape_text_note,
+    has_other_form, id, last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at,
+    ty, write_inlines,
+};
 
 pub(super) fn repair<'t>(
     w: &mut Writer<'t>,
@@ -60,7 +66,7 @@ impl<'t> Repair<'_, 't> {
         if !reads_past && let Some(before) = before {
             let value = text(before);
             if value.ends_with('{')
-                && (self.check.parsed_text_only || value.ends_with("{{"))
+                && (self.check.inline_context.parsed_text_only || value.ends_with("{{"))
                 && escape_at(self.w, self.check, before, value.len() - 1)
             {
                 return true;
@@ -69,7 +75,7 @@ impl<'t> Repair<'_, 't> {
         self.brace_before_own_attribute()
             || self.brace_at_content_tail()
             || self.nested_opening_brace()
-            || (self.check.parsed_text_only && self.opening_brace(self.node))
+            || (self.check.inline_context.parsed_text_only && self.opening_brace(self.node))
             || (closing_mark(ty(self.node)).is_some_and(|mark| {
                 children(self.node).first().is_some_and(|first| {
                     ty(first) == "text" && text(first).as_bytes().first() == Some(&mark)
@@ -90,7 +96,11 @@ impl<'t> Repair<'_, 't> {
         if value.get(equals..equals + 2) != Some(b"={") {
             return false;
         }
-        let written = write_inlines(self.w, &self.nodes[self.index..], self.check.flags);
+        let written = write_inlines(
+            self.w,
+            self.nodes.get(self.index..).unwrap_or_default(),
+            self.check.flags,
+        );
         written.starts_with('{')
             && crate::attr::parse_block(&written, 0).is_some()
             && escape_at(self.w, self.check, first, equals + 1)
@@ -108,7 +118,10 @@ impl<'t> Repair<'_, 't> {
         }
         let value = text(last);
         value.rfind('{').is_some_and(|brace| {
-            value[brace + 1..].contains('=') && escape_at(self.w, self.check, last, brace)
+            value
+                .get(brace + 1..)
+                .is_some_and(|tail| tail.contains('='))
+                && escape_at(self.w, self.check, last, brace)
         })
     }
 
@@ -130,12 +143,14 @@ impl<'t> Repair<'_, 't> {
         let value = text(last).as_bytes();
         let closer = closing_mark(ty(node));
         for at in (0..value.len()).rev() {
-            if value[at] != b'{' {
+            if value.get(at) != Some(&b'{') {
                 continue;
             }
             let next = value.get(at + 1).copied().or(closer);
             let closes = match (value.get(at + 1).copied(), next) {
-                (Some(mark), _) => value[at + 2..].windows(2).any(|pair| pair == [mark, b'}']),
+                (Some(mark), _) => value
+                    .get(at + 2..)
+                    .is_some_and(|tail| tail.windows(2).any(|pair| pair == [mark, b'}'])),
                 (None, Some(_)) => true,
                 _ => false,
             };

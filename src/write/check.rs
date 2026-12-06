@@ -118,8 +118,7 @@ pub struct Built {
 pub struct Check<'t> {
     /// The group comparison uses the ordered Stage B repair procedure.
     pub procedure: RepairProcedure,
-    pub(super) parsed_text_only: bool,
-    pub(super) text_note_in_list: bool,
+    pub(super) inline_context: InlineContext,
     pub escapes: Vec<(N<'t>, usize)>,
     /// The entries of `escapes` by node, kept with it by `add_escape` and `drop_escape`.
     pub(super) escaped: AddrMap<usize, usize>,
@@ -174,6 +173,12 @@ pub struct Check<'t> {
     pub unheld: Vec<(N<'t>, usize)>,
     /// Text already scanned for note openers in this comparison: backing slice, end, and retraction count.
     pub(super) note_scan: Option<(usize, usize, usize)>,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct InlineContext {
+    pub(super) parsed_text_only: bool,
+    pub(super) text_note_in_list: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -986,7 +991,7 @@ fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) ->
         .get(i)
         .is_some_and(|node| matches!(ty(*node), "emphasis" | "strong"));
     if c.procedure == RepairProcedure::StageB
-        && !c.text_note_in_list
+        && !c.inline_context.text_note_in_list
         && !paired_owner
         && !paired_node
         && stage_b_table::repair(w, c, es, i)
@@ -3927,10 +3932,10 @@ fn compare_inlines<'t>(
     as_: Arr<'_>,
     owner: N<'t>,
 ) {
-    let outer_parsed_text_only = c.parsed_text_only;
-    let outer_text_note_in_list = c.text_note_in_list;
-    c.parsed_text_only = as_.iter().all(|node| ty(node) == "text");
-    c.text_note_in_list = written.iter().any(|node| {
+    let outer_parsed_text_only = c.inline_context.parsed_text_only;
+    let outer_text_note_in_list = c.inline_context.text_note_in_list;
+    c.inline_context.parsed_text_only = as_.iter().all(|node| ty(node) == "text");
+    c.inline_context.text_note_in_list = written.iter().any(|node| {
         (ty(*node) == "text" && text(*node).contains("^["))
             || (matches!(ty(*node), "link" | "span")
                 && children(*node)
@@ -3939,8 +3944,8 @@ fn compare_inlines<'t>(
     });
     if !written.iter().any(|&n| has_no_spelling(w, n)) {
         compare_written(w, c, written, as_, owner);
-        c.parsed_text_only = outer_parsed_text_only;
-        c.text_note_in_list = outer_text_note_in_list;
+        c.inline_context.parsed_text_only = outer_parsed_text_only;
+        c.inline_context.text_note_in_list = outer_text_note_in_list;
         return;
     }
     let es = with_lost_content(w, written);
@@ -3958,8 +3963,8 @@ fn compare_inlines<'t>(
             at += 1;
         }
     }
-    c.parsed_text_only = outer_parsed_text_only;
-    c.text_note_in_list = outer_text_note_in_list;
+    c.inline_context.parsed_text_only = outer_parsed_text_only;
+    c.inline_context.text_note_in_list = outer_text_note_in_list;
 }
 
 /// C2-A-175: a lost ruby or small caps, which the writer writes as its content.
