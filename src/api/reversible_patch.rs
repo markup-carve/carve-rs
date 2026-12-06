@@ -499,18 +499,22 @@ fn identity(value: &Value) -> Option<&str> {
 }
 
 fn is_position_field(path: &str, key: &str) -> bool {
-    (matches!(key, "pos" | "segments")
-        && !path.ends_with("/slots")
-        && !path
-            .split('/')
-            .any(|part| part == "data" || part == "attrs"))
+    (matches!(key, "pos" | "segments") && !path.ends_with("/slots") && is_ast_node_path(path))
         || (key == "srcByteLength" && path.is_empty())
 }
 
 fn is_ast_node_path(path: &str) -> bool {
-    !path
-        .split('/')
-        .any(|part| part == "data" || part == "attrs")
+    let mut slot_name = false;
+    for part in path.split('/') {
+        if slot_name {
+            slot_name = false;
+        } else if part == "slots" {
+            slot_name = true;
+        } else if matches!(part, "data" | "attrs") {
+            return false;
+        }
+    }
+    true
 }
 
 fn without_positions(value: &Value, path: &str) -> Value {
