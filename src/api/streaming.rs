@@ -133,10 +133,11 @@ impl StreamingSession {
             || self.global_syntax
             || self.options.source_lines
             || self.options.roundtrip
-            || !self
-                .source
-                .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b' ' | b'\n'))
+            || self.source.windows(3).any(|bytes| bytes == b"...")
+            || !self.source.iter().all(|byte| {
+                byte.is_ascii_alphanumeric()
+                    || matches!(*byte, b' ' | b'\n' | b'.' | b',' | b'*' | b'/')
+            })
         {
             return None;
         }
@@ -312,9 +313,27 @@ fn independent_paragraph(node: &Node) -> bool {
     if !matches!(node, Node::Paragraph(_)) {
         return false;
     }
-    let mut plain = true;
-    node.for_each_child(&mut |child| plain &= matches!(child, Node::Text(_)));
-    plain
+    let mut independent = true;
+    node.for_each_child(&mut |child| independent &= independent_inline(child, 0));
+    independent
+}
+
+fn independent_inline(node: &Node, depth: usize) -> bool {
+    if depth >= crate::resolve::WALK_CAP
+        || !matches!(
+            node,
+            Node::Text(_)
+                | Node::SoftBreak(_)
+                | Node::HardBreak(_)
+                | Node::Emphasis(_)
+                | Node::Strong(_)
+        )
+    {
+        return false;
+    }
+    let mut independent = true;
+    node.for_each_child(&mut |child| independent &= independent_inline(child, depth + 1));
+    independent
 }
 
 fn block_values(tree: &Tree, options: &Options) -> Vec<(Node, String)> {
@@ -400,11 +419,23 @@ mod reuse_tests {
 
     fn chunks(case: usize) -> [String; 3] {
         match case / 1_000 {
-            0 => [
-                format!("alpha{} beta{}\n\n", case % 37, case % 11),
-                format!("gamma{} delta{}\n\n", case % 19, case % 13),
-                format!("epsilon{} zeta{}", case % 29, case % 17),
-            ],
+            0 => match case % 3 {
+                0 => [
+                    format!("alpha{} beta{}\n\n", case % 37, case % 11),
+                    format!("gamma{} delta{}\n\n", case % 19, case % 13),
+                    format!("epsilon{} zeta{}", case % 29, case % 17),
+                ],
+                1 => [
+                    format!("alpha{}, beta{}.\n\n", case % 37, case % 11),
+                    format!("gamma{}, delta{}.\n\n", case % 19, case % 13),
+                    format!("epsilon{}, zeta{}.", case % 29, case % 17),
+                ],
+                _ => [
+                    format!("*alpha{}* /beta{}/.\n\n", case % 37, case % 11),
+                    format!("/gamma{}/ *delta{}*.\n\n", case % 19, case % 13),
+                    format!("*epsilon{}* zeta{}.", case % 29, case % 17),
+                ],
+            },
             _ => match case % 4 {
                 0 => {
                     let prefix = "> ".repeat(1 + case % 3);
