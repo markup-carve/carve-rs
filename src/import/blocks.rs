@@ -601,6 +601,7 @@ impl Cx {
     /// C2-M-027: a render writes no attribute but the id on the section it opens.
     fn section_attributes(&mut self, id: Id) {
         for (name, value) in self.dom.attrs(id).to_vec() {
+            self.section_carrier(id, &name);
             if name == "id" || is_carrier(&name) || dropped_attribute(&name, &value).is_some() {
                 continue;
             }

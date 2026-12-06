@@ -29,6 +29,7 @@ mod import_ports_5016_5018;
 mod import_reader_order_4898;
 mod import_row_span_columns_6738;
 mod import_rowspan_zero_7438;
+mod import_section_carrier_loss_7550;
 mod import_th_head_6623;
 mod import_thead_td_6663;
 mod import_unclosed_math_4734;

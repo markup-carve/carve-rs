@@ -349,6 +349,14 @@ fn is_authored(name: &str, value: &str, omit: &[&str]) -> bool {
 }
 
 impl Cx {
+    /// C2-M-009: a section that opens at a heading accepts only its ID carriers.
+    pub(crate) fn section_carrier(&mut self, id: Id, name: &str) {
+        if is_carrier(name) && !matches!(name, "data-carve-explicit-id" | "data-carve-generated-id")
+        {
+            self.ignored_carrier(id, name, "a section reads only the id carriers");
+        }
+    }
+
     /// The authored attributes of an element: without `omit`, the reserved
     /// names and the names C2-M-052 drops. With `align_styled`, an exact
     /// alignment declaration is the key `align` (C2-M-075).
