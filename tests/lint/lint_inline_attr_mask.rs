@@ -8,6 +8,8 @@ fn formed_inline_attributes_do_not_supply_bracket_candidates() {
         "[a `[` b](u \"[\") ]{#?}\n",
         "[a `](u)` b](real \"[\") ]{#?}\n",
         "[a [b] c](u \"[\") ]{#?}\n",
+        "`[`\n]{#?}\n",
+        "[x](u \"[\")\n]{#?}\n",
     ] {
         let actual = lint(source, &LintOptions::default());
         assert!(

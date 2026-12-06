@@ -6,9 +6,6 @@ use std::borrow::Cow;
 impl<'a> Records<'a> {
     pub(super) fn attribute_scan_text(&self, index: usize) -> Cow<'a, str> {
         let line = &self.lines[index];
-        if !line.text.contains('{') {
-            return Cow::Borrowed(line.text);
-        }
         let masks = &self
             .attribute_masks
             .get_or_init(|| self.build_attribute_masks())[index];
