@@ -4,7 +4,7 @@
 //! it read from `serde_json::to_value` of the tree, without building that copy.
 
 use crate::ast::{Attrs, Document, Marker, Node, Pos, Task};
-use crate::import::value::Value as Imp;
+use crate::shared_value::Value as Imp;
 use serde_json::Value;
 
 /// `value[key]`. A node object holds a few keys, which a scan finds faster
@@ -156,8 +156,8 @@ impl JsonTree for Value {
 
 impl JsonTree for Imp {
     type Entries<'a> = std::iter::Map<
-        std::slice::Iter<'a, (crate::import::value::Key, Imp)>,
-        fn(&'a (crate::import::value::Key, Imp)) -> (&'a str, &'a Imp),
+        std::slice::Iter<'a, (crate::shared_value::Key, Imp)>,
+        fn(&'a (crate::shared_value::Key, Imp)) -> (&'a str, &'a Imp),
     >;
 
     fn field(&self, key: &str) -> Option<&Self> {
@@ -169,7 +169,7 @@ impl JsonTree for Imp {
     }
 
     fn entries(&self) -> Option<Self::Entries<'_>> {
-        let entry: fn(&(crate::import::value::Key, Self)) -> (&str, &Self) =
+        let entry: fn(&(crate::shared_value::Key, Self)) -> (&str, &Self) =
             |(k, v)| (k.as_str(), v);
         self.as_object().map(|map| map.entries().iter().map(entry))
     }
