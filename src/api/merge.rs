@@ -2,7 +2,13 @@
 
 use super::{Error, Tree, TreeReadOptions, Value};
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+
+mod matcher;
+use matcher::{
+    ambiguous_duplicates, cross_gap_collision, insertion_gaps, mapping, monotone, moved_members,
+    sequence,
+};
 
 /// A structural reason that prevents a safe automatic merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -361,12 +367,16 @@ struct SequencePlan<'a> {
     theirs_moved: Vec<bool>,
     order: Vec<usize>,
     incompatible_moves: bool,
+    ambiguous_match: Option<usize>,
 }
 
 impl<'a> SequencePlan<'a> {
     fn new(base: &'a [Value], ours: &'a [Value], theirs: &'a [Value]) -> Self {
-        let ours_map = mapping(base, ours);
-        let theirs_map = mapping(base, theirs);
+        let ours_matching = mapping(base, ours);
+        let theirs_matching = mapping(base, theirs);
+        let ambiguous_match = ours_matching.ambiguous_at.or(theirs_matching.ambiguous_at);
+        let ours_map = ours_matching.map;
+        let theirs_map = theirs_matching.map;
         let ours_gaps = insertion_gaps(ours, &ours_map, base.len());
         let theirs_gaps = insertion_gaps(theirs, &theirs_map, base.len());
         let ours_order = sequence(&ours_map, ours.len());
@@ -395,14 +405,21 @@ impl<'a> SequencePlan<'a> {
             theirs_moved,
             order,
             incompatible_moves,
+            ambiguous_match,
         }
     }
 
     fn conflict(&self) -> Option<(Option<usize>, MergeConflictReason)> {
+        if let Some(index) = self.ambiguous_match {
+            return Some((Some(index), MergeConflictReason::ConcurrentSequenceEdit));
+        }
         if let Some(gap) = self.unconsumed_gap() {
             return Some((Some(gap), MergeConflictReason::ConcurrentSequenceEdit));
         }
         if let Some(index) = self.ambiguous_deleted_span() {
+            return Some((Some(index), MergeConflictReason::ConcurrentSequenceEdit));
+        }
+        if let Some(index) = self.deleted_edit_with_insertion() {
             return Some((Some(index), MergeConflictReason::ConcurrentSequenceEdit));
         }
         if ambiguous_duplicates(
@@ -451,6 +468,27 @@ impl<'a> SequencePlan<'a> {
                         .theirs_gaps
                         .get(gap)
                         .is_some_and(|items| !items.is_empty())
+            })
+        })
+    }
+
+    fn deleted_edit_with_insertion(&self) -> Option<usize> {
+        (0..self.base.len()).find(|&index| {
+            let ours = self.ours_map.get(index).copied().flatten();
+            let theirs = self.theirs_map.get(index).copied().flatten();
+            let side = match (ours, theirs) {
+                (None, Some(at)) if self.theirs.get(at) != self.base.get(index) => {
+                    Some(&self.theirs_gaps)
+                }
+                (Some(at), None) if self.ours.get(at) != self.base.get(index) => {
+                    Some(&self.ours_gaps)
+                }
+                _ => None,
+            };
+            side.is_some_and(|gaps| {
+                [index, index + 1]
+                    .into_iter()
+                    .any(|gap| gaps.get(gap).is_some_and(|items| !items.is_empty()))
             })
         })
     }
@@ -602,198 +640,4 @@ fn inline_nodes(text: &str) -> Value {
         }
     }
     Value::Array(nodes)
-}
-
-fn monotone(order: &[usize]) -> bool {
-    order.windows(2).all(|pair| pair.first() < pair.get(1))
-}
-
-fn moved_members(order: &[usize], base_len: usize) -> Vec<bool> {
-    let mut moved = vec![false; base_len];
-    let mut largest = None;
-    for &index in order {
-        if largest.is_some_and(|previous| index < previous)
-            && let Some(slot) = moved.get_mut(index)
-        {
-            *slot = true;
-        }
-        largest = Some(largest.map_or(index, |previous: usize| previous.max(index)));
-    }
-    let mut smallest = None;
-    for &index in order.iter().rev() {
-        if smallest.is_some_and(|following| index > following)
-            && let Some(slot) = moved.get_mut(index)
-        {
-            *slot = true;
-        }
-        smallest = Some(smallest.map_or(index, |following: usize| following.min(index)));
-    }
-    moved
-}
-
-fn sequence(map: &[Option<usize>], len: usize) -> Vec<usize> {
-    let mut order = vec![None; len];
-    for (base, side) in map.iter().enumerate() {
-        if let Some(side) = side
-            && let Some(slot) = order.get_mut(*side)
-        {
-            *slot = Some(base);
-        }
-    }
-    order.into_iter().flatten().collect()
-}
-
-fn mapping(base: &[Value], side: &[Value]) -> Vec<Option<usize>> {
-    let mut matcher = Matcher {
-        matched: vec![None; base.len()],
-        used: vec![false; side.len()],
-    };
-    let by_id: HashMap<_, _> = side
-        .iter()
-        .enumerate()
-        .filter_map(|(at, node)| identity(node).map(|id| (id, at)))
-        .collect();
-    let mut exact = HashMap::<String, (usize, usize)>::new();
-    for (at, node) in side.iter().enumerate() {
-        let key = node.to_string();
-        let entry = exact.entry(key).or_insert((at, 0));
-        entry.1 += 1;
-    }
-    for (at, node) in base.iter().enumerate() {
-        if let Some(&next) = identity(node).and_then(|id| by_id.get(id)) {
-            matcher.pair(at, next);
-        }
-    }
-    for (at, node) in base.iter().enumerate() {
-        if matcher.matched.get(at).is_some_and(Option::is_some) {
-            continue;
-        }
-        if let Some(&(next, 1)) = exact.get(&node.to_string()) {
-            matcher.pair(at, next);
-        }
-    }
-    matcher.match_unmatched_segments();
-    matcher.matched
-}
-
-struct Matcher {
-    matched: Vec<Option<usize>>,
-    used: Vec<bool>,
-}
-
-impl Matcher {
-    fn pair(&mut self, base: usize, side: usize) {
-        if let (Some(slot), Some(occupied)) = (self.matched.get_mut(base), self.used.get_mut(side))
-            && slot.is_none()
-            && !*occupied
-        {
-            *slot = Some(side);
-            *occupied = true;
-        }
-    }
-
-    fn match_unmatched_segments(&mut self) {
-        let anchors: Vec<_> = self
-            .matched
-            .iter()
-            .enumerate()
-            .filter_map(|(base, side)| side.map(|side| (base, side)))
-            .collect();
-        if !monotone(&anchors.iter().map(|(_, side)| *side).collect::<Vec<_>>()) {
-            return;
-        }
-        let (mut base_start, mut side_start) = (0, 0);
-        for (base_end, side_end) in anchors
-            .into_iter()
-            .chain([(self.matched.len(), self.used.len())])
-        {
-            if base_end >= base_start
-                && side_end >= side_start
-                && base_end - base_start == side_end - side_start
-            {
-                for offset in 0..base_end - base_start {
-                    self.pair(base_start + offset, side_start + offset);
-                }
-            }
-            base_start = base_end + 1;
-            side_start = side_end + 1;
-        }
-    }
-}
-
-fn ambiguous_duplicates(
-    base: &[Value],
-    ours: &[Value],
-    theirs: &[Value],
-    ours_map: &[Option<usize>],
-    theirs_map: &[Option<usize>],
-) -> bool {
-    if base == ours || base == theirs {
-        return false;
-    }
-    let mut groups = HashMap::<String, Vec<usize>>::new();
-    for (index, node) in base.iter().enumerate() {
-        if identity(node).is_none() {
-            groups.entry(node.to_string()).or_default().push(index);
-        }
-    }
-    groups.values().any(|indices| {
-        indices.len() > 1
-            && indices.iter().any(|&index| {
-                let expected = base.get(index);
-                let ours = ours_map
-                    .get(index)
-                    .copied()
-                    .flatten()
-                    .and_then(|at| ours.get(at));
-                let theirs = theirs_map
-                    .get(index)
-                    .copied()
-                    .flatten()
-                    .and_then(|at| theirs.get(at));
-                ours != expected || theirs != expected
-            })
-    })
-}
-
-fn cross_gap_collision(ours: &[Vec<Value>], theirs: &[Vec<Value>]) -> Option<usize> {
-    let mut by_id = HashMap::<&str, (usize, &Value)>::new();
-    for (gap, nodes) in ours.iter().enumerate() {
-        for node in nodes {
-            if let Some(id) = identity(node) {
-                by_id.insert(id, (gap, node));
-            }
-        }
-    }
-    for (gap, nodes) in theirs.iter().enumerate() {
-        for node in nodes {
-            if let Some((our_gap, ours)) = identity(node).and_then(|id| by_id.get(id))
-                && (*our_gap != gap || *ours != node)
-            {
-                return Some(*our_gap);
-            }
-        }
-    }
-    None
-}
-
-fn insertion_gaps(side: &[Value], map: &[Option<usize>], base_len: usize) -> Vec<Vec<Value>> {
-    let mut out = vec![Vec::new(); base_len + 1];
-    let mut reverse = vec![None; side.len()];
-    for (base, at) in map.iter().enumerate() {
-        if let Some(at) = at
-            && let Some(slot) = reverse.get_mut(*at)
-        {
-            *slot = Some(base);
-        }
-    }
-    let mut current_gap = 0;
-    for (at, node) in side.iter().enumerate() {
-        if let Some(base) = reverse.get(at).copied().flatten() {
-            current_gap = base + 1;
-        } else if let Some(gap) = out.get_mut(current_gap) {
-            gap.push(node.clone());
-        }
-    }
-    out
 }

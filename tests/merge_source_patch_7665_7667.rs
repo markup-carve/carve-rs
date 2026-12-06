@@ -355,6 +355,22 @@ fn source_patch_preserves_unedited_blocks_and_table_rows() {
 }
 
 #[test]
+fn format_source_patch_fingerprints_the_enabled_extension_tree() {
+    let source = ":::: tabs\n::: tab \"A\"\nx\n:::\n::::\n";
+    let mut options = api::FormatOptions::default();
+    options.extensions.push("carve.tabs".into());
+    let result = api::format_source_patch(source.as_bytes(), &options).unwrap();
+    let SourcePatchResult::Ready { patch, .. } = result else {
+        panic!("tabs formatter patch: {result:?}")
+    };
+    let formatted = api::apply_source_patch_text(source, &patch).unwrap();
+    let mut host = api::Carve::default();
+    host.enable_standard("carve.tabs", false).unwrap();
+    let tree = host.parse(formatted.as_str(), &Options::default()).unwrap();
+    assert_eq!(patch.target_tree_fingerprint, api::tree_fingerprint(&tree));
+}
+
+#[test]
 fn source_patch_inserts_into_an_empty_document() {
     let snapshot = api::SourceSnapshot::parse(b"", &Options::default()).unwrap();
     let target = api::parse("a\n", &Options::default()).unwrap();

@@ -484,12 +484,13 @@ pub fn format_source_patch(
     options: &FormatOptions,
 ) -> Result<SourcePatchResult, Error> {
     let host = Carve::default();
+    let (parse_host, prepared) = host.prepare_format(options.clone())?;
     let written = host.format_with_diagnostics(Input::Bytes(source), options)?;
     let diagnostics = record_diagnostics(&written.diagnostics);
     if crate::write::has_loss(&written.diagnostics) {
         return Ok(SourcePatchResult::Unresolved { diagnostics });
     }
-    let target = super::parse(Input::Text(&written.output), &options.parse_options())?;
+    let target = parse_host.parse(Input::Text(&written.output), &prepared.parse_options())?;
     Ok(SourcePatchResult::Ready {
         patch: make_patch(source, &target, written.output.as_bytes()),
         diagnostics,

@@ -191,7 +191,10 @@ impl Carve {
         Ok(written_with(parsed.diagnostics, output, written))
     }
 
-    fn prepare_format(&self, mut opts: FormatOptions) -> Result<(Self, FormatOptions), Error> {
+    pub(super) fn prepare_format(
+        &self,
+        mut opts: FormatOptions,
+    ) -> Result<(Self, FormatOptions), Error> {
         writer::check_extensions(&opts.extensions)?;
         let mut host = self.clone();
         for name in &opts.extensions {
