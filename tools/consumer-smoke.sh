@@ -25,7 +25,7 @@ for path in $leaks; do
 done
 echo 'fn main() {}' >> "$work/leak/src/main.rs"
 cd "$work/leak"
-if cargo check --quiet 2> "$work/leak/errors.txt"; then
+if cargo check --quiet --color never 2> "$work/leak/errors.txt"; then
     echo "consumer-smoke: engine internals are importable downstream" >&2
     exit 1
 fi
