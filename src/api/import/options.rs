@@ -184,14 +184,6 @@ impl ImportOptions {
         Ok(())
     }
 
-    /// C2-H-125: every key of `labels` is a label key of the render option.
-    pub(super) fn check_labels(&self) -> Result<(), Error> {
-        match self.labels.keys().find(|k| !is_label_key(k)) {
-            Some(k) => Err(Error::option("labels", format!("unknown label key {k}"))),
-            None => Ok(()),
-        }
-    }
-
     pub(super) fn check_budget_format(&self, format: ImportFormat) -> Result<(), Error> {
         if format == ImportFormat::Html {
             return Ok(());
@@ -254,19 +246,13 @@ fn lone_cr_to_lf(input: &str) -> String {
     out
 }
 
-fn is_label_key(key: &str) -> bool {
-    crate::tables::DEFAULT_LABELS.iter().any(|(k, _)| *k == key)
-}
-
 fn labels_from_json(v: &Value) -> Result<BTreeMap<String, String>, Error> {
     let Some(map) = v.as_object() else {
         return Err(Error::option("labels", "not an object"));
     };
+    // C2-M-101: a key the importer does not read is ignored, as in carve-js.
     map.iter()
         .map(|(k, text)| {
-            if !is_label_key(k) {
-                return Err(Error::option("labels", format!("unknown label key {k}")));
-            }
             text.as_str()
                 .map(|t| (k.clone(), t.to_owned()))
                 .ok_or_else(|| Error::option("labels", format!("{k} is not a string")))

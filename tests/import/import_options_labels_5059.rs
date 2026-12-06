@@ -73,10 +73,11 @@ fn a_key_left_out_keeps_its_english_default() {
 }
 
 #[test]
-fn an_unknown_key_is_an_option_error() {
+fn an_unknown_key_is_ignored() {
+    // Shared fixture test-html-c0df670900 (C2-M-101): the importer reads no other key.
     let opts = options(&[("tabGroup", "Registerkarten")]);
-    let refused = api::import_document("<p>x</p>", &opts).unwrap_err();
-    assert_eq!(refused, refusal("unknown label key tabGroup"));
+    let imported = api::import_document("<p>x</p>", &opts).unwrap();
+    assert_eq!(imported.source, "x\n");
 }
 
 #[test]
@@ -113,9 +114,8 @@ fn from_json_reads_labels() {
     })))
     .unwrap();
     assert_eq!(read, options(&[("tabsGroup", "Registerkarten")]));
-    assert_eq!(
-        ImportOptions::from_json(Some(&json!({"from": "html", "labels": {"nope": "x"}}))),
-        Err(refusal("unknown label key nope"))
+    assert!(
+        ImportOptions::from_json(Some(&json!({"from": "html", "labels": {"nope": "x"}}))).is_ok()
     );
     assert_eq!(
         ImportOptions::from_json(Some(&json!({"from": "html", "labels": {"tabsGroup": 1}}))),
