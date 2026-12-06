@@ -53,39 +53,6 @@ impl Open {
         }
     }
 
-    fn peek(&self, name: &LocalName) -> Option<Id> {
-        self.recent
-            .iter()
-            .rev()
-            .find(|(_, candidate)| candidate == name)
-            .map(|(id, _)| *id)
-            .or_else(|| self.older.get(name)?.last().copied())
-    }
-
-    fn last_html_marker(&self, nodes: &[Node]) -> Option<Id> {
-        let is_marker = |id: Id| matches!(nodes.get(id).map(|node| &node.data), Some(Built::Element { name, .. }) if is_formatting_marker(name));
-        self.recent
-            .iter()
-            .map(|(id, _)| *id)
-            .chain(
-                [
-                    local_name!("applet"),
-                    local_name!("marquee"),
-                    local_name!("object"),
-                    local_name!("template"),
-                    local_name!("caption"),
-                    local_name!("td"),
-                    local_name!("th"),
-                ]
-                .into_iter()
-                .filter_map(|name| self.older.get(&name))
-                .flatten()
-                .copied(),
-            )
-            .filter(|id| is_marker(*id))
-            .max()
-    }
-
     fn last_html_anchor(&self, nodes: &[Node]) -> Option<Id> {
         let is_html_anchor = |id: Id| matches!(nodes.get(id).map(|node| &node.data), Some(Built::Element { name, .. }) if name.ns == ns!(html) && name.local == local_name!("a"));
         self.recent
@@ -117,22 +84,9 @@ impl Open {
         }
     }
 
-    fn html_anchors_under(
-        &self,
-        nodes: &[Node],
-        template_owners: &HashMap<Id, Id>,
-        marker: Id,
-    ) -> Vec<Id> {
-        self.recent
-            .iter()
-            .map(|(id, _)| id)
-            .chain(self.older.get(&local_name!("a")).into_iter().flatten())
-            .filter(|&&id| {
-                matches!(nodes.get(id).map(|node| &node.data), Some(Built::Element { name, .. }) if name.ns == ns!(html) && name.local == local_name!("a"))
-                    && is_descendant_of(nodes, template_owners, id, marker)
-            })
-            .copied()
-            .collect()
+    fn contains_id(&self, id: Id, name: &LocalName) -> bool {
+        self.recent.iter().any(|(candidate, _)| *candidate == id)
+            || self.older.get(name).is_some_and(|ids| ids.contains(&id))
     }
 
     fn marker_after(&self, nodes: &[Node], start: usize) -> bool {
@@ -143,7 +97,9 @@ impl Open {
                     data: Built::Element { name, .. },
                     span: Some((marker_start, _)),
                     ..
-                }) if is_formatting_marker(name) && *marker_start > start
+                }) if name.ns == ns!(html)
+                    && *marker_start > start
+                    && matches!(name.local.as_ref(), "applet" | "marquee" | "object" | "template" | "caption" | "td" | "th")
             )
         };
         self.recent.iter().any(|(id, _)| is_marker_after(*id))
@@ -163,14 +119,11 @@ impl Open {
 }
 
 fn is_formatting_marker(name: &QualName) -> bool {
-    name.ns == ns!(html) && is_formatting_marker_local(&name.local)
-}
-
-fn is_formatting_marker_local(name: &LocalName) -> bool {
-    matches!(
-        name.as_ref(),
-        "applet" | "marquee" | "object" | "template" | "caption" | "td" | "th"
-    )
+    name.ns == ns!(html)
+        && matches!(
+            name.local.as_ref(),
+            "applet" | "marquee" | "object" | "template" | "caption" | "td" | "th"
+        )
 }
 
 struct Tracker {
@@ -234,25 +187,6 @@ struct Node {
     children: Vec<Id>,
     parent: Option<Id>,
     span: Option<(usize, usize)>,
-}
-
-fn is_descendant_of(
-    nodes: &[Node],
-    template_owners: &HashMap<Id, Id>,
-    child: Id,
-    ancestor: Id,
-) -> bool {
-    let mut parent = nodes.get(child).and_then(|node| node.parent);
-    while let Some(id) = parent {
-        if id == ancestor {
-            return true;
-        }
-        parent = nodes
-            .get(id)
-            .and_then(|node| node.parent)
-            .or_else(|| template_owners.get(&id).copied());
-    }
-    false
 }
 
 /// The tree builder's sink: an arena whose handles are indices, with the tree operations of
@@ -742,8 +676,31 @@ impl Located {
         let mut nodes = self.tb.sink.nodes.borrow_mut();
         let template_owners = self.tb.sink.template_owners.borrow();
         let open = self.t.open.borrow();
-        if is_descendant_of(&nodes, &template_owners, new, prior) {
-            return;
+        let mut enclosing = nodes.get(prior).and_then(|node| node.parent);
+        while let Some(id) = enclosing {
+            if let Some(Node {
+                data: Built::Element { name, .. },
+                ..
+            }) = nodes.get(id)
+                && is_formatting_marker(name)
+                && !open.contains_id(id, &name.local)
+            {
+                return;
+            }
+            enclosing = nodes
+                .get(id)
+                .and_then(|node| node.parent)
+                .or_else(|| template_owners.get(&id).copied());
+        }
+        let mut ancestor = nodes.get(new).and_then(|node| node.parent);
+        while let Some(id) = ancestor {
+            if id == prior {
+                return;
+            }
+            ancestor = nodes
+                .get(id)
+                .and_then(|node| node.parent)
+                .or_else(|| template_owners.get(&id).copied());
         }
         if let Some(prior_start) = nodes
             .get(prior)
@@ -770,58 +727,13 @@ impl Located {
     }
 
     fn close_named(&self, name: &LocalName, end: usize) {
-        if is_formatting_marker_local(name) {
-            let open = self.t.open.borrow();
-            let nodes = self.tb.sink.nodes.borrow();
-            if let Some(candidate) = open.peek(name)
-                && matches!(nodes.get(candidate).map(|node| &node.data), Some(Built::Element { name, .. }) if is_formatting_marker(name))
-                && open.last_html_marker(&nodes) != Some(candidate)
-            {
-                return;
-            }
-        }
         let Some(k) = self.t.open.borrow_mut().pop(name) else {
             return;
         };
-        let is_html_marker = matches!(
-            self.tb.sink.nodes.borrow().get(k).map(|node| &node.data),
-            Some(Built::Element { name, .. }) if is_formatting_marker(name)
-        );
-        if is_html_marker {
-            self.close_anchors_inside_marker(k);
-        }
         if let Some(n) = self.tb.sink.nodes.borrow_mut().get_mut(k)
             && let Some(span) = n.span.as_mut()
         {
             span.1 = end;
-        }
-    }
-
-    fn close_anchors_inside_marker(&self, marker: Id) {
-        let Current::End(start, _) = self.t.current.get() else {
-            return;
-        };
-        let nodes = self.tb.sink.nodes.borrow();
-        let owners = self.tb.sink.template_owners.borrow();
-        let anchors = self
-            .t
-            .open
-            .borrow()
-            .html_anchors_under(&nodes, &owners, marker);
-        drop(owners);
-        drop(nodes);
-        for id in anchors {
-            self.t.open.borrow_mut().remove_id(id);
-            if let Some(span) = self
-                .tb
-                .sink
-                .nodes
-                .borrow_mut()
-                .get_mut(id)
-                .and_then(|node| node.span.as_mut())
-            {
-                span.1 = start;
-            }
         }
     }
 

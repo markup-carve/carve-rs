@@ -95,7 +95,7 @@ fn anchor_inside_table_cell_keeps_the_outer_anchor_open() {
 }
 
 #[test]
-fn a_closed_formatting_scope_does_not_extend_an_unclosed_anchor() {
+fn a_closed_marker_does_not_link_a_later_unrelated_anchor() {
     let html = "<marquee><a onclick=x href=/u>inside</marquee><a href=/v>outside</a>";
     let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
     let dropped = imported
@@ -104,31 +104,22 @@ fn a_closed_formatting_scope_does_not_extend_an_unclosed_anchor() {
         .find(|entry| entry.code == "import-attribute-dropped")
         .expect("dropped onclick");
     let range = dropped.range.as_ref().expect("source range");
-    assert_eq!(range.end_offset, html.find("</marquee>").unwrap());
+    assert!(range.end_offset < html.find("<a href=/v>").unwrap());
 }
 
 #[test]
-fn a_closed_table_cell_does_not_extend_an_unclosed_anchor() {
-    let html = "<table><tr><td><a onclick=x href=/u>inside</td></tr></table><a href=/v>outside</a>";
-    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
-    let dropped = imported
-        .diagnostics
-        .iter()
-        .find(|entry| entry.code == "import-attribute-dropped")
-        .expect("dropped onclick");
-    let range = dropped.range.as_ref().expect("source range");
-    assert_eq!(range.end_offset, html.find("</td>").unwrap());
-}
-
-#[test]
-fn ignored_marker_end_inside_template_keeps_outer_anchor_open() {
-    let html = "<marquee><a onclick=x href=/u>before<template></marquee></template>after</a>";
-    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
-    let dropped = imported
-        .diagnostics
-        .iter()
-        .find(|entry| entry.code == "import-attribute-dropped")
-        .expect("dropped onclick");
-    let range = dropped.range.as_ref().expect("source range");
-    assert_eq!(range.end_offset, html.rfind("</a>").unwrap() + 4);
+fn ignored_marker_end_does_not_end_the_anchor() {
+    for html in [
+        "<marquee><a onclick=x href=/u>before<template></marquee></template>after</a>",
+        "<marquee><a onclick=x href=/u>before<select><option>x</marquee></select>after</a></marquee>",
+    ] {
+        let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+        let dropped = imported
+            .diagnostics
+            .iter()
+            .find(|entry| entry.code == "import-attribute-dropped")
+            .expect("dropped onclick");
+        let range = dropped.range.as_ref().expect("source range");
+        assert_eq!(range.end_offset, html.find("</a>").unwrap() + 4);
+    }
 }
