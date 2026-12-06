@@ -259,8 +259,7 @@ fn collect_origins(
         .flatten()
         .filter_map(Value::as_str)
     {
-        let parts: Vec<_> = row.split('.').collect();
-        collect_slot(value, path, &parts, origins)?;
+        collect_slot(value, path, row, origins)?;
     }
     Ok(())
 }
@@ -268,12 +267,13 @@ fn collect_origins(
 fn collect_slot(
     value: &Value,
     path: &str,
-    parts: &[&str],
+    row: &str,
     origins: &mut BTreeMap<String, RenderOrigin>,
 ) -> Result<(), Error> {
-    let Some((&head, tail)) = parts.split_first() else {
+    if row.is_empty() {
         return collect_slot_nodes(value, path, origins);
-    };
+    }
+    let (head, tail) = row.split_once('.').unwrap_or((row, ""));
     if head == "*" {
         if let Some(fields) = value.as_object() {
             for (key, child) in fields {
