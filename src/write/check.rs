@@ -114,7 +114,7 @@ pub struct Built {
 #[derive(Default)]
 pub struct Check<'t> {
     /// The group comparison uses the ordered Stage B repair procedure.
-    pub stage_b: bool,
+    pub procedure: RepairProcedure,
     pub escapes: Vec<(N<'t>, usize)>,
     /// The entries of `escapes` by node, kept with it by `add_escape` and `drop_escape`.
     pub(super) escaped: AddrMap<usize, usize>,
@@ -169,6 +169,13 @@ pub struct Check<'t> {
     pub unheld: Vec<(N<'t>, usize)>,
     /// Text already scanned for note openers in this comparison: backing slice, end, and retraction count.
     pub(super) note_scan: Option<(usize, usize, usize)>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum RepairProcedure {
+    #[default]
+    Legacy,
+    StageB,
 }
 
 impl<'t> Check<'t> {
@@ -269,6 +276,10 @@ impl<'t> Check<'t> {
         let Some(node) = es.get(i).copied() else {
             return false;
         };
+        // A named inline host does not lengthen through punctuation after its closer.
+        if self.procedure == RepairProcedure::StageB && has(node, "name") && has(node, "children") {
+            return false;
+        }
         (text_at(es, i + 1).is_some_and(|next| text(next).starts_with(']'))
             && escape_text_note(w, self, es.get(..i).unwrap_or(&[])))
             || (ty(node) != "span" && escape_after(w, self, es, i))
@@ -943,9 +954,12 @@ fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
 
 /// Stage B places an unpaired link closer before trying punctuation in its label.
 fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
-    if c.stage_b
+    if c.procedure == RepairProcedure::StageB
         && es.get(i).copied().is_some_and(|e| {
-            ty(e) == "link" && c.constructs.is_empty() && escape_in_content(w, c, e)
+            has(e, "children")
+                && (has(e, "href") || has(e, "key"))
+                && c.constructs.is_empty()
+                && escape_in_content(w, c, e)
         })
     {
         return true;
