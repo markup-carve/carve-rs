@@ -57,12 +57,12 @@ impl<'t> Repair<'_, 't> {
         let after = text_at(self.nodes, self.index + 1);
         let reads_past =
             after.is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
-        if self.check.parsed_text_only
-            && !reads_past
-            && let Some(before) = before
-        {
+        if !reads_past && let Some(before) = before {
             let value = text(before);
-            if value.ends_with('{') && escape_at(self.w, self.check, before, value.len() - 1) {
+            if value.ends_with('{')
+                && (self.check.parsed_text_only || value.ends_with("{{"))
+                && escape_at(self.w, self.check, before, value.len() - 1)
+            {
                 return true;
             }
         }
