@@ -9,8 +9,9 @@ fn src() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
-/// Every library file. `main.rs` and `lint_cli.rs` belong to the binary, which
-/// requires `fs`; `include/fs.rs` is the resolver module, gated as a whole.
+/// Every library file. `main.rs`, and `command_line.rs` and `lint_cli.rs` that
+/// it runs, are the command line, which requires `fs`; `include/fs.rs` is the
+/// resolver module, gated as a whole.
 fn library_sources() -> Vec<PathBuf> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).expect("src is readable") {
@@ -20,6 +21,7 @@ fn library_sources() -> Vec<PathBuf> {
             } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
                 && ![
                     root.join("main.rs"),
+                    root.join("command_line.rs"),
                     root.join("lint_cli.rs"),
                     root.join("include/fs.rs"),
                 ]

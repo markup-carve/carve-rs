@@ -51,8 +51,10 @@ commit, so moving the pin is one commit that updates copies and pin together.
 
 ```
 src/
-├── lib.rs             # crate root; the public library is `api`
-├── main.rs            # the `carve` CLI (needs the `fs` feature)
+├── lib.rs             # crate root; public: `api`, `export`, `run_command_line`
+├── engine.rs          # the parse, resolve and render calls behind `api`
+├── main.rs            # the `carve` binary: one call of `run_command_line`
+├── command_line.rs    # the CLI (needs the `fs` feature), with `cli/`
 ├── api/               # the calls of tooling.md, errors, writers, JSON boundary
 ├── reader/, block/, inline/   # parsing
 ├── resolve/           # references, notes, ids
@@ -67,6 +69,15 @@ bench/                 # timing program (own workspace)
 consumer-smoke/        # downstream consumer check (own workspace)
 tools/                 # CI helpers
 ```
+
+## Engine modules and the public view
+
+Only `api`, `export`, `profile` and `run_command_line` are public. The engine
+modules (`ast`, `block`, `lint`, ...) are private, except in a checkout that
+has `tests/`: there `build.rs` sets `cfg(carve_internal)` and the modules are
+public and hidden, so the integration tests reach them. The published package
+has no `tests/`. To build what a downstream crate sees, set
+`CARVE_PUBLIC_ONLY=1`; CI runs clippy that way too.
 
 ## Spec changes
 
