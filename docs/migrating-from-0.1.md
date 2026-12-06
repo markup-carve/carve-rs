@@ -102,6 +102,21 @@ options.max_depth = Some(32);
 let imported = host.import_document(html, &options)?;
 ```
 
+## Incremental parse errors in the 0.2 patch series
+
+`IncrementalParseError` was a tuple struct holding the message, `IncrementalParseError(pub String)`. It is now an enum, so a caller can tell an edit the snapshot refuses from a library refusal without reading the message:
+
+- `InvalidChange(InvalidTextChange)`: `OutOfBounds`, `SplitsCodePoint` or `Overlap`.
+- `Api(api::Error)`: the library refused the source or the prior tree; `Error::source` returns the inner error.
+- `TreeEncoding { message }`: a tree could not pass through its JSON form while node identity was carried.
+
+The display text of every refusal is unchanged.
+
+```rust
+// Before: Err(IncrementalParseError(message)) if message == "text changes overlap" => ...
+// After:  Err(IncrementalParseError::InvalidChange(InvalidTextChange::Overlap)) => ...
+```
+
 ## Removed root items by area
 
 `gone` means 0.2 has no counterpart.

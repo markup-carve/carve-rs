@@ -116,21 +116,80 @@ pub struct IncrementalParse {
     pub node_identity: Option<NodeIdentity>,
 }
 
-/// Invalid text changes, or a source the parser refuses.
+/// Why an incremental parse call refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IncrementalParseError(pub String);
+#[non_exhaustive]
+pub enum IncrementalParseError {
+    /// A [`TextChange`] the previous snapshot cannot take.
+    InvalidChange(InvalidTextChange),
+    /// The library refused the source or the prior tree.
+    Api(super::Error),
+    /// A parsed tree could not pass through its JSON form while carrying
+    /// node identity.
+    TreeEncoding {
+        /// The decoder's message.
+        message: String,
+    },
+}
 
-impl fmt::Display for IncrementalParseError {
+/// Why a [`TextChange`] does not fit the previous snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InvalidTextChange {
+    /// The range is reversed or ends past the source.
+    OutOfBounds,
+    /// A range end falls inside a UTF-8 code point.
+    SplitsCodePoint,
+    /// Two changes cover a common byte.
+    Overlap,
+}
+
+impl fmt::Display for InvalidTextChange {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+        formatter.write_str(match self {
+            Self::OutOfBounds => "text change is out of bounds",
+            Self::SplitsCodePoint => "text change splits a UTF-8 code point",
+            Self::Overlap => "text changes overlap",
+        })
     }
 }
 
-impl std::error::Error for IncrementalParseError {}
+impl fmt::Display for IncrementalParseError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidChange(change) => change.fmt(formatter),
+            Self::Api(error) => error.fmt(formatter),
+            Self::TreeEncoding { message } => formatter.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for IncrementalParseError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Api(error) => Some(error),
+            Self::InvalidChange(_) | Self::TreeEncoding { .. } => None,
+        }
+    }
+}
 
 impl From<super::Error> for IncrementalParseError {
     fn from(error: super::Error) -> Self {
-        Self(error.to_string())
+        Self::Api(error)
+    }
+}
+
+impl From<InvalidTextChange> for IncrementalParseError {
+    fn from(change: InvalidTextChange) -> Self {
+        Self::InvalidChange(change)
+    }
+}
+
+impl From<serde_json::Error> for IncrementalParseError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::TreeEncoding {
+            message: error.to_string(),
+        }
     }
 }
 
@@ -223,8 +282,7 @@ pub fn parse_snapshot_with_prior_tree(
     prior_tree: &Tree,
 ) -> Result<IncrementalParse, IncrementalParseError> {
     let mut result = parse_snapshot_with_identity(source)?;
-    let prior: Value = serde_json::from_str(prior_tree.json())
-        .map_err(|error: serde_json::Error| IncrementalParseError(error.to_string()))?;
+    let prior: Value = serde_json::from_str(prior_tree.json())?;
     let mut fresh = tree_value(&result.document)?;
     host_identity::carry(&prior, &mut fresh, &[], source, source, true);
     let document = document_from_value(fresh)?;
@@ -235,7 +293,7 @@ pub fn parse_snapshot_with_prior_tree(
 
 fn document_from_value(mut value: Value) -> Result<Document, IncrementalParseError> {
     value.as_object_mut().map(|fields| fields.remove("type"));
-    serde_json::from_value(value).map_err(|error| IncrementalParseError(error.to_string()))
+    Ok(serde_json::from_value(value)?)
 }
 
 fn has_host_identity(document: &Document) -> bool {
@@ -280,21 +338,19 @@ fn ordered_changes(
     // The last change's error first, as in 0.1.
     for change in ordered.iter().rev() {
         if change.range.start > change.range.end || change.range.end > source.len() {
-            return Err(IncrementalParseError("text change is out of bounds".into()));
+            return Err(InvalidTextChange::OutOfBounds.into());
         }
         if !source.is_char_boundary(change.range.start)
             || !source.is_char_boundary(change.range.end)
         {
-            return Err(IncrementalParseError(
-                "text change splits a UTF-8 code point".into(),
-            ));
+            return Err(InvalidTextChange::SplitsCodePoint.into());
         }
     }
     if ordered
         .windows(2)
         .any(|pair| matches!(pair, [a, b] if a.range.end > b.range.start))
     {
-        return Err(IncrementalParseError("text changes overlap".into()));
+        return Err(InvalidTextChange::Overlap.into());
     }
     Ok(ordered)
 }
@@ -512,8 +568,7 @@ fn apply_splice(mut document: Document, splice: Splice) -> (Document, usize) {
 }
 
 fn tree_value(document: &Document) -> Result<Value, IncrementalParseError> {
-    let mut value =
-        serde_json::to_value(document).map_err(|e| IncrementalParseError(e.to_string()))?;
+    let mut value = serde_json::to_value(document)?;
     if let Some(map) = value.as_object_mut() {
         map.insert("type".into(), "document".into());
     }
