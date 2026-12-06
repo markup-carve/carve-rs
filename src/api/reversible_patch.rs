@@ -257,13 +257,7 @@ fn compare_array(left: &[Value], right: &[Value], path: &str, changes: &mut Vec<
     match_exact(left, right, &mut matched, &mut used);
     match_by_identity(left, right, &mut matched, &mut used);
     match_by_type(left, right, &mut matched, &mut used);
-    let reorder = left.len() == right.len()
-        && used.iter().all(|used| *used)
-        && right.iter().zip(&matched).all(|(new, prior)| {
-            prior
-                .and_then(|i| left.get(i))
-                .is_some_and(|old| without_positions(old, "") == without_positions(new, ""))
-        });
+    let reordered = reordered_unidentified(left, right, &matched);
     let identified_moves = moved_identified(left, right, &matched);
     for (j, (value, match_index)) in right.iter().zip(&matched).enumerate() {
         let at = format!("{path}/{j}");
@@ -281,7 +275,7 @@ fn compare_array(left: &[Value], right: &[Value], path: &str, changes: &mut Vec<
                     compare(old, value, &at, changes);
                 }
             }
-            Some(i) if reorder && i != j => {
+            Some(i) if reordered.get(j) == Some(&true) => {
                 record(
                     changes,
                     TreeChangeKind::Removed,
@@ -310,6 +304,35 @@ fn compare_array(left: &[Value], right: &[Value], path: &str, changes: &mut Vec<
             );
         }
     }
+}
+
+fn reordered_unidentified(left: &[Value], right: &[Value], matched: &[Option<usize>]) -> Vec<bool> {
+    let exact = |index: usize| {
+        matched.get(index).copied().flatten().is_some_and(|old| {
+            left.get(old)
+                .zip(right.get(index))
+                .is_some_and(|(before, after)| {
+                    without_positions(before, "") == without_positions(after, "")
+                        && identity(after).is_none()
+                })
+        })
+    };
+    (0..right.len())
+        .map(|index| {
+            exact(index)
+                && (0..right.len()).any(|other| {
+                    exact(other)
+                        && matched
+                            .get(index)
+                            .copied()
+                            .flatten()
+                            .zip(matched.get(other).copied().flatten())
+                            .is_some_and(|(a, b)| {
+                                (index < other && a > b) || (index > other && a < b)
+                            })
+                })
+        })
+        .collect()
 }
 
 fn moved_identified(left: &[Value], right: &[Value], matched: &[Option<usize>]) -> Vec<bool> {

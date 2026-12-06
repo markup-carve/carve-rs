@@ -299,3 +299,22 @@ fn replacement_shift_preserves_survivor_and_data_array_is_field_change() {
     assert_eq!(field_changes[0].kind, TreeChangeKind::Changed);
     assert_eq!(field_changes[0].field.as_deref(), Some("items"));
 }
+
+#[test]
+fn reorder_with_insertion_reports_surviving_siblings() {
+    let before = api::parse("a\n\nb\n", &Options::default()).unwrap();
+    let after = api::parse("b\n\na\n\nc\n", &Options::default()).unwrap();
+    let changes = summarize_tree_changes(&before, &after).unwrap();
+    assert!(
+        changes
+            .iter()
+            .any(|change| change.kind == TreeChangeKind::Removed)
+    );
+    assert!(
+        changes
+            .iter()
+            .filter(|change| change.kind == TreeChangeKind::Added)
+            .count()
+            >= 2
+    );
+}
