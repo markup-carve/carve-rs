@@ -85,6 +85,17 @@ impl Reader {
     fn complete(&mut self, tag: Tag) {
         self.record_tag_metadata_losses(&tag);
         self.record_container_content_loss(&tag);
+        if is_block(&tag.name)
+            && self.stack.last().is_some_and(|open| {
+                !is_block(&open.tag.name) && !matches!(open.tag.name.as_str(), "*" | "td" | "th")
+            })
+        {
+            self.report_tag_loss(
+                &tag,
+                "import-element-dropped",
+                "Block structure inside inline BBCode is not represented",
+            );
+        }
         self.push(Item::Tag(tag));
     }
 
@@ -259,6 +270,28 @@ impl Reader {
         self.text(&input[at..]);
         while !self.stack.is_empty() {
             self.unwind();
+        }
+        let leading = input.len() - input.trim_start_matches(char::is_whitespace).len();
+        let trailing = input.trim_end_matches(char::is_whitespace).len();
+        if leading > 0 {
+            let mut entry = Entry::new(
+                "import-whitespace-normalized",
+                "hint",
+                "render-loss",
+                "Whitespace at the edge of a block removed",
+            );
+            entry.range = Some(crate::api::Range::new(0, leading));
+            self.diagnostics.push(entry);
+        }
+        if trailing < input.len() && trailing >= leading {
+            let mut entry = Entry::new(
+                "import-whitespace-normalized",
+                "hint",
+                "render-loss",
+                "Whitespace at the edge of a block removed",
+            );
+            entry.range = Some(crate::api::Range::new(trailing, input.len()));
+            self.diagnostics.push(entry);
         }
         Ok((self.root, self.diagnostics))
     }

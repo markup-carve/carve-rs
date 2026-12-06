@@ -273,3 +273,40 @@ fn implicit_link_destination_keeps_formatted_label() {
     let tree = api::encode_tree(&imported.tree);
     assert!(tree.contains("\"type\":\"strong\""), "{tree}");
 }
+
+#[test]
+fn paragraph_edge_whitespace_reports_import_loss() {
+    let imported = import("  hi  ");
+    assert!(
+        imported
+            .diagnostics
+            .iter()
+            .any(|entry| entry.code == "import-whitespace-normalized")
+    );
+    let mut options = ImportOptions::default();
+    options.from = ImportFormat::Bbcode;
+    options.strict_losses = true;
+    assert!(matches!(
+        api::import_document("  hi  ", &options),
+        Err(Error::Render { .. })
+    ));
+}
+
+#[test]
+fn block_inside_inline_reports_structure_loss() {
+    let input = "[b][code]x[/code][/b]";
+    let imported = import(input);
+    assert!(
+        imported
+            .diagnostics
+            .iter()
+            .any(|entry| entry.code == "import-element-dropped")
+    );
+    let mut options = ImportOptions::default();
+    options.from = ImportFormat::Bbcode;
+    options.strict_losses = true;
+    assert!(matches!(
+        api::import_document(input, &options),
+        Err(Error::Render { .. })
+    ));
+}
