@@ -101,3 +101,4 @@
 5504: internal module dependency move; behavior unchanged.
 5506: internal renderer service injection; output unchanged.
 5522: README license section removed; documentation only.
+5536: changelog, exemption and migration-guide bookkeeping only; it is not a separate release change to list.
