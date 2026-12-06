@@ -133,14 +133,12 @@ mod tests {
 
     #[test]
     fn every_route_decodes_the_same_tree() {
-        let value: serde_json::Value = serde_json::from_str(TREE).unwrap();
         let text: Document = serde_json::from_str(TREE).unwrap();
-        let sorted: Document = serde_json::from_value(value.clone()).unwrap();
-        let compact = decode_document(Value::from(value)).unwrap();
-        assert_eq!(text, sorted);
-        assert_eq!(text, compact);
-        let back = serde_json::to_value(&text).unwrap();
-        assert_eq!(serde_json::from_value::<Document>(back).unwrap(), text);
+        let buffered: Value = serde_json::from_str(TREE).unwrap();
+        assert_eq!(decode_document(buffered).unwrap(), text);
+        let sorted = serde_json::to_value(&text).unwrap();
+        assert_eq!(serde_json::from_value::<Document>(sorted.clone()).unwrap(), text);
+        assert_eq!(decode_document(Value::from(sorted)).unwrap(), text);
     }
 
     #[test]
