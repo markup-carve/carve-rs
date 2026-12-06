@@ -469,10 +469,7 @@ pub fn run(arguments: &[String]) -> i32 {
         Err(code) => return code,
     };
     let mut status = 0;
-    let mut losses = Vec::new();
-    let mut includes = Vec::new();
-    let mut diagnostics = Vec::new();
-    let mut llms = Vec::new();
+    let mut reports = RunReports::default();
     for (path, staged_bytes) in args.files.iter().zip(staged) {
         let bytes = match read_run_input(&args, path, staged_bytes) {
             Ok(Some(bytes)) => bytes,
@@ -482,22 +479,20 @@ pub fn run(arguments: &[String]) -> i32 {
             }
             Err(code) => return code,
         };
-        match one(
-            &args,
-            &standard,
-            path,
-            &bytes,
-            &mut losses,
-            &mut includes,
-            &mut diagnostics,
-            &mut llms,
-        ) {
+        match one(&args, &standard, path, &bytes, &mut reports) {
             Ok(code) => status = status.max(code),
             Err(1) => status = status.max(1),
             Err(code) => return code,
         }
     }
-    finish_run_output(&args, status, &losses, &includes, &diagnostics, &llms)
+    finish_run_output(
+        &args,
+        status,
+        &reports.losses,
+        &reports.includes,
+        &reports.diagnostics,
+        &reports.llms,
+    )
 }
 
 fn read_run_input(

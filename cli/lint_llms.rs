@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 #[derive(Clone)]
 pub(super) struct Finding {
@@ -216,10 +217,12 @@ pub(super) fn summary(findings: &[Finding]) -> String {
         shown += 1;
     }
     if shown < grouped.len() {
-        output.push_str(&format!(
+        write!(
+            &mut output,
             "\nTruncated: {} rules omitted.",
             grouped.len() - shown
-        ));
+        )
+        .expect("String writes cannot fail");
     }
     output
 }

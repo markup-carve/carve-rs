@@ -267,27 +267,32 @@ impl StandardExtensions {
             .collect()
     }
 }
+#[derive(Default)]
+struct RunReports {
+    losses: Vec<Value>,
+    includes: Vec<Value>,
+    diagnostics: Vec<Value>,
+    llms: Vec<lint_llms::Finding>,
+}
+
 fn one(
     args: &Args,
     standard: &StandardExtensions,
     path: &str,
     bytes: &[u8],
-    loss_reports: &mut Vec<Value>,
-    include_reports: &mut Vec<Value>,
-    diagnostics: &mut Vec<Value>,
-    llms: &mut Vec<lint_llms::Finding>,
+    reports: &mut RunReports,
 ) -> Result<i32, i32> {
     let host = &standard.host;
     let opts = options(args, path)?;
     match args.command.as_str() {
-        "ast" => ast_file(args, path, bytes, host, &opts, include_reports),
+        "ast" => ast_file(args, path, bytes, host, &opts, &mut reports.includes),
         "diagnostics" => {
-            diagnostics_file(args, path, bytes, host, &opts, include_reports, diagnostics)
+            diagnostics_file(args, path, bytes, host, &opts, &mut reports.includes, &mut reports.diagnostics)
         }
-        "lint" | "fix" => lint_file(args, standard, path, bytes, &opts, diagnostics, llms),
+        "lint" | "fix" => lint_file(args, standard, path, bytes, &opts, reports),
         "flatten" => flatten_file(args, path, bytes, host, &opts),
         "fmt" => fmt_file(args, standard, path, bytes),
-        "import" => import_file(args, path, bytes, host, &opts, loss_reports),
+        "import" => import_file(args, path, bytes, host, &opts, &mut reports.losses),
         "migrate-ast" => migrate_file(path, bytes),
         _ => render_file(
             args,
@@ -295,8 +300,8 @@ fn one(
             bytes,
             standard,
             &opts,
-            loss_reports,
-            include_reports,
+            &mut reports.losses,
+            &mut reports.includes,
         ),
     }
 }
@@ -602,8 +607,7 @@ fn lint_file(
     path: &str,
     bytes: &[u8],
     opts: &Options,
-    diagnostics: &mut Vec<Value>,
-    llms: &mut Vec<lint_llms::Finding>,
+    reports: &mut RunReports,
 ) -> Result<i32, i32> {
     let lint_opts = lint_options(args, standard, opts)?;
     // C2-T-049: under `--fix` every rule keeps the state it has under `lint`.
@@ -639,17 +643,7 @@ fn lint_file(
             .join(", ");
         eprintln!("{}: fixed {summary}", display(path));
     }
-    emit_lint_results(
-        args,
-        path,
-        &source,
-        &entries,
-        suppressed,
-        opts,
-        fixed,
-        diagnostics,
-        llms,
-    )?;
+    emit_lint_results(args, path, &source, &entries, suppressed, opts, reports)?;
     Ok(lint_exit_status(args, &entries))
 }
 
@@ -660,13 +654,11 @@ fn emit_lint_results(
     entries: &[Entry],
     suppressed: usize,
     opts: &Options,
-    fixed: bool,
-    diagnostics: &mut Vec<Value>,
-    llms: &mut Vec<lint_llms::Finding>,
+    reports: &mut RunReports,
 ) -> Result<(), i32> {
     if bool_value(args, "llms", false) {
-        let sources = included_sources(&entries, opts.includes.as_ref());
-        let positions = Places::new(&source, &sources);
+        let sources = included_sources(entries, opts.includes.as_ref());
+        let positions = Places::new(source, &sources);
         for entry in entries {
             let (line, column) = entry
                 .range
@@ -675,7 +667,7 @@ fn emit_lint_results(
                 .file
                 .clone()
                 .or_else(|| (args.files.len() > 1).then(|| display(path).to_string()));
-            llms.push(lint_llms::Finding {
+            reports.llms.push(lint_llms::Finding {
                 code: entry.code.to_string(),
                 line,
                 column,
@@ -683,18 +675,19 @@ fn emit_lint_results(
             });
         }
     } else if bool_value(args, "json", false) {
-        diagnostics.push(loss_report(
+        reports.diagnostics.push(loss_report(
             path,
-            &entries,
-            &source,
+            entries,
+            source,
             suppressed,
             opts.includes.as_ref(),
         ));
     } else {
+        let fixed = args.command == "fix" || bool_value(args, "fix", false);
         lines(
             path,
-            &source,
-            &entries,
+            source,
+            entries,
             fixed && !bool_value(args, "write", false),
             opts.includes.as_ref(),
         )?;
