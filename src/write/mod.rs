@@ -33,7 +33,7 @@ mod trim;
 mod typed;
 mod width_data;
 
-pub(crate) use blocks::{include_spelling, is_claimable_name};
+pub(crate) use blocks::include_spelling;
 pub(crate) use extension::div_record;
 pub(crate) use table::display_width;
 
@@ -44,7 +44,7 @@ pub(crate) fn visible_attributes(node: &serde_json::Value) -> String {
 
 use crate::api::{Entry, Range};
 use crate::hash::{AddrMap, AddrSet};
-use crate::import::value::Value as Imp;
+use crate::shared_value::Value as Imp;
 use crate::view::{Arr, V};
 use check::{Check, Chunk, compare_blocks, escape_at, escape_openers, exhausted, extend_chains};
 use node::{N, children, has, id, span, text, ty};
@@ -6140,7 +6140,7 @@ mod json_facts_tests {
                     f.estimate,
                 )
             };
-            let imported = crate::import::value::Value::from(tree.clone());
+            let imported = crate::shared_value::Value::from(tree.clone());
             let checked = JsonFacts::checked(&imported, usize::MAX, |_| (false, false));
             assert_eq!(checked.map(fields), Some(fields(facts)), "{tree}");
         }
@@ -6167,7 +6167,7 @@ mod json_facts_tests {
             v
         };
         let quotes = |kind: &str| (kind == "block_quote", false);
-        let imported = |depth| crate::import::value::Value::from(nested(depth));
+        let imported = |depth| crate::shared_value::Value::from(nested(depth));
         assert!(JsonFacts::checked(&imported(3), 3, quotes).is_some());
         assert!(JsonFacts::checked(&imported(4), 3, quotes).is_none());
     }

@@ -16,6 +16,7 @@ use super::node::{
 };
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
 use super::table::{table_attribute, write_table};
+use crate::syntax::{div_kind, is_fence_word};
 use crate::view::{Arr, V};
 use serde_json::Value;
 
@@ -27,13 +28,6 @@ pub const HARD_BREAKS_CLASS: &str = "hardbreaks";
 
 fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
     nodes.iter().collect()
-}
-
-pub fn div_kind(name: &str) -> Option<&'static str> {
-    crate::tables::DIV_NAMES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, k)| *k)
 }
 
 /// C2-W-047: the attributes of a block, as one brace block on the line above it.
@@ -136,24 +130,6 @@ fn opener_tail(w: &mut Writer<'_>, node: V<'_>, title: Option<&str>, spelled: &s
         out.push(']');
     }
     out
-}
-
-fn is_language_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b"_-#+./".contains(&b)
-}
-
-/// Whether `word` reads whole as the language word of a fence, or with `raw` as the format of a raw block.
-pub fn is_fence_word(word: &str, raw: bool) -> bool {
-    let b = word.as_bytes();
-    if word.is_empty() {
-        return false;
-    }
-    if raw {
-        return b.first().is_some_and(u8::is_ascii_alphabetic)
-            && b.iter()
-                .all(|&c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-');
-    }
-    b.first() != Some(&b'=') && b.iter().all(|&c| is_language_char(c))
 }
 
 fn fence_info(w: &mut Writer<'_>, node: V<'_>) -> String {
@@ -994,27 +970,6 @@ fn children_only<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) 
 }
 
 /// C2-X-025: whether a matcher of `form` can claim `name`.
-pub fn is_claimable_name(form: &str, name: &str, titled: bool) -> bool {
-    match form {
-        "inline" | "leaf" => {
-            let b = name.as_bytes();
-            b.first()
-                .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
-                && !name.ends_with(['-', '_'])
-                && b.iter()
-                    .all(|&c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-        }
-        "fence" => is_fence_word(name, false),
-        _ => {
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-                && div_kind(name).is_none_or(|k| k == "figure_group" && titled)
-        }
-    }
-}
-
 fn is_leaf_source(node: V<'_>) -> bool {
     node.get("source").and_then(|src| s(src, "form")) == Some("leaf")
 }

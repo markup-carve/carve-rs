@@ -93,6 +93,7 @@ pub mod profile;
 pub mod reader;
 #[doc(hidden)]
 pub mod resolve;
+pub(crate) mod shared_value;
 pub mod snippet;
 mod social;
 #[doc(hidden)]
