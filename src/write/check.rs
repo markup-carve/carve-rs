@@ -692,6 +692,17 @@ fn escape_in_content<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> bool {
     if !has(e, "children") {
         return false;
     }
+    if c.procedure == RepairProcedure::StageB && m == b']' {
+        let mut asked = false;
+        for (node, at, _) in scan_lone_brackets(w, c, e) {
+            if text(node).as_bytes().get(at) == Some(&b']') {
+                asked |= escape_at(w, c, node, at);
+            }
+        }
+        if asked {
+            return true;
+        }
+    }
     let kids = refs(children(e));
     escape_closer(w, c, &kids, 0, 0, m) || (m == b']' && escape_mark(w, c, &kids, 0, 0, b'['))
 }
