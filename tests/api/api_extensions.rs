@@ -244,8 +244,10 @@ impl Renderer for Boxed {
         node: &api::ast::ArenaNode<'_>,
         cx: &RenderContext<'_>,
     ) -> Result<String, Error> {
-        let value = serde_json::to_value(node).map_err(|_| Error::Unsupported { call: "test" })?;
-        let body = cx.render_blocks(&value["slots"]["body"])?;
+        let body = cx
+            .slot(node, "body")?
+            .map(|body| cx.render_blocks(body.as_slice()))
+            .unwrap_or_default();
         let tag = if cx.mode() == Mode::Static {
             "aside"
         } else {

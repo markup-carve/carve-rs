@@ -420,7 +420,7 @@ impl Swatch {
         if reveal {
             with_default(&mut kv, "tabindex", "0");
         }
-        let outer = cx.attributes(&with_attrs(node, cls, kv));
+        let outer = cx.attributes_json(&with_attrs(node, cls, kv));
         let visible = if reveal {
             format!(r#"<span class="swatch-val">{escaped}</span>"#)
         } else {
@@ -443,10 +443,10 @@ impl JsonRenderer for Swatch {
             .unwrap_or("");
         if safe_color(value).is_none() {
             // C2-X-035: the fallback of a node with attributes stands in a span that carries them.
-            let fallback = cx.render_inlines(node.get("fallback").unwrap_or(&Value::Null))?;
+            let fallback = cx.render_inlines_json(node.get("fallback").unwrap_or(&Value::Null))?;
             return Ok(match node.get("attrs") {
                 None | Some(Value::Null) => fallback,
-                Some(_) => format!("<span{}>{fallback}</span>", cx.attributes(node)),
+                Some(_) => format!("<span{}>{fallback}</span>", cx.attributes_json(node)),
             });
         }
         let contrast = has_key(&key_values(node.get("attrs")), "contrast");
@@ -461,7 +461,7 @@ impl JsonRenderer for Swatch {
             );
             return Ok(format!(
                 "<span{}>{}</span>",
-                cx.attributes(&with_attrs(node, cls, kv)),
+                cx.attributes_json(&with_attrs(node, cls, kv)),
                 cx.escape(value)
             ));
         }

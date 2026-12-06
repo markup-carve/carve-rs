@@ -74,7 +74,7 @@ fn attrs_with(node: &Value, base: &[&str], cx: &RenderContext<'_>) -> String {
     let attrs = node.get("attrs");
     let mut cls: Vec<Value> = base.iter().map(|c| Value::from(*c)).collect();
     cls.extend(classes(attrs));
-    cx.attributes(&with_attrs(node, cls, key_values(attrs)))
+    cx.attributes_json(&with_attrs(node, cls, key_values(attrs)))
 }
 
 /// Structural lines around a body already rendered at its own depth.
@@ -97,7 +97,7 @@ fn summary(node: &Value, label: &str, cx: &RenderContext<'_>) -> Result<String, 
         .cloned()
         .unwrap_or_else(|| json!([]));
     let text = if slot.as_array().is_some_and(|s| !s.is_empty()) {
-        cx.render_inlines(&slot)?.trim().to_string()
+        cx.render_inlines_json(&slot)?.trim().to_string()
     } else {
         String::new()
     };
@@ -182,7 +182,7 @@ impl JsonRenderer for SpoilerInline {
         Ok(format!(
             "<span{}>{}</span>",
             attrs_with(node, base, cx),
-            cx.render_inlines(&content)?
+            cx.render_inlines_json(&content)?
         ))
     }
 }

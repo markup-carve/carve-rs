@@ -103,7 +103,8 @@ struct Link {
 impl JsonRenderer for Link {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let fallback = node.get("fallback").cloned().unwrap_or_else(|| json!([]));
-        let display = cx.plain_text(fallback.as_array().map_or(&[][..], Vec::as_slice));
+        let display =
+            crate::api::standard::plain_text(fallback.as_array().map_or(&[][..], Vec::as_slice));
         let source = node
             .pointer("/props/target")
             .and_then(Value::as_str)
@@ -117,7 +118,7 @@ impl JsonRenderer for Link {
         if (page.is_empty() && anchor.is_empty())
             || !crate::html::url::allowed(&href, &cx.options().url_policy)
         {
-            return cx.render_inlines(&fallback);
+            return cx.render_inlines_json(&fallback);
         }
         // The generated pairs replace authored ones, so `{rel=opener}` cannot undo `noopener`.
         let mut generated = vec![("data-wikilink", page.clone())];

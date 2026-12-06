@@ -834,7 +834,7 @@ fn tab_label_html(
     if title.is_empty() {
         Ok(cx.escape(name))
     } else {
-        cx.render_inlines(&Value::Array(title.to_vec()))
+        cx.render_inlines_json(&Value::Array(title.to_vec()))
     }
 }
 
@@ -878,7 +878,7 @@ pub(crate) fn render_tabs(
                 out,
                 r#"<section class="tabs-panel"><h3 class="tabs-label">{}</h3>{}</section>"#,
                 tab_label_html(title, name, cx)?,
-                cx.render_blocks(at(tab, "/slots/body"))?
+                cx.render_blocks_json(at(tab, "/slots/body"))?
             );
         }
         out.push_str("</div>");
@@ -910,7 +910,7 @@ pub(crate) fn render_tabs(
                 panels,
                 "<div class=\"tab-panel\" role=\"tabpanel\" id=\"{panel_id}\" aria-labelledby=\"{labelled}\"{}>{}</div>",
                 if selected_here { "" } else { " hidden" },
-                cx.render_blocks(at(tab, "/slots/body"))?
+                cx.render_blocks_json(at(tab, "/slots/body"))?
             );
         } else {
             let group_name = cx.attribute("id", &group, None);
@@ -925,7 +925,7 @@ pub(crate) fn render_tabs(
                 panels,
                 r#"<div class="tab-panel" role="group" aria-label="{}">{}</div>"#,
                 cx.escape_attribute(name),
-                cx.render_blocks(at(tab, "/slots/body"))?
+                cx.render_blocks_json(at(tab, "/slots/body"))?
             );
         }
     }

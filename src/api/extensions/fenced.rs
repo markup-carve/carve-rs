@@ -134,9 +134,9 @@ impl Look {
         match title.filter(|_| !authored(attrs, "title")) {
             Some(title) => {
                 kv.insert(0, json!(["title", ""]));
-                with_title(&cx.attributes(&with_attrs(node, cls, kv)), title, cx)
+                with_title(&cx.attributes_json(&with_attrs(node, cls, kv)), title, cx)
             }
-            None => cx.attributes(&with_attrs(node, cls, kv)),
+            None => cx.attributes_json(&with_attrs(node, cls, kv)),
         }
     }
 

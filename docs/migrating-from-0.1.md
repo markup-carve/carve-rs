@@ -318,3 +318,12 @@ The same patch gives Rust extension renderers and code-block callbacks typed AST
 // After:  let view: api::RenderView = api::render_view(source, &options)?;
 //         let protocol_tree = serde_json::to_value(&view)?;
 ```
+
+The `RenderContext` helpers take typed nodes too, so a renderer no longer re-encodes children as JSON. `render_blocks`, `render_inlines` and `plain_text` take `&[api::ast::ArenaNode]` (the node's own children or fallback) or `&[api::ast::Node]` (owned nodes, such as a decoded slot), and return the HTML or text directly instead of a `Result`. `slot(node, name)` decodes a named slot of an extension node into owned nodes. `attributes` takes the `ArenaNode`; the separate `attributes_node` is gone. No render helper takes `serde_json::Value` any more.
+
+```rust
+// Before: let body = cx.render_blocks(&serde_json::to_value(node)?["slots"]["body"])?;
+// After:  let body = cx.slot(node, "body")?.map(|body| cx.render_blocks(body.as_slice())).unwrap_or_default();
+// Before: cx.attributes_node(node)
+// After:  cx.attributes(node)
+```

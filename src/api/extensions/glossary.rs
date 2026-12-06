@@ -152,7 +152,7 @@ impl DocumentTransform for Transform {
 struct Term;
 impl JsonRenderer for Term {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let text = cx.render_inlines(node.pointer("/slots/text").unwrap_or(&Value::Null))?;
+        let text = cx.render_inlines_json(node.pointer("/slots/text").unwrap_or(&Value::Null))?;
         let href = node.pointer("/props/href").and_then(Value::as_str);
         Ok(match href {
             Some(href) => format!(

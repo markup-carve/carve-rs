@@ -257,13 +257,10 @@ struct Note;
 
 impl Renderer for Note {
     fn render(&self, node: &api::ast::ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let api::ast::ArenaNode::BlockExtension(extension) = node else {
-            return Err(Error::Unsupported { call: "note renderer" });
-        };
-        let Some(body) = extension.slots.and_then(|slots| slots.get("body")) else {
+        let Some(body) = cx.slot(node, "body")? else {
             return Err(Error::Unsupported { call: "note body" });
         };
-        Ok(format!("<aside>{}</aside>", cx.render_blocks(body)?))
+        Ok(format!("<aside>{}</aside>", cx.render_blocks(body.as_slice())))
     }
 }
 
@@ -288,7 +285,7 @@ The render calls of a host with extensions (`Carve::render`, `render_with_diagno
 2. Each qualified extension node is rendered by the renderer of the channel that `Options::mode` selects: `Channel::Interactive` for `interactive`, `Channel::BuildTime` for `static` (C2-X-052). With no renderer in that channel the fallback is written and `extension-fallback-rendered` reported (C2-X-035).
 3. A failing transform keeps its input view and reports `extension-transform-failed`; a failing renderer writes the fallback and reports `extension-renderer-failed`. Both entries name the extension (C2-X-050).
 
-A renderer receives the node as its JSON value and a `RenderContext` with the options, the mode, `escape`, `escape_attribute`, `render_blocks`, `render_inlines`, `plain_text`, `label` (the `labels` option), `next_id` (a control id no authored or earlier id takes, C2-X-048) and `attributes` (the attribute list of an element, written by the core rules, C2-X-033). With no extension registered the host methods are the free functions, so the output does not change.
+A renderer receives the typed node and a `RenderContext` with the options, the mode, `escape`, `escape_attribute`, `slot` (the typed nodes of a named slot), `render_blocks`, `render_inlines` and `plain_text` (each over the node's own `&[ArenaNode]` children or owned nodes such as a slot), `label` (the `labels` option), `next_id` (a control id no authored or earlier id takes, C2-X-048) and `attributes` (the attribute list of the node's element, written by the core rules, C2-X-033). With no extension registered the host methods are the free functions, so the output does not change.
 
 Over JSON, `host.documentTransforms` registers transforms that need no host code: each `{"name", "after", "insert"}` inserts the node `insert` after the node at the JSON pointer `after`. This is the form of the conformance host:
 
