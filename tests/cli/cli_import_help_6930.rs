@@ -35,7 +35,7 @@ fn import_help_describes_each_accepted_engine_flag_once() {
             "  --adapter generic|tiptap|prosemirror|ckeditor|tinymce|word|google-docs\n",
             "  --allow-loss code\n",
             "  --directory path\n",
-            "  --from html|markdown|gfm|djot\n",
+            "  --from html|markdown|gfm|djot|bbcode\n",
             "  --help switch\n",
             "  --list-table switch\n",
             "  --math switch\n",
