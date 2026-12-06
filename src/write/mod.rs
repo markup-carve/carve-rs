@@ -2873,6 +2873,7 @@ fn compare_group<'t>(
     round.last = Some(parsed);
     round.source = Some(source);
     let mut c = Check {
+        stage_b: true,
         source: Some(source.to_string()),
         identity_v1: w.identity_v1.then_some(()),
         ..Check::default()

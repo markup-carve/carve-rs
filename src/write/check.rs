@@ -113,6 +113,8 @@ pub struct Built {
 /// One comparison of written blocks with their parse: what it asks the next write to change.
 #[derive(Default)]
 pub struct Check<'t> {
+    /// The group comparison uses the ordered Stage B repair procedure.
+    pub stage_b: bool,
     pub escapes: Vec<(N<'t>, usize)>,
     /// The entries of `escapes` by node, kept with it by `add_escape` and `drop_escape`.
     pub(super) escaped: AddrMap<usize, usize>,
@@ -939,8 +941,20 @@ fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
     prior.unwrap_or_default()
 }
 
-/// The node `es[i]` did not read back: the ways to make it form are tried one per round.
+/// Stage B places an unpaired link closer before trying punctuation in its label.
 fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
+    if c.stage_b
+        && es.get(i).copied().is_some_and(|e| {
+            ty(e) == "link" && c.constructs.is_empty() && escape_in_content(w, c, e)
+        })
+    {
+        return true;
+    }
+    respell_iterative(w, c, es, i)
+}
+
+/// The legacy candidate path tries one repair of a missing node per round.
+fn respell_iterative<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
     let Some(&e) = es.get(i) else { return false };
     if let Some(result) = c.preflight_respell(w, es, i) {
         return result;
