@@ -465,10 +465,12 @@ mod reuse_tests {
     }
 
     fn check_sequence(case: usize, chunks: [String; 3]) -> Result<(), api::Error> {
-        let mut options = Options::default();
-        options.positions = case % 2 == 0;
-        options.source_lines = case % 5 == 0;
-        options.roundtrip = case % 7 == 0;
+        let options = Options {
+            positions: case % 2 == 0,
+            source_lines: case % 5 == 0,
+            roundtrip: case % 7 == 0,
+            ..Options::default()
+        };
         let mut session = StreamingSession::new(options.clone())?;
         let mut source = String::new();
         let mut before = block_values(&api::parse("", &options)?, &options);
