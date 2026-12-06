@@ -6,6 +6,7 @@ mod align;
 mod alt;
 pub(crate) mod attrs;
 mod blocks;
+mod cell_breaks;
 pub(crate) mod dom;
 mod figure_repair;
 mod forms;
