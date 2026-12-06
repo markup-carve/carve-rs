@@ -31,8 +31,11 @@ fn find(doc: V<'_>) -> (Vec<V<'_>>, AddrSet<usize>) {
     let mut pending = vec![doc];
     while let Some(node) = pending.pop() {
         match ty(node) {
-            // The children of an expanded include are not written.
-            "include" => continue,
+            // The children of an expanded include are not written; its caption is.
+            "include" => {
+                pending.extend(caption(node));
+                continue;
+            }
             "definition_list" if !has(node, "attrs") && has_term_attrs(node) => {
                 moved_lists.insert(id(node));
             }
