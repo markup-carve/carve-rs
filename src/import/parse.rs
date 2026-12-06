@@ -98,6 +98,26 @@ fn is_formatting_marker(name: &QualName) -> bool {
         )
 }
 
+fn is_formatting_element(name: &QualName) -> bool {
+    name.ns == ns!(html)
+        && matches!(
+            name.local.as_ref(),
+            "a" | "b"
+                | "big"
+                | "code"
+                | "em"
+                | "font"
+                | "i"
+                | "nobr"
+                | "s"
+                | "small"
+                | "strike"
+                | "strong"
+                | "tt"
+                | "u"
+        )
+}
+
 fn is_table_scope(name: &QualName) -> bool {
     name.ns == ns!(html)
         && matches!(
@@ -118,6 +138,8 @@ struct Tracker {
     current_name: RefCell<Option<LocalName>>,
     open: RefCell<Open>,
     pending_anchor: Cell<Option<(Id, Id, usize)>>,
+    /// The tree builder pops what is still open at the end of the input.
+    at_end: Cell<bool>,
     input: Rc<str>,
 }
 
@@ -167,6 +189,18 @@ struct Node {
     children: Vec<Id>,
     parent: Option<Id>,
     span: Option<(usize, usize)>,
+    /// C2-M-081: an element no end tag has closed yet; it ends where its content ends.
+    open: bool,
+}
+
+impl Node {
+    /// The element ends at `end`; its content no longer moves that.
+    fn end_at(&mut self, end: usize) {
+        if let Some(span) = self.span.as_mut() {
+            span.1 = end;
+            self.open = false;
+        }
+    }
 }
 
 /// The tree builder's sink: an arena whose handles are indices, with the tree operations of
@@ -274,8 +308,27 @@ impl Sink {
             children: Vec::new(),
             parent: None,
             span: None,
+            open: false,
         });
         nodes.len() - 1
+    }
+
+    /// C2-M-081: a formatting element the parser makes again for a closed one starts at that one's start tag
+    /// and takes over its end tag.
+    fn reopen(&self, copy: Id, local: LocalName) {
+        let Some(prior) = self.t.open.borrow_mut().pop(&local) else {
+            return;
+        };
+        let mut nodes = self.nodes.borrow_mut();
+        let Some(start_tag) = nodes.get(prior).and_then(|n| n.span) else {
+            return;
+        };
+        if let Some(n) = nodes.get_mut(copy) {
+            n.span = Some(start_tag);
+            n.open = true;
+        }
+        drop(nodes);
+        self.t.open.borrow_mut().push(copy, local);
     }
 
     fn set_span(&self, id: Id, span: (usize, usize)) {
@@ -412,6 +465,7 @@ impl TreeSink for Sink {
         } else {
             None
         };
+        let formatting = is_formatting_element(&name);
         let template = flags.template.then(|| self.push(Built::Document));
         let h = self.push(Built::Element {
             name,
@@ -430,7 +484,13 @@ impl TreeSink for Sink {
         {
             self.t.current.set(Current::Start(s, e, true));
             self.set_span(h, (s, e));
+            if let Some(n) = self.nodes.borrow_mut().get_mut(h) {
+                n.open = true;
+            }
             self.t.open.borrow_mut().push(h, local);
+        } else if formatting && !matches!(self.t.current.get(), Current::End(..)) {
+            // An end tag makes copies in the adoption agency, which keep the spans they have.
+            self.reopen(h, local);
         }
         h
     }
@@ -572,6 +632,17 @@ impl TreeSink for Sink {
     fn allow_declarative_shadow_roots(&self, _intended_parent: &Id) -> bool {
         false
     }
+    /// An element open at the end of the input ends there.
+    fn pop(&self, node: &Id) {
+        if !self.t.at_end.get() {
+            return;
+        }
+        if let Some(n) = self.nodes.borrow_mut().get_mut(*node)
+            && n.open
+        {
+            n.end_at(self.t.input.len());
+        }
+    }
 }
 
 impl Sink {
@@ -639,6 +710,7 @@ impl TokenSink for Located {
     }
 
     fn end(&self) {
+        self.t.at_end.set(true);
         self.tb.end();
     }
 
@@ -699,8 +771,8 @@ impl Located {
         }
         drop(open);
         self.t.open.borrow_mut().remove_id(prior);
-        if let Some(span) = nodes.get_mut(prior).and_then(|node| node.span.as_mut()) {
-            span.1 = start;
+        if let Some(node) = nodes.get_mut(prior) {
+            node.end_at(start);
         }
     }
 
@@ -717,10 +789,8 @@ impl Located {
         let Some(k) = self.t.open.borrow_mut().pop(name) else {
             return;
         };
-        if let Some(n) = self.tb.sink.nodes.borrow_mut().get_mut(k)
-            && let Some(span) = n.span.as_mut()
-        {
-            span.1 = end;
+        if let Some(n) = self.tb.sink.nodes.borrow_mut().get_mut(k) {
+            n.end_at(end);
         }
     }
 
@@ -771,6 +841,7 @@ fn tracker(input: &str) -> Rc<Tracker> {
         current_name: RefCell::new(None),
         open: RefCell::new(Open::default()),
         pending_anchor: Cell::new(None),
+        at_end: Cell::new(false),
         input: Rc::from(input),
     })
 }
@@ -877,15 +948,18 @@ fn arena(mut built: Vec<Node>, root: Option<Option<Id>>) -> Dom {
                 std::mem::replace(&mut n.data, Built::Document),
                 std::mem::take(&mut n.children),
                 n.span,
+                std::mem::take(&mut n.open),
             )
         })
     };
-    let (_, document_children, _) = take(DOCUMENT).unwrap_or((Built::Document, Vec::new(), None));
+    let (_, document_children, _, _) =
+        take(DOCUMENT).unwrap_or((Built::Document, Vec::new(), None, false));
     let children = match root {
         None => document_children,
-        Some(Some(r)) => take(r).map(|(_, c, _)| c).unwrap_or_default(),
+        Some(Some(r)) => take(r).map(|(_, c, _, _)| c).unwrap_or_default(),
         Some(None) => Vec::new(),
     };
+    let mut open = vec![false];
     let top = dom.push(NodeData {
         kind: Kind::Fragment,
         children: Vec::new(),
@@ -896,7 +970,7 @@ fn arena(mut built: Vec<Node>, root: Option<Option<Id>>) -> Dom {
     let mut pending: Vec<(Id, Id, bool)> =
         children.iter().rev().map(|&c| (c, top, false)).collect();
     while let Some((h, parent, is_content)) = pending.pop() {
-        let Some((data, children, span)) = take(h) else {
+        let Some((data, children, span, is_open)) = take(h) else {
             continue;
         };
         let template = match &data {
@@ -910,6 +984,7 @@ fn arena(mut built: Vec<Node>, root: Option<Option<Id>>) -> Dom {
             content: None,
             span,
         });
+        open.push(is_open);
         if let Some(p) = dom.nodes.get_mut(parent) {
             if is_content {
                 p.content = Some(id);
@@ -923,5 +998,32 @@ fn arena(mut built: Vec<Node>, root: Option<Option<Id>>) -> Dom {
         pending.extend(children.iter().rev().map(|&c| (c, id, false)));
     }
     dom.root = top;
+    end_open_elements(&mut dom, &open);
     dom
+}
+
+/// C2-M-081: an element the parser closed without its end tag ends with the last of its content.
+fn end_open_elements(dom: &mut Dom, open: &[bool]) {
+    if !open.contains(&true) {
+        return;
+    }
+    // Preorder puts every descendant after its element, so one pass from the back sees content first.
+    let mut reach: Vec<usize> = dom
+        .nodes
+        .iter()
+        .map(|n| n.span.map_or(0, |s| s.1))
+        .collect();
+    for id in (1..dom.nodes.len()).rev() {
+        let (Some(&end), Some(node)) = (reach.get(id), dom.nodes.get_mut(id)) else {
+            continue;
+        };
+        if open.get(id).copied().unwrap_or(false)
+            && let Some(span) = node.span.as_mut()
+        {
+            span.1 = span.1.max(end);
+        }
+        if let Some(slot) = node.parent.and_then(|parent| reach.get_mut(parent)) {
+            *slot = (*slot).max(end);
+        }
+    }
 }

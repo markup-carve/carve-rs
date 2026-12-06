@@ -2,15 +2,26 @@ use carve::api::{self, ImportOptions};
 
 #[test]
 fn anchor_inside_table_cell_keeps_the_outer_anchor_open() {
+    // carve#7683: the anchor ends at the table; its copy after the table takes the `</a>`.
     let html = "<p><a href='/u' onclick='x'>before<table><tr><td><a href='/v'>inside</a></td></tr></table>after</a></p>";
+    let end = html.rfind("</a>").unwrap() + 4;
+    assert_eq!(
+        dropped_ranges(html),
+        [(3, html.find("<table>").unwrap()), (3, end)]
+    );
+}
+
+fn dropped_ranges(html: &str) -> Vec<(usize, usize)> {
     let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
-    let dropped = imported
+    imported
         .diagnostics
         .iter()
-        .find(|entry| entry.code == "import-attribute-dropped")
-        .expect("dropped onclick");
-    let range = dropped.range.as_ref().expect("source range");
-    assert_eq!(range.end_offset, html.rfind("</a>").unwrap() + 4);
+        .filter(|entry| entry.code == "import-attribute-dropped")
+        .map(|entry| {
+            let range = entry.range.as_ref().expect("source range");
+            (range.start_offset, range.end_offset)
+        })
+        .collect()
 }
 
 #[test]
@@ -59,14 +70,11 @@ fn implicitly_closed_cell_does_not_link_a_later_unrelated_anchor() {
 #[test]
 fn ignored_cell_end_inside_template_keeps_outer_anchor_open() {
     let html = "<p><a href=/u onclick=x>before<table><tr><td><template></td></template><a href=/v>inside</a></td></tr></table>after</a></p>";
-    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
-    let dropped = imported
-        .diagnostics
-        .iter()
-        .find(|entry| entry.code == "import-attribute-dropped")
-        .expect("dropped onclick");
-    let range = dropped.range.as_ref().expect("source range");
-    assert_eq!(range.end_offset, html.rfind("</a>").unwrap() + 4);
+    let end = html.rfind("</a>").unwrap() + 4;
+    assert_eq!(
+        dropped_ranges(html),
+        [(3, html.find("<table>").unwrap()), (3, end)]
+    );
 }
 
 #[test]
