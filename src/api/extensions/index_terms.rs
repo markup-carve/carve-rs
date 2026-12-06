@@ -1,10 +1,11 @@
 //! The provisional index bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
+use crate::api::extension::JsonRenderer;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
-use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Renderer, Tree};
+use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
 use crate::options::HeadingIds;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -152,8 +153,8 @@ impl DocumentTransform for Transform {
 }
 
 struct Marker;
-impl Renderer for Marker {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for Marker {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         Ok(node
             .pointer("/props/id")
             .and_then(Value::as_str)

@@ -3,6 +3,7 @@
 mod abbreviation;
 pub mod attrs;
 mod block;
+mod code_block_callback;
 pub mod esc;
 mod inline;
 mod notes;

@@ -202,8 +202,8 @@ pub(super) fn finish(view: &Tree, doc: Value) -> Result<Tree, Error> {
 }
 
 pub(super) struct Body;
-impl crate::api::Renderer for Body {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl crate::api::extension::JsonRenderer for Body {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         cx.render_blocks(node.pointer("/slots/body").unwrap_or(&Value::Null))
     }
 }

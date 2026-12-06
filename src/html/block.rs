@@ -1043,16 +1043,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         );
         // C2-H-206, C2-H-207: the host's HTML, unfiltered, or the default.
         let s = match &self.opts.code_block_renderer {
-            Some(host) => serde_json::to_value(n)
-                .ok()
-                .map(|mut node| {
-                    if captioned {
-                        inner_node(&mut node, kept);
-                    }
-                    node
-                })
-                .and_then(|node| (host.0)(&node, &s))
-                .unwrap_or(s),
+            Some(host) => {
+                super::code_block_callback::render(host, c, captioned, kept, &s).unwrap_or(s)
+            }
             None => s,
         };
         self.line(depth, &s);
@@ -1302,19 +1295,6 @@ fn extension_options<'x>(a: &Attrs<'x>, kept: bool) -> (Vec<&'x str>, Vec<(&'x s
         })
         .collect();
     (classes, keys)
-}
-
-/// C2-H-206: the node of a captioned code block as the host sees it.
-fn inner_node(node: &mut serde_json::Value, kept: Option<&Attrs>) {
-    let Some(m) = node.as_object_mut() else {
-        return;
-    };
-    for key in ["caption", "attrs", "lang", "dir"] {
-        m.remove(key);
-    }
-    if let Some(a) = kept.and_then(|a| serde_json::to_value(a).ok()) {
-        m.insert("attrs".into(), a);
-    }
 }
 
 /// The parts of a div-like node.

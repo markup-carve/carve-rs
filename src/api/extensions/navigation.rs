@@ -1,7 +1,8 @@
 //! Opt-in navigation and link transforms carried forward from the 0.1 host.
 
 use super::{Bundle, declaration};
-use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Renderer, Tree};
+use crate::api::extension::JsonRenderer;
+use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
 use references::{Reference, frozen_xref, marked_data};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -854,8 +855,8 @@ fn toc_nav_name(node: &Value, cx: &RenderContext<'_>) -> String {
         format!(" aria-label=\"{}\"", cx.escape_attribute(label))
     }
 }
-impl Renderer for TocRenderer {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for TocRenderer {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         self.render_parts(node, node.get("slots"), cx)
     }
 

@@ -11,6 +11,15 @@ fn render_view_call_and_supplied_tree_agree() {
     let from_source = api::render_view(source, &options).unwrap();
     let from_tree = Carve::new().render_view_tree(&parsed, &options).unwrap();
     assert_eq!(from_source, from_tree);
+    assert_eq!(from_source.origins().len(), 1);
+    let node = *from_source.origins().keys().next().unwrap();
+    assert_eq!(
+        from_source
+            .origin(api::RenderNodeIndex::new(node.0))
+            .map(|origin| origin.name.as_str()),
+        Some("v")
+    );
+    let from_source = serde_json::to_value(&from_source).unwrap();
     assert_eq!(from_source["children"][1]["type"], "paragraph");
     assert_eq!(from_source["children"][1]["pos"]["startLine"], 3);
     assert_eq!(from_source["children"][1]["origin"]["use"]["startLine"], 3);
@@ -40,7 +49,8 @@ fn supplied_tree_without_positions_keeps_null_origin_use() {
     let stripped = api::encode_tree_with(&parsed, encode_options);
     let tree = api::decode_tree(&stripped).unwrap();
     let before = api::encode_tree(&tree);
-    let view = Carve::new().render_view_tree(&tree, &options).unwrap();
+    let view =
+        serde_json::to_value(Carve::new().render_view_tree(&tree, &options).unwrap()).unwrap();
     assert_eq!(view["children"][1]["origin"]["use"], Value::Null);
     assert_eq!(api::encode_tree(&tree), before);
 }
@@ -57,7 +67,8 @@ fn roundtrip_carriers_do_not_enter_the_render_view() {
 #[test]
 fn caption_slot_keeps_its_inline_copy_origin() {
     let source = "{$v}: X\n\n![a](a.png)\n^ {{ $v }}\n";
-    let view = api::render_view(source, &Options::default()).unwrap();
+    let view =
+        serde_json::to_value(api::render_view(source, &Options::default()).unwrap()).unwrap();
     assert_eq!(
         view["children"][1]["caption"]["children"][0]["children"][0]["origin"]["name"],
         "v"
@@ -153,6 +164,7 @@ fn document_metadata_uses_follow_declared_slot_order_at_the_budget() {
                 .unwrap()
         },
     );
+    let view = serde_json::to_value(view).unwrap();
     assert_eq!(view["metadata"]["title"][0]["value"], "X");
     assert_eq!(view["metadata"]["subtitle"][0]["value"], "{{ $v }}");
     assert!(view["metadata"]["subtitle"][0].get("origin").is_none());

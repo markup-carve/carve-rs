@@ -1,10 +1,11 @@
 //! The provisional glossary bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
+use crate::api::extension::JsonRenderer;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
-use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Renderer, Tree};
+use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
 use crate::options::HeadingIds;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -149,8 +150,8 @@ impl DocumentTransform for Transform {
 }
 
 struct Term;
-impl Renderer for Term {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for Term {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let text = cx.render_inlines(node.pointer("/slots/text").unwrap_or(&Value::Null))?;
         let href = node.pointer("/props/href").and_then(Value::as_str);
         Ok(match href {

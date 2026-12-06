@@ -60,7 +60,7 @@ mod record_codes;
 mod render_diff;
 pub(crate) mod render_view;
 pub use render_diff::render_diff;
-pub use render_view::render_view;
+pub use render_view::{OriginKind, RenderNodeIndex, RenderOrigin, RenderView, render_view};
 pub(crate) mod standard;
 pub mod stream;
 pub mod streaming;

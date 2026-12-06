@@ -1,6 +1,7 @@
 //! `colorSwatch` (carve-js#5070): `:color[value]` with a swatch renderer.
 
 use super::{Bundle, Claim, Engine, Form, Matcher, classes, declaration, key_values, with_attrs};
+use crate::api::extension::JsonRenderer;
 use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
 use serde_json::{Value, json};
 
@@ -434,8 +435,8 @@ impl Swatch {
     }
 }
 
-impl Renderer for Swatch {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for Swatch {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let value = node
             .pointer("/props/value")
             .and_then(Value::as_str)

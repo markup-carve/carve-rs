@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 fn highlight() -> CodeBlockRenderer {
     CodeBlockRenderer::new(|node, default_html| {
-        (node["syntax"] == "ts").then(|| format!("<div class=\"hl\">{default_html}</div>"))
+        (node.syntax == Some("ts")).then(|| format!("<div class=\"hl\">{default_html}</div>"))
     })
 }
 
@@ -75,7 +75,11 @@ fn the_function_receives_the_node_and_runs_on_a_supplied_tree() {
     let opts = {
         let mut value = Options::default();
         value.code_block_renderer = Some(CodeBlockRenderer::new(move |node, _| {
-            log.lock().unwrap().push(node.clone());
+            log.lock().unwrap().push((
+                node.syntax.map(str::to_string),
+                node.value.to_string(),
+                node.attrs.and_then(|attrs| attrs.id).map(str::to_string),
+            ));
             None
         }));
         value
@@ -84,9 +88,31 @@ fn the_function_receives_the_node_and_runs_on_a_supplied_tree() {
     api::render_tree(&tree, &opts).unwrap();
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0]["syntax"], "ts");
-    assert_eq!(seen[0]["value"], "let a\n");
-    assert_eq!(seen[0]["attrs"]["id"], "c");
+    assert_eq!(seen[0].0.as_deref(), Some("ts"));
+    assert_eq!(seen[0].1, "let a\n");
+    assert_eq!(seen[0].2.as_deref(), Some("c"));
+}
+
+#[test]
+fn a_captioned_callback_receives_the_inner_typed_block() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let mut options = Options::default();
+    options.code_block_renderer = Some(CodeBlockRenderer::new(move |node, _| {
+        log.lock().unwrap().push((
+            node.caption.is_none(),
+            node.attrs.and_then(|attrs| attrs.id).map(str::to_string),
+            node.lang.map(str::to_string),
+            node.dir.map(str::to_string),
+            node.syntax.map(str::to_string),
+        ));
+        None
+    }));
+    render("{#f}\n```ts\nx\n```\n^ cap\n", &options);
+    assert_eq!(
+        &*seen.lock().unwrap(),
+        &[(true, None, None, None, Some("ts".into()))]
+    );
 }
 
 /// The cases of `clause-cases.json` that name the option, through the

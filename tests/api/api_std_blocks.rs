@@ -557,7 +557,11 @@ fn inline_footnotes_become_parentheses() {
 fn a_host_renderer_replaces_a_bundled_one() {
     struct X;
     impl api::Renderer for X {
-        fn render(&self, _: &Value, _: &api::RenderContext<'_>) -> Result<String, api::Error> {
+        fn render(
+            &self,
+            _: &api::ast::ArenaNode<'_>,
+            _: &api::RenderContext<'_>,
+        ) -> Result<String, api::Error> {
             Ok("<x>".into())
         }
     }

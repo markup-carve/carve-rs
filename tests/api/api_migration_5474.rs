@@ -145,6 +145,7 @@ fn render_view_keeps_source_origins_when_parse_positions_are_off() {
     let view = Carve::default()
         .render_view("{$v}: X\n\n{{ $v }}\n", &options)
         .expect("valid render view");
+    let view = serde_json::to_value(view).expect("serializable render view");
     assert_eq!(view["children"][1]["origin"]["use"]["startLine"], 3);
 }
 

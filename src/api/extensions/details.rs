@@ -3,7 +3,8 @@
 use super::{
     Bundle, Claim, Engine, Form, Matcher, authored, classes, declaration, key_values, with_attrs,
 };
-use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
+use crate::api::extension::JsonRenderer;
+use crate::api::{Channel, Error, Extension, RenderContext};
 use serde_json::{Value, json};
 
 /// C2-X-042 precedent: the title as a `strong` paragraph, then the body.
@@ -138,8 +139,8 @@ fn render_disclosure(
 
 struct Details;
 
-impl Renderer for Details {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for Details {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let label = cx.label("details").unwrap_or("Details").to_string();
         render_disclosure(node, cx, &label, &[])
     }
@@ -169,8 +170,8 @@ pub fn details() -> Bundle {
 
 struct SpoilerInline(bool);
 
-impl Renderer for SpoilerInline {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for SpoilerInline {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         // Hiding means nothing offline, so static output is revealed.
         let base: &[&str] = if self.0 {
             &["spoiler", "spoiler-revealed"]
@@ -188,8 +189,8 @@ impl Renderer for SpoilerInline {
 
 struct SpoilerBlock(bool);
 
-impl Renderer for SpoilerBlock {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for SpoilerBlock {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let label = cx.label("spoiler").unwrap_or("Spoiler").to_string();
         if !self.0 {
             return render_disclosure(node, cx, &label, &["spoiler"]);

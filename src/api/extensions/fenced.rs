@@ -4,6 +4,7 @@ use super::{
     Bundle, Claim, Form, Made, Matcher, Parts, authored, bare_fallback, classes, declaration,
     fence_source, key_values, moved_fallback, payload_text, typed, typed_payload, with_attrs,
 };
+use crate::api::extension::JsonRenderer;
 use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -211,8 +212,8 @@ fn guard_script(source: &str) -> String {
 
 struct Interactive(Arc<Look>);
 
-impl Renderer for Interactive {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for Interactive {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let look = &self.0;
         Ok(look.interactive(payload_text(node), &look.attributes(node, cx), cx))
     }
@@ -234,8 +235,8 @@ impl Renderer for Interactive {
 
 struct BuildTime(Arc<Look>, DiagramBuilder);
 
-impl Renderer for BuildTime {
-    fn render(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl JsonRenderer for BuildTime {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let look = &self.0;
         let built = (self.1)(fence_source(payload_text(node)));
         Ok(look.figure(
