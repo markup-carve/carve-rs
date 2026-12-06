@@ -53,13 +53,19 @@ pub(super) fn scan(parsed: &Source<'_>, opts: &super::LintOptions, out: &mut Vec
 }
 
 /// The fix of each effective plus: the offset of its `+`, the fix range and
-/// the plus-free text that replaces it (C2-W-162).
+/// the plus-free text that replaces it (C2-W-162), in offsets of `source`.
+/// A range that holds a NUL gets no fix: its text was read as U+FFFD.
 #[must_use]
 pub fn fixes(source: &str) -> Vec<(usize, usize, usize, String)> {
-    forms(&Source::new(source))
+    let parsed = Source::new(source);
+    forms(&parsed)
         .into_iter()
         .filter_map(|form| match form.outcome {
-            Outcome::Attached { start, end, text } => Some((form.plus, start, end, text)),
+            Outcome::Attached { start, end, text } => {
+                let (start, end) = (parsed.original_offset(start), parsed.original_offset(end));
+                (!source.get(start..end)?.contains('\0'))
+                    .then(|| (parsed.original_offset(form.plus), start, end, text))
+            }
             Outcome::Refused(_) => None,
         })
         .collect()
