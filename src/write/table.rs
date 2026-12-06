@@ -300,7 +300,9 @@ fn cell_content<'t>(w: &mut Writer<'t>, cell: N<'t>, flags: u32) -> String {
     let Some(block) = children(cell).first() else {
         return String::new();
     };
-    let content = write_inlines(w, &refs(children(block)), flags | IN_CELL);
+    let nodes = refs(children(block));
+    super::backtick_kind::escape_backtick_kind(w, &nodes);
+    let content = write_inlines(w, &nodes, flags | IN_CELL);
     if content == "^" || content == "<" {
         format!("\\{content}")
     } else {

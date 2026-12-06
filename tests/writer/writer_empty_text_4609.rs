@@ -29,7 +29,8 @@ fn empty_text_in_a_nonempty_run_is_invisible() {
         &json!([{"type":"code","value":"c"},{"type":"text","value":""},{"type":"text","value":"`x`"}]),
     );
     let output = invoke(&json!({"call":"write","tree":code}));
-    assert_eq!(output["ok"]["output"], "`c`\\`x`\n", "{output}");
+    // The text after the code span pairs its backtick runs otherwise, so both runs take a backslash (C2-W-088).
+    assert_eq!(output["ok"]["output"], "`c`\\`x\\`\n", "{output}");
     assert_eq!(output["ok"]["diagnostics"], json!([]), "{output}");
 }
 
