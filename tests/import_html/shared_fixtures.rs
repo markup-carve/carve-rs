@@ -201,10 +201,7 @@ fn check_case(case: &Case) -> Vec<String> {
 
 /// Cases this engine passes that the spec copy still lists as rs expected failures; the spec
 /// ratchets them later, and the guard below asks for the entry to go with the next pin.
-const PASSING_AHEAD_OF_SPEC: &[&str] = &[
-    // carve#7441: data-carve-ref-attrs and the C2-H-185 read-back with own attributes.
-    "ticket-carve-7441",
-];
+const PASSING_AHEAD_OF_SPEC: &[&str] = &[];
 
 #[test]
 fn shared_html_import_cases() {
