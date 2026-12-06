@@ -405,16 +405,16 @@ mod bench {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)] // Test setup and comparison failures should name the failed call.
 mod reuse_tests {
     use super::{Options, StreamingSession, block_values, changed_indexes};
     use crate::api;
 
     #[test]
-    fn two_thousand_append_sequences_match_fresh_snapshots() {
+    fn two_thousand_append_sequences_match_fresh_snapshots() -> Result<(), api::Error> {
         for case in 0..2_000 {
-            check_sequence(case, chunks(case));
+            check_sequence(case, chunks(case))?;
         }
+        Ok(())
     }
 
     fn chunks(case: usize) -> [String; 3] {
@@ -464,26 +464,24 @@ mod reuse_tests {
         }
     }
 
-    fn check_sequence(case: usize, chunks: [String; 3]) {
+    fn check_sequence(case: usize, chunks: [String; 3]) -> Result<(), api::Error> {
         let mut options = Options::default();
         options.positions = case % 2 == 0;
         options.source_lines = case % 5 == 0;
         options.roundtrip = case % 7 == 0;
-        let mut session = StreamingSession::new(options.clone()).expect("valid options");
+        let mut session = StreamingSession::new(options.clone())?;
         let mut source = String::new();
-        let mut before = block_values(&api::parse("", &options).expect("empty tree"), &options);
+        let mut before = block_values(&api::parse("", &options)?, &options);
         for chunk in chunks {
             source.push_str(&chunk);
-            let snapshot = session.append(chunk).expect("valid append");
-            let fresh = api::parse(&source, &options).expect("fresh tree");
+            let snapshot = session.append(chunk)?;
+            let fresh = api::parse(&source, &options)?;
             let expected = block_values(&fresh, &options);
             assert_eq!(api::encode_tree(&snapshot.tree), api::encode_tree(&fresh));
-            assert_eq!(
-                snapshot.html,
-                api::render(&source, &options).expect("fresh HTML")
-            );
+            assert_eq!(snapshot.html, api::render(&source, &options)?);
             assert_eq!(snapshot.changed, changed_indexes(&before, &expected));
             before = expected;
         }
+        Ok(())
     }
 }
