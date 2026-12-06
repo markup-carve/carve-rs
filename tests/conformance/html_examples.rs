@@ -8,7 +8,10 @@ use common::options_of;
 use holds::{Gate, Holds};
 
 /// `(example id, cause)`.
-const HELD: Holds = &[];
+const HELD: Holds = &[(
+    "html-87",
+    "carve#7441 (carve-rs line): the data-carve-ref-attrs carrier of C2-H-224 is not rendered yet",
+)];
 
 #[test]
 fn c2_h_001_oracle_trees_render_the_expected_html() {

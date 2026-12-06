@@ -15,6 +15,17 @@ const HELD: &[(&str, &str)] = &[
     // C2-H-204: `allowLosses` of the importer needs a list on `ImportOptions`,
     // a `Copy` type whose shape this round keeps.
     ("CC-1260", "imported"),
+    // carve#7441 (carve-rs line): the importer does not read `data-carve-ref-attrs` (C2-H-224, C2-H-225) yet.
+    ("CC-3281", "children"),
+    ("CC-3282", "children"),
+    ("CC-3283", "children"),
+    ("CC-3284", "children"),
+    ("CC-3284", "diagnostic:import-carrier-ignored"),
+    ("CC-3285", "children"),
+    ("CC-3285", "diagnostic:import-carrier-ignored"),
+    ("CC-3286", "children"),
+    ("CC-3286", "diagnostic:import-carrier-ignored"),
+    ("CC-3287", "children"),
 ];
 
 /// `(entry id, checked field)` of the import examples held.
@@ -60,7 +71,8 @@ const WITH_CARVE_CLAUSE: &[&str] = &[
     "CC-2906", "CC-2907", "CC-2908", "CC-2909", "CC-2910", "CC-2911", "CC-2912", "CC-2913",
     "CC-2914", "CC-2915", "CC-2916", "CC-2917", "CC-2934", "CC-2935", "CC-2936", "CC-2922",
     "CC-2923", "CC-2924", "CC-2925", "CC-2926", "CC-2927", "CC-2928", "CC-2948", "CC-2949",
-    "CC-2950", "CC-2951", "CC-2979", "CC-2980", "CC-2981",
+    "CC-2950", "CC-2951", "CC-2979", "CC-2980", "CC-2981", "CC-3281", "CC-3282", "CC-3283",
+    "CC-3284", "CC-3285", "CC-3286", "CC-3287",
 ];
 
 fn load(name: &str) -> Value {
