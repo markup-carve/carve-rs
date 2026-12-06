@@ -612,6 +612,7 @@ pub mod owned {
         include!(concat!(env!("OUT_DIR"), "/ast_owned_gen.rs"));
     }
     pub use generated::*;
+    mod node_de;
 }
 
 /// One node-bearing slot of a node, for [`Node::for_each_slot_mut`].
