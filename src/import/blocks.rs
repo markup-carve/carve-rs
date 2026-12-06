@@ -1813,7 +1813,7 @@ impl Cx {
             lang: block["lang"].as_str().map(str::to_string),
             dir: block["dir"].as_str().map(str::to_string),
         };
-        if replaces_figure(figure, &inner) {
+        for _ in 0..replaced_figure_attributes(figure, &inner) {
             self.report(
                 id,
                 Code::AttributeDropped,
@@ -2540,21 +2540,17 @@ fn without_style(mut mapped: Mapped) -> Mapped {
     mapped
 }
 
-fn replaces_figure(figure: &Mapped, inner: &Mapped) -> bool {
-    if figure.has_language() && inner.has_language() {
-        return true;
-    }
-    if figure.dir.is_some() && inner.dir.is_some() {
-        return true;
-    }
-    if figure.attrs.id.is_some() && inner.attrs.id.is_some() {
-        return true;
-    }
-    figure
-        .attrs
-        .key_values
-        .iter()
-        .any(|(k, _)| inner.attrs.key_values.iter().any(|(n, _)| n == k))
+fn replaced_figure_attributes(figure: &Mapped, inner: &Mapped) -> usize {
+    let fields = usize::from(figure.has_language() && inner.has_language())
+        + usize::from(figure.dir.is_some() && inner.dir.is_some())
+        + usize::from(figure.attrs.id.is_some() && inner.attrs.id.is_some());
+    fields
+        + figure
+            .attrs
+            .key_values
+            .iter()
+            .filter(|(k, _)| k != "lang" && inner.attrs.key_values.iter().any(|(n, _)| n == k))
+            .count()
 }
 
 /// C2-M-043, C2-A-082: the blocks with a caption slot; a figure group is one.

@@ -15,6 +15,7 @@ mod import_empty_lang_7066;
 mod import_empty_math_5099;
 mod import_empty_notes_7092;
 mod import_endnotes_without_list_7060;
+mod import_figure_attribute_losses_7547;
 mod import_heading_fragments_7024;
 mod import_headless_align_6607;
 mod import_hub_rs_pa;
