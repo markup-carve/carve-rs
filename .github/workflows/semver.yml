@@ -35,14 +35,22 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-semver-checks
+      # cargo-semver-checks exits 100 on a semver break; any other failure
+      # means the API was not compared, which never passes.
       - name: Against the base of the pull request
         if: github.event_name == 'pull_request'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'semver-breaking') }}
         run: |
-          if cargo semver-checks check-release --baseline-rev "$BASE" --release-type patch; then
+          status=0
+          cargo semver-checks check-release --baseline-rev "$BASE" --release-type patch || status=$?
+          if [ "$status" -eq 0 ]; then
             exit 0
+          fi
+          if [ "$status" -ne 100 ]; then
+            echo "::error::cargo-semver-checks did not complete (exit $status)."
+            exit 1
           fi
           if [ "$APPROVED" = "true" ]; then
             echo "::warning::Public API break approved by the semver-breaking label."
@@ -54,5 +62,12 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           tag=$(git describe --tags --abbrev=0)
-          cargo semver-checks check-release --baseline-rev "$tag" --release-type patch \
-            || echo "::warning::The public API breaks against $tag; the next release cannot be a patch release."
+          status=0
+          cargo semver-checks check-release --baseline-rev "$tag" --release-type patch || status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 100 ]; then
+            echo "::error::cargo-semver-checks did not complete (exit $status)."
+            exit 1
+          fi
+          if [ "$status" -eq 100 ]; then
+            echo "::warning::The public API breaks against $tag; the next release cannot be a patch release."
+          fi
