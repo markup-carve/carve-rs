@@ -83,6 +83,26 @@ impl Reader {
     }
 
     fn complete(&mut self, tag: Tag) {
+        self.record_tag_metadata_losses(&tag);
+        self.record_container_content_loss(&tag);
+        self.push(Item::Tag(tag));
+    }
+
+    fn record_tag_metadata_losses(&mut self, tag: &Tag) {
+        if !is_known(&tag.name) {
+            self.report_tag_loss(
+                tag,
+                "import-element-mapped",
+                "Unknown BBCode tag; visible content is kept",
+            );
+        }
+        if tag.value.is_some() && ignores_value(&tag.name) {
+            self.report_tag_loss(
+                tag,
+                "import-attribute-dropped",
+                "BBCode tag value is not represented",
+            );
+        }
         if matches!(tag.name.as_str(), "color" | "size" | "font") {
             let mut entry = loss(
                 "import-attribute-dropped",
@@ -108,7 +128,7 @@ impl Reader {
         }
         if tag.value.is_some() && matches!(tag.name.as_str(), "spoiler" | "youtube") {
             self.report_tag_loss(
-                &tag,
+                tag,
                 "import-attribute-dropped",
                 "BBCode metadata is not represented",
             );
@@ -120,11 +140,14 @@ impl Reader {
                 .is_some_and(|value| value.parse::<u32>().is_err())
         {
             self.report_tag_loss(
-                &tag,
+                tag,
                 "import-attribute-dropped",
                 "Invalid ordered-list start is not represented",
             );
         }
+    }
+
+    fn record_container_content_loss(&mut self, tag: &Tag) {
         let expected_child = match tag.name.as_str() {
             "list" => Some("*"),
             "table" => Some("tr"),
@@ -138,12 +161,11 @@ impl Reader {
             })
         {
             self.report_tag_loss(
-                &tag,
+                tag,
                 "import-element-dropped",
                 "Content outside BBCode container children is dropped",
             );
         }
-        self.push(Item::Tag(tag));
     }
 
     fn report_tag_loss(&mut self, tag: &Tag, code: &str, message: &str) {
@@ -190,13 +212,6 @@ impl Reader {
                 self.text(marker.spelling);
                 return Ok(());
             }
-        }
-        if !is_known(&marker.name) {
-            self.diagnostics.push(loss(
-                "import-element-mapped",
-                &marker.name,
-                "Unknown BBCode tag; visible content is kept",
-            ));
         }
         let tag = Tag {
             name: marker.name.clone(),
@@ -323,6 +338,23 @@ fn is_known(name: &str) -> bool {
     )
 }
 
+fn ignores_value(name: &str) -> bool {
+    is_known(name)
+        && !matches!(
+            name,
+            "code"
+                | "list"
+                | "quote"
+                | "url"
+                | "email"
+                | "color"
+                | "size"
+                | "font"
+                | "spoiler"
+                | "youtube"
+        )
+}
+
 fn loss(code: &str, tag: &str, message: &str) -> Entry {
     let mut entry = Entry::new(code, "warning", "render-loss", message);
     entry.foreign_type = Some(format!("bbcode:{tag}"));
@@ -418,15 +450,8 @@ fn link(tag: &Tag, out: &mut String) {
     out.push_str("<a href=\"");
     escape(&href, out);
     out.push_str("\">");
-    if tag.value.is_none() || tag.name == "youtube" {
-        escape(
-            if tag.name == "youtube" {
-                &href
-            } else {
-                destination
-            },
-            out,
-        );
+    if tag.name == "youtube" {
+        escape(&href, out);
     } else {
         inline(&tag.children, out);
     }
@@ -599,7 +624,15 @@ fn table(tag: &Tag, out: &mut String) {
                     out.push('<');
                     out.push_str(&cell.name);
                     out.push('>');
-                    inline(&cell.children, out);
+                    if cell
+                        .children
+                        .iter()
+                        .any(|item| matches!(item, Item::Tag(tag) if is_block(&tag.name)))
+                    {
+                        block(&cell.children, out);
+                    } else {
+                        inline(&cell.children, out);
+                    }
                     out.push_str("</");
                     out.push_str(&cell.name);
                     out.push('>');
@@ -678,7 +711,10 @@ pub(super) fn import(
         }
     }
     let mut all = diagnostics;
-    all.extend(imported.diagnostics);
+    for mut entry in imported.diagnostics {
+        entry.range = None;
+        all.push(entry);
+    }
     host.finish_import(
         Built {
             diagnostics: all,

@@ -211,3 +211,65 @@ fn one_thousand_loss_free_tag_variants_read_back() {
     }
     assert_eq!(checked, 1_000);
 }
+
+#[test]
+fn generated_html_losses_do_not_claim_bbcode_byte_ranges() {
+    let input = "[url=javascript:alert(1)]x[/url]";
+    let imported = import(input);
+    assert!(
+        imported
+            .diagnostics
+            .iter()
+            .any(|entry| entry.code == "import-destination-denied")
+    );
+    assert!(imported.diagnostics.iter().all(|entry| {
+        entry
+            .range
+            .as_ref()
+            .is_none_or(|range| range.end_offset <= input.len())
+    }));
+}
+
+#[test]
+fn ignored_tag_values_are_reported() {
+    let imported = import("[b=foo]x[/b]");
+    assert!(
+        imported
+            .diagnostics
+            .iter()
+            .any(|entry| entry.code == "import-attribute-dropped")
+    );
+    let mut options = ImportOptions::default();
+    options.from = ImportFormat::Bbcode;
+    options.strict_losses = true;
+    assert!(matches!(
+        api::import_document("[b=foo]x[/b]", &options),
+        Err(Error::Render { .. })
+    ));
+}
+
+#[test]
+fn unclosed_unknown_tag_remains_literal_without_loss() {
+    let imported = import("[widget]x");
+    assert!(imported.source.contains("[widget]x"), "{}", imported.source);
+    assert!(
+        imported
+            .diagnostics
+            .iter()
+            .all(|entry| entry.channel.as_str() != "render-loss")
+    );
+}
+
+#[test]
+fn block_inside_table_cell_keeps_its_structure() {
+    let imported = import("[table][tr][td][code]x[/code][/td][/tr][/table]");
+    let tree = api::encode_tree(&imported.tree);
+    assert!(tree.contains("\"type\":\"code_block\""), "{tree}");
+}
+
+#[test]
+fn implicit_link_destination_keeps_formatted_label() {
+    let imported = import("[url][b]https://e.test[/b][/url]");
+    let tree = api::encode_tree(&imported.tree);
+    assert!(tree.contains("\"type\":\"strong\""), "{tree}");
+}
