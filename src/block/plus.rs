@@ -566,42 +566,50 @@ fn plus_free(
     let bare = prefix.trim_end_matches([' ', '\t']);
     let (start, first_end) = src.line_range(first);
     let marker = plus > start;
-    let mut text = String::new();
+    // Each line of the plus-free form with the terminator it keeps.
+    let mut lines: Vec<(String, &str)> = Vec::new();
     for i in first..=last {
         let (s, e) = src.line_range(i);
         let line = src.slice(s, e);
-        if i == first {
-            if marker {
-                text.push_str(src.slice(start, plus));
-                continue;
-            }
-            text.push_str(bare);
-        } else if marker && i == first + 1 {
-            text.push_str(line);
-        } else if crate::chars::is_blank_line(line) {
-            text.push_str(bare);
+        let terminator = if i < last {
+            src.slice(e, src.line_range(i + 1).0)
         } else {
-            text.push_str(prefix);
-            text.push_str(line);
+            ""
+        };
+        if marker && i == first {
+            continue;
         }
-        if i < last && !(marker && i == first) {
-            let next = src.line_range(i + 1).0;
-            text.push_str(src.slice(e, next));
+        let text = if marker && i == first + 1 {
+            format!("{}{line}", src.slice(start, plus))
+        } else if i == first || crate::chars::is_blank_line(line) {
+            bare.to_string()
+        } else {
+            format!("{prefix}{line}")
+        };
+        lines.push((text, terminator));
+    }
+    let escapes: Vec<Option<usize>> = (0..lines.len())
+        .map(|j| {
+            let next = lines.get(j + 1).map(|(text, _)| text.as_str()).or(after);
+            lines.get(j).and_then(|(text, _)| produced_plus(text, next))
+        })
+        .collect();
+    let mut text = String::new();
+    for ((line, terminator), escape) in lines.iter_mut().zip(escapes) {
+        if let Some(at) = escape {
+            line.insert(at, '\\');
         }
+        text.push_str(line);
+        text.push_str(terminator);
     }
     let end = src.line_range(last).1.max(first_end);
-    escape_produced_plus(&mut text, after);
     Outcome::Attached { start, end, text }
 }
 
-/// C2-B-253: a marker-line `+` that the plus-free form ends with would attach
-/// the line behind it; it is written `\+`.
-fn escape_produced_plus(text: &mut String, after: Option<&str>) {
-    let line_start = text.rfind('\n').map_or(0, |i| i + 1);
-    let Some(last) = text.get(line_start..) else {
-        return;
-    };
-    let mut c = Cursor::new(last, 0);
+/// C2-B-253: where a line of the plus-free form holds a marker-line `+` that
+/// would attach the line after it; that `+` is written `\+`.
+fn produced_plus(line: &str, next: Option<&str>) -> Option<usize> {
+    let mut c = Cursor::new(line, 0);
     loop {
         c.skip_blanks();
         match shapes::quote_mark(&c) {
@@ -616,15 +624,15 @@ fn escape_produced_plus(text: &mut String, after: Option<&str>) {
         c.col = m.content_col;
         c.skip_blanks();
     }
-    let attaches = after.is_some_and(|next| {
-        let n = Cursor::new(next, 0);
-        refusal(next).is_none()
-            && !shapes::comment_only(next)
-            && shapes::attribute_line(&n).is_none()
-            && !shapes::list_marker(&n)
-                .is_some_and(|m| kind.is_some_and(|k| shapes::marker_matches(k, m.kind)))
-    });
-    if kind.is_some() && is_plus(c.rest()) && attaches {
-        text.insert(line_start + c.pos, '\\');
+    let kind = kind?;
+    if !is_plus(c.rest()) {
+        return None;
     }
+    let next = next?;
+    let n = Cursor::new(next, 0);
+    let attaches = refusal(next).is_none()
+        && !shapes::comment_only(next)
+        && shapes::attribute_line(&n).is_none()
+        && !shapes::list_marker(&n).is_some_and(|m| shapes::marker_matches(kind, m.kind));
+    attaches.then_some(c.pos)
 }
