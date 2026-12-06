@@ -21,7 +21,7 @@ pub(super) fn repaired_below(check: &Check<'_>, root: N<'_>) -> bool {
             return true;
         }
         super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter())
+            pending.extend(slot.iter());
         });
     }
     false
@@ -43,7 +43,7 @@ pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
             continue;
         }
         super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter())
+            pending.extend(slot.iter());
         });
     }
     out

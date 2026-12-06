@@ -16,12 +16,12 @@ fn supplied(children: &serde_json::Value, expected: &str) {
 }
 
 #[test]
-fn nested_pair_uses_bare_outer_form_when_it_reads_back() {
+fn nested_pair_braces_outer_form_when_content_can_pair() {
     supplied(
         &json!([{"type": "strong", "children": [{"type": "emphasis", "children": [
             {"type": "text", "value": "a {*"}
         ]}]}]),
-        "*/a {*/*\n",
+        "{*/a {*/*}\n",
     );
     supplied(
         &json!([{"type": "strong", "children": [{"type": "emphasis", "children": [
@@ -33,7 +33,7 @@ fn nested_pair_uses_bare_outer_form_when_it_reads_back() {
         &json!([{"type": "strong", "children": [{"type": "emphasis", "children": [
             {"type": "text", "value": "a {* /b"}
         ]}]}]),
-        "*{/a {* /b/}*\n",
+        "{*{/a {* /b/}*}\n",
     );
 }
 

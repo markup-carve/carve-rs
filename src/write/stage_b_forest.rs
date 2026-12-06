@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 /// Every text leaf is `[ ` inside a span. Escaping that bracket prevents a
 /// competing opener, while the restricted attributes cannot change the tree.
-pub(super) fn bracket_texts<'t>(group: Arr<'t>) -> Vec<V<'t>> {
+pub(super) fn bracket_texts(group: Arr<'_>) -> Vec<V<'_>> {
     if let Some(V::Imp(_) | V::Json(_)) = group.first() {
         return imported_bracket_texts(group);
     }
@@ -52,7 +52,7 @@ fn imported_kind(node: V<'_>) -> Option<ForestKind> {
     }
 }
 
-fn imported_bracket_texts<'t>(group: Arr<'t>) -> Vec<V<'t>> {
+fn imported_bracket_texts(group: Arr<'_>) -> Vec<V<'_>> {
     let Some(paragraph) = group.single() else {
         return Vec::new();
     };

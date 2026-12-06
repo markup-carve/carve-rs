@@ -16,7 +16,7 @@ fn djot_reference_lines_keep_their_repair_result() {
             )
             .unwrap();
         assert_eq!(imported.source.lines().count(), lines);
-        assert!(imported.source.starts_with("\\[a [a][][x]: /u\n"));
+        assert!(imported.source.starts_with("[a [a][][x]: /u\n"));
         assert_eq!(
             imported
                 .diagnostics
