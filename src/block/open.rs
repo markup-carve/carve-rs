@@ -228,9 +228,26 @@ impl Parser<'_> {
 
     /// Opens the blocks of a line in the innermost open container.
     pub(super) fn open_line(&mut self, cur: Cursor<'_>, qbase: usize, e: usize, blanks: usize) {
+        self.open_line_from(cur, qbase, e, blanks, true);
+    }
+
+    /// Opens the blocks of a target line that continues a marker line (C2-B-252).
+    pub(super) fn open_line_after_marker(&mut self, cur: Cursor<'_>, qbase: usize, e: usize) {
+        self.open_line_from(cur, qbase, e, 0, false);
+    }
+
+    fn open_line_from(
+        &mut self,
+        cur: Cursor<'_>,
+        qbase: usize,
+        e: usize,
+        blanks: usize,
+        first: bool,
+    ) {
+        let line_start = cur.base;
         let mut cur = cur;
         let mut qbase = qbase;
-        let mut first = true;
+        let mut first = first;
         loop {
             let k = cur.after_blanks();
             if k.is_blank() {
@@ -238,6 +255,9 @@ impl Parser<'_> {
             }
             let m = k.col - qbase;
             if first && let Some(next) = self.sibling(&k, m, blanks, e) {
+                if self.marker_plus(&next, line_start) {
+                    break;
+                }
                 cur = next;
                 first = false;
                 continue;
@@ -246,6 +266,9 @@ impl Parser<'_> {
                 self.open_leaf(&k, m, e, first);
                 break;
             };
+            if self.marker_plus(&next, line_start) {
+                break;
+            }
             cur = next;
             if let Some(b) = base {
                 qbase = b;
@@ -1033,6 +1056,11 @@ fn is_definition(r: &str) -> bool {
 }
 
 /// A continuation row `+ ... |` (C2-B-175): the fragment areas.
+/// Whether the line is a table continuation row (C2-B-175).
+pub(super) fn table_continuation(k: &Cursor<'_>) -> bool {
+    continuation(k).is_some()
+}
+
 fn continuation(k: &Cursor<'_>) -> Option<Vec<(usize, usize)>> {
     let r = k.rest();
     let body = r.strip_prefix('+')?;

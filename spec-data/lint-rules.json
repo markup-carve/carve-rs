@@ -449,10 +449,11 @@
       "channel": "lint",
       "status": "new",
       "default": "upgrade",
-      "messages": [{"when": "the `+` is a standalone line outside a list item", "text": "The plus continuation marker was removed in 0.2 and is text here. If a block was intended, write that block after a blank line."}, {"when": "the `+` is a standalone line inside a list item but not its marker line", "text": "The plus continuation marker was removed in 0.2 and is text inside this list item. Put the intended block after a blank line, indented past the list marker so it belongs to this item."}, {"when": "the `+` is the text of a list item marker line", "text": "The plus continuation marker was removed in 0.2 and is text here. Put the intended block after a blank line, indented past the list marker so it belongs to this item."}],
+      "messages": [{"when": "the `+` is a standalone line outside a list item", "text": "This 0.1 plus continuation reads as text in 0.2; write its intended block with indentation."}, {"when": "the `+` is a standalone line inside a list item but not its marker line", "text": "This 0.1 plus continuation reads as text in 0.2; write its intended block with indentation."}, {"when": "the `+` is the text of a list item marker line", "text": "This 0.1 plus continuation reads as text in 0.2; write its intended block with indentation."}],
       "message_origin": "design",
-      "reports": "a line whose content behind its quote marks and indentation is a single `+`, with only spaces and tabs before and after it, and a list item, with or without a task box, whose text on its marker line is a single `+`, both text in 0.2 where 0.1 read a list continuation marker (C2-B-059); `++`, `+a` and a table cell holding `+` are not reported; once per line, the range is the `+` (C2-B-059)",
-      "clauses": ["C2-B-059"]
+      "reports": "a plus spelling in a document that declares Carve 0.1 or has the upgrade option, whose 0.2 reading differs from its 0.1 continuation reading; excludes effective plus forms, which receive plus-attach; once per plus, with range on the plus (C2-W-163)",
+      "hand_written": "The 0.1 and 0.2 readings and effective plus state require parser state beyond the line model.",
+      "clauses": ["C2-W-163", "C2-B-244"]
     },
     {
       "id": "deprecated-indented-line-under-heading",
@@ -1524,6 +1525,35 @@
       "clauses": ["C2-B-011", "C2-I-002"]
     },
     {
+      "id": "inline-attribute-as-text",
+      "severity": "warning",
+      "channel": "lint",
+      "status": "new",
+      "default": "on",
+      "messages": [
+        {
+          "when": "the host has no attributes before this invalid brace block",
+          "text": "This brace block follows ${host} but is not a valid attribute block, so it renders as text and ${host} gets no attributes. Check the id, class and key spelling: names are ASCII letters, digits, _ and -."
+        },
+        {
+          "when": "the host already has attributes before this invalid brace block",
+          "text": "This brace block follows ${host} but is not a valid attribute block, so it renders as text and adds no attributes to ${host}. Check the id, class and key spelling: names are ASCII letters, digits, _ and -."
+        }
+      ],
+      "message_origin": "data_file",
+      "range": "the one-line candidate from `{` through its first unquoted, unescaped `}`; an inner `{` is content, not a nested opener (C2-I-032)",
+      "reports": "each one-line brace block directly after a formed inline host, or after a span or link candidate that stays text because the block is invalid, if the whole block fails the attribute grammar of C2-I-028 to C2-I-034 and stays text after the braced forms of C2-I-043 are tried; not a valid attribute block, a spaced brace, escaped brace, code or inline comment content, a link destination or title, or a brace with no eligible host (C2-I-036, C2-W-107)",
+      "clauses": [
+        "C2-I-028",
+        "C2-I-029",
+        "C2-I-030",
+        "C2-I-034",
+        "C2-I-036",
+        "C2-I-043",
+        "C2-W-107"
+      ]
+    },
+    {
       "id": "link-definition-indented-line",
       "severity": "hint",
       "channel": "lint",
@@ -1738,6 +1768,63 @@
       "hand_written": "it reads the option `platforms` and masks bare URLs, and the line model gives neither: `run` names only the extensions, and no record marks a bare URL"
     },
     {
+      "id": "plus-attach",
+      "severity": "hint",
+      "channel": "lint",
+      "status": "new",
+      "default": "on",
+      "fix": {
+        "before": "- +\ntext\n",
+        "after": "- text\n"
+      },
+      "messages": [
+        "This `+` attaches a block; write the plus-free form."
+      ],
+      "message_origin": "design",
+      "reports": "each effective standalone or marker-line plus, once per plus; the fix range is the full affected slice of D prime and replaces it with its exact plus-free reading (C2-W-162, C2-B-252)",
+      "hand_written": "A pending plus and its attachment region require parser state beyond the line model.",
+      "clauses": [
+        "C2-W-162",
+        "C2-B-252"
+      ]
+    },
+    {
+      "id": "plus-refused",
+      "severity": "hint",
+      "channel": "lint",
+      "status": "new",
+      "default": "on",
+      "messages": [
+        {
+          "when": "a blank line precedes the plus",
+          "text": "This `+` is text: remove the blank line above it."
+        },
+        {
+          "when": "the next line is blank",
+          "text": "This `+` is text: the next line is blank."
+        },
+        {
+          "when": "the next line is indented",
+          "text": "This `+` is text: the next line is indented and needs no `+`."
+        },
+        {
+          "when": "a comment intervenes after a marker-line plus",
+          "text": "This `+` is text: a comment cannot stand between the marker and its block."
+        },
+        {
+          "when": "another condition refuses the plus",
+          "text": "This `+` is text: no block can attach here."
+        }
+      ],
+      "message_origin": "design",
+      "reports": "a plus refused by host, direct-under, or next-line conditions in or directly after a list item or quote; once per plus, with range on the plus (C2-W-163, C2-B-244)",
+      "hand_written": "Host and pending-next-line state require parser state beyond the line model.",
+      "clauses": [
+        "C2-W-163",
+        "C2-B-244"
+      ]
+    },
+    {
       "id": "profile-construct-degraded",
       "severity": "warning",
       "channel": "render-loss",
@@ -1865,6 +1952,24 @@
       "message_origin": "design",
       "reports": "an at-sign or a `#` directly after a Unicode letter or number outside ASCII and followed by a mention or tag name (C2-I-092), which forms no mention or tag in 0.2 because the sigil follows a letter or number (C2-I-090) and which 0.1, testing only ASCII letters, digits and `_` before it, read as one; a sigil after an ASCII letter or digit, after a space or punctuation, behind a backslash or in an atom is not reported, nor `#1`, whose name holds no letter; once per sigil, the range is the sigil (C2-I-090, C2-I-092)",
       "clauses": ["C2-I-090", "C2-I-092"]
+    },
+    {
+      "id": "slash-emphasis-across-lines",
+      "severity": "hint",
+      "channel": "lint",
+      "status": "new",
+      "default": "on",
+      "messages": [
+        "This emphasis runs across a line break. If the slashes are text, escape one (`\\/`); if the emphasis is meant, write `{/ /}`."
+      ],
+      "message_origin": "data_file",
+      "range": "the whole bare slash emphasis span, including both slashes",
+      "reports": "each formed bare slash emphasis span that directly contains a soft line break; a braced emphasis span and a bare star strong span are excluded (C2-I-046, C2-I-048, C2-W-107)",
+      "clauses": [
+        "C2-I-046",
+        "C2-I-048",
+        "C2-W-107"
+      ]
     },
     {
       "id": "snippet-cycle",

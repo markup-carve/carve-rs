@@ -3,6 +3,7 @@ mod clause_cases;
 #[path = "../support/common.rs"]
 mod common;
 mod conformance;
+mod equivalent;
 #[path = "../support/holds.rs"]
 mod holds;
 mod html_examples;
