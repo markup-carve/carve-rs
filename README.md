@@ -35,7 +35,3 @@ fn main() -> Result<(), api::Error> {
 - [Rust API reference](https://docs.rs/carve-lang)
 - [Rust engine reference](docs/rust-engine-reference.md)
 - [Migration from 0.1](docs/migrating-from-0.1.md)
-
-## License
-
-[MIT](LICENSE)
