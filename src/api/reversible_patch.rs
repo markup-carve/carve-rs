@@ -240,11 +240,7 @@ fn compare(left: &Value, right: &Value, path: &str, changes: &mut Vec<TreeChange
 }
 
 fn is_node_array(left: &[Value], right: &[Value], path: &str) -> bool {
-    let slot = path.rsplit('/').next().unwrap_or("");
-    (matches!(slot, "children" | "columns" | "fallback" | "short") || path.contains("/slots/"))
-        && !path
-            .split('/')
-            .any(|part| part == "data" || part == "attrs")
+    is_ast_node_path(path)
         && left
             .iter()
             .chain(right)
@@ -307,30 +303,54 @@ fn compare_array(left: &[Value], right: &[Value], path: &str, changes: &mut Vec<
 }
 
 fn reordered_unidentified(left: &[Value], right: &[Value], matched: &[Option<usize>]) -> Vec<bool> {
-    let exact = |index: usize| {
-        matched.get(index).copied().flatten().is_some_and(|old| {
-            left.get(old)
-                .zip(right.get(index))
-                .is_some_and(|(before, after)| {
-                    without_positions(before, "") == without_positions(after, "")
-                        && identity(after).is_none()
-                })
+    let exact: Vec<Option<usize>> = right
+        .iter()
+        .zip(matched)
+        .map(|(after, prior)| {
+            prior.and_then(|old| {
+                left.get(old)
+                    .filter(|before| {
+                        identity(after).is_none()
+                            && without_positions(before, "") == without_positions(after, "")
+                    })
+                    .map(|_| old)
+            })
         })
-    };
-    (0..right.len())
-        .map(|index| {
-            exact(index)
-                && (0..right.len()).any(|other| {
-                    exact(other)
-                        && matched
-                            .get(index)
-                            .copied()
-                            .flatten()
-                            .zip(matched.get(other).copied().flatten())
-                            .is_some_and(|(a, b)| {
-                                (index < other && a > b) || (index > other && a < b)
-                            })
-                })
+        .collect();
+    let mut before_max = vec![None; exact.len()];
+    let mut maximum = None;
+    for (index, old) in exact.iter().enumerate() {
+        if let Some(slot) = before_max.get_mut(index) {
+            *slot = maximum;
+        }
+        maximum = maximum.max(*old);
+    }
+    let mut after_min = vec![None; exact.len()];
+    let mut minimum = None;
+    for (index, old) in exact.iter().enumerate().rev() {
+        if let Some(slot) = after_min.get_mut(index) {
+            *slot = minimum;
+        }
+        if let Some(old) = old {
+            minimum = Some(minimum.map_or(*old, |prior: usize| prior.min(*old)));
+        }
+    }
+    exact
+        .iter()
+        .enumerate()
+        .map(|(index, old)| {
+            old.is_some_and(|old| {
+                before_max
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|prior| prior > old)
+                    || after_min
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .is_some_and(|later| later < old)
+            })
         })
         .collect()
 }
