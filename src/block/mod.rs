@@ -362,8 +362,9 @@ pub(crate) fn scan_with_frontmatter(src: &Source, allow_frontmatter: bool) -> Bl
         }
         p.line_with_frontmatter(s, e, allow_frontmatter);
     }
-    p.finish();
+    // The region's fix reads the host prefix from the stack, so it ends before the host closes.
     p.end_region();
+    p.finish();
     BlockOutput {
         events: p.events,
         findings: p.findings,
@@ -451,8 +452,7 @@ impl<'a> Parser<'a> {
         e: usize,
         frontmatter: bool,
     ) -> bool {
-        self.frontmatter(cur.text, s, e, frontmatter)
-            || self.plus_step(cur, s, e)
+        self.frontmatter(cur.text, s, e, frontmatter) || self.plus_step(cur, s, e)
     }
 
     /// A line indented past column 0 below a definition continues it

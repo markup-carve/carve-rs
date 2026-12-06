@@ -508,10 +508,15 @@ pub fn forms(src: &Source<'_>) -> Vec<PlusForm> {
 /// The fix range of each effective plus and whether it is a marker-line plus.
 #[must_use]
 pub fn attached(source: &str) -> Vec<(usize, usize, bool)> {
-    forms(&Source::new(source))
+    let src = Source::new(source);
+    forms(&src)
         .into_iter()
         .filter_map(|f| match f.outcome {
-            Outcome::Attached { start, end, .. } => Some((start, end, f.plus > start)),
+            Outcome::Attached { start, end, .. } => Some((
+                src.original_offset(start),
+                src.original_offset(end),
+                f.plus > start,
+            )),
             Outcome::Refused(_) => None,
         })
         .collect()
