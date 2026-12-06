@@ -138,7 +138,7 @@ fn c2_a_167_refusal_paths_of_the_clause_cases() {
 }
 
 /// carve#7732, C2-H-204: the typed fields refuse a code outside the render-loss
-/// channel as the JSON boundary does, for the render and the import.
+/// channel as the JSON boundary does, for the render and every import format.
 #[test]
 fn typed_allow_losses_refuse_a_code_outside_the_render_loss_channel() {
     let refused = |result: Result<(), api::Error>| {
@@ -154,7 +154,11 @@ fn typed_allow_losses_refuse_a_code_outside_the_render_loss_channel() {
         refused(api::render_with_diagnostics("a\n", &render).map(drop));
         let tree = api::parse("a\n", &api::Options::default()).unwrap();
         refused(api::render_tree(&tree, &render).map(drop));
-        for from in [api::ImportFormat::Html, api::ImportFormat::Gfm] {
+        for from in [
+            api::ImportFormat::Html,
+            api::ImportFormat::Bbcode,
+            api::ImportFormat::Gfm,
+        ] {
             let mut import = ImportOptions::default();
             import.from = from;
             import.allow_losses = vec![code.into()];

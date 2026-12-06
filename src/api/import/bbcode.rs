@@ -677,17 +677,9 @@ fn table(tag: &Tag, out: &mut String) {
     out.push_str("</table>");
 }
 
-pub(super) fn import(
-    host: &super::super::Carve,
-    input: &str,
-    opts: &ImportOptions,
-    limits: &LossOptions,
-) -> Result<Imported, Error> {
-    if input.len() > MAX_BYTES {
-        return Err(Error::ImportInput {
-            message: format!("BBCode exceeds {MAX_BYTES} bytes"),
-        });
-    }
+/// The options a `BBCode` import refuses before it reads the input (C2-H-204, C2-T-076).
+fn check_options(opts: &ImportOptions, limits: &LossOptions) -> Result<(), Error> {
+    super::super::options::check_loss_codes(&limits.allow_losses)?;
     if opts.raw_html {
         return Err(Error::option("rawHtml", "HTML only"));
     }
@@ -703,6 +695,21 @@ pub(super) fn import(
     if !opts.labels.is_empty() {
         return Err(Error::option("labels", "HTML only"));
     }
+    Ok(())
+}
+
+pub(super) fn import(
+    host: &super::super::Carve,
+    input: &str,
+    opts: &ImportOptions,
+    limits: &LossOptions,
+) -> Result<Imported, Error> {
+    if input.len() > MAX_BYTES {
+        return Err(Error::ImportInput {
+            message: format!("BBCode exceeds {MAX_BYTES} bytes"),
+        });
+    }
+    check_options(opts, limits)?;
     let normalized = input
         .replace("\r\n", "\n")
         .replace('\r', "\n")
