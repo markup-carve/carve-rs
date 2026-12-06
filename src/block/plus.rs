@@ -276,17 +276,14 @@ impl<'a> Parser<'a> {
         if let Some(why) = refusal(next) {
             return Some(why);
         }
-        if shapes::comment_only(next) {
+        // The next line is read through the prefixes it carries, as it would be on its own.
+        let cur = Cursor::new(next, self.src.line_range(self.line_no + 1).0);
+        let k = self.walk(cur, false).cur.after_blanks();
+        if shapes::comment_only(k.rest()) {
             return Some(Refusal::CommentAfterMarker);
         }
-        let c = Cursor::new(next, 0);
-        let sibling = match self.stack.get(host - 1).map(|l| &l.kind) {
-            Some(Kind::List { kind, .. }) => {
-                shapes::list_marker(&c).is_some_and(|m| shapes::marker_matches(*kind, m.kind))
-            }
-            _ => false,
-        };
-        (sibling || shapes::attribute_line(&c).is_some()).then_some(Refusal::Other)
+        (self.host_sibling(host, cur) || shapes::attribute_line(&k).is_some())
+            .then_some(Refusal::Other)
     }
 
     /// A plus directly after a quote that a blank line closed (C2-W-163).
@@ -609,30 +606,75 @@ fn plus_free(
 /// C2-B-253: where a line of the plus-free form holds a marker-line `+` that
 /// would attach the line after it; that `+` is written `\+`.
 fn produced_plus(line: &str, next: Option<&str>) -> Option<usize> {
-    let mut c = Cursor::new(line, 0);
-    loop {
-        c.skip_blanks();
-        match shapes::quote_mark(&c) {
-            Some(next) => c = next,
-            None => break,
-        }
-    }
-    let mut kind = None;
-    while let Some(m) = shapes::list_marker(&c) {
-        kind = Some(m.kind);
-        c.pos = m.content;
-        c.col = m.content_col;
-        c.skip_blanks();
-    }
-    let kind = kind?;
-    if !is_plus(c.rest()) {
+    let content = behind_markers(line);
+    let marker = content.marker?;
+    if !is_plus(line.get(content.at..)?) {
         return None;
     }
     let next = next?;
-    let n = Cursor::new(next, 0);
-    let attaches = refusal(next).is_none()
-        && !shapes::comment_only(next)
-        && shapes::attribute_line(&n).is_none()
-        && !shapes::list_marker(&n).is_some_and(|m| shapes::marker_matches(kind, m.kind));
-    attaches.then_some(c.pos)
+    if refusal(next).is_some() {
+        return None;
+    }
+    let after = behind_markers(next);
+    let rest = next.get(after.quoted..).unwrap_or("");
+    let sibling = after.first.is_some_and(|first| {
+        after.quotes == content.quotes
+            && first.col == marker.col
+            && shapes::marker_matches(marker.kind, first.kind)
+    });
+    let attaches = !shapes::comment_only(rest)
+        && shapes::attribute_line(&Cursor::new(rest, 0)).is_none()
+        && !sibling;
+    attaches.then_some(content.at)
+}
+
+/// A list marker of a line: its kind and column.
+#[derive(Clone, Copy)]
+struct Marker {
+    kind: shapes::MarkerKind,
+    col: usize,
+}
+
+/// The prefixes of a line: its quote marks, the first marker behind them, the
+/// marker its content stands directly behind, and where that content starts.
+struct Prefixes {
+    quotes: usize,
+    quoted: usize,
+    first: Option<Marker>,
+    marker: Option<Marker>,
+    at: usize,
+}
+
+fn behind_markers(line: &str) -> Prefixes {
+    let mut c = Cursor::new(line, 0);
+    let mut out = Prefixes {
+        quotes: 0,
+        quoted: 0,
+        first: None,
+        marker: None,
+        at: 0,
+    };
+    loop {
+        c.skip_blanks();
+        if let Some(next) = shapes::quote_mark(&c) {
+            c = next;
+            out.marker = None;
+            if out.first.is_none() {
+                out.quotes += 1;
+                out.quoted = c.pos;
+            }
+        } else if let Some(m) = shapes::list_marker(&c) {
+            let found = Marker {
+                kind: m.kind,
+                col: c.col,
+            };
+            out.first.get_or_insert(found);
+            out.marker = Some(found);
+            c.pos = m.content;
+            c.col = m.content_col;
+        } else {
+            out.at = c.pos;
+            return out;
+        }
+    }
 }
