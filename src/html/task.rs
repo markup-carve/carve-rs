@@ -1,7 +1,7 @@
 //! Accessible names for task boxes (C2-H-032, C2-H-174).
 
 use super::Renderer;
-use crate::ast::Node;
+use crate::ast::{Document, Node};
 use crate::resolve::plain::{QuoteGlyphs, text_of_with_style};
 use std::borrow::Cow;
 
@@ -27,12 +27,14 @@ impl Renderer<'_, '_> {
         }
 
         let mut collector = TaskTextCollector {
+            doc: self.doc,
             quotes,
             smart,
             parts: Vec::new(),
         };
         for node in children {
             if matches!(node, Node::Paragraph(_) | Node::Heading(_)) {
+                node.for_each_child(&mut |child| collector.visit(child, 1));
                 continue;
             }
             collector.visit(node, 0);
@@ -49,13 +51,14 @@ impl Renderer<'_, '_> {
     }
 }
 
-struct TaskTextCollector<'a> {
-    quotes: Option<&'a QuoteGlyphs>,
+struct TaskTextCollector<'r, 'a> {
+    doc: &'r Document<'a>,
+    quotes: Option<&'r QuoteGlyphs>,
     smart: bool,
     parts: Vec<String>,
 }
 
-impl TaskTextCollector<'_> {
+impl TaskTextCollector<'_, '_> {
     fn visit(&mut self, node: &Node, depth: usize) {
         if depth > crate::resolve::WALK_CAP {
             return;
@@ -70,11 +73,89 @@ impl TaskTextCollector<'_> {
             _ => None,
         };
         if let Some(inline) = inline {
-            let text = text_of_with_style(inline, self.quotes, self.smart);
-            if !text.trim().is_empty() {
-                self.parts.push(text.trim().to_string());
+            self.append_inline(inline);
+        }
+        self.visit_title(node);
+        self.visit_children(node, depth + 1);
+    }
+
+    fn visit_title(&mut self, node: &Node) {
+        let title = match node {
+            Node::Admonition(n) => n.title.as_deref(),
+            Node::CodeBlock(n) => n.title.as_deref(),
+            Node::Directive(n) => n.title.as_deref(),
+            Node::Div(n) => n.title.as_deref(),
+            _ => None,
+        };
+        if let Some(title) = title {
+            self.append_inline(title);
+        }
+    }
+
+    fn append_inline(&mut self, inline: &[Node]) {
+        let text = text_of_with_style(inline, self.quotes, self.smart);
+        if !text.trim().is_empty() {
+            self.parts.push(text.trim().to_string());
+        }
+    }
+
+    fn visit_children(&mut self, node: &Node, depth: usize) {
+        match node {
+            Node::BlockExtension(ext) => {
+                for child in ext.children.iter() {
+                    self.visit(child, depth);
+                }
+                self.visit_extension_slots(node, depth);
+                for child in ext.fallback.iter() {
+                    self.visit(child, depth);
+                }
+            }
+            Node::InlineExtension(ext) => {
+                for child in ext.children.iter() {
+                    self.visit(child, depth);
+                }
+                self.visit_extension_slots(node, depth);
+                for child in ext.fallback.as_deref().unwrap_or_default() {
+                    self.visit(child, depth);
+                }
+            }
+            _ => node.for_each_child(&mut |child| self.visit(child, depth)),
+        }
+    }
+
+    fn visit_extension_slots(&mut self, node: &Node, depth: usize) {
+        let (name, slots) = match node {
+            Node::BlockExtension(ext) => (ext.name, ext.slots),
+            Node::InlineExtension(ext) => (ext.name, ext.slots),
+            _ => return,
+        };
+        let Some(slots) = slots.and_then(|value| value.as_object()) else {
+            return;
+        };
+        let doc = self.doc;
+        let declared = doc
+            .extensions
+            .and_then(|value| value.as_array())
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find(|item| item["name"].as_str() == Some(name))
+            })
+            .and_then(|item| item["slots"].as_array());
+        for key in declared
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.as_str())
+        {
+            let Some(nodes) = slots.get(key).and_then(|value| {
+                serde_json::from_value::<Vec<crate::ast::owned::Node>>(value.clone()).ok()
+            }) else {
+                continue;
+            };
+            let arena = crate::Arena::new();
+            for node in &nodes {
+                self.visit(&node.in_arena(&arena), depth);
             }
         }
-        node.for_each_child(&mut |child| self.visit(child, depth + 1));
     }
 }
