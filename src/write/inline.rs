@@ -311,6 +311,14 @@ fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
         if ty(node) != "text" {
             return false;
         }
+        // A mark split from the smart punctuation behind it can pair in the bare form.
+        if text(node).ends_with(mark)
+            && nodes
+                .get(index + 1)
+                .is_some_and(|n| ty(n) == "smart_punctuation")
+        {
+            return true;
+        }
         let mut chars = text(node).chars().peekable();
         let mut previous = None;
         let next = nodes.get(index + 1).filter(|n| ty(*n) == "text");

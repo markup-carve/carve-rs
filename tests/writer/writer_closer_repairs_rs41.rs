@@ -39,7 +39,7 @@ fn a_closer_repair_gives_no_kind_in_the_group_rounds() {
     // Stage B keeps the first readback-safe candidate (C2-W-088).
     check(
         "{^{^^}{,^{^[,}^}{^]\\{}[^}^}\n",
-        "{^{^^}{,^\\{^\\[,}^}{^]{}[^}^}\n",
+        "{^{^^}{,^\\{^\\[,}^}{^]{}\\[^}^}\n",
     );
 }
 

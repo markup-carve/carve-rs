@@ -228,8 +228,16 @@ impl<'t> Check<'t> {
 
     /// Repairs after an unheld opener were inferred from a parse that still holds
     /// that opener. Let the verified comparison request them again if they remain.
+    /// A repair placed before the construct was reported, as a C2-W-125 row, stays.
     pub fn drop_repairs_behind_constructs(&mut self, group: Arr<'t>) {
         if !self.lone_kinds.is_empty() || self.constructs.len() != 1 || self.escapes.len() != 2 {
+            return;
+        }
+        if self.constructs.first().is_some_and(|&(node, at)| {
+            self.escapes
+                .last()
+                .is_some_and(|&(e, a)| id(e) == id(node) && a == at)
+        }) {
             return;
         }
         let mut order = HashMap::new();
@@ -991,17 +999,8 @@ fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
 }
 
 fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
-    let paired_owner = c
-        .owner
-        .is_some_and(|owner| matches!(ty(owner), "emphasis" | "strong"));
-    let paired_node = es
-        .get(i)
-        .is_some_and(|node| matches!(ty(*node), "emphasis" | "strong"));
-    if c.procedure == RepairProcedure::StageB
-        && !c.inline_context.text_note_in_list
-        && !paired_owner
-        && !paired_node
-    {
+    // C2-W-125 rows apply to emphasis and strong too; their other form is left to the candidate steps.
+    if c.procedure == RepairProcedure::StageB && !c.inline_context.text_note_in_list {
         if stage_b_table::repair(w, c, es, i) {
             return true;
         }
