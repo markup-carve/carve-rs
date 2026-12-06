@@ -513,14 +513,11 @@ fn root_edits(snapshot: &SourceSnapshot, written: &str) -> Result<Option<Vec<Sou
         else {
             return Ok(None);
         };
-        if original.as_bytes() != snapshot.source {
+        if !canonical_or_empty_source(&snapshot.source, original.as_bytes()) {
             return Ok(None);
         }
         let edits = line_edits(&snapshot.source, written.as_bytes());
-        if edits
-            .iter()
-            .any(|edit| edit.start_byte == 0 && edit.end_byte == snapshot.source.len())
-        {
+        if replaces_whole_nonempty_source(&edits, snapshot.source.len()) {
             return Ok(None);
         }
         return Ok(Some(edits));
@@ -551,6 +548,17 @@ fn root_edits(snapshot: &SourceSnapshot, written: &str) -> Result<Option<Vec<Sou
         }
     }
     Ok(Some(edits))
+}
+
+fn replaces_whole_nonempty_source(edits: &[SourceEdit], source_len: usize) -> bool {
+    source_len > 0
+        && edits
+            .iter()
+            .any(|edit| edit.start_byte == 0 && edit.end_byte == source_len)
+}
+
+fn canonical_or_empty_source(source: &[u8], canonical: &[u8]) -> bool {
+    source.is_empty() || source == canonical
 }
 
 /// Unique unchanged lines anchor separate byte islands. If there are no

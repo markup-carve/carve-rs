@@ -399,6 +399,9 @@ impl<'a> SequencePlan<'a> {
     }
 
     fn conflict(&self) -> Option<(Option<usize>, MergeConflictReason)> {
+        if let Some(gap) = self.unconsumed_gap() {
+            return Some((Some(gap), MergeConflictReason::ConcurrentSequenceEdit));
+        }
         if let Some(index) = self.ambiguous_deleted_span() {
             return Some((Some(index), MergeConflictReason::ConcurrentSequenceEdit));
         }
@@ -417,6 +420,21 @@ impl<'a> SequencePlan<'a> {
         }
         cross_gap_collision(&self.ours_gaps, &self.theirs_gaps)
             .map(|gap| (Some(gap), MergeConflictReason::IdentityCollision))
+    }
+
+    fn unconsumed_gap(&self) -> Option<usize> {
+        let visited: BTreeSet<_> = self.order.iter().copied().collect();
+        (1..=self.base.len()).find(|&gap| {
+            !visited.contains(&(gap - 1))
+                && (self
+                    .ours_gaps
+                    .get(gap)
+                    .is_some_and(|items| !items.is_empty())
+                    || self
+                        .theirs_gaps
+                        .get(gap)
+                        .is_some_and(|items| !items.is_empty()))
+        })
     }
 
     fn ambiguous_deleted_span(&self) -> Option<usize> {

@@ -355,6 +355,17 @@ fn source_patch_preserves_unedited_blocks_and_table_rows() {
 }
 
 #[test]
+fn source_patch_inserts_into_an_empty_document() {
+    let snapshot = api::SourceSnapshot::parse(b"", &Options::default()).unwrap();
+    let target = api::parse("a\n", &Options::default()).unwrap();
+    let result = api::create_source_patch(&snapshot, &target).unwrap();
+    let SourcePatchResult::Ready { patch, .. } = result else {
+        panic!("empty source insertion: {result:?}")
+    };
+    assert_eq!(api::apply_source_patch_text("", &patch).unwrap(), "a\n");
+}
+
+#[test]
 fn source_patch_inserts_a_root_block_without_rewriting_its_neighbor() {
     let source = "a\n";
     let target = tree("a\n\nb\n");
