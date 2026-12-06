@@ -364,7 +364,12 @@ fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
         name,
         "assessTablePreservation" | "renderWithTablePreservation"
     ) {
-        return super::options::from_json("render", None);
+        let target = req
+            .get("target")
+            .and_then(Value::as_str)
+            .and_then(super::PreservationTarget::from_name)
+            .ok_or_else(|| Error::option("target", "unsupported table target"))?;
+        return table_target_options(target, req);
     }
     let export = req
         .get("target")

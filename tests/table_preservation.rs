@@ -199,3 +199,42 @@ fn tables_inside_extension_slots_are_assessed() {
             .all(|finding| finding.path.starts_with("/children/0/slots/body/0"))
     );
 }
+
+#[test]
+fn json_combined_call_keeps_registered_extensions() {
+    let source = ":spoiler[inline]\n\n::: spoiler \"Hint\"\nAnswer.\n:::\n";
+    let options = serde_json::json!({"extensions": ["carve.spoilerBlock"]});
+    let render =
+        serde_json::json!({"call":"renderWithDiagnostics", "source":source, "options":options});
+    let combined = serde_json::json!({"call":"renderWithTablePreservation", "source":source,
+        "target":"html", "options":options});
+    let rendered: serde_json::Value =
+        serde_json::from_str(&api::json::call(&render.to_string())).unwrap();
+    let assessed: serde_json::Value =
+        serde_json::from_str(&api::json::call(&combined.to_string())).unwrap();
+    assert!(assessed.get("ok").is_some(), "{assessed}");
+    assert_eq!(assessed["ok"]["output"], rendered["ok"]["html"]);
+}
+
+#[test]
+fn json_combined_call_keeps_host_include_resolver() {
+    let resolver: carve::include::Resolver =
+        std::sync::Arc::new(|request: &carve::include::Request<'_>| {
+            Ok((b"included text\n".to_vec(), request.path.to_string()))
+        });
+    let request = serde_json::json!({"call":"renderWithTablePreservation",
+        "target":"html", "source":"{{ part.crv }}\n"});
+    let reply: serde_json::Value = serde_json::from_str(&api::json::call_with_includes(
+        &request.to_string(),
+        carve::include::Includes::new(resolver),
+    ))
+    .unwrap();
+    assert!(reply.get("ok").is_some(), "{reply}");
+    assert!(
+        reply["ok"]["output"]
+            .as_str()
+            .unwrap()
+            .contains("included text"),
+        "{reply}"
+    );
+}
