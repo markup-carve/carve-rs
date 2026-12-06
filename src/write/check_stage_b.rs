@@ -4,8 +4,8 @@ use super::{
     Check, N, Writer, change_form, children, closing_mark, escape_after, escape_at,
     escape_attribute_key, escape_before, escape_before_extension, escape_closer_before_brace,
     escape_in_content, escape_key_caret, escape_lone_bracket, escape_owner_mark, escape_text_note,
-    has_other_form, id, last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at,
-    ty, write_inlines,
+    has_other_form, id, is_escaped, last_text, lost_or_split, reads_on, s, scan_lone_brackets,
+    text, text_at, ty, write_inlines, written_texts_below,
 };
 use crate::view::V;
 
@@ -256,6 +256,16 @@ impl<'t> Repair<'_, 't> {
         change_form(self.check, self.node);
         true
     }
+}
+
+/// Whether a bare backtick of the text of `e` can open a code span.
+pub(super) fn opens_code_in_content<'t>(w: &Writer<'t>, c: &Check<'t>, e: N<'t>) -> bool {
+    written_texts_below(e).iter().any(|&t| {
+        text(t)
+            .bytes()
+            .enumerate()
+            .any(|(at, b)| b == b'`' && !is_escaped(w, c, t, at))
+    })
 }
 
 /// The bracket constructs below `node` (C2-W-088).
