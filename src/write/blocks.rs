@@ -11,8 +11,8 @@ use super::inline::{
     write_inlines,
 };
 use super::node::{
-    N, caption, children, classes, has, id, int, list, marker, marker_start, s, task, task_mark,
-    text, ty,
+    N, caption, children, classes, has, id, int, is_break, list, marker, marker_start, s, task,
+    task_mark, text, ty,
 };
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
 use super::table::{table_attribute, write_table};
@@ -840,7 +840,18 @@ fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flag
     if has(node, "short") {
         lose(w, node, Some("short"));
     }
-    let text = write_content(w, &refs(children(block)), flags);
+    let mut nodes = refs(children(block));
+    // C2-B-146, C2-W-117: content must stand on the caret line, so leading breaks are lost.
+    let first = nodes.iter().take_while(|n| is_break(Some(**n))).count();
+    for &lost in nodes.get(..first).unwrap_or(&[]) {
+        lose(w, lost, None);
+    }
+    if first == nodes.len() {
+        lose(w, node, None);
+        return;
+    }
+    nodes.drain(..first);
+    let text = write_content(w, &nodes, flags);
     if let Some(part) = w.caption_parts.get_mut(&id(block)) {
         part.text.clone_from(&text);
     }
