@@ -71,8 +71,10 @@ impl<'de> de::Deserializer<'de> for Value {
             }
             Self::Object(Map(mut entries)) => {
                 // A node's `type` goes first, so `Node` streams its fields without a buffer.
-                if let Some(at) = entries.iter().position(|(k, _)| k.as_str() == "type") {
-                    entries[..=at].rotate_right(1);
+                if let Some(at) = entries.iter().position(|(k, _)| k.as_str() == "type")
+                    && let Some(head) = entries.get_mut(..=at)
+                {
+                    head.rotate_right(1);
                 }
                 visitor.visit_map(de::value::MapDeserializer::new(entries.into_iter()))
             }
@@ -182,10 +184,37 @@ impl<'de> Visitor<'de> for ValueVisitor {
     }
 
     fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
-        let mut entries = Map::new();
-        while let Some((key, value)) = map.next_entry::<String, Value>()? {
-            entries.insert(key.into(), value);
+        let mut entries = Map::with_capacity(map.size_hint().unwrap_or(0));
+        while let Some(key) = map.next_key_seed(KeySeed)? {
+            entries.insert(key, map.next_value()?);
         }
         Ok(Value::Object(entries))
+    }
+}
+
+/// Reads an object key: a borrowed name is interned, an owned one is kept as is.
+pub(crate) struct KeySeed;
+
+impl<'de> de::DeserializeSeed<'de> for KeySeed {
+    type Value = Key;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Key, D::Error> {
+        deserializer.deserialize_identifier(self)
+    }
+}
+
+impl Visitor<'_> for KeySeed {
+    type Value = Key;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("an object key")
+    }
+
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Key, E> {
+        Ok(Key::of(v))
+    }
+
+    fn visit_string<E: de::Error>(self, v: String) -> Result<Key, E> {
+        Ok(Key(Cow::Owned(v)))
     }
 }
