@@ -7,6 +7,7 @@ mod common;
 mod holds;
 mod html_import_5353;
 mod html_import_alt_list_marker_7523;
+mod html_import_cell_text_join_7723;
 mod html_import_checkbox_case_7099;
 mod html_import_content_space_7243;
 mod html_import_figure_depth_5188;
@@ -21,4 +22,5 @@ mod import_line_block_line_feed_7411;
 mod import_line_block_nbsp_line_feed_7424;
 mod reference_attrs_7441;
 
+mod shared_fixture_refusal_losses;
 mod shared_fixtures;

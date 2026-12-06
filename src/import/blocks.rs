@@ -1,9 +1,10 @@
 //! Blocks of HTML to block nodes (C2-M-011 to C2-M-043, C2-M-059 to C2-M-064).
 
-use super::alt::{is_block_image, is_wrapped_image, join_alt_lines};
+use super::alt::{is_block_image, is_wrapped_image};
 use super::attrs::{
     self, Attrs, Mapped, Treatment, class_list, dropped_attribute, is_carrier, is_raw_span,
 };
+use super::cell_breaks::flatten_breaks;
 use super::dom::{Id, Kind};
 use super::figure_repair::FIGURE_ORIGIN;
 use super::inline::{
@@ -2642,52 +2643,6 @@ fn percent_width(value: &str) -> Option<f64> {
     }
     let value: f64 = text.parse().ok()?;
     (value > 0.0 && value <= 100.0).then_some(value / 100.0)
-}
-
-/// C2-M-038: breaks in a cell become spaces, through every inline container.
-fn flatten_breaks(children: &mut [Value], dropped: &mut Vec<Value>) -> bool {
-    let mut changed = false;
-    // Groups in carve-js order: each group front to back, nested groups last in, first out.
-    let mut pending: Vec<&mut [Value]> = vec![children];
-    while let Some(group) = pending.pop() {
-        for child in group.iter_mut() {
-            match ty(child) {
-                "soft_break" | "hard_break" => {
-                    let text = obj! { "type" => "text", "value" => " " };
-                    dropped.push(std::mem::replace(child, text));
-                    changed = true;
-                }
-                "ruby" => {
-                    for pair in child
-                        .get_mut("pairs")
-                        .and_then(Value::as_array_mut)
-                        .into_iter()
-                        .flatten()
-                    {
-                        // carve-js pushes `base`, then `annotation`; the sorted keys come the other way.
-                        if let Some(m) = pair.as_object_mut() {
-                            let mut parts: Vec<(&super::value::Key, &mut Value)> = m
-                                .iter_mut()
-                                .filter(|(k, _)| k.as_str() == "base" || k.as_str() == "annotation")
-                                .collect();
-                            parts.reverse();
-                            for (_, v) in parts {
-                                pending.extend(v.as_array_mut().map(Vec::as_mut_slice));
-                            }
-                        }
-                    }
-                }
-                "citation_group" => {}
-                "image" => changed |= join_alt_lines(child),
-                _ => {
-                    if let Some(list) = child.get_mut("children").and_then(Value::as_array_mut) {
-                        pending.push(list.as_mut_slice());
-                    }
-                }
-            }
-        }
-    }
-    changed
 }
 
 /// The `href` of the first link of each key in `keys`, as resolution gave it.
