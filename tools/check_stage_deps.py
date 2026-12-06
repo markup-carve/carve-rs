@@ -21,7 +21,9 @@ def main() -> int:
             number = source.count("\n", 0, match.start()) + 1
             failures.append(f"{path.relative_to(ROOT.parent.parent)}:{number}: grouped block import")
     for path in [*sorted((SOURCE / "write").rglob("*.rs")), SOURCE / "view.rs"]:
-        source = path.read_text().split("#[cfg(test)]", 1)[0]
+        source = path.read_text()
+        if path.name == "mod.rs" and path.parent.name == "write":
+            source = source.split("#[cfg(test)]\nmod authored_fallback_test", 1)[0]
         for number, line in enumerate(source.splitlines(), 1):
             if re.search(r"\bimport\s*::|\buse\s+crate\s*::\s*import\s*;", line):
                 failures.append(f"{path.relative_to(SOURCE.parent)}:{number}: importer dependency")
