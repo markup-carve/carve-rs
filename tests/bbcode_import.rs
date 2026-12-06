@@ -1,5 +1,29 @@
 use carve::api::{self, Error, ImportFormat, ImportOptions};
 
+fn semantic_tree(tree: &api::Tree) -> serde_json::Value {
+    fn remove_positions(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                for key in ["pos", "srcByteLength", "stages"] {
+                    fields.remove(key);
+                }
+                for child in fields.values_mut() {
+                    remove_positions(child);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for child in items {
+                    remove_positions(child);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut value = serde_json::from_str(&api::encode_tree(tree)).unwrap();
+    remove_positions(&mut value);
+    value
+}
+
 fn import(input: &str) -> api::Imported {
     let mut options = ImportOptions::default();
     options.from = ImportFormat::Bbcode;
@@ -154,4 +178,36 @@ fn discarded_container_content_and_metadata_are_reported() {
     assert!(youtube.source.contains("watch?v=abc"), "{}", youtube.source);
     let list = import("[list=foo][*]a[/list]");
     assert!(list.source.starts_with("- a"), "{}", list.source);
+}
+
+#[test]
+fn one_thousand_loss_free_tag_variants_read_back() {
+    let mut checked = 0;
+    for tag in ["b", "i", "u", "s"] {
+        for depth in 1..=5 {
+            for number in 0..50 {
+                let input = format!(
+                    "{}value {number}{}",
+                    format!("[{tag}]").repeat(depth),
+                    format!("[/{tag}]").repeat(depth),
+                );
+                let imported = import(&input);
+                assert!(
+                    imported
+                        .diagnostics
+                        .iter()
+                        .all(|entry| entry.channel.as_str() != "render-loss"),
+                    "{input}"
+                );
+                let readback = api::parse(&imported.source, &api::Options::default()).unwrap();
+                assert_eq!(
+                    semantic_tree(&readback),
+                    semantic_tree(&imported.tree),
+                    "{input}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 1_000);
 }
