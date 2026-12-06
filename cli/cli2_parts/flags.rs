@@ -104,8 +104,8 @@ fn parse_special_flag(
         return Ok(true);
     }
     match arg {
-        "--llms" if command == "lint" => {
-            parsed.values.insert("llms".into(), json!(true));
+        "--llms" | "--no-llms" if command == "lint" => {
+            parsed.values.insert("llms".into(), json!(arg == "--llms"));
         }
         "-o" if ["render", "fmt", "import", "flatten"].contains(&command) => {
             *at += 1;

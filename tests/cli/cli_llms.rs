@@ -57,3 +57,15 @@ fn compact_lint_summary_rejects_incompatible_modes() {
         assert!(stderr.contains("carve[usage]"), "{flag}: {stderr}");
     }
 }
+
+#[test]
+fn negative_switch_overrides_the_compact_lint_mode() {
+    assert_eq!(
+        run("Plain text.\n", &["--no-llms"]),
+        (0, String::new(), String::new())
+    );
+    assert_eq!(
+        run("Plain text.\n", &["--no-llms", "--llms"]),
+        (0, "No lint findings.\n".into(), String::new())
+    );
+}
