@@ -153,6 +153,7 @@ impl<'t> StageB<'_, 't, '_> {
             }
         }
         super::check::drop_early_trials(bare);
+        super::check::drop_dependent_trials(bare);
         bare.constructs
             .retain(|(node, at)| !bare.read_on.contains(&(id(*node), *at)));
         repair_bracket_content(self.w, bare, self.group);
@@ -216,7 +217,7 @@ impl<'t> StageB<'_, 't, '_> {
         let bulk = SavedGroup::new(self.w, self.group);
         let bulk_losses = self.w.sp.losses.len();
         original.restore(self.w, losses, self.group);
-        self.apply_fallback(bare, verified, &choices);
+        self.apply_fallback(verified, &choices);
         self.write();
         if !self.may_parse() {
             return;
@@ -257,7 +258,7 @@ impl<'t> StageB<'_, 't, '_> {
         );
     }
 
-    fn apply_fallback(&mut self, bare: &Check<'t>, verified: &Check<'t>, choices: &Choices<'t>) {
+    fn apply_fallback(&mut self, verified: &Check<'t>, choices: &Choices<'t>) {
         let mut offsets = HashSet::new();
         let collapsed = collapsed_reference_texts(self.group);
         for (node, at) in choices
@@ -284,11 +285,6 @@ impl<'t> StageB<'_, 't, '_> {
             }
             if offsets.insert((id(*node), *at)) {
                 self.w.add_escape(*node, *at);
-            }
-        }
-        for node in &bare.forms {
-            if !repaired_bracket_below(bare, *node) {
-                self.w.add_form(id(*node));
             }
         }
         drop_case_eight_carets(self.w, self.group);
