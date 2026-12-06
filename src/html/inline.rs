@@ -1128,41 +1128,59 @@ fn push_definition_attrs(el: &mut El<'_>, def: Option<&crate::resolve::files::Li
 
 /// C2-H-139: an attribute block as text, in the fixed order, unescaped.
 fn block_text(attrs: Option<&Attrs>, lang: Option<&str>) -> String {
-    let mut parts = Vec::new();
+    let mut out = String::new();
+    let part = |out: &mut String, sigil: &str, text: &str| {
+        out.push(if out.is_empty() { '{' } else { ' ' });
+        out.push_str(sigil);
+        out.push_str(text);
+    };
     if let Some(a) = attrs {
         if let Some(id) = &a.id {
-            parts.push(format!("#{id}"));
+            part(&mut out, "#", id);
         }
-        parts.extend(a.classes.iter().map(|c| format!(".{c}")));
+        for c in a.classes {
+            part(&mut out, ".", c);
+        }
     }
     if let Some(l) = lang {
-        parts.push(format!(":{l}"));
+        part(&mut out, ":", l);
     }
-    if let Some(a) = attrs {
-        for (k, v) in a.key_values {
-            if v.is_empty() {
-                parts.push((*k).to_string());
-            } else {
-                parts.push(format!("{k}={}", bare_or_quoted(v)));
-            }
+    for (k, v) in attrs.map_or(&[][..], |a| a.key_values) {
+        part(&mut out, "", k);
+        if !v.is_empty() {
+            out.push('=');
+            push_bare_or_quoted(v, &mut out);
         }
     }
-    if parts.is_empty() {
-        return String::new();
+    if !out.is_empty() {
+        out.push('}');
     }
-    format!("{{{}}}", parts.join(" "))
+    out
 }
 
 pub(crate) fn bare_or_quoted(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    push_bare_or_quoted(v, &mut out);
+    out
+}
+
+fn push_bare_or_quoted(v: &str, out: &mut String) {
     // Match the model's whitespace trigger: ECMAScript \s includes FEFF but excludes NEL.
-    if v.chars().any(|c| {
+    if !v.chars().any(|c| {
         (c.is_whitespace() && c != '\u{0085}')
             || matches!(c, '\u{feff}' | '"' | '\'' | '\\' | '|' | '}')
     }) {
-        format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
-    } else {
-        v.to_string()
+        out.push_str(v);
+        return;
     }
+    out.push('"');
+    for c in v.chars() {
+        if matches!(c, '\\' | '"') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
 }
 
 #[cfg(test)]

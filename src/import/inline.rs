@@ -1553,7 +1553,8 @@ impl Cx {
         }
         let safe = self.resolved_url(reference.as_ref(), safe);
         let plain_form = reference.as_ref().is_some_and(|(key, form)| {
-            own_free(&own) && self.plain_reference_form(key, form, Label::Inlines(&children))
+            super::ref_attrs::own_free(&own)
+                && self.plain_reference_form(key, form, Label::Inlines(&children))
         });
         let mut m = node("link");
         m.insert("children".into(), Value::Array(children));
@@ -1578,7 +1579,7 @@ impl Cx {
             }
         }
         own.apply(&mut m);
-        mark_given(&mut m, given);
+        super::ref_attrs::mark_given(&mut m, given);
         with_destination(Value::Object(m))
     }
 
@@ -1598,7 +1599,8 @@ impl Cx {
         }
         let safe = self.resolved_url(reference.as_ref(), safe);
         let plain_form = reference.as_ref().is_some_and(|(key, form)| {
-            own_free(&own) && self.plain_reference_form(key, form, Label::Text(alt.as_deref()))
+            super::ref_attrs::own_free(&own)
+                && self.plain_reference_form(key, form, Label::Text(alt.as_deref()))
         });
         // C2-M-050: an absent `src` keeps the image; only a denied one falls back to its alt text (C2-M-051).
         if present && safe.is_none() && reference.is_none() {
@@ -1630,7 +1632,7 @@ impl Cx {
             m.insert("longDescription".into(), arr![paragraph(vec![link])]);
         }
         own.apply(&mut m);
-        mark_given(&mut m, given);
+        super::ref_attrs::mark_given(&mut m, given);
         vec![Value::Object(m)]
     }
 
@@ -2276,17 +2278,6 @@ fn suffixed(id: &str, stem: &str) -> bool {
             && part.bytes().all(|b| b.is_ascii_digit())
             && part.parse::<u64>().is_ok_and(|n| n > 1)
     })
-}
-
-/// A reference with an attribute block of its own can read back as a span (C2-H-185), so it is probed.
-fn own_free(own: &super::attrs::Mapped) -> bool {
-    own.attrs.is_empty() && own.lang.is_none() && own.dir.is_none()
-}
-
-fn mark_given(m: &mut Map, given: Option<usize>) {
-    if let Some(index) = given {
-        m.insert(super::ref_attrs::GIVEN.into(), index.into());
-    }
 }
 
 const LINK_FORMS: &[&str] = &["data-carve-ref", "data-carve-autolink", "data-carve-xref"];

@@ -289,3 +289,15 @@ fn give_back(map: &mut Map, read: &DefinitionAttrs) {
         map.insert("lang".into(), lang.clone().into());
     }
 }
+
+/// A reference with an attribute block of its own can read back as a span (C2-H-185), so it is probed.
+pub(super) fn own_free(own: &Mapped) -> bool {
+    own.attrs.is_empty() && own.lang.is_none() && own.dir.is_none()
+}
+
+/// Records on an imported link or image what its definition gave it, for `restore_unheld`.
+pub(super) fn mark_given(m: &mut Map, given: Option<usize>) {
+    if let Some(index) = given {
+        m.insert(GIVEN.into(), index.into());
+    }
+}
