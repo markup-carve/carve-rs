@@ -208,7 +208,7 @@ impl<'t> Check<'t> {
     /// Repairs after an unheld opener were inferred from a parse that still holds
     /// that opener. Let the verified comparison request them again if they remain.
     pub fn drop_repairs_behind_constructs(&mut self, group: Arr<'t>) {
-        if self.constructs.is_empty() || self.escapes.is_empty() {
+        if self.constructs.len() != 1 || self.escapes.len() != 2 {
             return;
         }
         let mut order = HashMap::new();
