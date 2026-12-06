@@ -1,0 +1,58 @@
+name: semver
+
+# A public item removed or changed fails a pull request unless it carries the
+# `semver-breaking` label (an approved break with a migration note). Pushes to
+# main report the change against the last release. cargo-semver-checks treats
+# items under #[doc(hidden)] as not public.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Compare what a downstream build sees, not the engine modules the tests reach.
+  CARVE_PUBLIC_ONLY: "1"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semver:
+    name: Public API semver
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-semver-checks
+      - name: Against the base of the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'semver-breaking') }}
+        run: |
+          if cargo semver-checks check-release --baseline-rev "$BASE" --release-type patch; then
+            exit 0
+          fi
+          if [ "$APPROVED" = "true" ]; then
+            echo "::warning::Public API break approved by the semver-breaking label."
+            exit 0
+          fi
+          echo "::error::Public API break. Add the semver-breaking label only for an approved break, with a migration note."
+          exit 1
+      - name: Against the last release
+        if: github.event_name != 'pull_request'
+        run: |
+          tag=$(git describe --tags --abbrev=0)
+          cargo semver-checks check-release --baseline-rev "$tag" --release-type patch \
+            || echo "::warning::The public API breaks against $tag; the next release cannot be a patch release."
