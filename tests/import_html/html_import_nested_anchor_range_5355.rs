@@ -136,3 +136,16 @@ fn implicitly_closed_cell_does_not_link_a_later_unrelated_anchor() {
     let range = dropped.range.as_ref().expect("source range");
     assert!(range.end_offset < html.find("<a href=/v>").unwrap());
 }
+
+#[test]
+fn ignored_cell_end_inside_template_keeps_outer_anchor_open() {
+    let html = "<p><a href=/u onclick=x>before<table><tr><td><template></td></template><a href=/v>inside</a></td></tr></table>after</a></p>";
+    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+    let dropped = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-attribute-dropped")
+        .expect("dropped onclick");
+    let range = dropped.range.as_ref().expect("source range");
+    assert_eq!(range.end_offset, html.rfind("</a>").unwrap() + 4);
+}

@@ -53,6 +53,27 @@ impl Open {
         }
     }
 
+    fn peek(&self, name: &LocalName) -> Option<Id> {
+        self.recent
+            .iter()
+            .rev()
+            .find(|(_, candidate)| candidate == name)
+            .map(|(id, _)| *id)
+            .or_else(|| self.older.get(name)?.last().copied())
+    }
+
+    fn has_newer_masking_scope(&self, nodes: &[Node], marker: Id) -> bool {
+        let is_masking = |id: Id| {
+            id > marker
+                && matches!(nodes.get(id).map(|node| &node.data), Some(Built::Element { name, .. }) if name.ns == ns!(html) && matches!(name.local.as_ref(), "template" | "select"))
+        };
+        self.recent.iter().any(|(id, _)| is_masking(*id))
+            || [local_name!("template"), local_name!("select")]
+                .into_iter()
+                .filter_map(|name| self.older.get(&name))
+                .any(|ids| ids.iter().any(|id| is_masking(*id)))
+    }
+
     fn last_html_anchor(&self, nodes: &[Node]) -> Option<Id> {
         let is_html_anchor = |id: Id| matches!(nodes.get(id).map(|node| &node.data), Some(Built::Element { name, .. }) if name.ns == ns!(html) && name.local == local_name!("a"));
         self.recent
@@ -735,6 +756,19 @@ impl Located {
     }
 
     fn close_named(&self, name: &LocalName, end: usize) {
+        if matches!(
+            name.as_ref(),
+            "applet" | "marquee" | "object" | "template" | "caption" | "td" | "th"
+        ) {
+            let open = self.t.open.borrow();
+            let nodes = self.tb.sink.nodes.borrow();
+            if let Some(marker) = open.peek(name)
+                && matches!(nodes.get(marker).map(|node| &node.data), Some(Built::Element { name, .. }) if is_formatting_marker(name))
+                && open.has_newer_masking_scope(&nodes, marker)
+            {
+                return;
+            }
+        }
         let Some(k) = self.t.open.borrow_mut().pop(name) else {
             return;
         };
