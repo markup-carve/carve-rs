@@ -18,17 +18,8 @@ pub fn with_text_typography<T>(
     quotes: Option<&QuoteGlyphs>,
     run: impl FnOnce() -> T,
 ) -> T {
-    struct Restore(Option<QuoteGlyphs>, bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let outer = self.0.take();
-            TEXT_QUOTES.with(|t| *t.borrow_mut() = outer);
-            TEXT_SMART.with(|t| *t.borrow_mut() = self.1);
-        }
-    }
-    let outer = TEXT_QUOTES.with(|t| t.replace(if smart { quotes.cloned() } else { None }));
-    let outer_smart = TEXT_SMART.with(|t| t.replace(smart));
-    let _restore = Restore(outer, outer_smart);
+    let _quotes = crate::scoped::replace(&TEXT_QUOTES, if smart { quotes.cloned() } else { None });
+    let _smart = crate::scoped::replace(&TEXT_SMART, smart);
     run()
 }
 

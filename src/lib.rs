@@ -95,6 +95,7 @@ pub mod reader;
 mod render_service;
 #[doc(hidden)]
 pub mod resolve;
+mod scoped;
 pub(crate) mod shared_value;
 pub mod snippet;
 mod social;

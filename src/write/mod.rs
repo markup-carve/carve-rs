@@ -1614,9 +1614,10 @@ fn formats_to_itself(source: &str, settings: &Settings) -> bool {
         source: Some(source.to_string()),
         ..settings.clone()
     };
-    CHECKING_FIXED_POINT.with(|c| c.set(true));
-    let (again, losses) = format_tree(&doc, Some(source), &check);
-    CHECKING_FIXED_POINT.with(|c| c.set(false));
+    let (again, losses) = {
+        let _checking = crate::scoped::set(&CHECKING_FIXED_POINT, true);
+        format_tree(&doc, Some(source), &check)
+    };
     !has_loss(&losses) && again == source
 }
 
