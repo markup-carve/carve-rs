@@ -13,7 +13,7 @@ fn fail(category: &str, message: impl std::fmt::Display) -> i32 {
     eprintln!("carve[{category}]: {message}");
     if matches!(
         category,
-        "render-loss" | "writer-refused" | "import-tree-invalid"
+        "render-loss" | "writer-refused" | "import-tree-invalid" | "merge-conflict"
     ) {
         1
     } else {
@@ -55,6 +55,7 @@ fn parse(arguments: &[String]) -> Result<Args, String> {
         "lint",
         "fix",
         "flatten",
+        "merge",
     ];
     let command = arguments
         .first()
@@ -106,6 +107,9 @@ fn parse_special_flag(
     match arg {
         "--llms" | "--no-llms" if command == "lint" => {
             parsed.values.insert("llms".into(), json!(arg == "--llms"));
+        }
+        "--json" if command == "merge" => {
+            parsed.values.insert("json".into(), json!(true));
         }
         "-o" if ["render", "fmt", "import", "flatten"].contains(&command) => {
             *at += 1;
@@ -277,6 +281,12 @@ fn enum_flag_value(name: &str, input: &str, row: &Value) -> bool {
     }
 }
 fn validate_args(parsed: &Args) -> Result<(), String> {
+    if parsed.command == "merge" {
+        if parsed.files.len() != 3 || parsed.files.iter().any(|file| file == "-") {
+            return Err("merge requires exactly three file paths: BASE OURS THEIRS".into());
+        }
+        return Ok(());
+    }
     if parsed.command == "ast"
         && str_value(parsed, "view") == Some("render")
         && yes(parsed, "envelope")

@@ -31,6 +31,8 @@
 //! | `decodeTree`, `validateTree` | [`decode_tree`], [`validate_tree`] |
 //! | `migrateTree` | [`migrate_tree`] |
 //! | `diffTree`, `applyPatch` | [`diff_tree`], [`apply_patch`] |
+//! | `mergeTree` | [`merge_tree`], [`merge_tree_with`] |
+//! | `createSourcePatch`, `applySourcePatch`, `formatSourcePatch` | [`create_source_patch`], [`apply_source_patch`], [`format_source_patch`] |
 //! | `renderDiff` | [`render_diff`], [`Carve::render_diff`] |
 //! | `sourceFingerprint`, `treeFingerprint` | [`source_fingerprint`], [`tree_fingerprint`] |
 //! | `headingId` | [`heading_id`] |
@@ -49,6 +51,7 @@ pub mod incremental;
 mod info;
 pub mod json;
 pub(crate) mod layout;
+mod merge;
 mod migrate;
 mod options;
 mod patch;
@@ -59,6 +62,7 @@ mod record_code;
 mod record_codes;
 mod render_diff;
 pub(crate) mod render_view;
+mod source_patch;
 pub use render_diff::render_diff;
 pub use render_view::{OriginKind, RenderNodeIndex, RenderOrigin, RenderView, render_view};
 pub(crate) mod standard;
@@ -120,6 +124,7 @@ pub use incremental::{
 pub use info::{
     NODE_TYPES, NodeTypes, Position, SPEC_VERSION, SpecVersion, VERSION, heading_id, position_of,
 };
+pub use merge::{MergeConflict, MergeConflictReason, MergeResult, merge_tree, merge_tree_with};
 pub use migrate::{MigrateOptions, Migrated, migrate_tree};
 pub use patch::{PatchOptions, apply_patch, diff_tree, source_fingerprint, tree_fingerprint};
 pub use prepared_lint::{LintArgument, PreparedLint, prepare_lint};
@@ -127,6 +132,10 @@ pub use record::{Assessment, Entry, IncludedBy, Range};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
 pub use record_code::RecordCode;
 pub use record_codes::DiagnosticCode;
+pub use source_patch::{
+    SourceEdit, SourcePatch, SourcePatchDiagnostic, SourcePatchResult, SourceSnapshot,
+    apply_source_patch, apply_source_patch_text, create_source_patch, format_source_patch,
+};
 pub use stream::{StreamOutcome, try_render_html_streaming};
 pub use streaming::{StreamingSession, StreamingSnapshot};
 pub use tree_read::{

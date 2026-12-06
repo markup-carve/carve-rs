@@ -65,6 +65,18 @@ pub enum Error {
         /// Why the patch could not be applied.
         reason: String,
     },
+    /// `CarveSourcePatchError`: a stale source or malformed version 2 edit.
+    SourcePatch {
+        /// RFC 6901 pointer into the patch, empty for stale source.
+        path: String,
+        /// Stable refusal reason.
+        reason: String,
+    },
+    /// `CarveMergeError`: an internally inconsistent merge state.
+    Merge {
+        /// Why the operation could not complete.
+        reason: String,
+    },
     /// `CarveExportError`: an export lost something under `strict_losses`;
     /// the losses with their positions.
     Export {
@@ -108,6 +120,8 @@ impl Error {
             Self::ImportInput { .. } => "ImportInputError",
             Self::ImportLimit | Self::ImportDepthLimit => "ImportLimitError",
             Self::Patch { .. } => "CarvePatchError",
+            Self::SourcePatch { .. } => "CarveSourcePatchError",
+            Self::Merge { .. } => "CarveMergeError",
             Self::Export { .. } | Self::ExportCapped { .. } => "CarveExportError",
         }
     }
@@ -120,6 +134,7 @@ impl Error {
             Self::Input { .. } => "input-invalid",
             Self::Render { .. } | Self::Export { .. } | Self::ExportCapped { .. } => "render-loss",
             Self::Tree(_) | Self::Layout { .. } | Self::Patch { .. } => "ast-json-invalid",
+            Self::SourcePatch { .. } | Self::Merge { .. } => "ast-json-invalid",
             Self::Write { .. } => "writer-refused",
             Self::ImportInput { .. } | Self::ImportLimit | Self::ImportDepthLimit => {
                 "import-input-invalid"
@@ -147,6 +162,7 @@ impl Error {
             }
             Self::Tree(TreeError::Json(_)) => Some(String::new()),
             Self::Patch { path, .. }
+            | Self::SourcePatch { path, .. }
             | Self::Layout { path, .. }
             | Self::Tree(
                 TreeError::Schema { path, .. }
@@ -180,7 +196,9 @@ impl std::fmt::Display for Error {
             ),
             Self::Render { codes } => write!(f, "the render lost content: {}", codes.join(", ")),
             Self::Tree(e) => write!(f, "{e}"),
-            Self::Layout { path, reason } | Self::Patch { path, reason } => {
+            Self::Layout { path, reason }
+            | Self::Patch { path, reason }
+            | Self::SourcePatch { path, reason } => {
                 write!(f, "{}: {reason}", if path.is_empty() { "/" } else { path })
             }
             Self::Write {
@@ -189,6 +207,7 @@ impl std::fmt::Display for Error {
             Self::ImportInput { message } => write!(f, "{message}"),
             Self::ImportLimit => write!(f, "HTML import nodes limit exceeded"),
             Self::ImportDepthLimit => write!(f, "HTML import depth limit exceeded"),
+            Self::Merge { reason } => write!(f, "merge: {reason}"),
             Self::Export { diagnostics } => export_lost(f, diagnostics, 0),
             Self::ExportCapped {
                 diagnostics,

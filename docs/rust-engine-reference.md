@@ -42,6 +42,10 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `migrateTree` | `api::migrate_tree(&Value, &MigrateOptions)` returns `Migrated { tree, envelope, diagnostics, layout }` (C2-A-178 to C2-A-180) | available |
 | `positionOf` | `api::position_of(input, offset) -> Result<Position, Error>` (C2-T-041) | available |
 | `diffTree`, `applyPatch` | `api::diff_tree(&Tree, &Tree) -> Vec<Value>`, `api::apply_patch(&Tree, &[Value], PatchOptions) -> Result<Tree, Error>`; `PatchOptions::read.extensions` registers declarations for the result reader | available |
+| `mergeTree` | `api::merge_tree(&Tree, &Tree, &Tree) -> Result<MergeResult, Error>`; `merge_tree_with` accepts tree reader declarations. `MergeResult` carries either a position-free tree or typed structural conflicts | available |
+| `createSourcePatch` | `SourceSnapshot::parse(source, &Options)` retains one source and layout; `api::create_source_patch(&SourceSnapshot, &Tree)` returns a verified `SourcePatchResult` | available |
+| `applySourcePatch` | `api::apply_source_patch(&[u8], &SourcePatch)` returns bytes; `apply_source_patch_text(&str, &SourcePatch)` returns text. Version 2 patches use SHA-256 and ordered UTF-8 byte edits | available |
+| `formatSourcePatch` | `api::format_source_patch(&[u8], &FormatOptions)` gives a patch whose application equals `Carve::format` output | available |
 | `renderDiff` | `api::render_diff(&Tree, &Tree, &Options) -> Result<String, Error>`; `Carve::render_diff` uses registered host renderers | available |
 | `sourceFingerprint`, `treeFingerprint` | `api::source_fingerprint(&[u8])`, `api::tree_fingerprint(&Tree)`: `sha256:` and the hex SHA-256 of the source or of `encode_tree` | available |
 | `headingId` | `api::heading_id(text, HeadingIds) -> Option<String>`: the generated id without the duplicate suffix, `None` under `off` | available |
@@ -176,6 +180,8 @@ Every call returns `api::Error`. Its variants are the library errors of C2-T-040
 | `ImportInput` | `ImportInputError` | `import-input-invalid` | 2 |
 | `ImportLimit`, `ImportDepthLimit` | `ImportLimitError` | `import-input-invalid` | 2 |
 | `Patch` | `CarvePatchError` | `ast-json-invalid` | 2 |
+| `SourcePatch` | `CarveSourcePatchError` | `ast-json-invalid` | 2 |
+| `Merge` | `CarveMergeError` | `ast-json-invalid` | 2 |
 | `Export`, `ExportCapped` | `CarveExportError` | `render-loss` | 1 |
 | `Layout` | `CarveLayoutError` | `ast-json-invalid` | 2 |
 | `Unsupported` | `CarveOptionError` | `usage` | 2 |
@@ -436,7 +442,7 @@ The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1
 | `bbcode_to_carve`, `migrate_bbcode` | gone: BBCode import stays in carve-js |
 | `create_ast_patch`, `apply_ast_patch`, `ast_patch_to_json`, `ast_patch_from_json` | `api::diff_tree`, `api::apply_patch` (C2-T-043, C2-T-044): patches are JSON values in the 0.2 form, so a 0.1 patch is not read |
 | `create_reversible_ast_patch`, `apply_reversible_ast_patch` | gone: 0.2 has no reversible patch |
-| `merge_ast`, `merge_ast_with_resolver` | gone: no merge API in 0.2 |
+| `merge_ast`, `merge_ast_with_resolver` | `api::merge_tree` returns a typed `MergeResult`; inspect conflicts and supply an edited tree for a second call instead of passing a resolver callback |
 | `parse_snapshot`, `parse_snapshot_with_identity`, `parse_snapshot_with_prior_tree`, `reparse` | same names in `api` and at the crate root: the snapshots hold 0.2 trees |
 | `try_render_html_streaming` | same name in `api` and at the crate root |
 | `to_prosemirror`, `from_prosemirror`, `from_prosemirror_with_report` | `api::prosemirror` (the kit's 0.2 schema; see the ProseMirror section) |

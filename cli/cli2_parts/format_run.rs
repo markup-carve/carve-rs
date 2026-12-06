@@ -370,7 +370,11 @@ fn tree_if_needed(
 
 /// The usage line and the flags `data/cli.json` gives the command.
 fn help(command: &str) -> String {
-    let mut out = format!("Usage: carve {command} [FLAG...] [FILE...]\n");
+    let mut out = if command == "merge" {
+        "Usage: carve merge [--json] BASE OURS THEIRS\n".to_string()
+    } else {
+        format!("Usage: carve {command} [FLAG...] [FILE...]\n")
+    };
     let command = if command == "fix" { "lint" } else { command };
     let mut flags = Vec::new();
     for row in flag_rows() {
@@ -428,6 +432,7 @@ fn top_level_help() -> &'static str {
         "  lint         Check Carve source\n",
         "  fix          Apply lint fixes\n",
         "  flatten      Expand includes\n",
+        "  merge        Merge three Carve documents\n",
         "  region       Report a named region's lines\n",
         "  call         Call the JSON API\n\n",
         "Use carve COMMAND --help for command flags.\n",
@@ -455,6 +460,9 @@ pub fn run(arguments: &[String]) -> i32 {
     if args.help {
         print!("{}", help(&args.command));
         return 0;
+    }
+    if args.command == "merge" {
+        return run_merge(&args);
     }
     if let Some(source) = str_value(&args, "directory") {
         return run_directory(&args, source);
@@ -493,6 +501,48 @@ pub fn run(arguments: &[String]) -> i32 {
         &reports.diagnostics,
         &reports.llms,
     )
+}
+
+fn run_merge(args: &Args) -> i32 {
+    let mut trees = Vec::with_capacity(3);
+    for path in &args.files {
+        let bytes = match read(path) { Ok(bytes) => bytes, Err(code) => return code };
+        let tree = match api::parse(bytes.as_slice(), &Options::default()) {
+            Ok(tree) => tree,
+            Err(error) => return api_fail(error),
+        };
+        trees.push(tree);
+    }
+    let merged = match api::merge_tree(&trees[0], &trees[1], &trees[2]) {
+        Ok(result) => result,
+        Err(error) => return api_fail(error),
+    };
+    match merged {
+        api::MergeResult::Merged(tree) => run_merged_tree(&tree, yes(args, "json")),
+        api::MergeResult::Conflicted(conflicts) => {
+            if yes(args, "json") {
+                let result = json!({"status":"conflicted", "tree":null, "conflicts":conflicts});
+                if let Err(code) = output(&format!("{result}\n")) { return code; }
+            }
+            fail("merge-conflict", format!("{} structural conflict(s)", conflicts.len()))
+        }
+    }
+}
+
+fn run_merged_tree(tree: &api::Tree, json_mode: bool) -> i32 {
+    if json_mode {
+        let encoded: Value = match serde_json::from_str(&api::encode_tree(tree)) {
+            Ok(value) => value,
+            Err(error) => return fail("ast-json-invalid", error),
+        };
+        let result = json!({"status":"merged", "tree":encoded, "conflicts":[]});
+        return output(&format!("{result}\n")).err().unwrap_or(0);
+    }
+    let source = match Carve::default().write(tree, &WriteOptions::default()) {
+        Ok(source) => source,
+        Err(error) => return api_fail(error),
+    };
+    output(&source).err().unwrap_or(0)
 }
 
 fn read_run_input(
