@@ -169,6 +169,7 @@ pub struct TablePreservationReport {
 
 /// Settings for the table assessment.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct TablePreservationOptions<'a> {
     /// Maximum stored details; the total still counts all findings.
     pub max_diagnostics: usize,
@@ -211,6 +212,7 @@ pub struct TablePreservedOutput {
 
 /// Input to the combined table assessment and renderer.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum TableSource<'a> {
     /// Parse source text once.
     Source(super::Input<'a>),
@@ -269,34 +271,45 @@ pub fn render_with_table_preservation<'a>(
     target: PreservationTarget,
     options: TablePreservationOptions<'a>,
 ) -> Result<TablePreservedOutput, Error> {
-    let default_parse = Options::default();
-    let tree = match source.into() {
-        TableSource::Source(text) => {
-            std::borrow::Cow::Owned(super::parse(text, options.parse.unwrap_or(&default_parse))?)
-        }
-        TableSource::Tree(tree) => std::borrow::Cow::Borrowed(tree),
-    };
-    let preservation = assess_table_preservation(&tree, target, options)?;
-    let default_html = Options::default();
-    let default_export = crate::export::ExportOptions::default();
-    let written = if target == PreservationTarget::Html {
-        super::Carve::default().write_to(
-            target.name(),
-            &tree,
-            options.html.unwrap_or(&default_html),
-        )?
-    } else {
-        super::Carve::default().write_to(
-            target.name(),
-            &tree,
-            options.export.unwrap_or(&default_export),
-        )?
-    };
-    Ok(TablePreservedOutput {
-        output: written.output,
-        diagnostics: written.diagnostics,
-        preservation,
-    })
+    super::Carve::default().render_with_table_preservation(source, target, options)
+}
+
+impl super::Carve {
+    /// Renders and assesses a table with this host's includes and extensions.
+    ///
+    /// # Errors
+    /// As [`render_with_table_preservation`].
+    pub fn render_with_table_preservation<'a>(
+        &self,
+        source: impl Into<TableSource<'a>>,
+        target: PreservationTarget,
+        options: TablePreservationOptions<'a>,
+    ) -> Result<TablePreservedOutput, Error> {
+        let default_parse = Options::default();
+        let tree = match source.into() {
+            TableSource::Source(text) => {
+                std::borrow::Cow::Owned(self.parse(text, options.parse.unwrap_or(&default_parse))?)
+            }
+            TableSource::Tree(tree) => std::borrow::Cow::Borrowed(tree),
+        };
+        let preservation = assess_table_preservation(&tree, target, options)?;
+        let default_html = Options::default();
+        let default_export = crate::export::ExportOptions::default();
+        let written = if target == PreservationTarget::Html {
+            self.write_to(target.name(), &tree, options.html.unwrap_or(&default_html))?
+        } else {
+            self.write_to(
+                target.name(),
+                &tree,
+                options.export.unwrap_or(&default_export),
+            )?
+        };
+        Ok(TablePreservedOutput {
+            output: written.output,
+            diagnostics: written.diagnostics,
+            preservation,
+        })
+    }
 }
 
 fn validate_target_options(
@@ -398,6 +411,29 @@ impl TableWalker {
         if let Node::BlockExtension(extension) = node {
             for (index, child) in extension.fallback.iter().enumerate() {
                 self.visit(child, &format!("{path}/fallback/{index}"));
+            }
+        }
+        self.visit_slots(node, path);
+    }
+
+    fn visit_slots(&mut self, node: &Node, path: &str) {
+        let slots = match node {
+            Node::BlockExtension(extension) => extension.slots.as_ref(),
+            Node::InlineExtension(extension) => extension.slots.as_ref(),
+            _ => None,
+        };
+        let Some(slots) = slots.and_then(|value| value.as_object()) else {
+            return;
+        };
+        for (name, value) in slots {
+            let Some(nodes) = value.as_array() else {
+                continue;
+            };
+            let escaped = name.replace('~', "~0").replace('/', "~1");
+            for (index, value) in nodes.iter().enumerate() {
+                if let Ok(node) = serde_json::from_value::<Node>(value.clone()) {
+                    self.visit(&node, &format!("{path}/slots/{escaped}/{index}"));
+                }
             }
         }
     }
@@ -578,9 +614,9 @@ impl TableWalker {
             let survives = if self.target == PreservationTarget::Markdown {
                 column.is_some_and(|column| {
                     column
-                        .align
-                        .map(TableColumnAlign::as_str)
-                        .or_else(|| column.resolved_align.map(TableColumnResolvedAlign::as_str))
+                        .resolved_align
+                        .map(TableColumnResolvedAlign::as_str)
+                        .or_else(|| column.align.map(TableColumnAlign::as_str))
                         == Some(align.as_str())
                 })
             } else {

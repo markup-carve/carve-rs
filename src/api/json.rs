@@ -114,7 +114,9 @@ fn lost_tree_number(request: &str, req: Option<&Value>) -> Option<Error> {
             | "validateTree"
             | "encodeTree"
             | "encodeEnvelope"
-            | "includeDependencies",
+            | "includeDependencies"
+            | "assessTablePreservation"
+            | "renderWithTablePreservation",
         )) => &["/tree"],
         Some(_) => &[],
     };
@@ -215,14 +217,23 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         "write" | "writeWithDiagnostics" => write_call(host, req, &opts),
         "importDocument" => import_call(host, req, &opts),
         "migrateTree" => migrate_call(req),
-        _ => helper_call(name, req, &opts),
+        _ => helper_call(host, name, req, &opts),
     }
     .map(Reply::Value)
 }
 
-fn table_preservation_call(name: &str, req: &Value) -> Result<Value, Error> {
+fn table_preservation_call(
+    host: &Carve,
+    name: &str,
+    req: &Value,
+    opts: &CallOptions,
+) -> Result<Value, Error> {
     let (target, mut options) = table_preservation_options(req)?;
-    let configured = table_target_options(target, req)?;
+    let mut configured = table_target_options(target, req)?;
+    configured
+        .options
+        .includes
+        .clone_from(&opts.options.includes);
     let mut export = crate::export::ExportOptions::from_render(&configured.options);
     export.roundtrip = configured.options.roundtrip;
     options.parse = Some(&configured.options);
@@ -236,10 +247,10 @@ fn table_preservation_call(name: &str, req: &Value) -> Result<Value, Error> {
         return Ok(json!({"report": super::assess_table_preservation(&tree, target, options)?}));
     }
     let result = if req.get("tree").is_some() {
-        super::render_with_table_preservation(&tree(req)?, target, options)?
+        host.render_with_table_preservation(&tree(req)?, target, options)?
     } else {
         let bytes = source(req)?;
-        super::render_with_table_preservation(input(&bytes), target, options)?
+        host.render_with_table_preservation(input(&bytes), target, options)?
     };
     Ok(
         json!({"output": result.output, "diagnostics": entries(&result.diagnostics), "preservation": result.preservation}),
@@ -328,10 +339,10 @@ fn host_includes(
 
 /// The calls that read no source as a document: the tree calls, the patch
 /// calls, `headingId` and `positionOf`.
-fn helper_call(name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
+fn helper_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     match name {
         "assessTablePreservation" | "renderWithTablePreservation" => {
-            table_preservation_call(name, req)
+            table_preservation_call(host, name, req, opts)
         }
         "diffTree"
         | "applyPatch"

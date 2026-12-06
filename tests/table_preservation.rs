@@ -52,11 +52,9 @@ fn basic_header_table_survives_html() {
 #[test]
 fn strict_loss_refuses_even_with_zero_detail_cap() {
     let tree = api::parse("|= Name |= Qty |\n| Apples | 3 |\n", &Options::default()).unwrap();
-    let options = TablePreservationOptions {
-        max_diagnostics: 0,
-        strict_preservation: true,
-        ..Default::default()
-    };
+    let mut options = TablePreservationOptions::default();
+    options.max_diagnostics = 0;
+    options.strict_preservation = true;
     let result = api::assess_table_preservation(&tree, PreservationTarget::Plain, options);
     match result {
         Err(Error::Preservation { report }) => {
@@ -173,5 +171,31 @@ fn json_call_keeps_render_options_and_strict_report() {
     assert_eq!(
         response["error"]["report"]["diagnostics"],
         serde_json::json!([])
+    );
+}
+
+#[test]
+fn tables_inside_extension_slots_are_assessed() {
+    let parsed = api::parse("|= H |\n| x |\n", &Options::default()).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+    let tree = serde_json::json!({
+        "type": "document", "astVersion": "2.0",
+        "extensions": [{"name": "ex.box", "version": "1", "required": false, "slots": ["body"]}],
+        "children": [{"type": "block_extension", "name": "ex.box", "version": "1",
+            "children": [], "slots": {"body": [value["children"][0].clone()]}, "fallback": []}]
+    });
+    let tree = api::decode_tree(&tree.to_string()).unwrap();
+    let report = api::assess_table_preservation(
+        &tree,
+        PreservationTarget::Plain,
+        TablePreservationOptions::default(),
+    )
+    .unwrap();
+    assert!(report.total_diagnostics > 0);
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .all(|finding| finding.path.starts_with("/children/0/slots/body/0"))
     );
 }
