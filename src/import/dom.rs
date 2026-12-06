@@ -100,6 +100,11 @@ impl Dom {
         self.tag(id) == Some(name)
     }
 
+    /// Whether `id` is an element in the HTML namespace.
+    pub fn is_html(&self, id: Id) -> bool {
+        matches!(self.node(id).kind, Kind::Element { html: true, .. })
+    }
+
     pub fn is_element(&self, id: Id) -> bool {
         matches!(self.node(id).kind, Kind::Element { .. })
     }
