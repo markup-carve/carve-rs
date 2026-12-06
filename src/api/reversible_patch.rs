@@ -246,7 +246,7 @@ fn compare_array(left: &[Value], right: &[Value], path: &str, changes: &mut Vec<
                     path: at.clone(),
                     node_type: value.get("type").and_then(Value::as_str).map(str::to_owned),
                     before_path: Some(format!("{path}/{i}")),
-                    after_path: Some(at),
+                    after_path: Some(at.clone()),
                     field: None,
                 });
                 if let Some(old) = left.get(i) {
