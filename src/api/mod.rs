@@ -32,6 +32,7 @@
 //! | `migrateTree` | [`migrate_tree`] |
 //! | `diffTree`, `applyPatch` | [`diff_tree`], [`apply_patch`] |
 //! | `createReversibleTreePatch`, `applyReversibleTreePatch`, `summarizeTreeChanges` | [`create_reversible_tree_patch`], [`apply_reversible_tree_patch`], [`summarize_tree_changes`] |
+//! | `assessTablePreservation`, `renderWithTablePreservation` | [`assess_table_preservation`], [`render_with_table_preservation`] |
 //! | `mergeTree` | [`merge_tree`], [`merge_tree_with`] |
 //! | `createSourcePatch`, `applySourcePatch`, `formatSourcePatch` | [`create_source_patch`], [`apply_source_patch`], [`format_source_patch`] |
 //! | `renderDiff` | [`render_diff`], [`Carve::render_diff`] |
@@ -65,6 +66,7 @@ mod render_diff;
 pub(crate) mod render_view;
 mod reversible_patch;
 mod source_patch;
+mod table_preservation;
 pub use render_diff::render_diff;
 pub use render_view::{OriginKind, RenderNodeIndex, RenderOrigin, RenderView, render_view};
 pub(crate) mod standard;
@@ -144,6 +146,11 @@ pub use source_patch::{
 };
 pub use stream::{StreamOutcome, try_render_html_streaming};
 pub use streaming::{StreamingSession, StreamingSnapshot};
+pub use table_preservation::{
+    PreservationTarget, TableDiagnosticCode, TableFeature, TablePreservationDiagnostic,
+    TablePreservationOptions, TablePreservationReport, TablePreservedOutput, TableReason,
+    TableSource, UncheckedFeature, assess_table_preservation, render_with_table_preservation,
+};
 pub use tree_read::{
     TreeReadOptions, decode_tree, decode_tree_with, validate_tree, validate_tree_with,
 };

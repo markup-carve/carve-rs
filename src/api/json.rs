@@ -190,6 +190,12 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         .get("call")
         .and_then(Value::as_str)
         .ok_or_else(|| Error::option("call", "the request names no call"))?;
+    if matches!(
+        name,
+        "assessTablePreservation" | "renderWithTablePreservation"
+    ) {
+        return table_preservation_call(name, req).map(Reply::Value);
+    }
     let mut opts = call_options(name, req)?;
     host_includes(&mut opts, req, includes)?;
     let enabled;
@@ -215,6 +221,50 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         _ => helper_call(name, req, &opts),
     }
     .map(Reply::Value)
+}
+
+fn table_preservation_call(name: &str, req: &Value) -> Result<Value, Error> {
+    let target = req
+        .get("target")
+        .and_then(Value::as_str)
+        .and_then(super::PreservationTarget::from_name)
+        .ok_or_else(|| Error::option("target", "unsupported table target"))?;
+    let mut options = super::TablePreservationOptions::default();
+    if let Some(value) = req.get("options") {
+        let map = value
+            .as_object()
+            .ok_or_else(|| Error::option("options", "not an object"))?;
+        for (key, value) in map {
+            match key.as_str() {
+                "maxDiagnostics" => {
+                    options.max_diagnostics = value
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .filter(|n| *n <= 9_007_199_254_740_991)
+                        .ok_or_else(|| Error::option(key, "not a safe nonnegative integer"))?;
+                }
+                "strictPreservation" => {
+                    options.strict_preservation = value
+                        .as_bool()
+                        .ok_or_else(|| Error::option(key, "not a boolean"))?;
+                }
+                _ => return Err(Error::option(key, "unknown table preservation option")),
+            }
+        }
+    }
+    if name == "assessTablePreservation" {
+        let tree = tree(req)?;
+        return Ok(json!({"report": super::assess_table_preservation(&tree, target, options)?}));
+    }
+    let result = if req.get("tree").is_some() {
+        super::render_with_table_preservation(&tree(req)?, target, options)?
+    } else {
+        let bytes = source(req)?;
+        super::render_with_table_preservation(input(&bytes), target, options)?
+    };
+    Ok(
+        json!({"output": result.output, "diagnostics": entries(&result.diagnostics), "preservation": result.preservation}),
+    )
 }
 
 /// The host resolver of [`call_with_includes`] as the `includes` option of every stage.

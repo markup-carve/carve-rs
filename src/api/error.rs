@@ -71,6 +71,10 @@ pub enum Error {
         path: String,
         /// Stable refusal reason.
         reason: String,
+    /// `CarvePreservationError`: strict table degradation.
+    Preservation {
+        /// The complete bounded report.
+        report: Box<super::TablePreservationReport>,
     },
     /// `CarveSourcePatchError`: a stale source or malformed version 2 edit.
     SourcePatch {
@@ -129,6 +133,7 @@ impl Error {
             Self::Patch { .. } => "CarvePatchError",
             Self::ReversiblePatch { .. } => "CarveReversiblePatchError",
             Self::SourcePatch { .. } => "CarveSourcePatchError",
+            Self::Preservation { .. } => "CarvePreservationError",
             Self::Merge { .. } => "CarveMergeError",
             Self::Export { .. } | Self::ExportCapped { .. } => "CarveExportError",
         }
@@ -140,7 +145,10 @@ impl Error {
         match self {
             Self::Option { .. } | Self::Unsupported { .. } => "usage",
             Self::Input { .. } => "input-invalid",
-            Self::Render { .. } | Self::Export { .. } | Self::ExportCapped { .. } => "render-loss",
+            Self::Render { .. }
+            | Self::Export { .. }
+            | Self::ExportCapped { .. }
+            | Self::Preservation { .. } => "render-loss",
             Self::Tree(_)
             | Self::Layout { .. }
             | Self::Patch { .. }
@@ -193,7 +201,8 @@ impl Error {
             Self::Render { .. }
             | Self::Write { .. }
             | Self::Export { .. }
-            | Self::ExportCapped { .. } => 1,
+            | Self::ExportCapped { .. }
+            | Self::Preservation { .. } => 1,
             _ => 2,
         }
     }
@@ -222,6 +231,11 @@ impl std::fmt::Display for Error {
             Self::ImportLimit => write!(f, "HTML import nodes limit exceeded"),
             Self::ImportDepthLimit => write!(f, "HTML import depth limit exceeded"),
             Self::Merge { reason } => write!(f, "merge: {reason}"),
+            Self::Preservation { report } => write!(
+                f,
+                "table preservation: {} degraded fields",
+                report.total_diagnostics
+            ),
             Self::Export { diagnostics } => export_lost(f, diagnostics, 0),
             Self::ExportCapped {
                 diagnostics,
