@@ -138,7 +138,7 @@ impl Carve {
         input: impl Into<Input<'a>>,
         opts: &Options,
     ) -> Result<RenderView, Error> {
-        super::options::validate_id_prefix(opts)?;
+        super::options::validate_render_options(opts)?;
         let input = input.into();
         super::check_length(input.len(), opts)?;
         let source_len = input.len();
@@ -152,7 +152,7 @@ impl Carve {
     ///
     /// The same option errors as [`Self::render_tree`].
     pub fn render_view_tree(&self, tree: &Tree, opts: &Options) -> Result<RenderView, Error> {
-        super::options::validate_id_prefix(opts)?;
+        super::options::validate_render_options(opts)?;
         let source_len = usize::try_from(tree.document().src_byte_length.unwrap_or(0)).unwrap_or(0);
         self.render_view_tree_inner(tree, opts, source_len)
     }

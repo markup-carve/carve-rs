@@ -344,6 +344,16 @@ fn run(
     })
 }
 
+/// C2-H-204, C2-M-114: the loss codes and the HTML budgets an import call refuses.
+fn check_call(
+    opts: &ImportOptions,
+    limits: &LossOptions,
+    format: super::ImportFormat,
+) -> Result<(), Error> {
+    super::options::check_loss_codes(&limits.allow_losses)?;
+    opts.check_budget_format(format)
+}
+
 /// `importDocument` (C2-M-001) on `Carve::default()`.
 ///
 /// # Errors
@@ -380,6 +390,7 @@ impl super::Carve {
         limits: &LossOptions,
         budget: ImportBudget,
     ) -> Result<Imported, Error> {
+        super::options::check_loss_codes(&limits.allow_losses)?;
         let imported = run(
             html,
             opts.raw_html,
@@ -457,7 +468,7 @@ impl super::Carve {
         repair_local_fragments: bool,
         published_ids: Option<&[String]>,
     ) -> Result<Imported, Error> {
-        opts.check_budget_format(format)?;
+        check_call(opts, limits, format)?;
         let markdown = matches!(
             format,
             super::ImportFormat::Markdown | super::ImportFormat::Gfm

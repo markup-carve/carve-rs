@@ -136,3 +136,51 @@ fn c2_a_167_refusal_paths_of_the_clause_cases() {
     gate.finish();
     assert!(checked >= 20, "{checked}");
 }
+
+/// carve#7732, C2-H-204: the typed fields refuse a code outside the render-loss
+/// channel as the JSON boundary does, for the render and every import format.
+#[test]
+fn typed_allow_losses_refuse_a_code_outside_the_render_loss_channel() {
+    let refused = |result: Result<(), api::Error>| {
+        assert!(
+            matches!(result, Err(api::Error::Option { ref option, .. }) if option == "allowLosses"),
+            "{result:?}"
+        );
+    };
+    for code in ["no-such-code", "markdown-strong-double-star"] {
+        let mut render = api::Options::default();
+        render.allow_losses = vec![code.into()];
+        refused(api::render("[a](javascript:x)\n", &render).map(drop));
+        refused(api::render_with_diagnostics("a\n", &render).map(drop));
+        let tree = api::parse("a\n", &api::Options::default()).unwrap();
+        refused(api::render_tree(&tree, &render).map(drop));
+        for from in [
+            api::ImportFormat::Html,
+            api::ImportFormat::Bbcode,
+            api::ImportFormat::Gfm,
+        ] {
+            let mut import = ImportOptions::default();
+            import.from = from;
+            import.allow_losses = vec![code.into()];
+            refused(api::import_document("<p>a<wbr>b</p>", &import).map(drop));
+        }
+        let mut limits = LossOptions::default();
+        limits.allow_losses = vec![code.into()];
+        refused(
+            api::Carve::default()
+                .import_from(
+                    "a",
+                    api::ImportFormat::Djot,
+                    &ImportOptions::default(),
+                    &limits,
+                )
+                .map(drop),
+        );
+    }
+    let mut ok = ImportOptions::default();
+    ok.allow_losses = vec!["import-element-dropped".into()];
+    assert_eq!(
+        api::import_document("<p>a<wbr>b</p>", &ok).unwrap().source,
+        "ab\n"
+    );
+}

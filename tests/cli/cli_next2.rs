@@ -374,3 +374,26 @@ fn batch_flag_on_another_command_is_a_usage_error() {
     assert_eq!((status, stdout), (2, String::new()));
     assert!(stderr.starts_with("carve[usage]:"));
 }
+
+/// C2-T-027: an export loss code is a value of `--allow-loss` only for an export
+/// (carve#7732); `import` and an HTML render refuse it as carve-js does.
+#[test]
+fn an_export_loss_code_allows_a_loss_only_for_an_export() {
+    let code = "markdown-container-flattened";
+    for args in [
+        ["import", "--from", "html", "--allow-loss", code].as_slice(),
+        ["render", "--allow-loss", code].as_slice(),
+    ] {
+        let (status, _, stderr) = run(args, "<p>a</p>\n");
+        assert_eq!(status, 2, "{args:?}");
+        assert!(
+            stderr.contains("is no code of the render-loss channel"),
+            "{stderr}"
+        );
+    }
+    let (status, stdout, _) = run(
+        &["render", "--to", "markdown", "--allow-loss", code],
+        "::: note\nx\n:::\n",
+    );
+    assert_eq!((status, stdout.as_str()), (0, "x\n"));
+}

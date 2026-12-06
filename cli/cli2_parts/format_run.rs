@@ -218,6 +218,10 @@ fn render_file(
     let mut full_losses = opts.clone();
     full_losses.max_losses = usize::MAX;
     full_losses.strict_losses = false;
+    // Export-only codes (C2-T-027) are no render option; the export reads them from `opts`.
+    full_losses
+        .allow_losses
+        .retain(|code| !crate::export::EXPORT_LOSS_CODES.contains(&code.as_str()));
     let (rendered, tree) = render_input(args, path, bytes, standard, &full_losses)?;
     let parsed_tree = tree_if_needed(args, bytes, host, opts, tree.as_ref())?;
     let resolved_tree = tree.as_ref().or(parsed_tree.as_ref().map(|p| &p.tree));
