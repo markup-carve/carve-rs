@@ -18,6 +18,7 @@ mod common;
 #[path = "../support/holds.rs"]
 mod holds;
 mod incremental_error_kinds;
+mod node_decode_routes_5520;
 mod render_diff_6274;
 mod render_view_7414;
 mod rsapi3_api;

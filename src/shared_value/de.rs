@@ -127,7 +127,8 @@ impl<'de> serde::Deserialize<'de> for Value {
     }
 }
 
-/// Buffers any self-describing input as a compact value.
+/// Buffers any self-describing input as a compact value. A repeated key is kept, in input
+/// order, so the type finally read from the buffer rejects or accepts it as it would unbuffered.
 struct ValueVisitor;
 
 impl<'de> Visitor<'de> for ValueVisitor {
@@ -186,7 +187,7 @@ impl<'de> Visitor<'de> for ValueVisitor {
     fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
         let mut entries = Map::with_capacity(map.size_hint().unwrap_or(0));
         while let Some(key) = map.next_key_seed(KeySeed)? {
-            entries.insert(key, map.next_value()?);
+            entries.insert_repeat(key, map.next_value()?);
         }
         Ok(Value::Object(entries))
     }

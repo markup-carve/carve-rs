@@ -40,14 +40,16 @@ impl<'de> Visitor<'de> for NodeVisitor {
 /// Decodes a node whose `type` is not its first key from one buffered map.
 fn buffered<'de, A: MapAccess<'de>>(key: Key, mut map: A) -> Result<Node, A::Error> {
     let mut rest = crate::shared_value::Map::with_capacity(map.size_hint().map_or(1, |n| n + 1));
-    rest.insert(key, map.next_value::<Value>()?);
+    rest.insert_repeat(key, map.next_value::<Value>()?);
+    let mut tags = 0;
     while let Some(key) = map.next_key_seed(KeySeed)? {
-        if rest.insert(key, map.next_value()?).is_some() {
-            return Err(de::Error::custom("duplicate key in node"));
-        }
+        tags += usize::from(key.as_str() == "type");
+        rest.insert_repeat(key, map.next_value()?);
     }
-    if rest.get("type").is_none() {
-        return Err(de::Error::missing_field("type"));
+    match tags {
+        0 => return Err(de::Error::missing_field("type")),
+        1 => {}
+        _ => return Err(de::Error::duplicate_field("type")),
     }
     serde::Deserialize::deserialize(Value::Object(rest)).map_err(de::Error::custom)
 }
@@ -110,138 +112,72 @@ impl Visitor<'_> for Tag {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#[allow(clippy::unwrap_used)]
 mod tests {
-    use crate::ast::owned::Document;
+    use crate::ast::owned::{Document, Node};
     use crate::shared_value::{Value, decode_document};
 
-    fn trees() -> Vec<(String, serde_json::Value)> {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/spec-trees");
-        let mut out = Vec::new();
-        for name in [
-            "examples-html.json",
-            "examples-includes.json",
-            "examples-syntax-blocks.json",
-            "examples-syntax-inline.json",
-            "examples-writer.json",
-            "metadata-blocks.json",
-            "nodes.json",
-            "positions.json",
-            "refused.json",
-        ] {
-            let text = std::fs::read_to_string(format!("{dir}/{name}")).unwrap();
-            let file: serde_json::Value = unbounded(&text).unwrap();
-            for entry in file["trees"].as_array().unwrap() {
-                let mut tree = entry["tree"].clone();
-                if let Some(map) = tree.as_object_mut() {
-                    map.remove("type");
-                    out.push((format!("{name} {}", entry["id"]), tree));
-                }
-            }
-        }
-        out
+    fn node(json: &str) -> Result<Node, String> {
+        serde_json::from_str(json).map_err(|e| e.to_string())
     }
 
-    fn unbounded<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
-        let mut de = serde_json::Deserializer::from_str(text);
-        de.disable_recursion_limit();
-        T::deserialize(&mut de)
-    }
-
-    /// The JSON text of `v` with every object's keys in reverse order.
-    fn reversed(v: &serde_json::Value, out: &mut String) {
-        match v {
-            serde_json::Value::Object(map) => {
-                out.push('{');
-                for (i, (k, v)) in map.iter().rev().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    out.push_str(&serde_json::to_string(k).unwrap());
-                    out.push(':');
-                    reversed(v, out);
-                }
-                out.push('}');
-            }
-            serde_json::Value::Array(items) => {
-                out.push('[');
-                for (i, v) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    reversed(v, out);
-                }
-                out.push(']');
-            }
-            other => out.push_str(&other.to_string()),
-        }
-    }
-
-    fn decoded(r: Result<Document, impl std::fmt::Display>) -> Result<Document, String> {
-        r.map_err(|e| e.to_string())
-    }
+    const TREE: &str = r#"{"astVersion":"2.0","children":[
+        {"type":"paragraph","attrs":{"id":"p"},"children":[
+            {"type":"emphasis","children":[{"type":"text","value":"a"}]},
+            {"children":[{"value":"b","type":"text"}],"type":"strong"}
+        ]},
+        {"type":"block_quote","children":[
+            {"children":[{"type":"text","value":"c"}],"type":"paragraph"}
+        ]}
+    ]}"#;
 
     #[test]
-    fn every_key_order_and_source_decodes_the_same_tree() {
-        // The fixture trees nest deeper than the default test stack allows.
-        std::thread::Builder::new()
-            .stack_size(256 << 20)
-            .spawn(same_tree_from_every_route)
-            .unwrap()
-            .join()
-            .unwrap();
-    }
-
-    fn same_tree_from_every_route() {
-        let trees = trees();
-        assert!(trees.len() > 700, "{}", trees.len());
-        let mut ok = 0;
-        for (id, tree) in &trees {
-            let sorted = decoded(serde_json::from_value::<Document>(tree.clone()));
-            let text = decoded(unbounded::<Document>(&tree.to_string()));
-            let mut rev = String::new();
-            reversed(tree, &mut rev);
-            let rev = decoded(unbounded::<Document>(&rev));
-            let compact = decoded(decode_document(Value::from(tree.clone())));
-            for (route, other) in [("text", &text), ("reversed", &rev), ("compact", &compact)] {
-                assert_eq!(sorted.is_ok(), other.is_ok(), "{id} {route}: {sorted:?} vs {other:?}");
-                if let (Ok(a), Ok(b)) = (&sorted, other) {
-                    assert_eq!(a, b, "{id} {route}");
-                }
-            }
-            if let Ok(doc) = sorted {
-                let back = serde_json::to_value(&doc).unwrap();
-                assert_eq!(decoded(serde_json::from_value::<Document>(back)), Ok(doc), "{id}");
-                ok += 1;
-            }
-        }
-        assert!(ok > 700, "{ok}");
-    }
-
-    fn node_error(json: &str) -> String {
-        serde_json::from_str::<crate::ast::owned::Node>(json).unwrap_err().to_string()
-    }
-
-    #[test]
-    fn a_node_without_a_known_tag_is_refused() {
-        assert!(node_error(r#"{"value":"x"}"#).contains("missing field `type`"));
-        assert!(node_error("{}").contains("missing field `type`"));
-        assert!(node_error(r#"{"type":"nope","value":"x"}"#).contains("unknown variant `nope`"));
-        assert!(node_error(r#"{"value":"x","type":"nope"}"#).contains("unknown variant `nope`"));
-        assert!(node_error(r#"{"type":1}"#).contains("invalid type"));
-        assert!(node_error(r#""text""#).contains("invalid type"));
-        assert!(node_error(r#"{"type":"text","value":"x","extra":1}"#).contains("unknown field `extra`"));
-        assert!(node_error(r#"{"value":"x","extra":1,"type":"text"}"#).contains("unknown field `extra`"));
-        assert!(node_error(r#"{"type":"text","type":"text","value":"x"}"#).contains("type"));
+    fn every_route_decodes_the_same_tree() {
+        let value: serde_json::Value = serde_json::from_str(TREE).unwrap();
+        let text: Document = serde_json::from_str(TREE).unwrap();
+        let sorted: Document = serde_json::from_value(value.clone()).unwrap();
+        let compact = decode_document(Value::from(value)).unwrap();
+        assert_eq!(text, sorted);
+        assert_eq!(text, compact);
+        let back = serde_json::to_value(&text).unwrap();
+        assert_eq!(serde_json::from_value::<Document>(back).unwrap(), text);
     }
 
     #[test]
     fn a_node_reads_the_same_with_its_tag_anywhere() {
-        let first: crate::ast::owned::Node =
-            serde_json::from_str(r#"{"type":"text","value":"x"}"#).unwrap();
-        let last: crate::ast::owned::Node =
-            serde_json::from_str(r#"{"value":"x","type":"text"}"#).unwrap();
-        assert_eq!(first, last);
+        let first = node(r#"{"type":"text","value":"x"}"#).unwrap();
+        assert_eq!(node(r#"{"value":"x","type":"text"}"#).unwrap(), first);
         assert_eq!(first.type_name(), "text");
+    }
+
+    #[test]
+    fn a_node_without_a_known_tag_is_refused() {
+        let refused = [
+            (r#"{"value":"x"}"#, "missing field `type`"),
+            ("{}", "missing field `type`"),
+            (r#"{"type":"nope","value":"x"}"#, "unknown variant `nope`"),
+            (r#"{"value":"x","type":"nope"}"#, "unknown variant `nope`"),
+            (r#"{"type":1}"#, "expected variant identifier"),
+            (r#""text""#, "invalid type"),
+            (r#"{"type":"text","value":"x","extra":1}"#, "unknown field `extra`"),
+            (r#"{"value":"x","extra":1,"type":"text"}"#, "unknown field `extra`"),
+            (r#"{"value":"x","type":"text","type":"text"}"#, "duplicate field `type`"),
+        ];
+        for (json, message) in refused {
+            let error = node(json).unwrap_err();
+            assert!(error.contains(message), "{json}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_repeated_field_is_refused_in_either_key_order() {
+        for json in [
+            r#"{"type":"text","value":"x","value":"y"}"#,
+            r#"{"value":"x","value":"y","type":"text"}"#,
+            r#"{"type":"span","attrs":{"id":"a","id":"b"},"children":[]}"#,
+            r#"{"attrs":{"id":"a","id":"b"},"children":[],"type":"span"}"#,
+        ] {
+            assert!(node(json).unwrap_err().contains("duplicate field"), "{json}");
+        }
     }
 }

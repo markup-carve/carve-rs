@@ -203,6 +203,17 @@ impl Map {
         }
     }
 
+    /// Adds `key` after any entry with the same key, for a buffer whose reader judges duplicates.
+    pub(crate) fn insert_repeat(&mut self, key: Key, value: Value) {
+        let at = if self.0.last().is_none_or(|(last, _)| *last <= key) {
+            self.0.len()
+        } else {
+            self.0.partition_point(|(k, _)| *k <= key)
+        };
+        self.grow();
+        self.0.insert(at, (key, value));
+    }
+
     /// Appends `key`, which sorts after every key the map holds.
     pub(crate) fn push_last(&mut self, key: Key, value: Value) {
         debug_assert!(self.0.last().is_none_or(|(last, _)| *last < key));
