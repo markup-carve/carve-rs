@@ -287,3 +287,30 @@ fn restrictive_html_profile_reports_flattened_table() {
             .any(|entry| entry.field == TableFeature::GroupPartition)
     );
 }
+
+#[test]
+fn markdown_keeps_first_body_cell_alignment() {
+    let parsed = api::parse("|= x |\n| y |\n", &Options::default()).unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+    value["children"][0]["columns"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("resolvedAlign");
+    value["children"][0]["children"][0]["children"][0]["children"][0]["header"] =
+        serde_json::json!(false);
+    value["children"][0]["children"][0]["children"][0]["children"][0]["align"] =
+        serde_json::json!("right");
+    let tree = api::decode_tree(&value.to_string()).unwrap();
+    let report = api::assess_table_preservation(
+        &tree,
+        PreservationTarget::Markdown,
+        TablePreservationOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        !report
+            .diagnostics
+            .iter()
+            .any(|entry| entry.field == TableFeature::CellAlignment)
+    );
+}

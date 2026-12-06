@@ -2,7 +2,7 @@
 
 use super::{Entry, Error, Options, Tree, TreeReadOptions};
 use crate::ast::owned::{Attrs, Node, Table, TableCell, TableColumn, TableRow};
-use crate::ast::{TableColumnAlign, TableColumnResolvedAlign};
+use crate::ast::{TableCellAlign, TableColumnAlign, TableColumnResolvedAlign};
 use serde::Serialize;
 
 /// The four output formats in the normative table matrix.
@@ -364,8 +364,44 @@ fn validate_target_options(
 struct TableWalker {
     target: PreservationTarget,
     html_flattens_table: bool,
+    markdown_body_aligns: Vec<Option<TableCellAlign>>,
     report: TablePreservationReport,
     pending: Vec<Vec<TablePreservationDiagnostic>>,
+}
+
+fn markdown_body_aligns(table: &Table) -> Vec<Option<TableCellAlign>> {
+    let rows = table
+        .children
+        .iter()
+        .filter_map(Node::children)
+        .flat_map(|children| children.iter())
+        .filter_map(|row| match row {
+            Node::TableRow(row) => Some(row),
+            _ => None,
+        });
+    let mut aligns = Vec::new();
+    for (row_index, row) in rows.enumerate() {
+        if row_index == 0
+            && !row.children.is_empty()
+            && row
+                .children
+                .iter()
+                .all(|cell| matches!(cell, Node::TableCell(c) if c.header || c.span.is_some()))
+        {
+            return Vec::new();
+        }
+        for (index, cell) in row.children.iter().enumerate() {
+            if aligns.len() <= index {
+                aligns.resize(index + 1, None);
+            }
+            if let Some(slot @ None) = aligns.get_mut(index)
+                && let Node::TableCell(cell) = cell
+            {
+                *slot = cell.align;
+            }
+        }
+    }
+    aligns
 }
 
 impl TableWalker {
@@ -373,6 +409,7 @@ impl TableWalker {
         Self {
             target,
             html_flattens_table,
+            markdown_body_aligns: Vec::new(),
             pending: vec![Vec::new(); TableFeature::ALL.len()],
             report: TablePreservationReport {
                 assessment: "table-structure-v2",
@@ -468,6 +505,7 @@ impl TableWalker {
     }
 
     fn assess_table(&mut self, table: &Table, path: &str) {
+        self.markdown_body_aligns = markdown_body_aligns(table);
         if self.html_flattens_table {
             self.finding(path, TableFeature::GroupPartition, TableReason::Flattened);
         }
@@ -587,6 +625,7 @@ impl TableWalker {
                     &format!("{path}/children/{index}"),
                     first_header,
                     column,
+                    index,
                 );
             }
         }
@@ -598,6 +637,7 @@ impl TableWalker {
         path: &str,
         first_header: bool,
         column: Option<&TableColumn>,
+        column_index: usize,
     ) {
         if self.target == PreservationTarget::Html {
             return;
@@ -613,7 +653,7 @@ impl TableWalker {
             };
             self.finding(path, TableFeature::HeaderRole, reason);
         }
-        self.assess_cell_alignment(cell, path, column);
+        self.assess_cell_alignment(cell, path, column, column_index);
         self.assess_attrs(cell.attrs.as_deref(), path);
         if cell.scope.is_some() {
             self.finding(path, TableFeature::HeaderAssociation, TableReason::Omitted);
@@ -641,6 +681,7 @@ impl TableWalker {
         cell: &TableCell,
         path: &str,
         column: Option<&TableColumn>,
+        column_index: usize,
     ) {
         if cell.align.is_none() && self.target != PreservationTarget::Markdown {
             let inherited = column.and_then(|column| {
@@ -655,13 +696,20 @@ impl TableWalker {
         }
         if let Some(align) = cell.align {
             let survives = if self.target == PreservationTarget::Markdown {
-                column.is_some_and(|column| {
+                let column_align = column.and_then(|column| {
                     column
                         .resolved_align
                         .map(TableColumnResolvedAlign::as_str)
                         .or_else(|| column.align.map(TableColumnAlign::as_str))
-                        == Some(align.as_str())
-                })
+                });
+                column_align == Some(align.as_str())
+                    || (column_align.is_none()
+                        && self
+                            .markdown_body_aligns
+                            .get(column_index)
+                            .copied()
+                            .flatten()
+                            == Some(align))
             } else {
                 align.as_str() == "left"
             };
