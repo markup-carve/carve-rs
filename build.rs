@@ -50,14 +50,25 @@ fn main() {
         &out.join("lint_catalog_gen.rs"),
         &gen_lint_catalog(&load(&dir, "lint-rules.json")),
     );
-    write(
-        &out.join("lint_model_gen.rs"),
-        &gen_lint_model(&load(&dir, "lint-model.json")),
-    );
+    let model = lint_model(&dir);
+    write(&out.join("lint_model_gen.rs"), &gen_lint_model(&model));
     write(
         &out.join("lint_rules_gen.rs"),
-        &lint_codegen::generate(&load(&dir, "lint-model.json")),
+        &lint_codegen::generate(&model),
     );
+}
+
+/// The pinned lint model plus the engine rows of `build/lint-model-engine.json`
+/// for catalog rules the spec leaves to engine code.
+fn lint_model(dir: &Path) -> Value {
+    println!("cargo:rerun-if-changed=build/lint-model-engine.json");
+    let mut model = load(dir, "lint-model.json");
+    let engine = load(&dir.join("../build"), "lint-model-engine.json");
+    if let (Some(rules), Some(extra)) = (model["rules"].as_array_mut(), engine["rules"].as_array())
+    {
+        rules.extend(extra.iter().cloned());
+    }
+    model
 }
 
 /// What lint's rule switch reads of each catalog row, so a lint call parses no catalog (carve#6487).

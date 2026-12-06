@@ -7,6 +7,45 @@
 use super::line::Cursor;
 use super::shapes;
 use super::{Kind, Leaf, Parser, Walk};
+use crate::source::Source;
+
+/// A plus form the block pass met: the `+` and, for an effective one, the
+/// replacement of its fix range by the plus-free form (C2-B-252, C2-W-162).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlusForm {
+    /// Offset of the `+`.
+    pub plus: usize,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// The fix range and its plus-free text.
+    Attached {
+        start: usize,
+        end: usize,
+        text: String,
+    },
+    /// The message of `plus-refused` that names the reason (C2-W-163).
+    Refused(Refusal),
+}
+
+/// Why a plus is text, in the order of the `plus-refused` messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    BlankAbove,
+    NextBlank,
+    NextIndented,
+    CommentAfterMarker,
+    Other,
+}
+
+impl Refusal {
+    #[must_use]
+    pub const fn message(self) -> usize {
+        self as usize
+    }
+}
 
 /// An attachment region (C2-B-246).
 #[derive(Debug, Clone, Copy)]
@@ -15,6 +54,10 @@ pub(super) struct Region {
     host: usize,
     /// Whether the first block of the region has opened.
     target: bool,
+    /// The record of the plus in `plus_forms`, and the lines of its fix range.
+    form: usize,
+    first_line: usize,
+    last_line: usize,
 }
 
 /// A marker-line plus that took effect: the next line continues the marker line (C2-B-252).
@@ -23,6 +66,7 @@ pub(super) struct MarkerMerge {
     host: usize,
     col: usize,
     qbase: usize,
+    form: usize,
 }
 
 /// What the plus rules made of a line.
@@ -44,12 +88,16 @@ impl<'a> Parser<'a> {
         }
         if let Some(r) = self.region {
             if self.region_member(r, cur) {
-                if !r.target && !Self::before_target(&self.virtual_walk(cur, r.host, false)) {
-                    self.region = Some(Region { target: true, ..r });
-                }
+                let target =
+                    r.target || !Self::before_target(&self.virtual_walk(cur, r.host, false));
+                self.region = Some(Region {
+                    target,
+                    last_line: self.line_no,
+                    ..r
+                });
                 return Step::Region;
             }
-            self.region = None;
+            self.end_region();
         }
         if self.standalone_plus(cur, s, e) {
             return Step::Done;
@@ -115,22 +163,24 @@ impl<'a> Parser<'a> {
             return false;
         }
         let host = self.stack.len() - 1;
-        if !self.hosts(host) || self.opaque_open() {
+        if self.opaque_open() {
             return false;
         }
         let (ps, pe) = self.src.line_range(self.line_no - 1);
-        if self
-            .src
-            .slice(ps, pe)
-            .bytes()
-            .all(|b| matches!(b, b' ' | b'\t' | b'>'))
-        {
+        let above = self.src.slice(ps, pe);
+        if !self.hosts(host) {
+            if self.after_quote(above) {
+                self.refuse(s, Refusal::BlankAbove);
+            }
             return false;
         }
-        let Some(next) = self.next_seen_line(self.line_no + 1) else {
+        if above.bytes().all(|b| matches!(b, b' ' | b'\t' | b'>')) {
+            self.refuse(s, Refusal::BlankAbove);
             return false;
-        };
-        if !starts_block_at_column_0(next) {
+        }
+        let next = self.next_seen_line(self.line_no + 1);
+        if let Some(why) = next.map_or(Some(Refusal::Other), refusal) {
+            self.refuse(s, why);
             return false;
         }
         // C2-B-245: the plus line reads as the host's blank line.
@@ -142,8 +192,64 @@ impl<'a> Parser<'a> {
         self.region = Some(Region {
             host,
             target: false,
+            form: self.attached(s),
+            first_line: self.line_no,
+            last_line: self.line_no,
         });
         true
+    }
+
+    fn refuse(&mut self, plus: usize, why: Refusal) {
+        self.plus_forms.push(PlusForm {
+            plus,
+            outcome: Outcome::Refused(why),
+        });
+    }
+
+    /// Records an effective plus; its fix is filled in when the region ends.
+    fn attached(&mut self, plus: usize) -> usize {
+        self.plus_forms.push(PlusForm {
+            plus,
+            outcome: Outcome::Attached {
+                start: 0,
+                end: 0,
+                text: String::new(),
+            },
+        });
+        self.plus_forms.len() - 1
+    }
+
+    /// Ends the open region and writes the plus-free form of its fix range (C2-B-252).
+    pub(super) fn end_region(&mut self) {
+        let Some(r) = self.region.take() else { return };
+        let prefix = self.prefix_text(r.host);
+        let Some(form) = self.plus_forms.get_mut(r.form) else {
+            return;
+        };
+        let after = physical_line(self.src, r.last_line + 1);
+        form.outcome = plus_free(
+            self.src,
+            &prefix,
+            (r.first_line, r.last_line),
+            form.plus,
+            after,
+        );
+    }
+
+    /// The host's continuation prefix (C2-B-251).
+    fn prefix_text(&self, host: usize) -> String {
+        let mut out = String::new();
+        let mut col = 0;
+        for c in self.stack.iter().take(host + 1).skip(1) {
+            if matches!(c.kind, Kind::Quote) {
+                out.push_str("> ");
+                col = 0;
+            } else if let Some((_, content)) = c.kind.indent_cols() {
+                out.extend(std::iter::repeat_n(' ', content.saturating_sub(col)));
+                col = content.max(col);
+            }
+        }
+        out
     }
 
     /// C2-B-241, C2-B-244: called with the cursor behind a just opened item marker.
@@ -158,32 +264,54 @@ impl<'a> Parser<'a> {
         if !matches!(item.kind, Kind::Item { .. }) || item.start < line_start {
             return false;
         }
+        let plus = k.after_blanks();
+        if let Some(why) = self.marker_refusal(host) {
+            self.refuse(plus.offset(), why);
+            return false;
+        }
+        let qbase = self.prefix_cols(host).1;
+        let form = self.attached(plus.offset());
+        self.marker_merge = Some(MarkerMerge {
+            host,
+            col: plus.col,
+            qbase,
+            form,
+        });
+        true
+    }
+
+    /// C2-B-244: why the line after a marker-line plus refuses it, if it does.
+    fn marker_refusal(&self, host: usize) -> Option<Refusal> {
         let Some(next) = self.physical_line(self.line_no + 1) else {
-            return false;
+            return Some(Refusal::Other);
         };
-        if !starts_block_at_column_0(next) || shapes::comment_only(next) {
-            return false;
+        if let Some(why) = refusal(next) {
+            return Some(why);
+        }
+        if shapes::comment_only(next) {
+            return Some(Refusal::CommentAfterMarker);
         }
         let c = Cursor::new(next, 0);
-        if shapes::attribute_line(&c).is_some() {
-            return false;
-        }
         let sibling = match self.stack.get(host - 1).map(|l| &l.kind) {
             Some(Kind::List { kind, .. }) => {
                 shapes::list_marker(&c).is_some_and(|m| shapes::marker_matches(*kind, m.kind))
             }
             _ => false,
         };
-        if sibling {
-            return false;
-        }
-        let qbase = self.prefix_cols(host).1;
-        self.marker_merge = Some(MarkerMerge {
-            host,
-            col: k.after_blanks().col,
-            qbase,
-        });
-        true
+        (sibling || shapes::attribute_line(&c).is_some()).then_some(Refusal::Other)
+    }
+
+    /// A plus directly after a quote that a blank line closed (C2-W-163).
+    fn after_quote(&self, above: &str) -> bool {
+        crate::chars::is_blank_line(above)
+            && (0..self.line_no.saturating_sub(1))
+                .rev()
+                .map(|i| {
+                    self.src
+                        .slice(self.src.line_range(i).0, self.src.line_range(i).1)
+                })
+                .find(|l| !crate::chars::is_blank_line(l))
+                .is_some_and(|l| l.trim_start_matches([' ', '\t']).starts_with('>'))
     }
 
     /// The target's first line continues the marker line (C2-B-252).
@@ -201,6 +329,9 @@ impl<'a> Parser<'a> {
         self.region = Some(Region {
             host: m.host,
             target: true,
+            form: m.form,
+            first_line: self.line_no - 1,
+            last_line: self.line_no,
         });
         self.blank_run = 0;
         self.open_line_after_marker(c, m.qbase, e);
@@ -221,17 +352,8 @@ impl<'a> Parser<'a> {
         )
     }
 
-    /// Line `i` as authored, unless it is the empty line behind a final line feed.
     fn physical_line(&self, i: usize) -> Option<&'a str> {
-        let n = self.src.line_count();
-        if i >= n {
-            return None;
-        }
-        let (s, e) = self.src.line_range(i);
-        if i + 1 == n && s == e {
-            return None;
-        }
-        Some(self.src.slice(s, e))
+        physical_line(self.src, i)
     }
 
     /// The next line block structure sees: comment-only lines do not count (C2-B-243).
@@ -303,8 +425,10 @@ impl<'a> Parser<'a> {
     fn caption_member(&self, h: usize, w: &Walk<'_>) -> bool {
         let k = w.cur.after_blanks();
         let captionable = self.closed.is_some_and(|c| c.target && c.depth == h + 1);
-        if matches!(self.leaf.as_ref().map(|l| &l.leaf), Some(Leaf::Caption { .. }))
-            && self.leaf.as_ref().is_some_and(|l| l.depth > h)
+        if matches!(
+            self.leaf.as_ref().map(|l| &l.leaf),
+            Some(Leaf::Caption { .. })
+        ) && self.leaf.as_ref().is_some_and(|l| l.depth > h)
         {
             return self.leaf_takes(w);
         }
@@ -372,15 +496,143 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Whether some line ends in a `+` and blanks, the only lines a plus form can stand on.
+fn may_hold_plus(source: &str) -> bool {
+    let b = source.as_bytes();
+    b.iter().enumerate().any(|(i, &c)| {
+        c == b'+'
+            && b.get(i + 1..)
+                .unwrap_or(&[])
+                .iter()
+                .find(|&&n| n != b' ' && n != b'\t')
+                .is_none_or(|&n| n == b'\n' || n == b'\r')
+    })
+}
+
+/// The plus forms of a source, without a block pass when no line can hold one.
+#[must_use]
+pub fn forms(src: &Source<'_>) -> Vec<PlusForm> {
+    if !may_hold_plus(src.text()) {
+        return Vec::new();
+    }
+    super::scan(src).plus
+}
+
+/// The fix range of each effective plus and whether it is a marker-line plus.
+#[must_use]
+pub fn attached(source: &str) -> Vec<(usize, usize, bool)> {
+    forms(&Source::new(source))
+        .into_iter()
+        .filter_map(|f| match f.outcome {
+            Outcome::Attached { start, end, .. } => Some((start, end, f.plus > start)),
+            Outcome::Refused(_) => None,
+        })
+        .collect()
+}
+
 /// `+` at column 0 followed only by spaces and tabs (C2-B-240, C2-B-241).
 fn is_plus(line: &str) -> bool {
     line.strip_prefix('+')
         .is_some_and(|r| r.bytes().all(|b| matches!(b, b' ' | b'\t')))
 }
 
-/// C2-B-244: nonblank, no region marker, and at document column 0.
-fn starts_block_at_column_0(line: &str) -> bool {
-    !crate::chars::is_blank_line(line)
-        && !matches!(line.as_bytes().first(), Some(b' ' | b'\t'))
-        && !crate::include::is_carve_region_marker(line)
+/// C2-B-244: why a next line refuses a plus: blank, indented or a region marker.
+fn refusal(line: &str) -> Option<Refusal> {
+    if crate::chars::is_blank_line(line) {
+        Some(Refusal::NextBlank)
+    } else if matches!(line.as_bytes().first(), Some(b' ' | b'\t')) {
+        Some(Refusal::NextIndented)
+    } else if crate::include::is_carve_region_marker(line) {
+        Some(Refusal::Other)
+    } else {
+        None
+    }
+}
+
+/// Line `i` as authored, unless it is the empty line behind a final line feed.
+fn physical_line<'s>(src: &'s Source<'s>, i: usize) -> Option<&'s str> {
+    let n = src.line_count();
+    if i >= n {
+        return None;
+    }
+    let (s, e) = src.line_range(i);
+    if i + 1 == n && s == e {
+        return None;
+    }
+    Some(src.slice(s, e))
+}
+
+/// The plus-free form of lines `first..=last` (C2-B-252, C2-B-253). `after` is
+/// the line behind the region, which decides whether a produced `+` is escaped.
+fn plus_free(
+    src: &Source<'_>,
+    prefix: &str,
+    (first, last): (usize, usize),
+    plus: usize,
+    after: Option<&str>,
+) -> Outcome {
+    let bare = prefix.trim_end_matches([' ', '\t']);
+    let (start, first_end) = src.line_range(first);
+    let marker = plus > start;
+    let mut text = String::new();
+    for i in first..=last {
+        let (s, e) = src.line_range(i);
+        let line = src.slice(s, e);
+        if i == first {
+            if marker {
+                text.push_str(src.slice(start, plus));
+                continue;
+            }
+            text.push_str(bare);
+        } else if marker && i == first + 1 {
+            text.push_str(line);
+        } else if crate::chars::is_blank_line(line) {
+            text.push_str(bare);
+        } else {
+            text.push_str(prefix);
+            text.push_str(line);
+        }
+        if i < last && !(marker && i == first) {
+            let next = src.line_range(i + 1).0;
+            text.push_str(src.slice(e, next));
+        }
+    }
+    let end = src.line_range(last).1.max(first_end);
+    escape_produced_plus(&mut text, after);
+    Outcome::Attached { start, end, text }
+}
+
+/// C2-B-253: a marker-line `+` that the plus-free form ends with would attach
+/// the line behind it; it is written `\+`.
+fn escape_produced_plus(text: &mut String, after: Option<&str>) {
+    let line_start = text.rfind('\n').map_or(0, |i| i + 1);
+    let Some(last) = text.get(line_start..) else {
+        return;
+    };
+    let mut c = Cursor::new(last, 0);
+    loop {
+        c.skip_blanks();
+        match shapes::quote_mark(&c) {
+            Some(next) => c = next,
+            None => break,
+        }
+    }
+    let mut kind = None;
+    while let Some(m) = shapes::list_marker(&c) {
+        kind = Some(m.kind);
+        c.pos = m.content;
+        c.col = m.content_col;
+        c.skip_blanks();
+    }
+    let attaches = after.is_some_and(|next| {
+        let n = Cursor::new(next, 0);
+        refusal(next).is_none()
+            && !shapes::comment_only(next)
+            && shapes::attribute_line(&n).is_none()
+            && !shapes::list_marker(&n)
+                .is_some_and(|m| kind.is_some_and(|k| shapes::marker_matches(k, m.kind)))
+    });
+    if kind.is_some() && is_plus(c.rest()) && attaches {
+        text.insert(line_start + c.pos, '\\');
+    }
 }

@@ -5,7 +5,7 @@ pub mod events;
 pub mod include;
 pub mod line;
 mod open;
-mod plus;
+pub mod plus;
 pub mod shapes;
 pub mod table;
 
@@ -27,6 +27,8 @@ pub struct BlockOutput {
     /// For a block that took attribute lines: its start, which is the start
     /// of the first attribute line, mapped to the start of its own markup.
     pub own_starts: Vec<(usize, usize)>,
+    /// Each plus form the pass met, effective or refused (C2-B-240 to C2-B-253).
+    pub plus: Vec<plus::PlusForm>,
 }
 
 /// A finding of the block pass: its code, which message of the code, its
@@ -280,6 +282,7 @@ pub struct Parser<'a> {
     region: Option<plus::Region>,
     /// A marker-line plus whose target is on the next line (C2-B-252).
     marker_merge: Option<plus::MarkerMerge>,
+    plus_forms: Vec<plus::PlusForm>,
 }
 
 /// An open definition: its event and, for a link, the tail parts its first
@@ -348,6 +351,7 @@ pub(crate) fn scan_with_frontmatter(src: &Source, allow_frontmatter: bool) -> Bl
         def_tail: None,
         region: None,
         marker_merge: None,
+        plus_forms: Vec::new(),
     };
     let n = src.line_count();
     for i in 0..n {
@@ -359,10 +363,12 @@ pub(crate) fn scan_with_frontmatter(src: &Source, allow_frontmatter: bool) -> Bl
         p.line_with_frontmatter(s, e, allow_frontmatter);
     }
     p.finish();
+    p.end_region();
     BlockOutput {
         events: p.events,
         findings: p.findings,
         own_starts: p.own_starts.into_iter().collect(),
+        plus: p.plus_forms,
     }
 }
 
