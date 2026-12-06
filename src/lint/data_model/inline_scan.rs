@@ -23,6 +23,7 @@ impl<'a> Records<'a> {
     }
 
     fn build_attribute_masks(&self) -> Vec<Vec<(usize, usize)>> {
+        crate::lint::data_attrs::forget_value_runs();
         let mut masks = vec![Vec::new(); self.lines.len()];
         for range in self.ranges {
             let span = match range.kind {

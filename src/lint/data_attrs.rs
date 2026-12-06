@@ -254,6 +254,11 @@ fn value_stop(b: &[u8], from: usize) -> usize {
     })
 }
 
+/// Clears what [`value_stop`] knows before a reading of a new source.
+pub(super) fn forget_value_runs() {
+    VALUE_RUN.with(|known| known.set(((0, 0), usize::MAX, 0)));
+}
+
 /// The end of the brace block at `at` on its line: its first `}` outside a quoted value.
 fn block_end(b: &[u8], at: usize, end: usize) -> Option<usize> {
     let mut quote = None;
