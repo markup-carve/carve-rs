@@ -812,6 +812,8 @@ pub(crate) struct JsonFacts {
     span_marks: bool,
     /// A caption or a table cell holds blocks that source cannot hold ([`flatten::is_block_slot`]).
     block_slots: bool,
+    /// A node [`markers::report`] reads: a caption, a definition term or description.
+    marker_nodes: bool,
     /// [`json_estimate`]
     estimate: usize,
     /// The count of each [`COUNTED`] node type, for the GFM import assessments (carve#7059).
@@ -919,6 +921,7 @@ impl JsonFacts {
             caret_link: false,
             span_marks: false,
             block_slots: false,
+            marker_nodes: false,
             estimate: 0,
             nodes: [0; COUNTED.len()],
         }
@@ -963,6 +966,7 @@ impl JsonFacts {
                 });
         }
         self.block_slots = self.block_slots || flatten::is_block_slot(node, kind);
+        self.marker_nodes |= markers::is_marker(kind);
         match kind {
             "text" => {
                 if let Some(text) = field("value").and_then(V::as_str) {
@@ -1634,6 +1638,22 @@ struct Written {
     spent: usize,
 }
 
+/// Reports the fields written for marker-owned nodes, whether any was lost. A parse gives no term,
+/// description or caption fields of its own, and the facts tell where the tree holds none.
+fn report_marker_fields(
+    w: &mut Writer<'_>,
+    supplied: V<'_>,
+    settings: &Settings,
+    facts: Option<&JsonFacts>,
+) -> bool {
+    if settings.parsed_source || facts.is_some_and(|f| !f.marker_nodes) {
+        return false;
+    }
+    let before = w.sp.losses.len();
+    markers::report(w, supplied);
+    w.sp.losses.len() > before
+}
+
 /// One write of `supplied`, from its copy in `flat` where there is one. With `tree_refs` the rounds write each
 /// reference from the tree and each group takes the verbatim texts after them; with `report` they report the
 /// constructs behind a stop.
@@ -1720,12 +1740,7 @@ fn write_tree_once<'t>(
         flat.restore(&mut w, *copy, supplied);
         captions::report(&mut w);
     }
-    // A parse gives no term, description or caption fields of its own.
-    if !settings.parsed_source {
-        let before = w.sp.losses.len();
-        markers::report(&mut w, supplied);
-        lost |= w.sp.losses.len() > before;
-    }
+    lost |= report_marker_fields(&mut w, supplied, settings, facts);
     let entries = located(supplied, &w, settings.text_at);
     Written {
         source,
