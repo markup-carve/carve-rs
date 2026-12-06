@@ -33,6 +33,7 @@ pub(super) fn build_from(source: &str, document: &Value, input: Input<'_>) -> Va
             _ => None,
         },
         tables: ScannedTables::new(source),
+        plus: crate::block::plus::attached(source),
     };
     walk.visit(document, "", Frame::document(source));
     json!({
@@ -49,6 +50,7 @@ pub(crate) fn entries(source: &str, document: &Value) -> Vec<Value> {
         nodes: Vec::new(),
         offsets: None,
         tables: ScannedTables::new(source),
+        plus: crate::block::plus::attached(source),
     };
     walk.visit(document, "", Frame::document(source));
     walk.nodes
@@ -150,6 +152,7 @@ pub(crate) fn blank_lines_after(source: &str, end: usize, limit: usize, quotes: 
         nodes: Vec::new(),
         tables: ScannedTables::default(),
         offsets: None,
+        plus: Vec::new(),
     };
     walk.blank_after(end.min(source.len()), limit, quotes, false)
 }
@@ -323,6 +326,8 @@ struct Walk<'a> {
     nodes: Vec<Value>,
     tables: ScannedTables,
     offsets: Option<Vec<usize>>,
+    /// The fix ranges of effective plus forms, and whether each is a marker-line plus (C2-L-025).
+    plus: Vec<(usize, usize, bool)>,
 }
 
 impl Walk<'_> {
@@ -545,7 +550,7 @@ impl Walk<'_> {
             let marker_content = skip_layout_space(source, mark_at + mark_len);
             let content = item_content_start(ty, source, marker_content);
             content_facts(
-                source,
+                (source, &self.plus),
                 node,
                 ty,
                 start,
@@ -1027,7 +1032,7 @@ fn item_content_start(ty: &str, source: &str, mut content: usize) -> usize {
 
 #[allow(clippy::too_many_arguments)]
 fn content_facts(
-    source: &str,
+    (source, plus): (&str, &[(usize, usize, bool)]),
     node: &Value,
     ty: &str,
     start: usize,
@@ -1051,7 +1056,11 @@ fn content_facts(
         entry.insert("contentColumn".into(), content_col.into());
         entry.insert(
             "continuationStyle".into(),
-            continuation_style(source, node, start, end, content_col, quotes).into(),
+            plus_continuation(source, plus, start, end)
+                .unwrap_or_else(|| {
+                    continuation_style(source, node, start, end, content_col, quotes)
+                })
+                .into(),
         );
     } else {
         entry.insert("continuationStyle".into(), "marker_line".into());
@@ -1327,6 +1336,46 @@ fn continuation_lines(source: &str, start: usize, end: usize) -> usize {
         .filter(|line| line.trim_start_matches([' ', '\t', '>']).starts_with('+'))
         .count()
 }
+/// C2-L-025: the continuation lines of an item that holds an attachment
+/// region are read with the host prefix, so they are indented; the plus line
+/// is a blank line and the target line of a marker-line plus is the marker line.
+fn plus_continuation(
+    source: &str,
+    plus: &[(usize, usize, bool)],
+    start: usize,
+    end: usize,
+) -> Option<&'static str> {
+    let regions: Vec<_> = plus
+        .iter()
+        .filter(|&&(from, _, _)| from >= line_start(source, start) && from < end)
+        .collect();
+    if regions.is_empty() {
+        return None;
+    }
+    let mut later = false;
+    let mut at = line_end(source, start) + 1;
+    while at < end {
+        let stop = line_end(source, at).min(end);
+        let line = &source[at..stop];
+        let region = regions.iter().find(|r| at >= r.0 && at <= r.1);
+        let skipped = region.is_some_and(|&&(from, _, marker)| {
+            if marker {
+                at == line_end(source, from) + 1
+            } else {
+                at == from
+            }
+        });
+        if !skipped && !line.trim().is_empty() {
+            if region.is_some() {
+                return Some("indent");
+            }
+            later = true;
+        }
+        at = stop + 1;
+    }
+    (!later).then_some("marker_line")
+}
+
 fn continuation_style(
     source: &str,
     node: &Value,

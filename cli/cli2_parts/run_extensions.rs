@@ -204,10 +204,30 @@ fn collect_fix_candidates(
     let mut candidates = FixCandidates::new();
     let mut order = Vec::new();
     let mut headings = BTreeSet::new();
+    let plus = if entries.iter().any(|e| e.code == "plus-attach") {
+        carve::lint::plus_fixes(source)
+    } else {
+        Vec::new()
+    };
     for entry in entries {
         let Some(range) = entry.range else {
             continue;
         };
+        // C2-W-162: the fix range of a plus is wider than its finding.
+        if entry.code == "plus-attach" {
+            if let Some((_, start, end, text)) =
+                plus.iter().find(|fix| fix.0 == range.start_offset)
+            {
+                if !order.iter().any(|code| code == "plus-attach") {
+                    order.push("plus-attach".to_string());
+                }
+                candidates
+                    .entry((*start, *end))
+                    .or_default()
+                    .push(("plus-attach".to_string(), text.clone()));
+            }
+            continue;
+        }
         if entry.code == "snippet-in-heading-id" && entry.file.is_none() {
             headings.insert(range.start_offset);
         }

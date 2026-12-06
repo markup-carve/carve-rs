@@ -15,6 +15,12 @@ use serde_json::Value;
 const HELD: Holds = &[
     // carve#6579 Stage B: the current writer still escapes the mention sigil.
     ("CC-2627", "carve#6579 Stage B"),
+    // carve#6579 Stage B rescue rows the spec pin carries (#7655, #7659); carve-rs#5488 ports them.
+    ("CC-1566", "carve#6579 Stage B depth-cap rescue"),
+    ("CC-1568", "carve#6579 Stage B depth-cap rescue"),
+    ("CC-2637", "carve#6579 Stage B depth-cap rescue"),
+    ("CC-3095", "carve#6579 Stage B depth-cap rescue"),
+    ("CC-3105", "carve#6579 Stage B quote-aware rescue"),
 ];
 
 /// `(example id, reason)` of the `write` examples.

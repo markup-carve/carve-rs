@@ -26,7 +26,10 @@ fn tree(input: &str) -> Value {
 
 #[test]
 fn c2_b_253_equivalent_pairs_read_as_one_tree() {
-    let path = format!("{}/spec-conformance/equivalent.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/spec-conformance/equivalent.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let corpus: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap_or_default())
         .unwrap_or(Value::Null);
     let cases = corpus["cases"].as_array().cloned().unwrap_or_default();
@@ -42,5 +45,10 @@ fn c2_b_253_equivalent_pairs_read_as_one_tree() {
             failed.push(c["id"].as_str().unwrap_or("?").to_string());
         }
     }
-    assert!(failed.is_empty(), "{} of {} pairs differ: {failed:?}", failed.len(), cases.len());
+    assert!(
+        failed.is_empty(),
+        "{} of {} pairs differ: {failed:?}",
+        failed.len(),
+        cases.len()
+    );
 }

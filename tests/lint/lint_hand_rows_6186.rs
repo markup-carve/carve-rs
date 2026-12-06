@@ -27,7 +27,7 @@ fn continuation_plus_behind_any_item_marker() {
         assert_eq!(found.len(), 1, "{input:?}");
         assert_eq!(found[0].0, at, "{input:?}");
         assert!(
-            found[0].1.contains("is text here"),
+            found[0].1.contains("reads as text in 0.2"),
             "{input:?}: {}",
             found[0].1
         );
