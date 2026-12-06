@@ -316,7 +316,7 @@ impl super::Carve {
         let default_export = crate::export::ExportOptions::default();
         let (output, mut diagnostics) = if target == PreservationTarget::Html {
             let rendered = self.render_pipeline(
-                tree.clone().into_owned(),
+                tree.into_owned(),
                 options.html.unwrap_or(&default_html),
                 false,
                 source_text,
