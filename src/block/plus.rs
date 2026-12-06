@@ -568,11 +568,7 @@ fn plus_free(
     for i in first..=last {
         let (s, e) = src.line_range(i);
         let line = src.slice(s, e);
-        let terminator = if i < last {
-            src.slice(e, src.line_range(i + 1).0)
-        } else {
-            ""
-        };
+        let terminator = src.slice(e, src.line_end_with_break(i));
         if marker && i == first {
             continue;
         }
@@ -599,7 +595,8 @@ fn plus_free(
         text.push_str(line);
         text.push_str(terminator);
     }
-    let end = src.line_range(last).1.max(first_end);
+    // C2-W-162: the range ends after the last region line, its line break included.
+    let end = src.line_end_with_break(last).max(first_end);
     Outcome::Attached { start, end, text }
 }
 

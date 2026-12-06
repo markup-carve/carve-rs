@@ -10242,13 +10242,6 @@
               }
             ]
           },
-          "start": {
-            "match": "block"
-          },
-          "end": {
-            "match": "block",
-            "at": "end"
-          },
           "message": 1
         },
         {
@@ -10585,13 +10578,6 @@
                 }
               }
             ]
-          },
-          "start": {
-            "match": "block"
-          },
-          "end": {
-            "match": "block",
-            "at": "end"
           }
         }
       ],
@@ -11691,6 +11677,96 @@
                           ]
                         }
                       ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "range": {
+        "start": {
+          "match": "block"
+        },
+        "end": {
+          "add": [
+            {
+              "match": "block"
+            },
+            {
+              "if": [
+                {
+                  "matches": [
+                    {
+                      "slice": [
+                        {
+                          "f": "attribute_scan_text"
+                        },
+                        {
+                          "sub": [
+                            {
+                              "match": "block"
+                            },
+                            {
+                              "f": "start"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "^\\{(?:[^}\"'\\\\\\n]|\"(?:[^\"\\\\\\n]|\\\\[^\\n])*\"|'(?:[^'\\\\\\n]|\\\\[^\\n])*'|\\\\[^\\n])*(?:\"(?:[^\"\\\\\\n]|\\\\[^\\n])*\\\\?$|'(?:[^'\\\\\\n]|\\\\[^\\n])*\\\\?$)"
+                  ]
+                },
+                {
+                  "if": [
+                    {
+                      "matches": [
+                        {
+                          "slice": [
+                            {
+                              "f": "raw_body"
+                            },
+                            {
+                              "sub": [
+                                {
+                                  "match": "block"
+                                },
+                                {
+                                  "f": "body_start"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "^[^\\n]*(?<end_brace>\\})[^}\\n]*$"
+                      ]
+                    },
+                    {
+                      "match": "end_brace",
+                      "at": "end"
+                    },
+                    {
+                      "sub": [
+                        {
+                          "match": "block",
+                          "at": "end"
+                        },
+                        {
+                          "match": "block"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "sub": [
+                    {
+                      "match": "block",
+                      "at": "end"
+                    },
+                    {
+                      "match": "block"
                     }
                   ]
                 }

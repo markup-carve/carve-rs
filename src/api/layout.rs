@@ -1356,7 +1356,7 @@ fn plus_continuation(
     let mut at = next_line_start(source, start);
     while at < end {
         let line = &source[at..line_end(source, at).min(end)];
-        let region = regions.iter().find(|r| at >= r.0 && at <= r.1);
+        let region = regions.iter().find(|r| at >= r.0 && at < r.1);
         let skipped = region.is_some_and(|&&(from, _, marker)| {
             if marker {
                 at == next_line_start(source, from)

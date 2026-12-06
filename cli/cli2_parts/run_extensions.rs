@@ -248,12 +248,12 @@ fn collect_fix_candidates(
 
 /// C2-W-162: the fix range of a plus is wider than its finding.
 fn plus_candidate(
-    plus: &[(usize, usize, usize, String)],
+    plus: &[(usize, usize, String)],
     at: usize,
     candidates: &mut FixCandidates,
     order: &mut Vec<String>,
 ) {
-    let Some((_, start, end, text)) = plus.iter().find(|fix| fix.0 == at) else {
+    let Some((start, end, text)) = plus.iter().find(|fix| fix.0 == at) else {
         return;
     };
     if !order.iter().any(|code| code == "plus-attach") {

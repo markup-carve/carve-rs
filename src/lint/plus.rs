@@ -26,45 +26,39 @@ pub(super) fn scan(parsed: &Source<'_>, opts: &super::LintOptions, out: &mut Vec
             d.code != "deprecated-continuation-marker"
                 || !d.pos.is_some_and(|p| {
                     forms.iter().any(|f| {
-                        f.plus == p.start_offset as usize
+                        parsed.original_offset(f.plus) == p.start_offset as usize
                             && matches!(f.outcome, Outcome::Attached { .. })
                     })
                 })
         });
     }
     for form in forms {
-        let pos = Some(parsed.pos(form.plus, form.plus + 1));
-        match form.outcome {
-            Outcome::Attached { .. } if attach => {
-                out.push(Diagnostic::nth("plus-attach", 0, &[], None, pos));
-            }
+        let (start, end, code, message) = match form.outcome {
+            // C2-W-162: the finding covers its fix range.
+            Outcome::Attached { start, end, .. } if attach => (start, end, "plus-attach", 0),
             Outcome::Refused(why) if refused => {
-                out.push(Diagnostic::nth(
-                    "plus-refused",
-                    why.message(),
-                    &[],
-                    None,
-                    pos,
-                ));
+                (form.plus, form.plus + 1, "plus-refused", why.message())
             }
-            _ => {}
-        }
+            _ => continue,
+        };
+        let pos = Some(parsed.pos(start, end));
+        out.push(Diagnostic::nth(code, message, &[], None, pos));
     }
 }
 
-/// The fix of each effective plus: the offset of its `+`, the fix range and
-/// the plus-free text that replaces it (C2-W-162), in offsets of `source`.
-/// A range that holds a NUL gets no fix: its text was read as U+FFFD.
+/// The fix of each effective plus: its range, which is also the range of its
+/// `plus-attach` finding, and the plus-free text that replaces it (C2-W-162),
+/// in offsets of `source`. A range that holds a NUL gets no fix: its text was
+/// read as U+FFFD.
 #[must_use]
-pub fn fixes(source: &str) -> Vec<(usize, usize, usize, String)> {
+pub fn fixes(source: &str) -> Vec<(usize, usize, String)> {
     let parsed = Source::new(source);
     forms(&parsed)
         .into_iter()
         .filter_map(|form| match form.outcome {
             Outcome::Attached { start, end, text } => {
                 let (start, end) = (parsed.original_offset(start), parsed.original_offset(end));
-                (!source.get(start..end)?.contains('\0'))
-                    .then(|| (parsed.original_offset(form.plus), start, end, text))
+                (!source.get(start..end)?.contains('\0')).then_some((start, end, text))
             }
             Outcome::Refused(_) => None,
         })
