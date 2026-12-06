@@ -349,6 +349,11 @@ fn has_any_counts(node: V<'_>) -> bool {
         {
             return true;
         }
+        // A table cell cannot occur below inline content. Avoid visiting every
+        // span of ordinary prose when checking whether table marks are needed.
+        if crate::write::node::is_inline_parent(node) {
+            return false;
+        }
         let mut found = false;
         node.each(&mut |_, value| {
             found = found
