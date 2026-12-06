@@ -128,7 +128,7 @@ fn a_reported_loss_takes_the_reported_openers_form() {
         ),
         (
             paragraph(&[text("a"), soft(), text("  ` ` `"), soft(), text("c")]),
-            "a\n  \\` \\` `\nc\n",
+            "a\n  \\` ` `\nc\n",
         ),
         (
             quote(&[text("  x` `"), soft(), text("c")]),
