@@ -20,6 +20,9 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
+#[path = "check_stage_b.rs"]
+mod stage_b_table;
+
 fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
     nodes.iter().collect()
 }
@@ -115,6 +118,8 @@ pub struct Built {
 pub struct Check<'t> {
     /// The group comparison uses the ordered Stage B repair procedure.
     pub procedure: RepairProcedure,
+    pub(super) parsed_text_only: bool,
+    pub(super) text_note_in_list: bool,
     pub escapes: Vec<(N<'t>, usize)>,
     /// The entries of `escapes` by node, kept with it by `add_escape` and `drop_escape`.
     pub(super) escaped: AddrMap<usize, usize>,
@@ -973,15 +978,18 @@ fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
     prior.unwrap_or_default()
 }
 
-/// Stage B places an unpaired link closer before trying punctuation in its label.
 fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
+    let paired_owner = c
+        .owner
+        .is_some_and(|owner| matches!(ty(owner), "emphasis" | "strong"));
+    let paired_node = es
+        .get(i)
+        .is_some_and(|node| matches!(ty(*node), "emphasis" | "strong"));
     if c.procedure == RepairProcedure::StageB
-        && es.get(i).copied().is_some_and(|e| {
-            has(e, "children")
-                && (has(e, "href") || has(e, "key"))
-                && c.constructs.is_empty()
-                && escape_in_content(w, c, e)
-        })
+        && !c.text_note_in_list
+        && !paired_owner
+        && !paired_node
+        && stage_b_table::repair(w, c, es, i)
     {
         return true;
     }
@@ -3919,8 +3927,21 @@ fn compare_inlines<'t>(
     as_: Arr<'_>,
     owner: N<'t>,
 ) {
+    let outer_parsed_text_only = c.parsed_text_only;
+    let outer_text_note_in_list = c.text_note_in_list;
+    c.parsed_text_only = as_.iter().all(|node| ty(node) == "text");
+    c.text_note_in_list = written.iter().any(|node| {
+        (ty(*node) == "text" && text(*node).contains("^["))
+            || (matches!(ty(*node), "link" | "span")
+                && children(*node)
+                    .first()
+                    .is_some_and(|first| ty(first) == "text" && text(first).starts_with('^')))
+    });
     if !written.iter().any(|&n| has_no_spelling(w, n)) {
-        return compare_written(w, c, written, as_, owner);
+        compare_written(w, c, written, as_, owner);
+        c.parsed_text_only = outer_parsed_text_only;
+        c.text_note_in_list = outer_text_note_in_list;
+        return;
     }
     let es = with_lost_content(w, written);
     let before = c.losses.len();
@@ -3937,6 +3958,8 @@ fn compare_inlines<'t>(
             at += 1;
         }
     }
+    c.parsed_text_only = outer_parsed_text_only;
+    c.text_note_in_list = outer_text_note_in_list;
 }
 
 /// C2-A-175: a lost ruby or small caps, which the writer writes as its content.
