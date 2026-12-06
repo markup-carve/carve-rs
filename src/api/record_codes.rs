@@ -387,6 +387,10 @@ pub enum DiagnosticCode {
     PlatformIssueReference,
     /// The `platform-mention-token` built-in code.
     PlatformMentionToken,
+    /// The `plus-attach` built-in code.
+    PlusAttach,
+    /// The `plus-refused` built-in code.
+    PlusRefused,
     /// The `profile-construct-degraded` built-in code.
     ProfileConstructDegraded,
     /// The `quote-fence-ends-the-quote-above` built-in code.
@@ -704,6 +708,8 @@ impl DiagnosticCode {
             DiagnosticCode::OrderedMarkerRightAligned,
             DiagnosticCode::PlatformIssueReference,
             DiagnosticCode::PlatformMentionToken,
+            DiagnosticCode::PlusAttach,
+            DiagnosticCode::PlusRefused,
             DiagnosticCode::ProfileConstructDegraded,
             DiagnosticCode::QuoteFenceEndsTheQuoteAbove,
             DiagnosticCode::RawFormatDropped,

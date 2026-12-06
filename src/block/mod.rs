@@ -383,10 +383,7 @@ impl<'a> Parser<'a> {
         let cur = Cursor::new(text, s);
         let blank_above = std::mem::replace(&mut self.prev_blank, false);
         let def_tail = self.def_tail.take();
-        if self.frontmatter(text, s, e, allow_frontmatter) {
-            return;
-        }
-        if matches!(self.plus_step(cur, s, e), plus::Step::Done) {
+        if self.consumed_before_walk(cur, s, e, allow_frontmatter) {
             return;
         }
         let mut walk = self.line_walk(cur, false);
@@ -396,7 +393,7 @@ impl<'a> Parser<'a> {
             self.blank_line(&walk, s, e);
             return;
         }
-        if !self.in_region() && self.metadata_block(&walk, text, s, e, blank_above) {
+        if self.metadata_block(&walk, text, s, e, blank_above) {
             return;
         }
         if walk.matched > self.stack.len() {
@@ -444,6 +441,18 @@ impl<'a> Parser<'a> {
             return;
         }
         self.blank_run_reset_after(&walk, e);
+    }
+
+    /// Frontmatter lines and a plus line that takes effect skip the ordinary pipeline.
+    fn consumed_before_walk(
+        &mut self,
+        cur: Cursor<'a>,
+        s: usize,
+        e: usize,
+        frontmatter: bool,
+    ) -> bool {
+        self.frontmatter(cur.text, s, e, frontmatter)
+            || self.plus_step(cur, s, e)
     }
 
     /// A line indented past column 0 below a definition continues it
@@ -607,7 +616,8 @@ impl<'a> Parser<'a> {
         e: usize,
         blank_above: bool,
     ) -> bool {
-        if !text.starts_with("---") || !shapes::typed_frontmatter_opener(text) {
+        // A region line is read behind its host prefix, so it opens no metadata block.
+        if !text.starts_with("---") || self.in_region() || !shapes::typed_frontmatter_opener(text) {
             return false;
         }
         let lists = |c: &[Container]| {

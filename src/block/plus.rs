@@ -69,22 +69,13 @@ pub(super) struct MarkerMerge {
     form: usize,
 }
 
-/// What the plus rules made of a line.
-pub(super) enum Step {
-    /// The line is consumed.
-    Done,
-    /// The line is read with the host prefix.
-    Region,
-    /// The line is read as authored.
-    Authored,
-}
-
 impl<'a> Parser<'a> {
-    /// Runs the plus rules for a line before the ordinary pipeline.
-    pub(super) fn plus_step(&mut self, cur: Cursor<'a>, s: usize, e: usize) -> Step {
+    /// Runs the plus rules for a line before the ordinary pipeline; true when
+    /// they consumed it. A region line goes on with the host prefix (`line_walk`).
+    pub(super) fn plus_step(&mut self, cur: Cursor<'a>, s: usize, e: usize) -> bool {
         if let Some(m) = self.marker_merge.take() {
             self.merge_marker_line(m, cur, e);
-            return Step::Done;
+            return true;
         }
         if let Some(r) = self.region {
             if self.region_member(r, cur) {
@@ -95,14 +86,11 @@ impl<'a> Parser<'a> {
                     last_line: self.line_no,
                     ..r
                 });
-                return Step::Region;
+                return false;
             }
             self.end_region();
         }
-        if self.standalone_plus(cur, s, e) {
-            return Step::Done;
-        }
-        Step::Authored
+        self.standalone_plus(cur, s, e)
     }
 
     /// The walk of a line: with the host prefix inside a region (C2-B-251).
@@ -454,7 +442,6 @@ impl<'a> Parser<'a> {
             return lazy;
         };
         lazy || match target.kind {
-            Kind::Quote => w.matched > t,
             Kind::List { kind, .. } => {
                 w.matched > t + 1
                     || w.matched == t + 1

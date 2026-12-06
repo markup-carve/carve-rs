@@ -213,19 +213,8 @@ fn collect_fix_candidates(
         let Some(range) = entry.range else {
             continue;
         };
-        // C2-W-162: the fix range of a plus is wider than its finding.
         if entry.code == "plus-attach" {
-            if let Some((_, start, end, text)) =
-                plus.iter().find(|fix| fix.0 == range.start_offset)
-            {
-                if !order.iter().any(|code| code == "plus-attach") {
-                    order.push("plus-attach".to_string());
-                }
-                candidates
-                    .entry((*start, *end))
-                    .or_default()
-                    .push(("plus-attach".to_string(), text.clone()));
-            }
+            plus_candidate(&plus, range.start_offset, &mut candidates, &mut order);
             continue;
         }
         if entry.code == "snippet-in-heading-id" && entry.file.is_none() {
@@ -255,6 +244,25 @@ fn collect_fix_candidates(
         }
     }
     Ok((candidates, order, headings))
+}
+
+/// C2-W-162: the fix range of a plus is wider than its finding.
+fn plus_candidate(
+    plus: &[(usize, usize, usize, String)],
+    at: usize,
+    candidates: &mut FixCandidates,
+    order: &mut Vec<String>,
+) {
+    let Some((_, start, end, text)) = plus.iter().find(|fix| fix.0 == at) else {
+        return;
+    };
+    if !order.iter().any(|code| code == "plus-attach") {
+        order.push("plus-attach".to_string());
+    }
+    candidates
+        .entry((*start, *end))
+        .or_default()
+        .push(("plus-attach".to_string(), text.clone()));
 }
 
 fn lint_options(

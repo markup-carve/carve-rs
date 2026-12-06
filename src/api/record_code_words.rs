@@ -190,6 +190,8 @@ pub(super) const CODES: &[&str] = &[
     "ordered-marker-right-aligned",
     "platform-issue-reference",
     "platform-mention-token",
+    "plus-attach",
+    "plus-refused",
     "profile-construct-degraded",
     "quote-fence-ends-the-quote-above",
     "raw-format-dropped",
