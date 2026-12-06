@@ -248,4 +248,6 @@ pub(super) const CODES: &[&str] = &[
     "unused-link-reference-definition",
     "unused-snippet",
     "writer-refused",
+    "plus-attach",
+    "plus-refused",
 ];

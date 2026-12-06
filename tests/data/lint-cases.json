@@ -179,7 +179,7 @@
     "trigger": "> q\n+\n",
     "near": "> q\n\n",
     "fragment": "+",
-    "message": "The plus continuation marker was removed in 0.2 and is text here. If a block was intended, write that block after a blank line."
+    "message": "This 0.1 plus continuation reads as text in 0.2; write its intended block with indentation."
   },
   {
     "id": "deprecated-indented-line-under-heading",

@@ -1,0 +1,112 @@
+{
+  "description": "Engine rows for catalog rules the spec marks hand_written: carve-rs evaluates them with the lint model. deprecated-continuation-marker keeps its candidate-14 trigger; src/lint/plus.rs drops findings on effective plus forms (C2-W-163).",
+  "rules": [
+    {
+      "id": "deprecated-continuation-marker",
+      "over": "line",
+      "when": {
+        "all": [
+          {
+            "eq": [
+              {
+                "f": "body"
+              },
+              "+"
+            ]
+          },
+          {
+            "matches": [
+              {
+                "slice": [
+                  {
+                    "f": "text"
+                  },
+                  0,
+                  {
+                    "sub": [
+                      {
+                        "f": "body_start"
+                      },
+                      {
+                        "f": "start"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "^(?:[ \\t>]*|[ \\t]*(?:(?:>[ \\t]*)|(?:[-*]|\\.|[0-9]{1,9}[.)]|[A-Za-z][.)]|[IVXLCDMivxlcdm]{2,9}[.)])[ \\t]+)*(?:[-*]|\\.|[0-9]{1,9}[.)]|[A-Za-z][.)]|[IVXLCDMivxlcdm]{2,9}[.)])(?:[ \\t]+\\[[ xX]\\])?[ \\t]+)$"
+            ]
+          },
+          {
+            "not": {
+              "in": [
+                {
+                  "f": "leaf"
+                },
+                "row_leaves"
+              ]
+            }
+          }
+        ]
+      },
+      "report": [
+        {
+          "when": {
+            "matches": [
+              {
+                "slice": [
+                  {
+                    "f": "text"
+                  },
+                  0,
+                  {
+                    "sub": [
+                      {
+                        "f": "body_start"
+                      },
+                      {
+                        "f": "start"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "(?:^|[ \\t>])(?:[-*+]|\\.|[0-9]{1,9}[.)]|[A-Za-z][.)]|[IVXLCDMivxlcdm]{2,9}[.)])(?:[ \\t]+\\[[ xX]\\])?[ \\t]+$"
+            ]
+          },
+          "message": 2
+        },
+        {
+          "when": {
+            "contains": [
+              {
+                "f": "ancestors"
+              },
+              "list_item"
+            ]
+          },
+          "message": 1
+        },
+        {
+          "message": 0
+        }
+      ],
+      "range": {
+        "start": {
+          "f": "body_start"
+        },
+        "end": {
+          "add": [
+            {
+              "f": "body_start"
+            },
+            1
+          ]
+        }
+      },
+      "clauses": [
+        "C2-B-059"
+      ]
+    }
+  ]
+}

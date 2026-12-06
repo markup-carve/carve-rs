@@ -503,6 +503,10 @@ pub enum DiagnosticCode {
     UnusedSnippet,
     /// The `writer-refused` built-in code.
     WriterRefused,
+    /// The `plus-attach` built-in code.
+    PlusAttach,
+    /// The `plus-refused` built-in code.
+    PlusRefused,
 }
 
 impl DiagnosticCode {
@@ -515,7 +519,7 @@ impl DiagnosticCode {
     /// Looks up a built-in code; extension codes return `None`.
     #[must_use]
     pub fn from_catalog(code: &str) -> Option<Self> {
-        const ALL: &[DiagnosticCode] = &[
+        const SORTED: &[DiagnosticCode] = &[
             DiagnosticCode::A11yImageAlt,
             DiagnosticCode::BareHtmlTag,
             DiagnosticCode::BidiControlInSource,
@@ -704,6 +708,8 @@ impl DiagnosticCode {
             DiagnosticCode::OrderedMarkerRightAligned,
             DiagnosticCode::PlatformIssueReference,
             DiagnosticCode::PlatformMentionToken,
+            DiagnosticCode::PlusAttach,
+            DiagnosticCode::PlusRefused,
             DiagnosticCode::ProfileConstructDegraded,
             DiagnosticCode::QuoteFenceEndsTheQuoteAbove,
             DiagnosticCode::RawFormatDropped,
@@ -763,7 +769,9 @@ impl DiagnosticCode {
             DiagnosticCode::UnusedSnippet,
             DiagnosticCode::WriterRefused,
         ];
-        let index = words::CODES.binary_search(&code).ok()?;
-        ALL.get(index).copied()
+        let index = SORTED
+            .binary_search_by_key(&code, |found| found.as_str())
+            .ok()?;
+        SORTED.get(index).copied()
     }
 }

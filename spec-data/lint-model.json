@@ -5522,113 +5522,6 @@
       ]
     },
     {
-      "id": "deprecated-continuation-marker",
-      "over": "line",
-      "when": {
-        "all": [
-          {
-            "eq": [
-              {
-                "f": "body"
-              },
-              "+"
-            ]
-          },
-          {
-            "matches": [
-              {
-                "slice": [
-                  {
-                    "f": "text"
-                  },
-                  0,
-                  {
-                    "sub": [
-                      {
-                        "f": "body_start"
-                      },
-                      {
-                        "f": "start"
-                      }
-                    ]
-                  }
-                ]
-              },
-              "^(?:[ \\t>]*|[ \\t]*(?:(?:>[ \\t]*)|(?:[-*]|\\.|[0-9]{1,9}[.)]|[A-Za-z][.)]|[IVXLCDMivxlcdm]{2,9}[.)])[ \\t]+)*(?:[-*]|\\.|[0-9]{1,9}[.)]|[A-Za-z][.)]|[IVXLCDMivxlcdm]{2,9}[.)])(?:[ \\t]+\\[[ xX]\\])?[ \\t]+)$"
-            ]
-          },
-          {
-            "not": {
-              "in": [
-                {
-                  "f": "leaf"
-                },
-                "row_leaves"
-              ]
-            }
-          }
-        ]
-      },
-      "report": [
-        {
-          "when": {
-            "matches": [
-              {
-                "slice": [
-                  {
-                    "f": "text"
-                  },
-                  0,
-                  {
-                    "sub": [
-                      {
-                        "f": "body_start"
-                      },
-                      {
-                        "f": "start"
-                      }
-                    ]
-                  }
-                ]
-              },
-              "(?:^|[ \\t>])(?:[-*+]|\\.|[0-9]{1,9}[.)]|[A-Za-z][.)]|[IVXLCDMivxlcdm]{2,9}[.)])(?:[ \\t]+\\[[ xX]\\])?[ \\t]+$"
-            ]
-          },
-          "message": 2
-        },
-        {
-          "when": {
-            "contains": [
-              {
-                "f": "ancestors"
-              },
-              "list_item"
-            ]
-          },
-          "message": 1
-        },
-        {
-          "message": 0
-        }
-      ],
-      "range": {
-        "start": {
-          "f": "body_start"
-        },
-        "end": {
-          "add": [
-            {
-              "f": "body_start"
-            },
-            1
-          ]
-        }
-      },
-      "clauses": [
-        "C2-B-059"
-      ]
-    },
-    {
       "id": "deprecated-indented-line-under-heading",
       "over": "block",
       "types": [
@@ -10349,13 +10242,6 @@
               }
             ]
           },
-          "start": {
-            "match": "block"
-          },
-          "end": {
-            "match": "block",
-            "at": "end"
-          },
           "message": 1
         },
         {
@@ -10692,13 +10578,6 @@
                 }
               }
             ]
-          },
-          "start": {
-            "match": "block"
-          },
-          "end": {
-            "match": "block",
-            "at": "end"
           }
         }
       ],
@@ -11798,6 +11677,96 @@
                           ]
                         }
                       ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "range": {
+        "start": {
+          "match": "block"
+        },
+        "end": {
+          "add": [
+            {
+              "match": "block"
+            },
+            {
+              "if": [
+                {
+                  "matches": [
+                    {
+                      "slice": [
+                        {
+                          "f": "attribute_scan_text"
+                        },
+                        {
+                          "sub": [
+                            {
+                              "match": "block"
+                            },
+                            {
+                              "f": "start"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "^\\{(?:[^}\"'\\\\\\n]|\"(?:[^\"\\\\\\n]|\\\\[^\\n])*\"|'(?:[^'\\\\\\n]|\\\\[^\\n])*'|\\\\[^\\n])*(?:\"(?:[^\"\\\\\\n]|\\\\[^\\n])*\\\\?$|'(?:[^'\\\\\\n]|\\\\[^\\n])*\\\\?$)"
+                  ]
+                },
+                {
+                  "if": [
+                    {
+                      "matches": [
+                        {
+                          "slice": [
+                            {
+                              "f": "raw_body"
+                            },
+                            {
+                              "sub": [
+                                {
+                                  "match": "block"
+                                },
+                                {
+                                  "f": "body_start"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "^[^\\n]*(?<end_brace>\\})[^}\\n]*$"
+                      ]
+                    },
+                    {
+                      "match": "end_brace",
+                      "at": "end"
+                    },
+                    {
+                      "sub": [
+                        {
+                          "match": "block",
+                          "at": "end"
+                        },
+                        {
+                          "match": "block"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "sub": [
+                    {
+                      "match": "block",
+                      "at": "end"
+                    },
+                    {
+                      "match": "block"
                     }
                   ]
                 }

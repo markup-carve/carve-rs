@@ -204,10 +204,19 @@ fn collect_fix_candidates(
     let mut candidates = FixCandidates::new();
     let mut order = Vec::new();
     let mut headings = BTreeSet::new();
+    let plus = if entries.iter().any(|e| e.code == "plus-attach") {
+        crate::lint::plus_fixes(source)
+    } else {
+        Vec::new()
+    };
     for entry in entries {
         let Some(range) = entry.range else {
             continue;
         };
+        if entry.code == "plus-attach" {
+            plus_candidate(&plus, range.start_offset, &mut candidates, &mut order);
+            continue;
+        }
         if entry.code == "snippet-in-heading-id" && entry.file.is_none() {
             headings.insert(range.start_offset);
         }
@@ -235,6 +244,25 @@ fn collect_fix_candidates(
         }
     }
     Ok((candidates, order, headings))
+}
+
+/// C2-W-162: the fix range of a plus is wider than its finding.
+fn plus_candidate(
+    plus: &[(usize, usize, String)],
+    at: usize,
+    candidates: &mut FixCandidates,
+    order: &mut Vec<String>,
+) {
+    let Some((start, end, text)) = plus.iter().find(|fix| fix.0 == at) else {
+        return;
+    };
+    if !order.iter().any(|code| code == "plus-attach") {
+        order.push("plus-attach".to_string());
+    }
+    candidates
+        .entry((*start, *end))
+        .or_default()
+        .push(("plus-attach".to_string(), text.clone()));
 }
 
 fn lint_options(

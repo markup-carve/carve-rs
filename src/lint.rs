@@ -20,6 +20,11 @@ mod includes;
 mod lines;
 mod nodes;
 mod pairs;
+mod plus;
+// The command line (fs feature) and the conformance tests call it.
+#[cfg_attr(not(feature = "fs"), allow(unused_imports))]
+#[doc(hidden)]
+pub use plus::fixes as plus_fixes;
 mod snippets;
 use crate::view::V;
 mod walk;
@@ -358,6 +363,7 @@ fn lint_core<'a>(
             opts,
         ));
     }
+    plus::scan(&parsed, opts, &mut out);
     out.sort_by_key(|d| d.pos.map_or(0, |p| p.start_offset));
     controls::filter(source, out, &comments)
 }
