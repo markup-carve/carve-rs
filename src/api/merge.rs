@@ -600,8 +600,10 @@ fn sequence(map: &[Option<usize>], len: usize) -> Vec<usize> {
 }
 
 fn mapping(base: &[Value], side: &[Value]) -> Vec<Option<usize>> {
-    let mut matched = vec![None; base.len()];
-    let mut used = vec![false; side.len()];
+    let mut matcher = Matcher {
+        matched: vec![None; base.len()],
+        used: vec![false; side.len()],
+    };
     let by_id: HashMap<_, _> = side
         .iter()
         .enumerate()
@@ -614,59 +616,64 @@ fn mapping(base: &[Value], side: &[Value]) -> Vec<Option<usize>> {
         entry.1 += 1;
     }
     for (at, node) in base.iter().enumerate() {
-        if let Some(&next) = identity(node).and_then(|id| by_id.get(id))
-            && let (Some(slot), Some(occupied)) = (matched.get_mut(at), used.get_mut(next))
-        {
-            *slot = Some(next);
-            *occupied = true;
+        if let Some(&next) = identity(node).and_then(|id| by_id.get(id)) {
+            matcher.pair(at, next);
         }
     }
     for (at, node) in base.iter().enumerate() {
-        if matched.get(at).is_some_and(Option::is_some) {
+        if matcher.matched.get(at).is_some_and(Option::is_some) {
             continue;
         }
-        if let Some(&(next, 1)) = exact.get(&node.to_string())
-            && let (Some(slot), Some(occupied)) = (matched.get_mut(at), used.get_mut(next))
+        if let Some(&(next, 1)) = exact.get(&node.to_string()) {
+            matcher.pair(at, next);
+        }
+    }
+    matcher.match_unmatched_segments();
+    matcher.matched
+}
+
+struct Matcher {
+    matched: Vec<Option<usize>>,
+    used: Vec<bool>,
+}
+
+impl Matcher {
+    fn pair(&mut self, base: usize, side: usize) {
+        if let (Some(slot), Some(occupied)) = (self.matched.get_mut(base), self.used.get_mut(side))
+            && slot.is_none()
             && !*occupied
         {
-            *slot = Some(next);
+            *slot = Some(side);
             *occupied = true;
         }
     }
-    match_unmatched_segments(&mut matched, &mut used);
-    matched
-}
 
-fn match_unmatched_segments(matched: &mut [Option<usize>], used: &mut [bool]) {
-    let anchors: Vec<_> = matched
-        .iter()
-        .enumerate()
-        .filter_map(|(base, side)| side.map(|side| (base, side)))
-        .collect();
-    if !monotone(&anchors.iter().map(|(_, side)| *side).collect::<Vec<_>>()) {
-        return;
-    }
-    let (mut base_start, mut side_start) = (0, 0);
-    for (base_end, side_end) in anchors.into_iter().chain([(matched.len(), used.len())]) {
-        if base_end >= base_start
-            && side_end >= side_start
-            && base_end - base_start == side_end - side_start
+    fn match_unmatched_segments(&mut self) {
+        let anchors: Vec<_> = self
+            .matched
+            .iter()
+            .enumerate()
+            .filter_map(|(base, side)| side.map(|side| (base, side)))
+            .collect();
+        if !monotone(&anchors.iter().map(|(_, side)| *side).collect::<Vec<_>>()) {
+            return;
+        }
+        let (mut base_start, mut side_start) = (0, 0);
+        for (base_end, side_end) in anchors
+            .into_iter()
+            .chain([(self.matched.len(), self.used.len())])
         {
-            for offset in 0..base_end - base_start {
-                let base_at = base_start + offset;
-                let side_at = side_start + offset;
-                if let (Some(slot), Some(occupied)) =
-                    (matched.get_mut(base_at), used.get_mut(side_at))
-                    && slot.is_none()
-                    && !*occupied
-                {
-                    *slot = Some(side_at);
-                    *occupied = true;
+            if base_end >= base_start
+                && side_end >= side_start
+                && base_end - base_start == side_end - side_start
+            {
+                for offset in 0..base_end - base_start {
+                    self.pair(base_start + offset, side_start + offset);
                 }
             }
+            base_start = base_end + 1;
+            side_start = side_end + 1;
         }
-        base_start = base_end + 1;
-        side_start = side_end + 1;
     }
 }
 

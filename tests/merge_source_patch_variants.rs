@@ -128,91 +128,95 @@ fn reviewed_sequence_families_300_variants() {
         let first = format!("first{seed}");
         let second = format!("second{seed}");
         let third = format!("third{seed}");
-        let base = document(&[first.clone(), second.clone()], "\n");
-        let ours = document(&[format!("{first}X"), second.clone(), third.clone()], "\n");
-        let theirs = document(&[format!("new{seed}"), first.clone(), second.clone()], "\n");
-        let result = api::merge_tree(
-            &api::parse(base.as_str(), &Options::default()).unwrap(),
-            &api::parse(ours.as_str(), &Options::default()).unwrap(),
-            &api::parse(theirs.as_str(), &Options::default()).unwrap(),
-        )
-        .unwrap();
-        let MergeResult::Merged(combined) = result else {
-            panic!("insert/edit {seed}: {result:?}")
-        };
-        let expected = document(
-            &[
-                format!("new{seed}"),
-                format!("{first}X"),
-                second.clone(),
-                third.clone(),
-            ],
-            "\n",
-        );
-        assert_eq!(
-            writer
-                .write(&combined, &api::WriteOptions::default())
-                .unwrap(),
-            expected
-        );
-
-        let duplicate = document(
-            &[first.clone(), first.clone(), second.clone(), third.clone()],
-            "\n",
-        );
-        let ours = document(
-            &[
-                first.clone(),
-                first.clone(),
-                format!("{second}X"),
-                third.clone(),
-            ],
-            "\n",
-        );
-        let theirs = document(
-            &[
-                first.clone(),
-                first.clone(),
-                second.clone(),
-                format!("{third}Y"),
-            ],
-            "\n",
-        );
-        let result = api::merge_tree(
-            &api::parse(duplicate.as_str(), &Options::default()).unwrap(),
-            &api::parse(ours.as_str(), &Options::default()).unwrap(),
-            &api::parse(theirs.as_str(), &Options::default()).unwrap(),
-        )
-        .unwrap();
-        let MergeResult::Merged(combined) = result else {
-            panic!("duplicates {seed}: {result:?}")
-        };
-        let expected = document(
-            &[
-                first.clone(),
-                first.clone(),
-                format!("{second}X"),
-                format!("{third}Y"),
-            ],
-            "\n",
-        );
-        assert_eq!(
-            writer
-                .write(&combined, &api::WriteOptions::default())
-                .unwrap(),
-            expected
-        );
-
-        let base = document(&[first.clone(), second.clone(), third.clone()], "\n");
-        let ours = document(&[third.clone(), first.clone()], "\n");
-        let theirs = document(&[first, format!("{second}X"), third], "\n");
-        let result = api::merge_tree(
-            &api::parse(base.as_str(), &Options::default()).unwrap(),
-            &api::parse(ours.as_str(), &Options::default()).unwrap(),
-            &api::parse(theirs.as_str(), &Options::default()).unwrap(),
-        )
-        .unwrap();
-        assert!(matches!(result, MergeResult::Conflicted(conflicts)
-            if conflicts.iter().any(|c| c.path == "/children/1")));
+        check_insert_and_edit(&writer, seed, &first, &second, &third);
+        check_untouched_duplicates(&writer, &first, &second, &third);
+        check_reorder_and_delete(&first, &second, &third);
     }
+}
+
+fn merge_sources(base: &str, ours: &str, theirs: &str) -> MergeResult {
+    api::merge_tree(
+        &api::parse(base, &Options::default()).unwrap(),
+        &api::parse(ours, &Options::default()).unwrap(),
+        &api::parse(theirs, &Options::default()).unwrap(),
+    )
+    .unwrap()
+}
+
+fn check_insert_and_edit(writer: &api::Carve, seed: usize, first: &str, second: &str, third: &str) {
+    let base = document(&[first.into(), second.into()], "\n");
+    let ours = document(&[format!("{first}X"), second.into(), third.into()], "\n");
+    let theirs = document(&[format!("new{seed}"), first.into(), second.into()], "\n");
+    let result = merge_sources(&base, &ours, &theirs);
+    let MergeResult::Merged(combined) = result else {
+        panic!("insert/edit {seed}: {result:?}")
+    };
+    let expected = document(
+        &[
+            format!("new{seed}"),
+            format!("{first}X"),
+            second.into(),
+            third.into(),
+        ],
+        "\n",
+    );
+    assert_eq!(
+        writer
+            .write(&combined, &api::WriteOptions::default())
+            .unwrap(),
+        expected
+    );
+}
+
+fn check_untouched_duplicates(writer: &api::Carve, first: &str, second: &str, third: &str) {
+    let base = document(
+        &[first.into(), first.into(), second.into(), third.into()],
+        "\n",
+    );
+    let ours = document(
+        &[
+            first.into(),
+            first.into(),
+            format!("{second}X"),
+            third.into(),
+        ],
+        "\n",
+    );
+    let theirs = document(
+        &[
+            first.into(),
+            first.into(),
+            second.into(),
+            format!("{third}Y"),
+        ],
+        "\n",
+    );
+    let result = merge_sources(&base, &ours, &theirs);
+    let MergeResult::Merged(combined) = result else {
+        panic!("duplicates: {result:?}")
+    };
+    let expected = document(
+        &[
+            first.into(),
+            first.into(),
+            format!("{second}X"),
+            format!("{third}Y"),
+        ],
+        "\n",
+    );
+    assert_eq!(
+        writer
+            .write(&combined, &api::WriteOptions::default())
+            .unwrap(),
+        expected
+    );
+}
+
+fn check_reorder_and_delete(first: &str, second: &str, third: &str) {
+    let base = document(&[first.into(), second.into(), third.into()], "\n");
+    let ours = document(&[third.into(), first.into()], "\n");
+    let theirs = document(&[first.into(), format!("{second}X"), third.into()], "\n");
+    let result = merge_sources(&base, &ours, &theirs);
+    assert!(matches!(result, MergeResult::Conflicted(conflicts)
+        if conflicts.iter().any(|c| c.path == "/children/1")));
 }
