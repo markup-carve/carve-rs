@@ -196,17 +196,19 @@ fn every_key_keeps_its_link() {
 
 #[test]
 fn an_unresolved_djot_reference_without_a_label_stays_text() {
+    // C2-W-088 keeps the first Stage B candidate that reads back. A second
+    // bracket escape from the earlier iterative writer is no longer placed.
     for (input, source) in [
-        ("[t][a %% b]", "\\[t]\\[a \\%% b]\n"),
-        ("![t][a %% b]", "!\\[t]\\[a \\%% b]\n"),
-        ("[a %% b][] x", "\\[a \\%% b]\\[] x\n"),
+        ("[t][a %% b]", "\\[t][a \\%% b]\n"),
+        ("![t][a %% b]", "!\\[t][a \\%% b]\n"),
+        ("[a %% b][] x", "\\[a \\%% b][] x\n"),
         ("![a %% b][] x", "![a %% b][] x\n"),
-        ("[t][a\u{a0}%% b]", "\\[t]\\[a\u{a0}\\%% b]\n"),
+        ("[t][a\u{a0}%% b]", "\\[t][a\u{a0}\\%% b]\n"),
         // The alt text of the image around it is its plain text.
         ("![[q][a %% b]][y]\n\n[y]: /u", "![q](/u)\n"),
         (
             "[[q][a %% b]][y]\n\n[y]: /u",
-            "[\\[q\\]\\[a \\%% b\\]][y]\n\n[y]: /u\n",
+            "[\\[q\\][a \\%% b]][y]\n\n[y]: /u\n",
         ),
     ] {
         let found = Carve::new()
