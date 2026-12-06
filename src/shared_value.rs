@@ -711,9 +711,9 @@ impl std::fmt::Display for Value {
 /// An import object: `obj! { "type" => "text", "value" => s }`.
 macro_rules! obj {
     ($($key:literal => $value:expr),* $(,)?) => {{
-        let mut map = $crate::import::value::Map::with_capacity(<[&str]>::len(&[$($key),*]));
-        $( map.insert($crate::import::value::Key::from($key), $crate::import::value::Value::from($value)); )*
-        $crate::import::value::Value::Object(map)
+        let mut map = $crate::shared_value::Map::with_capacity(<[&str]>::len(&[$($key),*]));
+        $( map.insert($crate::shared_value::Key::from($key), $crate::shared_value::Value::from($value)); )*
+        $crate::shared_value::Value::Object(map)
     }};
 }
 pub(crate) use obj;
@@ -721,7 +721,7 @@ pub(crate) use obj;
 /// An import array: `arr![a, b]`.
 macro_rules! arr {
     ($($item:expr),* $(,)?) => {
-        $crate::import::value::Value::Array(vec![$($crate::import::value::Value::from($item)),*])
+        $crate::shared_value::Value::Array(vec![$($crate::shared_value::Value::from($item)),*])
     };
 }
 pub(crate) use arr;

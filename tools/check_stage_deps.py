@@ -1,10 +1,11 @@
-"""Reject reverse dependencies from inline parsing into block parsing."""
+"""Reject reverse dependencies between parsing and output stages."""
 
 from pathlib import Path
 import re
 
 
-ROOT = Path(__file__).resolve().parents[1] / "src" / "inline"
+SOURCE = Path(__file__).resolve().parents[1] / "src"
+ROOT = SOURCE / "inline"
 BACKWARD_EDGE = re.compile(r"\bblock\s*::|\buse\s+crate\s*::\s*block\s*;")
 GROUPED_IMPORT = re.compile(r"\buse\s+crate\s*::\s*\{[^;]*\bblock\b[^;]*;", re.S)
 
@@ -19,10 +20,19 @@ def main() -> int:
         for match in GROUPED_IMPORT.finditer(source):
             number = source.count("\n", 0, match.start()) + 1
             failures.append(f"{path.relative_to(ROOT.parent.parent)}:{number}: grouped block import")
+    for path in [*sorted((SOURCE / "write").rglob("*.rs")), SOURCE / "view.rs"]:
+        source = path.read_text().split("#[cfg(test)]", 1)[0]
+        for number, line in enumerate(source.splitlines(), 1):
+            if re.search(r"\bimport\s*::|\buse\s+crate\s*::\s*import\s*;", line):
+                failures.append(f"{path.relative_to(SOURCE.parent)}:{number}: importer dependency")
+        grouped = re.compile(r"\buse\s+crate\s*::\s*\{[^;]*\bimport\b[^;]*;", re.S)
+        for match in grouped.finditer(source):
+            number = source.count("\n", 0, match.start()) + 1
+            failures.append(f"{path.relative_to(SOURCE.parent)}:{number}: grouped importer import")
     if failures:
         print("inline parsing depends on block parsing:\n" + "\n".join(failures))
         return 1
-    print("stage dependencies: inline does not depend on block")
+    print("stage dependencies: inline has no block edge; writer has no importer edge")
     return 0
 
 

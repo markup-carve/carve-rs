@@ -3,13 +3,13 @@
 //! standard extensions a write enables (C2-X-005).
 
 use super::attrs::{longest_bare_run, quoted};
-use super::blocks::is_claimable_name;
 use super::node::{attrs, caption, children, classes, has, list, s, trees_equal, ty};
 use super::state::Writer;
 use super::{Definition, SourceScope};
 use crate::api::standard::plain_text;
 use crate::block::line::Cursor;
 use crate::block::shapes::div_opener;
+use crate::syntax::is_claimable_name;
 use crate::view::V;
 use serde_json::Value;
 use std::cell::RefCell;

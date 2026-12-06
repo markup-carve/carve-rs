@@ -905,7 +905,7 @@ impl Cx {
     fn leaf_extension(&mut self, id: Id) -> Option<Value> {
         let first = class_list(&self.dom, id).into_iter().next()?;
         let name = first.strip_prefix("ext-")?;
-        if !crate::write::is_claimable_name("leaf", name, false) || !self.only_inline_content(id) {
+        if !crate::syntax::is_claimable_name("leaf", name, false) || !self.only_inline_content(id) {
             return None;
         }
         let mut m = node("leaf_extension");
