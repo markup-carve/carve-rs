@@ -323,10 +323,8 @@ pub(crate) fn with_parse_ids<T>(ids: Option<HashMap<usize, String>>, f: impl FnO
     let Some(ids) = ids else {
         return f();
     };
-    let prior = PARSE_IDS.with(|p| p.replace(Some(ids)));
-    let out = f();
-    PARSE_IDS.with(|p| p.replace(prior));
-    out
+    let _restore = crate::scoped::replace(&PARSE_IDS, Some(ids));
+    f()
 }
 
 thread_local! {
@@ -345,9 +343,8 @@ pub(crate) fn resolve_published_ids<'a>(
     published: HashMap<usize, String>,
     arena: &'a Arena,
 ) {
-    let prior = PUBLISHED_IDS.with(|p| p.replace(Some(published)));
+    let _restore = crate::scoped::replace(&PUBLISHED_IDS, Some(published));
     resolve(doc, &Options::default(), arena);
-    PUBLISHED_IDS.with(|p| p.replace(prior));
 }
 
 /// C2-H-022 to C2-H-025: authored ids are reserved first, in document order;

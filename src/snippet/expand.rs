@@ -61,10 +61,8 @@ pub struct Limits {
 /// Runs `run` with the lowered limits of one conformance case. Test-only.
 #[doc(hidden)]
 pub fn with_limits<T>(limits: Limits, run: impl FnOnce() -> T) -> T {
-    let before = LIMITS.with(|l| l.replace(limits));
-    let out = run();
-    LIMITS.with(|l| l.set(before));
-    out
+    let _restore = crate::scoped::set(&LIMITS, limits);
+    run()
 }
 
 /// The derived-text budget a conformance case lowered, if any.
