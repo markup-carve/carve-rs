@@ -2480,8 +2480,8 @@ fn run_offset<'t>(es: &[N<'t>], i: usize, mut at: usize) -> Option<(N<'t>, usize
     None
 }
 
-/// C2-W-090, C2-W-099: a dash takes the escape of the bare hyphen run it
-/// stands in; `None` when that escape is already asked.
+/// C2-W-090, C2-W-099: each parsed dash unit takes its own second hyphen.
+/// An earlier unit's escape does not move this opener back into its unit.
 fn dash_run_start(
     w: &Writer<'_>,
     c: &Check<'_>,
@@ -2491,11 +2491,6 @@ fn dash_run_start(
 ) -> Option<usize> {
     if ty(a) != "smart_punctuation" || !s(a, "source").is_some_and(|x| x.starts_with('-')) {
         return Some(start);
-    }
-    let b = text(e).as_bytes();
-    let mut start = start;
-    while start > 0 && b.get(start - 1) == Some(&b'-') && !is_escaped(w, c, e, start - 1) {
-        start -= 1;
     }
     (!is_escaped(w, c, e, start + 1)).then_some(start)
 }
