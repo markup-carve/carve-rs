@@ -35,25 +35,27 @@ pub(crate) fn render_block_fragments<'r>(
     fragments
 }
 
-/// Root-block fragments with unchanged independent blocks supplied by the caller.
-/// The caller must establish that a skipped block cannot affect a later block.
-pub(crate) fn render_independent_fragments<'r>(
-    doc: &'r Document<'_>,
-    opts: &'r Options,
-    previous: &[Option<&str>],
-) -> Vec<String> {
-    let mut renderer = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
-    doc.children
-        .iter()
-        .enumerate()
-        .map(|(index, child)| {
-            if let Some(fragment) = previous.get(index).and_then(|part| *part) {
-                return fragment.to_string();
-            }
-            renderer.out.clear();
-            renderer.started = false;
-            renderer.block(child, 0);
-            renderer.out.clone()
-        })
-        .collect()
+/// Prior fragments whose blocks the session proved independent and unchanged.
+pub(crate) struct IndependentFragments<'a> {
+    pub previous: Vec<Option<&'a str>>,
+}
+
+impl IndependentFragments<'_> {
+    /// Render changed blocks in the full context and reuse the others.
+    pub(crate) fn render(&self, doc: &Document<'_>, opts: &Options) -> Vec<String> {
+        let mut renderer = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
+        doc.children
+            .iter()
+            .enumerate()
+            .map(|(index, child)| {
+                if let Some(fragment) = self.previous.get(index).and_then(|part| *part) {
+                    return fragment.to_string();
+                }
+                renderer.out.clear();
+                renderer.started = false;
+                renderer.block(child, 0);
+                renderer.out.clone()
+            })
+            .collect()
+    }
 }

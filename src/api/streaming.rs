@@ -156,7 +156,7 @@ impl StreamingSession {
             .collect();
         let arena = Arena::new();
         let doc = tree.document().in_arena(&arena);
-        let fragments = crate::html::render_independent_fragments(&doc, &self.options, &previous);
+        let fragments = crate::html::IndependentFragments { previous }.render(&doc, &self.options);
         let html = fragments.join("\n");
         let values = nodes.iter().cloned().zip(fragments).collect();
         Some((html, values))
