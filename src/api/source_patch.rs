@@ -35,6 +35,7 @@ pub struct SourcePatch {
 /// An atomic refusal from the source patch planner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct SourcePatchDiagnostic {
     /// Machine-readable diagnostic code.
     pub code: String,
@@ -53,6 +54,7 @@ pub struct SourcePatchDiagnostic {
 /// A patch is returned only after full readback has passed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum SourcePatchResult {
     /// The patch was verified and is applicable.
     Ready {
@@ -72,6 +74,7 @@ pub enum SourcePatchResult {
 /// The source and parse facts of the same bytes. Its fields are private so a
 /// caller cannot combine a tree and layout from different parses.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SourceSnapshot {
     source: Vec<u8>,
     parsed: ParsedLayout,

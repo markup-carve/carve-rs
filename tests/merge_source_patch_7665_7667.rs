@@ -174,6 +174,54 @@ fn merge_new_identity_collision_and_delete_edit() {
 }
 
 #[test]
+fn merge_move_against_delete_conflicts() {
+    let result = api::merge_tree(&tree("a\n\nb\n"), &tree("b\n\na\n"), &tree("a\n")).unwrap();
+    assert!(matches!(result, MergeResult::Conflicted(conflicts)
+        if conflicts.iter().any(|c| c.reason == MergeConflictReason::DeleteEdit
+            && c.path == "/children/1")));
+}
+
+#[test]
+fn merge_untouched_duplicate_siblings_allow_other_independent_edits() {
+    assert_eq!(
+        merged_source(
+            "a\n\na\n\nb\n\nc\n",
+            "a\n\na\n\nB\n\nc\n",
+            "a\n\na\n\nb\n\nC\n",
+        ),
+        "a\n\na\n\nB\n\nC\n"
+    );
+}
+
+#[test]
+fn merge_identity_collision_across_gaps_has_specific_reason() {
+    let ours = with_paragraph_id(&tree("b\n\na\n"), 0, "n");
+    let theirs = with_paragraph_id(&tree("a\n\nc\n"), 1, "n");
+    let result = api::merge_tree(&tree("a\n"), &ours, &theirs).unwrap();
+    assert!(matches!(result, MergeResult::Conflicted(conflicts)
+        if conflicts.iter().any(|c| c.reason == MergeConflictReason::IdentityCollision)));
+}
+
+#[test]
+fn merge_preserves_opaque_extension_data_named_like_geometry() {
+    let value = serde_json::json!({"type":"document","astVersion":"2.0",
+        "extensions":[{"name":"ex.opaque","version":"1","required":false,"slots":[]}],
+        "children":[{"type":"paragraph","data":{"ex.opaque":{
+            "pos":"kept","segments":[1,2],"srcByteLength":7}},
+            "children":[{"type":"text","value":"a"}]}]});
+    let source = api::decode_tree(&value.to_string()).unwrap();
+    let result = api::merge_tree(&source, &source, &source).unwrap();
+    let MergeResult::Merged(tree) = result else {
+        panic!("{result:?}")
+    };
+    let encoded: serde_json::Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
+    assert_eq!(
+        encoded["children"][0]["data"]["ex.opaque"],
+        value["children"][0]["data"]["ex.opaque"]
+    );
+}
+
+#[test]
 fn merge_soft_break_removal_with_later_text_change() {
     let result = api::merge_tree(&tree("a\nb\n"), &tree("ab\n"), &tree("a\nc\n")).unwrap();
     let MergeResult::Merged(tree) = result else {

@@ -2,11 +2,12 @@
 
 use super::{Error, Tree, TreeReadOptions, Value};
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 /// A structural reason that prevents a safe automatic merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum MergeConflictReason {
     /// Two sides changed one indivisible field differently.
     BothChanged,
@@ -23,6 +24,7 @@ pub enum MergeConflictReason {
 /// A conflict path is relative to the base tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub struct MergeConflict {
     /// RFC 6901 pointer into the base tree.
     pub path: String,
@@ -125,21 +127,50 @@ fn tree_error_path(error: &crate::reader::TreeError) -> String {
 
 fn semantic(tree: &Tree) -> Result<Value, Error> {
     let mut value = tree.value()?;
-    let mut pending = vec![&mut value];
-    while let Some(item) = pending.pop() {
-        match item {
-            Value::Object(map) => {
-                map.remove("pos");
-                map.remove("segments");
-                map.remove("srcByteLength");
-                strip_results(map);
-                pending.extend(map.values_mut());
+    walk_nodes(&mut value, |map| {
+        map.remove("pos");
+        map.remove("segments");
+        map.remove("srcByteLength");
+        strip_results(map);
+    });
+    Ok(value)
+}
+
+// Node-bearing slots are generated from the AST schema's child visitors.
+// Free extension JSON is deliberately outside this walk.
+const NODE_SLOTS: &[&str] = &[
+    "annotation",
+    "base",
+    "caption",
+    "children",
+    "columns",
+    "fallback",
+    "longDescription",
+    "pairs",
+    "prefix",
+    "short",
+    "suffix",
+    "title",
+];
+
+fn walk_nodes(root: &mut Value, mut visit: impl FnMut(&mut serde_json::Map<String, Value>)) {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        let Some(map) = node.as_object_mut() else {
+            continue;
+        };
+        visit(map);
+        for (key, slot) in map.iter_mut() {
+            if !NODE_SLOTS.contains(&key.as_str()) {
+                continue;
             }
-            Value::Array(items) => pending.extend(items.iter_mut()),
-            _ => {}
+            match slot {
+                Value::Object(_) => pending.push(slot),
+                Value::Array(children) => pending.extend(children.iter_mut()),
+                _ => {}
+            }
         }
     }
-    Ok(value)
 }
 
 fn strip_results(map: &mut serde_json::Map<String, Value>) {
@@ -179,33 +210,24 @@ pub(super) fn same_readback(a: &Tree, b: &Tree) -> Result<bool, Error> {
 }
 
 fn strip_identity(root: &mut Value) {
-    let mut pending = vec![root];
-    while let Some(item) = pending.pop() {
-        match item {
-            Value::Object(map) => {
-                if map.get("type").and_then(Value::as_str) == Some("document")
-                    && let Some(extensions) =
-                        map.get_mut("extensions").and_then(Value::as_array_mut)
-                {
-                    extensions.retain(|declaration| {
-                        declaration.get("name").and_then(Value::as_str) != Some("carve.identity")
-                    });
-                    if extensions.is_empty() {
-                        map.remove("extensions");
-                    }
-                }
-                if let Some(data) = map.get_mut("data").and_then(Value::as_object_mut) {
-                    data.remove("carve.identity");
-                    if data.is_empty() {
-                        map.remove("data");
-                    }
-                }
-                pending.extend(map.values_mut());
+    walk_nodes(root, |map| {
+        if map.get("type").and_then(Value::as_str) == Some("document")
+            && let Some(extensions) = map.get_mut("extensions").and_then(Value::as_array_mut)
+        {
+            extensions.retain(|declaration| {
+                declaration.get("name").and_then(Value::as_str) != Some("carve.identity")
+            });
+            if extensions.is_empty() {
+                map.remove("extensions");
             }
-            Value::Array(items) => pending.extend(items.iter_mut()),
-            _ => {}
         }
-    }
+        if let Some(data) = map.get_mut("data").and_then(Value::as_object_mut) {
+            data.remove("carve.identity");
+            if data.is_empty() {
+                map.remove("data");
+            }
+        }
+    });
 }
 
 fn identity(value: &Value) -> Option<&str> {
@@ -307,63 +329,126 @@ impl Merger {
             self.conflict(path, MergeConflictReason::ConcurrentSequenceEdit, None);
             return Value::Array(Vec::new());
         }
-        if ambiguous_duplicates(base, ours, theirs) {
-            self.conflict(path, MergeConflictReason::ConcurrentSequenceEdit, None);
+        let plan = SequencePlan::new(base, ours, theirs);
+        if let Some((gap, reason)) = plan.conflict() {
+            let at = gap.map_or_else(|| path.to_string(), |gap| format!("{path}/{gap}"));
+            self.conflict(&at, reason, None);
             return Value::Array(Vec::new());
         }
-        let om = mapping(base, ours);
-        let tm = mapping(base, theirs);
-        let ogaps = insertion_gaps(ours, &om, base.len());
-        let tgaps = insertion_gaps(theirs, &tm, base.len());
-        let o_order = sequence(&om, ours.len());
-        let t_order = sequence(&tm, theirs.len());
-        let base_order: Vec<_> = (0..base.len()).collect();
-        let o_moved = !monotone(&o_order);
-        let t_moved = !monotone(&t_order);
-        if o_moved && t_moved && o_order != t_order {
-            self.conflict(path, MergeConflictReason::ConcurrentSequenceEdit, None);
-            return Value::Array(Vec::new());
-        }
-        let order = if o_moved {
-            &o_order
-        } else if t_moved {
-            &t_order
+        Value::Array(plan.merge(self, path))
+    }
+}
+
+struct SequencePlan<'a> {
+    base: &'a [Value],
+    ours: &'a [Value],
+    theirs: &'a [Value],
+    ours_map: Vec<Option<usize>>,
+    theirs_map: Vec<Option<usize>>,
+    ours_gaps: Vec<Vec<Value>>,
+    theirs_gaps: Vec<Vec<Value>>,
+    ours_moved: Vec<bool>,
+    theirs_moved: Vec<bool>,
+    order: Vec<usize>,
+    incompatible_moves: bool,
+}
+
+impl<'a> SequencePlan<'a> {
+    fn new(base: &'a [Value], ours: &'a [Value], theirs: &'a [Value]) -> Self {
+        let ours_map = mapping(base, ours);
+        let theirs_map = mapping(base, theirs);
+        let ours_gaps = insertion_gaps(ours, &ours_map, base.len());
+        let theirs_gaps = insertion_gaps(theirs, &theirs_map, base.len());
+        let ours_order = sequence(&ours_map, ours.len());
+        let theirs_order = sequence(&theirs_map, theirs.len());
+        let ours_moved = moved_members(&ours_order, base.len());
+        let theirs_moved = moved_members(&theirs_order, base.len());
+        let ours_reordered = !monotone(&ours_order);
+        let theirs_reordered = !monotone(&theirs_order);
+        let incompatible_moves = ours_reordered && theirs_reordered && ours_order != theirs_order;
+        let order = if ours_reordered {
+            ours_order
+        } else if theirs_reordered {
+            theirs_order
         } else {
-            &base_order
+            (0..base.len()).collect()
         };
-        let mut result = Vec::new();
-        add_gap(
-            &mut result,
+        Self {
             base,
-            ogaps.first().map_or(&[], Vec::as_slice),
-            tgaps.first().map_or(&[], Vec::as_slice),
-            0,
-            self,
-            path,
-        );
-        for &index in order {
-            let oi = om.get(index).copied().flatten();
-            let ti = tm.get(index).copied().flatten();
+            ours,
+            theirs,
+            ours_map,
+            theirs_map,
+            ours_gaps,
+            theirs_gaps,
+            ours_moved,
+            theirs_moved,
+            order,
+            incompatible_moves,
+        }
+    }
+
+    fn conflict(&self) -> Option<(Option<usize>, MergeConflictReason)> {
+        if ambiguous_duplicates(
+            self.base,
+            self.ours,
+            self.theirs,
+            &self.ours_map,
+            &self.theirs_map,
+        ) || self.incompatible_moves
+        {
+            return Some((None, MergeConflictReason::ConcurrentSequenceEdit));
+        }
+        cross_gap_collision(&self.ours_gaps, &self.theirs_gaps)
+            .map(|gap| (Some(gap), MergeConflictReason::IdentityCollision))
+    }
+
+    fn merge(&self, merger: &mut Merger, path: &str) -> Vec<Value> {
+        let mut result = Vec::new();
+        self.add_gap(&mut result, 0, merger, path);
+        for &index in &self.order {
+            let oi = self.ours_map.get(index).copied().flatten();
+            let ti = self.theirs_map.get(index).copied().flatten();
             let at = format!("{path}/{index}");
-            if let Some(value) = self.value(
-                base.get(index),
-                oi.and_then(|n| ours.get(n)),
-                ti.and_then(|n| theirs.get(n)),
+            if (oi.is_none() && self.theirs_moved.get(index) == Some(&true))
+                || (ti.is_none() && self.ours_moved.get(index) == Some(&true))
+            {
+                merger.conflict(&at, MergeConflictReason::DeleteEdit, self.base.get(index));
+                continue;
+            }
+            if let Some(value) = merger.value(
+                self.base.get(index),
+                oi.and_then(|n| self.ours.get(n)),
+                ti.and_then(|n| self.theirs.get(n)),
                 &at,
             ) {
                 result.push(value);
             }
-            add_gap(
-                &mut result,
-                base,
-                ogaps.get(index + 1).map_or(&[], Vec::as_slice),
-                tgaps.get(index + 1).map_or(&[], Vec::as_slice),
-                index + 1,
-                self,
-                path,
-            );
+            self.add_gap(&mut result, index + 1, merger, path);
         }
-        Value::Array(result)
+        result
+    }
+
+    fn add_gap(&self, result: &mut Vec<Value>, gap: usize, merger: &mut Merger, path: &str) {
+        let ours: &[Value] = self.ours_gaps.get(gap).map_or(&[], Vec::as_slice);
+        let theirs: &[Value] = self.theirs_gaps.get(gap).map_or(&[], Vec::as_slice);
+        if ours == theirs {
+            result.extend_from_slice(ours);
+            return;
+        }
+        for item in ours {
+            if let Some(id) = identity(item)
+                && theirs.iter().any(|other| identity(other) == Some(id))
+            {
+                merger.conflict(
+                    &format!("{path}/{gap}"),
+                    MergeConflictReason::IdentityCollision,
+                    self.base.get(gap),
+                );
+            }
+        }
+        result.extend_from_slice(ours);
+        result.extend_from_slice(theirs);
     }
 }
 
@@ -453,6 +538,29 @@ fn monotone(order: &[usize]) -> bool {
     order.windows(2).all(|pair| pair.first() < pair.get(1))
 }
 
+fn moved_members(order: &[usize], base_len: usize) -> Vec<bool> {
+    let mut moved = vec![false; base_len];
+    let mut largest = None;
+    for &index in order {
+        if largest.is_some_and(|previous| index < previous)
+            && let Some(slot) = moved.get_mut(index)
+        {
+            *slot = true;
+        }
+        largest = Some(largest.map_or(index, |previous: usize| previous.max(index)));
+    }
+    let mut smallest = None;
+    for &index in order.iter().rev() {
+        if smallest.is_some_and(|following| index > following)
+            && let Some(slot) = moved.get_mut(index)
+        {
+            *slot = true;
+        }
+        smallest = Some(smallest.map_or(index, |following: usize| following.min(index)));
+    }
+    moved
+}
+
 fn sequence(map: &[Option<usize>], len: usize) -> Vec<usize> {
     let mut order = vec![None; len];
     for (base, side) in map.iter().enumerate() {
@@ -513,45 +621,60 @@ fn mapping(base: &[Value], side: &[Value]) -> Vec<Option<usize>> {
     matched
 }
 
-fn ambiguous_duplicates(base: &[Value], ours: &[Value], theirs: &[Value]) -> bool {
+fn ambiguous_duplicates(
+    base: &[Value],
+    ours: &[Value],
+    theirs: &[Value],
+    ours_map: &[Option<usize>],
+    theirs_map: &[Option<usize>],
+) -> bool {
     if base == ours || base == theirs {
         return false;
     }
-    let mut seen = HashSet::new();
-    for node in base {
-        if identity(node).is_none() && !seen.insert(node.to_string()) {
-            return true;
+    let mut groups = HashMap::<String, Vec<usize>>::new();
+    for (index, node) in base.iter().enumerate() {
+        if identity(node).is_none() {
+            groups.entry(node.to_string()).or_default().push(index);
         }
     }
-    false
+    groups.values().any(|indices| {
+        indices.len() > 1
+            && indices.iter().any(|&index| {
+                let expected = base.get(index);
+                let ours = ours_map
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .and_then(|at| ours.get(at));
+                let theirs = theirs_map
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .and_then(|at| theirs.get(at));
+                ours != expected || theirs != expected
+            })
+    })
 }
 
-fn add_gap(
-    result: &mut Vec<Value>,
-    base: &[Value],
-    ours_new: &[Value],
-    theirs_new: &[Value],
-    gap: usize,
-    merger: &mut Merger,
-    path: &str,
-) {
-    if ours_new == theirs_new {
-        result.extend_from_slice(ours_new);
-        return;
-    }
-    for item in ours_new {
-        if let Some(id) = identity(item)
-            && theirs_new.iter().any(|other| identity(other) == Some(id))
-        {
-            merger.conflict(
-                &format!("{path}/{gap}"),
-                MergeConflictReason::IdentityCollision,
-                base.get(gap),
-            );
+fn cross_gap_collision(ours: &[Vec<Value>], theirs: &[Vec<Value>]) -> Option<usize> {
+    let mut by_id = HashMap::<&str, (usize, &Value)>::new();
+    for (gap, nodes) in ours.iter().enumerate() {
+        for node in nodes {
+            if let Some(id) = identity(node) {
+                by_id.insert(id, (gap, node));
+            }
         }
     }
-    result.extend_from_slice(ours_new);
-    result.extend_from_slice(theirs_new);
+    for (gap, nodes) in theirs.iter().enumerate() {
+        for node in nodes {
+            if let Some((our_gap, ours)) = identity(node).and_then(|id| by_id.get(id))
+                && (*our_gap != gap || *ours != node)
+            {
+                return Some(*our_gap);
+            }
+        }
+    }
+    None
 }
 
 fn insertion_gaps(side: &[Value], map: &[Option<usize>], base_len: usize) -> Vec<Vec<Value>> {

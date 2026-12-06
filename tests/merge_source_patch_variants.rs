@@ -96,10 +96,12 @@ fn independent_nested_and_container_edits_400_variants() {
             let ours = base.replacen(&a, &format!("{a}X"), 1);
             let theirs = base.replacen(&b, &format!("{b}Y"), 1);
             let expected = ours.replacen(&b, &format!("{b}Y"), 1);
-            let btree = api::parse(base.as_str(), &Options::default()).unwrap();
-            let otree = api::parse(ours.as_str(), &Options::default()).unwrap();
-            let ttree = api::parse(theirs.as_str(), &Options::default()).unwrap();
-            let MergeResult::Merged(tree) = api::merge_tree(&btree, &otree, &ttree).unwrap() else {
+            let base_tree = api::parse(base.as_str(), &Options::default()).unwrap();
+            let ours_tree = api::parse(ours.as_str(), &Options::default()).unwrap();
+            let theirs_tree = api::parse(theirs.as_str(), &Options::default()).unwrap();
+            let MergeResult::Merged(merged_tree) =
+                api::merge_tree(&base_tree, &ours_tree, &theirs_tree).unwrap()
+            else {
                 panic!("container {seed}: {base:?}")
             };
             let canonical = writer
@@ -109,7 +111,9 @@ fn independent_nested_and_container_edits_400_variants() {
                 )
                 .unwrap();
             assert_eq!(
-                writer.write(&tree, &api::WriteOptions::default()).unwrap(),
+                writer
+                    .write(&merged_tree, &api::WriteOptions::default())
+                    .unwrap(),
                 canonical,
                 "container {seed}: {base:?}"
             );
