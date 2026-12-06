@@ -1,4 +1,4 @@
-const IMPORT_FROM_VALUES: &[&str] = &["html", "markdown", "gfm", "djot"];
+const IMPORT_FROM_VALUES: &[&str] = &["html", "markdown", "gfm", "djot", "bbcode"];
 
 #[derive(Default)]
 struct Args {

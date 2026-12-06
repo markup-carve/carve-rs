@@ -625,7 +625,7 @@ fn host(req: &Value) -> Result<Carve, Error> {
 }
 
 /// C2-M-001: `source` is the input, `from` names its format (`html`,
-/// `markdown`, `gfm` or `djot`); `rawHtml` and `strictLosses` are options.
+/// `markdown`, `gfm`, `djot` or `bbcode`); `rawHtml` and `strictLosses` are options.
 fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let format = match req.get("from").and_then(Value::as_str) {
         Some(name) => super::ImportFormat::from_name(name)
@@ -633,7 +633,7 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         None => {
             return Err(Error::option(
                 "from",
-                "importDocument takes from: html, markdown, gfm or djot",
+                "importDocument takes from: html, markdown, gfm, djot or bbcode",
             ));
         }
     };
