@@ -2739,7 +2739,7 @@ pub(crate) fn rebuilt_definitions(cx: &Cx, children: &[Value]) -> Vec<Value> {
     );
     probe_children.extend(cx.footnotes.iter().cloned());
     super::inline::strip_sources(&mut probe_children);
-    if cx.reference_forms > 0 || cx.bracket_keys > 0 {
+    if cx.reference_forms > 0 || cx.bracket_keys > 0 || cx.ref_attrs.any_given() {
         for node in &mut probe_children {
             super::forms::strip_carrier_ids(node);
         }

@@ -15,6 +15,7 @@ mod line_ends;
 mod list_table;
 pub(crate) mod notes;
 pub(crate) mod parse;
+mod ref_attrs;
 mod snippets;
 mod template;
 pub(crate) use crate::shared_value as value;
@@ -61,6 +62,8 @@ pub(crate) struct Cx {
     abbreviations: HashMap<String, Value>,
     definitions: keys::Definitions,
     anchor_keys: HashSet<String>,
+    /// C2-H-225: the definition attributes the `data-carve-ref-attrs` carriers named.
+    ref_attrs: ref_attrs::RefAttrs,
     /// The attribute values whose line breaks are reported.
     joined_values: HashSet<(Id, String)>,
     templates: HashMap<Id, Vec<Value>>,
@@ -195,6 +198,7 @@ impl Cx {
             abbreviations: HashMap::new(),
             definitions: keys::Definitions::default(),
             anchor_keys: HashSet::new(),
+            ref_attrs: ref_attrs::RefAttrs::default(),
             joined_values: HashSet::new(),
             templates: HashMap::new(),
             snippet_ordinals: HashSet::new(),
@@ -577,6 +581,16 @@ pub(crate) fn build(
     let mut definitions = blocks::rebuilt_definitions(&cx, &children);
     blocks::spell_anchors(&mut definitions, [&mut children, &mut cx.footnotes]);
     let definitions = keys::inline_bracket_keys(&mut cx, &mut children, definitions);
+    if cx.ref_attrs.any_given() {
+        let kept: HashSet<&str> = definitions
+            .iter()
+            .filter_map(|d| d["key"].as_str())
+            .collect();
+        cx.restore_unheld(&mut children, &kept);
+        let mut notes = std::mem::take(&mut cx.footnotes);
+        cx.restore_unheld(&mut notes, &kept);
+        cx.footnotes = notes;
+    }
     let mut all = children;
     all.extend(definitions);
     all.append(&mut cx.footnotes);

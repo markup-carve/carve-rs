@@ -129,6 +129,7 @@ pub(crate) const CARRIERS: &[&str] = &[
     "data-carve-ref",
     "data-carve-ref-collapsed",
     "data-carve-ref-shortcut",
+    "data-carve-ref-attrs",
     "data-carve-autolink",
     "data-carve-footnote-label",
     "data-carve-inline-footnote",

@@ -21,5 +21,6 @@ mod html_span_edges_7454;
 mod html_task_names_6928;
 mod html_text_span_7333;
 mod id_prefix_7301;
+mod image_definition_merge_5533;
 mod render_loss_included_by_4862;
 mod svg_sanitize;

@@ -199,11 +199,30 @@ fn check_case(case: &Case) -> Vec<String> {
     problems
 }
 
+/// Cases this engine passes that the spec copy still lists as rs expected failures; the spec
+/// ratchets them later, and the guard below asks for the entry to go with the next pin.
+const PASSING_AHEAD_OF_SPEC: &[&str] = &[
+    // carve#7441: data-carve-ref-attrs and the C2-H-185 read-back with own attributes.
+    "ticket-carve-7441",
+];
+
 #[test]
 fn shared_html_import_cases() {
     let manifest: Manifest = fixture("manifest.json");
     let html = manifest.formats.html;
-    let held: Vec<&str> = html.expected_fails.rs.iter().map(String::as_str).collect();
+    for id in PASSING_AHEAD_OF_SPEC {
+        assert!(
+            html.expected_fails.rs.iter().any(|held| held == id),
+            "{id} is no longer an rs expected failure at this pin: drop it from PASSING_AHEAD_OF_SPEC"
+        );
+    }
+    let held: Vec<&str> = html
+        .expected_fails
+        .rs
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !PASSING_AHEAD_OF_SPEC.contains(id))
+        .collect();
     let mut gate = Gate::by_id("shared HTML import", &held);
     let mut seen = BTreeSet::new();
     for name in html.files {
