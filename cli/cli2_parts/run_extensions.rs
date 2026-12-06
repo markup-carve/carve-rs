@@ -205,7 +205,7 @@ fn collect_fix_candidates(
     let mut order = Vec::new();
     let mut headings = BTreeSet::new();
     let plus = if entries.iter().any(|e| e.code == "plus-attach") {
-        carve::lint::plus_fixes(source)
+        crate::lint::plus_fixes(source)
     } else {
         Vec::new()
     };
