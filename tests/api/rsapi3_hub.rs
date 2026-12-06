@@ -137,19 +137,21 @@ fn rust_and_json_errors() {
         )
         .unwrap();
     assert_eq!(imported.source, "*a*\n");
-    assert_eq!(ImportFormat::from_name("bbcode"), None);
-    for from in ["html", "markdown", "gfm", "djot"] {
+    assert_eq!(
+        ImportFormat::from_name("bbcode"),
+        Some(ImportFormat::Bbcode)
+    );
+    for from in ["html", "markdown", "gfm", "djot", "bbcode"] {
         assert!(
             ImportOptions::from_json(Some(&json!({ "from": from }))).is_ok(),
             "{from}"
         );
     }
-    assert!(ImportOptions::from_json(Some(&json!({"from": "bbcode"}))).is_err());
     let out: Value = serde_json::from_str(&call(
         r#"{"call":"importDocument","from":"bbcode","source":"x"}"#,
     ))
     .unwrap();
-    assert_eq!(out["error"]["path"], "/from");
+    assert_eq!(out["ok"]["source"], "x\n");
 }
 
 fn codes(from: &str, source: &str) -> Vec<String> {

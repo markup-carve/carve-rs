@@ -72,3 +72,60 @@ fn multibyte_crossing_input_limit_is_refused() {
         Err(Error::ImportInput { .. })
     ));
 }
+
+#[test]
+fn nesting_is_bounded_before_recursive_conversion() {
+    let input = format!("{}x{}", "[b]".repeat(129), "[/b]".repeat(129));
+    let mut options = ImportOptions::default();
+    options.from = ImportFormat::Bbcode;
+    assert!(matches!(
+        api::import_document(&input, &options),
+        Err(Error::ImportInput { .. })
+    ));
+}
+
+#[test]
+fn nested_lists_and_start_values_survive() {
+    let nested = import("[list][*]a[list][*]b[/list][/list]");
+    assert_eq!(
+        api::encode_tree(&nested.tree)
+            .matches("\"type\":\"list\"")
+            .count(),
+        2
+    );
+    let started = import("[list=5][*]a[/list]");
+    let tree = api::encode_tree(&started.tree);
+    assert!(
+        tree.contains("\"start\":5") || started.source.contains('5'),
+        "{tree}"
+    );
+}
+
+#[test]
+fn loss_ranges_use_original_offsets_and_youtube_ids_are_encoded() {
+    let imported = import("a\r\n[color=red]x[/color]");
+    let range = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-attribute-dropped")
+        .and_then(|entry| entry.range.as_ref())
+        .unwrap();
+    assert_eq!(range.start_offset, 3);
+    let youtube = import("[youtube]abc&list=other[/youtube]");
+    assert!(
+        youtube.source.contains("abc%26list%3Dother"),
+        "{}",
+        youtube.source
+    );
+}
+
+#[test]
+fn rust_import_refuses_html_only_budgets() {
+    let mut options = ImportOptions::default();
+    options.from = ImportFormat::Bbcode;
+    options.max_depth = Some(2);
+    assert!(matches!(
+        api::import_document("x", &options),
+        Err(Error::Option { .. })
+    ));
+}

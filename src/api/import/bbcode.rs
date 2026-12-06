@@ -5,6 +5,7 @@ use crate::api::{Entry, Error};
 use crate::import::Edges;
 
 const MAX_BYTES: usize = 262_144;
+const MAX_NESTING: usize = 128;
 
 #[derive(Debug)]
 enum Item {
@@ -51,10 +52,14 @@ impl Reader {
         } else {
             &mut self.root
         };
+        let normalized = value
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\0', "\u{fffd}");
         if let Some(Item::Text(last)) = children.last_mut() {
-            last.push_str(value);
+            last.push_str(&normalized);
         } else {
-            children.push(Item::Text(value.into()));
+            children.push(Item::Text(normalized));
         }
     }
 
@@ -114,7 +119,7 @@ impl Reader {
         }
     }
 
-    fn marker(&mut self, marker: &Marker<'_>, start: usize) {
+    fn marker(&mut self, marker: &Marker<'_>, start: usize) -> Result<(), Error> {
         if self
             .stack
             .last()
@@ -126,11 +131,11 @@ impl Reader {
                     .is_some_and(|open| open.tag.name == marker.name))
         {
             self.text(marker.spelling);
-            return;
+            return Ok(());
         }
         if marker.closing {
             self.close(&marker.name, marker.spelling);
-            return;
+            return Ok(());
         }
         if marker.name == "*" {
             if self.stack.last().is_some_and(|open| open.tag.name == "*")
@@ -140,7 +145,7 @@ impl Reader {
             }
             if self.stack.last().is_none_or(|open| open.tag.name != "list") {
                 self.text(marker.spelling);
-                return;
+                return Ok(());
             }
         }
         if !is_known(&marker.name) {
@@ -160,14 +165,20 @@ impl Reader {
         if marker.name == "hr" {
             self.complete(tag);
         } else {
+            if self.stack.len() >= MAX_NESTING {
+                return Err(Error::ImportInput {
+                    message: format!("BBCode nesting exceeds {MAX_NESTING}"),
+                });
+            }
             self.stack.push(Open {
                 tag,
                 spelling: marker.spelling.into(),
             });
         }
+        Ok(())
     }
 
-    fn read(mut self, input: &str) -> (Vec<Item>, Vec<Entry>) {
+    fn read(mut self, input: &str) -> Result<(Vec<Item>, Vec<Entry>), Error> {
         let mut at = 0;
         while let Some(found) = input.get(at..).and_then(|tail| tail.find('[')) {
             let start = at + found;
@@ -181,7 +192,7 @@ impl Reader {
             self.text(&input[at..start]);
             let spelling = &input[start..end];
             if let Some(marker) = parse_marker(spelling) {
-                self.marker(&marker, start);
+                self.marker(&marker, start)?;
             } else {
                 self.text(spelling);
             }
@@ -191,7 +202,7 @@ impl Reader {
         while !self.stack.is_empty() {
             self.unwind();
         }
-        (self.root, self.diagnostics)
+        Ok((self.root, self.diagnostics))
     }
 }
 
@@ -350,7 +361,10 @@ fn link(tag: &Tag, out: &mut String) {
     let destination = tag.value.as_deref().unwrap_or(&body).trim();
     let href = match tag.name.as_str() {
         "email" => format!("mailto:{destination}"),
-        "youtube" => format!("https://www.youtube.com/watch?v={destination}"),
+        "youtube" => format!(
+            "https://www.youtube.com/watch?v={}",
+            encode_query(destination)
+        ),
         _ => destination.into(),
     };
     out.push_str("<a href=\"");
@@ -369,6 +383,28 @@ fn link(tag: &Tag, out: &mut String) {
         inline(&tag.children, out);
     }
     out.push_str("</a>");
+}
+
+fn encode_query(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            encoded.push(
+                char::from_digit(u32::from(byte >> 4), 16)
+                    .unwrap_or('0')
+                    .to_ascii_uppercase(),
+            );
+            encoded.push(
+                char::from_digit(u32::from(byte & 15), 16)
+                    .unwrap_or('0')
+                    .to_ascii_uppercase(),
+            );
+        }
+    }
+    encoded
 }
 
 fn block(items: &[Item], out: &mut String) {
@@ -470,13 +506,31 @@ fn quote(tag: &Tag, out: &mut String) {
 
 fn list(tag: &Tag, out: &mut String) {
     let ordered = tag.value.is_some();
-    out.push_str(if ordered { "<ol>" } else { "<ul>" });
+    if let Some(start) = tag
+        .value
+        .as_deref()
+        .and_then(|value| value.parse::<u32>().ok())
+    {
+        out.push_str("<ol start=\"");
+        out.push_str(&start.to_string());
+        out.push_str("\">");
+    } else {
+        out.push_str(if ordered { "<ol>" } else { "<ul>" });
+    }
     for item in &tag.children {
         if let Item::Tag(child) = item
             && child.name == "*"
         {
             out.push_str("<li>");
-            inline(&child.children, out);
+            if child
+                .children
+                .iter()
+                .any(|item| matches!(item, Item::Tag(tag) if is_block(&tag.name)))
+            {
+                block(&child.children, out);
+            } else {
+                inline(&child.children, out);
+            }
             out.push_str("</li>");
         }
     }
@@ -539,7 +593,8 @@ pub(super) fn import(
         .replace("\r\n", "\n")
         .replace('\r', "\n")
         .replace('\0', "\u{fffd}");
-    let (items, diagnostics) = Reader::default().read(&normalized);
+    opts.check_budget_format(super::super::ImportFormat::Bbcode)?;
+    let (items, diagnostics) = Reader::default().read(input)?;
     let mut html = String::new();
     block(&items, &mut html);
     let mut imported = run(
