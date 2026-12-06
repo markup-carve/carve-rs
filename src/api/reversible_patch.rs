@@ -299,21 +299,16 @@ fn moved_identified(left: &[Value], right: &[Value], matched: &[Option<usize>]) 
         let Some(i) = prior else {
             continue;
         };
-        let same_identity = left
-            .get(*i)
-            .and_then(identity)
-            .zip(identity(value))
-            .is_some_and(|(old, new)| old == new);
-        if !same_identity {
-            continue;
-        }
+        let same_identity = same_identity(left.get(*i), value);
         if let Some((prior_index, prior_j)) = greatest_prior
             && *i < prior_index
         {
-            if let Some(slot) = moved.get_mut(j) {
+            if same_identity && let Some(slot) = moved.get_mut(j) {
                 *slot = true;
             }
-            if let Some(slot) = moved.get_mut(prior_j) {
+            if same_identity_of_match(left, right, matched, prior_j)
+                && let Some(slot) = moved.get_mut(prior_j)
+            {
                 *slot = true;
             }
         }
@@ -322,6 +317,26 @@ fn moved_identified(left: &[Value], right: &[Value], matched: &[Option<usize>]) 
         }
     }
     moved
+}
+
+fn same_identity_of_match(
+    left: &[Value],
+    right: &[Value],
+    matched: &[Option<usize>],
+    j: usize,
+) -> bool {
+    matched
+        .get(j)
+        .and_then(|index| *index)
+        .and_then(|i| left.get(i))
+        .zip(right.get(j))
+        .is_some_and(|(old, new)| same_identity(Some(old), new))
+}
+
+fn same_identity(old: Option<&Value>, new: &Value) -> bool {
+    old.and_then(identity)
+        .zip(identity(new))
+        .is_some_and(|(a, b)| a == b)
 }
 
 fn match_exact(left: &[Value], right: &[Value], matched: &mut [Option<usize>], used: &mut [bool]) {

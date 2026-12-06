@@ -136,14 +136,13 @@ fn inserted_sibling_keeps_survivors_and_deep_tree_is_readable() {
     assert_eq!(changes.len(), 1, "{changes:?}");
     assert_eq!(changes[0].kind, TreeChangeKind::Added);
     assert_eq!(changes[0].path, "/children/0");
-    let mut tree = serde_json::json!({"type":"document","children":[]});
+    let mut node = serde_json::json!({"type":"paragraph","children":[{"type":"text","value":"x"}]});
     for _ in 0..130 {
-        tree = serde_json::json!({"type":"blockquote","children":[tree]});
+        node = serde_json::json!({"type":"block_quote","children":[node]});
     }
-    let encoded = tree.to_string();
-    if let Ok(deep) = api::decode_tree(&encoded) {
-        assert!(summarize_tree_changes(&deep, &deep).unwrap().is_empty());
-    }
+    let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":[node]});
+    let deep = api::decode_tree(&tree.to_string()).unwrap();
+    assert!(summarize_tree_changes(&deep, &deep).unwrap().is_empty());
 }
 
 #[test]
@@ -252,4 +251,26 @@ fn source_segments_are_ignored_but_extension_data_is_not() {
     value["children"][0]["data"]["ex.opaque"]["segments"] = serde_json::json!([1, 3]);
     let second = api::decode_tree(&value.to_string()).unwrap();
     assert!(!summarize_tree_changes(&first, &second).unwrap().is_empty());
+}
+
+#[test]
+fn identified_node_crosses_unidentified_sibling() {
+    let identified = serde_json::json!({"type":"paragraph","data":{"carve.identity":{"id":"a"}},"children":[{"type":"text","value":"A"}]});
+    let plain =
+        serde_json::json!({"type":"paragraph","children":[{"type":"text","value":"plain"}]});
+    let wrap = |children| {
+        serde_json::json!({"type":"document","astVersion":"2.0",
+        "extensions":[{"name":"carve.identity","version":"1","required":false,"slots":[]}],
+        "children":children})
+    };
+    let before =
+        api::decode_tree(&wrap(vec![identified.clone(), plain.clone()]).to_string()).unwrap();
+    let after = api::decode_tree(&wrap(vec![plain, identified]).to_string()).unwrap();
+    let changes = summarize_tree_changes(&before, &after).unwrap();
+    assert!(
+        changes
+            .iter()
+            .any(|change| change.kind == TreeChangeKind::Moved && change.path == "/children/1"),
+        "{changes:?}"
+    );
 }
