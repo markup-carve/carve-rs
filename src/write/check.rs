@@ -1001,9 +1001,14 @@ fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) ->
         && !c.inline_context.text_note_in_list
         && !paired_owner
         && !paired_node
-        && stage_b_table::repair(w, c, es, i)
     {
-        return true;
+        if stage_b_table::repair(w, c, es, i) {
+            return true;
+        }
+        // No C2-W-125 row covers a backtick, and no C2-W-088 candidate repairs a code span across the closer.
+        if stage_b_table::lose_code_across_closer(w, c, es, i) {
+            return false;
+        }
     }
     respell_iterative(w, c, es, i)
 }

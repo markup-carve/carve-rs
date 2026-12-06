@@ -44,7 +44,46 @@ fn backtick_behind_note_or_span_takes_the_backslash() {
     assert_writes(&[
         ("^[\\` ];`\n", "^[\\` ];\\`\n"),
         ("^[\\`^]`\n", "^[\\`^]\\`\n"),
-        ("``a[\\`a]()a`\n", "``a[\\`a]()a\\`\n"),
         ("[\\` ]{.c};`\n", "[\\` ]{.c};\\`\n"),
     ]);
+}
+
+/// carve#7701: the code span opened in the link text reports its kind, and no candidate reads back.
+#[test]
+fn backtick_in_link_text_keeps_the_authored_source() {
+    let carve = Carve::new();
+    let source = "``a[\\`a]()a`\n";
+    let formatted = carve
+        .format(source, &carve::api::FormatOptions::default())
+        .unwrap();
+    assert_eq!(formatted, source);
+    let tree = carve.parse(source, &Options::default()).unwrap();
+    let written = carve
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap();
+    let losses: Vec<_> = written
+        .diagnostics
+        .iter()
+        .map(|d| d.path.clone().unwrap_or_default())
+        .collect();
+    assert_eq!(losses, ["/children/0/children/1"]);
+    assert_eq!(written.output, "`\\`a[\\`a]()a`\n");
+}
+
+/// carve#7701: the same holds for a span or note, and mid-paragraph; with no later run to close the bare backtick,
+/// the bulk candidate reads back.
+#[test]
+fn backtick_across_closer_siblings() {
+    let carve = Carve::new();
+    for (source, expected) in [
+        ("x ``a[\\`a](/u)a` more\n", "x ``a[\\`a](/u)a` more\n"),
+        ("``a[\\`a]{.c}a`\n", "``a[\\`a]{.c}a`\n"),
+        ("``a^[\\`a]a`\n", "``a^[\\`a]a`\n"),
+        ("[\\`a]()a``\n", "[`a]()a``\n"),
+    ] {
+        let formatted = carve
+            .format(source, &carve::api::FormatOptions::default())
+            .unwrap();
+        assert_eq!(formatted, expected, "{source:?}");
+    }
 }

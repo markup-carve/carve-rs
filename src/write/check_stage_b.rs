@@ -4,10 +4,11 @@ use super::{
     Check, N, Writer, change_form, children, closing_mark, escape_after, escape_at,
     escape_attribute_key, escape_before, escape_before_extension, escape_closer_before_brace,
     escape_in_content, escape_key_caret, escape_lone_bracket, escape_owner_mark, escape_text_note,
-    has_other_form, id, last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at,
-    ty, write_inlines,
+    has_other_form, id, is_escaped, last_text, lost_or_split, reads_on, s, scan_lone_brackets,
+    text, text_at, ty, write_inlines, written_texts_below,
 };
 use crate::view::V;
+use std::collections::HashSet;
 
 pub(super) fn repair<'t>(
     w: &mut Writer<'t>,
@@ -256,6 +257,101 @@ impl<'t> Repair<'_, 't> {
         change_form(self.check, self.node);
         true
     }
+}
+
+/// A backtick run of the text of a missing node's siblings, in written order.
+struct TickRun {
+    /// Its backticks.
+    len: usize,
+    /// The backticks the parse reads as the run: an escaped first one is not part of it.
+    bare: usize,
+    /// It ends a text glued before a code span, which takes a backslash on each backtick (C2-W-125, case six).
+    glued: bool,
+    /// The sibling it is written in.
+    sibling: usize,
+}
+
+/// Whether a bare backtick run in the content of the bracketed `es[i]` pairs with a run of the same length behind
+/// it, so the parse holds a code span across its closer that no C2-W-088 candidate escapes: the bulk candidate
+/// escapes only the first backtick of each run, and a longer run keeps a bare backtick that a later run closes.
+/// Reports `es[i]` lost where that holds.
+pub(super) fn lose_code_across_closer<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    i: usize,
+) -> bool {
+    let Some(&e) = es.get(i).filter(|&&e| closing_mark(ty(e)) == Some(b']')) else {
+        return false;
+    };
+    if !code_across_closer(w, c, es, i) {
+        return false;
+    }
+    c.losses.push((e, None));
+    true
+}
+
+fn code_across_closer<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>], i: usize) -> bool {
+    let has_tick = |&t: &N<'t>| text(t).contains('`');
+    if !es
+        .get(i)
+        .is_some_and(|&e| written_texts_below(e).iter().any(has_tick))
+    {
+        return false;
+    }
+    let runs = tick_runs(w, c, es);
+    let inside: HashSet<usize> = runs
+        .iter()
+        .filter(|r| r.sibling == i)
+        .map(|r| r.bare)
+        .collect();
+    if !runs
+        .iter()
+        .any(|r| r.sibling > i && inside.contains(&r.bare))
+    {
+        return false;
+    }
+    let mut later = HashSet::new();
+    runs.iter().rev().any(|run| {
+        let kept = run.len >= 2 && !run.glued && later.contains(&(run.len - 1));
+        later.insert(run.len);
+        kept
+    })
+}
+
+fn tick_runs<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>]) -> Vec<TickRun> {
+    let mut runs = Vec::new();
+    for (sibling, &node) in es.iter().enumerate() {
+        let texts = if ty(node) == "text" {
+            vec![node]
+        } else {
+            written_texts_below(node)
+        };
+        let before_code = es
+            .get(sibling + 1)
+            .is_some_and(|&n| matches!(ty(n), "code" | "raw_inline"));
+        for t in texts {
+            let b = text(t).as_bytes();
+            let mut at = 0;
+            while at < b.len() {
+                if b.get(at) != Some(&b'`') {
+                    at += 1;
+                    continue;
+                }
+                let start = at;
+                while b.get(at) == Some(&b'`') {
+                    at += 1;
+                }
+                runs.push(TickRun {
+                    len: at - start,
+                    bare: at - start - usize::from(is_escaped(w, c, t, start)),
+                    glued: before_code && ty(node) == "text" && at == b.len(),
+                    sibling,
+                });
+            }
+        }
+    }
+    runs
 }
 
 /// Whether the parse of the bracketed `e` opens a bracket construct where the text of `e` starts with `[`.
