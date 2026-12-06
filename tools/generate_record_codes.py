@@ -14,6 +14,9 @@ CATALOGS = (
 OUTPUT = ROOT / "src/api/record_codes.rs"
 WORDS_OUTPUT = ROOT / "src/api/record_code_words.rs"
 GFM_OUTPUT = ROOT / "src/api/record_code_gfm.rs"
+# Discriminant order of DiagnosticCode. The enum is `repr(usize)`, so a new code is
+# appended here instead of sorted in, which would renumber every later variant.
+ORDER = ROOT / "tools/record_codes.order"
 
 # GFM construct assessments have no pinned catalog. These are the kinds emitted
 # by src/api/hub/assess.rs, including its paragraph, definition, and math block.
@@ -44,6 +47,13 @@ def gfm_code(kind: str) -> str:
 def known_codes() -> list[str]:
     catalog = {row["id"] for path, key in CATALOGS for row in json.loads(path.read_text())[key]}
     return sorted(catalog | set(EXTRA_CODES) | {gfm_code(kind) for kind in GFM_KINDS})
+
+
+def ordered_codes(codes: list[str]) -> list[str]:
+    known = set(codes)
+    order = ORDER.read_text().split() if ORDER.exists() else []
+    kept = [code for code in order if code in known]
+    return kept + sorted(known - set(kept))
 
 
 def generate(codes: list[str]) -> str:
@@ -82,13 +92,15 @@ def generate(codes: list[str]) -> str:
         "    /// Looks up a built-in code; extension codes return `None`.",
         "    #[must_use]",
         "    pub fn from_catalog(code: &str) -> Option<Self> {",
-        "        const ALL: &[DiagnosticCode] = &[",
+        "        const SORTED: &[DiagnosticCode] = &[",
     ]
-    lines += [f"            DiagnosticCode::{variant(code)}," for code in codes]
+    lines += [f"            DiagnosticCode::{variant(code)}," for code in sorted(codes)]
     lines += [
         "        ];",
-        "        let index = words::CODES.binary_search(&code).ok()?;",
-        "        ALL.get(index).copied()",
+        "        let index = SORTED",
+        "            .binary_search_by_key(&code, |found| found.as_str())",
+        "            .ok()?;",
+        "        SORTED.get(index).copied()",
         "    }",
         "}",
         "",
@@ -139,18 +151,20 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    codes = known_codes()
+    codes = ordered_codes(known_codes())
+    order = "\n".join(codes) + "\n"
     expected = generate(codes)
     words = generate_words(codes)
     gfm = generate_gfm()
     if args.check:
         if (OUTPUT.read_text() != expected or WORDS_OUTPUT.read_text() != words
-                or GFM_OUTPUT.read_text() != gfm):
+                or GFM_OUTPUT.read_text() != gfm or ORDER.read_text() != order):
             raise SystemExit("record code vocabulary is stale")
     else:
         OUTPUT.write_text(expected)
         WORDS_OUTPUT.write_text(words)
         GFM_OUTPUT.write_text(gfm)
+        ORDER.write_text(order)
 
 
 if __name__ == "__main__":
