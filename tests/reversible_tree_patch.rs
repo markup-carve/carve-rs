@@ -167,3 +167,49 @@ fn host_identified_sibling_swap_reports_moves() {
     );
     assert!(!changes.is_empty());
 }
+
+#[test]
+fn identified_swap_with_addition_and_changed_id() {
+    let decode = |rows: &[(&str, &str)]| {
+        let children: Vec<_> = rows
+            .iter()
+            .map(|(id, text)| {
+                serde_json::json!({
+                    "type":"paragraph", "data":{"carve.identity":{"id":id}},
+                    "children":[{"type":"text","value":text}]
+                })
+            })
+            .collect();
+        let value = serde_json::json!({"type":"document","astVersion":"2.0",
+            "extensions":[{"name":"carve.identity","version":"1","required":false,"slots":[]}],
+            "children":children});
+        api::decode_tree(&value.to_string()).unwrap()
+    };
+    let before = decode(&[("a", "A"), ("b", "B")]);
+    let with_addition = decode(&[("b", "B"), ("a", "A"), ("c", "C")]);
+    let changes = summarize_tree_changes(&before, &with_addition).unwrap();
+    assert_eq!(
+        changes
+            .iter()
+            .filter(|change| change.kind == TreeChangeKind::Moved)
+            .count(),
+        2,
+        "{changes:?}"
+    );
+    assert_eq!(
+        changes
+            .iter()
+            .filter(|change| change.kind == TreeChangeKind::Added)
+            .count(),
+        1,
+        "{changes:?}"
+    );
+    let changed_id = decode(&[("b", "B"), ("new-a", "A")]);
+    let changes = summarize_tree_changes(&before, &changed_id).unwrap();
+    assert!(
+        !changes
+            .iter()
+            .any(|change| change.kind == TreeChangeKind::Moved && change.path == "/children/1"),
+        "{changes:?}"
+    );
+}

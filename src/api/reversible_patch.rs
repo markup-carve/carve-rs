@@ -237,10 +237,11 @@ fn compare_array(left: &[Value], right: &[Value], path: &str, changes: &mut Vec<
     match_by_identity(left, right, &mut matched, &mut used);
     match_by_type(left, right, &mut matched, &mut used);
     let reorder = left.len() == right.len() && used.iter().all(|used| *used);
+    let identified_moves = moved_identified(left, right, &matched);
     for (j, (value, match_index)) in right.iter().zip(&matched).enumerate() {
         let at = format!("{path}/{j}");
         match *match_index {
-            Some(i) if reorder && i != j && has_identity(value) => {
+            Some(i) if identified_moves.get(j) == Some(&true) => {
                 changes.push(TreeChange {
                     kind: TreeChangeKind::Moved,
                     path: at.clone(),
@@ -282,6 +283,38 @@ fn compare_array(left: &[Value], right: &[Value], path: &str, changes: &mut Vec<
             );
         }
     }
+}
+
+fn moved_identified(left: &[Value], right: &[Value], matched: &[Option<usize>]) -> Vec<bool> {
+    let mut moved = vec![false; right.len()];
+    let mut greatest_prior = None;
+    for (j, (value, prior)) in right.iter().zip(matched).enumerate() {
+        let Some(i) = prior else {
+            continue;
+        };
+        let same_identity = left
+            .get(*i)
+            .and_then(identity)
+            .zip(identity(value))
+            .is_some_and(|(old, new)| old == new);
+        if !same_identity {
+            continue;
+        }
+        if let Some((prior_index, prior_j)) = greatest_prior
+            && *i < prior_index
+        {
+            if let Some(slot) = moved.get_mut(j) {
+                *slot = true;
+            }
+            if let Some(slot) = moved.get_mut(prior_j) {
+                *slot = true;
+            }
+        }
+        if greatest_prior.is_none_or(|(prior_index, _)| *i > prior_index) {
+            greatest_prior = Some((*i, j));
+        }
+    }
+    moved
 }
 
 fn match_exact(left: &[Value], right: &[Value], matched: &mut [Option<usize>], used: &mut [bool]) {
@@ -372,10 +405,6 @@ fn match_by_type(
             }
         }
     }
-}
-
-fn has_identity(value: &Value) -> bool {
-    identity(value).is_some()
 }
 
 fn identity(value: &Value) -> Option<&str> {
