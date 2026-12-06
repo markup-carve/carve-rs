@@ -177,3 +177,29 @@ fn processed_marker_end_tags_keep_their_source_range_without_an_anchor() {
         );
     }
 }
+
+#[test]
+fn processed_template_end_with_nested_anchor_keeps_its_range() {
+    let html = "<template onclick=x><a href=/u><select><option>x</template>";
+    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+    let dropped = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-element-dropped")
+        .expect("dropped template");
+    let range = dropped.range.as_ref().expect("source range");
+    assert_eq!(range.end_offset, html.len());
+}
+
+#[test]
+fn implicitly_closed_cell_does_not_mask_later_anchor_close() {
+    let html = "<a onclick=x href=/u>before<table><tr><td>cell</table>after<a href=/v>new</a>";
+    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+    let dropped = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-attribute-dropped")
+        .expect("dropped onclick");
+    let range = dropped.range.as_ref().expect("source range");
+    assert_eq!(range.end_offset, html.find("<a href=/v>").unwrap());
+}
