@@ -764,6 +764,7 @@ impl Located {
             let nodes = self.tb.sink.nodes.borrow();
             if let Some(marker) = open.peek(name)
                 && matches!(nodes.get(marker).map(|node| &node.data), Some(Built::Element { name, .. }) if is_formatting_marker(name))
+                && open.last_html_anchor(&nodes).is_some()
                 && open.has_newer_masking_scope(&nodes, marker)
             {
                 return;

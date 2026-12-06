@@ -149,3 +149,31 @@ fn ignored_cell_end_inside_template_keeps_outer_anchor_open() {
     let range = dropped.range.as_ref().expect("source range");
     assert_eq!(range.end_offset, html.rfind("</a>").unwrap() + 4);
 }
+
+#[test]
+fn processed_marker_end_tags_keep_their_source_range_without_an_anchor() {
+    for (html, marker, code) in [
+        (
+            "<template onclick=x><select><option>x</template>",
+            "template",
+            "import-element-dropped",
+        ),
+        (
+            "<table><tr><td onclick=x><select><option>x</td></tr></table>",
+            "td",
+            "import-attribute-dropped",
+        ),
+    ] {
+        let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+        let dropped = imported
+            .diagnostics
+            .iter()
+            .find(|entry| entry.code == code)
+            .expect("dropped node or attribute");
+        let range = dropped.range.as_ref().expect("source range");
+        assert_eq!(
+            range.end_offset,
+            html.find(&format!("</{marker}>")).unwrap() + marker.len() + 3
+        );
+    }
+}
