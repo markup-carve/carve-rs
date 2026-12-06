@@ -11,10 +11,40 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+### Breaking
+
+- The diagnostic record fields `Entry::code`, `Entry::severity`, `Entry::channel`, `Assessment::fidelity` and `Assessment::confidence` are enums; read them with `.as_str()` or match the enum. JSON output is unchanged (#5472, #5476, #5481).
+- The engine modules behind `carve::api` are private; import from `carve::api` and `carve::api::ast` instead of the crate root (#5505).
+- Each stage takes its own options: `FormatOptions` for `format`, `WriteOptions` for supplied trees, `Options` for HTML and `ExportOptions` for export targets. A value from the wrong stage returns `Error::Option` (#5485).
+- Extension renderers, code-block callbacks and the `RenderContext` helpers take typed AST nodes instead of `serde_json::Value`, and `api::render_view` returns `api::RenderView` (#5474, #5486, #5499).
+- `migrate_tree` takes `MigrateOptions` and returns `Migrated`, the `import_document_with*` variants fold into `ImportOptions`, and `IncrementalParseError` is an enum (#5480, #5492).
+- A lone `+` at column 0 under a list item or quote, or `- +`, now attaches the next block; write `\+` for a literal plus. `carve lint` reports `plus-attach` and `carve fix` writes the plus-free form (#5498).
+- `carve fmt` and tree writes follow the Stage B escape procedure, so escape placement changes for some inputs. Pin the exact version where CI runs `fmt --check` (#5488, #5519, #5530).
+
+`docs/migrating-from-0.1.md` shows the before and after code for each change.
+
 ### Fixes
 
-- Lint warns when a snippet use contributes to a generated heading id; `carve fix` pins a safe id and updates its references.
+- Lint warns when a snippet use contributes to a generated heading id; `carve fix` pins a safe id and updates its references (#5452).
 - Keep the core inline span in a tabs fallback inside a claimed div (#5422).
+- Writer: loss reports for empty and adjacent caption content, the cost of direct writes, and a stable `fmt` for continued table cells that end in a hard break (#5463, #5466).
+- HTML rendering: heading references keep their spelling when the profile hides the target, xref titles drop a later caption number mark, supplied captions number from their heading mark, textless task checkboxes get a name, and definition-derived reference attributes survive a `roundtrip` render and import (#5451, #5477, #5482, #5484, #5534).
+- Markdown export escapes every line-start pipe (#5465).
+- Djot import keeps table captions across comments, drops empty inline markers around comments, and keeps heading attributes when the id is empty (#5453, #5454, #5487).
+- HTML import: text that a cell line break leaves inside an inline element is joined, nested anchor source ranges end at the implied close, unused heading id carriers and replaced figure attributes are reported, the shared import fixtures pass for their listed causes, and an import whose internal tree cannot decode fails instead of reporting success (#5475, #5489, #5515, #5516, #5517, #5528, #5535).
+- Prose writes and HTML import of lists and tables no longer cost more instructions than 0.2.0 (#5525, #5526).
+- A panic inside parse, import, snippet expansion or write no longer leaves thread-local state behind for the next call (#5508).
+
+### Improvements
+
+- Render options: opt-in `xrefDisplay` cross-reference forms, `idPrefix` for every emitted id, and semantic `q` spans with `cite` precedence (#5456, #5462, #5467).
+- `api::render_view` and `carve ast --view render` expose the resolved tree with snippet origins (#5455).
+- Tree tooling: typed `merge_tree` and `carve merge`, version 2 source snapshots and patches, reversible tree patches, `api::render_diff`, declared host node identity, typed annotation ranges, and registered extension declarations on decode, validate and patch (#5458, #5459, #5469, #5483, #5491, #5527).
+- BBCode document import returns: `carve import --from bbcode` and the typed `import_document` path (#5532).
+- The typed table preservation report returns: assess a tree for each target and render with the assessment in one call (#5531).
+- `StreamingSession` renders append-only input and reuses unchanged paragraph HTML (#5460, #5503).
+- Lint: `api::prepare_lint` returns a reusable handle, the Stage B rules for inline attributes and bare slash emphasis run, rules come from the pinned spec model, and `carve lint --llms` prints compact findings (#5457, #5479, #5490).
+- Typed rendering of inline extension nodes and a generated diagnostic code enum (#5473).
 
 ## [0.2.0] - 2026-12-04
 

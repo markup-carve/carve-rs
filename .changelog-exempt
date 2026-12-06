@@ -94,3 +94,10 @@
 4878: the smallvec lockfile bump already shipped in 0.2.0; this retrospective audit does not rewrite the published section.
 
 5449: documentation links only; points readers to the published Carve 0.2 site.
+5448: the writer reads its escape predicates from the shared table; the repair loop and its output are unchanged.
+5450: README and crate documentation only.
+5478: internal writer traversal through typed children; output unchanged.
+5501: internal module dependency move; behavior unchanged.
+5504: internal module dependency move; behavior unchanged.
+5506: internal renderer service injection; output unchanged.
+5522: README license section removed; documentation only.
