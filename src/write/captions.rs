@@ -27,7 +27,12 @@ pub(super) fn report(w: &mut Writer<'_>) {
             .collect();
     let mut surviving = AddrSet::default();
     for part in &parts {
-        if part.text.trim().is_empty() || !lost.contains(&id(part.block)) {
+        // A no-break space is caption content (carve-js#6173), so only ASCII whitespace is blank.
+        let blank = part
+            .text
+            .bytes()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
+        if blank || !lost.contains(&id(part.block)) {
             continue;
         }
         if ty(part.block) != "block_quote"
