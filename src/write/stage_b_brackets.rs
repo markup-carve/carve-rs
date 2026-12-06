@@ -43,9 +43,10 @@ pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
             let value = text(*node).as_bytes();
             value.get(*at) == Some(&b'^')
                 && value.get(*at + 1) != Some(&b'[')
-                && at
+                && (at
                     .checked_sub(1)
                     .is_some_and(|prev| escaped.contains(&(id(*node), prev)))
+                    || value.get(*at + 1) == Some(&b'{') && escaped.contains(&(id(*node), at + 1)))
         })
         .collect();
     for (node, at) in redundant {
