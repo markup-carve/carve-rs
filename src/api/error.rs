@@ -71,6 +71,7 @@ pub enum Error {
         path: String,
         /// Stable refusal reason.
         reason: String,
+    },
     /// `CarvePreservationError`: strict table degradation.
     Preservation {
         /// The complete bounded report.
