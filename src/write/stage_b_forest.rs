@@ -1,8 +1,7 @@
 //! A readback certificate for a forest of nested spans with literal brackets.
 
 use crate::ast::{Attrs, Node};
-use crate::import::value::Value as ImportedValue;
-use crate::view::{Arr, V};
+use crate::view::{Arr, JsonTree, V};
 use std::collections::HashSet;
 
 /// Every text leaf is `[ ` inside a span. Escaping that bracket prevents a
@@ -95,12 +94,12 @@ fn imported_bracket_texts<'t>(group: Arr<'t>) -> Vec<V<'t>> {
 
 fn allowed_fields(node: V<'_>, names: &[&str]) -> bool {
     match node {
-        V::Imp(ImportedValue::Object(map)) => map.iter().all(|(key, value)| {
-            names.contains(&key.as_str()) || matches!(value, ImportedValue::Null)
+        V::Imp(value) => value.entries().is_some_and(|mut entries| {
+            entries.all(|(key, value)| names.contains(&key) || value.view().is_null())
         }),
-        V::Json(serde_json::Value::Object(map)) => map
-            .iter()
-            .all(|(key, value)| names.contains(&key.as_str()) || value.is_null()),
+        V::Json(value) => value.entries().is_some_and(|mut entries| {
+            entries.all(|(key, value)| names.contains(&key) || value.view().is_null())
+        }),
         _ => false,
     }
 }
