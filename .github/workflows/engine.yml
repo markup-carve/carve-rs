@@ -88,7 +88,7 @@ jobs:
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked --version 0.13.2
       - name: Build every fuzz target
-        run: cargo fuzz build -O
+        run: cargo fuzz build
 
   # `import` runs the targets named in IMPORT_TARGETS. `rest` runs every other
   # target, so a new test file is covered without an edit here.
