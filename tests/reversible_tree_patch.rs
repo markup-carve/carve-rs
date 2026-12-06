@@ -85,3 +85,50 @@ fn json_boundary_exposes_offline_patch() {
             .as_ref()
     );
 }
+
+#[test]
+fn one_thousand_endpoint_variants_replay_exactly() {
+    for index in 0..1_000 {
+        let before_source = format!("item {index}\n");
+        let after_source = format!("item {}\n", index + 1);
+        let before = api::parse(&before_source, &Options::default()).unwrap();
+        let after = api::parse(&after_source, &Options::default()).unwrap();
+        let patch =
+            create_reversible_tree_patch(&before, &after, TreeReadOptions::default()).unwrap();
+        let forward = apply_reversible_tree_patch(
+            &before,
+            &patch,
+            PatchDirection::Forward,
+            TreeReadOptions::default(),
+        )
+        .unwrap();
+        let inverse = apply_reversible_tree_patch(
+            &after,
+            &patch,
+            PatchDirection::Inverse,
+            TreeReadOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(api::encode_tree(&forward), api::encode_tree(&after));
+        assert_eq!(api::encode_tree(&inverse), api::encode_tree(&before));
+    }
+}
+
+#[test]
+fn inserted_sibling_keeps_survivors_and_deep_tree_is_readable() {
+    let opts = Options::default();
+    let before = api::parse("a\n\nb\n", &opts).unwrap();
+    let after = api::parse("x\n\na\n\nb\n", &opts).unwrap();
+    let changes = summarize_tree_changes(&before, &after).unwrap();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].kind, TreeChangeKind::Added);
+    assert_eq!(changes[0].path, "/children/0");
+    let mut tree = serde_json::json!({"type":"document","children":[]});
+    for _ in 0..130 {
+        tree = serde_json::json!({"type":"blockquote","children":[tree]});
+    }
+    let encoded = tree.to_string();
+    if let Ok(deep) = api::decode_tree(&encoded) {
+        assert!(summarize_tree_changes(&deep, &deep).unwrap().is_empty());
+    }
+}

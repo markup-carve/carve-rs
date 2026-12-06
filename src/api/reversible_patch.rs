@@ -40,6 +40,12 @@ pub struct TreeChange {
     /// The node kind when a node was added or removed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node_type: Option<String>,
+    /// The prior pointer for a moved node.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_path: Option<String>,
+    /// The later pointer for a moved node.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_path: Option<String>,
     /// The schema field of a changed node.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
@@ -164,10 +170,10 @@ pub fn apply_reversible_tree_patch(
 /// # Errors
 /// Refuses trees that cannot be encoded as 2.0 wire values.
 pub fn summarize_tree_changes(before: &Tree, after: &Tree) -> Result<Vec<TreeChange>, Error> {
-    let left: Value = serde_json::from_str(&super::encode_tree(before))
-        .map_err(|_| refusal("", "invalid-tree"))?;
-    let right: Value = serde_json::from_str(&super::encode_tree(after))
-        .map_err(|_| refusal("", "invalid-tree"))?;
+    let left: Value =
+        super::deep_json(&super::encode_tree(before)).map_err(|_| refusal("", "invalid-tree"))?;
+    let right: Value =
+        super::deep_json(&super::encode_tree(after)).map_err(|_| refusal("", "invalid-tree"))?;
     let mut changes = Vec::new();
     compare(&left, &right, "", &mut changes);
     Ok(changes)
@@ -183,20 +189,10 @@ fn compare(left: &Value, right: &Value, path: &str, changes: &mut Vec<TreeChange
         return;
     }
     match (left, right) {
-        (Value::Array(a), Value::Array(b)) => {
-            for index in 0..a.len().max(b.len()) {
-                let at = format!("{path}/{index}");
-                match (a.get(index), b.get(index)) {
-                    (Some(x), Some(y)) => compare(x, y, &at, changes),
-                    (Some(x), None) => record(changes, TreeChangeKind::Removed, &at, x, None),
-                    (None, Some(y)) => record(changes, TreeChangeKind::Added, &at, y, None),
-                    (None, None) => {}
-                }
-            }
-        }
+        (Value::Array(a), Value::Array(b)) => compare_array(a, b, path, changes),
         (Value::Object(a), Value::Object(b)) => {
             for (key, value) in b {
-                if key == "pos" {
+                if key == "pos" || key == "srcByteLength" {
                     continue;
                 }
                 let at = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
@@ -207,7 +203,7 @@ fn compare(left: &Value, right: &Value, path: &str, changes: &mut Vec<TreeChange
                 }
             }
             for (key, value) in a {
-                if key != "pos" && !b.contains_key(key) {
+                if key != "pos" && key != "srcByteLength" && !b.contains_key(key) {
                     record(changes, TreeChangeKind::Changed, path, value, Some(key));
                 }
             }
@@ -225,6 +221,122 @@ fn compare(left: &Value, right: &Value, path: &str, changes: &mut Vec<TreeChange
     }
 }
 
+fn compare_array(left: &[Value], right: &[Value], path: &str, changes: &mut Vec<TreeChange>) {
+    let mut matched = vec![None; right.len()];
+    let mut used = vec![false; left.len()];
+    match_exact(left, right, &mut matched, &mut used);
+    match_by_type(left, right, &mut matched, &mut used);
+    let reorder = left.len() == right.len() && used.iter().all(|used| *used);
+    for (j, value) in right.iter().enumerate() {
+        let at = format!("{path}/{j}");
+        match matched[j] {
+            Some(i) if reorder && i != j && has_identity(value) => {
+                changes.push(TreeChange {
+                    kind: TreeChangeKind::Moved,
+                    path: at.clone(),
+                    node_type: value.get("type").and_then(Value::as_str).map(str::to_owned),
+                    before_path: Some(format!("{path}/{i}")),
+                    after_path: Some(at),
+                    field: None,
+                });
+            }
+            Some(i) if reorder && i != j => {
+                record(
+                    changes,
+                    TreeChangeKind::Removed,
+                    &format!("{path}/{i}"),
+                    &left[i],
+                    None,
+                );
+                record(changes, TreeChangeKind::Added, &at, value, None);
+            }
+            Some(i) => compare(&left[i], value, &at, changes),
+            None => record(changes, TreeChangeKind::Added, &at, value, None),
+        }
+    }
+    for (i, value) in left.iter().enumerate() {
+        if !used[i] {
+            record(
+                changes,
+                TreeChangeKind::Removed,
+                &format!("{path}/{i}"),
+                value,
+                None,
+            );
+        }
+    }
+}
+
+fn match_exact(left: &[Value], right: &[Value], matched: &mut [Option<usize>], used: &mut [bool]) {
+    use std::collections::{HashMap, VecDeque};
+    let mut by_value: HashMap<String, VecDeque<usize>> = HashMap::new();
+    for (index, value) in left.iter().enumerate() {
+        by_value
+            .entry(without_positions(value).to_string())
+            .or_default()
+            .push_back(index);
+    }
+    for (index, value) in right.iter().enumerate() {
+        if let Some(old) = by_value
+            .get_mut(&without_positions(value).to_string())
+            .and_then(VecDeque::pop_front)
+        {
+            matched[index] = Some(old);
+            used[old] = true;
+        }
+    }
+}
+
+fn match_by_type(
+    left: &[Value],
+    right: &[Value],
+    matched: &mut [Option<usize>],
+    used: &mut [bool],
+) {
+    use std::collections::{HashMap, VecDeque};
+    let mut by_type: HashMap<Option<&str>, VecDeque<usize>> = HashMap::new();
+    for (index, value) in left.iter().enumerate() {
+        if !used[index] {
+            by_type
+                .entry(value.get("type").and_then(Value::as_str))
+                .or_default()
+                .push_back(index);
+        }
+    }
+    for (index, value) in right.iter().enumerate() {
+        if matched[index].is_some() {
+            continue;
+        }
+        if let Some(old) = by_type
+            .get_mut(&value.get("type").and_then(Value::as_str))
+            .and_then(VecDeque::pop_front)
+        {
+            matched[index] = Some(old);
+            used[old] = true;
+        }
+    }
+}
+
+fn has_identity(value: &Value) -> bool {
+    value
+        .pointer("/carve/identity/id")
+        .and_then(Value::as_str)
+        .is_some()
+}
+
+fn without_positions(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(without_positions).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(key, _)| key.as_str() != "pos" && key.as_str() != "srcByteLength")
+                .map(|(key, value)| (key.clone(), without_positions(value)))
+                .collect(),
+        ),
+        _ => value.clone(),
+    }
+}
+
 fn record(
     changes: &mut Vec<TreeChange>,
     kind: TreeChangeKind,
@@ -237,5 +349,7 @@ fn record(
         path: path.into(),
         node_type: value.get("type").and_then(Value::as_str).map(str::to_owned),
         field: field.map(str::to_owned),
+        before_path: None,
+        after_path: None,
     });
 }
