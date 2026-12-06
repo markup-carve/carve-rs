@@ -226,6 +226,7 @@ impl<'t> StageB<'_, 't, '_> {
             }
         }
         escape_kinds(self.w, bare, self.group);
+        brackets::drop_literal_carets(self.w, bare);
         let active: HashSet<_> = bare
             .escapes
             .iter()

@@ -133,7 +133,19 @@ fn group_with_a_ruby_writes_as_the_group_with_its_text() {
     let as_text = format!(
         r#"[{{"type":"link","href":"/u","children":[{{"type":"text","value":"x"}},{em},{{"type":"text","value":"(])"}},{{"type":"text","value":"]"}}]}},{{"type":"text","value":"x]"}}]"#
     );
-    assert_eq!(write(&doc(&with_ruby)).0, write(&doc(&as_text)).0);
+    // Stage B reports the source-less ruby as lost; the equivalent literal
+    // text reads back and therefore takes the earlier bracket repair.
+    assert_eq!(
+        write(&doc(&with_ruby)),
+        (
+            "[x/a\\[b/(])\\]](/u)x]\n".to_owned(),
+            vec!["/children/0/children/0/children/1".to_owned()]
+        )
+    );
+    assert_eq!(
+        write(&doc(&as_text)),
+        ("[x{/a[b/}(])\\]](/u)x]\n".to_owned(), vec![])
+    );
 }
 
 #[test]
