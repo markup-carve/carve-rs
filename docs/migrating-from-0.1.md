@@ -130,8 +130,6 @@ The display text of every refusal is unchanged.
 | `fresh_node_identity`, `to_node_identity_json`, `from_node_identity_json` | `api::NodeIdentity` with `api::parse_snapshot_with_identity` |
 | `ast_patch`, `AstPatchError`, `AstPatchOperation` | `api::diff_tree` and `api::apply_patch` with 0.2 patches |
 | `ReversibleAstPatch` | gone: 0.2 has no reversible patch |
-
-The table row above describes the 0.2.0 release and is retained for the 0.1 compatibility ledger. In 0.2.x, `api::ReversibleTreePatch` restores offline undo as a version 2 JSON Patch pair bound by SHA-256 fingerprints of both endpoint trees. The 0.1 wire form is not accepted.
 | Table preservation reports | `api::assess_table_preservation` checks a typed 2.0 tree for HTML, Markdown, plain text, or ANSI output; `api::render_with_table_preservation` returns the target output and its independent bounded report. The report remains incomplete even when it has no findings. |
 | `SourcePatch`, `SourcePatchError`, `SourceEdit`, `SourceEditKind`, `SourceSuggestion`, `SourceUnspellable`, `create_source_patch`, `apply_source_patch`, `to_carve_patch` | `api::SourceSnapshot::parse`, `api::create_source_patch`, `api::apply_source_patch` and `api::format_source_patch`. Version 2 patches use SHA-256 and a parsed source snapshot; recreate version 1 patches from their source |
 | `ast_merge`, `MergeConflict`, `MergeConflictReason`, `MergeResolution`, `MergeResult` | `api::merge_tree` and typed `MergeResult` / `MergeConflict`; a resolver callback is not part of the 0.2 contract |
@@ -165,6 +163,8 @@ The table row above describes the 0.2.0 release and is retained for the 0.1 comp
 | `SocialLinkKind`, `SocialLinkResolver`, `SocialLinkResolverInput` | `api::Social` and `Options::social_resolvers` (`SocialResolvers`, `SocialRequest`) |
 | `parse_experimental_event_blocks`, `parse_experimental_event_blocks_with_options` | gone, together with the experimental event parser and its two Cargo flags |
 | `Stamp`, `StampForm` | gone: version stamps belong to the 0.1 upgrade flow |
+
+The `ReversibleAstPatch` row describes the 0.2.0 release and is retained for the 0.1 compatibility ledger. In 0.2.x, `api::ReversibleTreePatch` restores offline undo as a version 2 JSON Patch pair bound by SHA-256 fingerprints of both endpoint trees. The 0.1 wire form is not accepted.
 
 ## Crate root and engine modules in the 0.2 patch series
 
