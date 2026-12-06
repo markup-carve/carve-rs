@@ -12,6 +12,11 @@ fn render_view_call_and_supplied_tree_agree() {
     let from_tree = Carve::new().render_view_tree(&parsed, &options).unwrap();
     assert_eq!(from_source, from_tree);
     assert_eq!(from_source.origins().len(), 1);
+    let node = *from_source.origins().keys().next().unwrap();
+    assert_eq!(
+        from_source.origin(node).map(|origin| origin.name.as_str()),
+        Some("v")
+    );
     let from_source = serde_json::to_value(&from_source).unwrap();
     assert_eq!(from_source["children"][1]["type"], "paragraph");
     assert_eq!(from_source["children"][1]["pos"]["startLine"], 3);

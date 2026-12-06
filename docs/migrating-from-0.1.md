@@ -296,7 +296,7 @@ The same patch gives Rust extension renderers and code-block callbacks typed AST
 // After:  CodeBlockRenderer::new(|node, _| node.syntax.map(str::to_string));
 ```
 
-`api::render_view` and `Carve::render_view_tree` now return `api::RenderView`. `view.document()` is an owned typed AST document and `view.origins()` holds typed snippet-copy origins; `view.into_parts()` takes both values. To send the same transient JSON tree over a protocol, use `serde_json::to_value(&view)?`; the JSON `renderView` call is unchanged.
+`api::render_view` and `Carve::render_view_tree` now return `api::RenderView`. `view.document()` is an owned typed AST document and `view.origins()` holds typed snippet-copy origins keyed by `RenderNodeIndex`, the schema-declared depth-first node index (document is zero). `view.origin(index)` looks up one origin; `view.into_parts()` takes the document and sidecar. To send the same transient JSON tree over a protocol, use `serde_json::to_value(&view)?`; the JSON `renderView` call is unchanged.
 
 ```rust
 // Before: let view: serde_json::Value = api::render_view(source, &options)?;
