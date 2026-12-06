@@ -2,7 +2,7 @@
 
 use super::{Error, Tree, TreeReadOptions, Value};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 mod matcher;
 use matcher::{
@@ -171,6 +171,14 @@ fn walk_nodes(root: &mut Value, mut visit: impl FnMut(&mut serde_json::Map<Strin
         };
         visit(map);
         for (key, slot) in map.iter_mut() {
+            if key == "slots" {
+                if let Value::Object(slots) = slot {
+                    for children in slots.values_mut().filter_map(Value::as_array_mut) {
+                        pending.extend(children.iter_mut());
+                    }
+                }
+                continue;
+            }
             if !NODE_SLOTS.contains(&key.as_str()) {
                 continue;
             }
@@ -580,19 +588,48 @@ impl<'a> SequencePlan<'a> {
             result.extend_from_slice(ours);
             return;
         }
-        for item in ours {
-            if let Some(id) = identity(item)
-                && theirs.iter().any(|other| identity(other) == Some(id))
-            {
+        let theirs_by_id: HashMap<_, _> = theirs
+            .iter()
+            .enumerate()
+            .filter_map(|(at, item)| identity(item).map(|id| (id, at)))
+            .collect();
+        let mut shared = Vec::new();
+        for (at, item) in ours.iter().enumerate() {
+            let Some(other_at) = identity(item).and_then(|id| theirs_by_id.get(id)).copied() else {
+                continue;
+            };
+            if theirs.get(other_at) != Some(item) {
                 merger.conflict(
                     &format!("{path}/{gap}"),
                     MergeConflictReason::IdentityCollision,
                     self.base.get(gap),
                 );
+                return;
             }
+            shared.push((at, other_at, item));
         }
-        result.extend_from_slice(ours);
-        result.extend_from_slice(theirs);
+        if !shared.windows(2).all(|pair| {
+            pair.first()
+                .zip(pair.get(1))
+                .is_some_and(|(a, b)| a.1 < b.1)
+        }) {
+            merger.conflict(
+                &format!("{path}/{gap}"),
+                MergeConflictReason::ConcurrentSequenceEdit,
+                self.base.get(gap),
+            );
+            return;
+        }
+        let (mut our_start, mut their_start) = (0, 0);
+        for (our_at, their_at, item) in shared {
+            result.extend(ours.iter().take(our_at).skip(our_start).cloned());
+            result.extend(theirs.iter().take(their_at).skip(their_start).cloned());
+            result.push(item.clone());
+            our_start = our_at + 1;
+            their_start = their_at + 1;
+        }
+        result.extend(ours.iter().skip(our_start).cloned());
+        result.extend(theirs.iter().skip(their_start).cloned());
     }
 }
 
@@ -676,4 +713,26 @@ fn inline_nodes(text: &str) -> Value {
         }
     }
     Value::Array(nodes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::walk_nodes;
+
+    #[test]
+    fn node_walk_reaches_extension_slots_but_not_free_extension_data() {
+        let mut tree = serde_json::json!({"type":"document","children":[{
+            "type":"block_extension",
+            "slots":{"body":[{"type":"paragraph","pos":{"startOffset":1},"children":[]}]},
+            "data":{"ex.opaque":{"pos":"keep"}}
+        }]});
+        walk_nodes(&mut tree, |node| {
+            node.remove("pos");
+        });
+        assert!(tree.pointer("/children/0/slots/body/0/pos").is_none());
+        assert_eq!(
+            tree.pointer("/children/0/data/ex.opaque/pos"),
+            Some(&serde_json::json!("keep"))
+        );
+    }
 }

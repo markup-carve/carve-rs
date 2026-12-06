@@ -298,6 +298,36 @@ fn merge_identity_collision_across_gaps_has_specific_reason() {
 }
 
 #[test]
+fn merge_shared_gap_identity_once_alongside_other_insertions() {
+    let base = tree("a\n");
+    let ours = with_paragraph_id(&tree("a\n\nb\n\nc\n"), 1, "shared");
+    let theirs = with_paragraph_id(&tree("a\n\nb\n\nd\n"), 1, "shared");
+    let merged = api::merge_tree(&base, &ours, &theirs).unwrap();
+    let MergeResult::Merged(merged_tree) = merged else {
+        panic!("expected compatible gap insertions: {merged:?}")
+    };
+    assert_eq!(
+        api::Carve::default()
+            .write(&merged_tree, &api::WriteOptions::default())
+            .unwrap(),
+        "a\n\nb\n\nc\n\nd\n"
+    );
+
+    let ours = with_paragraph_id(&tree("a\n\nb\n"), 1, "shared");
+    let theirs = with_paragraph_id(&tree("a\n\nc\n\nb\n"), 2, "shared");
+    let merged = api::merge_tree(&base, &ours, &theirs).unwrap();
+    let MergeResult::Merged(merged_tree) = merged else {
+        panic!("expected their insertion before shared identity: {merged:?}")
+    };
+    assert_eq!(
+        api::Carve::default()
+            .write(&merged_tree, &api::WriteOptions::default())
+            .unwrap(),
+        "a\n\nc\n\nb\n"
+    );
+}
+
+#[test]
 fn merge_preserves_opaque_extension_data_named_like_geometry() {
     let value = serde_json::json!({"type":"document","astVersion":"2.0",
         "extensions":[{"name":"ex.opaque","version":"1","required":false,"slots":[]}],
