@@ -1194,10 +1194,7 @@ fn scan_text_note_closers<'t>(
     found: &mut Vec<(N<'t>, usize)>,
     links: &mut Vec<N<'t>>,
 ) {
-    if !kids
-        .iter()
-        .any(|k| ty(k) == "link" && super::inline::leading_caret(k))
-    {
+    if !kids.iter().any(|k| ty(k) == "link" && holds_caret_pair(k)) {
         return;
     }
     // With its closers escaped the note stays open, so each `]` at its own depth closes it early.
@@ -1206,14 +1203,13 @@ fn scan_text_note_closers<'t>(
     for k in kids {
         if ty(k) == "text" {
             scan_note_text(k, &mut depth, &mut closers);
-        } else if ty(k) == "link"
-            && super::inline::leading_caret(k)
-            && !matches!(s(k, "refForm"), Some("collapsed" | "shortcut"))
-            && bare_authored_caret(w, k)
-            && !closers.is_empty()
-        {
+        } else if ty(k) == "link" && holds_caret_pair(k) && !closers.is_empty() {
             found.append(&mut closers);
-            links.push(k);
+            if !matches!(s(k, "refForm"), Some("collapsed" | "shortcut"))
+                && bare_authored_caret(w, k)
+            {
+                links.push(k);
+            }
             depth = 0;
         } else if !is_break(Some(k)) {
             // Another node between the closer and the link leaves case eight to the rounds.

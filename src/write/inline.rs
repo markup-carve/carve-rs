@@ -623,6 +623,7 @@ pub fn key_is_content(node: V<'_>) -> bool {
 
 /// Whether the text of the link `node` is a caret that reads as no footnote key bare: the caret alone or before a
 /// space (C2-W-125 case eight).
+#[cfg(test)]
 pub fn leading_caret(node: V<'_>) -> bool {
     let kids = children(node);
     kids.first().is_some_and(|f| {
