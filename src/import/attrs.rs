@@ -357,11 +357,12 @@ impl Cx {
         let list = self.dom.attrs(id).to_vec();
         let mut entries = Vec::new();
         for (name, value) in list {
+            let heading_id_carrier = matches!(
+                name.as_str(),
+                "data-carve-explicit-id" | "data-carve-generated-id"
+            );
             if self.heading_level(id).is_none()
-                && matches!(
-                    name.as_str(),
-                    SOURCE_LEVEL | "data-carve-explicit-id" | "data-carve-generated-id"
-                )
+                && (name == SOURCE_LEVEL || (heading_id_carrier && !self.dom.is(id, "section")))
             {
                 self.ignored_carrier(id, &name, "the element is no heading");
             }
