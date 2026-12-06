@@ -14,7 +14,9 @@ fn render_view_call_and_supplied_tree_agree() {
     assert_eq!(from_source.origins().len(), 1);
     let node = *from_source.origins().keys().next().unwrap();
     assert_eq!(
-        from_source.origin(node).map(|origin| origin.name.as_str()),
+        from_source
+            .origin(api::RenderNodeIndex::new(node.0))
+            .map(|origin| origin.name.as_str()),
         Some("v")
     );
     let from_source = serde_json::to_value(&from_source).unwrap();

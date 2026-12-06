@@ -40,6 +40,14 @@ pub enum OriginKind {
 #[non_exhaustive]
 pub struct RenderNodeIndex(pub usize);
 
+impl RenderNodeIndex {
+    /// An index in the schema-declared depth-first render-view walk.
+    #[must_use]
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+}
+
 /// The typed resolved tree and its transient snippet-copy origins.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
