@@ -11,7 +11,7 @@ fn a_line_block_behind_a_task_box_keeps_the_spaces_past_the_task_mark() {
     let out = html("- [ ] ::: |\n      a\n  :::\n");
     assert_eq!(
         out.trim_end(),
-        "<ul class=\"task-list\">\n  <li class=\"task\" style=\"list-style: none\"><input type=\"checkbox\" disabled> \n    <div class=\"line-block\">\n      <p>&nbsp;&nbsp;&nbsp;&nbsp;a</p>\n    </div>\n  </li>\n</ul>"
+        "<ul class=\"task-list\">\n  <li class=\"task\" style=\"list-style: none\"><input type=\"checkbox\" disabled aria-label=\"a\"> \n    <div class=\"line-block\">\n      <p>&nbsp;&nbsp;&nbsp;&nbsp;a</p>\n    </div>\n  </li>\n</ul>"
     );
     assert!(html("- [ ] ::: |\n     a\n  :::\n").contains("<p>&nbsp;&nbsp;&nbsp;a</p>"));
     assert!(html("1. [x] ::: |\n      a\n   :::\n").contains("<p>&nbsp;&nbsp;&nbsp;a</p>"));

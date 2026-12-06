@@ -17,14 +17,6 @@ use std::sync::Arc;
 /// C2-T-005: `(entry id, checked field)` of `c2_conformance_clause_cases` held outside the
 /// core stage.
 const CLAUSE_HELD: &[(&str, &str)] = &[
-    // carve#6928: task names from line blocks and localized fallback are pending in Rust.
-    ("CC-2081", "html"),
-    ("CC-2082", "html"),
-    ("CC-2083", "html"),
-    // carve#6928: textless and line-block task names.
-    ("CC-3051", "html"),
-    ("CC-3052", "html"),
-    ("CC-3053", "html"),
     // C2-H-206, C2-H-207: `codeBlockRenderer` is a host function this engine does not take yet.
     ("CC-1272", "html"),
     ("CC-1274", "html"),
@@ -43,7 +35,7 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
 const DIAGNOSTICS_HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of `c2_conformance_examples` held.
-const EXAMPLES_HELD: &[(&str, &str)] = &[("html-84", "html"), ("syntax-blocks-246", "html")];
+const EXAMPLES_HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of `c2_t_005_tree_clause_cases` held.
 const TREE_CASES_HELD: &[(&str, &str)] = &[];
@@ -92,6 +84,13 @@ fn lint_channel() -> BTreeMap<String, String> {
 #[must_use]
 pub fn options(v: &Value, files: Option<&Value>) -> Options {
     let mut o = Options::default();
+    o.labels.extend(
+        v["labels"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_string()))),
+    );
     o.xref_display = v["xrefDisplay"].as_bool().unwrap_or(false);
     if let Some(h) = v["headingIds"].as_str().and_then(HeadingIds::from_name) {
         o.heading_ids = h;

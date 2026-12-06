@@ -18,6 +18,7 @@ mod html_line_block_trailing_drop_7412;
 mod html_mathml_text_break_7368;
 mod html_orphan_description_7222;
 mod html_span_edges_7454;
+mod html_task_names_6928;
 mod html_text_span_7333;
 mod id_prefix_7301;
 mod render_loss_included_by_4862;

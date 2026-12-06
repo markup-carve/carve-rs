@@ -782,37 +782,23 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     /// The checkbox of a task item (C2-H-032, C2-H-174).
     fn task_box(&self, children: &[Node], checked: bool) -> String {
-        let mut texts = Vec::new();
-        for c in children {
-            let children = match c {
-                Node::Paragraph(n) => Some(&n.children),
-                Node::Heading(n) => Some(&n.children),
-                _ => None,
-            };
-            if let Some(children) = children {
-                let quotes = self
-                    .opts
-                    .smart_typography
-                    .then(|| self.hook.and_then(|h| h.quotes()))
-                    .flatten();
-                texts.push(crate::resolve::plain::text_of_with_style(
-                    children,
-                    quotes,
-                    self.opts.smart_typography,
-                ));
+        let label = self.task_label(children);
+        if label == "Task" {
+            return if checked {
+                "<input type=\"checkbox\" checked disabled aria-label=\"Task\"> "
+            } else {
+                "<input type=\"checkbox\" disabled aria-label=\"Task\"> "
             }
+            .to_string();
         }
-        let label = texts.join(" ");
         let mut s = String::from("<input type=\"checkbox\"");
         if checked {
             s.push_str(" checked");
         }
         s.push_str(" disabled");
-        if !label.is_empty() {
-            s.push_str(" aria-label=\"");
-            esc::attr(&label, &mut s);
-            s.push('"');
-        }
+        s.push_str(" aria-label=\"");
+        esc::attr(&label, &mut s);
+        s.push('"');
         s.push_str("> ");
         s
     }
