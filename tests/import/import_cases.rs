@@ -11,11 +11,7 @@ use holds::Gate;
 use serde_json::{Value, json};
 
 /// `(entry id, checked field)` of the import clause cases held, each with the clause or cause.
-const HELD: &[(&str, &str)] = &[
-    // C2-H-204: `allowLosses` of the importer needs a list on `ImportOptions`,
-    // a `Copy` type whose shape this round keeps.
-    ("CC-1260", "imported"),
-];
+const HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of the import examples held.
 const EXAMPLES_HELD: &[(&str, &str)] = &[];
@@ -74,14 +70,18 @@ fn options(v: &Value) -> Result<ImportOptions, Error> {
     if let Some(name) = v["adapter"].as_str() {
         ImportOptions::from_json(Some(&json!({"from": "html", "adapter": name})))?;
     }
-    // C2-H-204, C2-H-205: the importer refuses a loss option value as the render does.
+    // C2-H-204, C2-H-205: the loss options are read and refused as at the JSON boundary.
+    let mut loss = json!({"from": "html"});
     for key in ["allowLosses", "maxLosses"] {
         if let Some(value) = v.get(key) {
-            ImportOptions::from_json(Some(&json!({"from": "html", key: value})))?;
+            loss[key] = value.clone();
         }
     }
+    let loss = ImportOptions::from_json(Some(&loss))?;
     Ok({
         let mut value = ImportOptions::default();
+        value.allow_losses = loss.allow_losses;
+        value.max_losses = loss.max_losses;
         value.raw_html = v["rawHtml"].as_bool().unwrap_or(false);
         value.strict_losses = v["strictLosses"].as_bool().unwrap_or(false);
         value.adapter = v["adapter"]
@@ -166,8 +166,15 @@ fn check_entry(
     if let Some(want) = expected.get("refusal") {
         let name = want["error"].as_str().unwrap_or("");
         let got = result.as_ref().err().map(Error::spec_name);
-        run.check_field(id, "refusal", got == Some(name), || {
-            format!("expected {name}; got {:?}", result.as_ref().err())
+        let path_ok = want["path"].as_str().is_none_or(|path| {
+            result.as_ref().err().and_then(Error::path).as_deref() == Some(path)
+        });
+        run.check_field(id, "refusal", got == Some(name) && path_ok, || {
+            format!(
+                "expected {name} at {}; got {:?}",
+                want["path"],
+                result.as_ref().err()
+            )
         });
         return;
     }
