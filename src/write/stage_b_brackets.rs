@@ -53,6 +53,23 @@ pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
     }
 }
 
+/// A backtick behind a reported opener keeps the case-six escape; otherwise
+/// the next comparison decides whether the dependent repair is still needed.
+pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
+    let tick_construct = check
+        .constructs
+        .iter()
+        .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'`'));
+    for (node, at) in check.behind.clone() {
+        let backtick = check.escapes.iter().any(|(entry, offset)| {
+            id(*entry) == node && *offset == at && text(*entry).as_bytes().get(at) == Some(&b'`')
+        });
+        if !tick_construct || !backtick {
+            check.drop_escapes(node, at);
+        }
+    }
+}
+
 pub(super) fn repaired_below(check: &Check<'_>, root: N<'_>) -> bool {
     let escaped: HashSet<_> = check
         .escapes

@@ -179,9 +179,7 @@ impl<'t> StageB<'_, 't, '_> {
     fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {
         bare.drop_repairs_behind_constructs(self.group);
         if !bare.constructs.is_empty() {
-            for (node, at) in bare.behind.clone() {
-                bare.drop_escapes(node, at);
-            }
+            brackets::drop_behind_except_backticks(bare);
             let holders: HashSet<_> = bare.constructs.iter().map(|(node, _)| id(*node)).collect();
             for (node, at) in bare.before_node.clone() {
                 if holders.contains(&id(node)) {

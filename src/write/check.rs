@@ -252,9 +252,14 @@ impl<'t> Check<'t> {
             .iter()
             .map(|(node, at)| (id(*node), *at))
             .collect();
+        let tick_construct = self
+            .constructs
+            .iter()
+            .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'`'));
         for (node, at) in self.escapes.clone() {
             let key = (id(node), at);
             if !reported.contains(&key)
+                && !(tick_construct && text(node).as_bytes().get(at) == Some(&b'`'))
                 && order
                     .get(&id(node))
                     .is_some_and(|position| (*position, at) > first)
