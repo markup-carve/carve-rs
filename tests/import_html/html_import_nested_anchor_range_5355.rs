@@ -40,3 +40,16 @@ fn sequential_anchors_keep_their_explicit_end_tags() {
     let range = dropped.range.as_ref().expect("source range");
     assert_eq!(range.end_offset, html.find("</a>").unwrap() + 4);
 }
+
+#[test]
+fn svg_anchor_does_not_close_an_html_anchor() {
+    let html = "<p><a href='/u' onclick='x'>before<svg><a>inside</a></svg>after</a></p>";
+    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+    let dropped = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-attribute-dropped")
+        .expect("dropped onclick");
+    let range = dropped.range.as_ref().expect("source range");
+    assert_eq!(range.end_offset, html.rfind("</a>").unwrap() + 4);
+}

@@ -52,6 +52,16 @@ impl Open {
             None => self.older.get_mut(name)?.pop(),
         }
     }
+
+    fn pop_html_anchor(&mut self, nodes: &[Node]) -> Option<Id> {
+        let is_html_anchor = |id: Id| matches!(&nodes[id].data, Built::Element { name, .. } if name.ns == ns!(html) && name.local == local_name!("a"));
+        if let Some(at) = self.recent.iter().rposition(|(id, _)| is_html_anchor(*id)) {
+            return Some(self.recent.remove(at).0);
+        }
+        let older = self.older.get_mut(&local_name!("a"))?;
+        let at = older.iter().rposition(|id| is_html_anchor(*id))?;
+        Some(older.remove(at))
+    }
 }
 
 struct Tracker {
@@ -344,6 +354,18 @@ impl TreeSink for Sink {
     }
     fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Id {
         let local = name.local.clone();
+        if name.ns == ns!(html)
+            && local == local_name!("a")
+            && let Current::Start(start, _, false) = self.t.current.get()
+            && self.t.current_name.borrow().as_ref() == Some(&local)
+        {
+            let mut nodes = self.nodes.borrow_mut();
+            if let Some(previous) = self.t.open.borrow_mut().pop_html_anchor(&nodes)
+                && let Some(span) = nodes[previous].span.as_mut()
+            {
+                span.1 = start;
+            }
+        }
         let template = flags.template.then(|| self.push(Built::Document));
         let h = self.push(Built::Element {
             name,
@@ -532,10 +554,6 @@ impl TokenSink for Located {
                     TagKind::StartTag => Current::Start(start, end, false),
                     TagKind::EndTag => Current::End(start, end),
                 });
-                if matches!(tag.kind, TagKind::StartTag) && tag.name == local_name!("a") {
-                    // A second anchor start implicitly closes the first one in HTML.
-                    self.close_named(&tag.name, start);
-                }
                 t.last_end.set(end);
                 t.chunk_spoiled.set(true);
             }
