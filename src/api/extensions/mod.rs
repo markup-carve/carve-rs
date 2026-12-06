@@ -110,10 +110,8 @@ pub struct Claim<'a> {
 impl Claim<'_> {
     /// The source name of a div or fence in the claimed node's body.
     #[must_use]
-    pub fn source_name(&self, node: &crate::api::ast::Node) -> Option<String> {
-        serde_json::to_value(node)
-            .ok()
-            .and_then(|value| (self.names)(&value))
+    pub fn source_name(&self, node: &Value) -> Option<String> {
+        (self.names)(node)
     }
 }
 
