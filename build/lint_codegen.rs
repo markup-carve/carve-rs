@@ -105,7 +105,9 @@ impl Compiler<'_> {
                 let pattern = args.get(1).and_then(Value::as_str).expect("each pattern");
                 let strict = args.get(2).and_then(Value::as_str) == Some("strict");
                 let base = match args[0]["f"].as_str() {
-                    Some("text") => self.expr(&serde_json::json!({"f":"start"}), &lets),
+                    Some("text" | "attribute_scan_text") => {
+                        self.expr(&serde_json::json!({"f":"start"}), &lets)
+                    }
                     Some("body") => self.expr(&serde_json::json!({"f":"body_start"}), &lets),
                     _ => self.expr(&Value::Null, &lets),
                 };
@@ -227,6 +229,9 @@ impl Compiler<'_> {
                 } else {
                     a(1)
                 };
+                if !members.is_array() {
+                    return "Expr::Unknown".to_owned();
+                }
                 let members = members
                     .as_array()
                     .expect("in set")
@@ -356,6 +361,12 @@ impl Compiler<'_> {
                 } else {
                     a(1)
                 };
+                if !members.is_array() {
+                    let members = self.expr(members, lets);
+                    return format!(
+                        "{{ let subject = {subject}(e); let members = {members}(e); Val::Bool(e.generated_contains(&members, &subject)) }}"
+                    );
+                }
                 let members = members
                     .as_array()
                     .expect("in set")
@@ -456,7 +467,17 @@ impl Compiler<'_> {
             self.next_site += 1;
             site
         };
-        let key = self.opt_expr(arg.get("key"), lets);
+        // A named lookup key is a field of each candidate record, not a string literal.
+        let key = arg.get("key").map_or_else(
+            || "None".to_owned(),
+            |key| {
+                let field = key.as_str().map_or_else(
+                    || key.clone(),
+                    |name| serde_json::json!({"f": format!("item.{name}")}),
+                );
+                self.opt_expr(Some(&field), lets)
+            },
+        );
         let value = self.opt_expr(arg.get("value"), lets);
         let from = self.opt_expr(arg.get("from"), lets);
         let over = arg["over"].as_str().unwrap_or("block");

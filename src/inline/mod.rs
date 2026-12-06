@@ -21,6 +21,13 @@ pub(crate) fn abbreviation_hits(
     )
 }
 mod atoms;
+
+/// End of a parsed direct-link tail for source-aware lint facts.
+pub(crate) fn direct_link_tail_end(text: &str, at: usize) -> Option<usize> {
+    atoms::link_tail(text, at, false)
+        .or_else(|| atoms::link_tail(text, at, true))
+        .map(|tail| tail.end)
+}
 mod build;
 mod content;
 mod delim;

@@ -11,6 +11,7 @@ mod cli_fmt_invalid_bytes_5133;
 mod cli_import_assessments_7059;
 mod cli_import_help_6930;
 mod cli_lint_option_types_5334;
+mod cli_llms;
 mod cli_next2;
 mod cli_non_utf8_argument;
 mod cli_parity_4934_4937;
