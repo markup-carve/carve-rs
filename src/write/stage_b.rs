@@ -191,7 +191,7 @@ impl<'t> StageB<'_, 't, '_> {
         }
         super::check::drop_early_trials(bare);
         super::check::drop_dependent_trials(bare);
-        brackets::drop_literal_carets(bare);
+        brackets::drop_literal_carets(self.w, bare);
         bare.constructs
             .retain(|(node, at)| !bare.read_on.contains(&(id(*node), *at)));
         repair_bracket_content(self.w, bare, self.group);

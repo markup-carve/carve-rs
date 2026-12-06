@@ -1,13 +1,34 @@
 //! Bracket scans shared by the Stage B candidate and bounded depth rescue.
 
-use super::super::check::Check;
+use super::super::check::{Check, escape_at};
 use super::super::node::{N, children, id, text, ty};
+use super::super::state::Writer;
 use crate::view::Arr;
 use std::collections::HashSet;
 
 /// Once a literal opening brace takes its escape, the caret immediately
 /// behind it is ordinary text unless that caret starts an inline note.
-pub(super) fn drop_literal_carets(check: &mut Check<'_>) {
+pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
+    let before_caret: Vec<_> = check
+        .escapes
+        .iter()
+        .copied()
+        .filter_map(|(node, at)| {
+            let value = text(node).as_bytes();
+            at.checked_sub(1)
+                .filter(|prev| {
+                    value.get(*prev) == Some(&b'{')
+                        && value.get(at) == Some(&b'^')
+                        && value.get(at + 1) != Some(&b'[')
+                })
+                .map(|prev| (node, at, prev))
+        })
+        .collect();
+    for (node, at, prev) in before_caret {
+        if escape_at(w, check, node, prev) {
+            check.drop_escapes(id(node), at);
+        }
+    }
     let escaped: HashSet<_> = check
         .escapes
         .iter()
