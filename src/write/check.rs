@@ -4642,11 +4642,20 @@ fn escape_nested_openers<'t>(
         rest_of_line(nodes.get(k..).unwrap_or(&[]), &mut source);
     }
     source.push('\n');
-    let chunk = Chunk::new(source);
+    // A description marker opens its block only behind a term, as in the document the bare parse read.
+    let context = if line.as_bytes().get(mark) == Some(&b':') {
+        ":: x\n"
+    } else {
+        ""
+    };
+    let chunk = Chunk::new(format!("{context}{source}"));
     let mut starts = Vec::new();
-    block_starts(chunk.read(w, None), line.len(), &mut starts);
+    block_starts(chunk.read(w, None), context.len() + line.len(), &mut starts);
     let b = line.as_bytes();
     for start in starts {
+        let Some(start) = start.checked_sub(context.len()) else {
+            continue;
+        };
         if start <= mark {
             continue;
         }

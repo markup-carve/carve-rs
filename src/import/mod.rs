@@ -487,7 +487,8 @@ fn remaining_rows(dom: &Dom) -> Vec<usize> {
 
 /// The table slots a cell covers past its own.
 fn extra_slots(dom: &Dom, remaining: &[usize], id: Id) -> usize {
-    if !matches!(dom.tag(id), Some("td" | "th")) {
+    // A foreign `td` (inside `<svg>`) builds no table.
+    if !matches!(dom.tag(id), Some("td" | "th")) || !dom.is_html(id) {
         return 0;
     }
     let columns = usize::try_from(blocks::html_span(dom.attr(id, "colspan"), 1_000).unwrap_or(1))

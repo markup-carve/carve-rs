@@ -18,6 +18,8 @@ const HELD: Holds = &[
     ("CC-3119", "carve#6571 (carve-rs)"),
     ("CC-3120", "carve#6721 (carve-rs)"),
     ("CC-3122", "carve#7521 (carve-rs)"),
+    // The link line of the carve#7701 ruling, pinned by carve#7714; carve-rs#5519 left it open.
+    ("CC-3277", "carve#7701 (carve-rs)"),
 ];
 
 /// `(example id, reason)` of the `write` examples.

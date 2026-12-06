@@ -218,6 +218,6 @@ fn shared_html_import_cases() {
             gate.problems(&case.id, &check_case(&case));
         }
     }
-    assert_eq!(seen.len(), 2047, "shared HTML fixture count");
+    assert_eq!(seen.len(), 2048, "shared HTML fixture count");
     gate.finish();
 }

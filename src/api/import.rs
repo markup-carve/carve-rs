@@ -377,7 +377,6 @@ impl super::Carve {
         limits: &LossOptions,
         budget: ImportBudget,
     ) -> Result<Imported, Error> {
-        opts.check_labels()?;
         let imported = run(
             html,
             opts.raw_html,
