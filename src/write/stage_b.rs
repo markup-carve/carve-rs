@@ -8,7 +8,7 @@ use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
     group_end, refuse_repair, report_unread, reset_lines,
 };
-use crate::view::Arr;
+use crate::view::{Arr, V};
 use std::collections::{HashMap, HashSet};
 
 #[path = "stage_b_brackets.rs"]
@@ -544,7 +544,9 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
                 .iter()
                 .any(|child| within.get(&id(child)) == Some(&true));
         });
-        if lost.contains(&id(node)) && below {
+        let independent_ruby =
+            matches!(node, V::Node(crate::ast::Node::Ruby(_))) || node.get("pairs").is_some();
+        if lost.contains(&id(node)) && below && !independent_ruby {
             drop.insert(id(node));
         }
         within.insert(id(node), below || lost.contains(&id(node)));
