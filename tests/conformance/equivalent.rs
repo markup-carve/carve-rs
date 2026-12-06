@@ -176,3 +176,23 @@ fn c2_b_253_generated_variants_read_as_their_plus_free_form() {
         failed.len()
     );
 }
+
+/// Shapes from the frozen sweep corpus whose marker-line plus sits in a quote.
+#[test]
+fn c2_b_244_marker_line_plus_in_a_quote() {
+    for input in [
+        "> - +\n> - +\n> q\n",
+        "> - +\n> - +\n\n> q\n",
+        "- [x] +\n> quote\n- \n",
+        "> - +\n> {.x}\n> q\n",
+        "- - +\n> b\n",
+    ] {
+        let mut plus_free = input.to_string();
+        let mut fixes = carve::lint::plus_fixes(input);
+        fixes.sort_by_key(|fix| std::cmp::Reverse(fix.1));
+        for (_, start, end, replacement) in fixes {
+            plus_free.replace_range(start..end, &replacement);
+        }
+        assert_eq!(tree(input), tree(&plus_free), "{input:?} -> {plus_free:?}");
+    }
+}
