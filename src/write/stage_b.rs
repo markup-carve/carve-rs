@@ -127,6 +127,7 @@ impl<'t> StageB<'_, 't, '_> {
         };
         self.w.lines = lines;
         self.w.authored_counter_settled = true;
+        self.round.equal = true;
         true
     }
 
