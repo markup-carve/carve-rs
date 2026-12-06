@@ -1720,9 +1720,12 @@ fn write_tree_once<'t>(
         flat.restore(&mut w, *copy, supplied);
         captions::report(&mut w);
     }
-    let before = w.sp.losses.len();
-    markers::report(&mut w, supplied);
-    lost |= w.sp.losses.len() > before;
+    // A parse gives no term, description or caption fields of its own.
+    if !settings.parsed_source {
+        let before = w.sp.losses.len();
+        markers::report(&mut w, supplied);
+        lost |= w.sp.losses.len() > before;
+    }
     let entries = located(supplied, &w, settings.text_at);
     Written {
         source,

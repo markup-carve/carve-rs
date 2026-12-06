@@ -1,6 +1,6 @@
 //! C2-W-011: a definition term, a definition description and a caption have no attribute line of their own
 //! (carve-js `markerFieldLosses`). A term's line is read as attributes of its list, so the loss belongs to the term.
-use super::node::{children, for_each_slot, has, id, ty};
+use super::node::{caption, children, for_each_slot, has, id, is_inline_parent, ty};
 use super::state::{Loss, Writer};
 use crate::hash::AddrSet;
 use crate::view::V;
@@ -38,6 +38,11 @@ fn find(doc: V<'_>) -> (Vec<V<'_>>, AddrSet<usize>) {
             }
             "definition_term" | "definition_description" | "caption" => markers.push(node),
             _ => {}
+        }
+        // Markers are blocks: inline content holds none, only a caption beside it can.
+        if is_inline_parent(node) {
+            pending.extend(caption(node));
+            continue;
         }
         for_each_slot(node, false, &mut |nodes, _, _| pending.extend(nodes.iter()));
     }
