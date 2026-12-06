@@ -63,6 +63,7 @@ pub mod attr;
 #[doc(hidden)]
 pub mod block;
 mod canonical_json;
+mod canonical_speller;
 #[doc(hidden)]
 pub mod chars;
 #[doc(hidden)]
@@ -91,6 +92,7 @@ mod pair_marks;
 pub mod profile;
 #[doc(hidden)]
 pub mod reader;
+mod render_service;
 #[doc(hidden)]
 pub mod resolve;
 pub(crate) mod shared_value;
@@ -108,6 +110,8 @@ mod tree_number;
 mod view;
 // The canonical Carve writer (`writer.md`), reached through `api`.
 mod write;
+
+static STANDARD_SPELLER: canonical_speller::Standard = canonical_speller::Standard;
 
 #[doc(hidden)]
 pub use arena::Arena;

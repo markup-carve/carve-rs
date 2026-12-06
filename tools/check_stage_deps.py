@@ -31,10 +31,19 @@ def main() -> int:
         for match in grouped.finditer(source):
             number = source.count("\n", 0, match.start()) + 1
             failures.append(f"{path.relative_to(SOURCE.parent)}:{number}: grouped importer import")
+    for path in sorted((SOURCE / "html").rglob("*.rs")):
+        source = path.read_text()
+        for number, line in enumerate(source.splitlines(), 1):
+            if re.search(r"\bwrite\s*::|\buse\s+crate\s*::\s*write\s*;", line):
+                failures.append(f"{path.relative_to(SOURCE.parent)}:{number}: writer dependency")
+        grouped = re.compile(r"\buse\s+crate\s*::\s*\{[^;]*\bwrite\b[^;]*;", re.S)
+        for match in grouped.finditer(source):
+            number = source.count("\n", 0, match.start()) + 1
+            failures.append(f"{path.relative_to(SOURCE.parent)}:{number}: grouped writer import")
     if failures:
-        print("inline parsing depends on block parsing:\n" + "\n".join(failures))
+        print("backward stage dependencies:\n" + "\n".join(failures))
         return 1
-    print("stage dependencies: inline has no block edge; writer has no importer edge")
+    print("stage dependencies: inline, writer, and renderer have no backward edges")
     return 0
 
 

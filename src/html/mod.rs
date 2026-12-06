@@ -1,6 +1,8 @@
 //! The HTML renderer (C2-H): a resolved tree to an HTML fragment.
 
 mod abbreviation;
+mod fragments;
+pub(crate) use fragments::render_block_fragments;
 pub mod attrs;
 mod block;
 mod code_block_callback;
@@ -18,6 +20,7 @@ pub(crate) use inline::bare_or_quoted;
 use crate::ast::{Document, LinkReferenceDefinition, Node, XrefDisplay};
 use crate::hash::{AddrMap, AddrSet};
 use crate::options::Options;
+use crate::render_service::CanonicalSpeller;
 use crate::resolve::order::{Order, addr, caption_of, is_panel, mark_of};
 use crate::resolve::{label_key, plain, slug};
 use crate::source::SourceView;
@@ -28,40 +31,9 @@ use std::collections::{HashMap, HashSet};
 /// Renders a resolved tree (C2-H-001).
 #[must_use]
 pub fn render(doc: &Document<'_>, opts: &Options) -> String {
-    let mut r = Renderer::new(doc, opts);
+    let mut r = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
     r.document();
     r.out
-}
-
-/// Each root block's HTML with the complete document's references, notes and
-/// cross-reference targets available. The fragments are for change detection;
-/// the ordinary renderer still writes the complete document HTML.
-pub(crate) fn render_block_fragments<'r>(
-    doc: &'r Document<'_>,
-    opts: &'r Options,
-    hook: Option<&'r dyn ExtensionHook>,
-) -> Vec<String> {
-    let mut r = Renderer::new(doc, opts);
-    r.hook = hook;
-    let mut fragments = vec![String::new(); doc.children.len()];
-    let mut index = 0;
-    while let Some(child) = doc.children.get(index) {
-        r.out.clear();
-        r.started = false;
-        let run = if opts.roundtrip && matches!(child, Node::AbbreviationDef(_)) {
-            r.abbreviation_run(doc.children.get(index..).unwrap_or_default(), 0)
-        } else if opts.roundtrip && matches!(child, Node::SnippetDefinition(_)) {
-            r.snippet_run(doc.children.get(index..).unwrap_or_default(), 0)
-        } else {
-            r.block(child, 0);
-            1
-        };
-        if let Some(fragment) = fragments.get_mut(index) {
-            fragment.clone_from(&r.out);
-        }
-        index += run.max(1);
-    }
-    fragments
 }
 
 /// Renders and returns the render losses beside the HTML (C2-H-132).
@@ -75,7 +47,7 @@ pub(crate) fn render_with_details(
     doc: &Document<'_>,
     opts: &Options,
 ) -> (String, Vec<&'static str>, Option<usize>) {
-    let mut r = Renderer::new(doc, opts);
+    let mut r = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
     r.document();
     (r.out, r.losses, r.derived_failure)
 }
@@ -114,7 +86,7 @@ pub(crate) fn render_body_parts<'a>(
     body_depth: Option<usize>,
     source: Option<&str>,
 ) -> TreeParts {
-    let mut r = Renderer::build(doc, opts, true, files);
+    let mut r = Renderer::build(doc, opts, true, files, &crate::STANDARD_SPELLER);
     r.src = source.map(SourceView::direct);
     r.hook = hook;
     if opts.smart_typography && hook.is_some_and(|h| h.quotes().is_some()) {
@@ -211,7 +183,7 @@ pub(crate) fn render_source(
     details: Option<&mut LossDetails>,
     key_values: bool,
 ) -> (String, Vec<&'static str>) {
-    let mut r = Renderer::with_order(doc, opts, ordered);
+    let mut r = Renderer::with_order(doc, opts, ordered, &crate::STANDARD_SPELLER);
     r.src = Some(SourceView::direct(src));
     r.document_with(key_values);
     if let Some(details) = details {
@@ -228,7 +200,7 @@ pub(crate) fn render_files<'a>(
     files: &crate::resolve::files::Files<'a>,
     details: Option<&mut LossDetails>,
 ) -> (String, Vec<&'static str>) {
-    let mut r = Renderer::build(doc, opts, true, Some(files));
+    let mut r = Renderer::build(doc, opts, true, Some(files), &crate::STANDARD_SPELLER);
     r.src = Some(SourceView::direct(src));
     r.document();
     if let Some(details) = details {
@@ -244,7 +216,7 @@ pub(crate) fn render_mapped_source(
     ordered: bool,
     details: Option<&mut LossDetails>,
 ) -> (String, Vec<&'static str>) {
-    let mut r = Renderer::with_order(doc, opts, ordered);
+    let mut r = Renderer::with_order(doc, opts, ordered, &crate::STANDARD_SPELLER);
     r.src = Some(src);
     r.document();
     if let Some(details) = details {
@@ -320,6 +292,7 @@ fn out_estimate(doc: &Document<'_>) -> usize {
 /// The state of one render.
 pub(crate) struct Renderer<'r, 'a> {
     opts: &'r Options,
+    speller: &'r dyn CanonicalSpeller,
     doc: &'r Document<'a>,
     src: Option<SourceView<'r>>,
     /// The files of an expanded tree: an included node reads no top-level source.
@@ -395,12 +368,17 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.xref_text.get(target).map(String::as_str)
     }
 
-    fn new(doc: &'r Document<'a>, opts: &'r Options) -> Self {
-        Self::with_order(doc, opts, true)
+    fn new(doc: &'r Document<'a>, opts: &'r Options, speller: &'r dyn CanonicalSpeller) -> Self {
+        Self::with_order(doc, opts, true, speller)
     }
 
-    fn with_order(doc: &'r Document<'a>, opts: &'r Options, ordered: bool) -> Self {
-        Self::build(doc, opts, ordered, None)
+    fn with_order(
+        doc: &'r Document<'a>,
+        opts: &'r Options,
+        ordered: bool,
+        speller: &'r dyn CanonicalSpeller,
+    ) -> Self {
+        Self::build(doc, opts, ordered, None, speller)
     }
 
     fn build(
@@ -408,6 +386,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         opts: &'r Options,
         ordered: bool,
         files: Option<&'r crate::resolve::files::Files<'a>>,
+        speller: &'r dyn CanonicalSpeller,
     ) -> Self {
         let profile = crate::tables::PROFILES
             .iter()
@@ -450,6 +429,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         let mut r = Renderer {
             opts,
+            speller,
             doc,
             src: None,
             files,
