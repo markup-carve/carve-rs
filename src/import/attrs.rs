@@ -357,8 +357,13 @@ impl Cx {
         let list = self.dom.attrs(id).to_vec();
         let mut entries = Vec::new();
         for (name, value) in list {
-            if name == SOURCE_LEVEL && self.heading_level(id).is_none() {
-                self.ignored_carrier(id, SOURCE_LEVEL, "the element is no heading");
+            if self.heading_level(id).is_none()
+                && matches!(
+                    name.as_str(),
+                    SOURCE_LEVEL | "data-carve-explicit-id" | "data-carve-generated-id"
+                )
+            {
+                self.ignored_carrier(id, &name, "the element is no heading");
             }
             if !is_authored(&name, &value, omit) {
                 continue;
