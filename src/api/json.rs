@@ -71,8 +71,12 @@ fn call_in(request: &str, includes: Option<Includes>) -> String {
             if let (Some(limit), Some(m)) = (e.import_limit(), error.as_object_mut()) {
                 m.insert("limit".into(), limit.into());
             }
-            if let (Error::Patch { reason, .. } | Error::SourcePatch { reason, .. }, Some(m)) =
-                (&e, error.as_object_mut())
+            if let (
+                Error::Patch { reason, .. }
+                | Error::ReversiblePatch { reason, .. }
+                | Error::SourcePatch { reason, .. },
+                Some(m),
+            ) = (&e, error.as_object_mut())
             {
                 m.insert("reason".into(), reason.as_str().into());
             }
@@ -90,8 +94,10 @@ fn call_in(request: &str, includes: Option<Includes>) -> String {
 fn lost_tree_number(request: &str, req: Option<&Value>) -> Option<Error> {
     let members: &[&str] = match req.map(|r| r.get("call").and_then(Value::as_str)) {
         None => &["/tree", "/a", "/b"],
-        Some(Some("diffTree")) => &["/a", "/b"],
-        Some(Some("applyPatch")) => &["/tree", "/patch"],
+        Some(Some("diffTree" | "createReversibleTreePatch" | "summarizeTreeChanges")) => {
+            &["/a", "/b"]
+        }
+        Some(Some("applyPatch" | "applyReversibleTreePatch")) => &["/tree", "/patch"],
         Some(Some("mergeTree")) => &["/base", "/ours", "/theirs"],
         Some(Some("createSourcePatch")) => &["/snapshot/tree", "/targetTree"],
         Some(Some(
@@ -226,9 +232,13 @@ fn host_includes(
 /// calls, `headingId` and `positionOf`.
 fn helper_call(name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     match name {
-        "diffTree" | "applyPatch" | "sourceFingerprint" | "treeFingerprint" => {
-            patch_call(name, req)
-        }
+        "diffTree"
+        | "applyPatch"
+        | "createReversibleTreePatch"
+        | "applyReversibleTreePatch"
+        | "summarizeTreeChanges"
+        | "sourceFingerprint"
+        | "treeFingerprint" => patch_call(name, req),
         "headingId" => heading_id_call(req, opts),
         "positionOf" => position_call(req),
         _ => tree_call(name, req),
@@ -650,6 +660,35 @@ fn patch_call(name: &str, req: &Value) -> Result<Value, Error> {
     Ok(match name {
         "diffTree" => json!({ "patch": super::diff_tree(&tree_at("a")?, &tree_at("b")?) }),
         "applyPatch" => apply_patch_call(req)?,
+        "createReversibleTreePatch" => {
+            json!({"patch": super::create_reversible_tree_patch(&tree_at("a")?, &tree_at("b")?, super::TreeReadOptions::default())?})
+        }
+        "summarizeTreeChanges" => {
+            json!({"changes": super::summarize_tree_changes(&tree_at("a")?, &tree_at("b")?)?})
+        }
+        "applyReversibleTreePatch" => {
+            let patch: super::ReversibleTreePatch = serde_json::from_value(
+                req.get("patch")
+                    .cloned()
+                    .ok_or_else(|| Error::option("patch", "required"))?,
+            )
+            .map_err(|_| Error::ReversiblePatch {
+                path: "".into(),
+                reason: "invalid-patch".into(),
+            })?;
+            let direction = match req.get("direction").and_then(Value::as_str) {
+                Some("forward") => super::PatchDirection::Forward,
+                Some("inverse") => super::PatchDirection::Inverse,
+                _ => return Err(Error::option("direction", "expected forward or inverse")),
+            };
+            let result = super::apply_reversible_tree_patch(
+                &tree(req)?,
+                &patch,
+                direction,
+                super::TreeReadOptions::default(),
+            )?;
+            json!({"tree": tree_value(&result)})
+        }
         "sourceFingerprint" => {
             let bytes = source(req)?;
             let raw = match &bytes {

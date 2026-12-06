@@ -31,6 +31,7 @@
 //! | `decodeTree`, `validateTree` | [`decode_tree`], [`validate_tree`] |
 //! | `migrateTree` | [`migrate_tree`] |
 //! | `diffTree`, `applyPatch` | [`diff_tree`], [`apply_patch`] |
+//! | `createReversibleTreePatch`, `applyReversibleTreePatch`, `summarizeTreeChanges` | [`create_reversible_tree_patch`], [`apply_reversible_tree_patch`], [`summarize_tree_changes`] |
 //! | `mergeTree` | [`merge_tree`], [`merge_tree_with`] |
 //! | `createSourcePatch`, `applySourcePatch`, `formatSourcePatch` | [`create_source_patch`], [`apply_source_patch`], [`format_source_patch`] |
 //! | `renderDiff` | [`render_diff`], [`Carve::render_diff`] |
@@ -62,6 +63,7 @@ mod record_code;
 mod record_codes;
 mod render_diff;
 pub(crate) mod render_view;
+mod reversible_patch;
 mod source_patch;
 pub use render_diff::render_diff;
 pub use render_view::{OriginKind, RenderNodeIndex, RenderOrigin, RenderView, render_view};
@@ -132,6 +134,10 @@ pub use record::{Assessment, Entry, IncludedBy, Range};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
 pub use record_code::RecordCode;
 pub use record_codes::DiagnosticCode;
+pub use reversible_patch::{
+    PatchDirection, ReversibleTreePatch, TreeChange, TreeChangeKind, apply_reversible_tree_patch,
+    create_reversible_tree_patch, summarize_tree_changes,
+};
 pub use source_patch::{
     SourceEdit, SourcePatch, SourcePatchDiagnostic, SourcePatchResult, SourceSnapshot,
     apply_source_patch, apply_source_patch_text, create_source_patch, format_source_patch,
