@@ -74,6 +74,12 @@ fn options(v: &Value) -> Result<ImportOptions, Error> {
     if let Some(name) = v["adapter"].as_str() {
         ImportOptions::from_json(Some(&json!({"from": "html", "adapter": name})))?;
     }
+    // C2-H-204, C2-H-205: the importer refuses a loss option value as the render does.
+    for key in ["allowLosses", "maxLosses"] {
+        if let Some(value) = v.get(key) {
+            ImportOptions::from_json(Some(&json!({"from": "html", key: value})))?;
+        }
+    }
     Ok({
         let mut value = ImportOptions::default();
         value.raw_html = v["rawHtml"].as_bool().unwrap_or(false);
