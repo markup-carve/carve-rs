@@ -29,19 +29,13 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-1284", "html"),
     ("CC-1286", "html"),
     ("CC-2228", "html"),
-    // carve#7441 (carve-rs line): the `data-carve-ref-attrs` carrier of C2-H-224 is not rendered yet.
-    ("CC-3279", "html"),
-    ("CC-3280", "html"),
 ];
 
 /// `(entry id, checked field)` of `c2_t_005_parse_and_render_clause_diagnostics` held.
 const DIAGNOSTICS_HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of `c2_conformance_examples` held.
-const EXAMPLES_HELD: &[(&str, &str)] = &[
-    // carve#7441 (carve-rs line): the `data-carve-ref-attrs` carrier of C2-H-224 is not rendered yet.
-    ("html-87", "html"),
-];
+const EXAMPLES_HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of `c2_t_005_tree_clause_cases` held.
 const TREE_CASES_HELD: &[(&str, &str)] = &[];

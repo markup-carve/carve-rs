@@ -19,5 +19,6 @@ mod import_line_block_copy_budget_7446;
 mod import_line_block_inline_line_end_7425;
 mod import_line_block_line_feed_7411;
 mod import_line_block_nbsp_line_feed_7424;
+mod reference_attrs_7441;
 
 mod shared_fixtures;

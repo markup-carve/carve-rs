@@ -82,7 +82,6 @@
           "test-html-74627a459a",
           "test-html-96e94c6b10",
           "test-html-d89db692b1",
-          "ticket-carve-7441",
           "ticket-carve-js-6165",
           "ticket-carve-js-6191",
           "ticket-carve-js-6319",
@@ -577,7 +576,7 @@
           "fails": {
             "js": 0,
             "php": 2,
-            "rs": 1
+            "rs": 0
           }
         },
         {

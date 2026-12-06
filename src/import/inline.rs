@@ -976,10 +976,15 @@ impl Cx {
             }
             return None;
         }
-        match forms.first().copied() {
-            Some("data-carve-autolink") => self.autolink(id),
-            Some("data-carve-xref") => self.xref(id),
-            _ => None,
+        let form = forms.first().copied();
+        if !matches!(form, Some("data-carve-autolink" | "data-carve-xref")) {
+            return None;
+        }
+        self.report_stray_carrier(id);
+        if form == Some("data-carve-autolink") {
+            self.autolink(id)
+        } else {
+            self.xref(id)
         }
     }
 
@@ -1507,6 +1512,7 @@ impl Cx {
         if let Some(t) = self.link_title(id) {
             m.insert("tooltip".into(), t.into());
         }
+        self.with_definition_attrs(key, &mut m);
         self.definitions.push(key, Value::Object(m));
     }
 
@@ -1535,16 +1541,20 @@ impl Cx {
         let reference = self.reference(id, Label::Inlines(&children));
         // C2-H-198: a heading id can hold whitespace, so `#ID` stays as written until the heading lookup.
         let anchor = href.filter(|h| reference.is_some() && h.starts_with('#'));
+        // C2-M-051: a link that falls back to a span keeps its `title` as an attribute of the span.
+        let span = url.is_none() && reference.is_none();
+        let dropped: &[&str] = if span { &["href"] } else { &["href", "title"] };
+        let mapped = self.attrs(id, dropped, false);
+        let (own, given) =
+            self.reference_attrs(id, reference.as_ref().map(|(k, _)| k.as_str()), mapped);
         let safe = anchor.or(url);
         if let Some((key, _)) = &reference {
             self.define(key, safe.as_deref(), id);
         }
         let safe = self.resolved_url(reference.as_ref(), safe);
         let plain_form = reference.as_ref().is_some_and(|(key, form)| {
-            self.plain_reference_form(key, form, Label::Inlines(&children))
+            own_free(&own) && self.plain_reference_form(key, form, Label::Inlines(&children))
         });
-        // C2-M-051: a link that falls back to a span keeps its `title` as an attribute of the span.
-        let span = safe.is_none() && reference.is_none();
         let mut m = node("link");
         m.insert("children".into(), Value::Array(children));
         if let Some(s) = &safe {
@@ -1567,8 +1577,8 @@ impl Cx {
                 self.reference_forms += 1;
             }
         }
-        let dropped: &[&str] = if span { &["href"] } else { &["href", "title"] };
-        self.attrs(id, dropped, false).apply(&mut m);
+        own.apply(&mut m);
+        mark_given(&mut m, given);
         with_destination(Value::Object(m))
     }
 
@@ -1580,12 +1590,15 @@ impl Cx {
         let long_safe = long.and_then(|l| self.safe_url(id, &l));
         let alt = self.dom.attr(id, "alt").map(str::to_string);
         let reference = self.reference(id, Label::Text(alt.as_deref()));
+        let mapped = self.attrs(id, &["src", "alt", "title", "longdesc"], false);
+        let (own, given) =
+            self.reference_attrs(id, reference.as_ref().map(|(k, _)| k.as_str()), mapped);
         if let Some((key, _)) = &reference {
             self.define(key, safe.as_deref(), id);
         }
         let safe = self.resolved_url(reference.as_ref(), safe);
         let plain_form = reference.as_ref().is_some_and(|(key, form)| {
-            self.plain_reference_form(key, form, Label::Text(alt.as_deref()))
+            own_free(&own) && self.plain_reference_form(key, form, Label::Text(alt.as_deref()))
         });
         // C2-M-050: an absent `src` keeps the image; only a denied one falls back to its alt text (C2-M-051).
         if present && safe.is_none() && reference.is_none() {
@@ -1616,8 +1629,8 @@ impl Cx {
             let link = obj! { "type" => "link", "href" => l.clone(), "children" => arr![text(&l)] };
             m.insert("longDescription".into(), arr![paragraph(vec![link])]);
         }
-        self.attrs(id, &["src", "alt", "title", "longdesc"], false)
-            .apply(&mut m);
+        own.apply(&mut m);
+        mark_given(&mut m, given);
         vec![Value::Object(m)]
     }
 
@@ -1917,6 +1930,7 @@ struct Probe {
     snippet_ordinals: std::collections::HashSet<String>,
     bare_items: std::collections::HashSet<Id>,
     copy_budget: CopyBudget,
+    ref_attrs: super::ref_attrs::RefAttrsMark,
 }
 
 impl Probe {
@@ -1931,6 +1945,7 @@ impl Probe {
             snippet_ordinals: cx.snippet_ordinals.clone(),
             bare_items: cx.bare_items.clone(),
             copy_budget: cx.copy_budget,
+            ref_attrs: cx.ref_attrs.mark(),
         }
     }
 
@@ -1979,6 +1994,7 @@ impl Probe {
         cx.snippet_ordinals = self.snippet_ordinals;
         cx.bare_items = self.bare_items;
         cx.copy_budget = self.copy_budget;
+        cx.ref_attrs.restore(self.ref_attrs);
     }
 }
 
@@ -2260,6 +2276,17 @@ fn suffixed(id: &str, stem: &str) -> bool {
             && part.bytes().all(|b| b.is_ascii_digit())
             && part.parse::<u64>().is_ok_and(|n| n > 1)
     })
+}
+
+/// A reference with an attribute block of its own can read back as a span (C2-H-185), so it is probed.
+fn own_free(own: &super::attrs::Mapped) -> bool {
+    own.attrs.is_empty() && own.lang.is_none() && own.dir.is_none()
+}
+
+fn mark_given(m: &mut Map, given: Option<usize>) {
+    if let Some(index) = given {
+        m.insert(super::ref_attrs::GIVEN.into(), index.into());
+    }
 }
 
 const LINK_FORMS: &[&str] = &["data-carve-ref", "data-carve-autolink", "data-carve-xref"];

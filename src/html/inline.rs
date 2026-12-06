@@ -530,6 +530,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 Some(LinkRefForm::Shortcut) => el.carriers.push(("data-carve-ref-shortcut", None)),
                 _ => {}
             }
+            push_definition_attrs(&mut el, def.as_ref());
         }
         el.snippet = self.snippet_tail(n);
         out.push_str("<a");
@@ -653,6 +654,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 Some(ImageRefForm::Shortcut) => el.carriers.push(("data-carve-ref-shortcut", None)),
                 _ => {}
             }
+            push_definition_attrs(&mut el, def.as_ref());
         }
         out.push_str("<img");
         el.write_into(self.filter(), out);
@@ -1111,6 +1113,19 @@ fn push_label(out: &mut String, form: Option<u8>, key: &str) {
 
 /// The attribute block of an unresolved reference as text (C2-H-139).
 fn attr_text(attrs: Option<&Attrs>, lang: Option<&str>) -> String {
+    esc::text_str(&block_text(attrs, lang))
+}
+
+/// C2-H-224: what the definition merged into a reference, so an import can give it back.
+fn push_definition_attrs(el: &mut El<'_>, def: Option<&crate::resolve::files::LinkDefinition<'_>>) {
+    let text = def.map_or_else(String::new, |d| block_text(d.attrs, d.lang));
+    if !text.is_empty() {
+        el.carriers.push(("data-carve-ref-attrs", Some(text.into())));
+    }
+}
+
+/// C2-H-139: an attribute block as text, in the fixed order, unescaped.
+fn block_text(attrs: Option<&Attrs>, lang: Option<&str>) -> String {
     let mut parts = Vec::new();
     if let Some(a) = attrs {
         if let Some(id) = &a.id {
@@ -1133,7 +1148,7 @@ fn attr_text(attrs: Option<&Attrs>, lang: Option<&str>) -> String {
     if parts.is_empty() {
         return String::new();
     }
-    esc::text_str(&format!("{{{}}}", parts.join(" ")))
+    format!("{{{}}}", parts.join(" "))
 }
 
 pub(crate) fn bare_or_quoted(v: &str) -> String {

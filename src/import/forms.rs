@@ -26,6 +26,7 @@ pub(super) fn strip_carrier_ids(value: &mut Value) {
         Value::Object(map) => {
             map.remove("__carrierId");
             map.remove(BRACKET_KEY);
+            map.remove(super::ref_attrs::GIVEN);
             for child in map.values_mut() {
                 strip_carrier_ids(child);
             }
@@ -123,6 +124,12 @@ fn plain_spelling(candidate: &Candidate, defined: &HashSet<String>) -> bool {
         .get("key")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
+    if ["attrs", "lang", "dir"]
+        .iter()
+        .any(|field| node.get(*field).is_some())
+    {
+        return false;
+    }
     if candidate.form == "shortcut" && !defined.contains(key) {
         return false;
     }
@@ -139,9 +146,10 @@ fn plain_spelling(candidate: &Candidate, defined: &HashSet<String>) -> bool {
     label.is_some_and(|label| label == key || fold_label(&label) == key)
 }
 
+/// C2-H-185: the reference as written, with its own attributes, since an attribute block can make it a span.
 fn probe_node(candidate: &Candidate) -> serde_json::Value {
     let node = &candidate.node;
-    if node.get("type").and_then(serde_json::Value::as_str) == Some("image") {
+    let mut probe = if node.get("type").and_then(serde_json::Value::as_str) == Some("image") {
         let mut probe = serde_json::json!({"type":"image","key":node.get("key"),
             "namespace":"link","refForm":node.get("refForm")});
         if let (Some(alt), Some(fields)) = (node.get("alt"), probe.as_object_mut()) {
@@ -151,7 +159,15 @@ fn probe_node(candidate: &Candidate) -> serde_json::Value {
     } else {
         serde_json::json!({"type":"link","children":node.get("children"),"key":node.get("key"),
             "namespace":"link","refForm":node.get("refForm")})
+    };
+    if let Some(fields) = probe.as_object_mut() {
+        for field in ["attrs", "lang", "dir"] {
+            if let Some(value) = node.get(field) {
+                fields.insert(field.into(), value.clone());
+            }
+        }
     }
+    probe
 }
 
 /// One write and parse for all candidates keeps the check linear in the
