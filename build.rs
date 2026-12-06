@@ -759,11 +759,7 @@ fn write_struct(out: &mut String, n: &NodeDef, fam: Fam) {
 fn write_node_enum(out: &mut String, nodes: &[NodeDef], fam: Fam) {
     let (derive, node, head) = match fam {
         Fam::Arena => ("Debug, PartialEq, serde::Serialize", "Node<'a>", "Node<'_>"),
-        Fam::Owned => (
-            "Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize",
-            "Node",
-            "Node",
-        ),
+        Fam::Owned => ("Debug, Clone, PartialEq, serde::Serialize", "Node", "Node"),
     };
     let _ = writeln!(
         out,
@@ -792,6 +788,43 @@ fn write_node_enum(out: &mut String, nodes: &[NodeDef], fam: Fam) {
         let _ = writeln!(out, "            Self::{}(_) => {:?},", n.ty, n.name);
     }
     out.push_str("        }\n    }\n}\n\n");
+    if fam == Fam::Owned {
+        write_node_tag_dispatch(out, nodes);
+    }
+}
+
+/// The tag lookup and per-variant decode the owned `Node` deserializer in `src/ast.rs` calls.
+fn write_node_tag_dispatch(out: &mut String, nodes: &[NodeDef]) {
+    out.push_str("/// Every node type name, in tag index order.\npub(crate) const NODE_TYPES: &[&str] = &[\n");
+    for n in nodes {
+        let _ = writeln!(out, "    {:?},", n.name);
+    }
+    out.push_str(concat!(
+        "];\n\nimpl Node {\n    /// The index of the node type `name` in [`NODE_TYPES`].\n",
+        "    pub(crate) fn tag_index(name: &str) -> Option<u16> {\n        match name {\n"
+    ));
+    for (i, n) in nodes.iter().enumerate() {
+        let _ = writeln!(out, "            {:?} => Some({i}),", n.name);
+    }
+    out.push_str(concat!(
+        "            _ => None,\n        }\n    }\n\n",
+        "    /// Decodes the variant at tag `index` from the node's other fields.\n",
+        "    pub(crate) fn from_tagged_map<'de, A: serde::de::MapAccess<'de>>(\n",
+        "        index: u16,\n        map: A,\n    ) -> Result<Self, A::Error> {\n",
+        "        let de = serde::de::value::MapAccessDeserializer::new(map);\n",
+        "        match index {\n"
+    ));
+    for (i, n) in nodes.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "            {i} => serde::Deserialize::deserialize(de).map(Self::{}),",
+            n.ty
+        );
+    }
+    out.push_str(concat!(
+        "            _ => Err(serde::de::Error::custom(\"node tag index out of range\")),\n",
+        "        }\n    }\n}\n\n"
+    ));
 }
 
 // ---------------------------------------------------------------- converters
