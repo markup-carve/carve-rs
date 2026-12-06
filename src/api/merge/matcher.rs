@@ -1,7 +1,24 @@
 //! Sibling correspondence and insertion-gap planning for tree merge.
 
-use super::{Value, identity};
-use std::collections::HashMap;
+use super::{Value, identity, walk_nodes};
+use std::collections::{HashMap, HashSet};
+
+pub(super) fn duplicate_identity(root: &mut Value) -> bool {
+    let mut ids = HashSet::new();
+    let mut duplicate = false;
+    walk_nodes(root, |node| {
+        if let Some(id) = node
+            .get("data")
+            .and_then(|data| data.get("carve.identity"))
+            .and_then(|identity| identity.get("id"))
+            .and_then(Value::as_str)
+            && !ids.insert(id.to_owned())
+        {
+            duplicate = true;
+        }
+    });
+    duplicate
+}
 
 pub(super) fn monotone(order: &[usize]) -> bool {
     order.windows(2).all(|pair| pair.first() < pair.get(1))

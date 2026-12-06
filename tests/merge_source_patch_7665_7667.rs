@@ -298,6 +298,16 @@ fn merge_identity_collision_across_gaps_has_specific_reason() {
 }
 
 #[test]
+fn merge_identity_collision_across_independent_node_edits_is_typed() {
+    let base = tree("a\n\nb\n");
+    let ours = with_paragraph_id(&base, 0, "shared");
+    let theirs = with_paragraph_id(&base, 1, "shared");
+    let result = api::merge_tree(&base, &ours, &theirs).unwrap();
+    assert!(matches!(result, MergeResult::Conflicted(conflicts)
+        if conflicts.iter().any(|conflict| conflict.reason == MergeConflictReason::IdentityCollision)));
+}
+
+#[test]
 fn merge_shared_gap_identity_once_alongside_other_insertions() {
     let base = tree("a\n");
     let ours = with_paragraph_id(&tree("a\n\nb\n\nc\n"), 1, "shared");

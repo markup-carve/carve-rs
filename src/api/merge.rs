@@ -6,8 +6,8 @@ use std::collections::{BTreeSet, HashMap};
 
 mod matcher;
 use matcher::{
-    ambiguous_duplicates, cross_gap_collision, insertion_gaps, mapping, monotone, moved_members,
-    sequence,
+    ambiguous_duplicates, cross_gap_collision, duplicate_identity, insertion_gaps, mapping,
+    monotone, moved_members, sequence,
 };
 
 /// A structural reason that prevents a safe automatic merge.
@@ -110,9 +110,18 @@ pub fn merge_tree_with(
         }
         return Ok(MergeResult::Conflicted(merger.conflicts));
     }
-    let result = result.ok_or_else(|| Error::Merge {
+    let mut result = result.ok_or_else(|| Error::Merge {
         reason: "empty-root".into(),
     })?;
+    if duplicate_identity(&mut result) {
+        return Ok(MergeResult::Conflicted(vec![MergeConflict {
+            path: String::new(),
+            reason: MergeConflictReason::IdentityCollision,
+            base_node_id: None,
+            ours_path: Some(String::new()),
+            theirs_path: Some(String::new()),
+        }]));
+    }
     match super::decode_tree_with(&result.to_string(), read) {
         Ok(tree) => Ok(MergeResult::Merged(Box::new(tree))),
         Err(Error::Tree(reason)) => Ok(MergeResult::Conflicted(vec![MergeConflict {
@@ -171,6 +180,10 @@ fn walk_nodes(root: &mut Value, mut visit: impl FnMut(&mut serde_json::Map<Strin
         };
         visit(map);
         for (key, slot) in map.iter_mut() {
+            if key == "metadata" {
+                pending.extend(metadata_nodes(slot));
+                continue;
+            }
             if key == "slots" {
                 if let Value::Object(slots) = slot {
                     for children in slots.values_mut().filter_map(Value::as_array_mut) {
@@ -189,6 +202,35 @@ fn walk_nodes(root: &mut Value, mut visit: impl FnMut(&mut serde_json::Map<Strin
             }
         }
     }
+}
+
+fn metadata_nodes(root: &mut Value) -> Vec<&mut Value> {
+    let Some(fields) = root.as_object_mut() else {
+        return Vec::new();
+    };
+    let mut pending: Vec<_> = fields
+        .iter_mut()
+        .filter(|(key, _)| {
+            matches!(
+                key.as_str(),
+                "title" | "subtitle" | "abstract" | "headers" | "footers" | "fields"
+            )
+        })
+        .map(|(_, value)| value)
+        .collect();
+    let mut nodes = Vec::new();
+    while let Some(value) = pending.pop() {
+        if value.get("type").and_then(Value::as_str).is_some() {
+            nodes.push(value);
+            continue;
+        }
+        match value {
+            Value::Object(map) => pending.extend(map.values_mut()),
+            Value::Array(items) => pending.extend(items.iter_mut()),
+            _ => {}
+        }
+    }
+    nodes
 }
 
 fn strip_results(map: &mut serde_json::Map<String, Value>) {
@@ -264,17 +306,23 @@ fn surviving_node_path(base: &Value, side: &Value, base_path: &str) -> Option<St
     let (mut original, mut revision) = (base, side);
     let mut revision_path = String::new();
     let mut node_path = String::new();
+    let mut wrapper = false;
     for token in base_path.split('/').skip(1) {
         match (original, revision) {
             (Value::Object(before), Value::Object(after)) => {
                 let key = token.replace("~1", "/").replace("~0", "~");
                 let next = after.get(&key)?;
-                if !NODE_SLOTS.contains(&key.as_str()) || !before.contains_key(&key) {
+                if !(NODE_SLOTS.contains(&key.as_str())
+                    || matches!(key.as_str(), "slots" | "metadata")
+                    || wrapper)
+                    || !before.contains_key(&key)
+                {
                     return Some(node_path);
                 }
                 original = before.get(&key)?;
                 revision = next;
                 revision_path = pointer(&revision_path, &key);
+                wrapper |= matches!(key.as_str(), "slots" | "metadata");
             }
             (Value::Array(before), Value::Array(after)) => {
                 let index = token.parse::<usize>().ok()?;
@@ -287,6 +335,7 @@ fn surviving_node_path(base: &Value, side: &Value, base_path: &str) -> Option<St
         }
         if revision.get("type").is_some() {
             node_path.clone_from(&revision_path);
+            wrapper = false;
         }
     }
     Some(node_path)
@@ -716,23 +765,4 @@ fn inline_nodes(text: &str) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::walk_nodes;
-
-    #[test]
-    fn node_walk_reaches_extension_slots_but_not_free_extension_data() {
-        let mut tree = serde_json::json!({"type":"document","children":[{
-            "type":"block_extension",
-            "slots":{"body":[{"type":"paragraph","pos":{"startOffset":1},"children":[]}]},
-            "data":{"ex.opaque":{"pos":"keep"}}
-        }]});
-        walk_nodes(&mut tree, |node| {
-            node.remove("pos");
-        });
-        assert!(tree.pointer("/children/0/slots/body/0/pos").is_none());
-        assert_eq!(
-            tree.pointer("/children/0/data/ex.opaque/pos"),
-            Some(&serde_json::json!("keep"))
-        );
-    }
-}
+mod tests;
