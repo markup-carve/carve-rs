@@ -53,14 +53,35 @@ impl Open {
         }
     }
 
-    fn pop_html_anchor(&mut self, nodes: &[Node]) -> Option<Id> {
-        let is_html_anchor = |id: Id| matches!(&nodes[id].data, Built::Element { name, .. } if name.ns == ns!(html) && name.local == local_name!("a"));
-        if let Some(at) = self.recent.iter().rposition(|(id, _)| is_html_anchor(*id)) {
-            return Some(self.recent.remove(at).0);
+    fn last_html_anchor(&self, nodes: &[Node]) -> Option<Id> {
+        let is_html_anchor = |id: Id| matches!(nodes.get(id).map(|node| &node.data), Some(Built::Element { name, .. }) if name.ns == ns!(html) && name.local == local_name!("a"));
+        self.recent
+            .iter()
+            .rev()
+            .map(|(id, _)| *id)
+            .find(|id| is_html_anchor(*id))
+            .or_else(|| {
+                self.older
+                    .get(&local_name!("a"))?
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|id| is_html_anchor(*id))
+            })
+    }
+
+    fn remove_id(&mut self, id: Id) {
+        if let Some(at) = self
+            .recent
+            .iter()
+            .position(|(candidate, _)| *candidate == id)
+        {
+            self.recent.remove(at);
+        } else if let Some(older) = self.older.get_mut(&local_name!("a"))
+            && let Some(at) = older.iter().position(|candidate| *candidate == id)
+        {
+            older.remove(at);
         }
-        let older = self.older.get_mut(&local_name!("a"))?;
-        let at = older.iter().rposition(|id| is_html_anchor(*id))?;
-        Some(older.remove(at))
     }
 }
 
@@ -75,6 +96,7 @@ struct Tracker {
     current: Cell<Current>,
     current_name: RefCell<Option<LocalName>>,
     open: RefCell<Open>,
+    pending_anchor: Cell<Option<(Id, Id, usize)>>,
     input: Rc<str>,
 }
 
@@ -130,6 +152,7 @@ struct Node {
 /// `markup5ever_rcdom`, so no reference-counted tree is built and copied.
 struct Sink {
     nodes: RefCell<Vec<Node>>,
+    template_owners: RefCell<HashMap<Id, Id>>,
     t: Rc<Tracker>,
 }
 
@@ -216,6 +239,7 @@ impl Sink {
     fn new(t: Rc<Tracker>) -> Self {
         let sink = Self {
             nodes: RefCell::new(Vec::new()),
+            template_owners: RefCell::new(HashMap::new()),
             t,
         };
         sink.push(Built::Document);
@@ -354,18 +378,19 @@ impl TreeSink for Sink {
     }
     fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Id {
         let local = name.local.clone();
-        if name.ns == ns!(html)
+        let prior_anchor = if name.ns == ns!(html)
             && local == local_name!("a")
             && let Current::Start(start, _, false) = self.t.current.get()
             && self.t.current_name.borrow().as_ref() == Some(&local)
         {
-            let mut nodes = self.nodes.borrow_mut();
-            if let Some(previous) = self.t.open.borrow_mut().pop_html_anchor(&nodes)
-                && let Some(span) = nodes[previous].span.as_mut()
-            {
-                span.1 = start;
-            }
-        }
+            self.t
+                .open
+                .borrow()
+                .last_html_anchor(&self.nodes.borrow())
+                .map(|prior| (prior, start))
+        } else {
+            None
+        };
         let template = flags.template.then(|| self.push(Built::Document));
         let h = self.push(Built::Element {
             name,
@@ -373,6 +398,12 @@ impl TreeSink for Sink {
             template,
             mathml: flags.mathml_annotation_xml_integration_point,
         });
+        if let Some(contents) = template {
+            self.template_owners.borrow_mut().insert(contents, h);
+        }
+        if let Some((prior, start)) = prior_anchor {
+            self.t.pending_anchor.set(Some((prior, h, start)));
+        }
         if let Current::Start(s, e, false) = self.t.current.get()
             && self.t.current_name.borrow().as_ref() == Some(&local)
         {
@@ -578,6 +609,7 @@ impl TokenSink for Located {
             other => other,
         };
         let result = self.tb.process_token(token, line);
+        self.finish_anchor_close();
         if let Current::End(_, e) = t.current.get() {
             self.close(e);
         }
@@ -596,6 +628,28 @@ impl TokenSink for Located {
 }
 
 impl Located {
+    fn finish_anchor_close(&self) {
+        let Some((prior, new, start)) = self.t.pending_anchor.take() else {
+            return;
+        };
+        let mut nodes = self.tb.sink.nodes.borrow_mut();
+        let template_owners = self.tb.sink.template_owners.borrow();
+        let mut ancestor = nodes.get(new).and_then(|node| node.parent);
+        while let Some(id) = ancestor {
+            if id == prior {
+                return;
+            }
+            ancestor = nodes
+                .get(id)
+                .and_then(|node| node.parent)
+                .or_else(|| template_owners.get(&id).copied());
+        }
+        self.t.open.borrow_mut().remove_id(prior);
+        if let Some(span) = nodes.get_mut(prior).and_then(|node| node.span.as_mut()) {
+            span.1 = start;
+        }
+    }
+
     /// The end of an element is that of the end tag that closes it.
     fn close(&self, end: usize) {
         let t = &self.t;
@@ -662,6 +716,7 @@ fn tracker(input: &str) -> Rc<Tracker> {
         current: Cell::new(Current::None),
         current_name: RefCell::new(None),
         open: RefCell::new(Open::default()),
+        pending_anchor: Cell::new(None),
         input: Rc::from(input),
     })
 }
