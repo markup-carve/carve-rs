@@ -332,7 +332,12 @@ impl Merger {
         let plan = SequencePlan::new(base, ours, theirs);
         if let Some((gap, reason)) = plan.conflict() {
             let at = gap.map_or_else(|| path.to_string(), |gap| format!("{path}/{gap}"));
-            self.conflict(&at, reason, None);
+            let base_node = if reason == MergeConflictReason::DeleteEdit {
+                gap.and_then(|index| base.get(index))
+            } else {
+                None
+            };
+            self.conflict(&at, reason, base_node);
             return Value::Array(Vec::new());
         }
         Value::Array(plan.merge(self, path))
@@ -399,8 +404,29 @@ impl<'a> SequencePlan<'a> {
         {
             return Some((None, MergeConflictReason::ConcurrentSequenceEdit));
         }
+        if let Some(index) = self.deleted_changed_index() {
+            return Some((Some(index), MergeConflictReason::DeleteEdit));
+        }
         cross_gap_collision(&self.ours_gaps, &self.theirs_gaps)
             .map(|gap| (Some(gap), MergeConflictReason::IdentityCollision))
+    }
+
+    fn deleted_changed_index(&self) -> Option<usize> {
+        (0..self.base.len()).find(|&index| {
+            let ours = self.ours_map.get(index).copied().flatten();
+            let theirs = self.theirs_map.get(index).copied().flatten();
+            match (ours, theirs) {
+                (None, Some(at)) => {
+                    self.theirs.get(at) != self.base.get(index)
+                        || self.theirs_moved.get(index) == Some(&true)
+                }
+                (Some(at), None) => {
+                    self.ours.get(at) != self.base.get(index)
+                        || self.ours_moved.get(index) == Some(&true)
+                }
+                _ => false,
+            }
+        })
     }
 
     fn merge(&self, merger: &mut Merger, path: &str) -> Vec<Value> {
@@ -607,18 +633,41 @@ fn mapping(base: &[Value], side: &[Value]) -> Vec<Option<usize>> {
             *occupied = true;
         }
     }
-    if base.len() == side.len() {
-        for at in 0..base.len() {
-            if let (Some(slot), Some(occupied)) = (matched.get_mut(at), used.get_mut(at))
-                && slot.is_none()
-                && !*occupied
-            {
-                *slot = Some(at);
-                *occupied = true;
+    match_unmatched_segments(&mut matched, &mut used);
+    matched
+}
+
+fn match_unmatched_segments(matched: &mut [Option<usize>], used: &mut [bool]) {
+    let anchors: Vec<_> = matched
+        .iter()
+        .enumerate()
+        .filter_map(|(base, side)| side.map(|side| (base, side)))
+        .collect();
+    if !monotone(&anchors.iter().map(|(_, side)| *side).collect::<Vec<_>>()) {
+        return;
+    }
+    let (mut base_start, mut side_start) = (0, 0);
+    for (base_end, side_end) in anchors.into_iter().chain([(matched.len(), used.len())]) {
+        if base_end >= base_start
+            && side_end >= side_start
+            && base_end - base_start == side_end - side_start
+        {
+            for offset in 0..base_end - base_start {
+                let base_at = base_start + offset;
+                let side_at = side_start + offset;
+                if let (Some(slot), Some(occupied)) =
+                    (matched.get_mut(base_at), used.get_mut(side_at))
+                    && slot.is_none()
+                    && !*occupied
+                {
+                    *slot = Some(side_at);
+                    *occupied = true;
+                }
             }
         }
+        base_start = base_end + 1;
+        side_start = side_end + 1;
     }
-    matched
 }
 
 fn ambiguous_duplicates(

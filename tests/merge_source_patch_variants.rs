@@ -120,3 +120,99 @@ fn independent_nested_and_container_edits_400_variants() {
         }
     }
 }
+
+#[test]
+fn reviewed_sequence_families_300_variants() {
+    let writer = api::Carve::default();
+    for seed in 0..100 {
+        let first = format!("first{seed}");
+        let second = format!("second{seed}");
+        let third = format!("third{seed}");
+        let base = document(&[first.clone(), second.clone()], "\n");
+        let ours = document(&[format!("{first}X"), second.clone(), third.clone()], "\n");
+        let theirs = document(&[format!("new{seed}"), first.clone(), second.clone()], "\n");
+        let result = api::merge_tree(
+            &api::parse(base.as_str(), &Options::default()).unwrap(),
+            &api::parse(ours.as_str(), &Options::default()).unwrap(),
+            &api::parse(theirs.as_str(), &Options::default()).unwrap(),
+        )
+        .unwrap();
+        let MergeResult::Merged(combined) = result else {
+            panic!("insert/edit {seed}: {result:?}")
+        };
+        let expected = document(
+            &[
+                format!("new{seed}"),
+                format!("{first}X"),
+                second.clone(),
+                third.clone(),
+            ],
+            "\n",
+        );
+        assert_eq!(
+            writer
+                .write(&combined, &api::WriteOptions::default())
+                .unwrap(),
+            expected
+        );
+
+        let duplicate = document(
+            &[first.clone(), first.clone(), second.clone(), third.clone()],
+            "\n",
+        );
+        let ours = document(
+            &[
+                first.clone(),
+                first.clone(),
+                format!("{second}X"),
+                third.clone(),
+            ],
+            "\n",
+        );
+        let theirs = document(
+            &[
+                first.clone(),
+                first.clone(),
+                second.clone(),
+                format!("{third}Y"),
+            ],
+            "\n",
+        );
+        let result = api::merge_tree(
+            &api::parse(duplicate.as_str(), &Options::default()).unwrap(),
+            &api::parse(ours.as_str(), &Options::default()).unwrap(),
+            &api::parse(theirs.as_str(), &Options::default()).unwrap(),
+        )
+        .unwrap();
+        let MergeResult::Merged(combined) = result else {
+            panic!("duplicates {seed}: {result:?}")
+        };
+        let expected = document(
+            &[
+                first.clone(),
+                first.clone(),
+                format!("{second}X"),
+                format!("{third}Y"),
+            ],
+            "\n",
+        );
+        assert_eq!(
+            writer
+                .write(&combined, &api::WriteOptions::default())
+                .unwrap(),
+            expected
+        );
+
+        let base = document(&[first.clone(), second.clone(), third.clone()], "\n");
+        let ours = document(&[third.clone(), first.clone()], "\n");
+        let theirs = document(&[first, format!("{second}X"), third], "\n");
+        let result = api::merge_tree(
+            &api::parse(base.as_str(), &Options::default()).unwrap(),
+            &api::parse(ours.as_str(), &Options::default()).unwrap(),
+            &api::parse(theirs.as_str(), &Options::default()).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(result, MergeResult::Conflicted(conflicts)
+            if conflicts.iter().any(|c| c.path == "/children/1")));
+    }
+}

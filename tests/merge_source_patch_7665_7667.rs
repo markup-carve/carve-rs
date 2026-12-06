@@ -182,6 +182,27 @@ fn merge_move_against_delete_conflicts() {
 }
 
 #[test]
+fn merge_reordered_delete_against_edit_conflicts() {
+    let result = api::merge_tree(
+        &tree("a\n\nb\n\nc\n"),
+        &tree("c\n\na\n"),
+        &tree("a\n\nb edited\n\nc\n"),
+    )
+    .unwrap();
+    assert!(matches!(result, MergeResult::Conflicted(conflicts)
+        if conflicts.iter().any(|c| c.reason == MergeConflictReason::DeleteEdit
+            && c.path == "/children/1")));
+}
+
+#[test]
+fn merge_edits_against_insertion_with_changed_array_length() {
+    assert_eq!(
+        merged_source("a\n\nb\n", "A\n\nb\n\nc\n", "x\n\na\n\nb\n"),
+        "x\n\nA\n\nb\n\nc\n"
+    );
+}
+
+#[test]
 fn merge_untouched_duplicate_siblings_allow_other_independent_edits() {
     assert_eq!(
         merged_source(
