@@ -249,7 +249,17 @@ pub fn assess_table_preservation(
 ) -> Result<TablePreservationReport, Error> {
     validate_target_options(target, options)?;
     super::validate_tree_with(tree, options.read)?;
-    let mut walk = TableWalker::new(target, options.max_diagnostics);
+    let html_flattens_table = target == PreservationTarget::Html
+        && options.html.is_some_and(|html| {
+            crate::tables::PROFILES.iter().any(|row| {
+                row.name == html.profile.name()
+                    && (row.denied_block.contains(&"table")
+                        || row
+                            .allowed_block
+                            .is_some_and(|allowed| !allowed.contains(&"table")))
+            })
+        });
+    let mut walk = TableWalker::new(target, options.max_diagnostics, html_flattens_table);
     for (index, node) in tree.document().children.iter().enumerate() {
         walk.visit(node, &format!("/children/{index}"));
     }
@@ -286,27 +296,44 @@ impl super::Carve {
         options: TablePreservationOptions<'a>,
     ) -> Result<TablePreservedOutput, Error> {
         let default_parse = Options::default();
+        let mut parse_diagnostics = Vec::new();
+        let mut source_text = None;
         let tree = match source.into() {
             TableSource::Source(text) => {
-                std::borrow::Cow::Owned(self.parse(text, options.parse.unwrap_or(&default_parse))?)
+                source_text = match text {
+                    super::Input::Text(value) => Some(value),
+                    super::Input::Bytes(value) => std::str::from_utf8(value).ok(),
+                };
+                let parsed =
+                    self.parse_with_diagnostics(text, options.parse.unwrap_or(&default_parse))?;
+                parse_diagnostics = parsed.diagnostics;
+                std::borrow::Cow::Owned(parsed.tree)
             }
             TableSource::Tree(tree) => std::borrow::Cow::Borrowed(tree),
         };
         let preservation = assess_table_preservation(&tree, target, options)?;
         let default_html = Options::default();
         let default_export = crate::export::ExportOptions::default();
-        let written = if target == PreservationTarget::Html {
-            self.write_to(target.name(), &tree, options.html.unwrap_or(&default_html))?
+        let (output, mut diagnostics) = if target == PreservationTarget::Html {
+            let rendered = self.render_pipeline(
+                tree.clone().into_owned(),
+                options.html.unwrap_or(&default_html),
+                false,
+                source_text,
+            )?;
+            (rendered.html, rendered.diagnostics)
         } else {
-            self.write_to(
+            let written = self.write_to(
                 target.name(),
                 &tree,
                 options.export.unwrap_or(&default_export),
-            )?
+            )?;
+            (written.output, written.diagnostics)
         };
+        parse_diagnostics.append(&mut diagnostics);
         Ok(TablePreservedOutput {
-            output: written.output,
-            diagnostics: written.diagnostics,
+            output,
+            diagnostics: parse_diagnostics,
             preservation,
         })
     }
@@ -336,14 +363,16 @@ fn validate_target_options(
 
 struct TableWalker {
     target: PreservationTarget,
+    html_flattens_table: bool,
     report: TablePreservationReport,
     pending: Vec<Vec<TablePreservationDiagnostic>>,
 }
 
 impl TableWalker {
-    fn new(target: PreservationTarget, max_diagnostics: usize) -> Self {
+    fn new(target: PreservationTarget, max_diagnostics: usize, html_flattens_table: bool) -> Self {
         Self {
             target,
+            html_flattens_table,
             pending: vec![Vec::new(); TableFeature::ALL.len()],
             report: TablePreservationReport {
                 assessment: "table-structure-v2",
@@ -439,6 +468,9 @@ impl TableWalker {
     }
 
     fn assess_table(&mut self, table: &Table, path: &str) {
+        if self.html_flattens_table {
+            self.finding(path, TableFeature::GroupPartition, TableReason::Flattened);
+        }
         if let Some(caption) = &table.caption {
             self.assess_caption(caption, &format!("{path}/caption"));
         }
@@ -610,6 +642,17 @@ impl TableWalker {
         path: &str,
         column: Option<&TableColumn>,
     ) {
+        if cell.align.is_none() && self.target != PreservationTarget::Markdown {
+            let inherited = column.and_then(|column| {
+                column
+                    .resolved_align
+                    .map(TableColumnResolvedAlign::as_str)
+                    .or_else(|| column.align.map(TableColumnAlign::as_str))
+            });
+            if inherited.is_some_and(|align| align != "left") {
+                self.finding(path, TableFeature::CellAlignment, TableReason::Omitted);
+            }
+        }
         if let Some(align) = cell.align {
             let survives = if self.target == PreservationTarget::Markdown {
                 column.is_some_and(|column| {

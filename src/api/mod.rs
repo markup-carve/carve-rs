@@ -1535,7 +1535,7 @@ impl Carve {
         self.render_pipeline(tree.clone(), opts, false, None)
     }
 
-    fn render_pipeline(
+    pub(super) fn render_pipeline(
         &self,
         tree: Tree,
         opts: &Options,

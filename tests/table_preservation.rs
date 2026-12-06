@@ -238,3 +238,52 @@ fn json_combined_call_keeps_host_include_resolver() {
         "{reply}"
     );
 }
+
+#[test]
+fn combined_call_keeps_source_parse_diagnostics() {
+    let source = "{broken\n";
+    let rendered = api::render_with_diagnostics(source, &Options::default()).unwrap();
+    let combined = api::render_with_table_preservation(
+        source,
+        PreservationTarget::Html,
+        TablePreservationOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(combined.output, rendered.html);
+    assert_eq!(combined.diagnostics, rendered.diagnostics);
+}
+
+#[test]
+fn plain_and_ansi_report_inherited_alignment() {
+    let parsed = api::parse("|= H |\n| x |\n", &Options::default()).unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+    value["children"][0]["columns"][0]["resolvedAlign"] = serde_json::json!("right");
+    let tree = api::decode_tree(&value.to_string()).unwrap();
+    for target in [PreservationTarget::Plain, PreservationTarget::Ansi] {
+        let report =
+            api::assess_table_preservation(&tree, target, TablePreservationOptions::default())
+                .unwrap();
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|entry| entry.field == TableFeature::CellAlignment)
+        );
+    }
+}
+
+#[test]
+fn restrictive_html_profile_reports_flattened_table() {
+    let tree = api::parse("|= H |\n| x |\n", &Options::default()).unwrap();
+    let mut html = Options::default();
+    html.profile = carve::options::Profile::Minimal;
+    let mut options = TablePreservationOptions::default();
+    options.html = Some(&html);
+    let report = api::assess_table_preservation(&tree, PreservationTarget::Html, options).unwrap();
+    assert!(
+        report
+            .diagnostics
+            .iter()
+            .any(|entry| entry.field == TableFeature::GroupPartition)
+    );
+}
