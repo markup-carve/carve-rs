@@ -76,6 +76,20 @@ jobs:
           python3 tools/check_quality_ratchet.py
           python3 tools/check_stage_deps.py
 
+  fuzz-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked --version 0.13.2
+      - name: Build every fuzz target
+        run: cargo fuzz build -O
+
   # `import` runs the targets named in IMPORT_TARGETS. `rest` runs every other
   # target, so a new test file is covered without an edit here.
   tests:
@@ -126,12 +140,12 @@ jobs:
   # A required status check. It must run when a needed job fails: GitHub counts a skipped check as passed.
   check:
     if: always()
-    needs: [lint, tests]
+    needs: [lint, tests, fuzz-build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Lint and both test shards succeeded
-        run: test "${{ needs.lint.result }} ${{ needs.tests.result }}" = "success success"
+      - name: Lint, tests and fuzz build succeeded
+        run: test "${{ needs.lint.result }} ${{ needs.tests.result }} ${{ needs.fuzz-build.result }}" = "success success success"
 
   # The public API as downstreams consume it: the packaged crate from a path
   # dependency, the wasm32-wasip1 command that carve-go and hugo-carve run,

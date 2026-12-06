@@ -1,7 +1,8 @@
 #![no_main]
 //! The export writers: Markdown, plain text and ANSI (first byte).
 
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, Options};
+use carve::export::ExportOptions;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -15,10 +16,6 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let target = ["markdown", "plain", "ansi"][usize::from(sel % 3)];
-    let opts = {
-        let mut value = WriteOptions::default();
-        value.render = carve_fuzz::options(sel);
-        value
-    };
+    let opts = ExportOptions::default();
     let _ = Carve::new().write_to(target, &tree, &opts);
 });
