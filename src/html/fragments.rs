@@ -34,3 +34,28 @@ pub(crate) fn render_block_fragments<'r>(
     }
     fragments
 }
+
+/// Prior fragments whose blocks the session proved independent and unchanged.
+pub(crate) struct IndependentFragments<'a> {
+    pub previous: Vec<Option<&'a str>>,
+}
+
+impl IndependentFragments<'_> {
+    /// Render changed blocks in the full context and reuse the others.
+    pub(crate) fn render(&self, doc: &Document<'_>, opts: &Options) -> Vec<String> {
+        let mut renderer = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
+        doc.children
+            .iter()
+            .enumerate()
+            .map(|(index, child)| {
+                if let Some(fragment) = self.previous.get(index).and_then(|part| *part) {
+                    return fragment.to_string();
+                }
+                renderer.out.clear();
+                renderer.started = false;
+                renderer.block(child, 0);
+                renderer.out.clone()
+            })
+            .collect()
+    }
+}
