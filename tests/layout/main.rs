@@ -33,6 +33,7 @@ mod list_table_import_6853;
 mod list_table_markdown_5829;
 mod list_table_markdown_7167;
 mod marker_start_path_5131;
+mod plus_continuation_7679;
 mod table_formed_cell_header_5196;
 mod table_group_comment_end_6706;
 mod table_head_foot_6637;

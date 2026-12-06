@@ -1353,14 +1353,13 @@ fn plus_continuation(
         return None;
     }
     let mut later = false;
-    let mut at = line_end(source, start) + 1;
+    let mut at = next_line_start(source, start);
     while at < end {
-        let stop = line_end(source, at).min(end);
-        let line = &source[at..stop];
+        let line = &source[at..line_end(source, at).min(end)];
         let region = regions.iter().find(|r| at >= r.0 && at <= r.1);
         let skipped = region.is_some_and(|&&(from, _, marker)| {
             if marker {
-                at == line_end(source, from) + 1
+                at == next_line_start(source, from)
             } else {
                 at == from
             }
@@ -1371,9 +1370,16 @@ fn plus_continuation(
             }
             later = true;
         }
-        at = stop + 1;
+        at = next_line_start(source, at);
     }
     (!later).then_some("marker_line")
+}
+
+/// The start of the line after the one holding `at`, past a CRLF or LF.
+fn next_line_start(source: &str, at: usize) -> usize {
+    source[at.min(source.len())..]
+        .find('\n')
+        .map_or(source.len(), |n| at + n + 1)
 }
 
 fn continuation_style(
