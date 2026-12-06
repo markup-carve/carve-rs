@@ -119,3 +119,16 @@ fn a_closed_table_cell_does_not_extend_an_unclosed_anchor() {
     let range = dropped.range.as_ref().expect("source range");
     assert_eq!(range.end_offset, html.find("</td>").unwrap());
 }
+
+#[test]
+fn ignored_marker_end_inside_template_keeps_outer_anchor_open() {
+    let html = "<marquee><a onclick=x href=/u>before<template></marquee></template>after</a>";
+    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+    let dropped = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-attribute-dropped")
+        .expect("dropped onclick");
+    let range = dropped.range.as_ref().expect("source range");
+    assert_eq!(range.end_offset, html.rfind("</a>").unwrap() + 4);
+}

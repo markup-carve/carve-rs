@@ -53,6 +53,39 @@ impl Open {
         }
     }
 
+    fn peek(&self, name: &LocalName) -> Option<Id> {
+        self.recent
+            .iter()
+            .rev()
+            .find(|(_, candidate)| candidate == name)
+            .map(|(id, _)| *id)
+            .or_else(|| self.older.get(name)?.last().copied())
+    }
+
+    fn last_html_marker(&self, nodes: &[Node]) -> Option<Id> {
+        let is_marker = |id: Id| matches!(nodes.get(id).map(|node| &node.data), Some(Built::Element { name, .. }) if is_formatting_marker(name));
+        self.recent
+            .iter()
+            .map(|(id, _)| *id)
+            .chain(
+                [
+                    local_name!("applet"),
+                    local_name!("marquee"),
+                    local_name!("object"),
+                    local_name!("template"),
+                    local_name!("caption"),
+                    local_name!("td"),
+                    local_name!("th"),
+                ]
+                .into_iter()
+                .filter_map(|name| self.older.get(&name))
+                .flatten()
+                .copied(),
+            )
+            .filter(|id| is_marker(*id))
+            .max()
+    }
+
     fn last_html_anchor(&self, nodes: &[Node]) -> Option<Id> {
         let is_html_anchor = |id: Id| matches!(nodes.get(id).map(|node| &node.data), Some(Built::Element { name, .. }) if name.ns == ns!(html) && name.local == local_name!("a"));
         self.recent
@@ -737,10 +770,24 @@ impl Located {
     }
 
     fn close_named(&self, name: &LocalName, end: usize) {
+        if is_formatting_marker_local(name) {
+            let open = self.t.open.borrow();
+            let nodes = self.tb.sink.nodes.borrow();
+            if let Some(candidate) = open.peek(name)
+                && matches!(nodes.get(candidate).map(|node| &node.data), Some(Built::Element { name, .. }) if is_formatting_marker(name))
+                && open.last_html_marker(&nodes) != Some(candidate)
+            {
+                return;
+            }
+        }
         let Some(k) = self.t.open.borrow_mut().pop(name) else {
             return;
         };
-        if is_formatting_marker_local(name) {
+        let is_html_marker = matches!(
+            self.tb.sink.nodes.borrow().get(k).map(|node| &node.data),
+            Some(Built::Element { name, .. }) if is_formatting_marker(name)
+        );
+        if is_html_marker {
             self.close_anchors_inside_marker(k);
         }
         if let Some(n) = self.tb.sink.nodes.borrow_mut().get_mut(k)
