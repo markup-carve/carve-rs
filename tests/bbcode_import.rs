@@ -129,3 +129,29 @@ fn rust_import_refuses_html_only_budgets() {
         Err(Error::Option { .. })
     ));
 }
+
+#[test]
+fn discarded_container_content_and_metadata_are_reported() {
+    let mut options = ImportOptions::default();
+    options.from = ImportFormat::Bbcode;
+    options.strict_losses = true;
+    for input in [
+        "[list]before[*]a[/list]",
+        "[table]caption[tr][td]x[/td][/tr][/table]",
+        "[spoiler=title]x[/spoiler]",
+        "[youtube=playlist]abc[/youtube]",
+        "[list=foo][*]a[/list]",
+    ] {
+        assert!(
+            matches!(
+                api::import_document(input, &options),
+                Err(Error::Render { .. })
+            ),
+            "{input}"
+        );
+    }
+    let youtube = import("[youtube=playlist]abc[/youtube]");
+    assert!(youtube.source.contains("watch?v=abc"), "{}", youtube.source);
+    let list = import("[list=foo][*]a[/list]");
+    assert!(list.source.starts_with("- a"), "{}", list.source);
+}

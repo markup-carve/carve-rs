@@ -106,7 +106,50 @@ impl Reader {
             entry.range = Some(crate::api::Range::new(tag.start, tag.start + tag.open_len));
             self.diagnostics.push(entry);
         }
+        if tag.value.is_some() && matches!(tag.name.as_str(), "spoiler" | "youtube") {
+            self.report_tag_loss(
+                &tag,
+                "import-attribute-dropped",
+                "BBCode metadata is not represented",
+            );
+        }
+        if tag.name == "list"
+            && tag
+                .value
+                .as_deref()
+                .is_some_and(|value| value.parse::<u32>().is_err())
+        {
+            self.report_tag_loss(
+                &tag,
+                "import-attribute-dropped",
+                "Invalid ordered-list start is not represented",
+            );
+        }
+        let expected_child = match tag.name.as_str() {
+            "list" => Some("*"),
+            "table" => Some("tr"),
+            "tr" => Some("td|th"),
+            _ => None,
+        };
+        if let Some(expected_child) = expected_child
+            && tag.children.iter().any(|item| match item {
+                Item::Text(text) => !text.trim().is_empty(),
+                Item::Tag(child) => !expected_child.split('|').any(|name| name == child.name),
+            })
+        {
+            self.report_tag_loss(
+                &tag,
+                "import-element-dropped",
+                "Content outside BBCode container children is dropped",
+            );
+        }
         self.push(Item::Tag(tag));
+    }
+
+    fn report_tag_loss(&mut self, tag: &Tag, code: &str, message: &str) {
+        let mut entry = loss(code, &tag.name, message);
+        entry.range = Some(crate::api::Range::new(tag.start, tag.start + tag.open_len));
+        self.diagnostics.push(entry);
     }
 
     fn unwind(&mut self) {
@@ -358,7 +401,12 @@ fn inline_tag(tag: &Tag, out: &mut String) {
 
 fn link(tag: &Tag, out: &mut String) {
     let body = visible(&tag.children);
-    let destination = tag.value.as_deref().unwrap_or(&body).trim();
+    let destination = if tag.name == "youtube" {
+        body.as_str()
+    } else {
+        tag.value.as_deref().unwrap_or(&body)
+    }
+    .trim();
     let href = match tag.name.as_str() {
         "email" => format!("mailto:{destination}"),
         "youtube" => format!(
@@ -505,12 +553,12 @@ fn quote(tag: &Tag, out: &mut String) {
 }
 
 fn list(tag: &Tag, out: &mut String) {
-    let ordered = tag.value.is_some();
-    if let Some(start) = tag
+    let start = tag
         .value
         .as_deref()
-        .and_then(|value| value.parse::<u32>().ok())
-    {
+        .and_then(|value| value.parse::<u32>().ok());
+    let ordered = start.is_some();
+    if let Some(start) = start {
         out.push_str("<ol start=\"");
         out.push_str(&start.to_string());
         out.push_str("\">");
