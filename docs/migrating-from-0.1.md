@@ -356,3 +356,39 @@ The `RenderContext` helpers take typed nodes too, so a renderer no longer re-enc
 // Before: cx.attributes_node(node)
 // After:  cx.attributes(node)
 ```
+
+## Results that change in the 0.2 patch series
+
+These outputs of carve-lang 0.2.0 change on purpose in the 0.2 patch series.
+
+### A column-0 plus attaches a block
+
+A lone `+` at column 0 directly under a list item or quote, or a `- +` marker line, now attaches the next block to that host (C2-B-240 to C2-B-253). In 0.2.0 the `+` was text of the item. Descriptions and footnotes are not hosts, and an indented or quote-prefixed `+` does not attach.
+
+Input:
+
+````
+- Step one
++
+```sh
+make
+```
+- Step two
+````
+
+0.2.0 read the item text as `Step one +`, put the code block at the top level, and started a second list at `Step two`. The patch series puts the code block inside the first item, the same tree as the plus-free form:
+
+````
+- Step one
+
+  ```sh
+  make
+  ```
+- Step two
+````
+
+`carve lint` reports `plus-attach` for an attaching `+` and `plus-refused` for one that does not attach, and `carve fix` writes the plus-free form. To keep a literal plus at that position, write `\+`.
+
+### Writer escapes follow the Stage B procedure
+
+`carve fmt`, `Carve::format` and tree writes place escapes by the Stage B procedure of C2-W-088, so some inputs get different escapes than 0.2.0 wrote. The output still parses to the same tree and `fmt` stays idempotent. If CI runs `carve fmt --check`, pin the exact crate version, run `carve fmt --write` once after the upgrade, and commit that rewrite on its own.
