@@ -34,6 +34,7 @@ which the published crate does not carry.
 - HTML import: text that a cell line break leaves inside an inline element is joined, nested anchor source ranges end at the implied close, unused heading id carriers and replaced figure attributes are reported, the shared import fixtures pass for their listed causes, and an import whose internal tree cannot decode fails instead of reporting success (#5475, #5489, #5515, #5516, #5517, #5528, #5535).
 - Prose writes and HTML import of lists and tables no longer cost more instructions than 0.2.0 (#5525, #5526).
 - A panic inside parse, import, snippet expansion or write no longer leaves thread-local state behind for the next call (#5508).
+- The typed API and `import --allow-loss` refuse an `allowLosses` value that is no render-loss code, as the JSON boundary already did (C2-H-204, #5537).
 
 ### Improvements
 
