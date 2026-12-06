@@ -632,7 +632,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let def = i.key.and_then(|k| self.link_definition(n, k));
         let merged = merge_image_attrs(def.and_then(|d| d.attrs), paragraph_attrs, i.attrs);
         let merged = merged.as_ref().map(Merged::attrs);
-        let mut el = El::new(merged.as_ref(), i.lang.or(paragraph_lang)).with_dir(i.dir);
+        // C2-H-141: the definition's language, as its attributes, under the image's and the paragraph's.
+        let lang = i.lang.or(paragraph_lang).or(def.and_then(|d| d.lang));
+        let mut el = El::new(merged.as_ref(), lang).with_dir(i.dir);
         el.element = Some("img");
         let file = self.file_of(i.pos.as_ref());
         el.structural.push((
@@ -1236,16 +1238,12 @@ fn merge_image_attrs<'a>(
         any = true;
         merged.id = attrs.id.or(merged.id);
         merged.classes.extend(attrs.classes);
+        // Gap HTML-011, as `merge_def`: a replaced key moves to where the later attributes write it.
         for &(key, value) in attrs.key_values {
-            if let Some((_, slot)) = merged
+            merged
                 .key_values
-                .iter_mut()
-                .find(|(old, _)| old.eq_ignore_ascii_case(key))
-            {
-                *slot = value;
-            } else {
-                merged.key_values.push((key, value));
-            }
+                .retain(|(old, _)| !old.eq_ignore_ascii_case(key));
+            merged.key_values.push((key, value));
         }
     }
     any.then_some(merged)
