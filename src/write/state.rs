@@ -193,16 +193,11 @@ pub struct Writer<'t> {
     /// C2-W-125: true while the first rounds of a group of one paragraph run, where the write places the backslash
     /// of case nine that the rounds would.
     pub seed_cases: bool,
-    /// Set where a pass's first round set `seed_cases`.
-    pub seeded: bool,
-    /// The bracket partners of the group in repair, by its first node and length.
-    pub partners: Option<((usize, usize), super::check::Partners<'t>)>,
     /// Set when a node of the group did not read back during the kind rounds.
     pub kind_failed: bool,
     /// The kind round stopped with only temporary key differences (C2-W-075).
     pub kind_keys_only: bool,
-    /// Rounds the last repair pass actually ran, for deciding whether an extra read-back can save work.
-    pub last_repair_rounds: usize,
+    /// Read-back parses charged to the document budget.
     pub parses: usize,
     pub group_certificate: GroupCertificate,
     pub probes: HashMap<String, ProbeResult<'t>>,
@@ -258,12 +253,7 @@ pub struct Writer<'t> {
     /// C2-I-118: the escapes the comparison placed at once behind capped openers, in the order the rounds would
     /// place them.
     pub capped_runs: Vec<(N<'t>, usize)>,
-    /// The sole reported bracket opener escaped by the last group round, when it changed nothing else.
-    pub chain_step: Option<(N<'t>, usize)>,
-    /// C2-W-133: the walk of the last group keyed for repeats, by its first and last node and length: each node's
-    /// id and whether it is text. The tree does not change while the group is written.
-    pub repair_walk: ((usize, usize, usize), Vec<(usize, bool)>),
-    /// The node ids of the last group saved or restored, keyed as `repair_walk`.
+    /// The node ids of the last group saved or restored.
     pub group_ids: std::cell::RefCell<GroupIds>,
     /// C2-W-088: the source the tree was read from, for the authored-block fallback; `None` without one.
     pub authored: Option<String>,
@@ -357,11 +347,8 @@ impl<'t> Writer<'t> {
             whole_trials_asked: false,
             closer_kinds_asked: std::cell::Cell::new(false),
             seed_cases: false,
-            seeded: false,
-            partners: None,
             kind_failed: false,
             kind_keys_only: false,
-            last_repair_rounds: 0,
             parses: 0,
             group_certificate: GroupCertificate::None,
             probes: HashMap::new(),
@@ -393,8 +380,6 @@ impl<'t> Writer<'t> {
             strict_pairs: false,
             kid_lists: Vec::new(),
             capped_runs: Vec::new(),
-            chain_step: None,
-            repair_walk: ((0, 0, 0), Vec::new()),
             group_ids: std::cell::RefCell::default(),
             authored: None,
             authored_leaves: HashMap::new(),

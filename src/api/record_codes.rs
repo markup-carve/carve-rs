@@ -279,6 +279,8 @@ pub enum DiagnosticCode {
     IncludeUnresolved,
     /// The `indented-code-block` built-in code.
     IndentedCodeBlock,
+    /// The `inline-attribute-as-text` built-in code.
+    InlineAttributeAsText,
     /// The `link-definition-indented-line` built-in code.
     LinkDefinitionIndentedLine,
     /// The `link-fragment-case-rewritten` built-in code.
@@ -413,6 +415,8 @@ pub enum DiagnosticCode {
     SetextHeadingUnderline,
     /// The `sigil-after-letter` built-in code.
     SigilAfterLetter,
+    /// The `slash-emphasis-across-lines` built-in code.
+    SlashEmphasisAcrossLines,
     /// The `snippet-cycle` built-in code.
     SnippetCycle,
     /// The `snippet-definition-id` built-in code.
@@ -646,6 +650,7 @@ impl DiagnosticCode {
             DiagnosticCode::IncludeUnreadable,
             DiagnosticCode::IncludeUnresolved,
             DiagnosticCode::IndentedCodeBlock,
+            DiagnosticCode::InlineAttributeAsText,
             DiagnosticCode::LinkDefinitionIndentedLine,
             DiagnosticCode::LinkFragmentCaseRewritten,
             DiagnosticCode::LinkGapBeforeDestination,
@@ -713,6 +718,7 @@ impl DiagnosticCode {
             DiagnosticCode::SemanticAttributeValueIgnored,
             DiagnosticCode::SetextHeadingUnderline,
             DiagnosticCode::SigilAfterLetter,
+            DiagnosticCode::SlashEmphasisAcrossLines,
             DiagnosticCode::SnippetCycle,
             DiagnosticCode::SnippetDefinitionId,
             DiagnosticCode::SnippetDepth,

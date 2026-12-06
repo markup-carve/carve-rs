@@ -1,0 +1,789 @@
+//! The bounded C2-W-088 group procedure with document-wide parse accounting.
+
+use super::check::Check;
+use super::node::{N, children, id, text, ty};
+use super::state::Writer;
+use super::{
+    GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
+    group_end, refuse_repair, report_unread, reset_lines,
+};
+use crate::view::{Arr, V};
+use std::collections::{HashMap, HashSet};
+
+#[path = "stage_b_brackets.rs"]
+mod brackets;
+#[path = "stage_b_forest.rs"]
+mod forest;
+#[path = "table_cert.rs"]
+mod table_cert;
+
+pub(super) fn repair_group<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    from: usize,
+    first: bool,
+    reads: GroupReads<'_>,
+) -> usize {
+    let before = w.sp.losses.len();
+    let end = repair_group_stage_b(w, doc, from, first, reads);
+    let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
+    narrow_losses(w, group, before);
+    end
+}
+
+fn repair_group_stage_b<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    from: usize,
+    first: bool,
+    reads: GroupReads<'_>,
+) -> usize {
+    w.authored_counter_settled = false;
+    w.group_certificate = GroupCertificate::None;
+    w.bracket_kind_reported = false;
+    w.reported_openers.clear();
+    w.reported_stars.clear();
+    w.kept_trials.clear();
+    w.kind_failed = false;
+    w.kind_keys_only = false;
+    w.kind_escapes = true;
+    w.closer_kinds = false;
+    w.report_behind = true;
+    let end = group_end(w, children(doc), from);
+    let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
+    let round = Round {
+        chunks: reads.kept,
+        reads: reads.reads,
+        last: None,
+        try_authored: false,
+        source: None,
+        equal: false,
+    };
+    StageB {
+        w,
+        doc,
+        group,
+        first,
+        round,
+    }
+    .run();
+    end
+}
+
+struct Choices<'t> {
+    direct: Vec<(N<'t>, usize)>,
+    reported: Vec<(N<'t>, usize)>,
+}
+
+struct StageB<'w, 't, 'r> {
+    w: &'w mut Writer<'t>,
+    doc: N<'t>,
+    group: Arr<'t>,
+    first: bool,
+    round: Round<'r>,
+}
+
+impl<'t> StageB<'_, 't, '_> {
+    fn write(&mut self) {
+        reset_lines(self.w);
+        blocks::write_blocks(self.w, self.group, "", 0, false);
+    }
+
+    fn may_parse(&mut self) -> bool {
+        may_parse(self.w, self.group, self.first)
+    }
+
+    fn compare(&mut self) -> Check<'t> {
+        compare_group(self.w, self.doc, self.group, self.first, &mut self.round)
+    }
+
+    fn bare(&mut self) -> Option<Check<'t>> {
+        let bare = self.compare();
+        if self.round.equal || self.authored_pair_shortcut() || bare.forms.is_empty() {
+            return Some(bare);
+        }
+        for node in &bare.forms {
+            if !brackets::repaired_below(&bare, *node) {
+                self.w.add_form(id(*node));
+            }
+        }
+        self.write();
+        self.may_parse().then(|| self.compare())
+    }
+
+    fn authored_pair_shortcut(&mut self) -> bool {
+        let Some(parsed) = self.round.last else {
+            return false;
+        };
+        let reads = GroupReads {
+            kept: self.round.chunks,
+            reads: self.round.reads,
+        };
+        let Some(lines) = super::counter::authored_capped_paragraph(
+            self.w, self.doc, self.group, parsed, self.first, reads,
+        ) else {
+            return false;
+        };
+        self.w.lines = lines;
+        self.w.authored_counter_settled = true;
+        self.round.equal = true;
+        true
+    }
+
+    fn run(&mut self) {
+        let start_losses = self.w.sp.losses.len();
+        self.write();
+        if table_cert::certifies_plain_rows(self.w, self.group) {
+            self.w.group_certificate = GroupCertificate::PlainRows;
+            return;
+        }
+        if self.w.sp.losses.len() == start_losses {
+            let bracket_texts = forest::bracket_texts(self.group);
+            if !bracket_texts.is_empty() {
+                for text in bracket_texts {
+                    self.w.add_escape(text, 0);
+                }
+                self.write();
+                return;
+            }
+        }
+        if self.w.lines.is_empty() || !self.may_parse() {
+            return;
+        }
+        let Some(mut bare) = self.bare() else {
+            return;
+        };
+        if self.round.equal {
+            return;
+        }
+        if self.first && initial_blank(self.w, self.group, &bare, self.round.last, start_losses) {
+            self.w.blank_first = true;
+        }
+        self.first &= !self.w.blank_first;
+        let original = SavedGroup::new(self.w, self.group);
+        let original_losses = self.w.sp.losses.len();
+        let case_eight = super::check::seed_text_note_closers(self.w, self.group) > 0;
+        move_case_eight_openers(&mut bare, case_eight);
+        let choices = self.prepare(&mut bare);
+        self.write();
+        if !self.may_parse() {
+            return;
+        }
+        let verified = self.compare();
+        if self.round.equal {
+            return;
+        }
+        self.fallback(&bare, &verified, &choices, original, original_losses);
+    }
+
+    fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {
+        bare.drop_repairs_behind_constructs(self.group);
+        if !bare.constructs.is_empty() {
+            brackets::drop_behind_except_backticks(bare);
+            let holders: HashSet<_> = bare.constructs.iter().map(|(node, _)| id(*node)).collect();
+            for (node, at) in bare.before_node.clone() {
+                if holders.contains(&id(node)) {
+                    bare.drop_escapes(id(node), at);
+                }
+            }
+        }
+        super::check::drop_early_trials(bare);
+        repair_bracket_content(self.w, bare, self.group);
+        super::check::drop_dependent_trials(bare);
+        brackets::drop_literal_carets(self.w, bare);
+        bare.constructs
+            .retain(|(node, at)| !bare.read_on.contains(&(id(*node), *at)));
+        brackets::repair_nested_closers(self.w, bare, self.group);
+        repair_before_siblings(self.w, bare, self.group);
+        escape_comment_text(self.w, bare, self.group);
+        mark_reported_line_kinds(self.w, bare, self.group);
+        let reported: HashSet<_> = bare
+            .constructs
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        let mut choices = Choices {
+            direct: bare
+                .escapes
+                .iter()
+                .filter(|(node, at)| !reported.contains(&(id(*node), *at)))
+                .copied()
+                .collect(),
+            reported: bare.constructs.clone(),
+        };
+        let kinds: HashSet<_> = choices
+            .reported
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        for (node, at) in &choices.direct {
+            let task_kind = bare.boxed.is_some() && text(*node).as_bytes().get(*at) == Some(&b'[');
+            if !kinds.contains(&(id(*node), *at))
+                && !task_kind
+                && !bare.line_escapes.contains(&(id(*node), *at))
+            {
+                bare.closers.insert((id(*node), *at));
+            }
+        }
+        escape_kinds(self.w, bare, self.group);
+        brackets::drop_literal_carets(self.w, bare);
+        let active: HashSet<_> = bare
+            .escapes
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        choices.direct.retain(|(node, at)| {
+            !matches!(text(*node).as_bytes().get(*at).copied(), Some(b'#' | b'%'))
+                || active.contains(&(id(*node), *at))
+        });
+        repair_bracket_content(self.w, bare, self.group);
+        brackets::repair_nested_closers(self.w, bare, self.group);
+        apply_candidate(self.w, bare);
+        drop_case_eight_carets(self.w, self.group);
+        choices
+    }
+
+    fn fallback(
+        &mut self,
+        bare: &Check<'t>,
+        verified: &Check<'t>,
+        choices: &Choices<'t>,
+        original: SavedGroup<'t>,
+        losses: usize,
+    ) {
+        let bulk = SavedGroup::new(self.w, self.group);
+        let bulk_losses = self.w.sp.losses.len();
+        original.restore(self.w, losses, self.group);
+        self.apply_fallback(verified, choices);
+        self.write();
+        if !self.may_parse() {
+            return;
+        }
+        let fallback = self.compare();
+        if self.round.equal {
+            return;
+        }
+        if quote_rescue(
+            self.w,
+            self.doc,
+            self.group,
+            self.first,
+            &mut self.round,
+            &fallback,
+        ) {
+            return;
+        }
+        if depth_rescue(
+            self.w,
+            self.doc,
+            self.group,
+            self.first,
+            &mut self.round,
+            bulk,
+            bulk_losses,
+        ) {
+            return;
+        }
+        report_losses(
+            self.w,
+            self.group,
+            bare,
+            verified,
+            &fallback,
+            self.round.last,
+            losses,
+        );
+    }
+
+    fn apply_fallback(&mut self, verified: &Check<'t>, choices: &Choices<'t>) {
+        let mut offsets = HashSet::new();
+        let collapsed = collapsed_reference_texts(self.group);
+        for (node, at) in choices
+            .reported
+            .iter()
+            .chain(verified.constructs.iter())
+            .chain(choices.direct.iter())
+        {
+            if collapsed.contains(&id(*node)) && text(*node).as_bytes().get(*at) == Some(&b'[') {
+                continue;
+            }
+            if offsets.insert((id(*node), *at)) {
+                self.w.add_escape(*node, *at);
+            }
+        }
+        let constructs: HashSet<_> = verified
+            .constructs
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        for (node, at) in &verified.escapes {
+            if collapsed.contains(&id(*node)) || constructs.contains(&(id(*node), *at)) {
+                continue;
+            }
+            let behind_bulk_only = self.w.reported_openers.iter().any(|&(n, p)| {
+                n == id(*node)
+                    && p < *at
+                    && !choices.reported.iter().any(|(r, q)| id(*r) == n && *q == p)
+            });
+            if choices.direct.is_empty() && behind_bulk_only {
+                continue;
+            }
+            if offsets.insert((id(*node), *at)) {
+                self.w.add_escape(*node, *at);
+            }
+        }
+        drop_case_eight_carets(self.w, self.group);
+    }
+}
+
+fn mark_reported_line_kinds(w: &Writer<'_>, check: &mut Check<'_>, group: Arr<'_>) {
+    let paragraph_lost = check.losses.iter().any(|(node, field)| {
+        matches!(ty(*node), "paragraph" | "cell_paragraph")
+            && (field.is_none() || field.as_deref() == Some("attrs"))
+    });
+    if !paragraph_lost || check.escapes.is_empty() {
+        return;
+    }
+    let blocks = super::kinds::KindBlocks::new(w, group);
+    for (node, at) in &check.escapes {
+        if text(*node).as_bytes().get(*at) == Some(&b'{') && blocks.line_key(*node, *at).is_some() {
+            let key = (id(*node), *at);
+            check.line_escapes.insert(key);
+            check.own_escapes.remove(&key);
+        }
+    }
+}
+
+fn initial_blank(
+    w: &Writer<'_>,
+    group: Arr<'_>,
+    bare: &Check<'_>,
+    parsed: Option<crate::view::V<'_>>,
+    losses: usize,
+) -> bool {
+    if group.first().is_none_or(|node| ty(node) != "paragraph") {
+        return false;
+    }
+    if w.lines
+        .first()
+        .is_some_and(|line| line.starts_with('\u{feff}'))
+    {
+        return true;
+    }
+    let first_read = parsed.and_then(|doc| children(doc).first());
+    first_read.is_some_and(|node| ty(node) != "paragraph")
+        && w.sp.losses.len() == losses
+        && !bare.losses.is_empty()
+        && bare.losses.iter().all(|(_, field)| field.is_none())
+        && bare.escapes.is_empty()
+        && bare.forms.is_empty()
+        && bare.constructs.is_empty()
+}
+
+fn move_case_eight_openers(check: &mut Check<'_>, case_eight: bool) {
+    if check.early_closers == 0 && !case_eight {
+        return;
+    }
+    let moved: HashSet<_> = check
+        .constructs
+        .iter()
+        .filter_map(|(node, at)| {
+            let value = text(*node).as_bytes();
+            (value.get(*at) == Some(&b'[')
+                && at.checked_sub(1).and_then(|p| value.get(p)) == Some(&b'^'))
+            .then_some((id(*node), *at))
+        })
+        .collect();
+    for (node, at) in &moved {
+        check.drop_escapes(*node, *at);
+    }
+    check
+        .constructs
+        .retain(|(node, at)| !moved.contains(&(id(*node), *at)));
+}
+
+fn drop_case_eight_carets(w: &mut Writer<'_>, group: Arr<'_>) {
+    if w.case_eight_links.is_empty() {
+        return;
+    }
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if w.case_eight_links.contains(&id(node))
+            && ty(node) == "link"
+            && let Some(first) = children(node).first().filter(|n| ty(*n) == "text")
+            && let Some(offsets) = w.sp.escapes.get_mut(&id(first))
+        {
+            offsets.retain(|at| *at != 0);
+        }
+        super::node::for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+    }
+}
+
+fn escape_comment_text<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>) {
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if ty(node) == "text" {
+            let value = text(node).as_bytes();
+            for (at, pair) in value.windows(2).enumerate() {
+                if pair == b"%%"
+                    && at
+                        .checked_sub(1)
+                        .and_then(|i| value.get(i))
+                        .is_some_and(u8::is_ascii_whitespace)
+                {
+                    super::check::escape_at(w, check, node, at);
+                }
+            }
+        } else {
+            super::node::for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+        }
+    }
+}
+
+fn collapsed_reference_texts(group: Arr<'_>) -> HashSet<usize> {
+    let mut texts = HashSet::new();
+    let mut pending: Vec<_> = group.iter().map(|node| (node, false)).collect();
+    while let Some((node, inside)) = pending.pop() {
+        if ty(node) == "text" {
+            if inside {
+                texts.insert(id(node));
+            }
+            continue;
+        }
+        let label = inside
+            || matches!(ty(node), "link" | "image")
+                && matches!(
+                    super::node::s(node, "refForm"),
+                    Some("collapsed" | "shortcut")
+                );
+        super::node::for_each_slot(node, false, &mut |slot, _, _| {
+            pending.extend(slot.iter().map(|child| (child, label)));
+        });
+    }
+    texts
+}
+
+fn repair_before_siblings<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>) {
+    if check.before_node.is_empty() {
+        return;
+    }
+    let held: HashSet<_> = check.constructs.iter().map(|(node, _)| id(*node)).collect();
+    let mut pairs = Vec::new();
+    for node in group {
+        collect_before_pairs(node, &mut pairs);
+    }
+    let positions: HashMap<_, _> = pairs
+        .iter()
+        .enumerate()
+        .map(|(at, (node, _))| (id(*node), at))
+        .collect();
+    let mut next = HashMap::new();
+    let mut successor = vec![None; pairs.len()];
+    for at in (0..pairs.len()).rev() {
+        let Some(&(node, kind)) = pairs.get(at) else {
+            continue;
+        };
+        let Some(&mark) = text(node).as_bytes().last() else {
+            continue;
+        };
+        let key = (mark, kind);
+        if let Some(slot) = successor.get_mut(at) {
+            *slot = next.get(&key).copied();
+        }
+        if !held.contains(&id(node)) {
+            next.insert(key, node);
+        }
+    }
+    for (node, _) in check.before_node.clone() {
+        if !held.contains(&id(node)) {
+            continue;
+        }
+        let Some(&at) = positions.get(&id(node)) else {
+            continue;
+        };
+        let Some(next) = successor.get(at).copied().flatten() else {
+            continue;
+        };
+        if let Some(last) = text(next).len().checked_sub(1) {
+            super::check::escape_at(w, check, next, last);
+        }
+    }
+}
+
+fn collect_before_pairs<'t>(node: N<'t>, out: &mut Vec<(N<'t>, &'t str)>) {
+    super::node::for_each_slot(node, false, &mut |slot, _, _| {
+        let children: Vec<_> = slot.iter().collect();
+        for (at, &child) in children.iter().enumerate() {
+            collect_before_pairs(child, out);
+            if let Some(&following) = children.get(at + 1)
+                && let Some(last) = super::check::last_text(Some(child))
+            {
+                out.push((last, ty(following)));
+            }
+        }
+    });
+}
+
+fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
+    if w.sp.losses.len() == before {
+        return;
+    }
+    let lost: HashSet<_> =
+        w.sp.losses
+            .get(before..)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|loss| loss.node)
+            .collect();
+    let mut drop = HashSet::new();
+    let mut within = HashMap::new();
+    let mut nodes: Vec<_> = group.iter().map(|node| (node, false)).collect();
+    while let Some((node, seen)) = nodes.pop() {
+        if !seen {
+            nodes.push((node, true));
+            super::node::for_each_slot(node, false, &mut |slot, _, _| {
+                nodes.extend(slot.iter().map(|child| (child, false)));
+            });
+            continue;
+        }
+        let mut below = false;
+        super::node::for_each_slot(node, false, &mut |slot, _, _| {
+            below |= slot
+                .iter()
+                .any(|child| within.get(&id(child)) == Some(&true));
+        });
+        let independent_ruby =
+            matches!(node, V::Node(crate::ast::Node::Ruby(_))) || node.get("pairs").is_some();
+        if lost.contains(&id(node)) && below && !independent_ruby {
+            drop.insert(id(node));
+        }
+        within.insert(id(node), below || lost.contains(&id(node)));
+    }
+    let mut recent = w.sp.losses.split_off(before);
+    let key_losses: HashSet<_> = recent
+        .iter()
+        .filter(|loss| {
+            loss.code == "field-unspellable"
+                && loss
+                    .step
+                    .as_deref()
+                    .is_some_and(|step| step.starts_with("/attrs/keyValues/"))
+        })
+        .filter_map(|loss| loss.node)
+        .collect();
+    recent.retain(|loss| {
+        loss.code != "structure-unspellable"
+            || !loss
+                .node
+                .is_some_and(|node| drop.contains(&node) || key_losses.contains(&node))
+    });
+    w.sp.losses.extend(recent);
+    for node in drop {
+        w.sp.lost.remove(&node);
+    }
+}
+
+fn repair_bracket_content<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>) {
+    if check.constructs.is_empty() && check.escapes.is_empty() {
+        return;
+    }
+    let reported: HashSet<_> = check
+        .escapes
+        .iter()
+        .map(|(node, at)| (id(*node), *at))
+        .collect();
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if matches!(
+            ty(node),
+            "link" | "span" | "inline_footnote" | "inline_extension"
+        ) {
+            let repairs = super::check::lone_brackets(w, check, node);
+            for (text, at, _) in repairs {
+                if !reported.contains(&(id(text), at)) {
+                    check.closers.insert((id(text), at));
+                }
+            }
+        }
+        super::node::for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+    }
+}
+
+fn apply_candidate(w: &mut Writer<'_>, check: &Check<'_>) {
+    for node in &check.forms {
+        w.add_form(id(*node));
+    }
+    for (node, at) in &check.retracted {
+        if let Some(offsets) = w.sp.escapes.get_mut(&id(*node)) {
+            offsets.retain(|offset| offset != at);
+        }
+    }
+    for (node, at) in &check.escapes {
+        w.add_escape(*node, *at);
+    }
+}
+
+pub(super) fn may_parse(w: &mut Writer<'_>, group: Arr<'_>, first: bool) -> bool {
+    let charge = usize::from(!first) + w.lines.iter().map(|line| line.len() + 1).sum::<usize>();
+    if w.work_chars.saturating_add(charge) <= w.work_limit
+        && w.work_chars.saturating_add(charge) <= w.work_cap
+    {
+        return true;
+    }
+    if let Some(node) = group.first() {
+        refuse_repair(w, node);
+    }
+    false
+}
+
+fn report_losses<'t>(
+    w: &mut Writer<'_>,
+    group: Arr<'_>,
+    bare: &Check<'t>,
+    verified: &Check<'t>,
+    _fallback: &Check<'t>,
+    last: Option<crate::view::V<'_>>,
+    before: usize,
+) {
+    let relevant = if verified.losses.is_empty() {
+        bare
+    } else {
+        verified
+    };
+    for (node, field) in &relevant.losses {
+        if field.is_none() {
+            let mut below = Vec::new();
+            super::node::descendants(*node, &mut below);
+            if below
+                .iter()
+                .any(|child| id(*child) != id(*node) && w.sp.lost.contains(&id(*child)))
+            {
+                continue;
+            }
+        }
+        super::state::lose_at(
+            w,
+            node,
+            field.as_deref(),
+            relevant.value_at.get(&id(*node)).copied(),
+        );
+    }
+    if w.sp.losses.len() == before {
+        report_unread(w, group, last);
+    }
+}
+
+fn quote_rescue<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    group: Arr<'t>,
+    first: bool,
+    round: &mut Round<'_>,
+    fallback: &Check<'t>,
+) -> bool {
+    if !w.lines.iter().any(|line| line.contains('"')) {
+        return false;
+    }
+    let quotes = quoted_openers(group);
+    if quotes.is_empty() && fallback.constructs.is_empty() {
+        return false;
+    }
+    let saved = SavedGroup::new(w, group);
+    for (node, at) in quotes.iter().chain(fallback.constructs.iter()) {
+        w.add_escape(*node, *at);
+    }
+    reset_lines(w);
+    blocks::write_blocks(w, group, "", 0, false);
+    if !may_parse(w, group, first) {
+        return true;
+    }
+    let _ = compare_group(w, doc, group, first, round);
+    if round.equal {
+        return true;
+    }
+    saved.restore(w, w.sp.losses.len(), group);
+    false
+}
+
+/// The quote after a key and equals sign is a repair position only when its
+/// apparent value contains a brace opener. Traverse slots, not JSON fields.
+fn quoted_openers(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
+    let mut out = Vec::new();
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if ty(node) == "text" {
+            let value = text(node).as_bytes();
+            for (at, &byte) in value.iter().enumerate() {
+                if byte != b'{' {
+                    continue;
+                }
+                let mut p = at + 1;
+                let key = p;
+                while value
+                    .get(p)
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                {
+                    p += 1;
+                }
+                if key == p {
+                    continue;
+                }
+                while matches!(value.get(p), Some(b' ' | b'\t')) {
+                    p += 1;
+                }
+                if value.get(p) != Some(&b'=') {
+                    continue;
+                }
+                p += 1;
+                while matches!(value.get(p), Some(b' ' | b'\t')) {
+                    p += 1;
+                }
+                if value.get(p) != Some(&b'"') {
+                    continue;
+                }
+                let quote = p;
+                p += 1;
+                while value.get(p).is_some_and(|b| *b != b'"' && *b != b'{') {
+                    p += 1;
+                }
+                if value.get(p) == Some(&b'{') {
+                    out.push((node, quote));
+                }
+            }
+            continue;
+        }
+        super::node::for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+    }
+    out
+}
+
+fn depth_rescue<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    group: Arr<'t>,
+    first: bool,
+    round: &mut Round<'_>,
+    bulk: SavedGroup<'t>,
+    losses: usize,
+) -> bool {
+    let runs = brackets::capped(group);
+    if runs.is_empty() {
+        return false;
+    }
+    let saved = SavedGroup::new(w, group);
+    bulk.restore(w, losses, group);
+    for (node, at) in runs {
+        w.add_escape(node, at);
+    }
+    reset_lines(w);
+    blocks::write_blocks(w, group, "", 0, false);
+    if !may_parse(w, group, first) {
+        return true;
+    }
+    let _ = compare_group(w, doc, group, first, round);
+    if round.equal {
+        return true;
+    }
+    saved.restore(w, losses, group);
+    false
+}

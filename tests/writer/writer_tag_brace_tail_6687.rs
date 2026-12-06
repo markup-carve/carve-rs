@@ -57,7 +57,10 @@ fn a_brace_around_a_tag_tail_stays_bare_beside_another_node() {
 
 #[test]
 fn a_brace_escape_stays_where_a_hyphen_run_or_another_escape_takes_one() {
-    for src in ["x\\{#a\\---}\n", "x\\{#a\\-w} \\*s*\n"] {
-        assert_eq!(fmt(src), (src.to_string(), Vec::new()), "{src:?}");
+    for (src, expected) in [
+        ("x\\{#a\\---}\n", "x{#a\\---}\n"),
+        ("x\\{#a\\-w} \\*s*\n", "x{#a\\-w} \\*s*\n"),
+    ] {
+        assert_eq!(fmt(src), (expected.to_string(), Vec::new()), "{src:?}");
     }
 }

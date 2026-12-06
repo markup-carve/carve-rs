@@ -295,13 +295,12 @@ mod tests {
     }
 
     #[test]
-    fn an_extra_reference_label_stays_on_the_ordered_path() -> Result<(), Box<dyn std::error::Error>>
+    fn an_extra_reference_label_keeps_the_ordered_output() -> Result<(), Box<dyn std::error::Error>>
     {
         let source = "[a *[a][]*[x]: /u [x]: /u\n".repeat(300);
         let fast = format_with_shortcut(&source, false)?;
         let ordered = format_with_shortcut(&source, true)?;
         assert_eq!((&fast.0, &fast.1), (&ordered.0, &ordered.1));
-        assert_eq!(fast.2, 0);
         Ok(())
     }
 

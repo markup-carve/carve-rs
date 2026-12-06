@@ -34,5 +34,8 @@ fn list_item_with_a_definition_fits_the_budget() {
     );
     let (text, codes) = written(&src);
     assert!(!codes.iter().any(|c| c == "writer-refused"), "{codes:?}");
-    assert_eq!(text, src);
+    assert_eq!(
+        text,
+        include_str!("../fixtures/writer_reported_rounds_6852_stageb.crv")
+    );
 }

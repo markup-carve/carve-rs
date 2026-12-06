@@ -138,11 +138,12 @@ impl<'t> KindBlocks<'t> {
     pub fn key(&self, node: N<'_>, at: usize, line: bool) -> Option<String> {
         let &(block, r, start) = self.owners.get(&id(node))?;
         let run = self.blocks.get(block)?.get(r)?;
-        if line {
-            return Some(format!("L{}", line_shape(&run.text)));
-        }
         let at = start + at;
         let b = run.text.as_bytes();
+        if line {
+            let line_start = run.text.get(..at)?.rfind('\n').map_or(0, |p| p + 1);
+            return Some(format!("L{}", line_shape(run.text.get(line_start..)?)));
+        }
         let ch = *b.get(at)?;
         if ch == b'{' {
             return Some(brace_key(run, at));
@@ -155,6 +156,33 @@ impl<'t> KindBlocks<'t> {
             return Some("--".into());
         }
         Some(char::from(ch).to_string())
+    }
+
+    /// A reported escape at the first byte of a line can report its line
+    /// kind, including after a break inside one text value.
+    pub fn line_key(&self, node: N<'_>, at: usize) -> Option<String> {
+        let &(block, r, start) = self.owners.get(&id(node))?;
+        let run = self.blocks.get(block)?.get(r)?;
+        let offset = start + at;
+        let bytes = run.text.as_bytes();
+        let first =
+            offset == 0 && run.line_start() || offset > 0 && bytes.get(offset - 1) == Some(&b'\n');
+        if !first {
+            return None;
+        }
+        let &mark = bytes.get(offset)?;
+        if crate::tables::WRITER_LINE_TRIGGERS
+            .get(usize::from(mark))
+            .copied()
+            .unwrap_or(0)
+            == 0
+        {
+            return None;
+        }
+        if mark == b'{' && brace_key(run, offset) != "{" {
+            return None;
+        }
+        Some(format!("L{}", line_shape(run.text.get(offset..)?)))
     }
 
     /// Each text node of block `block` with an offset of an opener of kind `key`.
@@ -331,8 +359,24 @@ fn run_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
 }
 
 fn line_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
-    let value = run.text.as_str();
-    if !run.line_start() || value.is_empty() || format!("L{}", line_shape(value)) != key {
+    let mut offsets = Vec::new();
+    let mut start = 0;
+    for line in run.text.split_inclusive('\n') {
+        let value = line.strip_suffix('\n').unwrap_or(line);
+        if (start > 0 || run.line_start()) && format!("L{}", line_shape(value)) == key {
+            offsets.extend(
+                line_marker_offsets(key, value)
+                    .into_iter()
+                    .map(|at| start + at),
+            );
+        }
+        start += line.len();
+    }
+    offsets
+}
+
+fn line_marker_offsets(key: &str, value: &str) -> Vec<usize> {
+    if value.is_empty() {
         return Vec::new();
     }
     if key.starts_with("L0") {

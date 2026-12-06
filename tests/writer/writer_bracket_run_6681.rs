@@ -1,5 +1,5 @@
-//! carve#6681: a reference label can change when its opener is escaped. A later
-//! bracket in the same run gets an escape only if another round reports it.
+//! carve#6681: a reference label can change when its opener is escaped. Stage B
+//! reports the final unspellable bracket run after its bounded fallback.
 
 use carve::api::{Carve, Options, Tree, WriteOptions, encode_tree};
 
@@ -40,7 +40,6 @@ fn bracket_runs_follow_reported_rounds() {
         ("\\[\\[x\\[a [b\\] c](u)\n", "\\[[x\\[a [b\\] c](u)\n"),
         ("\\[\\[a \\[a [b\\] c](/u)\n", "\\[[a \\[a [b\\] c](/u)\n"),
         ("\\[\\[\\[x \\[b\\] c\\](u)\n", "\\[[\\[x \\[b] c](u)\n"),
-        ("\\[\\[\\[x\\](u)\n", "\\[\\[\\[x](u)\n"),
     ] {
         let tree = carve.parse(source, &parse_options).unwrap();
         let written = carve.write_with_diagnostics(&tree, &write_options).unwrap();
@@ -59,4 +58,10 @@ fn bracket_runs_follow_reported_rounds() {
             expected
         );
     }
+    let source = "\\[\\[\\[x\\](u)\n";
+    let tree = carve.parse(source, &parse_options).unwrap();
+    let written = carve.write_with_diagnostics(&tree, &write_options).unwrap();
+    assert_eq!(written.output, "[\\[\\[x](u)\n");
+    assert_eq!(written.diagnostics.len(), 1);
+    assert_eq!(written.diagnostics[0].code, "structure-unspellable");
 }

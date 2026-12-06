@@ -342,6 +342,8 @@ pub(super) struct Pattern {
     /// anchored at the start, with its groups. A span the whole pattern finds is the match of the first
     /// branch that matches at its start, so only that branch's groups need the capture engine.
     pub branches: Option<Branches>,
+    /// The name of the one named group when it is the whole pattern: its span is the match's.
+    whole: Option<&'static str>,
 }
 
 /// The branches of an alternation, each with the names and indices of its groups.
@@ -687,7 +689,9 @@ pub(super) fn pattern(text: &str, flags: &str) -> Option<Pattern> {
         .as_ref()
         .filter(|_| !groups.is_empty())
         .and_then(branch_patterns);
+    let whole = hir.as_ref().and_then(|hir| whole_group(hir, &groups));
     Some(Pattern {
+        whole,
         strip_quotes: original == STRIP_QUOTES && flags.is_empty(),
         branches,
         re,
@@ -786,4 +790,5 @@ fn prev_same_leaf(args: &(Expr, Expr)) -> bool {
 
 include!("data_runtime_parts/prefilter_values.rs");
 include!("data_runtime_parts/generated_eval.rs");
+include!("data_runtime_parts/pattern_matches.rs");
 include!("data_runtime_parts/evaluation.rs");

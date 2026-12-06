@@ -388,6 +388,17 @@
       ]
     },
     {
+      "name": "llms",
+      "commands": [
+        "lint"
+      ],
+      "kind": "switch",
+      "default": false,
+      "clauses": [
+        "C2-T-062"
+      ]
+    },
+    {
       "name": "max-render-losses",
       "commands": [
         "import",
@@ -986,6 +997,12 @@
       "clauses": [
         "C2-A-172",
         "C2-H-130"
+      ]
+    },
+    {
+      "name": "smartTypographyTree",
+      "clauses": [
+        "C2-T-061"
       ]
     },
     {

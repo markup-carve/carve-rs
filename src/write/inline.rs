@@ -227,12 +227,7 @@ pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside:
 /// A nested child can expose a pairing mark to its parent's bare closer.
 fn nested_pairing_mark(node: V<'_>, mark: char) -> bool {
     children(node).iter().any(|child| {
-        let child_mark = match ty(child) {
-            "emphasis" => '/',
-            "strong" => '*',
-            _ => return false,
-        };
-        nested_closing_mark(children(child), mark, child_mark)
+        matches!(ty(child), "emphasis" | "strong") && nested_closing_mark(children(child), mark)
     })
 }
 
@@ -274,38 +269,23 @@ pub fn braced_by_content(node: V<'_>, mark: char) -> bool {
 }
 
 /// A nested pair's content can reach the outer closer when that nested pair itself needs braces.
-fn nested_closing_mark(nodes: Arr<'_>, mark: char, child_mark: char) -> bool {
+fn nested_closing_mark(nodes: Arr<'_>, mark: char) -> bool {
     nodes.iter().any(|n| match ty(n) {
-        "text" => {
-            let mut before = None;
-            let mut chars = text(n).chars().peekable();
-            let mut closes = false;
-            let mut earlier_child_mark = false;
-            let mut later_child_marks = text(n).chars().filter(|&ch| ch == child_mark).count();
-            while let Some(ch) = chars.next() {
-                if ch == child_mark {
-                    later_child_marks -= 1;
-                }
-                if ch == mark
-                    && before.is_some_and(|c| !crate::chars::is_flank_space(c))
-                    && before != Some(mark)
-                    && (before != Some('{') || earlier_child_mark)
-                    && chars.peek() != Some(&mark)
-                    && chars.peek().is_none_or(|&c| {
-                        !crate::chars::is_word(c)
-                            && (!crate::chars::is_flank_space(c)
-                                || (earlier_child_mark && later_child_marks == 0))
-                    })
-                {
-                    closes = true;
-                    break;
-                }
-                earlier_child_mark |= ch == child_mark;
-                before = Some(ch);
+        "text" => text(n).char_indices().any(|(at, ch)| {
+            if ch != mark {
+                return false;
             }
-            closes
-        }
-        "emphasis" | "strong" => nested_closing_mark(children(n), mark, child_mark),
+            let value = text(n);
+            let before = value.get(..at).and_then(|part| part.chars().next_back());
+            let after = value
+                .get(at + ch.len_utf8()..)
+                .and_then(|part| part.chars().next());
+            before.is_none()
+                || after.is_none()
+                || before.is_some_and(|c| !crate::chars::is_flank_space(c))
+                    && after.is_some_and(crate::chars::is_flank_space)
+        }),
+        "emphasis" | "strong" => nested_closing_mark(children(n), mark),
         _ => false,
     })
 }
@@ -326,13 +306,7 @@ fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
                 && before != '{'
             {
                 if let Some(after) = following {
-                    if !crate::chars::is_word(before)
-                        && !crate::chars::is_flank_space(after)
-                        && after != mark
-                    {
-                        return true;
-                    }
-                    if after == '}' && !crate::chars::is_flank_space(before) {
+                    if mark_inside_text_pairs(before, after, mark) {
                         return true;
                     }
                 } else if !crate::chars::is_flank_space(before)
@@ -345,6 +319,12 @@ fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
         }
         false
     })
+}
+
+fn mark_inside_text_pairs(before: char, after: char, mark: char) -> bool {
+    (crate::chars::is_word(before) && crate::chars::is_word(after))
+        || (!crate::chars::is_word(before) && !crate::chars::is_flank_space(after) && after != mark)
+        || (after == '}' && !crate::chars::is_flank_space(before))
 }
 
 /// C2-W-069 with C2-I-047, C2-I-048 and C2-I-050 (carve#6482): a bare mark does not open before whitespace or a
@@ -643,6 +623,7 @@ pub fn key_is_content(node: V<'_>) -> bool {
 
 /// Whether the text of the link `node` is a caret that reads as no footnote key bare: the caret alone or before a
 /// space (C2-W-125 case eight).
+#[cfg(test)]
 pub fn leading_caret(node: V<'_>) -> bool {
     let kids = children(node);
     kids.first().is_some_and(|f| {

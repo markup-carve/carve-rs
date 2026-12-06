@@ -14,7 +14,6 @@ use serde_json::Value;
 /// `(entry id, reason)` of the `write` and `format` clause cases.
 const HELD: Holds = &[
     // carve#6579 Stage B: the current writer still escapes the mention sigil.
-    ("CC-2627", "carve#6579 Stage B"),
 ];
 
 /// `(example id, reason)` of the `write` examples.
