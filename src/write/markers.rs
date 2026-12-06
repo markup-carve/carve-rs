@@ -39,7 +39,7 @@ fn find(doc: V<'_>) -> (Vec<V<'_>>, AddrSet<usize>) {
             "definition_list" if !has(node, "attrs") && has_term_attrs(node) => {
                 moved_lists.insert(id(node));
             }
-            "definition_term" | "definition_description" | "caption" => markers.push(node),
+            kind if is_marker(kind) => markers.push(node),
             _ => {}
         }
         // Markers are blocks: inline content holds none, only a caption beside it can.
@@ -50,6 +50,14 @@ fn find(doc: V<'_>) -> (Vec<V<'_>>, AddrSet<usize>) {
         for_each_slot(node, false, &mut |nodes, _, _| pending.extend(nodes.iter()));
     }
     (markers, moved_lists)
+}
+
+/// A node type without an attribute line of its own.
+pub(super) fn is_marker(kind: &str) -> bool {
+    matches!(
+        kind,
+        "definition_term" | "definition_description" | "caption"
+    )
 }
 
 fn has_term_attrs(list: V<'_>) -> bool {
