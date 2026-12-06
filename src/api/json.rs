@@ -281,8 +281,8 @@ fn table_preservation_options<'a>(
                 "maxDiagnostics" => {
                     options.max_diagnostics = value
                         .as_u64()
-                        .and_then(|n| usize::try_from(n).ok())
                         .filter(|n| *n <= 9_007_199_254_740_991)
+                        .and_then(|n| usize::try_from(n).ok())
                         .ok_or_else(|| Error::option(key, "not a safe nonnegative integer"))?;
                 }
                 "strictPreservation" => {
