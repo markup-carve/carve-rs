@@ -10,6 +10,7 @@ mod html_import_checkbox_case_7099;
 mod html_import_content_space_7243;
 mod html_import_figure_depth_5188;
 mod html_import_max_depth_7164;
+mod html_import_nested_anchor_range_5355;
 mod html_import_node_budget_7073;
 mod import_document_lang_7545;
 mod import_html_denied_title_7135;
