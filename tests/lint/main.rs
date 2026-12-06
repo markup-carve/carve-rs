@@ -24,6 +24,7 @@ mod lint_finding_paths_6498;
 mod lint_hand_rows_6186;
 mod lint_heading_bare_html_sweep;
 mod lint_includes;
+mod lint_inline_attr_mask;
 mod lint_invalid_table_attribute_4677;
 mod lint_lang_shorthand_attached;
 mod lint_lookup_context_4810;

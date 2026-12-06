@@ -33,7 +33,8 @@ impl<'a> Records<'a> {
                     Some((range.start, range.end))
                 }
                 "link" => self.link_tail(range).map(|from| (from, range.end)),
-                "span" | "inline_extension" => {
+                "inline_extension" => self.formed_brace(range).map(|from| (from, range.end)),
+                _ if super::inline_kind(range.kind) && range.kind != "text" => {
                     self.formed_brace(range).map(|from| (from, range.end))
                 }
                 _ => None,
@@ -59,9 +60,11 @@ impl<'a> Records<'a> {
 
     fn formed_brace(&self, range: &Range<'_>) -> Option<usize> {
         let text = self.source.get(range.start..range.end)?;
-        let at = text.rfind('{')?;
-        let (_, end) = crate::attr::parse_block(text, at)?;
-        (end == text.len()).then_some(range.start + at)
+        text.match_indices('{').find_map(|(at, _)| {
+            crate::attr::parse_glued(text, at)
+                .filter(|(_, end)| *end == text.len())
+                .map(|_| range.start + at)
+        })
     }
 
     fn link_tail(&self, range: &Range<'_>) -> Option<usize> {
