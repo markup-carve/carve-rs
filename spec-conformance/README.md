@@ -2,7 +2,7 @@
 
 One corpus for every engine. Four core JSON files have one schema (`schema.json`, JSON Schema 2020-12). Each has `$schema`, `kind` and `description`, and one list. `extensions.json` holds the standard extension corpus (see "Extensions"); it is outside the schema and is part of the readiness gate. `diff-render.json` and `merge-source-patch.json` are staged outside the readiness gate.
 
-The shared import fixture contract is in [`import/`](import/README.md). Its HTML cases cover the import clauses, mapping rows, open ticket expectations and a bounded agreed sample of the frozen sweep corpus. It has its own schema, manifest and expected-fail ratchet so each engine can add a runner against the same cases.
+The shared import fixture contract is in [`import/`](import/README.md). Its HTML cases cover the import clauses, mapping rows, open ticket expectations and a bounded agreed sample of the frozen sweep corpus. The Djot, GFM and CommonMark cases come from open import tickets, the import tests of the three engines and the same kind of sweep sample. It has its own schema, manifest and expected-fail ratchet so each engine can add a runner against the same cases.
 
 | File | `kind` | List | Made by |
 |---|---|---|---|
@@ -19,7 +19,7 @@ The shared import fixture contract is in [`import/`](import/README.md). Its HTML
 
 `merge-source-patch.json` holds 71 staged clause cases (CC-3124 to CC-3194) for the four new library calls and `carve merge`: 15 tree merge, 13 command, 16 source-patch creation, 15 application and 12 formatter-patch scenarios. Each case names its deciding C2-T clause, input scenario and expected outcome. The cases are staged because their exact tree and byte-edit fixtures can be materialized only as the engine ports add these calls. The readiness runner does not load them yet; a port must check every case for its surface before activating it in the shared gate.
 
-`restore-capabilities.json` holds 56 staged cases (CC-3195 to CC-3250) for reversible tree patches, table preservation assessment and BBCode import. Engine ports materialize exact 2.0 trees and diagnostics before readiness adoption. The BBCode mapping is in `data/bbcode-import.json`. These cases are not loaded by the current readiness runner.
+`restore-capabilities.json` holds 56 staged cases (CC-3195 to CC-3250) for reversible tree patches, table preservation assessment and BBCode import. Engine ports materialize exact 2.0 trees and diagnostics before readiness adoption. The BBCode mapping is in `data/bbcode-import.json`; the BBCode cases that name `expected.fixtures` hold their input and result in `import/bbcode/clause-cases.json`. These cases are not loaded by the current readiness runner.
 
 `id-prefix.json` holds the staged C2-H-223 HTML cases (IP-001 to IP-010). Each case records the output of the current engine in `before` and the output with `idPrefix` in `expected`. Its `status` is `staged`, so the shared readiness runner does not load it until the engines implement the render option. A port runs these cases directly before adopting them into the shared gate.
 

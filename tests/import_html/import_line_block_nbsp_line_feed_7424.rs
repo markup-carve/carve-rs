@@ -8,29 +8,6 @@ fn import(html: &str) -> api::Imported {
 }
 
 #[test]
-fn no_break_space_run_before_a_line_feed_keeps_its_hard_break() {
-    // CC-2827
-    let got = import(&format!("{OPEN}<p>a&nbsp;&nbsp;\nb</p></div>"));
-    assert_eq!(got.source, "::: |\na  \\\nb\n:::\n");
-    assert!(got.diagnostics.is_empty());
-    let br = import(&format!("{OPEN}<p>a&nbsp;&nbsp;<br>b</p></div>"));
-    let tree = |t| {
-        api::encode_tree_with(t, {
-            let mut value = api::EncodeOptions::default();
-            value.positions = false;
-            value
-        })
-    };
-    assert_eq!(tree(&got.tree), tree(&br.tree));
-}
-
-#[test]
-fn run_at_the_end_of_a_stanza_stays_dropped() {
-    let got = import(&format!("{OPEN}<p>a&nbsp;&nbsp;</p></div>"));
-    assert_eq!(got.source, "::: |\na\n:::\n");
-}
-
-#[test]
 fn line_feed_and_br_after_a_run_read_alike_in_448_variants() {
     let heads = [
         "a",

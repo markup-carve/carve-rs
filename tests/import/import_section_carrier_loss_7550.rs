@@ -76,3 +76,43 @@ fn section_heading_id_carriers_are_accepted() {
         );
     }
 }
+
+#[test]
+fn source_carrier_is_removed_without_loss_in_a_thousand_section_contexts() {
+    let carve = Carve::new();
+    let wrappers = [
+        ("", ""),
+        ("<div>", "</div>"),
+        ("<article>", "</article>"),
+        ("<blockquote>", "</blockquote>"),
+        ("<main>", "</main>"),
+    ];
+    let siblings = ["", "<p>a</p>", "<p>b</p>", "<hr>", "<p>tail</p>"];
+    let values = ["3:1", "0", "1:9", "x", "", "  ", "a:b", "9:99"];
+    for level in 1..=5 {
+        for (open, close) in wrappers {
+            for sibling in siblings {
+                for value in values {
+                    let html = format!(
+                        "{open}<section data-carve-src=\"{value}\" id=t><h{level}>T</h{level}>{sibling}</section>{close}"
+                    );
+                    let imported = carve
+                        .import_from(
+                            &html,
+                            ImportFormat::Html,
+                            &ImportOptions::default(),
+                            &LossOptions::default(),
+                        )
+                        .expect("section imports");
+                    assert!(
+                        !imported
+                            .diagnostics
+                            .iter()
+                            .any(|d| d.code == "import-carrier-ignored"),
+                        "{html}"
+                    );
+                }
+            }
+        }
+    }
+}

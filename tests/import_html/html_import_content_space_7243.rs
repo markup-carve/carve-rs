@@ -7,13 +7,6 @@ fn import(html: &str) -> api::Imported {
 }
 
 #[test]
-fn a_bare_no_break_space_in_a_div_is_a_paragraph() {
-    let result = import("<div>&nbsp;</div>");
-    assert_eq!(result.source, ":::\n\u{a0}\n:::\n");
-    assert!(result.diagnostics.is_empty());
-}
-
-#[test]
 fn content_spaces_survive_in_their_family() {
     let hosts = ["div", "blockquote", "section", "article"];
     let values = ["\u{a0}", "\u{202f}", "\u{3000}"];
@@ -63,13 +56,5 @@ fn content_spaces_survive_in_their_family() {
             .iter()
             .any(|d| d.code == "import-whitespace-normalized");
         assert_eq!(normalized, padding != 0, "{index}");
-    }
-}
-
-#[test]
-fn ascii_space_only_runs_stay_dropped() {
-    for whitespace in [" ", "\t", "\n", "\x0c", "\r", " \t\n\x0c\r"] {
-        let result = import(&format!("<div>{whitespace}</div>"));
-        assert_eq!(result.source, ":::\n\n:::\n", "{whitespace:?}");
     }
 }

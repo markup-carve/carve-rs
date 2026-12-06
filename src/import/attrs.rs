@@ -351,7 +351,11 @@ fn is_authored(name: &str, value: &str, omit: &[&str]) -> bool {
 impl Cx {
     /// C2-M-009: a section that opens at a heading accepts only its ID carriers.
     pub(crate) fn section_carrier(&mut self, id: Id, name: &str) {
-        if is_carrier(name) && !matches!(name, "data-carve-explicit-id" | "data-carve-generated-id")
+        if is_carrier(name)
+            && !matches!(
+                name,
+                "data-carve-explicit-id" | "data-carve-generated-id" | "data-carve-src"
+            )
         {
             self.ignored_carrier(id, name, "a section reads only the id carriers");
         }

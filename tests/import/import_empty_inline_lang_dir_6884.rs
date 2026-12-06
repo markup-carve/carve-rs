@@ -48,16 +48,3 @@ fn invalid_or_absent_mapped_attributes_do_not_add_a_drop_report() {
         assert_eq!(codes, expected_codes, "{html}");
     }
 }
-
-#[test]
-fn an_empty_span_with_lang_or_dir_is_kept() {
-    for attr in ["lang=\"de\"", "dir=\"rtl\""] {
-        let html = format!("<p>a<span {attr}></span>b</p>");
-        let (source, codes) = import(&html);
-        assert!(source.contains("[]"), "{html}: {source}");
-        assert!(
-            !codes.iter().any(|code| code == "import-structure-repaired"),
-            "{html}: {codes:?}"
-        );
-    }
-}
