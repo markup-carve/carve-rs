@@ -283,7 +283,7 @@ fn walk_slot<E>(
 ) -> Result<(), E> {
     if row.is_empty() {
         if let Some(items) = value.as_array() {
-            for child in items.iter() {
+            for child in items {
                 if child.ty().as_str().is_some() {
                     walk_node(child, next, visit)?;
                 }
