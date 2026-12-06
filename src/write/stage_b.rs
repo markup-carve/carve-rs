@@ -193,7 +193,7 @@ impl<'t> StageB<'_, 't, '_> {
         brackets::drop_literal_carets(self.w, bare);
         bare.constructs
             .retain(|(node, at)| !bare.read_on.contains(&(id(*node), *at)));
-        repair_nested_closers(self.w, bare, self.group);
+        brackets::repair_nested_closers(self.w, bare, self.group);
         repair_before_siblings(self.w, bare, self.group);
         escape_comment_text(self.w, bare, self.group);
         mark_reported_line_kinds(self.w, bare, self.group);
@@ -237,7 +237,7 @@ impl<'t> StageB<'_, 't, '_> {
                 || active.contains(&(id(*node), *at))
         });
         repair_bracket_content(self.w, bare, self.group);
-        repair_nested_closers(self.w, bare, self.group);
+        brackets::repair_nested_closers(self.w, bare, self.group);
         apply_candidate(self.w, bare);
         drop_case_eight_carets(self.w, self.group);
         choices
@@ -318,6 +318,14 @@ impl<'t> StageB<'_, 't, '_> {
             .collect();
         for (node, at) in &verified.escapes {
             if collapsed.contains(&id(*node)) || constructs.contains(&(id(*node), *at)) {
+                continue;
+            }
+            let behind_bulk_only = self.w.reported_openers.iter().any(|&(n, p)| {
+                n == id(*node)
+                    && p < *at
+                    && !choices.reported.iter().any(|(r, q)| id(*r) == n && *q == p)
+            });
+            if choices.direct.is_empty() && behind_bulk_only {
                 continue;
             }
             if offsets.insert((id(*node), *at)) {
@@ -584,38 +592,6 @@ fn repair_bracket_content<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
             }
         }
         super::node::for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
-    }
-}
-
-fn repair_nested_closers<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>) {
-    if check.escapes.is_empty() {
-        return;
-    }
-    let mut pending: Vec<_> = group.iter().map(|node| (node, Vec::<u8>::new())).collect();
-    while let Some((node, marks)) = pending.pop() {
-        if ty(node) == "text" {
-            let value = text(node).as_bytes();
-            for mark in marks {
-                for (at, pair) in value.windows(2).enumerate() {
-                    if pair == [mark, b'}'] && super::check::escape_at(w, check, node, at) {
-                        check.closers.insert((id(node), at));
-                    }
-                }
-            }
-            continue;
-        }
-        let next = super::check::closing_mark(ty(node)).filter(|mark| !marks.contains(mark));
-        super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            for child in slot {
-                let mut inherited = marks.clone();
-                if ty(child) != "text"
-                    && let Some(mark) = next
-                {
-                    inherited.push(mark);
-                }
-                pending.push((child, inherited));
-            }
-        });
     }
 }
 

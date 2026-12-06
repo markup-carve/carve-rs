@@ -92,6 +92,39 @@ pub(super) fn repaired_below(check: &Check<'_>, root: N<'_>) -> bool {
     false
 }
 
+/// A closer inside nested paired content is a direct repair, not a kind.
+pub(super) fn repair_nested_closers<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>) {
+    if check.escapes.is_empty() {
+        return;
+    }
+    let mut pending: Vec<_> = group.iter().map(|node| (node, Vec::<u8>::new())).collect();
+    while let Some((node, marks)) = pending.pop() {
+        if ty(node) == "text" {
+            let value = text(node).as_bytes();
+            for mark in marks {
+                for (at, pair) in value.windows(2).enumerate() {
+                    if pair == [mark, b'}'] && escape_at(w, check, node, at) {
+                        check.closers.insert((id(node), at));
+                    }
+                }
+            }
+            continue;
+        }
+        let next = super::super::check::closing_mark(ty(node)).filter(|mark| !marks.contains(mark));
+        super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
+            for child in slot {
+                let mut inherited = marks.clone();
+                if ty(child) != "text"
+                    && let Some(mark) = next
+                {
+                    inherited.push(mark);
+                }
+                pending.push((child, inherited));
+            }
+        });
+    }
+}
+
 pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
     let mut out = Vec::new();
     let mut pending: Vec<_> = group.iter().collect();
