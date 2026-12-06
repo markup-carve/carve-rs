@@ -275,7 +275,12 @@ impl Merger {
             return ours.cloned();
         }
         let (Some(base), Some(ours), Some(theirs)) = (base, ours, theirs) else {
-            self.conflict(path, MergeConflictReason::DeleteEdit, base);
+            let reason = if base.is_none() {
+                MergeConflictReason::BothChanged
+            } else {
+                MergeConflictReason::DeleteEdit
+            };
+            self.conflict(path, reason, base);
             return None;
         };
         match (base, ours, theirs) {
@@ -394,6 +399,9 @@ impl<'a> SequencePlan<'a> {
     }
 
     fn conflict(&self) -> Option<(Option<usize>, MergeConflictReason)> {
+        if let Some(index) = self.ambiguous_deleted_span() {
+            return Some((Some(index), MergeConflictReason::ConcurrentSequenceEdit));
+        }
         if ambiguous_duplicates(
             self.base,
             self.ours,
@@ -409,6 +417,24 @@ impl<'a> SequencePlan<'a> {
         }
         cross_gap_collision(&self.ours_gaps, &self.theirs_gaps)
             .map(|gap| (Some(gap), MergeConflictReason::IdentityCollision))
+    }
+
+    fn ambiguous_deleted_span(&self) -> Option<usize> {
+        (0..self.base.len()).find(|&index| {
+            if self.ours_map.get(index) != Some(&None) || self.theirs_map.get(index) != Some(&None)
+            {
+                return false;
+            }
+            [index, index + 1].into_iter().any(|gap| {
+                self.ours_gaps
+                    .get(gap)
+                    .is_some_and(|items| !items.is_empty())
+                    || self
+                        .theirs_gaps
+                        .get(gap)
+                        .is_some_and(|items| !items.is_empty())
+            })
+        })
     }
 
     fn deleted_changed_index(&self) -> Option<usize> {

@@ -140,7 +140,7 @@ fn staged_apply_cases_with_text_inputs() {
             version: case.version.unwrap_or(2),
             source_fingerprint: case.source_fingerprint.clone().unwrap(),
             source_bytes: case.source_bytes.unwrap(),
-            target_tree_fingerprint: String::new(),
+            target_tree_fingerprint: format!("sha256:{}", "0".repeat(64)),
             edits: case.edits.clone().unwrap(),
         };
         let result = api::apply_source_patch_text(source, &patch);

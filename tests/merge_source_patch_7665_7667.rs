@@ -66,7 +66,7 @@ fn source_patch_refuses_bad_version_and_utf8_split() {
         version: 1,
         source_fingerprint: api::source_fingerprint(source.as_bytes()),
         source_bytes: source.len(),
-        target_tree_fingerprint: String::new(),
+        target_tree_fingerprint: api::tree_fingerprint(&tree("b\n")),
         edits: vec![],
     };
     assert_eq!(
@@ -76,6 +76,22 @@ fn source_patch_refuses_bad_version_and_utf8_split() {
         Some("/version".into())
     );
     patch.version = 2;
+    patch.source_fingerprint.clear();
+    assert_eq!(
+        api::apply_source_patch_text(source, &patch)
+            .unwrap_err()
+            .path(),
+        Some("/sourceFingerprint".into())
+    );
+    patch.source_fingerprint = api::source_fingerprint(source.as_bytes());
+    patch.target_tree_fingerprint.clear();
+    assert_eq!(
+        api::apply_source_patch_text(source, &patch)
+            .unwrap_err()
+            .path(),
+        Some("/targetTreeFingerprint".into())
+    );
+    patch.target_tree_fingerprint = api::tree_fingerprint(&tree("b\n"));
     patch.edits.push(api::SourceEdit {
         start_byte: 1,
         end_byte: 2,
@@ -192,6 +208,40 @@ fn merge_reordered_delete_against_edit_conflicts() {
     assert!(matches!(result, MergeResult::Conflicted(conflicts)
         if conflicts.iter().any(|c| c.reason == MergeConflictReason::DeleteEdit
             && c.path == "/children/1")));
+}
+
+#[test]
+fn merge_refuses_ambiguous_edit_and_insert_across_a_deletion() {
+    let result = api::merge_tree(
+        &tree("a\n\nb\n\nc\n"),
+        &tree("a\n\nc\n"),
+        &tree("a\n\nbX\n\nx\n\nc\n"),
+    )
+    .unwrap();
+    assert!(matches!(result, MergeResult::Conflicted(conflicts)
+        if conflicts.iter().any(|c| c.reason == MergeConflictReason::ConcurrentSequenceEdit
+            && c.path == "/children/1")));
+}
+
+#[test]
+fn merge_conflicting_optional_field_additions_are_both_changed() {
+    let base = tree("a\n");
+    let ours = api::apply_patch(
+        &base,
+        &[serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"ours"}})],
+        None,
+    )
+    .unwrap();
+    let theirs = api::apply_patch(
+        &base,
+        &[serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"theirs"}})],
+        None,
+    )
+    .unwrap();
+    let result = api::merge_tree(&base, &ours, &theirs).unwrap();
+    assert!(matches!(result, MergeResult::Conflicted(conflicts)
+        if conflicts.iter().any(|c| c.reason == MergeConflictReason::BothChanged
+            && c.path == "/children/0/attrs")));
 }
 
 #[test]
@@ -414,7 +464,7 @@ fn json_boundary_exposes_typed_merge_and_source_patches() {
         version: 2,
         source_fingerprint: api::source_fingerprint(source.as_bytes()),
         source_bytes: source.len(),
-        target_tree_fingerprint: String::new(),
+        target_tree_fingerprint: api::tree_fingerprint(&tree("b\n")),
         edits: vec![api::SourceEdit {
             start_byte: 0,
             end_byte: 1,

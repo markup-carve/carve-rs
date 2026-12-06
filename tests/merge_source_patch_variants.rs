@@ -122,7 +122,7 @@ fn independent_nested_and_container_edits_400_variants() {
 }
 
 #[test]
-fn reviewed_sequence_families_300_variants() {
+fn reviewed_sequence_families_400_variants() {
     let writer = api::Carve::default();
     for seed in 0..100 {
         let first = format!("first{seed}");
@@ -131,6 +131,7 @@ fn reviewed_sequence_families_300_variants() {
         check_insert_and_edit(&writer, seed, &first, &second, &third);
         check_untouched_duplicates(&writer, &first, &second, &third);
         check_reorder_and_delete(&first, &second, &third);
+        check_ambiguous_delete_and_insert(&first, &second, &third);
     }
 }
 
@@ -216,6 +217,23 @@ fn check_reorder_and_delete(first: &str, second: &str, third: &str) {
     let base = document(&[first.into(), second.into(), third.into()], "\n");
     let ours = document(&[third.into(), first.into()], "\n");
     let theirs = document(&[first.into(), format!("{second}X"), third.into()], "\n");
+    let result = merge_sources(&base, &ours, &theirs);
+    assert!(matches!(result, MergeResult::Conflicted(conflicts)
+        if conflicts.iter().any(|c| c.path == "/children/1")));
+}
+
+fn check_ambiguous_delete_and_insert(first: &str, second: &str, third: &str) {
+    let base = document(&[first.into(), second.into(), third.into()], "\n");
+    let ours = document(&[first.into(), third.into()], "\n");
+    let theirs = document(
+        &[
+            first.into(),
+            format!("{second}X"),
+            "new".into(),
+            third.into(),
+        ],
+        "\n",
+    );
     let result = merge_sources(&base, &ours, &theirs);
     assert!(matches!(result, MergeResult::Conflicted(conflicts)
         if conflicts.iter().any(|c| c.path == "/children/1")));

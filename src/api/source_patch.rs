@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 /// A half-open byte edit against the original source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SourceEdit {
     /// Inclusive start in the original UTF-8 bytes.
     pub start_byte: usize,
@@ -18,7 +18,7 @@ pub struct SourceEdit {
 
 /// A source-bound, transportable version 2 patch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SourcePatch {
     /// The patch wire version, always 2 when produced here.
     pub version: u8,
@@ -162,6 +162,12 @@ pub fn apply_source_patch(source: &[u8], patch: &SourcePatch) -> Result<Vec<u8>,
     if patch.version != 2 {
         return Err(patch_error("/version", "unsupported-version"));
     }
+    if !valid_fingerprint(&patch.source_fingerprint) {
+        return Err(patch_error("/sourceFingerprint", "invalid-fingerprint"));
+    }
+    if !valid_fingerprint(&patch.target_tree_fingerprint) {
+        return Err(patch_error("/targetTreeFingerprint", "invalid-fingerprint"));
+    }
     if source.len() != patch.source_bytes
         || super::source_fingerprint(source) != patch.source_fingerprint
     {
@@ -204,6 +210,15 @@ pub fn apply_source_patch(source: &[u8], patch: &SourcePatch) -> Result<Vec<u8>,
     }
     output.extend_from_slice(source.get(at..).unwrap_or_default());
     Ok(output)
+}
+
+fn valid_fingerprint(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
 }
 
 /// Applies a patch to text and returns text.
