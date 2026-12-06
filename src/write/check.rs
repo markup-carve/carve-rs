@@ -256,10 +256,18 @@ impl<'t> Check<'t> {
             .constructs
             .iter()
             .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'`'));
+        let bracket_construct = self
+            .constructs
+            .iter()
+            .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'['));
         for (node, at) in self.escapes.clone() {
             let key = (id(node), at);
-            if !reported.contains(&key)
-                && (!tick_construct || text(node).as_bytes().get(at) != Some(&b'`'))
+            let char = text(node).as_bytes().get(at);
+            // C2-W-125: a bracket repair behind a reported `[` repairs its own node, a distinct stretch.
+            let kept = reported.contains(&key)
+                || (tick_construct && char == Some(&b'`'))
+                || (bracket_construct && matches!(char, Some(b'[' | b']')));
+            if !kept
                 && order
                     .get(&id(node))
                     .is_some_and(|position| (*position, at) > first)
@@ -4125,7 +4133,14 @@ fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>)
     {
         let lone = lone_brackets(w, c, e);
         if !lone.is_empty() {
+            // C2-W-125: a lone `[` that opened a bracket construct in the parse still reports its kind (C2-W-088).
+            let opened = c.procedure == RepairProcedure::StageB
+                && stage_b_table::bracket_constructs(a) > stage_b_table::bracket_constructs(e);
             for (n, at, nested) in lone {
+                if opened && text(n).as_bytes().get(at) == Some(&b'[') {
+                    c.constructs.push((n, at));
+                    continue;
+                }
                 c.closers.insert((id(n), at));
                 // A `]` inside a mark ended the note inside that mark: a closer, it gives no kind (C2-W-088).
                 if nested && text(n).as_bytes().get(at) == Some(&b']') {

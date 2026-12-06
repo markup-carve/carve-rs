@@ -7,6 +7,7 @@ use super::{
     has_other_form, id, last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at,
     ty, write_inlines,
 };
+use crate::view::V;
 
 pub(super) fn repair<'t>(
     w: &mut Writer<'t>,
@@ -255,4 +256,18 @@ impl<'t> Repair<'_, 't> {
         change_form(self.check, self.node);
         true
     }
+}
+
+/// The bracket constructs below `node` (C2-W-088).
+pub(super) fn bracket_constructs(node: V<'_>) -> usize {
+    children(node)
+        .iter()
+        .map(|child| {
+            let own = matches!(
+                ty(child),
+                "footnote_ref" | "inline_footnote" | "link" | "span" | "image" | "inline_extension"
+            );
+            usize::from(own) + bracket_constructs(child)
+        })
+        .sum()
 }

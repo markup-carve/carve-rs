@@ -39,15 +39,15 @@ fn nested_pair_braces_outer_form_when_content_can_pair() {
 
 #[test]
 fn span_bracket_kind_reaches_text_after_sibling_spans() {
-    // C2-W-088 keeps the first readback-safe candidate, without a bulk-only
-    // bracket escape on neighboring text when the bare spelling reads back.
+    // carve#7701: once the bare parse reports `[`, every potential `[` opener
+    // of the paragraph takes the bulk escape (C2-W-088), text after the spans included.
     let span = |value| {
         json!({"type": "span", "attrs": {"classes": ["c"]},
         "children": [{"type": "text", "value": value}]})
     };
     supplied(
         &json!([span("["), span("]"), span("["), {"type": "text", "value": "[x]"}]),
-        "[\\[]{.c}[\\]]{.c}[\\[]{.c}[x]\n",
+        "[\\[]{.c}[\\]]{.c}[\\[]{.c}\\[x]\n",
     );
     supplied(
         &json!([span("["), {"type": "text", "value": "a[b]"}]),
@@ -66,7 +66,7 @@ fn span_bracket_kind_reaches_text_after_sibling_spans() {
             {"type": "text", "value": "["}, span("["), span("]"), span("["),
             {"type": "text", "value": "[x]"}
         ]),
-        "[[\\[]{.c}[\\]]{.c}[\\[]{.c}[x]\n",
+        "\\[[\\[]{.c}[\\]]{.c}[\\[]{.c}\\[x]\n",
     );
     supplied(
         &json!([
@@ -74,6 +74,6 @@ fn span_bracket_kind_reaches_text_after_sibling_spans() {
             {"type": "span", "attrs": {"classes": ["d"]}, "children": [span("[")]},
             {"type": "text", "value": "[x]"}
         ]),
-        "*/[\\[]{.c}[\\]]{.c}[[\\[]{.c}]{.d}[x]\n",
+        "*/[\\[]{.c}[\\]]{.c}[[\\[]{.c}]{.d}\\[x]\n",
     );
 }
