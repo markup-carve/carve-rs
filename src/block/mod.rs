@@ -5,6 +5,7 @@ pub mod events;
 pub mod include;
 pub mod line;
 mod open;
+mod plus;
 pub mod shapes;
 pub mod table;
 
@@ -275,6 +276,10 @@ pub struct Parser<'a> {
     prev_blank: bool,
     /// The definition the next indented line may continue (C2-B-083, C2-B-084).
     def_tail: Option<DefTail>,
+    /// The open attachment region of a plus (C2-B-246).
+    region: Option<plus::Region>,
+    /// A marker-line plus whose target is on the next line (C2-B-252).
+    marker_merge: Option<plus::MarkerMerge>,
 }
 
 /// An open definition: its event and, for a link, the tail parts its first
@@ -341,6 +346,8 @@ pub(crate) fn scan_with_frontmatter(src: &Source, allow_frontmatter: bool) -> Bl
         fence_closes: false,
         prev_blank: false,
         def_tail: None,
+        region: None,
+        marker_merge: None,
     };
     let n = src.line_count();
     for i in 0..n {
@@ -373,18 +380,21 @@ impl<'a> Parser<'a> {
         if self.frontmatter(text, s, e, allow_frontmatter) {
             return;
         }
-        let mut walk = self.walk(cur, false);
+        if matches!(self.plus_step(cur, s, e), plus::Step::Done) {
+            return;
+        }
+        let mut walk = self.line_walk(cur, false);
         if walk.cur.is_blank() {
             self.prev_blank = true;
-            let walk = self.walk(cur, true);
+            let walk = self.line_walk(cur, true);
             self.blank_line(&walk, s, e);
             return;
         }
-        if self.metadata_block(&walk, text, s, e, blank_above) {
+        if !self.in_region() && self.metadata_block(&walk, text, s, e, blank_above) {
             return;
         }
         if walk.matched > self.stack.len() {
-            walk = self.walk(cur, false);
+            walk = self.line_walk(cur, false);
         }
         // G-011: a quote owns each non-blank line its mark stands on, up to the line end.
         for c in self.stack.iter_mut().take(walk.matched) {
@@ -699,7 +709,13 @@ impl<'a> Parser<'a> {
             qbase: 0,
             missing_quote: None,
         };
-        for (i, c) in self.stack.iter().enumerate().skip(1) {
+        self.walk_from(&mut w, 1, blank);
+        w
+    }
+
+    /// Continues a walk with the containers from stack index `from`.
+    fn walk_from(&self, w: &mut Walk<'a>, from: usize, blank: bool) {
+        for (i, c) in self.stack.iter().enumerate().skip(from) {
             match &c.kind {
                 Kind::Quote => {
                     let k = w.cur.after_blanks();
@@ -728,7 +744,6 @@ impl<'a> Parser<'a> {
             }
             w.matched = i + 1;
         }
-        w
     }
 
     /// A blank line (C2-B-009, C2-B-032).
