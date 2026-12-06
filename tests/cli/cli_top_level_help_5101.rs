@@ -28,6 +28,7 @@ fn bare_help_lists_supported_commands() {
         "  lint         Check Carve source\n",
         "  fix          Apply lint fixes\n",
         "  flatten      Expand includes\n",
+        "  merge        Merge three Carve documents\n",
         "  region       Report a named region's lines\n",
         "  call         Call the JSON API\n\n",
         "Use carve COMMAND --help for command flags.\n",

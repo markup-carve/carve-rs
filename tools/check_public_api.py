@@ -6,6 +6,9 @@ import sys
 
 # These types are complete by definition or already hide their representation.
 COMPLETE = {
+    'src/api/merge.rs:MergeResult': 'fixed merged or conflicted contract',
+    'src/api/source_patch.rs:SourceEdit': 'fixed version 2 wire edit, constructed by callers',
+    'src/api/source_patch.rs:SourcePatch': 'fixed version 2 wire patch, constructed by callers',
     'src/api/writer.rs:HtmlWriter': 'fixed unit writer',
     'src/api/writer.rs:CarveWriter': 'fixed unit writer',
     'src/api/mod.rs:Tree': 'private representation',

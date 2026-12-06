@@ -23,6 +23,8 @@
 use super::{Carve, EncodeOptions, Entry, Error, Includes, Input, Tree, options::CallOptions};
 use serde_json::{Map, Value, json};
 
+mod merge_source;
+
 /// Runs one request and returns the response JSON text.
 #[must_use]
 pub fn call(request: &str) -> String {
@@ -69,7 +71,9 @@ fn call_in(request: &str, includes: Option<Includes>) -> String {
             if let (Some(limit), Some(m)) = (e.import_limit(), error.as_object_mut()) {
                 m.insert("limit".into(), limit.into());
             }
-            if let (Error::Patch { reason, .. }, Some(m)) = (&e, error.as_object_mut()) {
+            if let (Error::Patch { reason, .. } | Error::SourcePatch { reason, .. }, Some(m)) =
+                (&e, error.as_object_mut())
+            {
                 m.insert("reason".into(), reason.as_str().into());
             }
             if let (Error::Write { diagnostics, .. }, Some(m)) = (&e, error.as_object_mut()) {
@@ -88,6 +92,8 @@ fn lost_tree_number(request: &str, req: Option<&Value>) -> Option<Error> {
         None => &["/tree", "/a", "/b"],
         Some(Some("diffTree")) => &["/a", "/b"],
         Some(Some("applyPatch")) => &["/tree", "/patch"],
+        Some(Some("mergeTree")) => &["/base", "/ours", "/theirs"],
+        Some(Some("createSourcePatch")) => &["/snapshot/tree", "/targetTree"],
         Some(Some(
             "render"
             | "renderWithDiagnostics"
@@ -184,6 +190,9 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         "render" | "renderWithDiagnostics" | "renderView" => render_call(host, name, req, &opts),
         "lint" => lint_call(req, &opts),
         "format" | "formatWithDiagnostics" => format_call(host, name, req, &opts),
+        "mergeTree" | "createSourcePatch" | "applySourcePatch" | "formatSourcePatch" => {
+            merge_source::call(host, name, req, &opts)
+        }
         "write" | "writeWithDiagnostics" => write_call(host, req, &opts),
         "importDocument" => import_call(host, req, &opts),
         "migrateTree" => migrate_call(req),

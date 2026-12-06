@@ -11,17 +11,18 @@ pub(crate) fn stages(call: &str) -> Option<&'static [&'static str]> {
     Some(match call {
         "parse" | "parseWithDiagnostics" | "parseWithLayout" => &["parse", "resolve"],
         "render" | "renderWithDiagnostics" | "renderView" => &["parse", "resolve", "render"],
-        "format" | "formatWithDiagnostics" => &["format", "parse"],
+        "format" | "formatWithDiagnostics" | "formatSourcePatch" => &["format", "parse"],
         "write" | "writeWithDiagnostics" => &["format"],
         "lint" => &["lint", "parse"],
         "importDocument" => &["import"],
-        "decodeTree" | "validateTree" => &["tree"],
+        "decodeTree" | "validateTree" | "mergeTree" | "createSourcePatch" => &["tree"],
         "includeDependencies"
         | "encodeTree"
         | "encodeEnvelope"
         | "migrateTree"
         | "diffTree"
         | "applyPatch"
+        | "applySourcePatch"
         | "sourceFingerprint"
         | "treeFingerprint"
         | "positionOf" => &[],

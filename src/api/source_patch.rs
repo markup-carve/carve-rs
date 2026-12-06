@@ -1,0 +1,657 @@
+//! Version 2 byte patches for a parsed Carve source (C2-T-066 to C2-T-069).
+
+use super::{Carve, Error, FormatOptions, Input, Options, ParsedLayout, Tree, WriteOptions};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+/// A half-open byte edit against the original source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SourceEdit {
+    /// Inclusive start in the original UTF-8 bytes.
+    pub start_byte: usize,
+    /// Exclusive end in the original UTF-8 bytes.
+    pub end_byte: usize,
+    /// UTF-8 replacement text.
+    pub replacement: String,
+}
+
+/// A source-bound, transportable version 2 patch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SourcePatch {
+    /// The patch wire version, always 2 when produced here.
+    pub version: u8,
+    /// SHA-256 of the original source bytes.
+    pub source_fingerprint: String,
+    /// Length of the original source in bytes.
+    pub source_bytes: usize,
+    /// SHA-256 of the requested target tree.
+    pub target_tree_fingerprint: String,
+    /// Ordered, disjoint edits.
+    pub edits: Vec<SourceEdit>,
+}
+
+/// An atomic refusal from the source patch planner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct SourcePatchDiagnostic {
+    /// Machine-readable diagnostic code.
+    pub code: String,
+    /// Pointer into the requested tree.
+    pub path: String,
+    /// Optional beginning of a source island.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_byte: Option<usize>,
+    /// Optional end of a source island.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_byte: Option<usize>,
+    /// Human-readable reason.
+    pub message: String,
+}
+
+/// A patch is returned only after full readback has passed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum SourcePatchResult {
+    /// The patch was verified and is applicable.
+    Ready {
+        /// The complete patch.
+        patch: SourcePatch,
+        /// Parse and format diagnostics retained with the result.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        diagnostics: Vec<SourcePatchDiagnostic>,
+    },
+    /// No edit may be applied.
+    Unresolved {
+        /// Ordered refusal diagnostics.
+        diagnostics: Vec<SourcePatchDiagnostic>,
+    },
+}
+
+/// The source and parse facts of the same bytes. Its fields are private so a
+/// caller cannot combine a tree and layout from different parses.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct SourceSnapshot {
+    source: Vec<u8>,
+    parsed: ParsedLayout,
+    options: Options,
+}
+
+impl SourceSnapshot {
+    /// Parses one source with its layout and retains the exact input bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a parse error for invalid source.
+    pub fn parse(source: impl AsRef<[u8]>, options: &Options) -> Result<Self, Error> {
+        let source = source.as_ref().to_vec();
+        let mut positional = options.clone();
+        positional.positions = true;
+        let parsed = super::parse_with_layout(Input::Bytes(&source), &positional)?;
+        Ok(Self {
+            source,
+            parsed,
+            options: options.clone(),
+        })
+    }
+
+    /// Accepts a host-retained parse, checking that its layout and semantic
+    /// tree describe the supplied bytes. Host identity may have been added.
+    ///
+    /// # Errors
+    ///
+    /// Returns a parse or layout error when the supplied facts disagree.
+    pub fn from_parts(
+        source: impl AsRef<[u8]>,
+        parsed: ParsedLayout,
+        options: &Options,
+    ) -> Result<Self, Error> {
+        let fresh = Self::parse(source, options)?;
+        super::validate_layout(&parsed.layout)?;
+        if parsed.layout != fresh.parsed.layout
+            || !super::merge::same_readback(&parsed.tree, &fresh.parsed.tree)?
+        {
+            return Err(Error::Layout {
+                path: String::new(),
+                reason: "the layout does not describe this source and tree".into(),
+            });
+        }
+        Ok(Self {
+            source: fresh.source,
+            parsed,
+            options: options.clone(),
+        })
+    }
+
+    #[must_use]
+    /// The exact bytes supplied to the parse.
+    pub fn source(&self) -> &[u8] {
+        &self.source
+    }
+
+    #[must_use]
+    /// The tree read from those bytes.
+    pub fn tree(&self) -> &Tree {
+        &self.parsed.tree
+    }
+
+    #[must_use]
+    /// The parse with its source layout and diagnostics.
+    pub fn parsed_layout(&self) -> &ParsedLayout {
+        &self.parsed
+    }
+}
+
+fn patch_error(path: impl Into<String>, reason: &'static str) -> Error {
+    Error::SourcePatch {
+        path: path.into(),
+        reason: reason.into(),
+    }
+}
+
+/// Applies a patch to raw bytes without parsing or normalization.
+///
+/// # Errors
+///
+/// Returns `CarveSourcePatchError` for a stale source or malformed edit.
+pub fn apply_source_patch(source: &[u8], patch: &SourcePatch) -> Result<Vec<u8>, Error> {
+    if patch.version != 2 {
+        return Err(patch_error("/version", "unsupported-version"));
+    }
+    if !valid_fingerprint(&patch.source_fingerprint) {
+        return Err(patch_error("/sourceFingerprint", "invalid-fingerprint"));
+    }
+    if !valid_fingerprint(&patch.target_tree_fingerprint) {
+        return Err(patch_error("/targetTreeFingerprint", "invalid-fingerprint"));
+    }
+    if source.len() != patch.source_bytes
+        || super::source_fingerprint(source) != patch.source_fingerprint
+    {
+        return Err(patch_error("", "stale-source"));
+    }
+    let mut at = 0;
+    let mut output = Vec::with_capacity(source.len());
+    let mut last_insert = None;
+    let boundaries = byte_boundaries(source);
+    for (index, edit) in patch.edits.iter().enumerate() {
+        let path = format!("/edits/{index}");
+        if edit.start_byte < at || last_insert == Some(edit.start_byte) {
+            return Err(patch_error(
+                format!("{path}/startByte"),
+                "out-of-order-or-overlap",
+            ));
+        }
+        if edit.end_byte < edit.start_byte || edit.end_byte > source.len() {
+            return Err(patch_error(format!("{path}/endByte"), "out-of-bounds"));
+        }
+        if !boundaries.get(edit.start_byte).copied().unwrap_or(false) {
+            return Err(patch_error(
+                format!("{path}/startByte"),
+                "invalid-utf8-boundary",
+            ));
+        }
+        if !boundaries.get(edit.end_byte).copied().unwrap_or(false) {
+            return Err(patch_error(
+                format!("{path}/endByte"),
+                "invalid-utf8-boundary",
+            ));
+        }
+        let unchanged = source
+            .get(at..edit.start_byte)
+            .ok_or_else(|| patch_error(&path, "out-of-bounds"))?;
+        output.extend_from_slice(unchanged);
+        output.extend_from_slice(edit.replacement.as_bytes());
+        at = edit.end_byte;
+        last_insert = (edit.start_byte == edit.end_byte).then_some(edit.start_byte);
+    }
+    output.extend_from_slice(source.get(at..).unwrap_or_default());
+    Ok(output)
+}
+
+fn valid_fingerprint(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
+/// Applies a patch to text and returns text.
+///
+/// # Errors
+///
+/// Returns `CarveSourcePatchError` for a stale source or malformed edit.
+pub fn apply_source_patch_text(source: &str, patch: &SourcePatch) -> Result<String, Error> {
+    String::from_utf8(apply_source_patch(source.as_bytes(), patch)?)
+        .map_err(|_| patch_error("", "invalid-text-output"))
+}
+
+fn utf8_boundary(source: &[u8], at: usize) -> bool {
+    at == source.len() || source.get(at).is_some_and(|byte| byte & 0xc0 != 0x80)
+}
+
+fn byte_boundaries(source: &[u8]) -> Vec<bool> {
+    let mut valid = vec![true; source.len() + 1];
+    let mut at = 0;
+    while at < source.len() {
+        let width = match source.get(at).copied().unwrap_or_default() {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => 1,
+        };
+        if width > 1
+            && source
+                .get(at..at + width)
+                .is_some_and(|unit| std::str::from_utf8(unit).is_ok())
+        {
+            if let Some(interior) = valid.get_mut(at + 1..at + width) {
+                interior.fill(false);
+            }
+            at += width;
+        } else {
+            at += 1;
+        }
+    }
+    valid
+}
+
+fn unresolved(code: &str, message: impl Into<String>) -> SourcePatchResult {
+    SourcePatchResult::Unresolved {
+        diagnostics: vec![SourcePatchDiagnostic {
+            code: code.into(),
+            path: String::new(),
+            start_byte: None,
+            end_byte: None,
+            message: message.into(),
+        }],
+    }
+}
+
+fn record_diagnostics(entries: &[super::Entry]) -> Vec<SourcePatchDiagnostic> {
+    entries
+        .iter()
+        .map(|entry| SourcePatchDiagnostic {
+            code: entry.code.to_string(),
+            path: entry.path.clone().unwrap_or_default(),
+            start_byte: entry.range.as_ref().map(|range| range.start_offset),
+            end_byte: entry.range.as_ref().map(|range| range.end_offset),
+            message: entry.message.clone(),
+        })
+        .collect()
+}
+
+fn make_patch(source: &[u8], target_tree: &Tree, output: &[u8]) -> SourcePatch {
+    SourcePatch {
+        version: 2,
+        source_fingerprint: super::source_fingerprint(source),
+        source_bytes: source.len(),
+        target_tree_fingerprint: super::tree_fingerprint(target_tree),
+        edits: line_edits(source, output),
+    }
+}
+
+fn patch_with_edits(source: &[u8], target: &Tree, edits: Vec<SourceEdit>) -> SourcePatch {
+    SourcePatch {
+        version: 2,
+        source_fingerprint: super::source_fingerprint(source),
+        source_bytes: source.len(),
+        target_tree_fingerprint: super::tree_fingerprint(target),
+        edits,
+    }
+}
+
+/// Plans a source edit and verifies its entire result by reparsing.
+///
+/// # Errors
+///
+/// Returns a tree, parse, or write error when a required input is invalid.
+pub fn create_source_patch(
+    snapshot: &SourceSnapshot,
+    target: &Tree,
+) -> Result<SourcePatchResult, Error> {
+    super::validate_tree(&snapshot.parsed.tree)?;
+    super::validate_tree(target)?;
+    if super::merge::same_readback(&snapshot.parsed.tree, target)? {
+        return Ok(SourcePatchResult::Ready {
+            patch: make_patch(&snapshot.source, target, &snapshot.source),
+            diagnostics: Vec::new(),
+        });
+    }
+    let written = match write_target(target)? {
+        Ok(written) => written,
+        Err(unresolved) => return Ok(unresolved),
+    };
+    if let Some(edits) = leaf_edits(snapshot, target)
+        && let Some(patch) = verified_patch(snapshot, target, edits)?
+    {
+        return Ok(SourcePatchResult::Ready {
+            patch,
+            diagnostics: Vec::new(),
+        });
+    }
+    let Some(edits) = root_edits(snapshot, &written)? else {
+        return Ok(unresolved(
+            "unsafe-island",
+            "a changed node has no safe source island",
+        ));
+    };
+    let Some(patch) = verified_patch(snapshot, target, edits)? else {
+        return Ok(unresolved(
+            "readback-mismatch",
+            "the candidate does not read back as the target tree",
+        ));
+    };
+    Ok(SourcePatchResult::Ready {
+        patch,
+        diagnostics: Vec::new(),
+    })
+}
+
+fn write_target(target: &Tree) -> Result<Result<String, SourcePatchResult>, Error> {
+    match Carve::default().write(target, &WriteOptions::default()) {
+        Ok(text) => Ok(Ok(text)),
+        Err(Error::Write {
+            message,
+            diagnostics,
+            ..
+        }) => {
+            let diagnostics = record_diagnostics(&diagnostics);
+            let result = if diagnostics.is_empty() {
+                unresolved("writer-refused", message)
+            } else {
+                SourcePatchResult::Unresolved { diagnostics }
+            };
+            Ok(Err(result))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn verified_patch(
+    snapshot: &SourceSnapshot,
+    target: &Tree,
+    edits: Vec<SourceEdit>,
+) -> Result<Option<SourcePatch>, Error> {
+    let patch = patch_with_edits(&snapshot.source, target, edits);
+    let Ok(candidate) = apply_source_patch(&snapshot.source, &patch) else {
+        return Ok(None);
+    };
+    let parsed = super::parse(Input::Bytes(&candidate), &snapshot.options)?;
+    Ok(super::merge::same_readback(&parsed, target)?.then_some(patch))
+}
+
+fn leaf_edits(snapshot: &SourceSnapshot, target: &Tree) -> Option<Vec<SourceEdit>> {
+    let old = &snapshot.parsed.tree.document().children;
+    let new = &target.document().children;
+    if old.len() != new.len() {
+        return None;
+    }
+    let mut edits = Vec::new();
+    for (old, new) in old.iter().zip(new.iter()) {
+        if !leaf_node_edits(old, new, 0, &mut edits) {
+            return None;
+        }
+    }
+    if edits.windows(2).any(|pair| {
+        pair.first()
+            .zip(pair.get(1))
+            .is_some_and(|(a, b)| a.end_byte > b.start_byte)
+    }) {
+        return None;
+    }
+    Some(edits)
+}
+
+fn leaf_node_edits(
+    old: &crate::ast::owned::Node,
+    new: &crate::ast::owned::Node,
+    depth: usize,
+    edits: &mut Vec<SourceEdit>,
+) -> bool {
+    if depth > crate::resolve::WALK_CAP {
+        return false;
+    }
+    if same_node_without_position(old, new) {
+        return true;
+    }
+    if let (crate::ast::owned::Node::Text(before), crate::ast::owned::Node::Text(after)) =
+        (old, new)
+    {
+        return text_leaf_edit(before, after, edits);
+    }
+    let (Some(a), Some(b)) = (old.children(), new.children()) else {
+        return false;
+    };
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut neutral = new.clone();
+    let Some(children) = neutral.children_mut() else {
+        return false;
+    };
+    *children = a.clone();
+    if !same_node_without_position(old, &neutral) {
+        return false;
+    }
+    a.iter()
+        .zip(b.iter())
+        .all(|(old, new)| leaf_node_edits(old, new, depth + 1, edits))
+}
+
+fn text_leaf_edit(
+    before: &crate::ast::owned::Text,
+    after: &crate::ast::owned::Text,
+    edits: &mut Vec<SourceEdit>,
+) -> bool {
+    if before
+        .segments
+        .as_ref()
+        .is_some_and(|segments| segments.len() > 1)
+    {
+        return false;
+    }
+    let mut neutral = after.clone();
+    neutral.value = before.value.clone();
+    neutral.pos = before.pos;
+    neutral.segments.clone_from(&before.segments);
+    if neutral != *before {
+        return false;
+    }
+    let Some(pos) = before.pos else {
+        return false;
+    };
+    edits.push(SourceEdit {
+        start_byte: pos.start(),
+        end_byte: pos.end(),
+        replacement: after.value.to_string(),
+    });
+    true
+}
+
+/// A byte patch whose application equals the formatter output.
+///
+/// # Errors
+///
+/// Returns a parse or format error when input cannot be processed.
+pub fn format_source_patch(
+    source: &[u8],
+    options: &FormatOptions,
+) -> Result<SourcePatchResult, Error> {
+    let host = Carve::default();
+    let (parse_host, prepared) = host.prepare_format(options.clone())?;
+    let written = host.format_with_diagnostics(Input::Bytes(source), options)?;
+    let diagnostics = record_diagnostics(&written.diagnostics);
+    if crate::write::has_loss(&written.diagnostics) {
+        return Ok(SourcePatchResult::Unresolved { diagnostics });
+    }
+    let target = parse_host.parse(Input::Text(&written.output), &prepared.parse_options())?;
+    Ok(SourcePatchResult::Ready {
+        patch: make_patch(source, &target, written.output.as_bytes()),
+        diagnostics,
+    })
+}
+
+fn same_node_without_position(a: &crate::ast::owned::Node, b: &crate::ast::owned::Node) -> bool {
+    let mut a = a.clone();
+    let mut b = b.clone();
+    super::clear_node_positions(&mut a);
+    super::clear_node_positions(&mut b);
+    a == b
+}
+
+fn root_edits(snapshot: &SourceSnapshot, written: &str) -> Result<Option<Vec<SourceEdit>>, Error> {
+    let reparsed = super::parse(Input::Text(written), &Options::default())?;
+    let old = &snapshot.parsed.tree.document().children;
+    let new = &reparsed.document().children;
+    if old.len() != new.len() {
+        let Ok(original) = Carve::default().write(&snapshot.parsed.tree, &WriteOptions::default())
+        else {
+            return Ok(None);
+        };
+        if !canonical_or_empty_source(&snapshot.source, original.as_bytes()) {
+            return Ok(None);
+        }
+        let edits = line_edits(&snapshot.source, written.as_bytes());
+        if replaces_whole_nonempty_source(&edits, snapshot.source.len()) {
+            return Ok(None);
+        }
+        return Ok(Some(edits));
+    }
+    let mut edits = Vec::new();
+    for (old, new) in old.iter().zip(new.iter()) {
+        if same_node_without_position(old, new) {
+            continue;
+        }
+        let (Some(a), Some(b)) = (old.pos(), new.pos()) else {
+            return Ok(None);
+        };
+        let (start, end) = (a.start(), a.end());
+        let (next_start, next_end) = (b.start(), b.end());
+        let Some(before) = snapshot.source.get(start..end) else {
+            return Ok(None);
+        };
+        let Some(after) = written.as_bytes().get(next_start..next_end) else {
+            return Ok(None);
+        };
+        if !utf8_boundary(&snapshot.source, start) || !utf8_boundary(&snapshot.source, end) {
+            return Ok(None);
+        }
+        for mut edit in line_edits(before, after) {
+            edit.start_byte += start;
+            edit.end_byte += start;
+            edits.push(edit);
+        }
+    }
+    Ok(Some(edits))
+}
+
+fn replaces_whole_nonempty_source(edits: &[SourceEdit], source_len: usize) -> bool {
+    source_len > 0
+        && edits
+            .iter()
+            .any(|edit| edit.start_byte == 0 && edit.end_byte == source_len)
+}
+
+fn canonical_or_empty_source(source: &[u8], canonical: &[u8]) -> bool {
+    source.is_empty() || source == canonical
+}
+
+/// Unique unchanged lines anchor separate byte islands. If there are no
+/// anchors, a single narrowed edit is safer than quadratic sequence search.
+fn line_edits(before: &[u8], after: &[u8]) -> Vec<SourceEdit> {
+    if before == after {
+        return Vec::new();
+    }
+    let left = lines(before);
+    let right = lines(after);
+    let mut positions = HashMap::<&[u8], (usize, usize)>::new();
+    for &(start, end) in &left {
+        let Some(line) = before.get(start..end) else {
+            continue;
+        };
+        let entry = positions.entry(line).or_insert((start, 0));
+        entry.1 += 1;
+    }
+    let mut anchors = Vec::new();
+    let mut previous = 0;
+    for &(start, end) in &right {
+        let Some(line) = after.get(start..end) else {
+            continue;
+        };
+        if let Some(&(old, 1)) = positions.get(line)
+            && old >= previous
+            && before.get(old..).is_some_and(|tail| tail.starts_with(line))
+        {
+            anchors.push((old, old + end - start, start, end));
+            previous = old + end - start;
+        }
+    }
+    let mut edits = Vec::new();
+    let (mut a, mut b) = (0, 0);
+    for (old_start, old_end, new_start, new_end) in anchors {
+        if old_start > a || new_start > b {
+            push_narrowed(before, after, a, old_start, b, new_start, &mut edits);
+        }
+        a = old_end;
+        b = new_end;
+    }
+    if a < before.len() || b < after.len() {
+        push_narrowed(before, after, a, before.len(), b, after.len(), &mut edits);
+    }
+    edits
+}
+
+fn lines(bytes: &[u8]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (at, &byte) in bytes.iter().enumerate() {
+        if byte == b'\n' {
+            out.push((start, at + 1));
+            start = at + 1;
+        }
+    }
+    if start < bytes.len() {
+        out.push((start, bytes.len()));
+    }
+    out
+}
+
+fn push_narrowed(
+    before: &[u8],
+    after: &[u8],
+    mut a: usize,
+    mut ae: usize,
+    mut b: usize,
+    mut be: usize,
+    edits: &mut Vec<SourceEdit>,
+) {
+    while a < ae && b < be && before.get(a) == after.get(b) {
+        a += 1;
+        b += 1;
+    }
+    while a < ae && b < be && before.get(ae - 1) == after.get(be - 1) {
+        ae -= 1;
+        be -= 1;
+    }
+    while !utf8_boundary(before, a) && a > 0 {
+        a -= 1;
+        b -= 1;
+    }
+    while !utf8_boundary(before, ae) && ae < before.len() {
+        ae += 1;
+        be += 1;
+    }
+    if a != ae || b != be {
+        edits.push(SourceEdit {
+            start_byte: a,
+            end_byte: ae,
+            replacement: String::from_utf8_lossy(after.get(b..be).unwrap_or_default()).into_owned(),
+        });
+    }
+}
