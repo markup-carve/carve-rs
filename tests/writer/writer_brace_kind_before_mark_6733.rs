@@ -1,5 +1,5 @@
-//! carve#6733, carve#6559 shape 2: with kind `{` reported, the first `{` of every text `{` run takes the backslash
-//! whatever mark follows it, and the escape stays (C2-W-088, C2-W-091).
+//! Stage B of carve#6579 keeps the bare source when it already reads back; an earlier
+//! escaped brace does not force a kind escape on a later text brace.
 
 use carve::api::{Carve, FormatOptions, Options};
 
@@ -22,18 +22,18 @@ fn semantic_tree(tree: &carve::api::Tree) -> serde_json::Value {
 }
 
 #[test]
-fn a_text_brace_before_a_strong_or_emphasis_mark_keeps_the_kind_escape() {
+fn a_text_brace_before_a_strong_or_emphasis_mark_keeps_the_bare_source() {
     let carve = Carve::new();
     let opts = FormatOptions::default();
     for (source, expected) in [
         (
             "1. \\`^{/\\`c`c`\\{a}\\` {**}/}\n",
-            "1. \\`^/\\`c`c`\\{a}\\` \\{**}/\n",
+            "1. \\`^{/\\`c`c`\\{a}\\` {**}/}\n",
         ),
-        ("`c`\\{a} {*x\n", "`c`\\{a} \\{*x\n"),
-        ("`c`\\{a} {/x\n", "`c`\\{a} \\{/x\n"),
-        ("`c`\\{a}{**x\n", "`c`\\{a}\\{**x\n"),
-        ("> `c`\\{a} x{/y\n", "> `c`\\{a} x\\{/y\n"),
+        ("`c`\\{a} {*x\n", "`c`\\{a} {*x\n"),
+        ("`c`\\{a} {/x\n", "`c`\\{a} {/x\n"),
+        ("`c`\\{a}{**x\n", "`c`\\{a}{**x\n"),
+        ("> `c`\\{a} x{/y\n", "> `c`\\{a} x{/y\n"),
     ] {
         let written = carve.format_with_diagnostics(source, &opts).unwrap();
         assert_eq!(written.output, expected, "{source:?}");

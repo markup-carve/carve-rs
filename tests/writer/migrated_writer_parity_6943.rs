@@ -73,7 +73,7 @@ fn reported_star_kind_keeps_the_star_after_a_soft_break() {
         (vec![list], "- {*{/\\*/\n  /\\*/}*}\n"),
         (
             vec![referenced, definition],
-            "{*{/\\*/\n/*/}*} [k][]\n\n[k]: /u\n",
+            "{*{/\\*/\n/\\*/}*} [k][]\n\n[k]: /u\n",
         ),
     ] {
         let document = json!({"type":"document","astVersion":"2.0","children":blocks});

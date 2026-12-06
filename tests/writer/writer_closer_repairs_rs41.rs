@@ -35,7 +35,7 @@ fn nothing_behind_a_content_that_ended_early_asks_for_an_escape() {
 
 #[test]
 fn a_closer_repair_gives_no_kind_in_the_group_rounds() {
-    check("- \\{^{^^{^^}^^}^}\n", "- \\{^{^^\\{^\\^}^^}^}\n");
+    check("- \\{^{^^{^^}^^}^}\n", "- \\{^{^^{^^}^^}^}\n");
     // Without the closer kinds a node is lost, so the group is written again with them (C2-W-005).
     check(
         "{^{^^}{,^{^[,}^}{^]\\{}[^}^}\n",

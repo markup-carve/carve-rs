@@ -123,10 +123,10 @@ impl<'t> StageB<'_, 't, '_> {
             self.w.blank_first = true;
         }
         self.first &= !self.w.blank_first;
-        move_case_eight_openers(&mut bare);
         let original = SavedGroup::new(self.w, self.group);
         let original_losses = self.w.sp.losses.len();
-        super::check::seed_text_note_closers(self.w, self.group);
+        let case_eight = super::check::seed_text_note_closers(self.w, self.group) > 0;
+        move_case_eight_openers(&mut bare, case_eight);
         let choices = self.prepare(&mut bare);
         self.write();
         if !self.may_parse() {
@@ -140,6 +140,7 @@ impl<'t> StageB<'_, 't, '_> {
     }
 
     fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {
+        bare.drop_repairs_behind_constructs(self.group);
         if !bare.constructs.is_empty() {
             for (node, at) in bare.behind.clone() {
                 bare.drop_escapes(node, at);
@@ -159,8 +160,18 @@ impl<'t> StageB<'_, 't, '_> {
         repair_before_siblings(self.w, bare, self.group);
         escape_comment_text(self.w, bare, self.group);
         mark_reported_line_kinds(self.w, bare, self.group);
-        let choices = Choices {
-            direct: bare.escapes.clone(),
+        let reported: HashSet<_> = bare
+            .constructs
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        let mut choices = Choices {
+            direct: bare
+                .escapes
+                .iter()
+                .filter(|(node, at)| !reported.contains(&(id(*node), *at)))
+                .copied()
+                .collect(),
             reported: bare.constructs.clone(),
         };
         let kinds: HashSet<_> = choices
@@ -178,6 +189,15 @@ impl<'t> StageB<'_, 't, '_> {
             }
         }
         escape_kinds(self.w, bare, self.group);
+        let active: HashSet<_> = bare
+            .escapes
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        choices.direct.retain(|(node, at)| {
+            !matches!(text(*node).as_bytes().get(*at).copied(), Some(b'#' | b'%'))
+                || active.contains(&(id(*node), *at))
+        });
         repair_bracket_content(self.w, bare, self.group);
         repair_nested_closers(self.w, bare, self.group);
         apply_candidate(self.w, bare);
@@ -271,11 +291,6 @@ impl<'t> StageB<'_, 't, '_> {
                 self.w.add_form(id(*node));
             }
         }
-        for node in &verified.forms {
-            if !repaired_bracket_below(verified, *node) {
-                self.w.add_form(id(*node));
-            }
-        }
         drop_case_eight_carets(self.w, self.group);
     }
 }
@@ -344,8 +359,8 @@ fn initial_blank(
         && bare.constructs.is_empty()
 }
 
-fn move_case_eight_openers(check: &mut Check<'_>) {
-    if check.early_closers == 0 {
+fn move_case_eight_openers(check: &mut Check<'_>, case_eight: bool) {
+    if check.early_closers == 0 && !case_eight {
         return;
     }
     let moved: HashSet<_> = check

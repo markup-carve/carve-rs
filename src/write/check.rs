@@ -205,6 +205,73 @@ impl<'t> Check<'t> {
         while self.drop_escape(node, at) {}
     }
 
+    /// Repairs after an unheld opener were inferred from a parse that still holds
+    /// that opener. Let the verified comparison request them again if they remain.
+    pub fn drop_repairs_behind_constructs(&mut self, group: Arr<'t>) {
+        if self.constructs.is_empty() || self.escapes.is_empty() {
+            return;
+        }
+        let mut order = HashMap::new();
+        let mut stack: Vec<_> = group.iter().rev().collect();
+        while let Some(node) = stack.pop() {
+            if ty(node) == "text" {
+                order.insert(id(node), order.len());
+                continue;
+            }
+            let mut next = Vec::new();
+            super::node::for_each_slot(node, false, &mut |slot, _, _| next.extend(slot.iter()));
+            stack.extend(next.into_iter().rev());
+        }
+        let first = self
+            .constructs
+            .iter()
+            .filter_map(|(node, at)| order.get(&id(*node)).map(|position| (*position, *at)))
+            .min();
+        let Some(first) = first else { return };
+        let reported: HashSet<_> = self
+            .constructs
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        for (node, at) in self.escapes.clone() {
+            let key = (id(node), at);
+            if !reported.contains(&key)
+                && order
+                    .get(&id(node))
+                    .is_some_and(|position| (*position, at) > first)
+            {
+                self.drop_escapes(key.0, at);
+            }
+        }
+    }
+
+    /// Repair a name that consumes following text before an earlier literal brace.
+    fn repair_name_tail(&mut self, w: &Writer<'t>, es: &[N<'t>], i: usize) -> bool {
+        let Some(node) = es.get(i).copied() else {
+            return false;
+        };
+        matches!(ty(node), "tag" | "mention")
+            && text_at(es, i + 1).is_some_and(|next| reads_on(node, next))
+            && escape_after(w, self, es, i)
+    }
+
+    fn preflight_respell(&mut self, w: &Writer<'t>, es: &[N<'t>], i: usize) -> Option<bool> {
+        let node = es.get(i).copied()?;
+        if lost_or_split(w, node) {
+            return Some(false);
+        }
+        self.repair_name_tail(w, es, i).then_some(true)
+    }
+
+    fn repair_note_or_tail(&mut self, w: &Writer<'t>, es: &[N<'t>], i: usize) -> bool {
+        let Some(node) = es.get(i).copied() else {
+            return false;
+        };
+        (text_at(es, i + 1).is_some_and(|next| text(next).starts_with(']'))
+            && escape_text_note(w, self, es.get(..i).unwrap_or(&[])))
+            || (ty(node) != "span" && escape_after(w, self, es, i))
+    }
+
     /// Whether `escapes` holds an escape in the node `node`.
     fn escapes_in(&self, node: usize) -> bool {
         self.escaped.contains_key(&node)
@@ -804,11 +871,7 @@ fn respell_step<'t>(
         5 => escape_across_closer(w, c, es, i),
         6 | 13 => escape_inside(w, c, es, i),
         7 => escape_closer_before_brace(w, c, es, i),
-        8 => {
-            (text_at(es, i + 1).is_some_and(|n| text(n).starts_with(']'))
-                && escape_text_note(w, c, es.get(..i).unwrap_or(&[])))
-                || escape_after(w, c, es, i)
-        }
+        8 => c.repair_note_or_tail(w, es, i),
         9 => escape_content_line(w, c, e),
         18 => escape_attribute_key(w, c, es.get(i..).unwrap_or(&[])),
         _ => late_respell_step(w, c, es.get(..i).unwrap_or(&[]), e, step, attempt),
@@ -879,8 +942,8 @@ fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
 /// The node `es[i]` did not read back: the ways to make it form are tried one per round.
 fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
     let Some(&e) = es.get(i) else { return false };
-    if lost_or_split(w, e) {
-        return false;
+    if let Some(result) = c.preflight_respell(w, es, i) {
+        return result;
     }
     let mut attempt = take_attempt(w, id(e));
     let before = c.escapes.len();
@@ -1078,7 +1141,7 @@ fn scan_lone_brackets<'t>(w: &Writer<'_>, c: &Check<'_>, e: N<'t>) -> Vec<(N<'t>
     lone
 }
 
-pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
+pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {
     let mut found = Vec::new();
     let mut links = Vec::new();
     let mut pending: Vec<N<'t>> = group.iter().collect();
@@ -1088,10 +1151,12 @@ pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
             pending.extend(kids.iter());
         });
     }
+    let count = found.len();
     for (n, at) in found {
         w.add_escape(n, at);
     }
     w.case_eight_links.extend(links.into_iter().map(id));
+    count
 }
 
 /// Whether a link below `doc` has text that starts with a caret.
@@ -2566,6 +2631,7 @@ fn early_note_closer<'t>(
 }
 
 /// Whether a link below `doc` has text that starts with a caret.
+#[cfg(test)]
 pub fn holds_caret_link(doc: V<'_>) -> bool {
     // An arena tree is walked through its typed slots: the generic slot walk costs a share of every `fmt`.
     let typed = match doc {
@@ -2585,6 +2651,7 @@ pub fn holds_caret_link(doc: V<'_>) -> bool {
 
 /// [`super::inline::leading_caret`] of every link below `n`, on the typed tree; `None` where no caret link was
 /// found and a JSON slot (a citation locator, extension slots) holds nodes the typed children do not reach.
+#[cfg(test)]
 fn typed_caret_link(n: &crate::ast::Node<'_>) -> Option<bool> {
     use crate::ast::Node;
     match n {
@@ -2612,12 +2679,14 @@ fn typed_caret_link(n: &crate::ast::Node<'_>) -> Option<bool> {
 }
 
 /// [`super::inline::leading_caret`] of a link holding `kids`.
+#[cfg(test)]
 fn caret_text(kids: &[crate::ast::Node<'_>]) -> bool {
     matches!(kids.first(), Some(crate::ast::Node::Text(t)) if t.value.strip_prefix('^').is_some_and(|rest| {
         rest.chars().next().map_or(kids.len() == 1, char::is_whitespace)
     }))
 }
 
+#[cfg(test)]
 fn typed_caret_links<'a>(nodes: impl Iterator<Item = &'a crate::ast::Node<'a>>) -> Option<bool> {
     let mut json = false;
     for n in nodes {

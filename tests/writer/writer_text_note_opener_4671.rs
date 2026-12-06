@@ -71,9 +71,9 @@ fn an_empty_reference_the_first_round_escaped_keeps_its_backslash() {
         fmt("^[^[[^]\\[]\n"),
         ("^\\[^\\[\\[^]\\[]\n".to_string(), Vec::new())
     );
-    // Read bare, the `^\[` here closes as a note, so the `[^]` inside opens nothing.
+    // Stage B keeps the authored bracket escape when its candidate reads back.
     assert_eq!(
         fmt("^\\[x \\[^]]\n"),
-        ("^\\[x [^]]\n".to_string(), Vec::new())
+        ("^\\[x \\[^]]\n".to_string(), Vec::new())
     );
 }
