@@ -2,6 +2,7 @@
 
 use super::{Entry, Error, Options, Tree, TreeReadOptions};
 use crate::ast::owned::{Attrs, Node, Table, TableCell, TableColumn, TableRow};
+use crate::ast::{TableColumnAlign, TableColumnResolvedAlign};
 use serde::Serialize;
 
 /// The four output formats in the normative table matrix.
@@ -455,41 +456,51 @@ impl TableWalker {
             .count();
         let mut rows_seen = 0;
         for (index, group) in table.children.iter().enumerate() {
-            let at = format!("{path}/children/{index}");
-            let rows = group.children();
-            let has_rows =
-                rows.is_some_and(|items| items.iter().any(|row| matches!(row, Node::TableRow(_))));
-            if self.target == PreservationTarget::Html
-                && !has_rows
-                && !matches!(group, Node::Comment(_))
-            {
-                self.finding(&at, TableFeature::GroupPartition, TableReason::Omitted);
-            } else if self.target != PreservationTarget::Html
-                && !matches!(group, Node::Comment(_))
-                && (groups > 1 || !matches!(group, Node::TableBody(_)))
-            {
-                self.finding(&at, TableFeature::GroupPartition, TableReason::Flattened);
-            }
-            if let Some(rows) = rows {
-                for (row_index, row) in rows.iter().enumerate() {
-                    if let Node::TableRow(row) = row {
-                        let first_header = rows_seen == 0 && !row.children.is_empty()
-                            && row.children.iter().all(|cell| matches!(cell, Node::TableCell(c) if c.header || c.span.is_some()));
-                        let path = format!("{at}/children/{row_index}");
-                        if self.target != PreservationTarget::Html
-                            && rows_seen > 0
-                            && row
-                                .children
-                                .iter()
-                                .any(|cell| matches!(cell, Node::TableCell(c) if c.header))
-                        {
-                            self.finding(&path, TableFeature::RowOrder, TableReason::Conditional);
-                        }
-                        self.assess_row(row, &path, first_header, table);
-                        rows_seen += 1;
-                    }
-                }
-            }
+            self.assess_group(
+                table,
+                group,
+                &format!("{path}/children/{index}"),
+                groups,
+                &mut rows_seen,
+            );
+        }
+    }
+
+    fn assess_group(
+        &mut self,
+        table: &Table,
+        group: &Node,
+        path: &str,
+        groups: usize,
+        rows_seen: &mut usize,
+    ) {
+        if matches!(group, Node::Comment(_)) {
+            return;
+        }
+        let Some(rows) = group.children() else { return };
+        self.assess_group_partition(group, rows, path, groups);
+        for (index, row) in rows.iter().enumerate() {
+            let Node::TableRow(row) = row else { continue };
+            let first_header = *rows_seen == 0
+                && !row.children.is_empty()
+                && row
+                    .children
+                    .iter()
+                    .all(|cell| matches!(cell, Node::TableCell(c) if c.header || c.span.is_some()));
+            let row_path = format!("{path}/children/{index}");
+            self.assess_row(row, &row_path, first_header, table);
+            *rows_seen += 1;
+        }
+    }
+
+    fn assess_group_partition(&mut self, group: &Node, rows: &[Node], path: &str, groups: usize) {
+        let has_rows = rows.iter().any(|row| matches!(row, Node::TableRow(_)));
+        if self.target == PreservationTarget::Html && !has_rows {
+            self.finding(path, TableFeature::GroupPartition, TableReason::Omitted);
+        } else if self.target != PreservationTarget::Html
+            && (groups > 1 || !matches!(group, Node::TableBody(_)))
+        {
+            self.finding(path, TableFeature::GroupPartition, TableReason::Flattened);
         }
     }
 
@@ -534,26 +545,7 @@ impl TableWalker {
             };
             self.finding(path, TableFeature::HeaderRole, reason);
         }
-        if let Some(align) = cell.align {
-            let survives = if self.target == PreservationTarget::Markdown {
-                column
-                    .and_then(|column| column.align)
-                    .is_some_and(|column_align| column_align.as_str() == align.as_str())
-            } else {
-                align.as_str() == "left"
-            };
-            if !survives {
-                let reason = if self.target == PreservationTarget::Markdown {
-                    TableReason::Conditional
-                } else {
-                    TableReason::Omitted
-                };
-                self.finding(path, TableFeature::CellAlignment, reason);
-            }
-        }
-        if cell.valign.is_some() {
-            self.finding(path, TableFeature::CellAlignment, TableReason::Omitted);
-        }
+        self.assess_cell_alignment(cell, path, column);
         self.assess_attrs(cell.attrs.as_deref(), path);
         if cell.scope.is_some() {
             self.finding(path, TableFeature::HeaderAssociation, TableReason::Omitted);
@@ -573,6 +565,38 @@ impl TableWalker {
                 TableReason::Flattened
             };
             self.finding(path, TableFeature::CellBlocks, reason);
+        }
+    }
+
+    fn assess_cell_alignment(
+        &mut self,
+        cell: &TableCell,
+        path: &str,
+        column: Option<&TableColumn>,
+    ) {
+        if let Some(align) = cell.align {
+            let survives = if self.target == PreservationTarget::Markdown {
+                column.is_some_and(|column| {
+                    column
+                        .align
+                        .map(TableColumnAlign::as_str)
+                        .or_else(|| column.resolved_align.map(TableColumnResolvedAlign::as_str))
+                        == Some(align.as_str())
+                })
+            } else {
+                align.as_str() == "left"
+            };
+            if !survives {
+                let reason = if self.target == PreservationTarget::Markdown {
+                    TableReason::Conditional
+                } else {
+                    TableReason::Omitted
+                };
+                self.finding(path, TableFeature::CellAlignment, reason);
+            }
+        }
+        if cell.valign.is_some() {
+            self.finding(path, TableFeature::CellAlignment, TableReason::Omitted);
         }
     }
 

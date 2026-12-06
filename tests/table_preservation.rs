@@ -67,3 +67,111 @@ fn strict_loss_refuses_even_with_zero_detail_cap() {
         other => panic!("expected strict refusal: {other:?}"),
     }
 }
+
+#[test]
+fn column_width_and_short_caption_follow_target_matrix() {
+    let parsed = api::parse("|= Name |= Qty |\n| Apples | 3 |\n", &Options::default()).unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+    value["children"][0]["columns"][0]["width"] = serde_json::json!(0.25);
+    value["children"][0]["caption"] = serde_json::json!({"type":"caption",
+        "children":[{"type":"paragraph","children":[{"type":"text","value":"Long"}]}],
+        "short":[{"type":"text","value":"Short"}]});
+    let tree = api::decode_tree(&value.to_string()).unwrap();
+    let html = api::assess_table_preservation(
+        &tree,
+        PreservationTarget::Html,
+        TablePreservationOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        html.diagnostics
+            .iter()
+            .any(|entry| entry.field == TableFeature::CaptionShort)
+    );
+    assert!(
+        !html
+            .diagnostics
+            .iter()
+            .any(|entry| entry.field == TableFeature::ColumnWidth)
+    );
+    let markdown = api::assess_table_preservation(
+        &tree,
+        PreservationTarget::Markdown,
+        TablePreservationOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        markdown
+            .diagnostics
+            .iter()
+            .any(|entry| entry.field == TableFeature::CaptionAssociation)
+    );
+    assert!(
+        markdown
+            .diagnostics
+            .iter()
+            .any(|entry| entry.field == TableFeature::ColumnWidth)
+    );
+}
+
+#[test]
+fn imported_span_is_a_markdown_loss_but_html_preserves_it() {
+    let imported = api::import_document(
+        "<table><tr><th>A</th><th>B</th></tr><tr><td colspan=\"2\">wide</td></tr></table>",
+        &api::ImportOptions::default(),
+    )
+    .unwrap();
+    let html = api::assess_table_preservation(
+        &imported.tree,
+        PreservationTarget::Html,
+        TablePreservationOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        !html
+            .diagnostics
+            .iter()
+            .any(|entry| entry.field == TableFeature::CellSpan)
+    );
+    let markdown = api::assess_table_preservation(
+        &imported.tree,
+        PreservationTarget::Markdown,
+        TablePreservationOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        markdown
+            .diagnostics
+            .iter()
+            .any(|entry| entry.field == TableFeature::CellSpan)
+    );
+    assert!(
+        markdown
+            .diagnostics
+            .iter()
+            .any(|entry| entry.path.contains("/children/"))
+    );
+}
+
+#[test]
+fn json_call_keeps_render_options_and_strict_report() {
+    let response: serde_json::Value = serde_json::from_str(&api::json::call(
+        r#"{"call":"renderWithTablePreservation","source":"a -- b","target":"html","options":{"smartTypography":false}}"#,
+    )).unwrap();
+    assert!(response.get("error").is_none(), "{response}");
+    assert!(response["ok"]["output"].as_str().unwrap().contains("--"));
+    let response: serde_json::Value = serde_json::from_str(&api::json::call(
+        r#"{"call":"assessTablePreservation","target":"plain","tree":{"type":"document","astVersion":"2.0","children":[{"type":"table","columns":[{"type":"table_column","width":0.25}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"x"}]}]}]}]}]}]},"options":{"strictPreservation":true,"maxDiagnostics":0}}"#,
+    )).unwrap();
+    assert_eq!(response["error"]["name"], "CarvePreservationError");
+    assert!(
+        response["error"]["report"]["totalDiagnostics"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(
+        response["error"]["report"]["diagnostics"],
+        serde_json::json!([])
+    );
+}

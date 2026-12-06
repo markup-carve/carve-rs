@@ -83,6 +83,9 @@ fn call_in(request: &str, includes: Option<Includes>) -> String {
             if let (Error::Write { diagnostics, .. }, Some(m)) = (&e, error.as_object_mut()) {
                 m.insert("diagnostics".into(), json!(diagnostics));
             }
+            if let (Error::Preservation { report }, Some(m)) = (&e, error.as_object_mut()) {
+                m.insert("report".into(), json!(report));
+            }
             json!({ "error": error }).to_string()
         }
     }
@@ -190,12 +193,6 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         .get("call")
         .and_then(Value::as_str)
         .ok_or_else(|| Error::option("call", "the request names no call"))?;
-    if matches!(
-        name,
-        "assessTablePreservation" | "renderWithTablePreservation"
-    ) {
-        return table_preservation_call(name, req).map(Reply::Value);
-    }
     let mut opts = call_options(name, req)?;
     host_includes(&mut opts, req, includes)?;
     let enabled;
@@ -224,6 +221,40 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
 }
 
 fn table_preservation_call(name: &str, req: &Value) -> Result<Value, Error> {
+    let (target, mut options) = table_preservation_options(req)?;
+    let configured = table_target_options(target, req)?;
+    let mut export = crate::export::ExportOptions::from_render(&configured.options);
+    export.roundtrip = configured.options.roundtrip;
+    options.parse = Some(&configured.options);
+    if target == super::PreservationTarget::Html {
+        options.html = Some(&configured.options);
+    } else {
+        options.export = Some(&export);
+    }
+    if name == "assessTablePreservation" {
+        let tree = tree(req)?;
+        return Ok(json!({"report": super::assess_table_preservation(&tree, target, options)?}));
+    }
+    let result = if req.get("tree").is_some() {
+        super::render_with_table_preservation(&tree(req)?, target, options)?
+    } else {
+        let bytes = source(req)?;
+        super::render_with_table_preservation(input(&bytes), target, options)?
+    };
+    Ok(
+        json!({"output": result.output, "diagnostics": entries(&result.diagnostics), "preservation": result.preservation}),
+    )
+}
+
+fn table_preservation_options<'a>(
+    req: &Value,
+) -> Result<
+    (
+        super::PreservationTarget,
+        super::TablePreservationOptions<'a>,
+    ),
+    Error,
+> {
     let target = req
         .get("target")
         .and_then(Value::as_str)
@@ -248,23 +279,30 @@ fn table_preservation_call(name: &str, req: &Value) -> Result<Value, Error> {
                         .as_bool()
                         .ok_or_else(|| Error::option(key, "not a boolean"))?;
                 }
-                _ => return Err(Error::option(key, "unknown table preservation option")),
+                _ => {}
             }
         }
     }
-    if name == "assessTablePreservation" {
-        let tree = tree(req)?;
-        return Ok(json!({"report": super::assess_table_preservation(&tree, target, options)?}));
-    }
-    let result = if req.get("tree").is_some() {
-        super::render_with_table_preservation(&tree(req)?, target, options)?
+    Ok((target, options))
+}
+
+fn table_target_options(
+    target: super::PreservationTarget,
+    req: &Value,
+) -> Result<CallOptions, Error> {
+    let mut filtered = req.get("options").cloned().unwrap_or_else(|| json!({}));
+    let map = filtered
+        .as_object_mut()
+        .ok_or_else(|| Error::option("options", "not an object"))?;
+    map.remove("maxDiagnostics");
+    map.remove("strictPreservation");
+    if target == super::PreservationTarget::Html {
+        super::options::from_json("render", Some(&filtered))
     } else {
-        let bytes = source(req)?;
-        super::render_with_table_preservation(input(&bytes), target, options)?
-    };
-    Ok(
-        json!({"output": result.output, "diagnostics": entries(&result.diagnostics), "preservation": result.preservation}),
-    )
+        let export = crate::export::Target::from_name(target.name())
+            .ok_or_else(|| Error::option("target", "unsupported export target"))?;
+        super::options::export_from_json("write", export, Some(&filtered))
+    }
 }
 
 /// The host resolver of [`call_with_includes`] as the `includes` option of every stage.
@@ -292,6 +330,9 @@ fn host_includes(
 /// calls, `headingId` and `positionOf`.
 fn helper_call(name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     match name {
+        "assessTablePreservation" | "renderWithTablePreservation" => {
+            table_preservation_call(name, req)
+        }
         "diffTree"
         | "applyPatch"
         | "createReversibleTreePatch"
@@ -308,6 +349,12 @@ fn helper_call(name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Err
 /// The options of a request; a `write` to an export target also reads the
 /// export options of the render stage.
 fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
+    if matches!(
+        name,
+        "assessTablePreservation" | "renderWithTablePreservation"
+    ) {
+        return super::options::from_json("render", None);
+    }
     let export = req
         .get("target")
         .and_then(Value::as_str)
