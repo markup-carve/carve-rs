@@ -74,8 +74,8 @@ fn c2_w_162_fixes_write_the_plus_free_form() {
         checked += 1;
         let mut text = c["input"].as_str().unwrap_or("").to_string();
         let mut fixes = carve::lint::plus_fixes(&text);
-        fixes.sort_by_key(|fix| std::cmp::Reverse(fix.1));
-        for (_, start, end, replacement) in fixes {
+        fixes.sort_by_key(|fix| std::cmp::Reverse(fix.0));
+        for (start, end, replacement) in fixes {
             text.replace_range(start..end, &replacement);
         }
         if text != c["equivalentInput"].as_str().unwrap_or("") {
@@ -94,10 +94,9 @@ fn c2_w_162_fix_offsets_count_in_the_authored_source() {
     let source = "\0\n\n- a\n+\ntext\n";
     let fixes = carve::lint::plus_fixes(source);
     assert_eq!(fixes.len(), 1);
-    let (plus, start, end, text) = &fixes[0];
-    assert_eq!(&source[*plus..=*plus], "+");
-    assert_eq!(&source[*start..*end], "+\ntext");
-    assert_eq!(text, "\n  text");
+    let (start, end, text) = &fixes[0];
+    assert_eq!(&source[*start..*end], "+\ntext\n");
+    assert_eq!(text, "\n  text\n");
 }
 
 /// C2-B-251, C2-B-253: reading a region behind the host prefix gives the tree of
@@ -158,8 +157,8 @@ fn c2_b_253_generated_variants_read_as_their_plus_free_form() {
                 let input = format!("{host}{target}{follower}\n");
                 let mut plus_free = input.clone();
                 let mut fixes = carve::lint::plus_fixes(&input);
-                fixes.sort_by_key(|fix| std::cmp::Reverse(fix.1));
-                for (_, start, end, replacement) in fixes {
+                fixes.sort_by_key(|fix| std::cmp::Reverse(fix.0));
+                for (start, end, replacement) in fixes {
                     plus_free.replace_range(start..end, &replacement);
                 }
                 checked += 1;
@@ -189,8 +188,8 @@ fn c2_b_244_marker_line_plus_in_a_quote() {
     ] {
         let mut plus_free = input.to_string();
         let mut fixes = carve::lint::plus_fixes(input);
-        fixes.sort_by_key(|fix| std::cmp::Reverse(fix.1));
-        for (_, start, end, replacement) in fixes {
+        fixes.sort_by_key(|fix| std::cmp::Reverse(fix.0));
+        for (start, end, replacement) in fixes {
             plus_free.replace_range(start..end, &replacement);
         }
         assert_eq!(tree(input), tree(&plus_free), "{input:?} -> {plus_free:?}");

@@ -11,12 +11,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// `(case id, cause)` of cases this engine does not pass yet; a held case that passes fails the run.
-// carve#7680: these run `fix` without `--write` and expect the file rewritten, against C2-T-050.
-const HELD: &[(&str, &str)] = &[
-    ("CC-3130", "carve#7680 case contradicts C2-T-050"),
-    ("CC-3131", "carve#7680 case contradicts C2-T-050"),
-    ("CC-3132", "carve#7680 case contradicts C2-T-050"),
-];
+const HELD: &[(&str, &str)] = &[];
 
 fn dir(id: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("carve-rs-cli-cases-{}-{id}", std::process::id()));
