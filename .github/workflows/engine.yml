@@ -66,6 +66,7 @@ jobs:
         run: |
           python3 tools/generate_record_codes.py --check
           python3 tools/check_quality_ratchet.py
+          python3 tools/check_stage_deps.py
 
   # `import` runs the targets named in IMPORT_TARGETS. `rest` runs every other
   # target, so a new test file is covered without an edit here.

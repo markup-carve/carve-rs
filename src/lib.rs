@@ -97,6 +97,7 @@ pub mod snippet;
 mod social;
 #[doc(hidden)]
 pub mod source;
+mod syntax;
 #[doc(hidden)]
 pub mod tables;
 #[doc(hidden)]

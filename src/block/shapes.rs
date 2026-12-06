@@ -1092,7 +1092,7 @@ pub fn frontmatter_closer(line: &str) -> bool {
 /// Whether `r` is a comment-only line: `%%` at its start (C2-B-137).
 #[must_use]
 pub fn comment_only(r: &str) -> bool {
-    r.starts_with("%%") && !r.starts_with("%%%")
+    crate::syntax::comment_only(r)
 }
 
 /// The value of a line comment (C2-A-074).

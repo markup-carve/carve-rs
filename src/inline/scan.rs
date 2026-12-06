@@ -425,7 +425,7 @@ fn comment_only_starts(text: &str, starts: &mut Vec<usize>) {
     }
     let mut at = 0;
     for line in text.split_inclusive('\n') {
-        if crate::block::shapes::comment_only(line.trim_start_matches([' ', '\t'])) {
+        if crate::syntax::comment_only(line.trim_start_matches([' ', '\t'])) {
             starts.push(at);
         }
         at += line.len();
