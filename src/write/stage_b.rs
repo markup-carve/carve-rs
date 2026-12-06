@@ -190,11 +190,11 @@ impl<'t> StageB<'_, 't, '_> {
             }
         }
         super::check::drop_early_trials(bare);
+        repair_bracket_content(self.w, bare, self.group);
         super::check::drop_dependent_trials(bare);
         brackets::drop_literal_carets(self.w, bare);
         bare.constructs
             .retain(|(node, at)| !bare.read_on.contains(&(id(*node), *at)));
-        repair_bracket_content(self.w, bare, self.group);
         repair_nested_closers(self.w, bare, self.group);
         repair_before_siblings(self.w, bare, self.group);
         escape_comment_text(self.w, bare, self.group);

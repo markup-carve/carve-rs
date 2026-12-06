@@ -2779,20 +2779,14 @@ pub fn drop_early_trials(c: &mut Check<'_>) {
 /// Stage B verifies the complete direct candidate before admitting it.
 pub fn drop_dependent_trials(c: &mut Check<'_>) {
     let trial_keys: HashSet<_> = c.trials.iter().map(|(node, at)| (id(*node), *at)).collect();
-    let first_direct = c
+    if !c
         .escapes
         .iter()
-        .position(|(node, at)| !trial_keys.contains(&(id(*node), *at)));
-    let Some(first_direct) = first_direct else {
-        return;
-    };
-    for (node, at) in c
-        .escapes
-        .iter()
-        .skip(first_direct + 1)
-        .copied()
-        .collect::<Vec<_>>()
+        .any(|(node, at)| !trial_keys.contains(&(id(*node), *at)))
     {
+        return;
+    }
+    for (node, at) in c.escapes.clone() {
         if trial_keys.contains(&(id(node), at)) {
             c.drop_escape(id(node), at);
             if let Some(marks) = c.marks.get_mut(&id(node)) {
