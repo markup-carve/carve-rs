@@ -20,6 +20,7 @@ mod flatten;
 mod inline;
 mod kinds;
 mod leaf;
+mod markers;
 mod memo;
 pub(crate) mod node;
 mod pairs;
@@ -1714,11 +1715,14 @@ fn write_tree_once<'t>(
     let source = controls::keep_above(&w, written, settings.source.as_deref());
     let outer_keys = settings.scope.as_ref().map(|scope| &*scope.link_keys);
     reference_href::report(&mut w, doc, &source, outer_keys);
-    let lost = !w.sp.losses.is_empty();
+    let mut lost = !w.sp.losses.is_empty();
     if let Some((flat, copy)) = flat {
         flat.restore(&mut w, *copy, supplied);
         captions::report(&mut w);
     }
+    let before = w.sp.losses.len();
+    markers::report(&mut w, supplied);
+    lost |= w.sp.losses.len() > before;
     let entries = located(supplied, &w, settings.text_at);
     Written {
         source,
