@@ -1,7 +1,6 @@
 //! Every spec tree decodes to the same owned document whatever the key order (carve-rs#5520).
 
 use carve::ast::owned::Document;
-use serde::Deserialize as _;
 
 fn unbounded<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
     let mut de = serde_json::Deserializer::from_str(text);
