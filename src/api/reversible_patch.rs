@@ -199,7 +199,7 @@ fn compare(left: &Value, right: &Value, path: &str, changes: &mut Vec<TreeChange
     if left == right {
         return;
     }
-    if left.get("type") != right.get("type") {
+    if is_ast_node_path(path) && left.get("type") != right.get("type") {
         record(changes, TreeChangeKind::Removed, path, left, None);
         record(changes, TreeChangeKind::Added, path, right, None);
         return;
@@ -241,7 +241,7 @@ fn compare(left: &Value, right: &Value, path: &str, changes: &mut Vec<TreeChange
 
 fn is_node_array(left: &[Value], right: &[Value], path: &str) -> bool {
     let slot = path.rsplit('/').next().unwrap_or("");
-    matches!(slot, "children" | "columns" | "fallback" | "short")
+    (matches!(slot, "children" | "columns" | "fallback" | "short") || path.contains("/slots/"))
         && !path
             .split('/')
             .any(|part| part == "data" || part == "attrs")
@@ -457,10 +457,17 @@ fn identity(value: &Value) -> Option<&str> {
 
 fn is_position_field(path: &str, key: &str) -> bool {
     (matches!(key, "pos" | "segments")
+        && !path.ends_with("/slots")
         && !path
             .split('/')
             .any(|part| part == "data" || part == "attrs"))
         || (key == "srcByteLength" && path.is_empty())
+}
+
+fn is_ast_node_path(path: &str) -> bool {
+    !path
+        .split('/')
+        .any(|part| part == "data" || part == "attrs")
 }
 
 fn without_positions(value: &Value, path: &str) -> Value {
