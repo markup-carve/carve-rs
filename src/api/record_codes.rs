@@ -279,6 +279,8 @@ pub enum DiagnosticCode {
     IncludeUnresolved,
     /// The `indented-code-block` built-in code.
     IndentedCodeBlock,
+    /// The `inline-attribute-as-text` built-in code.
+    InlineAttributeAsText,
     /// The `link-definition-indented-line` built-in code.
     LinkDefinitionIndentedLine,
     /// The `link-fragment-case-rewritten` built-in code.
@@ -385,6 +387,10 @@ pub enum DiagnosticCode {
     PlatformIssueReference,
     /// The `platform-mention-token` built-in code.
     PlatformMentionToken,
+    /// The `plus-attach` built-in code.
+    PlusAttach,
+    /// The `plus-refused` built-in code.
+    PlusRefused,
     /// The `profile-construct-degraded` built-in code.
     ProfileConstructDegraded,
     /// The `quote-fence-ends-the-quote-above` built-in code.
@@ -413,6 +419,8 @@ pub enum DiagnosticCode {
     SetextHeadingUnderline,
     /// The `sigil-after-letter` built-in code.
     SigilAfterLetter,
+    /// The `slash-emphasis-across-lines` built-in code.
+    SlashEmphasisAcrossLines,
     /// The `snippet-cycle` built-in code.
     SnippetCycle,
     /// The `snippet-definition-id` built-in code.
@@ -646,6 +654,7 @@ impl DiagnosticCode {
             DiagnosticCode::IncludeUnreadable,
             DiagnosticCode::IncludeUnresolved,
             DiagnosticCode::IndentedCodeBlock,
+            DiagnosticCode::InlineAttributeAsText,
             DiagnosticCode::LinkDefinitionIndentedLine,
             DiagnosticCode::LinkFragmentCaseRewritten,
             DiagnosticCode::LinkGapBeforeDestination,
@@ -699,6 +708,8 @@ impl DiagnosticCode {
             DiagnosticCode::OrderedMarkerRightAligned,
             DiagnosticCode::PlatformIssueReference,
             DiagnosticCode::PlatformMentionToken,
+            DiagnosticCode::PlusAttach,
+            DiagnosticCode::PlusRefused,
             DiagnosticCode::ProfileConstructDegraded,
             DiagnosticCode::QuoteFenceEndsTheQuoteAbove,
             DiagnosticCode::RawFormatDropped,
@@ -713,6 +724,7 @@ impl DiagnosticCode {
             DiagnosticCode::SemanticAttributeValueIgnored,
             DiagnosticCode::SetextHeadingUnderline,
             DiagnosticCode::SigilAfterLetter,
+            DiagnosticCode::SlashEmphasisAcrossLines,
             DiagnosticCode::SnippetCycle,
             DiagnosticCode::SnippetDefinitionId,
             DiagnosticCode::SnippetDepth,
