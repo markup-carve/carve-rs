@@ -30,7 +30,7 @@ impl Renderer<'_, '_> {
             doc: self.doc,
             quotes,
             smart,
-            parts: Vec::new(),
+            text: String::new(),
         };
         for node in children {
             if matches!(node, Node::Paragraph(_) | Node::Heading(_)) {
@@ -39,8 +39,8 @@ impl Renderer<'_, '_> {
             }
             collector.visit(node, 0);
         }
-        if !collector.parts.is_empty() {
-            return Cow::Owned(collector.parts.join(" "));
+        if !collector.text.is_empty() {
+            return Cow::Owned(collector.text);
         }
         let fallback = self.opts.label("task");
         if fallback.trim().is_empty() {
@@ -55,7 +55,7 @@ struct TaskTextCollector<'r, 'a> {
     doc: &'r Document<'a>,
     quotes: Option<&'r QuoteGlyphs>,
     smart: bool,
-    parts: Vec<String>,
+    text: String,
 }
 
 impl TaskTextCollector<'_, '_> {
@@ -94,8 +94,12 @@ impl TaskTextCollector<'_, '_> {
 
     fn append_inline(&mut self, inline: &[Node]) {
         let text = text_of_with_style(inline, self.quotes, self.smart);
-        if !text.trim().is_empty() {
-            self.parts.push(text.trim().to_string());
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            if !self.text.is_empty() {
+                self.text.push(' ');
+            }
+            self.text.push_str(trimmed);
         }
     }
 
