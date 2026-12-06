@@ -3,7 +3,7 @@
 //! `fmt(fmt(x)) == fmt(x)` (C2-W-003), except where the first pass reports a
 //! loss or a refusal (C2-W-131, C2-W-133).
 
-use carve::api::{Carve, WriteOptions};
+use carve::api::{Carve, FormatOptions};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -14,7 +14,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let carve = Carve::new();
-    let opts = WriteOptions::default();
+    let opts = FormatOptions::default();
     let Ok(once) = carve.format_with_diagnostics(input, &opts) else {
         return;
     };
