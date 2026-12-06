@@ -83,6 +83,34 @@ impl Open {
             older.remove(at);
         }
     }
+
+    fn marker_after(&self, nodes: &[Node], start: usize) -> bool {
+        let is_marker_after = |id: Id| {
+            matches!(
+                nodes.get(id),
+                Some(Node {
+                    data: Built::Element { name, .. },
+                    span: Some((marker_start, _)),
+                    ..
+                }) if name.ns == ns!(html)
+                    && *marker_start > start
+                    && matches!(name.local.as_ref(), "applet" | "marquee" | "object" | "template" | "caption" | "td" | "th")
+            )
+        };
+        self.recent.iter().any(|(id, _)| is_marker_after(*id))
+            || [
+                local_name!("applet"),
+                local_name!("marquee"),
+                local_name!("object"),
+                local_name!("template"),
+                local_name!("caption"),
+                local_name!("td"),
+                local_name!("th"),
+            ]
+            .into_iter()
+            .filter_map(|name| self.older.get(&name))
+            .any(|ids| ids.iter().any(|id| is_marker_after(*id)))
+    }
 }
 
 struct Tracker {
@@ -643,6 +671,14 @@ impl Located {
                 .get(id)
                 .and_then(|node| node.parent)
                 .or_else(|| template_owners.get(&id).copied());
+        }
+        if let Some(prior_start) = nodes
+            .get(prior)
+            .and_then(|node| node.span)
+            .map(|span| span.0)
+            && self.t.open.borrow().marker_after(&nodes, prior_start)
+        {
+            return;
         }
         self.t.open.borrow_mut().remove_id(prior);
         if let Some(span) = nodes.get_mut(prior).and_then(|node| node.span.as_mut()) {

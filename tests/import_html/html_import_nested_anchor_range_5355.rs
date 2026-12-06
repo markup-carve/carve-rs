@@ -80,3 +80,16 @@ fn anchor_inside_template_keeps_the_outer_anchor_open() {
     let range = dropped.range.as_ref().expect("source range");
     assert_eq!(range.end_offset, html.rfind("</a>").unwrap() + 4);
 }
+
+#[test]
+fn anchor_inside_table_cell_keeps_the_outer_anchor_open() {
+    let html = "<p><a href='/u' onclick='x'>before<table><tr><td><a href='/v'>inside</a></td></tr></table>after</a></p>";
+    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+    let dropped = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-attribute-dropped")
+        .expect("dropped onclick");
+    let range = dropped.range.as_ref().expect("source range");
+    assert_eq!(range.end_offset, html.rfind("</a>").unwrap() + 4);
+}
