@@ -68,23 +68,17 @@ impl<'a> Records<'a> {
     }
 
     fn link_tail(&self, range: &Range<'_>) -> Option<usize> {
-        let bytes = self.source.get(range.start..range.end)?.as_bytes();
-        let mut depth = 0usize;
-        let mut at = 0;
-        while at + 1 < bytes.len() {
-            match bytes[at] {
-                b'\\' => at += 1,
-                b'[' => depth += 1,
-                b']' if depth > 0 => {
-                    depth -= 1;
-                    if depth == 0 && bytes[at + 1] == b'(' {
-                        return Some(range.start + at + 2);
-                    }
-                }
-                _ => {}
+        let text = self.source.get(range.start..range.end)?;
+        for (at, _) in text.match_indices("](") {
+            let Some(end) = crate::inline::direct_link_tail_end(text, at + 1) else {
+                continue;
+            };
+            if end == text.len()
+                || crate::attr::parse_glued(text, end).is_some_and(|(_, last)| last == text.len())
+            {
+                return Some(range.start + at + 2);
             }
-            at += 1;
         }
-        None
+        self.formed_brace(range)
     }
 }
