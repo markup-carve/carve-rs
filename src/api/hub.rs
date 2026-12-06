@@ -53,6 +53,8 @@ pub enum ImportFormat {
     Gfm,
     /// Selects the `Djot` form.
     Djot,
+    /// `BBCode` forum markup.
+    Bbcode,
 }
 
 impl ImportFormat {
@@ -64,6 +66,7 @@ impl ImportFormat {
             "markdown" => Some(Self::Markdown),
             "gfm" => Some(Self::Gfm),
             "djot" => Some(Self::Djot),
+            "bbcode" => Some(Self::Bbcode),
             _ => None,
         }
     }
@@ -192,6 +195,10 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
     sink.marker = format!("{PLACEHOLDER}{}", "x".repeat(taken));
     match format {
         ImportFormat::Html => Ok(input.to_string()),
+        ImportFormat::Bbcode => Err(Error::option(
+            "from",
+            "BBCode is read by the dedicated importer",
+        )),
         ImportFormat::Markdown | ImportFormat::Gfm => {
             markdown_html(input, format == ImportFormat::Gfm, sink)
         }

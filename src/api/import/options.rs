@@ -139,6 +139,13 @@ impl ImportOptions {
         if !map.contains_key("from") {
             return Err(Error::option("from", "required"));
         }
+        if out.from == ImportFormat::Bbcode {
+            for name in ["rawHtml", "adapter", "listTable", "labels", "math"] {
+                if map.contains_key(name) {
+                    return Err(Error::option(name, "HTML or Markdown only"));
+                }
+            }
+        }
         out.check_budget_format(out.from)?;
         Ok(out)
     }

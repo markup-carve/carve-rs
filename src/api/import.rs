@@ -4,6 +4,7 @@ use super::{Entry, Error, Tree};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+mod bbcode;
 mod djot_keys;
 mod fragments;
 pub(super) mod heading_ids;
@@ -365,6 +366,8 @@ impl super::Carve {
         let limits = opts.limits();
         if opts.from == super::ImportFormat::Html {
             self.import_html(html, opts, &limits, opts.budget())
+        } else if opts.from == super::ImportFormat::Bbcode {
+            bbcode::import(self, html, opts, &limits)
         } else {
             self.import_from(html, opts.from, opts, &limits)
         }
@@ -411,6 +414,9 @@ impl super::Carve {
         opts: &ImportOptions,
         limits: &LossOptions,
     ) -> Result<Imported, Error> {
+        if format == super::ImportFormat::Bbcode {
+            return bbcode::import(self, input, opts, limits);
+        }
         self.import_from_with(input, format, opts, limits, true, None)
     }
 
