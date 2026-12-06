@@ -236,6 +236,23 @@ fn source_patch_preserves_unedited_blocks_and_table_rows() {
 }
 
 #[test]
+fn source_patch_inserts_a_root_block_without_rewriting_its_neighbor() {
+    let source = "a\n";
+    let target = tree("a\n\nb\n");
+    let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
+    let result = api::create_source_patch(&snapshot, &target).unwrap();
+    let SourcePatchResult::Ready { patch, .. } = result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(
+        api::apply_source_patch_text(source, &patch).unwrap(),
+        "a\n\nb\n"
+    );
+    assert_eq!(patch.edits.len(), 1);
+    assert_eq!(patch.edits[0].start_byte, source.len());
+}
+
+#[test]
 fn source_patch_keeps_authored_marker_inside_changed_container() {
     let source = "* old\n";
     let target = "* new\n";

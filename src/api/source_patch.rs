@@ -491,7 +491,21 @@ fn root_edits(snapshot: &SourceSnapshot, written: &str) -> Result<Option<Vec<Sou
     let old = &snapshot.parsed.tree.document().children;
     let new = &reparsed.document().children;
     if old.len() != new.len() {
-        return Ok(None);
+        let Ok(original) = Carve::default().write(&snapshot.parsed.tree, &WriteOptions::default())
+        else {
+            return Ok(None);
+        };
+        if original.as_bytes() != snapshot.source {
+            return Ok(None);
+        }
+        let edits = line_edits(&snapshot.source, written.as_bytes());
+        if edits
+            .iter()
+            .any(|edit| edit.start_byte == 0 && edit.end_byte == snapshot.source.len())
+        {
+            return Ok(None);
+        }
+        return Ok(Some(edits));
     }
     let mut edits = Vec::new();
     for (old, new) in old.iter().zip(new.iter()) {
