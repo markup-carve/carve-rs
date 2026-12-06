@@ -719,7 +719,7 @@ impl Cx {
 
     fn element_inline(&mut self, id: Id) -> Vec<Value> {
         if let Some(own) = self.carve_inline(id) {
-            return own;
+            return self.non_empty(own, id);
         }
         if let Some(kept) = self.treated(id) {
             return kept;
@@ -1852,13 +1852,9 @@ impl Walk {
         used.is_some()
     }
 
-    /// Ends the first open comment with the same optional id. Without an id,
-    /// an end carrying content remains an inline so that content is not lost.
+    /// Ends the first open comment with the same optional id; the end span is dropped with its content.
     fn end(&mut self, cx: &mut Cx, id: Id, place: usize) -> bool {
         let key = cx.dom.attr(id, "data-comment-id");
-        if key.is_none() && !cx.dom.children(id).is_empty() {
-            return false;
-        }
         let Some(at) = self.open.iter().position(|o| o.1.as_deref() == key) else {
             return false;
         };
@@ -2018,6 +2014,8 @@ fn holds(dom: &super::dom::Dom, id: Id, raw_html: bool) -> bool {
 const NEEDS_CONTENT: &[&str] = &[
     "code",
     "math",
+    "raw_inline",
+    "critic_comment",
     "emphasis",
     "strong",
     "strike",
