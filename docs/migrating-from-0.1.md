@@ -130,6 +130,8 @@ The display text of every refusal is unchanged.
 | `fresh_node_identity`, `to_node_identity_json`, `from_node_identity_json` | `api::NodeIdentity` with `api::parse_snapshot_with_identity` |
 | `ast_patch`, `AstPatchError`, `AstPatchOperation` | `api::diff_tree` and `api::apply_patch` with 0.2 patches |
 | `ReversibleAstPatch` | gone: 0.2 has no reversible patch |
+
+The table row above describes the 0.2.0 release and is retained for the 0.1 compatibility ledger. In 0.2.x, `api::ReversibleTreePatch` restores offline undo as a version 2 JSON Patch pair bound by SHA-256 fingerprints of both endpoint trees. The 0.1 wire form is not accepted.
 | `SourcePatch`, `SourcePatchError`, `SourceEdit`, `SourceEditKind`, `SourceSuggestion`, `SourceUnspellable`, `create_source_patch`, `apply_source_patch`, `to_carve_patch` | `api::SourceSnapshot::parse`, `api::create_source_patch`, `api::apply_source_patch` and `api::format_source_patch`. Version 2 patches use SHA-256 and a parsed source snapshot; recreate version 1 patches from their source |
 | `ast_merge`, `MergeConflict`, `MergeConflictReason`, `MergeResolution`, `MergeResult` | `api::merge_tree` and typed `MergeResult` / `MergeConflict`; a resolver callback is not part of the 0.2 contract |
 | `render_html_owned`, `render_html_owned_with_options`, `to_html_with_options_and_report`, `RenderResult`, `RenderLoss`, `RenderLossError`, `RenderDepthError`, `CheckedRenderOptions`, `DEFAULT_MAX_RENDER_LOSSES`, `MAX_RENDER_DEPTH`, `expands_for_target` | `api::render_tree`, or `api::render_tree_with_diagnostics` for the losses (`Rendered { html, diagnostics, suppressed_diagnostics }`). `Options::max_losses`, `allow_losses` and `strict_losses` replace the loss settings |

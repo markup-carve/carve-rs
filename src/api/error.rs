@@ -65,6 +65,13 @@ pub enum Error {
         /// Why the patch could not be applied.
         reason: String,
     },
+    /// `CarveReversiblePatchError`: a refused endpoint-bound replay.
+    ReversiblePatch {
+        /// Pointer into the patch or replayed result.
+        path: String,
+        /// Stable refusal reason.
+        reason: String,
+    },
     /// `CarveSourcePatchError`: a stale source or malformed version 2 edit.
     SourcePatch {
         /// RFC 6901 pointer into the patch, empty for stale source.
@@ -120,6 +127,7 @@ impl Error {
             Self::ImportInput { .. } => "ImportInputError",
             Self::ImportLimit | Self::ImportDepthLimit => "ImportLimitError",
             Self::Patch { .. } => "CarvePatchError",
+            Self::ReversiblePatch { .. } => "CarveReversiblePatchError",
             Self::SourcePatch { .. } => "CarveSourcePatchError",
             Self::Merge { .. } => "CarveMergeError",
             Self::Export { .. } | Self::ExportCapped { .. } => "CarveExportError",
@@ -136,6 +144,7 @@ impl Error {
             Self::Tree(_)
             | Self::Layout { .. }
             | Self::Patch { .. }
+            | Self::ReversiblePatch { .. }
             | Self::SourcePatch { .. }
             | Self::Merge { .. } => "ast-json-invalid",
             Self::Write { .. } => "writer-refused",
@@ -165,6 +174,7 @@ impl Error {
             }
             Self::Tree(TreeError::Json(_)) => Some(String::new()),
             Self::Patch { path, .. }
+            | Self::ReversiblePatch { path, .. }
             | Self::SourcePatch { path, .. }
             | Self::Layout { path, .. }
             | Self::Tree(
@@ -201,6 +211,7 @@ impl std::fmt::Display for Error {
             Self::Tree(e) => write!(f, "{e}"),
             Self::Layout { path, reason }
             | Self::Patch { path, reason }
+            | Self::ReversiblePatch { path, reason }
             | Self::SourcePatch { path, reason } => {
                 write!(f, "{}: {reason}", if path.is_empty() { "/" } else { path })
             }

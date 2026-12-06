@@ -42,6 +42,7 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `migrateTree` | `api::migrate_tree(&Value, &MigrateOptions)` returns `Migrated { tree, envelope, diagnostics, layout }` (C2-A-178 to C2-A-180) | available |
 | `positionOf` | `api::position_of(input, offset) -> Result<Position, Error>` (C2-T-041) | available |
 | `diffTree`, `applyPatch` | `api::diff_tree(&Tree, &Tree) -> Vec<Value>`, `api::apply_patch(&Tree, &[Value], PatchOptions) -> Result<Tree, Error>`; `PatchOptions::read.extensions` registers declarations for the result reader | available |
+| `createReversibleTreePatch`, `applyReversibleTreePatch`, `summarizeTreeChanges` | `api::create_reversible_tree_patch`, `api::apply_reversible_tree_patch`, `api::summarize_tree_changes` return an endpoint-bound serialized patch and typed changes (C2-T-070 to C2-T-073) | available |
 | `mergeTree` | `api::merge_tree(&Tree, &Tree, &Tree) -> Result<MergeResult, Error>`; `merge_tree_with` accepts tree reader declarations. `MergeResult` carries either a position-free tree or typed structural conflicts | available |
 | `createSourcePatch` | `SourceSnapshot::parse(source, &Options)` retains one source and layout; `api::create_source_patch(&SourceSnapshot, &Tree)` returns a verified `SourcePatchResult` | available |
 | `applySourcePatch` | `api::apply_source_patch(&[u8], &SourcePatch)` returns bytes; `apply_source_patch_text(&str, &SourcePatch)` returns text. Version 2 patches use SHA-256 and ordered UTF-8 byte edits | available |
@@ -441,7 +442,7 @@ The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1
 | `try_migrate_markdown_for_directory`, `try_migrate_markdown_for_directory_with_destinations` | same names in `api` and at the crate root; the first returns `Imported` instead of `MigrationResult`, the second `(Imported, HashMap<String, String>)`. The directory run is `carve import --from gfm --directory` |
 | `bbcode_to_carve`, `migrate_bbcode` | gone: BBCode import stays in carve-js |
 | `create_ast_patch`, `apply_ast_patch`, `ast_patch_to_json`, `ast_patch_from_json` | `api::diff_tree`, `api::apply_patch` (C2-T-043, C2-T-044): patches are JSON values in the 0.2 form, so a 0.1 patch is not read |
-| `create_reversible_ast_patch`, `apply_reversible_ast_patch` | gone: 0.2 has no reversible patch |
+| `create_reversible_ast_patch`, `apply_reversible_ast_patch` | `api::create_reversible_tree_patch`, `api::apply_reversible_tree_patch`: a new version 2 patch; 0.1 FNV patches are not accepted |
 | `merge_ast`, `merge_ast_with_resolver` | `api::merge_tree` returns a typed `MergeResult`; inspect conflicts and supply an edited tree for a second call instead of passing a resolver callback |
 | `parse_snapshot`, `parse_snapshot_with_identity`, `parse_snapshot_with_prior_tree`, `reparse` | same names in `api` and at the crate root: the snapshots hold 0.2 trees |
 | `try_render_html_streaming` | same name in `api` and at the crate root |
