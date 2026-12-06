@@ -660,34 +660,8 @@ fn patch_call(name: &str, req: &Value) -> Result<Value, Error> {
     Ok(match name {
         "diffTree" => json!({ "patch": super::diff_tree(&tree_at("a")?, &tree_at("b")?) }),
         "applyPatch" => apply_patch_call(req)?,
-        "createReversibleTreePatch" => {
-            json!({"patch": super::create_reversible_tree_patch(&tree_at("a")?, &tree_at("b")?, super::TreeReadOptions::default())?})
-        }
-        "summarizeTreeChanges" => {
-            json!({"changes": super::summarize_tree_changes(&tree_at("a")?, &tree_at("b")?)?})
-        }
-        "applyReversibleTreePatch" => {
-            let patch: super::ReversibleTreePatch = serde_json::from_value(
-                req.get("patch")
-                    .cloned()
-                    .ok_or_else(|| Error::option("patch", "required"))?,
-            )
-            .map_err(|_| Error::ReversiblePatch {
-                path: "".into(),
-                reason: "invalid-patch".into(),
-            })?;
-            let direction = match req.get("direction").and_then(Value::as_str) {
-                Some("forward") => super::PatchDirection::Forward,
-                Some("inverse") => super::PatchDirection::Inverse,
-                _ => return Err(Error::option("direction", "expected forward or inverse")),
-            };
-            let result = super::apply_reversible_tree_patch(
-                &tree(req)?,
-                &patch,
-                direction,
-                super::TreeReadOptions::default(),
-            )?;
-            json!({"tree": tree_value(&result)})
+        "createReversibleTreePatch" | "applyReversibleTreePatch" | "summarizeTreeChanges" => {
+            reversible_patch_call(name, req)?
         }
         "sourceFingerprint" => {
             let bytes = source(req)?;
@@ -699,6 +673,51 @@ fn patch_call(name: &str, req: &Value) -> Result<Value, Error> {
         }
         _ => json!({ "fingerprint": super::tree_fingerprint(&tree(req)?) }),
     })
+}
+
+fn reversible_patch_call(name: &str, req: &Value) -> Result<Value, Error> {
+    let pair = || -> Result<(Tree, Tree), Error> {
+        let a = req.get("a").ok_or_else(|| Error::option("a", "required"))?;
+        let b = req.get("b").ok_or_else(|| Error::option("b", "required"))?;
+        Ok((Tree::from_value(a)?, Tree::from_value(b)?))
+    };
+    match name {
+        "createReversibleTreePatch" => {
+            let (a, b) = pair()?;
+            Ok(
+                json!({"patch": super::create_reversible_tree_patch(&a, &b, super::TreeReadOptions::default())?}),
+            )
+        }
+        "summarizeTreeChanges" => {
+            let (a, b) = pair()?;
+            Ok(json!({"changes": super::summarize_tree_changes(&a, &b)?}))
+        }
+        _ => apply_reversible_patch_call(req),
+    }
+}
+
+fn apply_reversible_patch_call(req: &Value) -> Result<Value, Error> {
+    let patch: super::ReversibleTreePatch = serde_json::from_value(
+        req.get("patch")
+            .cloned()
+            .ok_or_else(|| Error::option("patch", "required"))?,
+    )
+    .map_err(|_| Error::ReversiblePatch {
+        path: "".into(),
+        reason: "invalid-patch".into(),
+    })?;
+    let direction = match req.get("direction").and_then(Value::as_str) {
+        Some("forward") => super::PatchDirection::Forward,
+        Some("inverse") => super::PatchDirection::Inverse,
+        _ => return Err(Error::option("direction", "expected forward or inverse")),
+    };
+    let result = super::apply_reversible_tree_patch(
+        &tree(req)?,
+        &patch,
+        direction,
+        super::TreeReadOptions::default(),
+    )?;
+    Ok(json!({"tree": tree_value(&result)}))
 }
 
 fn apply_patch_call(req: &Value) -> Result<Value, Error> {
