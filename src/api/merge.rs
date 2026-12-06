@@ -43,7 +43,7 @@ pub struct MergeConflict {
 #[derive(Debug, Clone)]
 pub enum MergeResult {
     /// No conflict; the tree has no source positions.
-    Merged(Tree),
+    Merged(Box<Tree>),
     /// No partial tree is available.
     Conflicted(Vec<MergeConflict>),
 }
@@ -69,11 +69,20 @@ impl MergeResult {
 }
 
 /// Merges three valid trees with default tree reader settings.
+///
+/// # Errors
+///
+/// A refused input tree returns `CarveTreeError`; an internally inconsistent
+/// state returns `CarveMergeError`.
 pub fn merge_tree(base: &Tree, ours: &Tree, theirs: &Tree) -> Result<MergeResult, Error> {
     merge_tree_with(base, ours, theirs, TreeReadOptions::default())
 }
 
 /// Merges three valid trees with extension declarations.
+///
+/// # Errors
+///
+/// As [`merge_tree`].
 pub fn merge_tree_with(
     base: &Tree,
     ours: &Tree,
@@ -93,7 +102,7 @@ pub fn merge_tree_with(
         reason: "empty-root".into(),
     })?;
     match super::decode_tree_with(&result.to_string(), read) {
-        Ok(tree) => Ok(MergeResult::Merged(tree)),
+        Ok(tree) => Ok(MergeResult::Merged(Box::new(tree))),
         Err(Error::Tree(reason)) => Ok(MergeResult::Conflicted(vec![MergeConflict {
             path: tree_error_path(&reason),
             reason: MergeConflictReason::ResultInvalid,
@@ -140,7 +149,7 @@ fn strip_results(map: &mut serde_json::Map<String, Value>) {
         Some("caption_number") => &["n"],
         Some("citation") => &["number", "useIndex"],
         Some("document") => &["stages"],
-        Some("footnote_ref") | Some("inline_footnote") | Some("math") => &["number"],
+        Some("footnote_ref" | "inline_footnote" | "math") => &["number"],
         Some("heading") => &["generatedId"],
         Some("include") => &["children", "file"],
         Some("table_column") => &["resolvedAlign", "resolvedValign"],
@@ -174,17 +183,15 @@ fn strip_identity(root: &mut Value) {
     while let Some(item) = pending.pop() {
         match item {
             Value::Object(map) => {
-                if map.get("type").and_then(Value::as_str) == Some("document") {
-                    if let Some(extensions) =
+                if map.get("type").and_then(Value::as_str) == Some("document")
+                    && let Some(extensions) =
                         map.get_mut("extensions").and_then(Value::as_array_mut)
-                    {
-                        extensions.retain(|declaration| {
-                            declaration.get("name").and_then(Value::as_str)
-                                != Some("carve.identity")
-                        });
-                        if extensions.is_empty() {
-                            map.remove("extensions");
-                        }
+                {
+                    extensions.retain(|declaration| {
+                        declaration.get("name").and_then(Value::as_str) != Some("carve.identity")
+                    });
+                    if extensions.is_empty() {
+                        map.remove("extensions");
                     }
                 }
                 if let Some(data) = map.get_mut("data").and_then(Value::as_object_mut) {
@@ -325,15 +332,23 @@ impl Merger {
             &base_order
         };
         let mut result = Vec::new();
-        add_gap(&mut result, base, &ogaps[0], &tgaps[0], 0, self, path);
+        add_gap(
+            &mut result,
+            base,
+            ogaps.first().map_or(&[], Vec::as_slice),
+            tgaps.first().map_or(&[], Vec::as_slice),
+            0,
+            self,
+            path,
+        );
         for &index in order {
-            let oi = om[index];
-            let ti = tm[index];
+            let oi = om.get(index).copied().flatten();
+            let ti = tm.get(index).copied().flatten();
             let at = format!("{path}/{index}");
             if let Some(value) = self.value(
-                Some(&base[index]),
-                oi.map(|n| &ours[n]),
-                ti.map(|n| &theirs[n]),
+                base.get(index),
+                oi.and_then(|n| ours.get(n)),
+                ti.and_then(|n| theirs.get(n)),
                 &at,
             ) {
                 result.push(value);
@@ -341,8 +356,8 @@ impl Merger {
             add_gap(
                 &mut result,
                 base,
-                &ogaps[index + 1],
-                &tgaps[index + 1],
+                ogaps.get(index + 1).map_or(&[], Vec::as_slice),
+                tgaps.get(index + 1).map_or(&[], Vec::as_slice),
                 index + 1,
                 self,
                 path,
@@ -373,16 +388,21 @@ struct TextChange {
 
 fn text_change(base: &[char], side: &[char]) -> TextChange {
     let start = base.iter().zip(side).take_while(|(a, b)| a == b).count();
-    let tail = base[start..]
+    let tail = base
+        .get(start..)
+        .unwrap_or_default()
         .iter()
         .rev()
-        .zip(side[start..].iter().rev())
+        .zip(side.get(start..).unwrap_or_default().iter().rev())
         .take_while(|(a, b)| a == b)
         .count();
     TextChange {
         start,
         end: base.len() - tail,
-        replacement: side[start..side.len() - tail].to_vec(),
+        replacement: side
+            .get(start..side.len() - tail)
+            .unwrap_or_default()
+            .to_vec(),
     }
 }
 
@@ -430,14 +450,16 @@ fn inline_nodes(text: &str) -> Value {
 }
 
 fn monotone(order: &[usize]) -> bool {
-    order.windows(2).all(|pair| pair[0] < pair[1])
+    order.windows(2).all(|pair| pair.first() < pair.get(1))
 }
 
 fn sequence(map: &[Option<usize>], len: usize) -> Vec<usize> {
     let mut order = vec![None; len];
     for (base, side) in map.iter().enumerate() {
-        if let Some(side) = side {
-            order[*side] = Some(base);
+        if let Some(side) = side
+            && let Some(slot) = order.get_mut(*side)
+        {
+            *slot = Some(base);
         }
     }
     order.into_iter().flatten().collect()
@@ -458,27 +480,33 @@ fn mapping(base: &[Value], side: &[Value]) -> Vec<Option<usize>> {
         entry.1 += 1;
     }
     for (at, node) in base.iter().enumerate() {
-        if let Some(&next) = identity(node).and_then(|id| by_id.get(id)) {
-            matched[at] = Some(next);
-            used[next] = true;
+        if let Some(&next) = identity(node).and_then(|id| by_id.get(id))
+            && let (Some(slot), Some(occupied)) = (matched.get_mut(at), used.get_mut(next))
+        {
+            *slot = Some(next);
+            *occupied = true;
         }
     }
     for (at, node) in base.iter().enumerate() {
-        if matched[at].is_some() {
+        if matched.get(at).is_some_and(Option::is_some) {
             continue;
         }
-        if let Some(&(next, 1)) = exact.get(&node.to_string()) {
-            if !used[next] {
-                matched[at] = Some(next);
-                used[next] = true;
-            }
+        if let Some(&(next, 1)) = exact.get(&node.to_string())
+            && let (Some(slot), Some(occupied)) = (matched.get_mut(at), used.get_mut(next))
+            && !*occupied
+        {
+            *slot = Some(next);
+            *occupied = true;
         }
     }
     if base.len() == side.len() {
         for at in 0..base.len() {
-            if matched[at].is_none() && !used[at] {
-                matched[at] = Some(at);
-                used[at] = true;
+            if let (Some(slot), Some(occupied)) = (matched.get_mut(at), used.get_mut(at))
+                && slot.is_none()
+                && !*occupied
+            {
+                *slot = Some(at);
+                *occupied = true;
             }
         }
     }
@@ -512,14 +540,14 @@ fn add_gap(
         return;
     }
     for item in ours_new {
-        if let Some(id) = identity(item) {
-            if theirs_new.iter().any(|other| identity(other) == Some(id)) {
-                merger.conflict(
-                    &format!("{path}/{gap}"),
-                    MergeConflictReason::IdentityCollision,
-                    base.get(gap),
-                );
-            }
+        if let Some(id) = identity(item)
+            && theirs_new.iter().any(|other| identity(other) == Some(id))
+        {
+            merger.conflict(
+                &format!("{path}/{gap}"),
+                MergeConflictReason::IdentityCollision,
+                base.get(gap),
+            );
         }
     }
     result.extend_from_slice(ours_new);
@@ -530,16 +558,18 @@ fn insertion_gaps(side: &[Value], map: &[Option<usize>], base_len: usize) -> Vec
     let mut out = vec![Vec::new(); base_len + 1];
     let mut reverse = vec![None; side.len()];
     for (base, at) in map.iter().enumerate() {
-        if let Some(at) = at {
-            reverse[*at] = Some(base);
+        if let Some(at) = at
+            && let Some(slot) = reverse.get_mut(*at)
+        {
+            *slot = Some(base);
         }
     }
     let mut current_gap = 0;
     for (at, node) in side.iter().enumerate() {
-        if let Some(base) = reverse[at] {
+        if let Some(base) = reverse.get(at).copied().flatten() {
             current_gap = base + 1;
-        } else {
-            out[current_gap].push(node.clone());
+        } else if let Some(gap) = out.get_mut(current_gap) {
+            gap.push(node.clone());
         }
     }
     out

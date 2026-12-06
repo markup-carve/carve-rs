@@ -74,12 +74,12 @@ fn create_source_patch(req: &Value, options: &CallOptions) -> Result<Value, Erro
 
 fn apply_source_patch(req: &Value) -> Result<Value, Error> {
     let wire = req.get("patch").ok_or_else(|| Error::SourcePatch {
-        path: "".into(),
+        path: String::new(),
         reason: "missing-patch".into(),
     })?;
     let patch: SourcePatch =
         serde_json::from_value(wire.clone()).map_err(|error| Error::SourcePatch {
-            path: "".into(),
+            path: String::new(),
             reason: error.to_string(),
         })?;
     match source(req)? {

@@ -133,8 +133,11 @@ impl Error {
             Self::Option { .. } | Self::Unsupported { .. } => "usage",
             Self::Input { .. } => "input-invalid",
             Self::Render { .. } | Self::Export { .. } | Self::ExportCapped { .. } => "render-loss",
-            Self::Tree(_) | Self::Layout { .. } | Self::Patch { .. } => "ast-json-invalid",
-            Self::SourcePatch { .. } | Self::Merge { .. } => "ast-json-invalid",
+            Self::Tree(_)
+            | Self::Layout { .. }
+            | Self::Patch { .. }
+            | Self::SourcePatch { .. }
+            | Self::Merge { .. } => "ast-json-invalid",
             Self::Write { .. } => "writer-refused",
             Self::ImportInput { .. } | Self::ImportLimit | Self::ImportDepthLimit => {
                 "import-input-invalid"

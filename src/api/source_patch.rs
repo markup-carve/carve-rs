@@ -80,6 +80,10 @@ pub struct SourceSnapshot {
 
 impl SourceSnapshot {
     /// Parses one source with its layout and retains the exact input bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns a parse error for invalid source.
     pub fn parse(source: impl AsRef<[u8]>, options: &Options) -> Result<Self, Error> {
         let source = source.as_ref().to_vec();
         let mut positional = options.clone();
@@ -94,6 +98,10 @@ impl SourceSnapshot {
 
     /// Accepts a host-retained parse, checking that its layout and semantic
     /// tree describe the supplied bytes. Host identity may have been added.
+    ///
+    /// # Errors
+    ///
+    /// Returns a parse or layout error when the supplied facts disagree.
     pub fn from_parts(
         source: impl AsRef<[u8]>,
         parsed: ParsedLayout,
@@ -143,6 +151,10 @@ fn patch_error(path: impl Into<String>, reason: &'static str) -> Error {
 }
 
 /// Applies a patch to raw bytes without parsing or normalization.
+///
+/// # Errors
+///
+/// Returns `CarveSourcePatchError` for a stale source or malformed edit.
 pub fn apply_source_patch(source: &[u8], patch: &SourcePatch) -> Result<Vec<u8>, Error> {
     if patch.version != 2 {
         return Err(patch_error("/version", "unsupported-version"));
@@ -167,28 +179,35 @@ pub fn apply_source_patch(source: &[u8], patch: &SourcePatch) -> Result<Vec<u8>,
         if edit.end_byte < edit.start_byte || edit.end_byte > source.len() {
             return Err(patch_error(format!("{path}/endByte"), "out-of-bounds"));
         }
-        if !boundaries[edit.start_byte] {
+        if !boundaries.get(edit.start_byte).copied().unwrap_or(false) {
             return Err(patch_error(
                 format!("{path}/startByte"),
                 "invalid-utf8-boundary",
             ));
         }
-        if !boundaries[edit.end_byte] {
+        if !boundaries.get(edit.end_byte).copied().unwrap_or(false) {
             return Err(patch_error(
                 format!("{path}/endByte"),
                 "invalid-utf8-boundary",
             ));
         }
-        output.extend_from_slice(&source[at..edit.start_byte]);
+        let unchanged = source
+            .get(at..edit.start_byte)
+            .ok_or_else(|| patch_error(&path, "out-of-bounds"))?;
+        output.extend_from_slice(unchanged);
         output.extend_from_slice(edit.replacement.as_bytes());
         at = edit.end_byte;
         last_insert = (edit.start_byte == edit.end_byte).then_some(edit.start_byte);
     }
-    output.extend_from_slice(&source[at..]);
+    output.extend_from_slice(source.get(at..).unwrap_or_default());
     Ok(output)
 }
 
 /// Applies a patch to text and returns text.
+///
+/// # Errors
+///
+/// Returns `CarveSourcePatchError` for a stale source or malformed edit.
 pub fn apply_source_patch_text(source: &str, patch: &SourcePatch) -> Result<String, Error> {
     String::from_utf8(apply_source_patch(source.as_bytes(), patch)?)
         .map_err(|_| patch_error("", "invalid-text-output"))
@@ -202,7 +221,7 @@ fn byte_boundaries(source: &[u8]) -> Vec<bool> {
     let mut valid = vec![true; source.len() + 1];
     let mut at = 0;
     while at < source.len() {
-        let width = match source[at] {
+        let width = match source.get(at).copied().unwrap_or_default() {
             0xc2..=0xdf => 2,
             0xe0..=0xef => 3,
             0xf0..=0xf4 => 4,
@@ -213,8 +232,8 @@ fn byte_boundaries(source: &[u8]) -> Vec<bool> {
                 .get(at..at + width)
                 .is_some_and(|unit| std::str::from_utf8(unit).is_ok())
         {
-            for boundary in &mut valid[at + 1..at + width] {
-                *boundary = false;
+            if let Some(interior) = valid.get_mut(at + 1..at + width) {
+                interior.fill(false);
             }
             at += width;
         } else {
@@ -270,6 +289,10 @@ fn patch_with_edits(source: &[u8], target: &Tree, edits: Vec<SourceEdit>) -> Sou
 }
 
 /// Plans a source edit and verifies its entire result by reparsing.
+///
+/// # Errors
+///
+/// Returns a tree, parse, or write error when a required input is invalid.
 pub fn create_source_patch(
     snapshot: &SourceSnapshot,
     target: &Tree,
@@ -282,44 +305,162 @@ pub fn create_source_patch(
             diagnostics: Vec::new(),
         });
     }
-    let written = match Carve::default().write(target, &WriteOptions::default()) {
-        Ok(text) => text,
-        Err(Error::Write {
-            message,
-            diagnostics,
-            ..
-        }) => {
-            let diagnostics = record_diagnostics(&diagnostics);
-            return Ok(if diagnostics.is_empty() {
-                unresolved("writer-refused", message)
-            } else {
-                SourcePatchResult::Unresolved { diagnostics }
-            });
-        }
-        Err(error) => return Err(error),
+    let written = match write_target(target)? {
+        Ok(written) => written,
+        Err(unresolved) => return Ok(unresolved),
     };
+    if let Some(edits) = leaf_edits(snapshot, target)
+        && let Some(patch) = verified_patch(snapshot, target, edits)?
+    {
+        return Ok(SourcePatchResult::Ready {
+            patch,
+            diagnostics: Vec::new(),
+        });
+    }
     let Some(edits) = root_edits(snapshot, &written)? else {
         return Ok(unresolved(
             "unsafe-island",
             "a changed node has no safe source island",
         ));
     };
-    let patch = patch_with_edits(&snapshot.source, target, edits);
-    let candidate = apply_source_patch(&snapshot.source, &patch)?;
-    let parsed = super::parse(Input::Bytes(&candidate), &snapshot.options)?;
-    if !super::merge::same_readback(&parsed, target)? {
+    let Some(patch) = verified_patch(snapshot, target, edits)? else {
         return Ok(unresolved(
             "readback-mismatch",
             "the candidate does not read back as the target tree",
         ));
-    }
+    };
     Ok(SourcePatchResult::Ready {
         patch,
         diagnostics: Vec::new(),
     })
 }
 
+fn write_target(target: &Tree) -> Result<Result<String, SourcePatchResult>, Error> {
+    match Carve::default().write(target, &WriteOptions::default()) {
+        Ok(text) => Ok(Ok(text)),
+        Err(Error::Write {
+            message,
+            diagnostics,
+            ..
+        }) => {
+            let diagnostics = record_diagnostics(&diagnostics);
+            let result = if diagnostics.is_empty() {
+                unresolved("writer-refused", message)
+            } else {
+                SourcePatchResult::Unresolved { diagnostics }
+            };
+            Ok(Err(result))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn verified_patch(
+    snapshot: &SourceSnapshot,
+    target: &Tree,
+    edits: Vec<SourceEdit>,
+) -> Result<Option<SourcePatch>, Error> {
+    let patch = patch_with_edits(&snapshot.source, target, edits);
+    let Ok(candidate) = apply_source_patch(&snapshot.source, &patch) else {
+        return Ok(None);
+    };
+    let parsed = super::parse(Input::Bytes(&candidate), &snapshot.options)?;
+    Ok(super::merge::same_readback(&parsed, target)?.then_some(patch))
+}
+
+fn leaf_edits(snapshot: &SourceSnapshot, target: &Tree) -> Option<Vec<SourceEdit>> {
+    let old = &snapshot.parsed.tree.document().children;
+    let new = &target.document().children;
+    if old.len() != new.len() {
+        return None;
+    }
+    let mut edits = Vec::new();
+    for (old, new) in old.iter().zip(new.iter()) {
+        if !leaf_node_edits(old, new, 0, &mut edits) {
+            return None;
+        }
+    }
+    if edits.windows(2).any(|pair| {
+        pair.first()
+            .zip(pair.get(1))
+            .is_some_and(|(a, b)| a.end_byte > b.start_byte)
+    }) {
+        return None;
+    }
+    Some(edits)
+}
+
+fn leaf_node_edits(
+    old: &crate::ast::owned::Node,
+    new: &crate::ast::owned::Node,
+    depth: usize,
+    edits: &mut Vec<SourceEdit>,
+) -> bool {
+    if depth > crate::resolve::WALK_CAP {
+        return false;
+    }
+    if same_node_without_position(old, new) {
+        return true;
+    }
+    if let (crate::ast::owned::Node::Text(before), crate::ast::owned::Node::Text(after)) =
+        (old, new)
+    {
+        return text_leaf_edit(before, after, edits);
+    }
+    let (Some(a), Some(b)) = (old.children(), new.children()) else {
+        return false;
+    };
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut neutral = new.clone();
+    let Some(children) = neutral.children_mut() else {
+        return false;
+    };
+    *children = a.clone();
+    if !same_node_without_position(old, &neutral) {
+        return false;
+    }
+    a.iter()
+        .zip(b.iter())
+        .all(|(old, new)| leaf_node_edits(old, new, depth + 1, edits))
+}
+
+fn text_leaf_edit(
+    before: &crate::ast::owned::Text,
+    after: &crate::ast::owned::Text,
+    edits: &mut Vec<SourceEdit>,
+) -> bool {
+    if before
+        .segments
+        .as_ref()
+        .is_some_and(|segments| segments.len() > 1)
+    {
+        return false;
+    }
+    let mut neutral = after.clone();
+    neutral.value = before.value.clone();
+    neutral.pos = before.pos;
+    neutral.segments.clone_from(&before.segments);
+    if neutral != *before {
+        return false;
+    }
+    let Some(pos) = before.pos else {
+        return false;
+    };
+    edits.push(SourceEdit {
+        start_byte: pos.start(),
+        end_byte: pos.end(),
+        replacement: after.value.to_string(),
+    });
+    true
+}
+
 /// A byte patch whose application equals the formatter output.
+///
+/// # Errors
+///
+/// Returns a parse or format error when input cannot be processed.
 pub fn format_source_patch(
     source: &[u8],
     options: &FormatOptions,
@@ -390,17 +531,24 @@ fn line_edits(before: &[u8], after: &[u8]) -> Vec<SourceEdit> {
     let right = lines(after);
     let mut positions = HashMap::<&[u8], (usize, usize)>::new();
     for &(start, end) in &left {
-        let entry = positions.entry(&before[start..end]).or_insert((start, 0));
+        let Some(line) = before.get(start..end) else {
+            continue;
+        };
+        let entry = positions.entry(line).or_insert((start, 0));
         entry.1 += 1;
     }
     let mut anchors = Vec::new();
     let mut previous = 0;
     for &(start, end) in &right {
-        if let Some(&(old, 1)) = positions.get(&after[start..end]) {
-            if old >= previous && before[old..].starts_with(&after[start..end]) {
-                anchors.push((old, old + end - start, start, end));
-                previous = old + end - start;
-            }
+        let Some(line) = after.get(start..end) else {
+            continue;
+        };
+        if let Some(&(old, 1)) = positions.get(line)
+            && old >= previous
+            && before.get(old..).is_some_and(|tail| tail.starts_with(line))
+        {
+            anchors.push((old, old + end - start, start, end));
+            previous = old + end - start;
         }
     }
     let mut edits = Vec::new();
@@ -442,11 +590,11 @@ fn push_narrowed(
     mut be: usize,
     edits: &mut Vec<SourceEdit>,
 ) {
-    while a < ae && b < be && before[a] == after[b] {
+    while a < ae && b < be && before.get(a) == after.get(b) {
         a += 1;
         b += 1;
     }
-    while a < ae && b < be && before[ae - 1] == after[be - 1] {
+    while a < ae && b < be && before.get(ae - 1) == after.get(be - 1) {
         ae -= 1;
         be -= 1;
     }
@@ -462,7 +610,7 @@ fn push_narrowed(
         edits.push(SourceEdit {
             start_byte: a,
             end_byte: ae,
-            replacement: String::from_utf8_lossy(&after[b..be]).into_owned(),
+            replacement: String::from_utf8_lossy(after.get(b..be).unwrap_or_default()).into_owned(),
         });
     }
 }
