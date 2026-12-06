@@ -1,5 +1,4 @@
-//! The bounded C2-W-088 group procedure. Candidate state is local to one group;
-//! each parse is charged to the enclosing writer's document budget.
+//! The bounded C2-W-088 group procedure with document-wide parse accounting.
 
 use super::check::Check;
 use super::node::{N, children, id, text, ty};
@@ -192,6 +191,7 @@ impl<'t> StageB<'_, 't, '_> {
         }
         super::check::drop_early_trials(bare);
         super::check::drop_dependent_trials(bare);
+        brackets::drop_literal_carets(bare);
         bare.constructs
             .retain(|(node, at)| !bare.read_on.contains(&(id(*node), *at)));
         repair_bracket_content(self.w, bare, self.group);

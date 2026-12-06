@@ -5,6 +5,33 @@ use super::super::node::{N, children, id, text, ty};
 use crate::view::Arr;
 use std::collections::HashSet;
 
+/// Once a literal opening brace takes its escape, the caret immediately
+/// behind it is ordinary text unless that caret starts an inline note.
+pub(super) fn drop_literal_carets(check: &mut Check<'_>) {
+    let escaped: HashSet<_> = check
+        .escapes
+        .iter()
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'{'))
+        .map(|(node, at)| (id(*node), *at))
+        .collect();
+    let redundant: Vec<_> = check
+        .escapes
+        .iter()
+        .copied()
+        .filter(|(node, at)| {
+            let value = text(*node).as_bytes();
+            value.get(*at) == Some(&b'^')
+                && value.get(*at + 1) != Some(&b'[')
+                && at
+                    .checked_sub(1)
+                    .is_some_and(|prev| escaped.contains(&(id(*node), prev)))
+        })
+        .collect();
+    for (node, at) in redundant {
+        check.drop_escapes(id(node), at);
+    }
+}
+
 pub(super) fn repaired_below(check: &Check<'_>, root: N<'_>) -> bool {
     let escaped: HashSet<_> = check
         .escapes
