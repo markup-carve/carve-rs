@@ -157,6 +157,8 @@ pub struct Check<'t> {
     pub boxed: Option<usize>,
     /// C2-W-125: a closer inside the content under comparison took a backslash because it ended the content early.
     pub cut: bool,
+    /// C2-W-088: the lone `[` of bracketed content that reported its kind; the repairs beside it stay in the candidate.
+    pub lone_kinds: HashSet<(usize, usize)>,
     /// C2-I-118: the `[` openers this round escaped where the parse read a construct over text, each with its
     /// text and the end of the construct there.
     pub capped: Vec<(N<'t>, usize, usize)>,
@@ -227,7 +229,7 @@ impl<'t> Check<'t> {
     /// Repairs after an unheld opener were inferred from a parse that still holds
     /// that opener. Let the verified comparison request them again if they remain.
     pub fn drop_repairs_behind_constructs(&mut self, group: Arr<'t>) {
-        if self.constructs.len() != 1 || self.escapes.len() != 2 {
+        if !self.lone_kinds.is_empty() || self.constructs.len() != 1 || self.escapes.len() != 2 {
             return;
         }
         let mut order = HashMap::new();
@@ -4125,7 +4127,15 @@ fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>)
     {
         let lone = lone_brackets(w, c, e);
         if !lone.is_empty() {
+            // C2-W-125: a lone `[` that opened a bracket construct in the parse still reports its kind (C2-W-088).
+            let opened =
+                c.procedure == RepairProcedure::StageB && stage_b_table::opens_first_bracket(e, a);
             for (n, at, nested) in lone {
+                if opened && at == 0 && children(e).first().is_some_and(|f| id(f) == id(n)) {
+                    c.constructs.push((n, at));
+                    c.lone_kinds.insert((id(n), at));
+                    continue;
+                }
                 c.closers.insert((id(n), at));
                 // A `]` inside a mark ended the note inside that mark: a closer, it gives no kind (C2-W-088).
                 if nested && text(n).as_bytes().get(at) == Some(&b']') {

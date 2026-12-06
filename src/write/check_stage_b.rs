@@ -7,6 +7,7 @@ use super::{
     has_other_form, id, last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at,
     ty, write_inlines,
 };
+use crate::view::V;
 
 pub(super) fn repair<'t>(
     w: &mut Writer<'t>,
@@ -255,4 +256,18 @@ impl<'t> Repair<'_, 't> {
         change_form(self.check, self.node);
         true
     }
+}
+
+/// Whether the parse of the bracketed `e` opens a bracket construct where the text of `e` starts with `[`.
+pub(super) fn opens_first_bracket(e: N<'_>, a: V<'_>) -> bool {
+    let starts = children(e)
+        .first()
+        .is_some_and(|first| ty(first) == "text" && text(first).starts_with('['));
+    starts
+        && children(a).first().is_some_and(|first| {
+            matches!(
+                ty(first),
+                "footnote_ref" | "inline_footnote" | "link" | "span" | "image" | "inline_extension"
+            )
+        })
 }
