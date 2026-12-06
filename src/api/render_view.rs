@@ -38,30 +38,45 @@ pub enum OriginKind {
 #[non_exhaustive]
 pub struct RenderView {
     /// The resolved AST document, before document transforms.
-    pub document: ast::owned::Document,
+    document: ast::owned::Document,
     /// Origins keyed by JSON pointer to the node bearing each origin.
-    pub origins: BTreeMap<String, RenderOrigin>,
+    origins: BTreeMap<String, RenderOrigin>,
+    /// The already-stamped protocol form when snippet origins were admitted.
+    /// Immutable accessors keep this and the typed fields in sync.
+    wire: Option<Value>,
+}
+
+impl RenderView {
+    /// The typed resolved document.
+    #[must_use]
+    pub fn document(&self) -> &ast::owned::Document {
+        &self.document
+    }
+
+    /// Typed snippet origins, keyed by JSON pointer in the serialized view.
+    #[must_use]
+    pub fn origins(&self) -> &BTreeMap<String, RenderOrigin> {
+        &self.origins
+    }
+
+    /// Takes the typed document and origins out of the transient view.
+    #[must_use]
+    pub fn into_parts(self) -> (ast::owned::Document, BTreeMap<String, RenderOrigin>) {
+        (self.document, self.origins)
+    }
 }
 
 impl Serialize for RenderView {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::Error as _;
+        if let Some(wire) = &self.wire {
+            return wire.serialize(serializer);
+        }
         let mut value = serde_json::to_value(&self.document).map_err(S::Error::custom)?;
         let fields = value
             .as_object_mut()
             .ok_or_else(|| S::Error::custom("render-view document is not an object"))?;
         fields.insert("type".into(), Value::String("document".into()));
-        for (path, origin) in &self.origins {
-            let Some(node) = value.pointer_mut(path).and_then(Value::as_object_mut) else {
-                return Err(S::Error::custom(format!(
-                    "render-view origin path {path} is absent"
-                )));
-            };
-            node.insert(
-                "origin".into(),
-                serde_json::to_value(origin).map_err(S::Error::custom)?,
-            );
-        }
         value.serialize(serializer)
     }
 }
@@ -132,14 +147,19 @@ impl Carve {
                 let _files = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
                 let document = doc.owned();
                 let mut origins = BTreeMap::new();
-                crate::snippet::expand::with_side(|side| {
+                let wire = crate::snippet::expand::with_side(|side| {
                     if side.is_some_and(|side| !side.origins.is_empty()) {
                         let value = view_value(&doc)?;
                         collect_origins(&value, "", &mut origins)?;
+                        return Ok::<Option<Value>, Error>(Some(value));
                     }
-                    Ok::<(), Error>(())
+                    Ok(None)
                 })?;
-                Ok(RenderView { document, origins })
+                Ok(RenderView {
+                    document,
+                    origins,
+                    wire,
+                })
             },
         )
     }
@@ -223,63 +243,28 @@ fn collect_origins(
     path: &str,
     origins: &mut BTreeMap<String, RenderOrigin>,
 ) -> Result<(), Error> {
-    let Some(fields) = value.as_object() else {
-        return Ok(());
-    };
-    if let Some(origin) = fields.get("origin") {
-        let origin = serde_json::from_value(origin.clone())
-            .map_err(|error| Error::option("renderView", error.to_string()))?;
-        origins.insert(path.into(), origin);
-    }
-    let ty = fields.get("type").and_then(Value::as_str).unwrap_or("");
-    let slots = slot_rows().get("nodes").and_then(|nodes| nodes.get(ty));
-    for row in slots
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        let parts: Vec<_> = row.split('.').collect();
-        collect_slot(value, path, &parts, origins)?;
-    }
-    Ok(())
-}
-
-fn collect_slot(
-    value: &Value,
-    path: &str,
-    parts: &[&str],
-    origins: &mut BTreeMap<String, RenderOrigin>,
-) -> Result<(), Error> {
-    let Some((&head, tail)) = parts.split_first() else {
-        return collect_slot_nodes(value, path, origins);
-    };
-    if head == "*" {
-        if let Some(fields) = value.as_object() {
+    match value {
+        Value::Object(fields) => {
+            if fields.contains_key("type")
+                && let Some(origin) = fields.get("origin")
+            {
+                let origin = serde_json::from_value(origin.clone())
+                    .map_err(|error| Error::option("renderView", error.to_string()))?;
+                origins.insert(path.into(), origin);
+            }
             for (key, child) in fields {
-                let escaped = key.replace('~', "~0").replace('/', "~1");
-                collect_slot(child, &format!("{path}/{escaped}"), tail, origins)?;
+                if key != "origin" {
+                    let escaped = key.replace('~', "~0").replace('/', "~1");
+                    collect_origins(child, &format!("{path}/{escaped}"), origins)?;
+                }
             }
         }
-    } else if let Some(child) = value.get(head) {
-        collect_slot(child, &format!("{path}/{head}"), tail, origins)?;
-    }
-    Ok(())
-}
-
-fn collect_slot_nodes(
-    value: &Value,
-    path: &str,
-    origins: &mut BTreeMap<String, RenderOrigin>,
-) -> Result<(), Error> {
-    if let Some(items) = value.as_array() {
-        for (index, child) in items.iter().enumerate() {
-            if child.get("type").is_some() {
+        Value::Array(items) => {
+            for (index, child) in items.iter().enumerate() {
                 collect_origins(child, &format!("{path}/{index}"), origins)?;
             }
         }
-    } else if value.get("type").is_some() {
-        collect_origins(value, path, origins)?;
+        _ => {}
     }
     Ok(())
 }

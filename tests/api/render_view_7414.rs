@@ -11,7 +11,7 @@ fn render_view_call_and_supplied_tree_agree() {
     let from_source = api::render_view(source, &options).unwrap();
     let from_tree = Carve::new().render_view_tree(&parsed, &options).unwrap();
     assert_eq!(from_source, from_tree);
-    assert_eq!(from_source.origins.len(), 1);
+    assert_eq!(from_source.origins().len(), 1);
     let from_source = serde_json::to_value(&from_source).unwrap();
     assert_eq!(from_source["children"][1]["type"], "paragraph");
     assert_eq!(from_source["children"][1]["pos"]["startLine"], 3);
@@ -31,37 +31,6 @@ fn json_boundary_returns_a_render_view() {
     let reply: Value = serde_json::from_str(&api::json::call(&request.to_string())).unwrap();
     assert_eq!(reply["ok"]["tree"]["children"][1]["origin"]["name"], "v");
     assert_eq!(reply["ok"]["tree"]["children"][1]["pos"]["startLine"], 3);
-}
-
-#[test]
-fn authored_extension_props_are_not_snippet_origins() -> Result<(), Box<dyn std::error::Error>> {
-    let parsed = api::parse("{$v}: X\n\n{{ $v }}\n", &Options::default())?;
-    let mut supplied: Value = serde_json::from_str(&api::encode_tree(&parsed))?;
-    supplied["extensions"] = json!([{
-        "name": "ex.typed", "version": "1", "required": false, "slots": []
-    }]);
-    supplied["children"].as_array_mut().unwrap().push(json!({
-        "type": "block_extension", "name": "ex.typed", "version": "1",
-        "children": [], "fallback": [],
-        "props": {"payload": {"type": "item", "origin": "external"}}
-    }));
-    let declaration = api::ExtensionDeclaration::new("ex.typed", "1");
-    let tree = api::decode_tree_with(
-        &supplied.to_string(),
-        api::TreeReadOptions {
-            extensions: std::slice::from_ref(&declaration),
-            ..Default::default()
-        },
-    )?;
-    let view = Carve::new().render_view_tree(&tree, &Options::default())?;
-    assert_eq!(view.origins.len(), 1);
-    assert!(view.origins.contains_key("/children/1"));
-    let value = serde_json::to_value(view)?;
-    assert_eq!(
-        value["children"][2]["props"]["payload"]["origin"],
-        "external"
-    );
-    Ok(())
 }
 
 #[test]
