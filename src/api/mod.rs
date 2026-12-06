@@ -98,9 +98,9 @@ pub use import::{
     try_migrate_markdown_for_directory, try_migrate_markdown_for_directory_with_destinations,
 };
 pub use incremental::{
-    IncrementalParse, IncrementalParseError, NodeIdentity, NodeIdentityEntry, ParserSnapshot,
-    TextChange, parse_snapshot, parse_snapshot_with_identity, parse_snapshot_with_prior_tree,
-    reparse,
+    IncrementalParse, IncrementalParseError, InvalidTextChange, NodeIdentity, NodeIdentityEntry,
+    ParserSnapshot, TextChange, parse_snapshot, parse_snapshot_with_identity,
+    parse_snapshot_with_prior_tree, reparse,
 };
 pub use info::{
     NODE_TYPES, NodeTypes, Position, SPEC_VERSION, SpecVersion, VERSION, heading_id, position_of,
