@@ -144,7 +144,14 @@ pub fn apply_reversible_tree_patch(
         },
     )
     .map_err(|error| match error {
-        Error::Patch { path, .. } => refusal(&format!("{prefix}{path}"), "replay-refused"),
+        Error::Patch { path, reason } => {
+            let at = if reason.starts_with("the result is no tree:") {
+                format!("/result{path}")
+            } else {
+                format!("{prefix}{path}")
+            };
+            refusal(&at, "replay-refused")
+        }
         other => other,
     })?;
     if tree_fingerprint(&result) != *output {
@@ -414,7 +421,7 @@ fn identity(value: &Value) -> Option<&str> {
 }
 
 fn is_position_field(path: &str, key: &str) -> bool {
-    (key == "pos"
+    (matches!(key, "pos" | "segments")
         && !path
             .split('/')
             .any(|part| part == "data" || part == "attrs"))

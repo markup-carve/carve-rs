@@ -213,3 +213,43 @@ fn identified_swap_with_addition_and_changed_id() {
         "{changes:?}"
     );
 }
+
+#[test]
+fn invalid_replayed_tree_reports_result_path() {
+    let before = api::parse("a\n", &Options::default()).unwrap();
+    let after = api::parse("b\n", &Options::default()).unwrap();
+    let mut patch =
+        create_reversible_tree_patch(&before, &after, TreeReadOptions::default()).unwrap();
+    patch.forward = vec![serde_json::json!({"op":"remove","path":"/astVersion"})];
+    let error = apply_reversible_tree_patch(
+        &before,
+        &patch,
+        PatchDirection::Forward,
+        TreeReadOptions::default(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, Error::ReversiblePatch { path, reason } if path.starts_with("/result") && reason == "replay-refused")
+    );
+}
+
+#[test]
+fn source_segments_are_ignored_but_extension_data_is_not() {
+    let source = api::parse("a\n", &Options::default()).unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&api::encode_tree(&source)).unwrap();
+    value["children"][0]["segments"] = serde_json::json!([{
+        "startLine":1,"endLine":1,"startColumn":1,"endColumn":2,
+        "startOffset":0,"endOffset":1
+    }]);
+    let with_segments = api::decode_tree(&value.to_string()).unwrap();
+    let changes = summarize_tree_changes(&source, &with_segments).unwrap();
+    assert!(changes.is_empty(), "{changes:?}");
+
+    value["extensions"] =
+        serde_json::json!([{"name":"ex.opaque","version":"1","required":false,"slots":[]}]);
+    value["children"][0]["data"] = serde_json::json!({"ex.opaque":{"segments":[1,2]}});
+    let first = api::decode_tree(&value.to_string()).unwrap();
+    value["children"][0]["data"]["ex.opaque"]["segments"] = serde_json::json!([1, 3]);
+    let second = api::decode_tree(&value.to_string()).unwrap();
+    assert!(!summarize_tree_changes(&first, &second).unwrap().is_empty());
+}
