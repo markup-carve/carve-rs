@@ -74,12 +74,19 @@ fn loss_code_ids() -> &'static [String] {
 
 pub(super) fn loss_codes(v: &Value) -> Result<Vec<String>, Error> {
     let codes = string_list("allowLosses", v)?;
+    check_loss_codes(&codes)?;
+    Ok(codes)
+}
+
+/// C2-H-204: a code outside the render-loss channel is refused before the
+/// render or import starts, also when a host sets the typed field.
+pub(crate) fn check_loss_codes(codes: &[String]) -> Result<(), Error> {
     match codes.iter().find(|c| !loss_code_ids().contains(c)) {
         Some(c) => Err(Error::option(
             "allowLosses",
             format!("{c} is no code of the render-loss channel"),
         )),
-        None => Ok(codes),
+        None => Ok(()),
     }
 }
 
@@ -250,8 +257,9 @@ fn valid_id_prefix(value: &str) -> Result<(), Error> {
     }
 }
 
-pub(crate) fn validate_id_prefix(opts: &Options) -> Result<(), Error> {
-    valid_id_prefix(&opts.id_prefix)
+pub(crate) fn validate_render_options(opts: &Options) -> Result<(), Error> {
+    valid_id_prefix(&opts.id_prefix)?;
+    check_loss_codes(&opts.allow_losses)
 }
 
 /// The engine options of `importDocument` outside `data/options.json`.
