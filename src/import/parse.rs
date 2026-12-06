@@ -532,6 +532,10 @@ impl TokenSink for Located {
                     TagKind::StartTag => Current::Start(start, end, false),
                     TagKind::EndTag => Current::End(start, end),
                 });
+                if matches!(tag.kind, TagKind::StartTag) && tag.name == local_name!("a") {
+                    // A second anchor start implicitly closes the first one in HTML.
+                    self.close_named(&tag.name, start);
+                }
                 t.last_end.set(end);
                 t.chunk_spoiled.set(true);
             }
@@ -578,7 +582,13 @@ impl Located {
     fn close(&self, end: usize) {
         let t = &self.t;
         let name = t.current_name.borrow();
-        let Some(k) = name.as_ref().and_then(|n| t.open.borrow_mut().pop(n)) else {
+        if let Some(name) = name.as_ref() {
+            self.close_named(name, end);
+        }
+    }
+
+    fn close_named(&self, name: &LocalName, end: usize) {
+        let Some(k) = self.t.open.borrow_mut().pop(name) else {
             return;
         };
         if let Some(n) = self.tb.sink.nodes.borrow_mut().get_mut(k)

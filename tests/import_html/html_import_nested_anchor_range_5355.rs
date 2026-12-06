@@ -1,0 +1,42 @@
+use carve::api::{self, ImportOptions};
+
+#[test]
+fn a_nested_anchor_start_ends_the_earlier_anchor_source_range() {
+    for (html, source) in [
+        (
+            "<p><a href=\"/u\" onclick=\"x\">a<a href=\"/v\">b</a></a></p>",
+            "[a](/u)[b](/v)\n",
+        ),
+        (
+            "<div><p><a href=\"/u\" onclick=\"x\"><em>a<a href=\"/v\">b</a></em></a></p></div>",
+            ":::\n[/a/](/u)/[b](/v)/\n:::\n",
+        ),
+    ] {
+        let starts: Vec<_> = html.match_indices("<a ").map(|(at, _)| at).collect();
+        let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+        assert_eq!(imported.source, source);
+        let dropped = imported
+            .diagnostics
+            .iter()
+            .find(|entry| entry.code == "import-attribute-dropped")
+            .expect("dropped onclick");
+        let range = dropped.range.as_ref().expect("source range");
+        assert_eq!(
+            (range.start_offset, range.end_offset),
+            (starts[0], starts[1])
+        );
+    }
+}
+
+#[test]
+fn sequential_anchors_keep_their_explicit_end_tags() {
+    let html = "<p><a href=\"/u\" onclick=\"x\">a</a><a href=\"/v\">b</a></p>";
+    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+    let dropped = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-attribute-dropped")
+        .expect("dropped onclick");
+    let range = dropped.range.as_ref().expect("source range");
+    assert_eq!(range.end_offset, html.find("</a>").unwrap() + 4);
+}
