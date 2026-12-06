@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/markup-carve/carve-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/markup-carve/carve-rs/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![crates.io](https://img.shields.io/crates/v/carve-lang)](https://crates.io/crates/carve-lang)
+[![docs.rs](https://img.shields.io/docsrs/carve-lang)](https://docs.rs/carve-lang)
 
 carve-rs is the Rust parser, renderer, and tooling for the [Carve markup language](https://markup-carve.github.io/carve/). It provides the `carve-lang` crate and the `carve` command for Rust developers and command-line users.
 
