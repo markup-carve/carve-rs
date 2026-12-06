@@ -258,14 +258,22 @@ impl<'t> Repair<'_, 't> {
     }
 }
 
-/// Whether a bare backtick of the text of `e` can open a code span.
-pub(super) fn opens_code_in_content<'t>(w: &Writer<'t>, c: &Check<'t>, e: N<'t>) -> bool {
-    written_texts_below(e).iter().any(|&t| {
+/// Whether a bare backtick in the content of the bracketed `es[i]` can pair with one in the text behind it.
+pub(super) fn code_across_closer<'t>(
+    w: &Writer<'t>,
+    c: &Check<'t>,
+    es: &[N<'t>],
+    i: usize,
+) -> bool {
+    let bare_tick = |t: N<'t>| {
         text(t)
             .bytes()
             .enumerate()
             .any(|(at, b)| b == b'`' && !is_escaped(w, c, t, at))
-    })
+    };
+    es.get(i).is_some_and(|&e| {
+        closing_mark(ty(e)) == Some(b']') && written_texts_below(e).into_iter().any(bare_tick)
+    }) && text_at(es, i + 1).is_some_and(bare_tick)
 }
 
 /// The bracket constructs below `node` (C2-W-088).

@@ -1011,10 +1011,11 @@ fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) ->
         if stage_b_table::repair(w, c, es, i) {
             return true;
         }
-        // No C2-W-125 row covers a backtick: a code span it opens is a reported construct (C2-W-088).
-        if let Some(&e) = es.get(i).filter(|&&e| {
-            closing_mark(ty(e)) == Some(b']') && stage_b_table::opens_code_in_content(w, c, e)
-        }) {
+        // No C2-W-125 row covers a backtick: a code span from the content into the text behind is a construct (C2-W-088).
+        if let Some(&e) = es
+            .get(i)
+            .filter(|_| stage_b_table::code_across_closer(w, c, es, i))
+        {
             c.losses.push((e, None));
             return false;
         }
