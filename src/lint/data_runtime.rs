@@ -790,5 +790,5 @@ fn prev_same_leaf(args: &(Expr, Expr)) -> bool {
 
 include!("data_runtime_parts/prefilter_values.rs");
 include!("data_runtime_parts/generated_eval.rs");
-include!("data_runtime_parts/evaluation.rs");
 include!("data_runtime_parts/pattern_matches.rs");
+include!("data_runtime_parts/evaluation.rs");
