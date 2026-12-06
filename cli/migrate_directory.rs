@@ -320,7 +320,7 @@ fn check_links(
     temporary: &Path,
     files: &mut [Value],
     assets: &[String],
-    trees: &HashMap<String, carve::api::Tree>,
+    trees: &HashMap<String, crate::api::Tree>,
 ) -> Result<HashSet<String>, String> {
     let outputs: HashSet<String> = files
         .iter()
@@ -328,7 +328,7 @@ fn check_links(
         .chain(assets.iter().cloned())
         .collect();
     let (ids, aliases) = collect_html_ids(files, trees)?;
-    let host = carve::api::Carve::new();
+    let host = crate::api::Carve::new();
     let mut broken = HashSet::new();
     for file in files.iter_mut() {
         let source = file["source"]
@@ -342,7 +342,7 @@ fn check_links(
         let path = temporary.join(&output);
         let tree = trees.get(&output).ok_or("missing imported tree")?;
         let mut document: Value =
-            serde_json::from_str(&carve::api::encode_tree(tree)).map_err(|e| e.to_string())?;
+            serde_json::from_str(&crate::api::encode_tree(tree)).map_err(|e| e.to_string())?;
         let mut links = Vec::new();
         let mut changed = false;
         check_value(
@@ -362,9 +362,9 @@ fn check_links(
         }
         file["links"] = json!(links);
         if changed {
-            let tree = carve::api::decode_tree(&document.to_string()).map_err(|e| e.to_string())?;
+            let tree = crate::api::decode_tree(&document.to_string()).map_err(|e| e.to_string())?;
             let written = host
-                .write(&tree, &carve::api::WriteOptions::default())
+                .write(&tree, &crate::api::WriteOptions::default())
                 .map_err(|e| e.to_string())?;
             fs::write(path, written).map_err(|e| e.to_string())?;
         }
@@ -374,14 +374,14 @@ fn check_links(
 
 fn collect_html_ids(
     files: &[Value],
-    trees: &HashMap<String, carve::api::Tree>,
+    trees: &HashMap<String, crate::api::Tree>,
 ) -> Result<(LinkIds, LinkAliases), String> {
     let mut ids = HashMap::new();
     let mut aliases = HashMap::new();
     for file in files {
         let output = file["output"].as_str().ok_or("invalid output name")?;
         let tree = trees.get(output).ok_or("missing imported tree")?;
-        let html = carve::api::render_tree(tree, &carve::api::Options::default())
+        let html = crate::api::render_tree(tree, &crate::api::Options::default())
             .map_err(|e| e.to_string())?;
         let file_ids = html_ids(html);
         let mut file_aliases = HashMap::new();
@@ -692,7 +692,7 @@ fn perform_migration(
 #[derive(Default)]
 struct MigrationFiles {
     files: Vec<Value>,
-    trees: HashMap<String, carve::api::Tree>,
+    trees: HashMap<String, crate::api::Tree>,
     assets: Vec<String>,
     skipped: Vec<String>,
     review: Vec<String>,
@@ -757,7 +757,7 @@ fn migrate_markdown(
     // CARVE-P0-023: a document's ill-formed bytes are replaced, as
     // single-file migration does.
     let text = String::from_utf8_lossy(&bytes);
-    let migrated = carve::api::try_migrate_markdown_for_directory(&text)
+    let migrated = crate::api::try_migrate_markdown_for_directory(&text)
         .map_err(|e| format!("{source_name}: {e}"))?;
     fs::write(target, migrated.source).map_err(|e| e.to_string())?;
     let mut diagnostics: Vec<Value> = migrated

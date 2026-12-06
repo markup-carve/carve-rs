@@ -15,7 +15,7 @@ The calls follow `spec/0.2/tooling.md` (C2-T-005), spelled the Rust way (C2-T-00
 carve = { package = "carve-lang", version = "0.2" }
 ```
 
-The `fs` feature (on by default) holds every code path that opens a file: the include resolver `carve::include::fs`, the `includes.root` option of the JSON boundary and the `carve` command. With `default-features = false` the library opens no file, for sandboxed, WASM and browser hosts; a host then passes its own `Resolver`.
+The `fs` feature (on by default) holds every code path that opens a file: the include resolver `api::fs`, the `includes.root` option of the JSON boundary and the `carve` command. With `default-features = false` the library opens no file, for sandboxed, WASM and browser hosts; a host then passes its own `Resolver`.
 
 ```toml
 carve = { package = "carve-lang", version = "0.2", default-features = false }
@@ -140,11 +140,11 @@ Typed structs cannot carry an unknown option, so the refusals of C2-H-137 happen
 
 Includes use the resolver of `includes.md`:
 
-`include::fs::resolver(root)` permits absolute paths that resolve inside the root. Use `include::fs::resolver_with(root, false)` to refuse every absolute include path before reading it. The command line uses the default, which permits contained absolute paths.
+`api::fs::resolver(root)` permits absolute paths that resolve inside the root. Use `api::fs::resolver_with(root, false)` to refuse every absolute include path before reading it. The command line uses the default, which permits contained absolute paths.
 
 ```rust,no_run
 use carve::api::{self, Includes, Options};
-use carve::include::fs::resolver;
+use carve::api::fs::resolver;
 
 let root = std::env::temp_dir().join(format!("carve-include-example-{}", std::process::id()));
 std::fs::create_dir_all(&root).expect("create include root");
@@ -359,7 +359,7 @@ The response is `{"ok": RESULT}` or an error with the row of C2-T-040:
 
 ## Command line
 
-`cargo install carve-lang` installs the `carve` command. A file argument of `-`, or none, reads standard input. `carve <command> --help` lists the flags of a command.
+`cargo install carve-lang` installs the `carve` command; with the `fs` feature the library runs the same command through `carve::run_command_line()`. A file argument of `-`, or none, reads standard input. `carve <command> --help` lists the flags of a command.
 
 | Command | Does |
 |---|---|
@@ -421,7 +421,7 @@ The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1
 | `to_json`, `try_to_json_with_options` | `api::parse` then `api::encode_tree` |
 | `from_json` | `api::decode_tree` (2.0 trees only) |
 | `expand_includes` | `Options::includes` on `api::parse` and `api::render` |
-| `select_include_region` | `include::region_lines(source, name, code)` returns inclusive content line numbers; `carve region [--code] NAME [file]` prints them as JSON |
+| `select_include_region` | `api::region_lines(source, name, code)` returns inclusive content line numbers; `carve region [--code] NAME [file]` prints them as JSON |
 | `lint_carve`, `lint_carve_with_options` | `api::lint` |
 | `lint_accessibility` | `api::lint`: `a11y/image-alt` and `heading-level-skip` are catalog rules |
 | `extensions::registry::by_key`, `extensions::registry::keys` | `Carve::register_extension` (provisional) |

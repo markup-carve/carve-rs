@@ -8,13 +8,20 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum HeadingIds {
+    /// `off`.
     Off,
+    /// `keep-case`, the default.
     #[default]
     KeepCase,
+    /// `lower`.
     Lower,
+    /// `ascii`.
     Ascii,
+    /// `ascii-strict`.
     AsciiStrict,
+    /// `ascii-lower`.
     AsciiLower,
+    /// `ascii-strict-lower`.
     AsciiStrictLower,
 }
 
@@ -39,7 +46,9 @@ impl HeadingIds {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum UrlPolicy {
+    /// Every scheme except these is allowed.
     Deny(Vec<String>),
+    /// Only these schemes are allowed.
     Allow(Vec<String>),
 }
 
@@ -58,10 +67,14 @@ impl Default for UrlPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Profile {
+    /// `full`, the default.
     #[default]
     Full,
+    /// `article`.
     Article,
+    /// `comment`.
     Comment,
+    /// `minimal`.
     Minimal,
 }
 
@@ -94,9 +107,12 @@ impl Profile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum SoftBreak {
+    /// `newline`, the default.
     #[default]
     Newline,
+    /// `space`.
     Space,
+    /// `br`.
     Br,
 }
 
@@ -117,8 +133,10 @@ impl SoftBreak {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Mode {
+    /// `interactive`, the default.
     #[default]
     Interactive,
+    /// `static`.
     Static,
 }
 
@@ -129,21 +147,33 @@ pub enum Mode {
 pub struct Options {
     /// Keep source positions in a tree returned by `api::parse`.
     pub positions: bool,
+    /// `headingIds` (C2-H-131).
     pub heading_ids: HeadingIds,
+    /// `mode` (C2-H-122).
     pub mode: Mode,
+    /// `symbols`.
     pub symbols: BTreeMap<String, String>,
+    /// `labels` (C2-H-125).
     pub labels: BTreeMap<String, String>,
+    /// `sourceLines` (C2-H-127).
     pub source_lines: bool,
+    /// `sections` (C2-H-127).
     pub sections: bool,
+    /// `smartTypography` (C2-H-127).
     pub smart_typography: bool,
+    /// `roundtrip` (C2-H-127).
     pub roundtrip: bool,
     /// C2-H-096: honor the requested cross-reference display form in HTML.
     pub xref_display: bool,
     /// C2-H-223: prefix emitted HTML identifiers and references to them.
     pub id_prefix: String,
+    /// `rawHtml` (C2-H-127).
     pub raw_html: bool,
+    /// `urlPolicy` (C2-H-128).
     pub url_policy: UrlPolicy,
+    /// `profile` (C2-H-129).
     pub profile: Profile,
+    /// `strictLosses` (C2-H-130).
     pub strict_losses: bool,
     /// C2-H-203.
     pub soft_break: SoftBreak,
@@ -153,6 +183,7 @@ pub struct Options {
     pub max_losses: usize,
     /// C2-H-208: added to every heading level of the render view, 0 to 5.
     pub heading_shift: u8,
+    /// `social` (C2-H-126).
     pub social: Option<Social>,
     /// C2-H-126: the `resolveMention`, `resolveTag` and `context` fields of
     /// `social`, kept beside the templates of [`Social`].
@@ -169,7 +200,7 @@ pub struct Options {
 /// filter or profile touches it.
 ///
 /// ```
-/// use carve::options::{CodeBlockRenderer, Options};
+/// use carve::api::{CodeBlockRenderer, Options};
 ///
 /// let mut opts = Options::default();
 /// opts.code_block_renderer = Some(CodeBlockRenderer::new(|node, default_html| {
@@ -207,7 +238,9 @@ impl std::fmt::Debug for CodeBlockRenderer {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Social {
+    /// The URL template of a mention.
     pub mention_url: Option<String>,
+    /// The URL template of a tag.
     pub tag_url: Option<String>,
 }
 
@@ -216,7 +249,7 @@ pub struct Social {
 /// or an empty URL for, or panics on, renders as the inert span.
 ///
 /// ```
-/// use carve::options::{Options, SocialKind, SocialResolver, SocialResolvers};
+/// use carve::api::{Options, SocialKind, SocialResolver, SocialResolvers};
 ///
 /// let mut opts = Options::default();
 /// let mut resolvers = SocialResolvers::default();
@@ -235,7 +268,9 @@ pub struct Social {
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct SocialResolvers {
+    /// `resolveMention`.
     pub resolve_mention: Option<SocialResolver>,
+    /// `resolveTag`.
     pub resolve_tag: Option<SocialResolver>,
     /// A host value passed to the resolvers unchanged and never read.
     pub context: Option<serde_json::Value>,
@@ -245,7 +280,9 @@ pub struct SocialResolvers {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SocialKind {
+    /// `mention`.
     Mention,
+    /// `tag`.
     Tag,
 }
 
@@ -264,6 +301,7 @@ impl SocialKind {
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct SocialRequest<'a> {
+    /// Which resolver is called.
     pub kind: SocialKind,
     /// The name as written, without its sigil.
     pub name: &'a str,

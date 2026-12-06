@@ -6,6 +6,7 @@ pub(crate) mod expand;
 
 /// Conformance harness limit overrides, scoped to one call.
 #[doc(hidden)]
+#[cfg(carve_internal)]
 pub use expand::{Limits, with_limits};
 
 use crate::attr::{AttrBlock, parse_block};

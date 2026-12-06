@@ -54,6 +54,14 @@ jobs:
         run: |
           cargo clippy --lib --no-default-features -- -D warnings -W clippy::pedantic
           cargo test --no-default-features --test the_library_opens_no_file_without_the_fs_feature
+      # What a downstream build (crates.io, docs.rs, cargo install) compiles:
+      # no engine modules, so missing docs and dead code show up here.
+      - name: Public view of the library and the command line
+        env:
+          CARVE_PUBLIC_ONLY: "1"
+        run: |
+          cargo clippy --lib --bins -- -D warnings -W clippy::pedantic
+          cargo clippy --lib --no-default-features -- -D warnings -W clippy::pedantic
       # The timing program is its own workspace (it depends on the 0.1 crate).
       - name: Clippy of the timing program
         run: cargo clippy --manifest-path bench/Cargo.toml -- -D warnings -W clippy::pedantic

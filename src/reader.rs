@@ -25,11 +25,26 @@ pub enum TreeError {
     /// The bytes are not a JSON value.
     Json(String),
     /// The tree fails `data/ast-schema.json`.
-    Schema { path: String, reason: String },
+    Schema {
+        /// The JSON pointer of the refused value.
+        path: String,
+        /// Why it was refused.
+        reason: String,
+    },
     /// The tree passes the schema but fails a reader check.
-    Reader { path: String, reason: String },
+    Reader {
+        /// The JSON pointer of the refused value.
+        path: String,
+        /// Why it was refused.
+        reason: String,
+    },
     /// The validated JSON cannot be copied into owned AST types.
-    Decode { path: String, reason: String },
+    Decode {
+        /// The JSON pointer of the refused value.
+        path: String,
+        /// Why it was refused.
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for TreeError {

@@ -84,10 +84,24 @@ pub mod ast {
         TableCellValign, TableColumnAlign, TableColumnResolvedAlign, TableColumnResolvedValign,
         TableColumnValign, XrefDisplay, XrefNamespace,
     };
+
+    /// The borrowed node types of [`ArenaNode`], which a typed extension
+    /// renderer and a code-block renderer receive. Their strings and child
+    /// slices borrow the arena of the render call.
+    pub mod arena {
+        pub use crate::ast::generated::*;
+        pub use crate::ast::{Attrs, Marker, SlotMut, Task};
+    }
 }
-pub use crate::include::{Cause, Dependency, Includes, Request, Resolver};
+#[cfg(feature = "fs")]
+pub use crate::include::fs;
+pub use crate::include::{Cause, Dependency, Includes, Request, Resolver, region_lines};
 pub use crate::lint::LintOptions;
-pub use crate::options::{HeadingIds, Mode, Options, Profile, Social, SoftBreak, UrlPolicy};
+pub use crate::options::{
+    CodeBlockFn, CodeBlockRenderer, HeadingIds, Mode, Options, Profile, Social, SocialFn,
+    SocialKind, SocialRequest, SocialResolver, SocialResolvers, SoftBreak, UrlPolicy,
+};
+pub use crate::reader::TreeError;
 pub use error::Error;
 pub use extension::{
     Channel, DocumentTransform, Extension, ExtensionDeclaration, RenderContext, RenderNodes,

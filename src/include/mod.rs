@@ -15,6 +15,10 @@ pub(crate) use lines::is_carve_region_marker;
 
 /// The inclusive, one-based content lines of a named region. An empty region
 /// has an end one less than its start.
+///
+/// # Errors
+///
+/// The reason when the source has no such region or its markers do not pair.
 pub fn region_lines(source: &str, name: &str, code: bool) -> Result<(usize, usize), &'static str> {
     let source = source.strip_prefix('\u{FEFF}').unwrap_or(source);
     let mut markers = Vec::new();
@@ -72,9 +76,13 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Cause {
+    /// `not_found`.
     NotFound,
+    /// `outside_root`.
     OutsideRoot,
+    /// `unreadable`.
     Unreadable,
+    /// `non_text`.
     NonText,
 }
 
@@ -97,6 +105,7 @@ impl Cause {
 pub struct Request<'r> {
     /// The decoded path of the directive (C2-B-202).
     pub path: &'r str,
+    /// The section name of the directive, if it names one.
     pub section: Option<&'r str>,
     /// The decoded valid options (C2-A-181), an object.
     pub options: &'r serde_json::Value,
@@ -129,6 +138,7 @@ pub type Resolver = Arc<dyn Fn(&Request<'_>) -> Result<(Vec<u8>, String), Cause>
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct Includes {
+    /// Reads the file of each include.
     pub resolver: Resolver,
     /// C2-N-066: the id of the top-level document, which a cycle can return to.
     pub file: Option<String>,
@@ -174,8 +184,11 @@ impl std::fmt::Debug for Includes {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Dependency {
+    /// The path as the directive writes it.
     pub path: String,
+    /// The id of the including file; `None` for the top-level document.
     pub from: Option<String>,
+    /// The id of the file read, `None` when the include was not read.
     pub file: Option<String>,
 }
 

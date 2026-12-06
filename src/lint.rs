@@ -11,6 +11,7 @@ mod controls;
 mod data_attrs;
 mod data_model;
 mod fix_heading_ids;
+#[cfg(any(carve_internal, feature = "fs"))]
 #[doc(hidden)]
 pub use fix_heading_ids::apply as fix_heading_ids;
 mod data_rules;
