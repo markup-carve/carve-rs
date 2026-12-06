@@ -3,6 +3,7 @@
 use super::{Carve, Error, Input, Options, Tree};
 use crate::ast::{self, Node};
 use crate::hash::AddrMap;
+use crate::view::V;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -173,11 +174,15 @@ impl Carve {
                 let document = doc.owned();
                 let mut origins = BTreeMap::new();
                 crate::snippet::expand::with_side(|side| {
-                    if side.is_some_and(|side| !side.origins.is_empty()) {
-                        let value = view_value(&doc)?;
+                    if let Some(side) = side.filter(|side| !side.origins.is_empty()) {
                         let mut index = 0;
-                        walk_node(&value, &mut index, &mut |node, index| {
-                            if let Some(origin) = node.get("origin") {
+                        walk_node(V::Doc(&doc), &mut index, &mut |node, index| {
+                            let origin = match node {
+                                V::Node(node) => side.origins.get(&node.payload_addr()),
+                                V::Json(value) => value.get("origin"),
+                                _ => None,
+                            };
+                            if let Some(origin) = origin {
                                 let origin =
                                     serde_json::from_value(origin.clone()).map_err(|error| {
                                         Error::option("renderView", error.to_string())
@@ -249,34 +254,15 @@ pub(crate) fn stamp_node(node: &Node<'_>, value: &mut Value, origins: &AddrMap<u
     );
 }
 
-fn view_value(doc: &ast::Document<'_>) -> Result<Value, Error> {
-    let mut value = serde_json::to_value(doc)
-        .map_err(|error| Error::option("renderView", format!("cannot serialize tree: {error}")))?;
-    let fields = value
-        .as_object_mut()
-        .ok_or_else(|| Error::option("renderView", "the document is not an object"))?;
-    fields.insert("type".into(), Value::String("document".into()));
-    crate::snippet::expand::with_side(|side| {
-        if let Some(origins) = side.map(|s| &s.origins)
-            && let Some(children) = fields.get_mut("children").and_then(Value::as_array_mut)
-        {
-            for (node, child) in doc.children.iter().zip(children) {
-                stamp_node(node, child, origins);
-            }
-        }
-    });
-    Ok(value)
-}
-
 fn walk_node<E>(
-    value: &Value,
+    value: V<'_>,
     next: &mut usize,
-    visit: &mut impl FnMut(&Value, RenderNodeIndex) -> Result<(), E>,
+    visit: &mut impl FnMut(V<'_>, RenderNodeIndex) -> Result<(), E>,
 ) -> Result<(), E> {
     let index = RenderNodeIndex(*next);
     *next += 1;
     visit(value, index)?;
-    let ty = value.get("type").and_then(Value::as_str).unwrap_or("");
+    let ty = value.ty().as_str().unwrap_or("");
     let slots = slot_rows().get("nodes").and_then(|nodes| nodes.get(ty));
     for row in slots
         .and_then(Value::as_array)
@@ -290,27 +276,27 @@ fn walk_node<E>(
 }
 
 fn walk_slot<E>(
-    value: &Value,
+    value: V<'_>,
     row: &str,
     next: &mut usize,
-    visit: &mut impl FnMut(&Value, RenderNodeIndex) -> Result<(), E>,
+    visit: &mut impl FnMut(V<'_>, RenderNodeIndex) -> Result<(), E>,
 ) -> Result<(), E> {
     if row.is_empty() {
         if let Some(items) = value.as_array() {
-            for child in items {
-                if child.get("type").is_some() {
+            for child in items.iter() {
+                if child.ty().as_str().is_some() {
                     walk_node(child, next, visit)?;
                 }
             }
-        } else if value.get("type").is_some() {
+        } else if value.ty().as_str().is_some() {
             walk_node(value, next, visit)?;
         }
     } else {
         let (head, tail) = row.split_once('.').unwrap_or((row, ""));
         if head == "*" {
-            if let Some(fields) = value.as_object() {
+            if let V::Json(Value::Object(fields)) = value {
                 for child in fields.values() {
-                    walk_slot(child, tail, next, visit)?;
+                    walk_slot(V::Json(child), tail, next, visit)?;
                 }
             }
         } else if let Some(child) = value.get(head) {
