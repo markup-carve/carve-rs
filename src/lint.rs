@@ -21,8 +21,10 @@ mod lines;
 mod nodes;
 mod pairs;
 mod plus;
-#[cfg(feature = "fs")]
-pub(crate) use plus::fixes as plus_fixes;
+// The command line (fs feature) and the conformance tests call it.
+#[cfg_attr(not(feature = "fs"), allow(unused_imports))]
+#[doc(hidden)]
+pub use plus::fixes as plus_fixes;
 mod snippets;
 use crate::view::V;
 mod walk;
