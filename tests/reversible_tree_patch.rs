@@ -89,8 +89,21 @@ fn json_boundary_exposes_offline_patch() {
 #[test]
 fn one_thousand_endpoint_variants_replay_exactly() {
     for index in 0..1_000 {
-        let before_source = format!("item {index}\n");
-        let after_source = format!("item {}\n", index + 1);
+        let (before_source, after_source) = match index % 4 {
+            0 => (format!("item {index}\n"), format!("item {}\n", index + 1)),
+            1 => (
+                format!("# item {index}\n"),
+                format!("# item {}\n", index + 1),
+            ),
+            2 => (
+                format!("- item {index}\n"),
+                format!("- item {}\n", index + 1),
+            ),
+            _ => (
+                format!("> item {index}\n"),
+                format!("> item {}\n", index + 1),
+            ),
+        };
         let before = api::parse(&before_source, &Options::default()).unwrap();
         let after = api::parse(&after_source, &Options::default()).unwrap();
         let patch =
@@ -131,4 +144,26 @@ fn inserted_sibling_keeps_survivors_and_deep_tree_is_readable() {
     if let Ok(deep) = api::decode_tree(&encoded) {
         assert!(summarize_tree_changes(&deep, &deep).unwrap().is_empty());
     }
+}
+
+#[test]
+fn host_identified_sibling_swap_reports_moves() {
+    let wrap = |first: (&str, &str), second: (&str, &str)| {
+        serde_json::json!({"type":"document","astVersion":"2.0",
+        "extensions":[{"name":"carve.identity","version":"1","required":false,"slots":[]}],
+        "children":[
+            {"type":"paragraph","data":{"carve.identity":{"id":first.0}},"children":[{"type":"text","value":first.1}]},
+            {"type":"paragraph","data":{"carve.identity":{"id":second.0}},"children":[{"type":"text","value":second.1}]}
+        ]})
+    };
+    let before = api::decode_tree(&wrap(("a", "A"), ("b", "B")).to_string()).unwrap();
+    let after = api::decode_tree(&wrap(("b", "B"), ("a", "A")).to_string()).unwrap();
+    let changes = summarize_tree_changes(&before, &after).unwrap();
+    assert!(
+        changes
+            .iter()
+            .all(|change| change.kind == TreeChangeKind::Moved),
+        "{changes:?}"
+    );
+    assert!(!changes.is_empty());
 }

@@ -131,14 +131,24 @@ fn lost_tree_number(request: &str, req: Option<&Value>) -> Option<Error> {
     };
     let at = member(&path).unwrap_or("");
     let inner = path.get(at.len()..).unwrap_or("").to_string();
-    Some(if at == "/patch" {
-        Error::Patch {
-            path: inner,
-            reason: "number does not keep its value as binary64".into(),
-        }
-    } else {
-        Error::Tree(crate::reader::lost_number(&inner))
-    })
+    Some(
+        if at == "/patch"
+            && req.and_then(|r| r.get("call")).and_then(Value::as_str)
+                == Some("applyReversibleTreePatch")
+        {
+            Error::ReversiblePatch {
+                path: inner,
+                reason: "number does not keep its value as binary64".into(),
+            }
+        } else if at == "/patch" {
+            Error::Patch {
+                path: inner,
+                reason: "number does not keep its value as binary64".into(),
+            }
+        } else {
+            Error::Tree(crate::reader::lost_number(&inner))
+        },
+    )
 }
 
 /// The exit status of a response of [`call`]: 0 for `ok`, else the status
@@ -703,7 +713,7 @@ fn apply_reversible_patch_call(req: &Value) -> Result<Value, Error> {
             .ok_or_else(|| Error::option("patch", "required"))?,
     )
     .map_err(|_| Error::ReversiblePatch {
-        path: "".into(),
+        path: String::new(),
         reason: "invalid-patch".into(),
     })?;
     let direction = match req.get("direction").and_then(Value::as_str) {
