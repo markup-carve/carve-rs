@@ -269,6 +269,16 @@ impl<'t> Check<'t> {
         if lost_or_split(w, node) {
             return Some(false);
         }
+        // A preceding literal brace is the first Stage B table repair. Its
+        // candidate must be tried before a named node's trailing text.
+        if self.procedure == RepairProcedure::StageB
+            && i.checked_sub(1)
+                .and_then(|before| es.get(before))
+                .and_then(|before| last_text(Some(*before)))
+                .is_some_and(|before| text(before).ends_with("{{"))
+        {
+            return None;
+        }
         self.repair_name_tail(w, es, i).then_some(true)
     }
 
