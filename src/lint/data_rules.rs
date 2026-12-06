@@ -243,16 +243,12 @@ fn run_each(
         }
         return;
     }
-    for found in pattern.re.captures_iter(&text) {
+    pattern.each_match(&text, |spans| {
         eval.spans.clear();
-        for &(name, index) in &pattern.groups {
-            if let Some(span) = found.get(index) {
-                eval.spans.push((name, span.start(), span.end()));
-            }
-        }
+        eval.spans.extend_from_slice(spans);
         eval.base = base;
         report(rule, open, eval, out, path);
-    }
+    });
 }
 
 /// A multiplicative hash for the small integer keys of the line buckets.

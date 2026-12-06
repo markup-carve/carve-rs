@@ -2,6 +2,7 @@
 
 use super::{Range, Records};
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 impl<'a> Records<'a> {
     pub(super) fn attribute_scan_text(&self, index: usize) -> Cow<'a, str> {
@@ -55,13 +56,13 @@ impl<'a> Records<'a> {
         masks
     }
 
+    /// The first `{` of the range whose glued block run (`attr::parse_glued`) ends the range.
     fn formed_brace(&self, range: &Range<'_>) -> Option<usize> {
         let text = self.source.get(range.start..range.end)?;
-        text.match_indices('{').find_map(|(at, _)| {
-            crate::attr::parse_glued(text, at)
-                .filter(|(_, end)| *end == text.len())
-                .map(|_| range.start + at)
-        })
+        let mut runs = GluedRuns::new(self.source, range.end);
+        text.match_indices('{')
+            .map(|(at, _)| range.start + at)
+            .find(|&at| runs.end_from(at) == Some(range.end))
     }
 
     fn link_tail(&self, range: &Range<'_>) -> Option<usize> {
@@ -77,5 +78,120 @@ impl<'a> Records<'a> {
             }
         }
         self.formed_brace(range)
+    }
+}
+
+/// The ends of glued block runs in one range, each block read once, so a line of glued openers
+/// stays linear (carve#6488): the blocks of `{a=x{a=x…` share one value, read once.
+struct GluedRuns<'s> {
+    source: &'s str,
+    end: usize,
+    /// Where the run of non-empty blocks from a position ends.
+    tails: HashMap<usize, usize>,
+    /// First delimiter after the last opener checked; opener positions increase.
+    special: Option<(usize, u8)>,
+}
+
+impl<'s> GluedRuns<'s> {
+    fn new(source: &'s str, end: usize) -> Self {
+        Self {
+            source,
+            end,
+            tails: HashMap::new(),
+            special: None,
+        }
+    }
+
+    /// The end of the run at `at`, as `attr::parse_glued` reads it: an empty first block is the
+    /// whole run, and an empty later block ends it.
+    fn end_from(&mut self, at: usize) -> Option<usize> {
+        if self.unquoted_pipe(at) {
+            return None;
+        }
+        match self.block(at)? {
+            (stop, true) => Some(stop),
+            (stop, false) => Some(self.tail(stop)),
+        }
+    }
+
+    /// A pipe before a closer, quote, escape or line break refuses every opener before it.
+    fn unquoted_pipe(&mut self, at: usize) -> bool {
+        let bytes = self.source.as_bytes();
+        let next = match self.special {
+            Some((pos, byte)) if at < pos => (pos, byte),
+            _ => {
+                let next = (at + 1..self.end)
+                    .find_map(|i| match bytes.get(i).copied()? {
+                        byte @ (b'|' | b'}' | b'"' | b'\'' | b'\\' | b'\n') => Some((i, byte)),
+                        _ => None,
+                    })
+                    .unwrap_or((self.end, 0));
+                self.special = Some(next);
+                next
+            }
+        };
+        next.1 == b'|'
+    }
+
+    fn tail(&mut self, from: usize) -> usize {
+        let mut path = Vec::new();
+        let mut at = from;
+        let stop = loop {
+            if let Some(&known) = self.tails.get(&at) {
+                break known;
+            }
+            match self.block(at) {
+                Some((next, false)) => {
+                    path.push(at);
+                    at = next;
+                }
+                _ => break at,
+            }
+        };
+        for at in path {
+            self.tails.insert(at, stop);
+        }
+        stop
+    }
+
+    /// The end of the block at `at` and whether it is empty.
+    fn block(&self, at: usize) -> Option<(usize, bool)> {
+        let b = self.source.as_bytes();
+        if b.get(at) != Some(&b'{') {
+            return None;
+        }
+        let inner = (at + 1..self.end).find(|&i| b.get(i) != Some(&b' '))?;
+        if b.get(inner) == Some(&b'}') {
+            return Some((inner + 1, true));
+        }
+        crate::lint::data_attrs::block_extent(self.source, at, self.end).map(|stop| (stop, false))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GluedRuns;
+
+    #[test]
+    fn cached_pipe_barrier_keeps_glued_run_ends() {
+        let alphabet = b"{a=x |}\\\"'q";
+        let mut seed = 0x5507_u64;
+        for case in 0..1_000 {
+            let mut source = String::new();
+            for _ in 0..(case % 73) {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                source.push(char::from(alphabet[(seed as usize) % alphabet.len()]));
+            }
+            let mut cached = GluedRuns::new(&source, source.len());
+            for (at, _) in source.match_indices('{') {
+                let mut original = GluedRuns::new(&source, source.len());
+                original.special = Some((source.len(), 0));
+                assert_eq!(
+                    cached.end_from(at),
+                    original.end_from(at),
+                    "case {case}: {source:?}"
+                );
+            }
+        }
     }
 }
