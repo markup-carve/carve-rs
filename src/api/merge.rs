@@ -104,6 +104,10 @@ pub fn merge_tree_with(
     let mut merger = Merger::default();
     let result = merger.value(Some(&base), Some(&ours), Some(&theirs), "");
     if !merger.conflicts.is_empty() {
+        for conflict in &mut merger.conflicts {
+            conflict.ours_path = surviving_node_path(&base, &ours, &conflict.path);
+            conflict.theirs_path = surviving_node_path(&base, &theirs, &conflict.path);
+        }
         return Ok(MergeResult::Conflicted(merger.conflicts));
     }
     let result = result.ok_or_else(|| Error::Merge {
@@ -246,6 +250,38 @@ fn identity(value: &Value) -> Option<&str> {
 
 fn pointer(path: &str, field: &str) -> String {
     format!("{path}/{}", field.replace('~', "~0").replace('/', "~1"))
+}
+
+fn surviving_node_path(base: &Value, side: &Value, base_path: &str) -> Option<String> {
+    let (mut original, mut revision) = (base, side);
+    let mut revision_path = String::new();
+    let mut node_path = String::new();
+    for token in base_path.split('/').skip(1) {
+        match (original, revision) {
+            (Value::Object(before), Value::Object(after)) => {
+                let key = token.replace("~1", "/").replace("~0", "~");
+                let next = after.get(&key)?;
+                if !NODE_SLOTS.contains(&key.as_str()) || !before.contains_key(&key) {
+                    return Some(node_path);
+                }
+                original = before.get(&key)?;
+                revision = next;
+                revision_path = pointer(&revision_path, &key);
+            }
+            (Value::Array(before), Value::Array(after)) => {
+                let index = token.parse::<usize>().ok()?;
+                let matched = mapping(before, after).map.get(index).copied().flatten()?;
+                original = before.get(index)?;
+                revision = after.get(matched)?;
+                revision_path = format!("{revision_path}/{matched}");
+            }
+            _ => return None,
+        }
+        if revision.get("type").is_some() {
+            node_path.clone_from(&revision_path);
+        }
+    }
+    Some(node_path)
 }
 
 #[derive(Default)]

@@ -176,6 +176,30 @@ fn merge_moves_by_host_id_and_refuses_ambiguous_duplicates() {
 }
 
 #[test]
+fn merge_conflicts_locate_surviving_nodes_in_each_revision() {
+    let result = api::merge_tree(&tree("a\n"), &tree("b\n"), &tree("c\n")).unwrap();
+    let MergeResult::Conflicted(conflicts) = result else {
+        panic!("expected a conflicting text edit")
+    };
+    assert!(conflicts.iter().any(|conflict| {
+        conflict.ours_path.as_deref() == Some("/children/0/children/0")
+            && conflict.theirs_path.as_deref() == Some("/children/0/children/0")
+    }));
+
+    let base = with_paragraph_id(&tree("a\n\nb\n"), 1, "n");
+    let ours = with_paragraph_id(&tree("bX\n\na\n"), 0, "n");
+    let theirs = with_paragraph_id(&tree("a\n\nbY\n"), 1, "n");
+    let result = api::merge_tree(&base, &ours, &theirs).unwrap();
+    let MergeResult::Conflicted(conflicts) = result else {
+        panic!("expected a conflicting moved-node edit")
+    };
+    assert!(conflicts.iter().any(|conflict| {
+        conflict.ours_path.as_deref() == Some("/children/0/children/0")
+            && conflict.theirs_path.as_deref() == Some("/children/1/children/0")
+    }));
+}
+
+#[test]
 fn merge_new_identity_collision_and_delete_edit() {
     let ours = with_paragraph_id(&tree("a\n\nb\n"), 1, "n");
     let theirs = with_paragraph_id(&tree("a\n\nc\n"), 1, "n");
