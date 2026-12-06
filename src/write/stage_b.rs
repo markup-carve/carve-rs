@@ -5,11 +5,18 @@ use super::check::Check;
 use super::node::{N, children, id, text, ty};
 use super::state::Writer;
 use super::{
-    GroupCertificate, GroupReads, Reads, Round, SavedGroup, blocks, compare_group, escape_kinds,
+    GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
     group_end, refuse_repair, report_unread, reset_lines,
 };
 use crate::view::Arr;
 use std::collections::{HashMap, HashSet};
+
+#[path = "stage_b_brackets.rs"]
+mod brackets;
+#[path = "stage_b_forest.rs"]
+mod forest;
+#[path = "table_cert.rs"]
+mod table_cert;
 
 pub(super) fn repair_group<'t>(
     w: &mut Writer<'t>,
@@ -30,7 +37,7 @@ fn repair_group_stage_b<'t>(
     doc: N<'t>,
     from: usize,
     first: bool,
-    _reads: GroupReads<'_>,
+    reads: GroupReads<'_>,
 ) -> usize {
     w.authored_counter_settled = false;
     w.group_certificate = GroupCertificate::None;
@@ -45,11 +52,9 @@ fn repair_group_stage_b<'t>(
     w.report_behind = true;
     let end = group_end(w, children(doc), from);
     let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
-    let arena = typed_arena::Arena::new();
-    let reads = Reads::default();
     let round = Round {
-        chunks: &arena,
-        reads: &reads,
+        chunks: reads.kept,
+        reads: reads.reads,
         last: None,
         try_authored: false,
         source: None,
@@ -95,11 +100,11 @@ impl<'t> StageB<'_, 't, '_> {
 
     fn bare(&mut self) -> Option<Check<'t>> {
         let bare = self.compare();
-        if self.round.equal || bare.forms.is_empty() {
+        if self.round.equal || self.authored_pair_shortcut() || bare.forms.is_empty() {
             return Some(bare);
         }
         for node in &bare.forms {
-            if !repaired_bracket_below(&bare, *node) {
+            if !brackets::repaired_below(&bare, *node) {
                 self.w.add_form(id(*node));
             }
         }
@@ -107,9 +112,41 @@ impl<'t> StageB<'_, 't, '_> {
         self.may_parse().then(|| self.compare())
     }
 
+    fn authored_pair_shortcut(&mut self) -> bool {
+        let Some(parsed) = self.round.last else {
+            return false;
+        };
+        let reads = GroupReads {
+            kept: self.round.chunks,
+            reads: self.round.reads,
+        };
+        let Some(lines) = super::counter::authored_capped_paragraph(
+            self.w, self.doc, self.group, parsed, self.first, reads,
+        ) else {
+            return false;
+        };
+        self.w.lines = lines;
+        self.w.authored_counter_settled = true;
+        true
+    }
+
     fn run(&mut self) {
         let start_losses = self.w.sp.losses.len();
         self.write();
+        if table_cert::certifies_plain_rows(self.w, self.group) {
+            self.w.group_certificate = GroupCertificate::PlainRows;
+            return;
+        }
+        if self.w.sp.losses.len() == start_losses {
+            let bracket_texts = forest::bracket_texts(self.group);
+            if !bracket_texts.is_empty() {
+                for text in bracket_texts {
+                    self.w.add_escape(text, 0);
+                }
+                self.write();
+                return;
+            }
+        }
         if self.w.lines.is_empty() || !self.may_parse() {
             return;
         }
@@ -307,26 +344,6 @@ fn mark_reported_line_kinds(w: &Writer<'_>, check: &mut Check<'_>, group: Arr<'_
             check.own_escapes.remove(&key);
         }
     }
-}
-
-fn repaired_bracket_below(check: &Check<'_>, root: N<'_>) -> bool {
-    let escaped: HashSet<_> = check
-        .escapes
-        .iter()
-        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'['))
-        .map(|(node, _)| id(*node))
-        .collect();
-    if escaped.is_empty() {
-        return false;
-    }
-    let mut pending: Vec<_> = children(root).iter().collect();
-    while let Some(node) = pending.pop() {
-        if ty(node) == "text" && escaped.contains(&id(node)) {
-            return true;
-        }
-        super::node::for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
-    }
-    false
 }
 
 fn initial_blank(
@@ -757,7 +774,7 @@ fn depth_rescue<'t>(
     bulk: SavedGroup<'t>,
     losses: usize,
 ) -> bool {
-    let runs = capped_brackets(group);
+    let runs = brackets::capped(group);
     if runs.is_empty() {
         return false;
     }
@@ -777,24 +794,4 @@ fn depth_rescue<'t>(
     }
     saved.restore(w, losses, group);
     false
-}
-
-fn capped_brackets(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
-    let mut out = Vec::new();
-    let mut pending: Vec<_> = group.iter().collect();
-    while let Some(node) = pending.pop() {
-        if ty(node) == "text" {
-            let value = text(node).as_bytes();
-            let mut run = 0;
-            for (at, &byte) in value.iter().enumerate() {
-                run = if byte == b'[' { run + 1 } else { 0 };
-                if run > 200 {
-                    out.push((node, at));
-                }
-            }
-            continue;
-        }
-        super::node::for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
-    }
-    out
 }
