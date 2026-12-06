@@ -126,6 +126,14 @@ fn is_formatting_marker(name: &QualName) -> bool {
         )
 }
 
+fn is_table_scope(name: &QualName) -> bool {
+    name.ns == ns!(html)
+        && matches!(
+            name.local.as_ref(),
+            "table" | "tr" | "tbody" | "thead" | "tfoot"
+        )
+}
+
 struct Tracker {
     queue: BufferQueue,
     chunk: Cell<(usize, usize, bool)>,
@@ -682,7 +690,7 @@ impl Located {
                 data: Built::Element { name, .. },
                 ..
             }) = nodes.get(id)
-                && is_formatting_marker(name)
+                && (is_formatting_marker(name) || is_table_scope(name))
                 && !open.contains_id(id, &name.local)
             {
                 return;

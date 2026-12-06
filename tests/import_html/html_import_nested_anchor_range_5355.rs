@@ -123,3 +123,16 @@ fn ignored_marker_end_does_not_end_the_anchor() {
         assert_eq!(range.end_offset, html.find("</a>").unwrap() + 4);
     }
 }
+
+#[test]
+fn implicitly_closed_cell_does_not_link_a_later_unrelated_anchor() {
+    let html = "<table><tr><td><a onclick=x href=/u>one</table><a href=/v>two</a>";
+    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+    let dropped = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-attribute-dropped")
+        .expect("dropped onclick");
+    let range = dropped.range.as_ref().expect("source range");
+    assert!(range.end_offset < html.find("<a href=/v>").unwrap());
+}
