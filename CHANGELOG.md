@@ -40,6 +40,7 @@ which the published crate does not carry.
 - Render options: opt-in `xrefDisplay` cross-reference forms, `idPrefix` for every emitted id, and semantic `q` spans with `cite` precedence (#5456, #5462, #5467).
 - `api::render_view` and `carve ast --view render` expose the resolved tree with snippet origins (#5455).
 - Tree tooling: typed `merge_tree` and `carve merge`, version 2 source snapshots and patches, reversible tree patches, `api::render_diff`, declared host node identity, typed annotation ranges, and registered extension declarations on decode, validate and patch (#5458, #5459, #5469, #5483, #5491, #5527).
+- BBCode document import returns: `carve import --from bbcode` and the typed `import_document` path (#5532).
 - The typed table preservation report returns: assess a tree for each target and render with the assessment in one call (#5531).
 - `StreamingSession` renders append-only input and reuses unchanged paragraph HTML (#5460, #5503).
 - Lint: `api::prepare_lint` returns a reusable handle, the Stage B rules for inline attributes and bare slash emphasis run, rules come from the pinned spec model, and `carve lint --llms` prints compact findings (#5457, #5479, #5490).
