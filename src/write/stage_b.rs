@@ -560,8 +560,22 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
         within.insert(id(node), below || lost.contains(&id(node)));
     }
     let mut recent = w.sp.losses.split_off(before);
+    let key_losses: HashSet<_> = recent
+        .iter()
+        .filter(|loss| {
+            loss.code == "field-unspellable"
+                && loss
+                    .step
+                    .as_deref()
+                    .is_some_and(|step| step.starts_with("/attrs/keyValues/"))
+        })
+        .filter_map(|loss| loss.node)
+        .collect();
     recent.retain(|loss| {
-        loss.code != "structure-unspellable" || !loss.node.is_some_and(|node| drop.contains(&node))
+        loss.code != "structure-unspellable"
+            || !loss
+                .node
+                .is_some_and(|node| drop.contains(&node) || key_losses.contains(&node))
     });
     w.sp.losses.extend(recent);
     for node in drop {
