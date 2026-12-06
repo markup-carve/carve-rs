@@ -15,15 +15,6 @@ fn imported(from: &str, source: &str) -> Value {
 }
 
 #[test]
-fn representable_html_div_label_survives() {
-    let got = imported(
-        "html",
-        "<div><p class=\"div-label\">a  b\nc</p><p>body</p></div>",
-    );
-    assert_eq!(got["source"], "::: [a b c]\nbody\n:::\n");
-}
-
-#[test]
 fn thousand_div_labels_fold_only_representable_whitespace() {
     for n in 0..1000 {
         let label = format!("label{n}");

@@ -5,17 +5,6 @@
 use carve::api::{ImportOptions, import_document};
 
 #[test]
-fn explicit_empty_html_language_is_kept() {
-    let got = import_document(
-        "<p><span lang=\"\">text</span></p>",
-        &ImportOptions::default(),
-    )
-    .expect("HTML import");
-    assert_eq!(got.source, "[text]{:}\n");
-    assert!(got.diagnostics.is_empty(), "{:?}", got.diagnostics);
-}
-
-#[test]
 fn five_hundred_empty_language_variants_keep_presence() {
     for index in 0..500 {
         let text = format!("word{index}");

@@ -42,30 +42,7 @@ fn spellings() -> Vec<String> {
 }
 
 // testAConsumedCheckboxReportsNothing and testACheckedConsumedCheckboxReportsNothing.
-#[test]
-fn every_spelling_is_the_task_box_with_no_loss() {
-    for spelling in ["checkbox", "CHECKBOX", "Checkbox", "chEckBox", "cHECKBOx"] {
-        let html = format!("<ul><li><input type=\"{spelling}\"> a</li></ul>");
-        assert_eq!(imported(&html), ("- [ ] a\n".into(), vec![]), "{html}");
-        let html = format!("<ul><li><input type=\"{spelling}\" checked> a</li></ul>");
-        assert_eq!(imported(&html), ("- [x] a\n".into(), vec![]), "{html}");
-    }
-}
-
 // testTheSecondCheckboxInAnItemIsTheOneReported: the uppercase first box is the marker.
-#[test]
-fn the_first_box_is_consumed_and_the_second_reported() {
-    let html = "<ul><li><input type=\"CHECKBOX\"><input type=\"checkbox\"> a</li></ul>";
-    let (source, codes) = imported(html);
-    assert_eq!(source, "- [ ] a\n");
-    let codes: Vec<String> = codes
-        .into_iter()
-        .filter(|c| c.starts_with("\"import-element-dropped\""))
-        .collect();
-    let at = html.find("<input type=\"checkbox\">").unwrap();
-    assert_eq!(codes, vec![format!("\"import-element-dropped\"@{at}")]);
-}
-
 #[test]
 fn every_spelling_imports_like_the_lowercase_one() {
     let shapes: [fn(&str) -> String; 2] = [

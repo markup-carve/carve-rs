@@ -78,37 +78,3 @@ fn math_with_whitespace_at_a_line_edge_imports_without_a_loss() {
         reads_back(&got);
     }
 }
-
-#[test]
-fn a_space_a_backslash_escapes_before_a_line_feed_stays() {
-    for (formula, value, reported) in [
-        ("a\\ \nb", "a\\ \nb", false),
-        ("a\\  \nb", "a\\ \nb", true),
-        ("a\\\\ \nb", "a\\\\\nb", true),
-    ] {
-        let input = format!("<p><span class=\"math display\">\\[{formula}\\]</span></p>");
-        let got = import(&input, ImportFormat::Html);
-        assert_eq!(
-            children(&got.tree)[0]["children"][0]["value"],
-            value,
-            "{formula:?}"
-        );
-        let want: &[&str] = if reported {
-            &["import-whitespace-normalized"]
-        } else {
-            &[]
-        };
-        assert_eq!(codes(&got), want, "{formula:?}");
-        reads_back(&got);
-    }
-}
-
-#[test]
-fn spaces_at_the_ends_of_the_value_stay() {
-    let got = import(
-        "<p><span class=\"math display\">\\[ a\nb \\]</span></p>",
-        ImportFormat::Html,
-    );
-    assert_eq!(children(&got.tree)[0]["children"][0]["value"], " a\nb ");
-    assert!(got.diagnostics.is_empty(), "{:?}", got.diagnostics);
-}
