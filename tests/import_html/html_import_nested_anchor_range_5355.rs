@@ -93,3 +93,29 @@ fn anchor_inside_table_cell_keeps_the_outer_anchor_open() {
     let range = dropped.range.as_ref().expect("source range");
     assert_eq!(range.end_offset, html.rfind("</a>").unwrap() + 4);
 }
+
+#[test]
+fn a_closed_formatting_scope_does_not_extend_an_unclosed_anchor() {
+    let html = "<marquee><a onclick=x href=/u>inside</marquee><a href=/v>outside</a>";
+    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+    let dropped = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-attribute-dropped")
+        .expect("dropped onclick");
+    let range = dropped.range.as_ref().expect("source range");
+    assert_eq!(range.end_offset, html.find("</marquee>").unwrap());
+}
+
+#[test]
+fn a_closed_table_cell_does_not_extend_an_unclosed_anchor() {
+    let html = "<table><tr><td><a onclick=x href=/u>inside</td></tr></table><a href=/v>outside</a>";
+    let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
+    let dropped = imported
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == "import-attribute-dropped")
+        .expect("dropped onclick");
+    let range = dropped.range.as_ref().expect("source range");
+    assert_eq!(range.end_offset, html.find("</td>").unwrap());
+}
