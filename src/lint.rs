@@ -21,8 +21,8 @@ mod lines;
 mod nodes;
 mod pairs;
 mod plus;
-#[doc(hidden)]
-pub use plus::fixes as plus_fixes;
+#[cfg(feature = "fs")]
+pub(crate) use plus::fixes as plus_fixes;
 mod snippets;
 use crate::view::V;
 mod walk;
