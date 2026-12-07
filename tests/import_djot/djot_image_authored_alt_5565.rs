@@ -59,3 +59,24 @@ fn html_image_attribute_with_carrier_name_remains_authored() {
     assert!(result.contains("data-carve-djot-alt-carrier=x"), "{result}");
     assert!(result.contains("![visible](u)"), "{result}");
 }
+
+#[test]
+fn authored_alt_carrier_is_not_reported_as_dropped() {
+    let result = Carve::new()
+        .import_from(
+            "![x](u){alt=custom}",
+            ImportFormat::Djot,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("Djot import succeeds");
+    assert_eq!(result.source, "![x](u){alt=custom}\n");
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "import-attribute-dropped"),
+        "{:?}",
+        result.diagnostics
+    );
+}
