@@ -35,6 +35,8 @@ which the published crate does not carry.
 - Prose writes and HTML import of lists and tables no longer cost more instructions than 0.2.0 (#5525, #5526, #5544).
 - A panic inside parse, import, snippet expansion or write no longer leaves thread-local state behind for the next call (#5508).
 - The typed API and `import --allow-loss` refuse an `allowLosses` value that is no render-loss code, as the JSON boundary already did (C2-H-204, #5537).
+- `carve fmt` and tree writes match the shared Stage B escapes beside a no-break space, before a cell pipe in a quoted brace value, for a caption that starts with a break, and for emphasis, strong and glued backticks in captions (CC-3119, CC-3120, CC-3122, #5098, #5370).
+- A supplied table keeps an imported colspan or rowspan on a cell that no span mark joins, and later cells keep their column (markup-carve/carve#7738, #5549).
 
 ### Improvements
 
