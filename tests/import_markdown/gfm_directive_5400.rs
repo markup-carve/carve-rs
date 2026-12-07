@@ -90,4 +90,24 @@ fn directive_probe_ignores_code_and_keeps_literal_fences() {
         )
         .unwrap();
     assert_eq!(unmatched.source, "::: note\nx\n:::\n\n\\::::\n");
+
+    let invalid_fence = importer
+        .import_from(
+            "```a`\n\n:::note\nx\n:::\n",
+            ImportFormat::Markdown,
+            &options,
+            &losses,
+        )
+        .unwrap();
+    assert!(invalid_fence.source.contains("::: note\nx\n:::"));
+
+    let incomplete_title = importer
+        .import_from(
+            ":::note[broken\nx\n:::\n",
+            ImportFormat::Markdown,
+            &options,
+            &losses,
+        )
+        .unwrap();
+    assert!(incomplete_title.source.starts_with("\\:::note[broken"));
 }

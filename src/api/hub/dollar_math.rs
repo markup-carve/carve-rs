@@ -26,7 +26,12 @@ pub(super) fn formula(
     let raw = text.get(start..end)?;
     let display = matches!(&node.data.borrow().value, NodeValue::Math(math) if math.display_math);
     let prefix = text[..start].rsplit('\n').next().unwrap_or_default();
-    let indent = if display { display_indent(prefix) } else { 0 };
+    let opener = strip_line(prefix, &containers(block));
+    let indent = if display && opener.trim().is_empty() {
+        opener.len()
+    } else {
+        0
+    };
     let source = without_prefixes(raw, block, indent);
     if closer(text.get(start..block_end(block, text, starts)?)?, display) != Some(end - start) {
         return Some(Formula::Text(source));
@@ -222,20 +227,6 @@ fn without_prefixes(raw: &str, block: Node<'_>, indent: usize) -> String {
         out.push_str(&strip_indent(content, indent, line.len() - content.len()));
     }
     out
-}
-
-fn display_indent(prefix: &str) -> usize {
-    if prefix.trim().is_empty() {
-        return prefix.len();
-    }
-    let Some((_, after)) = prefix.rsplit_once('>') else {
-        return 0;
-    };
-    if after.trim().is_empty() {
-        after.len().saturating_sub(1)
-    } else {
-        0
-    }
 }
 
 fn strip_indent(line: &str, indent: usize, mut column: usize) -> String {

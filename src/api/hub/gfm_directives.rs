@@ -11,7 +11,7 @@ pub(super) fn has_named_opener(input: &str) -> bool {
         if code_fence(line, &mut fence) || fence.is_some() {
             continue;
         }
-        let line = line.trim_start_matches([' ', '\t']);
+        let line = content_line(line);
         let Some(tail) = line.strip_prefix(":::") else {
             continue;
         };
@@ -20,16 +20,29 @@ pub(super) fn has_named_opener(input: &str) -> bool {
             .split_once(['{', '['])
             .map_or(info, |(name, _)| name)
             .trim_end_matches([' ', '\t']);
-        if valid_name(name) && (!info.contains('{') || opening_tag(info).is_some()) {
+        if valid_name(name) && opening_tag(info).is_some() {
             return true;
         }
     }
     false
 }
 
+fn content_line(mut line: &str) -> &str {
+    loop {
+        line = line.trim_start_matches([' ', '\t']);
+        if let Some(after) = line.strip_prefix('>') {
+            line = after.strip_prefix(' ').unwrap_or(after);
+        } else if let Some(after) = crate::api::gfm::list_marker(line) {
+            line = after;
+        } else {
+            return line;
+        }
+    }
+}
+
 fn code_fence(line: &str, fence: &mut Option<(u8, usize)>) -> bool {
-    let content = line.trim_start_matches(' ');
-    if line.len() - content.len() > 3 {
+    let content = content_line(line);
+    if line.len() - content.len() > 3 && !line.contains(['>', '-', '+', '*']) {
         return false;
     }
     let line = content;
@@ -49,6 +62,7 @@ fn code_fence(line: &str, fence: &mut Option<(u8, usize)>) -> bool {
                 *fence = None;
             }
         }
+        None if mark == b'`' && line[width..].contains('`') => return false,
         None => *fence = Some((mark, width)),
         _ => {}
     }

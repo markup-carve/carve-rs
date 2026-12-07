@@ -24,6 +24,15 @@ fn gfm(input: &str) -> String {
 }
 
 #[test]
+fn display_math_dedents_only_after_its_container_prefix() {
+    assert_eq!(
+        gfm("- a\n\n    $$\n      x\n    $$\n"),
+        "- a\n\n  $$`  x`\n"
+    );
+    assert_eq!(gfm("  $$\n    x\n  $$\n"), "$$`  x`\n");
+}
+
+#[test]
 fn reads_the_ticket_reproduction_as_0_1_did() {
     let input = "costs $5 and $6 today\n\ninline $$a+b$$ here\n\ngitlab $`x`$ form\n";
     let expected = "costs $5 and $6 today\n\ninline $$`a+b` here\n\ngitlab $`x` form\n";
