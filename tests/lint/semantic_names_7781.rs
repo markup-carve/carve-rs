@@ -10,10 +10,10 @@ fn semantic_name_migration_reports_only_form_without_attributes() {
         .filter(|finding| finding.code == "deprecated-semantic-name-form")
         .collect();
     assert_eq!(findings.len(), 2);
-    assert_eq!(findings[0].pos.unwrap().start_offset, 6);
-    assert_eq!(findings[0].pos.unwrap().end_offset, 15);
-    assert_eq!(findings[1].pos.unwrap().start_offset, 20);
-    assert_eq!(findings[1].pos.unwrap().end_offset, 31);
+    let first = findings[0].pos.expect("first form has a source range");
+    let second = findings[1].pos.expect("second form has a source range");
+    assert_eq!((first.start_offset, first.end_offset), (6, 15));
+    assert_eq!((second.start_offset, second.end_offset), (20, 31));
     assert!(
         lint(source, &LintOptions::default())
             .iter()
