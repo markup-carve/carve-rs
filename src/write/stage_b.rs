@@ -74,6 +74,8 @@ fn repair_group_stage_b<'t>(
 struct Choices<'t> {
     direct: Vec<(N<'t>, usize)>,
     reported: Vec<(N<'t>, usize)>,
+    /// Bare-round trials no C2-W-125 row asked for, which the fallback leaves to the authored block.
+    rowless: HashSet<(usize, usize)>,
 }
 
 struct StageB<'w, 't, 'r> {
@@ -211,6 +213,11 @@ impl<'t> StageB<'_, 't, '_> {
                 .copied()
                 .collect(),
             reported: bare.constructs.clone(),
+            rowless: if self.w.authored.is_some() {
+                bare.rowless_trials.clone()
+            } else {
+                HashSet::new()
+            },
         };
         let kinds: HashSet<_> = choices
             .reported
@@ -303,7 +310,12 @@ impl<'t> StageB<'_, 't, '_> {
             .reported
             .iter()
             .chain(verified.constructs.iter())
-            .chain(choices.direct.iter())
+            .chain(
+                choices
+                    .direct
+                    .iter()
+                    .filter(|(node, at)| !choices.rowless.contains(&(id(*node), *at))),
+            )
         {
             if collapsed.contains(&id(*node)) && text(*node).as_bytes().get(*at) == Some(&b'[') {
                 continue;
