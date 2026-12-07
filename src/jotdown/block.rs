@@ -709,10 +709,12 @@ impl<'s> TreeParser<'s> {
             .first()
             .is_some_and(|line| code_fence_line(&self.src[line.clone()]).is_some());
         // update spans, remove indentation / container prefix
+        let mut wrapped_attribute_indent = None;
         lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
             let src_t = src.trim_matches(is_space);
             let whitespace = src_t.as_ptr() as usize - src.as_ptr() as usize;
+            let attribute_indent = wrapped_attribute_indent;
             let skip = match k {
                 Kind::Blockquote { literal, .. } => {
                     if literal.contains(&index) {
@@ -739,7 +741,7 @@ impl<'s> TreeParser<'s> {
                 Kind::ListItem { ty: Task(..), code_fence, .. }
                     if code_fence.is_some() || task_opens_fence =>
                 {
-                    whitespace.min(outer_width)
+                    whitespace.min(attribute_indent.unwrap_or(outer_width))
                 }
                 Kind::ListItem { ty: Task(..), indent, .. } => {
                     whitespace.min(indent.saturating_add(2))
@@ -764,6 +766,13 @@ impl<'s> TreeParser<'s> {
                 .take_while(|c| **c != b'\n')
                 .count();
             sp.start += skip.min(len);
+            if task_opens_fence {
+                if matches!(IdentifiedBlock::new(src).kind, Kind::AttributeLines { .. }) {
+                    wrapped_attribute_indent = Some(whitespace);
+                } else if src_t.contains('}') {
+                    wrapped_attribute_indent = None;
+                }
+            }
         });
 
         if let Kind::ListItem { ty, .. } = k {
