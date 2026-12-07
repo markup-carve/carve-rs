@@ -2673,12 +2673,10 @@ impl<'s> Parser<'s> {
                                 }
                                 (url, SpanLinkType::Reference)
                             } else {
-                                let resolved = if matches!(c, inline::Container::ReferenceLink(..)) {
-                                    SpanLinkType::Heading { authored: false }
-                                } else {
-                                    SpanLinkType::Reference
-                                };
-                                self.resolve_heading_tag(tag, resolved)
+                                self.resolve_heading_tag(
+                                    tag,
+                                    SpanLinkType::Heading { authored: false },
+                                )
                             };
 
                             if matches!(c, inline::Container::ReferenceLink(..)) {
