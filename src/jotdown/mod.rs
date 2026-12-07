@@ -2785,7 +2785,13 @@ impl<'s> Parser<'s> {
                             lines.push(more.span);
                         }
                         let group = block_attributes(self.src, &lines);
-                        if group.unique_pairs().next().is_some() {
+                        let authored = self.src[ev_span.clone()]
+                            .trim_start_matches([' ', '\t', '{']);
+                        let named = authored.as_bytes().first().is_some_and(|c| matches!(c, b'#' | b'.'))
+                            && authored.as_bytes().get(1).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'));
+                        if group.unique_pairs().next().is_some()
+                            || named
+                        {
                             self.pending_groups.push(ev_span.start);
                         }
                         merge_block_attributes(&mut attrs, group);
