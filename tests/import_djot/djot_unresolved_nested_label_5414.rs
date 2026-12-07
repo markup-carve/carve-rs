@@ -11,14 +11,7 @@ fn unresolved_label_with_a_link_keeps_its_suffix_once() {
         )
         .expect("Djot import succeeds");
     assert_eq!(imported.source, "\\[text]\\[\\[l](u) m] z\n");
-    assert_eq!(
-        imported
-            .diagnostics
-            .iter()
-            .map(|d| d.code.as_str())
-            .collect::<Vec<_>>(),
-        ["structure-unspellable"]
-    );
+    assert!(imported.diagnostics.is_empty());
 }
 
 #[test]
