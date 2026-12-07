@@ -1859,11 +1859,16 @@ fn fence_line(
         return;
     };
     if let Some((c, nested_l, marked)) = *nested {
-        if marked && k == FenceKind::Div && !line.starts_with([' ', '\t']) {
+        if marked
+            && k == FenceKind::Div
+            && !line.starts_with([' ', '\t'])
+            && l >= fence_length
+            && spec.is_empty()
+        {
             // A marker-line code fence belongs to its item. A column-zero div
             // closer is outside that item even when the code fence was unclosed.
             *nested = None;
-            *closing = l >= fence_length && spec.is_empty();
+            *closing = true;
         } else if FenceKind::CodeBlock(c) == k && l >= nested_l && spec.is_empty() {
             *nested = None;
         }
