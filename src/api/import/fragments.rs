@@ -54,9 +54,7 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     for node in &*resolved.children {
         collect_headings(node, &mut aliases, 0);
     }
-    let results = stamp
-        .then(|| serde_json::from_str(&crate::owned_json(&resolved.owned())).ok())
-        .flatten();
+    let results = stamp.then(|| resolved_value(&resolved)).flatten();
     let diagnostics = rewrite_resolved(host, value, &tree, sites.links, &aliases);
     if let Some(results) = results {
         keep_results(value, &results, 0);
@@ -64,29 +62,36 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     diagnostics
 }
 
-fn resolved_json(value: &Value) -> Option<serde_json::Value> {
+fn resolved_json(value: &Value) -> Option<Value> {
     let tree = Tree::trusted_imported_value(value.clone()).ok()?;
     let arena = crate::Arena::new();
     let mut resolved = tree.document().in_arena(&arena);
     crate::resolve::resolve(&mut resolved, &Options::default(), &arena);
-    serde_json::from_str(&crate::owned_json(&resolved.owned())).ok()
+    resolved_value(&resolved)
+}
+
+/// The wire form of a resolved tree, results included.
+fn resolved_value(resolved: &crate::ast::Document<'_>) -> Option<Value> {
+    serde_json::from_str::<serde_json::Value>(&crate::owned_json(&resolved.owned()))
+        .ok()
+        .map(Value::from)
 }
 
 /// carve-js resolves the imported nodes in place, so every result field the
 /// resolve fills (`generatedId`, note `number`, ...) stays on the tree.
-fn keep_results(value: &mut Value, resolved: &serde_json::Value, depth: usize) {
+fn keep_results(value: &mut Value, resolved: &Value, depth: usize) {
     if depth > crate::resolve::WALK_CAP + 16 {
         return;
     }
     match (value, resolved) {
-        (Value::Array(items), serde_json::Value::Array(done)) => {
+        (Value::Array(items), Value::Array(done)) => {
             for (item, done) in items.iter_mut().zip(done) {
                 keep_results(item, done, depth + 1);
             }
         }
-        (Value::Object(map), serde_json::Value::Object(done))
+        (Value::Object(map), Value::Object(done))
             if map.get("type").and_then(Value::as_str)
-                == done.get("type").and_then(serde_json::Value::as_str) =>
+                == done.get("type").and_then(Value::as_str) =>
         {
             keep_node_results(map, done, depth);
         }
@@ -94,11 +99,7 @@ fn keep_results(value: &mut Value, resolved: &serde_json::Value, depth: usize) {
     }
 }
 
-fn keep_node_results(
-    map: &mut Map,
-    done: &serde_json::Map<String, serde_json::Value>,
-    depth: usize,
-) {
+fn keep_node_results(map: &mut Map, done: &Map, depth: usize) {
     for (key, child) in map.iter_mut() {
         if !matches!(key.as_str(), "attrs" | "pos" | "data" | "extensions")
             && (child.is_array() || child.is_object())
@@ -111,9 +112,9 @@ fn keep_node_results(
     if depth == 0 {
         return;
     }
-    for (key, result) in done {
+    for (key, result) in done.iter() {
         if !result.is_array() && !result.is_object() && !map.contains_key(key) {
-            map.insert(key.into(), Value::from(result.clone()));
+            map.insert(key.clone(), result.clone());
         }
     }
 }
