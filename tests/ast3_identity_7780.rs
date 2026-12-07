@@ -60,3 +60,29 @@ fn drops_retired_identity_with_loss_for_another_version() {
         Some("/children/0/data/carve.identity")
     );
 }
+
+#[test]
+fn migrates_an_envelope_declaration_and_metadata_node() {
+    let mut document = original();
+    let declaration = document["extensions"].take();
+    document
+        .as_object_mut()
+        .expect("document")
+        .remove("extensions");
+    document["metadata"] = json!({"fields":{"summary":{"kind":"inlines","value":[
+        {"type":"text","value":"Meta","data":{"carve.identity":{"id":"meta"}}}
+    ]}}});
+    let old = json!({"astVersion":"2.0","extensions":declaration,"document":document});
+    let result = api::migrate_tree(&old, &MigrateOptions::default()).unwrap();
+    let output: Value = serde_json::from_str(&api::encode_tree(&result.tree)).unwrap();
+    assert_eq!(
+        output["metadata"]["fields"]["summary"]["value"][0]["id"],
+        "meta"
+    );
+    assert_eq!(output["children"][0]["id"], "p-17");
+    let envelope: Value =
+        serde_json::from_str(result.envelope.as_deref().expect("envelope")).unwrap();
+    assert_eq!(envelope["astVersion"], "3.0");
+    assert_eq!(envelope["document"], output);
+    assert!(envelope.get("extensions").is_none());
+}
