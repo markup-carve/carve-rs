@@ -274,7 +274,7 @@ fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
 }
 
 #[test]
-fn shared_import_cases() {
+fn shared_html_import_cases() {
     // Some generated import fixtures have deep trees. The test harness's
     // default thread stack is smaller than the importer needs for these cases.
     std::thread::Builder::new()
