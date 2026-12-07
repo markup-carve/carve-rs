@@ -1685,7 +1685,7 @@ fn split_frontmatter(input: &str) -> Option<(String, String, &str)> {
         return None;
     }
     let mut value = String::new();
-    let mut mapping = typed.then_some(true);
+    let mut mapping = (typed || delimiter == "+++").then_some(true);
     while !rest.is_empty() {
         let (l, after) = line(rest);
         if is_fence(l, delimiter) {

@@ -104,15 +104,15 @@ fn leading_rule_mapping_shape_variants() {
 }
 
 #[test]
-fn toml_mapping_shape_still_keeps_tables_and_keys() {
+fn toml_fences_import_even_without_mapping() {
     for from in ["markdown", "gfm"] {
         for (body, mapping) in [
             ("[site]", true),
             ("title = \"Hi\"", true),
             ("# note\ntitle = \"Hi\"", true),
-            ("plain", false),
-            ("", false),
-            ("# note", false),
+            ("plain", true),
+            ("", true),
+            ("# note", true),
         ] {
             let input = format!("+++\n{body}\n+++\n");
             let result = import(from, &input);
