@@ -1963,8 +1963,9 @@ pub enum SpanLinkType {
     Reference,
     /// Like reference, but the tag is unresolved.
     Unresolved,
-    /// A reference link without a definition that names a heading.
-    Heading,
+    /// A reference link without a definition that names a heading; `authored` when the
+    /// heading's id is written rather than generated.
+    Heading { authored: bool },
 }
 
 /// The type of an inline link.
@@ -2159,9 +2160,6 @@ pub struct Parser<'s> {
 
     /// Where dropped groups of `pending_groups` go (carve#7402).
     dropped_groups: Option<&'s std::cell::RefCell<Vec<usize>>>,
-
-    /// Per reference link resolved to a heading, whether that heading has an authored id.
-    heading_link_authored: Option<&'s std::cell::RefCell<Vec<bool>>>,
 
     /// Last byte of the last event other than attributes, as djot.js positions it.
     last_end: Option<usize>,
@@ -2478,7 +2476,6 @@ impl<'s> Parser<'s> {
             block_attributes: None,
             pending_groups: Vec::new(),
             dropped_groups: None,
-            heading_link_authored: None,
             last_end: None,
             table_head_row: false,
             verbatim: false,
@@ -2677,11 +2674,11 @@ impl<'s> Parser<'s> {
                                 (url, SpanLinkType::Reference)
                             } else {
                                 let resolved = if matches!(c, inline::Container::ReferenceLink(..)) {
-                                    SpanLinkType::Heading
+                                    SpanLinkType::Heading { authored: false }
                                 } else {
                                     SpanLinkType::Reference
                                 };
-                                self.resolve_heading_tag(tag, resolved, enter)
+                                self.resolve_heading_tag(tag, resolved)
                             };
 
                             if matches!(c, inline::Container::ReferenceLink(..)) {
@@ -3046,23 +3043,19 @@ impl<'s> Parser<'s> {
         &self,
         tag: &CowStr<'s>,
         resolved: SpanLinkType,
-        enter: bool,
     ) -> (CowStr<'s>, SpanLinkType) {
         let Some(heading) = self.pre_pass.heading_by_tag(tag.as_ref()) else {
             return (tag.clone(), SpanLinkType::Unresolved);
         };
-        if enter && resolved == SpanLinkType::Heading {
-            if let Some(into) = self.heading_link_authored {
-                into.borrow_mut().push(heading.id_override.is_some());
-            }
-        }
+        let resolved = match resolved {
+            // carve-rs#5540: an empty id is no authored id.
+            SpanLinkType::Heading { .. } => SpanLinkType::Heading {
+                authored: heading.id_override.as_ref().is_some_and(|id| !id.is_empty()),
+            },
+            other => other,
+        };
         let id = heading.id_override.as_ref().unwrap_or(&heading.id_auto);
         (format!("#{id}").into(), resolved)
-    }
-
-    /// Records, per reference link resolved to a heading, whether the heading's id is authored.
-    pub fn record_heading_link_targets(&mut self, into: &'s std::cell::RefCell<Vec<bool>>) {
-        self.heading_link_authored = Some(into);
     }
 }
 

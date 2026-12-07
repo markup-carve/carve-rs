@@ -229,4 +229,10 @@ fn an_authored_id_shared_with_a_generated_one_5540() {
     assert_eq!(codes, ["structure-unspellable"]);
     let (source, _) = import("# a\n\n{#a}\n# x\n\n[x][] [a][]\n");
     assert_eq!(source, "= a\n\n{#a}\n= x\n\n[x](#a) [a](#a-2)\n");
+    // An empty id is no authored id.
+    let (source, _) = import("{id=\"\"}\n# R\n\n[R][]\n");
+    assert_eq!(source, "= R\n\n[R](#R)\n");
+    // A heading link dropped inside an unresolved image's alt text shifts nothing.
+    let (source, _) = import("# A\n\n![[A][]][missing]\n\n{#A}\n# X\n\n[X][]\n");
+    assert_eq!(source, "= A\n\n![A][missing]\n\n{#A}\n= X\n\n[X](#A)\n");
 }
