@@ -61,3 +61,33 @@ fn neighboring_directive_names_and_attributes_stay_containers() {
         result.source
     );
 }
+
+#[test]
+fn directive_probe_ignores_code_and_keeps_literal_fences() {
+    let importer = Carve::new();
+    let options = ImportOptions::default();
+    let losses = LossOptions::default();
+    let code_then_text = "```\n:::note\n```\n\n::: bogus words\nx\n:::\n";
+    let result = importer
+        .import_from(code_then_text, ImportFormat::Markdown, &options, &losses)
+        .unwrap();
+    assert_eq!(
+        result.source,
+        "```\n:::note\n```\n\n\\::: bogus words\nx\n\\:::\n"
+    );
+
+    let trailing = importer
+        .import_from(":::note   \nx\n:::\n", ImportFormat::Gfm, &options, &losses)
+        .unwrap();
+    assert_eq!(trailing.source, "::: note\nx\n:::\n");
+
+    let unmatched = importer
+        .import_from(
+            ":::note\nx\n:::\n\n::::\n",
+            ImportFormat::Markdown,
+            &options,
+            &losses,
+        )
+        .unwrap();
+    assert_eq!(unmatched.source, "::: note\nx\n:::\n\n\\::::\n");
+}

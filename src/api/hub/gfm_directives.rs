@@ -6,15 +6,53 @@ pub(super) fn has_named_opener(input: &str) -> bool {
     if !input.contains(":::") {
         return false;
     }
-    input.lines().any(|line| {
+    let mut fence = None;
+    for line in input.lines() {
+        if code_fence(line, &mut fence) || fence.is_some() {
+            continue;
+        }
         let line = line.trim_start_matches([' ', '\t']);
         let Some(tail) = line.strip_prefix(":::") else {
-            return false;
+            continue;
         };
-        let info = tail.trim_start_matches(':');
-        let name = info.split_once(['{', '[']).map_or(info, |(name, _)| name);
-        valid_name(name) && (!info.contains('{') || opening_tag(info).is_some())
-    })
+        let info = tail.trim_start_matches(':').trim_end_matches([' ', '\t']);
+        let name = info
+            .split_once(['{', '['])
+            .map_or(info, |(name, _)| name)
+            .trim_end_matches([' ', '\t']);
+        if valid_name(name) && (!info.contains('{') || opening_tag(info).is_some()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn code_fence(line: &str, fence: &mut Option<(u8, usize)>) -> bool {
+    let content = line.trim_start_matches(' ');
+    if line.len() - content.len() > 3 {
+        return false;
+    }
+    let line = content;
+    let Some(&mark) = line.as_bytes().first() else {
+        return false;
+    };
+    if !matches!(mark, b'`' | b'~') {
+        return false;
+    }
+    let width = line.bytes().take_while(|&b| b == mark).count();
+    if width < 3 {
+        return false;
+    }
+    match fence {
+        Some((open, count)) if *open == mark && width >= *count => {
+            if line[width..].trim().is_empty() {
+                *fence = None;
+            }
+        }
+        None => *fence = Some((mark, width)),
+        _ => {}
+    }
+    true
 }
 
 fn valid_name(name: &str) -> bool {
@@ -34,6 +72,7 @@ pub(super) fn restore<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, r
         .descendants()
         .filter(|node| matches!(node.data.borrow().value, NodeValue::BlockDirective(_)))
         .collect();
+    let lines: Vec<_> = read.lines().collect();
     for node in directives {
         let open = {
             let data = node.data.borrow();
@@ -46,8 +85,15 @@ pub(super) fn restore<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, r
             if node.children().next().is_none()
                 && matches!(&node.data.borrow().value, NodeValue::BlockDirective(d) if d.info.is_empty())
             {
+                let pos = node.data.borrow().sourcepos.start;
+                let width = lines
+                    .get(pos.line.saturating_sub(1))
+                    .and_then(|line| line.get(pos.column.saturating_sub(1)..))
+                    .map_or(3, |line| {
+                        line.bytes().take_while(|&b| b == b':').count().max(3)
+                    });
                 node.data.borrow_mut().value = NodeValue::Paragraph;
-                node.append(arena.alloc(NodeValue::Text(":::".into()).into()));
+                node.append(arena.alloc(NodeValue::Text(":".repeat(width).into()).into()));
             }
             continue;
         };
@@ -132,11 +178,7 @@ fn read_attributes(attrs: &str, classes: String) -> Option<Attributes<'_>> {
             continue;
         }
         let (key, value) = attr.split_once('=').unwrap_or((attr, ""));
-        if key.is_empty()
-            || !key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
+        if key.is_empty() || key.starts_with(':') {
             return None;
         }
         let value = value.trim_matches(['\'', '"']);
