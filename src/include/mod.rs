@@ -256,7 +256,9 @@ fn flatten_list<'a>(
     }
     // A list the snippet expansion built keeps its own origins.
     let before = crate::snippet::expand::with_side(|side| {
-        side.and_then(|side| side.kept.get(nodes)).map(<[Origin]>::to_vec)
+        side.and_then(|side| side.kept.get(nodes)).map(|origins| {
+            (0..origins.len()).filter_map(|index| origins.get(index)).collect::<Vec<Origin>>()
+        })
     });
     let from = origin::key(nodes);
     let mut out = Vec::with_capacity(nodes.len());

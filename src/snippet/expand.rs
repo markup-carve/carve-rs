@@ -662,8 +662,7 @@ impl<'a> Pass<'a, '_> {
         let mut slice = self.arena.fill(nodes.drain(..));
         if self.keeps_origins() {
             let def = self.entries.get(index).map_or(0, |e| e.def);
-            let origins = (0..slice.len()).map(|k| Origin::Copied { def, k }).collect();
-            self.side.kept.set(slice, origins);
+            self.side.kept.set_copy(slice, def);
         }
         self.walk_list(&mut slice);
         self.current = outer;

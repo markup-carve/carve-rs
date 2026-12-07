@@ -338,7 +338,7 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
             .flatten();
         for (i, node) in nodes.iter().enumerate().rev() {
             let origin = origins
-                .and_then(|o| o.get(i).copied())
+                .and_then(|o| o.get(i))
                 .unwrap_or(Origin::Authored(i));
             let place = self.place(prefix, origin, pending);
             pending.items.push(PathItem::One(node, place));
@@ -346,7 +346,7 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
     }
 
     /// The origins of the list at address `list`, from the include flattening or the expansion.
-    fn origins(&self, list: usize) -> Option<&'k [Origin]> {
+    fn origins(&self, list: usize) -> Option<&'k crate::snippet::origin::ListOrigins> {
         self.flat
             .and_then(|flat| flat.at(list))
             .or_else(|| self.kept.and_then(|kept| kept.at(list)))
@@ -373,7 +373,7 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
             Origin::Included { from, at, list, k } => {
                 let origin_of = |list: usize, i: usize| {
                     self.origins(list)
-                        .and_then(|o| o.get(i).copied())
+                        .and_then(|o| o.get(i))
                         .unwrap_or(Origin::Authored(i))
                 };
                 let include = self.place(prefix, origin_of(from, at), pending);

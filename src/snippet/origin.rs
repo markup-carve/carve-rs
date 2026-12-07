@@ -34,8 +34,40 @@ pub(crate) struct UseSite {
 /// The origins of the items of each list the expansion built, by the list's address.
 #[derive(Debug, Default)]
 pub(crate) struct Kept {
-    lists: AddrMap<usize, Vec<Origin>>,
+    lists: AddrMap<usize, ListOrigins>,
     files: Vec<String>,
+}
+
+#[derive(Debug)]
+pub(crate) enum ListOrigins {
+    Items(Vec<Origin>),
+    Copy { def: usize, len: usize },
+}
+
+impl ListOrigins {
+    pub(crate) fn get(&self, index: usize) -> Option<Origin> {
+        match self {
+            Self::Items(items) => items.get(index).copied(),
+            Self::Copy { def, len } => (index < *len).then_some(Origin::Copied {
+                def: *def,
+                k: index,
+            }),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Items(items) => items.len(),
+            Self::Copy { len, .. } => *len,
+        }
+    }
+
+    pub(crate) fn into_vec(self) -> Vec<Origin> {
+        match self {
+            Self::Items(items) => items,
+            Self::Copy { def, len } => (0..len).map(|k| Origin::Copied { def, k }).collect(),
+        }
+    }
 }
 
 pub(crate) fn key(list: &[Node<'_>]) -> usize {
@@ -43,7 +75,7 @@ pub(crate) fn key(list: &[Node<'_>]) -> usize {
 }
 
 impl Kept {
-    pub(crate) fn get(&self, list: &[Node<'_>]) -> Option<&[Origin]> {
+    pub(crate) fn get(&self, list: &[Node<'_>]) -> Option<&ListOrigins> {
         if list.is_empty() {
             return None;
         }
@@ -51,24 +83,30 @@ impl Kept {
     }
 
     /// The origins of the list at address `list`.
-    pub(crate) fn at(&self, list: usize) -> Option<&[Origin]> {
+    pub(crate) fn at(&self, list: usize) -> Option<&ListOrigins> {
         if self.lists.is_empty() {
             return None;
         }
-        self.lists.get(&list).map(Vec::as_slice)
+        self.lists.get(&list)
     }
 
     pub(crate) fn take(&mut self, list: &[Node<'_>]) -> Option<Vec<Origin>> {
         if self.lists.is_empty() || list.is_empty() {
             return None;
         }
-        self.lists.remove(&key(list))
+        self.lists.remove(&key(list)).map(ListOrigins::into_vec)
     }
 
     /// An empty list has no address of its own and nothing to place.
     pub(crate) fn set(&mut self, list: &[Node<'_>], origins: Vec<Origin>) {
         if !list.is_empty() {
-            self.lists.insert(key(list), origins);
+            self.lists.insert(key(list), ListOrigins::Items(origins));
+        }
+    }
+
+    pub(crate) fn set_copy(&mut self, list: &[Node<'_>], def: usize) {
+        if !list.is_empty() {
+            self.lists.insert(key(list), ListOrigins::Copy { def, len: list.len() });
         }
     }
 
