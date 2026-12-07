@@ -321,8 +321,8 @@ fn cell(text: &str, header: bool, extra: serde_json::Value) -> serde_json::Value
         "header": header,
         "children": [{"type": "cell_paragraph", "children": [{"type": "text", "value": text}]}],
     });
-    if let (Some(cell), Some(extra)) = (cell.as_object_mut(), extra.as_object()) {
-        cell.extend(extra.clone());
+    if let (Some(cell), serde_json::Value::Object(extra)) = (cell.as_object_mut(), extra) {
+        cell.extend(extra);
     }
     cell
 }
