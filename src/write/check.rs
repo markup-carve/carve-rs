@@ -4128,6 +4128,7 @@ fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>)
     }
     if matches!(ty(e), "span" | "inline_footnote" | "inline_extension")
         && !super::node::trees_equal(e, a)
+        && !reads_extra_bracket_construct(w, c, e, a)
     {
         let lone = lone_brackets(w, c, e);
         if !lone.is_empty() {
@@ -4153,6 +4154,30 @@ fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>)
     c.flags = content_flags(c, e);
     compare_inlines(w, c, &refs(children(e)), children(a), e);
     c.flags = outer;
+}
+
+/// C2-W-088: the parsed note content holds a bracket construct the tree's lacks, and every lone bracket is a `[` in
+/// the note's own text: the content comparison reports that opener, not a kindless C2-W-125 closer (carve#7539).
+fn reads_extra_bracket_construct(w: &Writer<'_>, c: &Check<'_>, e: N<'_>, a: V<'_>) -> bool {
+    fn count(node: V<'_>) -> usize {
+        let mut pending: Vec<V<'_>> = children(node).iter().collect();
+        let mut total = 0;
+        while let Some(n) = pending.pop() {
+            if matches!(
+                ty(n),
+                "footnote_ref" | "inline_footnote" | "link" | "span" | "image" | "inline_extension"
+            ) {
+                total += 1;
+            }
+            pending.extend(children(n).iter());
+        }
+        total
+    }
+    ty(e) == "inline_footnote"
+        && count(a) > count(e)
+        && scan_lone_brackets(w, c, e)
+            .iter()
+            .all(|&(n, at, nested)| !nested && text(n).as_bytes().get(at) == Some(&b'['))
 }
 
 fn block_mismatch<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) {

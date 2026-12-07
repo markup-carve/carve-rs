@@ -187,6 +187,20 @@ impl<'t> KindBlocks<'t> {
         Some(format!("L{}", line_shape(run.text.get(offset..)?)))
     }
 
+    /// A brace of the bare `{` kind at the start of a block or line reports its line kind.
+    pub fn starts_line_brace(&self, node: N<'_>, at: usize) -> bool {
+        let Some(&(block, r, start)) = self.owners.get(&id(node)) else {
+            return false;
+        };
+        let Some(run) = self.blocks.get(block).and_then(|b| b.get(r)) else {
+            return false;
+        };
+        start + at == 0
+            && run.line_start()
+            && run.text.as_bytes().first() == Some(&b'{')
+            && brace_key(run, 0) == "{"
+    }
+
     /// Each text node of block `block` with an offset of an opener of kind `key`.
     pub fn openers(&self, block: usize, key: &str) -> Vec<(N<'t>, usize)> {
         let mut out = Vec::new();

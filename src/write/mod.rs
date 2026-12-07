@@ -3011,7 +3011,7 @@ fn escape_kinds<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, group: Arr<'t>) {
             c.drop_escapes(id(node), at);
             continue;
         }
-        let line = c.line_escapes.contains(&(id(node), at));
+        let line = c.line_escapes.contains(&(id(node), at)) || blocks.starts_line_brace(node, at);
         let Some(key) = blocks.key(node, at, line) else {
             continue;
         };
