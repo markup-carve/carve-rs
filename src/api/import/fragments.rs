@@ -14,6 +14,12 @@ struct Sites {
     links: Vec<LinkSite>,
     simple: bool,
     headings: Vec<String>,
+    /// Any link to `#...`, whatever its form.
+    local: bool,
+    /// carve-js resolves the imported tree in place outside its one-heading
+    /// shortcut, so each heading keeps the `generatedId` the resolve gave it.
+    stamp_ids: bool,
+    heading_count: usize,
 }
 
 /// Rewrite only local links with a unique case-only heading target. The HTML
@@ -21,12 +27,22 @@ struct Sites {
 /// exact target always wins over a heading alias.
 pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     let sites = link_sites(value);
-    if sites.links.is_empty() {
+    if !sites.local {
         return Vec::new();
     }
-    if sites.simple && !sites.headings.is_empty() {
-        let (aliases, ids) = simple_targets(&sites.headings);
-        return rewrite_links(value, sites.links, &aliases, &ids);
+    let stamp = sites.stamp_ids || sites.heading_count > 1;
+    if sites.links.is_empty() || (sites.simple && !sites.headings.is_empty()) {
+        let results = if stamp { resolved_json(value) } else { None };
+        let diagnostics = if sites.links.is_empty() {
+            Vec::new()
+        } else {
+            let (aliases, ids) = simple_targets(&sites.headings);
+            rewrite_links(value, sites.links, &aliases, &ids)
+        };
+        if let Some(results) = results {
+            keep_results(value, &results, 0);
+        }
+        return diagnostics;
     }
     let Ok(tree) = Tree::trusted_imported_value(value.clone()) else {
         return Vec::new();
@@ -38,15 +54,79 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     for node in &*resolved.children {
         collect_headings(node, &mut aliases, 0);
     }
+    let results = stamp
+        .then(|| serde_json::from_str(&crate::owned_json(&resolved.owned())).ok())
+        .flatten();
+    let diagnostics = rewrite_resolved(host, value, &tree, sites.links, &aliases);
+    if let Some(results) = results {
+        keep_results(value, &results, 0);
+    }
+    diagnostics
+}
+
+fn resolved_json(value: &Value) -> Option<serde_json::Value> {
+    let tree = Tree::trusted_imported_value(value.clone()).ok()?;
+    let arena = crate::Arena::new();
+    let mut resolved = tree.document().in_arena(&arena);
+    crate::resolve::resolve(&mut resolved, &Options::default(), &arena);
+    serde_json::from_str(&crate::owned_json(&resolved.owned())).ok()
+}
+
+/// carve-js resolves the imported nodes in place, so every result field the
+/// resolve fills (`generatedId`, note `number`, ...) stays on the tree.
+fn keep_results(value: &mut Value, resolved: &serde_json::Value, depth: usize) {
+    if depth > crate::resolve::WALK_CAP + 16 {
+        return;
+    }
+    match (value, resolved) {
+        (Value::Array(items), serde_json::Value::Array(done)) => {
+            for (item, done) in items.iter_mut().zip(done) {
+                keep_results(item, done, depth + 1);
+            }
+        }
+        (Value::Object(map), serde_json::Value::Object(done)) => {
+            if map.get("type").and_then(Value::as_str)
+                != done.get("type").and_then(serde_json::Value::as_str)
+            {
+                return;
+            }
+            for (key, child) in map.iter_mut() {
+                if !matches!(key.as_str(), "attrs" | "pos" | "data" | "extensions")
+                    && (child.is_array() || child.is_object())
+                    && let Some(done) = done.get(key.as_str())
+                {
+                    keep_results(child, done, depth + 1);
+                }
+            }
+            if depth == 0 {
+                return;
+            }
+            for (key, result) in done {
+                if !result.is_array() && !result.is_object() && !map.contains_key(key) {
+                    map.insert(key.into(), Value::from(result.clone()));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn rewrite_resolved(
+    host: &Carve,
+    value: &mut Value,
+    tree: &Tree,
+    links: Vec<LinkSite>,
+    aliases: &HashMap<String, Option<String>>,
+) -> Vec<Entry> {
     if aliases.is_empty() {
         return Vec::new();
     }
-    let Ok(html) = host.render_tree(&tree, &Options::default()) else {
+    let Ok(html) = host.render_tree(tree, &Options::default()) else {
         return Vec::new();
     };
     let mut ids = rendered_ids(&html);
     authored_ids(value, &mut ids);
-    rewrite_links(value, sites.links, &aliases, &ids)
+    rewrite_links(value, links, aliases, &ids)
 }
 
 fn rewrite_links(
@@ -69,6 +149,9 @@ fn link_sites(value: &Value) -> Sites {
         links: Vec::new(),
         simple: true,
         headings: Vec::new(),
+        local: false,
+        stamp_ids: false,
+        heading_count: 0,
     };
     visit_sites(value, &mut String::new(), &mut sites, 0);
     sites
@@ -118,6 +201,15 @@ fn is_plain_paragraph(value: &Value) -> bool {
 fn visit_site_object(map: &Map, path: &mut String, sites: &mut Sites, depth: usize) {
     let ty = map.get("type").and_then(Value::as_str);
     inspect_simple(map, ty, sites);
+    inspect_stamp(map, ty, sites);
+    if ty == Some("link")
+        && map
+            .get("href")
+            .and_then(Value::as_str)
+            .is_some_and(|href| href.starts_with('#'))
+    {
+        sites.local = true;
+    }
     if ty == Some("link")
         && !map.contains_key("ref")
         && map
@@ -168,6 +260,23 @@ fn inspect_simple(map: &Map, ty: Option<&str>, sites: &mut Sites) {
             }
         }
         Some(_) => sites.simple = false,
+    }
+}
+
+/// The carve-js test for leaving its one-heading shortcut.
+fn inspect_stamp(map: &Map, ty: Option<&str>, sites: &mut Sites) {
+    if map
+        .get("attrs")
+        .and_then(|attrs| attrs.get("id"))
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty())
+    {
+        sites.stamp_ids = true;
+    }
+    match ty {
+        Some("heading") => sites.heading_count += 1,
+        Some("document" | "paragraph" | "text" | "link") | None => {}
+        Some(_) => sites.stamp_ids = true,
     }
 }
 
