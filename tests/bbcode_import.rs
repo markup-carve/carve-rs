@@ -78,6 +78,15 @@ fn alignment_tags_preserve_alignment_as_an_attribute() {
 }
 
 #[test]
+fn whitespace_only_bbcode_has_no_whitespace_loss() {
+    for input in ["\n", " \t\n", "\n\n"] {
+        let imported = import(input);
+        assert_eq!(imported.source, "\n");
+        assert!(imported.diagnostics.is_empty(), "{input:?}: {:?}", imported.diagnostics);
+    }
+}
+
+#[test]
 fn strict_unknown_tag_and_html_only_options_refuse() {
     let mut options = ImportOptions::default();
     options.from = ImportFormat::Bbcode;
