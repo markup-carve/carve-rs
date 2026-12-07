@@ -49,14 +49,9 @@ pub(super) fn scan(
 /// Byte offset immediately after the matching bracket, before any attributes.
 fn closing_bracket(form: &str, name: &str, body_end: usize) -> Option<usize> {
     let open = name.len() + 2;
-    if form
-        .strip_prefix(':')
+    form.strip_prefix(':')
         .and_then(|rest| rest.strip_prefix(name))
-        .and_then(|rest| rest.strip_prefix('['))
-        .is_none()
-    {
-        return None;
-    }
+        .and_then(|rest| rest.strip_prefix('['))?;
     let begin = body_end.max(open);
     form.get(begin..)?.find(']').map(|at| begin + at + 1)
 }
