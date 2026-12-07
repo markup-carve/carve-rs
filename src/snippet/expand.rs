@@ -5,7 +5,7 @@
 //! kept by the address of each node's own struct while the render runs.
 
 use crate::Arena;
-use super::origin::{Origin, UseSite};
+use super::origin::{Origin, ShortOrigins, UseSite};
 use crate::ast::{self, Node, Pos, SlotMut, owned};
 use crate::hash::AddrMap;
 use serde_json::{Map, Value};
@@ -387,7 +387,7 @@ struct Pass<'a, 'p> {
     file: Option<String>,
     origin: Option<Value>,
     /// The origins of the nodes the last unwrapped copy placed.
-    placed: Option<Vec<Origin>>,
+    placed: Option<ShortOrigins>,
 }
 
 /// Whether tree JSON holds a note reference, or a use whose definition holds one.
@@ -804,7 +804,7 @@ impl<'a> Pass<'a, '_> {
         let keeps = self.keeps_origins();
         let before = if keeps { self.side.kept.take(list) } else { None };
         let mut out = Vec::with_capacity(list.len());
-        let mut origins = Vec::with_capacity(if keeps { list.len() } else { 0 });
+        let mut origins = ShortOrigins::new();
         for (i, n) in list.iter_mut().enumerate() {
             let own = before
                 .as_ref()
@@ -830,7 +830,7 @@ impl<'a> Pass<'a, '_> {
         }
         *list = self.arena.fill(out.into_iter());
         if keeps {
-            self.side.kept.set(list, origins);
+            self.side.kept.set_short(list, origins);
         }
     }
 

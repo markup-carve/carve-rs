@@ -4,6 +4,9 @@
 
 use crate::ast::{Node, Pos};
 use crate::hash::AddrMap;
+use smallvec::SmallVec;
+
+pub(crate) type ShortOrigins = SmallVec<[Origin; 2]>;
 
 /// Where an item of a list the expansion built stands in the authored tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +43,7 @@ pub(crate) struct Kept {
 
 #[derive(Debug)]
 pub(crate) enum ListOrigins {
-    Items(Vec<Origin>),
+    Items(ShortOrigins),
     Copy { def: usize, len: usize },
 }
 
@@ -62,7 +65,7 @@ impl ListOrigins {
         }
     }
 
-    pub(crate) fn into_vec(self) -> Vec<Origin> {
+    pub(crate) fn into_vec(self) -> ShortOrigins {
         match self {
             Self::Items(items) => items,
             Self::Copy { def, len } => (0..len).map(|k| Origin::Copied { def, k }).collect(),
@@ -90,7 +93,7 @@ impl Kept {
         self.lists.get(&list)
     }
 
-    pub(crate) fn take(&mut self, list: &[Node<'_>]) -> Option<Vec<Origin>> {
+    pub(crate) fn take(&mut self, list: &[Node<'_>]) -> Option<ShortOrigins> {
         if self.lists.is_empty() || list.is_empty() {
             return None;
         }
@@ -99,6 +102,12 @@ impl Kept {
 
     /// An empty list has no address of its own and nothing to place.
     pub(crate) fn set(&mut self, list: &[Node<'_>], origins: Vec<Origin>) {
+        if !list.is_empty() {
+            self.lists.insert(key(list), ListOrigins::Items(ShortOrigins::from_vec(origins)));
+        }
+    }
+
+    pub(crate) fn set_short(&mut self, list: &[Node<'_>], origins: ShortOrigins) {
         if !list.is_empty() {
             self.lists.insert(key(list), ListOrigins::Items(origins));
         }
