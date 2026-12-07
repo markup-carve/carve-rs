@@ -586,7 +586,9 @@ impl<'s> Renderer<'s> {
                 let mut alt_carrier = String::from("data-carve-djot-alt-carrier");
                 if matches!(c, Container::Image(..)) {
                     for (name, _) in attrs.unique_pairs() {
-                        if let Some(suffix) = name.strip_prefix("data-carve-djot-alt-carrier")
+                        if let Some(suffix) = name
+                            .to_ascii_lowercase()
+                            .strip_prefix("data-carve-djot-alt-carrier")
                             && suffix.bytes().all(|byte| byte == b'_')
                         {
                             while alt_carrier.len() <= name.len() {
