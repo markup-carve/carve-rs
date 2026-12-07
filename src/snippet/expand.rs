@@ -812,14 +812,7 @@ impl<'a> Pass<'a, '_> {
                 .and_then(|b| b.get(i).copied())
                 .unwrap_or(Origin::Authored(i));
             if let Node::SnippetUse(u) = n {
-                let used = match own {
-                    Origin::Authored(index) if keeps => {
-                        let file = self.file.as_deref().map(|f| self.side.kept.file_index(f));
-                        let site = UseSite { pos: u.pos, file };
-                        Origin::Used { index, site }
-                    }
-                    other => other,
-                };
+                let used = self.used_origin(own, u.pos);
                 let placed = self.expand_use(u);
                 // A wrapper or a spelled use stands for the use; an unwrapped copy for its definition.
                 match self.placed.take() {
@@ -839,6 +832,18 @@ impl<'a> Pass<'a, '_> {
         *list = self.arena.fill(out.into_iter());
         if keeps {
             self.side.kept.set(list, origins);
+        }
+    }
+
+    /// What a wrapper or spelled text in place of a use with origin `own` stands for.
+    fn used_origin(&mut self, own: Origin, pos: Option<Pos>) -> Origin {
+        match own {
+            Origin::Authored(index) if self.keeps_origins() => {
+                let file = self.file.as_deref().map(|f| self.side.kept.file_index(f));
+                let site = UseSite { pos, file };
+                Origin::Used { index, site }
+            }
+            other => other,
         }
     }
 
