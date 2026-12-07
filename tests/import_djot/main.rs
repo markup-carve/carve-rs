@@ -23,6 +23,7 @@ mod djot_hosted_raw_7322;
 mod djot_image_alt_7335;
 mod djot_image_alt_break_5154;
 mod djot_image_alt_raw_5155;
+mod djot_image_authored_alt_5565;
 mod djot_import_0pt3_7040_7042_7045_7047_7053;
 mod djot_import_7494_7589;
 mod djot_import_ambiguous_marker_6696;
