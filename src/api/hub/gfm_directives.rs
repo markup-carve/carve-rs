@@ -18,7 +18,9 @@ pub(super) fn has_named_opener(input: &str) -> bool {
         return true;
     }
     let code = code_block_lines(input);
-    candidates.into_iter().any(|line| !code[line])
+    candidates
+        .into_iter()
+        .any(|line| code.get(line).is_some_and(|inside_code| !inside_code))
 }
 
 fn might_hold_code_block(line: &str) -> bool {
