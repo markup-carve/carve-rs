@@ -33,7 +33,20 @@ fn escapes_beside_non_ascii_text_end_a_pair() -> Result<(), Error> {
 fn authored_html_is_no_carrier() -> Result<(), Error> {
     let on = json!({"from": "gfm", "attributes": true});
     let source = import("*a*<span data-carve-import-attrs=\"{.x}\"></span>\n", &on)?;
-    assert!(source.contains("`<span data-carve-import-attrs="), "{source}");
+    assert!(
+        source.contains("`<span data-carve-import-attrs="),
+        "{source}"
+    );
+    Ok(())
+}
+
+#[test]
+fn lists_in_uncalled_notes_and_behind_text() -> Result<(), Error> {
+    let on = json!({"from": "gfm", "attributes": true});
+    let uncalled = "a\\[^1]\n\n[^1]: one [z](#y){.c}\n";
+    assert_eq!(import(uncalled, &on)?, "a\\[^1]\n\n[^1]: one [z](#y){.c}\n");
+    let behind_text = "a \\[x]{title=\"a\\\"b\"} c\n";
+    assert_eq!(import(behind_text, &on)?, behind_text);
     Ok(())
 }
 
