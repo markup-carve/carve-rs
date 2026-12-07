@@ -512,12 +512,13 @@ pub fn try_render(input: &str, opts: &Options) -> Result<String, RenderError> {
         #[cfg(debug_assertions)]
         {
             let arena = Arena::for_input(input);
-            let generic = render_parts(
+            let generic = render_parts_once(
                 input,
                 opts,
                 &arena,
                 &mut Vec::new(),
                 &mut RenderDetails::default(),
+                snippet::expand::PathMode::Skip,
             );
             assert_eq!(
                 generic.ok().map(|(h, _)| h).as_deref(),
@@ -529,12 +530,13 @@ pub fn try_render(input: &str, opts: &Options) -> Result<String, RenderError> {
     }
     let arena = Arena::for_input(input);
     let mut diags = Vec::new();
-    let (out, losses) = render_parts(
+    let (out, losses) = render_parts_once(
         input,
         opts,
         &arena,
         &mut diags,
         &mut RenderDetails::default(),
+        snippet::expand::PathMode::Skip,
     )?;
     let unallowed = unallowed(losses, opts);
     if opts.strict_losses && !unallowed.is_empty() {
