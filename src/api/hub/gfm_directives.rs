@@ -12,9 +12,7 @@ pub(super) fn has_named_opener(input: &str) -> bool {
             return false;
         };
         let info = tail.trim_start_matches(':');
-        let name = info
-            .split_once(['{', '['])
-            .map_or(info, |(name, _)| name);
+        let name = info.split_once(['{', '[']).map_or(info, |(name, _)| name);
         valid_name(name) && (!info.contains('{') || opening_tag(info).is_some())
     })
 }
@@ -28,11 +26,7 @@ fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
-pub(super) fn restore<'a>(
-    arena: &'a comrak::Arena<'a>,
-    root: &'a AstNode<'a>,
-    read: &str,
-) {
+pub(super) fn restore<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read: &str) {
     if !read.contains(":::") {
         return;
     }

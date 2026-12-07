@@ -25,10 +25,7 @@ pub(super) fn formula(
     let (start, end) = span(node, starts)?;
     let raw = text.get(start..end)?;
     let display = matches!(&node.data.borrow().value, NodeValue::Math(math) if math.display_math);
-    let prefix = text[..start]
-            .rsplit('\n')
-            .next()
-            .unwrap_or_default();
+    let prefix = text[..start].rsplit('\n').next().unwrap_or_default();
     let indent = if display { display_indent(prefix) } else { 0 };
     let source = without_prefixes(raw, block, indent);
     if closer(text.get(start..block_end(block, text, starts)?)?, display) != Some(end - start) {
@@ -257,7 +254,11 @@ fn strip_indent(line: &str, indent: usize, mut column: usize) -> String {
         column += width;
         cut = at + ch.len_utf8();
     }
-    format!("{}{}", " ".repeat(leading.saturating_sub(indent)), &line[cut..])
+    format!(
+        "{}{}",
+        " ".repeat(leading.saturating_sub(indent)),
+        &line[cut..]
+    )
 }
 
 fn strip_line<'l>(mut line: &'l str, containers: &[Option<usize>]) -> &'l str {
