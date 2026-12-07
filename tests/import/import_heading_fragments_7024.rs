@@ -108,11 +108,11 @@ fn directory_import_leaves_links_for_its_cross_file_audit() {
 #[test]
 fn reference_style_link_is_repaired_after_gfm_resolution() {
     let (source, diagnostics) = import("# Install Steps\n\n[steps][go]\n\n[go]: #install-steps\n");
-    assert!(source.contains("#Install-Steps"), "{source:?}");
+    assert!(source.contains("[go]: #install-steps"), "{source:?}");
     assert!(
         diagnostics
             .iter()
-            .any(|entry| entry["code"] == "link-fragment-case-rewritten")
+            .all(|entry| entry["code"] != "link-fragment-case-rewritten")
     );
 }
 

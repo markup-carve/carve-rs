@@ -28,6 +28,7 @@ mod math_code;
 mod math_pairing;
 mod numeric_refs;
 mod recovery;
+mod semantic_tags;
 mod tildes;
 mod title_positions;
 mod www_hosts;
@@ -450,7 +451,7 @@ fn transform_markdown_nodes<'a>(
         Vec::new()
     };
     let mut semantic = if gfm && input.contains('<') {
-        paired_semantic_tags(&nodes, &source_lines)
+        semantic_tags::paired(&nodes, &source_lines)
     } else {
         std::collections::HashSet::new()
     };
@@ -845,75 +846,6 @@ fn orphan_thematic(node: comrak::nodes::Node<'_>, lines: &[&str]) -> bool {
         count += 1;
     }
     count >= 3
-}
-
-/// Only paired known HTML tags can enter the native HTML mapping. An unmatched
-/// tag remains literal source rather than changing the structure of later text.
-fn paired_semantic_tags(
-    nodes: &[comrak::nodes::Node<'_>],
-    lines: &[&str],
-) -> std::collections::HashSet<usize> {
-    use comrak::nodes::NodeValue;
-    let mut pairs = std::collections::HashSet::new();
-    // A tag on an authored abbreviation definition line stays raw (carve-js `authoredAbbreviationLine`).
-    let mut open: Vec<(String, Option<usize>)> = Vec::new();
-    for &node in nodes {
-        let data = node.data.borrow();
-        if matches!(data.value, NodeValue::Paragraph | NodeValue::Heading(_)) {
-            open.clear();
-        }
-        let NodeValue::HtmlInline(value) = &data.value else {
-            continue;
-        };
-        let Some((closing, name)) = semantic_tag(value) else {
-            continue;
-        };
-        let name = name.to_ascii_lowercase();
-        let address = (!authored_abbreviation_line(node, lines)).then(|| node_id(node));
-        if closing {
-            if let Some((last, start)) = open.pop() {
-                if last == name {
-                    pairs.extend(start);
-                    pairs.extend(address);
-                } else {
-                    open.clear();
-                }
-            }
-        } else {
-            open.push((name, address));
-        }
-    }
-    pairs
-}
-
-fn authored_abbreviation_line(node: comrak::nodes::Node<'_>, lines: &[&str]) -> bool {
-    let pos = node.data.borrow().sourcepos.start;
-    let Some(line) = lines.get(pos.line.saturating_sub(1)) else {
-        return false;
-    };
-    let before = line.get(..pos.column.saturating_sub(1)).unwrap_or(line);
-    before
-        .trim_start_matches([' ', '\t'])
-        .strip_prefix("*[")
-        .and_then(|rest| rest.find(']').map(|at| (rest, at)))
-        .is_some_and(|(rest, at)| {
-            at > 0 && !rest[..at].contains(['\r', '\n']) && rest[at + 1..].starts_with(':')
-        })
-}
-
-fn semantic_tag(value: &str) -> Option<(bool, &str)> {
-    let inner = value.strip_prefix('<')?.strip_suffix('>')?.trim();
-    let (closing, rest) = match inner.strip_prefix('/') {
-        Some(rest) => (true, rest),
-        None => (false, inner),
-    };
-    let name = rest.split_ascii_whitespace().next()?;
-    let known = [
-        "b", "del", "em", "i", "ins", "mark", "s", "strike", "strong", "sub", "sup", "u",
-    ];
-    known
-        .contains(&name.to_ascii_lowercase().as_str())
-        .then_some((closing, name))
 }
 
 fn node_id(node: comrak::nodes::Node<'_>) -> usize {

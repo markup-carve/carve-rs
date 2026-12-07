@@ -14,6 +14,12 @@ struct Sites {
     links: Vec<LinkSite>,
     simple: bool,
     headings: Vec<String>,
+    /// Any link to `#...`, whatever its form.
+    local: bool,
+    /// carve-js resolves the imported tree in place outside its one-heading
+    /// shortcut, so each heading keeps the `generatedId` the resolve gave it.
+    stamp_ids: bool,
+    heading_count: usize,
 }
 
 /// Rewrite only local links with a unique case-only heading target. The HTML
@@ -21,12 +27,21 @@ struct Sites {
 /// exact target always wins over a heading alias.
 pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     let sites = link_sites(value);
-    if sites.links.is_empty() {
+    if !sites.local {
         return Vec::new();
     }
-    if sites.simple && !sites.headings.is_empty() {
-        let (aliases, ids) = simple_targets(&sites.headings);
-        return rewrite_links(value, sites.links, &aliases, &ids);
+    let stamp = sites.stamp_ids || sites.heading_count > 1;
+    // A simple tree holds no result field but the heading ids.
+    if sites.simple {
+        let (aliases, ids, generated) = simple_targets(&sites.headings);
+        let diagnostics = rewrite_links(value, sites.links, &aliases, &ids);
+        if stamp {
+            stamp_generated_ids(value, generated);
+        }
+        return diagnostics;
+    }
+    if sites.links.is_empty() && !stamp {
+        return Vec::new();
     }
     let Ok(tree) = Tree::trusted_imported_value(value.clone()) else {
         return Vec::new();
@@ -38,15 +53,90 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     for node in &*resolved.children {
         collect_headings(node, &mut aliases, 0);
     }
+    let results = stamp.then(|| resolved_value(&resolved));
+    let diagnostics = if sites.links.is_empty() {
+        Vec::new()
+    } else {
+        rewrite_resolved(host, value, &tree, sites.links, &aliases)
+    };
+    if let Some(results) = results {
+        keep_results(value, &results, 0);
+    }
+    diagnostics
+}
+
+fn stamp_generated_ids(value: &mut Value, generated: Vec<String>) {
+    let mut generated = generated.into_iter();
+    super::heading_ids::visit_mut(value, &mut |heading| {
+        if let Some(id) = generated.next() {
+            heading.insert("generatedId".into(), Value::String(id));
+        }
+    });
+}
+
+/// The wire form of a resolved tree, results included.
+fn resolved_value(resolved: &crate::ast::Document<'_>) -> Value {
+    Value::from(crate::engine::tree_value(resolved))
+}
+
+/// carve-js resolves the imported nodes in place, so every result field the
+/// resolve fills (`generatedId`, note `number`, ...) stays on the tree.
+fn keep_results(value: &mut Value, resolved: &Value, depth: usize) {
+    if depth > crate::resolve::WALK_CAP + 16 {
+        return;
+    }
+    match (value, resolved) {
+        (Value::Array(items), Value::Array(done)) => {
+            for (item, done) in items.iter_mut().zip(done) {
+                keep_results(item, done, depth + 1);
+            }
+        }
+        (Value::Object(map), Value::Object(done))
+            if map.get("type").and_then(Value::as_str)
+                == done.get("type").and_then(Value::as_str) =>
+        {
+            keep_node_results(map, done, depth);
+        }
+        _ => {}
+    }
+}
+
+fn keep_node_results(map: &mut Map, done: &Map, depth: usize) {
+    for (key, child) in map.iter_mut() {
+        if !matches!(key.as_str(), "attrs" | "pos" | "data" | "extensions")
+            && (child.is_array() || child.is_object())
+            && let Some(done) = done.get(key.as_str())
+        {
+            keep_results(child, done, depth + 1);
+        }
+    }
+    // The document is a wrapper carve-js builds for the resolve.
+    if depth == 0 {
+        return;
+    }
+    for (key, result) in done.iter() {
+        if !result.is_array() && !result.is_object() && !map.contains_key(key) {
+            map.insert(key.clone(), result.clone());
+        }
+    }
+}
+
+fn rewrite_resolved(
+    host: &Carve,
+    value: &mut Value,
+    tree: &Tree,
+    links: Vec<LinkSite>,
+    aliases: &HashMap<String, Option<String>>,
+) -> Vec<Entry> {
     if aliases.is_empty() {
         return Vec::new();
     }
-    let Ok(html) = host.render_tree(&tree, &Options::default()) else {
+    let Ok(html) = host.render_tree(tree, &Options::default()) else {
         return Vec::new();
     };
     let mut ids = rendered_ids(&html);
     authored_ids(value, &mut ids);
-    rewrite_links(value, sites.links, &aliases, &ids)
+    rewrite_links(value, links, aliases, &ids)
 }
 
 fn rewrite_links(
@@ -69,6 +159,9 @@ fn link_sites(value: &Value) -> Sites {
         links: Vec::new(),
         simple: true,
         headings: Vec::new(),
+        local: false,
+        stamp_ids: false,
+        heading_count: 0,
     };
     visit_sites(value, &mut String::new(), &mut sites, 0);
     sites
@@ -118,8 +211,19 @@ fn is_plain_paragraph(value: &Value) -> bool {
 fn visit_site_object(map: &Map, path: &mut String, sites: &mut Sites, depth: usize) {
     let ty = map.get("type").and_then(Value::as_str);
     inspect_simple(map, ty, sites);
+    inspect_stamp(map, ty, sites);
+    if ty == Some("link")
+        && map
+            .get("href")
+            .and_then(Value::as_str)
+            .is_some_and(|href| href.starts_with('#'))
+    {
+        sites.local = true;
+    }
+    // carve-js leaves a reference link and its definition as written.
     if ty == Some("link")
         && !map.contains_key("ref")
+        && !map.contains_key("key")
         && map
             .get("targetKind")
             .and_then(Value::as_str)
@@ -171,14 +275,34 @@ fn inspect_simple(map: &Map, ty: Option<&str>, sites: &mut Sites) {
     }
 }
 
-fn simple_targets(headings: &[String]) -> (HashMap<String, Option<String>>, HashSet<String>) {
+/// The carve-js test for leaving its one-heading shortcut.
+fn inspect_stamp(map: &Map, ty: Option<&str>, sites: &mut Sites) {
+    if map
+        .get("attrs")
+        .and_then(|attrs| attrs.get("id"))
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty())
+    {
+        sites.stamp_ids = true;
+    }
+    match ty {
+        Some("heading") => sites.heading_count += 1,
+        Some("document" | "paragraph" | "text" | "link") | None => {}
+        Some(_) => sites.stamp_ids = true,
+    }
+}
+
+/// Case-only aliases, the set of heading ids, and each heading's id in order.
+fn simple_targets(headings: &[String]) -> SimpleTargets {
     let mut taken = crate::resolve::slug::Taken::default();
     let mut aliases = HashMap::new();
     let mut ids = HashSet::new();
+    let mut generated = Vec::with_capacity(headings.len());
     for heading in headings {
         let slug = crate::resolve::slug::slug(heading, Options::default().heading_ids);
         let id = taken.unique(&slug);
         ids.insert(id.clone());
+        generated.push(id.clone());
         // CARVE-P2-031: collision suffixes do not gain case-only aliases.
         if id == slug {
             aliases
@@ -191,8 +315,14 @@ fn simple_targets(headings: &[String]) -> (HashMap<String, Option<String>>, Hash
                 .or_insert_with(|| Some(id));
         }
     }
-    (aliases, ids)
+    (aliases, ids, generated)
 }
+
+type SimpleTargets = (
+    HashMap<String, Option<String>>,
+    HashSet<String>,
+    Vec<String>,
+);
 
 fn simple_heading_text(map: &Map) -> Option<String> {
     let children = map.get("children")?.as_array()?;
@@ -304,12 +434,7 @@ fn rewrite_link(
     }
     let encoded = encode_fragment(target);
     let node = value.pointer_mut(&link.path)?.as_object_mut()?;
-    let key = node.get("key").and_then(Value::as_str).map(str::to_owned);
-    let href = format!("#{encoded}");
-    node.insert("href".into(), Value::String(href.clone()));
-    if let Some(key) = key {
-        rewrite_reference_definition(value, &key, &link.href, &href);
-    }
+    node.insert("href".into(), Value::String(format!("#{encoded}")));
     Some(Entry {
         code: "link-fragment-case-rewritten".into(),
         severity: "hint".into(),
@@ -324,23 +449,6 @@ fn rewrite_link(
         assessment: None,
         included_by: Vec::new(),
     })
-}
-
-fn rewrite_reference_definition(value: &mut Value, key: &str, old: &str, new: &str) {
-    let Some(children) = value.get_mut("children").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for node in children {
-        if node.get("type").and_then(Value::as_str) == Some("link_reference_definition")
-            && node.get("key").and_then(Value::as_str) == Some(key)
-            && node.get("href").and_then(Value::as_str) == Some(old)
-        {
-            if let Some(map) = node.as_object_mut() {
-                map.insert("href".into(), new.into());
-            }
-            break;
-        }
-    }
 }
 
 fn decode_fragment(value: &str) -> Option<String> {

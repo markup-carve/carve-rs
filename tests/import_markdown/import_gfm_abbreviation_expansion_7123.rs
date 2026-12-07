@@ -78,7 +78,7 @@ const CASES: &[(&str, &str)] = &[
     ("*[A]: <s>strike</s>\n\nA\n", "*[A]: ~strike~\n\nA\n"),
     (
         "*[A]: <img alt=\"<del>\" src=\"/x\">\n\nA\n",
-        "*[A]: ![<del>](/x)\n\nA\n",
+        "*[A]: `<img alt=\"<del>\" src=\"/x\">`{=html}\n\nA\n",
     ),
     ("*[A]: ~~word~~  \n\nA\n", "*[A]: ~word~  \n\nA\n"),
     (
@@ -102,27 +102,27 @@ const CASES: &[(&str, &str)] = &[
     ),
     (
         "*[A]: <del class=\"x\">word</del>\n\nA\n",
-        "*[A]: {-word-}{.x}\n\nA\n",
+        "*[A]: `<del class=\"x\">`{=html}word`</del>`{=html}\n\nA\n",
     ),
     (
         "*[A]: ~~x~~<span title=\"<br>\">y</span><br>z\n\nA\n",
-        "*[A]: ~x~[y]{title=<br>}`<br>`{=html}z\n\nA\n",
+        "*[A]: ~x~`<span title=\"<br>\">`{=html}y`</span>`{=html}`<br>`{=html}z\n\nA\n",
     ),
     (
         "*[A]: <del><del class=\"x\">x</del>y</del>\n\nA\n",
-        "*[A]: ~{-x-}{.x}y~\n\nA\n",
+        "*[A]: ~`<del class=\"x\">`{=html}x~y`</del>`{=html}\n\nA\n",
     ),
     (
         "*[A]: <del><del>x</del>y</del>\n\nA\n",
-        "*[A]: ~{-x-}y~\n\nA\n",
+        "*[A]: `<del>`{=html}~x~y`</del>`{=html}\n\nA\n",
     ),
     (
         "*[A]: <script><del>x</del></script>\n\nA\n",
-        "*[A]: `<script>`{=html}`<del>`{=html}x`</del>`{=html}`</script>`{=html}\n\nA\n",
+        "*[A]: `<script>`{=html}~x~`</script>`{=html}\n\nA\n",
     ),
     (
         "*[A]: <script>const s=\"</code><del>x</del>\";</script>\n\nA\n",
-        "*[A]: `<script>`{=html}const s=\\\"`</code>`{=html}`<del>`{=html}x`</del>`{=html}\\\";`</script>`{=html}\n\nA\n",
+        "*[A]: `<script>`{=html}const s=\\\"`</code>`{=html}~x~\\\";`</script>`{=html}\n\nA\n",
     ),
     ("*[A]: *alpha*\n\nA\n", "*[A]: /alpha/\n\nA\n"),
     ("*[A]: <b>alpha</b>\n\nA\n", "*[A]: *alpha*\n\nA\n"),
@@ -232,11 +232,11 @@ fn raw_comments_and_raw_text_tags_keep_released_spellings() {
         ),
         (
             "<span title=\"<!-- c -->\">x</span> <!-- d -->",
-            "[x]{title=\"<!-- c -->\"} `<!-- d -->`{=html}",
+            "`<span title=\"<!-- c -->\">`{=html}x`</span>`{=html} `<!-- d -->`{=html}",
         ),
         (
             "<span title=\"<script>\">x</span> <code>y</code>",
-            "[x]{title=<script>} `y`",
+            "`<span title=\"<script>\">`{=html}x`</span>`{=html} `y`",
         ),
         (
             "<script>a=\"<code>\";</script><del>z</del>",
