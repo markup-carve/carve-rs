@@ -10,6 +10,7 @@ use crate::ast::{
 use crate::hash::AddrMap;
 
 /// One cell placed on the grid.
+#[derive(Clone, Copy)]
 pub struct Placed<'r, 'a> {
     pub node: &'r Node<'a>,
     pub row: usize,
@@ -58,13 +59,143 @@ pub fn layout<'r, 'a>(t: &'r Table<'a>) -> Vec<Placed<'r, 'a>> {
     let marks = rows
         .iter()
         .any(|(r, _)| cells(r).any(|c| matches!(c, Node::TableCell(x) if x.span.is_some())));
-    let mut grid: Vec<Vec<Option<usize>>> = vec![Vec::new(); rows.len()];
-    let mut placed: Vec<Placed<'r, 'a>> = Vec::new();
+    if !marks {
+        return place_rows(&rows, false);
+    }
+    let derived = place_rows(&rows, true);
+    let imported = derived.iter().any(|p| {
+        matches!(p.node, Node::TableCell(x) if !p.mark
+            && (p.colspan == 1 && x.colspan.unwrap_or(1) > 1
+                || p.rowspan == 1 && x.rowspan.unwrap_or(1) > 1))
+    });
+    if imported {
+        place_mixed_rows(&rows)
+    } else {
+        derived
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PendingSpan {
+    owner: usize,
+    start: usize,
+    rows: usize,
+    width: usize,
+}
+
+struct Placement<'r, 'a> {
+    grid: Vec<Vec<Option<usize>>>,
+    placed: Vec<Placed<'r, 'a>>,
+    pending: std::collections::BTreeMap<usize, PendingSpan>,
+}
+
+impl<'r, 'a> Placement<'r, 'a> {
+    fn new(rows: usize) -> Self {
+        Self { grid: vec![Vec::new(); rows], placed: Vec::new(), pending: std::collections::BTreeMap::new() }
+    }
+
+    fn mark(&mut self, base: Placed<'r, 'a>, span: TableCellSpan) {
+        let (r, c) = (base.row, base.col);
+        let owner = match span {
+            TableCellSpan::Colspan => c.checked_sub(1).and_then(|p| at(&self.grid, r, p)),
+            TableCellSpan::Rowspan => r.checked_sub(1).and_then(|p| at(&self.grid, p, c)),
+        };
+        extend(&mut self.placed, owner, span, r);
+        let idx = self.placed.len();
+        self.placed.push(Placed { mark: true, ..base });
+        fill(&mut self.grid, r, c, 1, 1, owner.unwrap_or(idx));
+    }
+
+    fn counted(&mut self, base: Placed<'r, 'a>, marks_only: bool) -> usize {
+        let Node::TableCell(x) = base.node else { return 1 };
+        let cs = if marks_only { 1 } else { x.colspan.unwrap_or(1).max(1) };
+        let rs = if marks_only { 1 } else { x.rowspan.unwrap_or(1).max(1) };
+        let idx = self.placed.len();
+        let (r, c) = (base.row, base.col);
+        self.placed.push(Placed { colspan: cs, rowspan: rs, ..base });
+        let width = usize::try_from(cs).unwrap_or(1);
+        fill(&mut self.grid, r, c, width, usize::try_from(rs).unwrap_or(1), idx);
+        width
+    }
+
+    fn next_mixed_column(&mut self, row: usize, mut col: usize, mark: Option<TableCellSpan>) -> usize {
+        loop {
+            while occupied(&self.grid, row, col) { col += 1; }
+            let Some(span) = self.pending.get(&col).copied().filter(|p| p.start < row) else { return col };
+            self.pending.remove(&col);
+            if mark == Some(TableCellSpan::Rowspan) {
+                self.import_pending(span, row, col, 1);
+                return col;
+            }
+            self.import_pending(span, row, col, 0);
+        }
+    }
+
+    fn import_pending(&mut self, span: PendingSpan, row: usize, col: usize, skip: usize) {
+        if skip == 0 && let Some(owner) = self.placed.get_mut(span.owner) {
+            owner.rowspan = i64::try_from(span.rows).unwrap_or(1);
+        }
+        for offset in skip..span.width {
+            fill(&mut self.grid, row, col + offset, 1, span.start + span.rows - row, span.owner);
+        }
+    }
+}
+
+fn place_mixed_rows<'r, 'a>(rows: &[(&'r Node<'a>, GroupKind)]) -> Vec<Placed<'r, 'a>> {
+    let mut placement = Placement::new(rows.len());
+    for (r, (row, kind)) in rows.iter().enumerate() {
+        let row_cells: Vec<_> = cells(row).filter(|n| matches!(n, Node::TableCell(_))).collect();
+        let mut c = 0;
+        for (at_cell, cell) in row_cells.iter().enumerate() {
+            let Node::TableCell(x) = cell else { continue };
+            c = placement.next_mixed_column(r, c, x.span);
+            let base = Placed {
+                node: cell, row: r, col: c, colspan: 1, rowspan: 1,
+                mark: false, head: *kind == GroupKind::Head, extended_in: r,
+            };
+            if let Some(span) = x.span {
+                placement.mark(base, span);
+                c += 1;
+                continue;
+            }
+            let following_marks = row_cells.iter().skip(at_cell + 1)
+                .take_while(|next| matches!(next, Node::TableCell(n) if n.span == Some(TableCellSpan::Colspan)))
+                .count();
+            let width = if following_marks > 0 { 1 } else {
+                usize::try_from(x.colspan.unwrap_or(1).max(1)).unwrap_or(1)
+            };
+            let owner = placement.placed.len();
+            placement.placed.push(Placed {
+                colspan: if following_marks > 0 { 1 } else { x.colspan.unwrap_or(1).max(1) },
+                ..base
+            });
+            fill(&mut placement.grid, r, c, width, 1, owner);
+            let height = usize::try_from(x.rowspan.unwrap_or(1).max(1)).unwrap_or(1);
+            if height > 1 {
+                placement.pending.insert(c, PendingSpan { owner, start: r, rows: height, width: width + following_marks });
+            }
+            c += width;
+        }
+        let stale: Vec<_> = placement.pending.iter().filter(|(_, p)| p.start < r).map(|(&col, _)| col).collect();
+        for col in stale {
+            if let Some(span) = placement.pending.remove(&col) {
+                placement.import_pending(span, r, col, 0);
+            }
+        }
+    }
+    placement.placed
+}
+
+fn place_rows<'r, 'a>(
+    rows: &[(&'r Node<'a>, GroupKind)],
+    marks: bool,
+) -> Vec<Placed<'r, 'a>> {
+    let mut placement = Placement::new(rows.len());
     for (r, (row, kind)) in rows.iter().enumerate() {
         let mut c = 0usize;
         for cell in cells(row) {
             let Node::TableCell(x) = cell else { continue };
-            while occupied(&grid, r, c) {
+            while occupied(&placement.grid, r, c) {
                 c += 1;
             }
             let base = Placed {
@@ -78,37 +209,14 @@ pub fn layout<'r, 'a>(t: &'r Table<'a>) -> Vec<Placed<'r, 'a>> {
                 extended_in: r,
             };
             if let (true, Some(span)) = (marks, x.span) {
-                let owner = match span {
-                    TableCellSpan::Colspan => c.checked_sub(1).and_then(|p| at(&grid, r, p)),
-                    TableCellSpan::Rowspan => r.checked_sub(1).and_then(|p| at(&grid, p, c)),
-                };
-                extend(&mut placed, owner, span, r);
-                let idx = placed.len();
-                placed.push(Placed { mark: true, ..base });
-                fill(&mut grid, r, c, 1, 1, owner.unwrap_or(idx));
+                placement.mark(base, span);
                 c += 1;
             } else {
-                let (cs, rs) = if marks {
-                    (1, 1)
-                } else {
-                    (x.colspan.unwrap_or(1).max(1), x.rowspan.unwrap_or(1).max(1))
-                };
-                let idx = placed.len();
-                placed.push(Placed {
-                    colspan: cs,
-                    rowspan: rs,
-                    ..base
-                });
-                let (width, height) = (
-                    usize::try_from(cs).unwrap_or(1),
-                    usize::try_from(rs).unwrap_or(1),
-                );
-                fill(&mut grid, r, c, width, height, idx);
-                c += width;
+                c += placement.counted(base, marks);
             }
         }
     }
-    placed
+    placement.placed
 }
 
 fn cells<'r, 'a>(row: &'r Node<'a>) -> impl Iterator<Item = &'r Node<'a>> {

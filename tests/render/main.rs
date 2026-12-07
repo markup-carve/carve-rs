@@ -23,4 +23,5 @@ mod html_text_span_7333;
 mod id_prefix_7301;
 mod image_definition_merge_5533;
 mod render_loss_included_by_4862;
+mod supplied_span_counts_7738;
 mod svg_sanitize;
