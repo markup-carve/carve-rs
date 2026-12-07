@@ -1427,6 +1427,7 @@ impl Carve {
                 }
             },
             Some((&mut expanded, &mut snippets)),
+            true,
         );
         found.extend(
             expanded

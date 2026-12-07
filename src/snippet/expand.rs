@@ -5,7 +5,7 @@
 //! kept by the address of each node's own struct while the render runs.
 
 use crate::Arena;
-use super::origin::{Origin, ShortOrigins, UseSite};
+use super::origin::{Origin, UseSite};
 use crate::ast::{self, Node, Pos, SlotMut, owned};
 use crate::hash::AddrMap;
 use serde_json::{Map, Value};
@@ -368,6 +368,8 @@ pub(crate) struct Settings {
     pub parsed: bool,
     /// Only the public render-view call tracks admitted copy roots.
     pub origins: bool,
+    /// Keep authored paths for findings on the render view.
+    pub paths: bool,
 }
 
 struct Pass<'a, 'p> {
@@ -387,7 +389,7 @@ struct Pass<'a, 'p> {
     file: Option<String>,
     origin: Option<Value>,
     /// The origins of the nodes the last unwrapped copy placed.
-    placed: Option<ShortOrigins>,
+    placed: Option<Vec<Origin>>,
 }
 
 /// Whether tree JSON holds a note reference, or a use whose definition holds one.
@@ -801,10 +803,13 @@ impl<'a> Pass<'a, '_> {
             }
             return;
         }
-        let keeps = self.keeps_origins();
-        let before = if keeps { self.side.kept.take(list) } else { None };
+        if !self.keeps_origins() {
+            self.walk_list_without_paths(list);
+            return;
+        }
+        let before = self.side.kept.take(list);
         let mut out = Vec::with_capacity(list.len());
-        let mut origins = ShortOrigins::new();
+        let mut origins = Vec::with_capacity(list.len());
         for (i, n) in list.iter_mut().enumerate() {
             let own = before
                 .as_ref()
@@ -815,29 +820,38 @@ impl<'a> Pass<'a, '_> {
                 let placed = self.expand_use(u);
                 // A wrapper or a spelled use stands for the use; an unwrapped copy for its definition.
                 match self.placed.take() {
-                    Some(from) if keeps && from.len() == placed.len() => origins.extend(from),
-                    _ if keeps => origins.extend(placed.iter().map(|_| used)),
-                    _ => {}
+                    Some(from) if from.len() == placed.len() => origins.extend(from),
+                    _ => origins.extend(placed.iter().map(|_| used)),
                 }
                 out.extend(placed);
             } else {
                 self.walk_node(n);
                 out.push(take(self.arena, n));
-                if keeps {
-                    origins.push(own);
-                }
+                origins.push(own);
             }
         }
         *list = self.arena.fill(out.into_iter());
-        if keeps {
-            self.side.kept.set_short(list, origins);
+        self.side.kept.set(list, origins);
+    }
+
+    /// Expand a render that has no finding to place in the authored tree yet.
+    fn walk_list_without_paths(&mut self, list: &mut &'a mut [Node<'a>]) {
+        let mut out = Vec::with_capacity(list.len());
+        for n in list.iter_mut() {
+            if let Node::SnippetUse(u) = n {
+                out.extend(self.expand_use(u));
+            } else {
+                self.walk_node(n);
+                out.push(take(self.arena, n));
+            }
         }
+        *list = self.arena.fill(out.into_iter());
     }
 
     /// What a wrapper or spelled text in place of a use with origin `own` stands for.
     fn used_origin(&mut self, own: Origin, pos: Option<Pos>) -> Origin {
         match own {
-            Origin::Authored(index) if self.keeps_origins() => {
+            Origin::Authored(index) => {
                 let file = self.file.as_deref().map(|f| self.side.kept.file_index(f));
                 let site = UseSite { pos, file };
                 Origin::Used { index, site }
@@ -848,7 +862,7 @@ impl<'a> Pass<'a, '_> {
 
     /// A render view tracks its own provenance; only a render keeps the authored places.
     fn keeps_origins(&self) -> bool {
-        !self.settings.origins
+        !self.settings.origins && self.settings.paths
     }
 
     fn walk_node(&mut self, n: &mut Node<'a>) {
