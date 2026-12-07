@@ -176,7 +176,7 @@ impl Carve {
                     source_len,
                     parsed: false,
                     origins: true,
-                    paths: false,
+                    paths: crate::snippet::expand::PathMode::Skip,
                 };
                 let _guard = crate::snippet::expand::expand(&mut doc, &arena, settings, &mut found);
                 let _files = crate::resolve_tree_unflattened(&mut doc, opts, &arena);

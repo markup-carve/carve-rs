@@ -369,7 +369,13 @@ pub(crate) struct Settings {
     /// Only the public render-view call tracks admitted copy roots.
     pub origins: bool,
     /// Keep authored paths for findings on the render view.
-    pub paths: bool,
+    pub paths: PathMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathMode {
+    Skip,
+    Keep,
 }
 
 struct Pass<'a, 'p> {
@@ -835,6 +841,7 @@ impl<'a> Pass<'a, '_> {
     }
 
     /// Expand a render that has no finding to place in the authored tree yet.
+    #[allow(clippy::mut_mut)] // the expanded list replaces the arena slice
     fn walk_list_without_paths(&mut self, list: &mut &'a mut [Node<'a>]) {
         let mut out = Vec::with_capacity(list.len());
         for n in list.iter_mut() {
@@ -862,7 +869,7 @@ impl<'a> Pass<'a, '_> {
 
     /// A render view tracks its own provenance; only a render keeps the authored places.
     fn keeps_origins(&self) -> bool {
-        !self.settings.origins && self.settings.paths
+        !self.settings.origins && self.settings.paths == PathMode::Keep
     }
 
     fn walk_node(&mut self, n: &mut Node<'a>) {

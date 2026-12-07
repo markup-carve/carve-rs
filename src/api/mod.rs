@@ -1426,8 +1426,11 @@ impl Carve {
                     self.extensions.transform_parsed_arena(doc, &arena);
                 }
             },
-            Some((&mut expanded, &mut snippets)),
-            true,
+            Some((
+                &mut expanded,
+                &mut snippets,
+                crate::snippet::expand::PathMode::Keep,
+            )),
         );
         found.extend(
             expanded

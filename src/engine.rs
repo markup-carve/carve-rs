@@ -124,7 +124,7 @@ pub(crate) fn expand_tree<'a>(
         source_len: usize::try_from(doc.src_byte_length.unwrap_or(0)).unwrap_or(0),
         parsed: false,
         origins: false,
-        paths: true,
+        paths: snippet::expand::PathMode::Keep,
     };
     let guard = snippet::expand::expand(doc, arena, settings, &mut found);
     diags.extend(snippet_diagnostics(doc, &found));
@@ -568,7 +568,7 @@ pub(crate) fn prepare_with<'a>(
     diags: &mut Vec<diagnostic::Diagnostic>,
     before_resolve: &mut dyn FnMut(&mut ast::Document<'a>),
 ) -> Result<(ast::Document<'a>, bool, Option<resolve::files::Files<'a>>), RenderError> {
-    prepare_expanding(input, opts, arena, diags, before_resolve, None, true)
+    prepare_expanding(input, opts, arena, diags, before_resolve, None)
 }
 
 /// The snippet expansion of one render (C2-N-091): its findings, and the
@@ -576,6 +576,7 @@ pub(crate) fn prepare_with<'a>(
 pub(crate) type SnippetRun<'r> = (
     &'r mut Vec<snippet::expand::Finding>,
     &'r mut Option<snippet::expand::Guard>,
+    snippet::expand::PathMode,
 );
 
 /// [`prepare_with`] that expands the snippet uses after the includes, when `snippets` is given.
@@ -586,7 +587,6 @@ pub(crate) fn prepare_expanding<'a>(
     diags: &mut Vec<diagnostic::Diagnostic>,
     before_resolve: &mut dyn FnMut(&mut ast::Document<'a>),
     snippets: Option<SnippetRun<'_>>,
-    paths: bool,
 ) -> Result<(ast::Document<'a>, bool, Option<resolve::files::Files<'a>>), RenderError> {
     let src = source::Source::new(input);
     prepare_expanding_source(
@@ -597,7 +597,6 @@ pub(crate) fn prepare_expanding<'a>(
         diags,
         before_resolve,
         snippets,
-        paths,
     )
 }
 
@@ -609,7 +608,6 @@ fn prepare_expanding_source<'a>(
     diags: &mut Vec<diagnostic::Diagnostic>,
     before_resolve: &mut dyn FnMut(&mut ast::Document<'a>),
     snippets: Option<SnippetRun<'_>>,
-    paths: bool,
 ) -> Result<(ast::Document<'a>, bool, Option<resolve::files::Files<'a>>), RenderError> {
     #[cfg(test)]
     PREPARE_COUNT.with(|count| count.set(count.get() + 1));
@@ -642,7 +640,7 @@ fn prepare_expanding_source<'a>(
     if expanded && braces {
         cross_file_snippet_duplicates(&doc, src, &included_sources, diags);
     }
-    if let Some((found, guard)) = snippets
+    if let Some((found, guard, paths)) = snippets
         && braces
     {
         let settings = snippet::expand::Settings {
@@ -1030,23 +1028,47 @@ pub(crate) fn render_parts(
     diags: &mut Vec<diagnostic::Diagnostic>,
     details: &mut RenderDetails,
 ) -> Result<(String, Vec<&'static str>), RenderError> {
-    if opts.includes.is_none()
+    let (possible_snippet, possible_include) = possible_brace_uses(input);
+    if !(opts.includes.is_some() && possible_include)
         && opts.code_block_renderer.is_none()
         && opts.social_resolvers.is_none()
     {
         let mut trial_diags = Vec::new();
         let mut trial_details = RenderDetails::default();
-        let result = render_parts_once(input, opts, arena, &mut trial_diags, &mut trial_details, false);
+        let result = render_parts_once(
+            input,
+            opts,
+            arena,
+            &mut trial_diags,
+            &mut trial_details,
+            snippet::expand::PathMode::Skip,
+        );
         if let Ok((_, losses)) = &result
-            && losses.is_empty()
-            && !trial_diags.iter().any(|d| d.channel == "render-loss")
+            && (!possible_snippet
+                || (losses.is_empty()
+                    && !trial_diags.iter().any(|d| d.channel == "render-loss")))
         {
             diags.extend(trial_diags);
             *details = trial_details;
             return result;
         }
     }
-    render_parts_once(input, opts, arena, diags, details, true)
+    render_parts_once(input, opts, arena, diags, details, snippet::expand::PathMode::Keep)
+}
+
+/// A brace opener can name a snippet use or ask the host to resolve a file.
+fn possible_brace_uses(input: &str) -> (bool, bool) {
+    let mut snippet = false;
+    let mut include = false;
+    for (index, _) in input.match_indices("{{") {
+        let tail = input[index + 2..].trim_start_matches([' ', '\t']);
+        if tail.starts_with('$') {
+            snippet = true;
+        } else {
+            include = true;
+        }
+    }
+    (snippet, include)
 }
 
 fn render_parts_once(
@@ -1055,7 +1077,7 @@ fn render_parts_once(
     arena: &Arena,
     diags: &mut Vec<diagnostic::Diagnostic>,
     details: &mut RenderDetails,
-    paths: bool,
+    paths: snippet::expand::PathMode,
 ) -> Result<(String, Vec<&'static str>), RenderError> {
     // C2-H-208: after includes, before the first transform; resolution reads no level.
     let mut found = Vec::new();
@@ -1068,8 +1090,7 @@ fn render_parts_once(
         &mut |doc| {
             heading_shift::apply(doc.children, opts.heading_shift);
         },
-        Some((&mut found, &mut guard)),
-        paths,
+        Some((&mut found, &mut guard, paths)),
     );
     let (mut doc, ordered, files) = match prepared {
         Ok(prepared) => prepared,
@@ -1600,7 +1621,7 @@ pub(crate) fn tree_parts_with_sources_bytes(
     let src = source::Source::from_bytes(input);
     check_source_length(src.text().len()).ok()?;
     let (doc, _, files) =
-        prepare_expanding_source(&src, input.len(), opts, &arena, diags, &mut |_| {}, None, true).ok()?;
+        prepare_expanding_source(&src, input.len(), opts, &arena, diags, &mut |_| {}, None).ok()?;
     let sources = files
         .as_ref()
         .map_or_else(std::collections::HashMap::new, |f| {
