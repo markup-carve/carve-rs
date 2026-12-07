@@ -4409,7 +4409,7 @@ fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
             e,
         );
         // The rounds of the reported escapes only (C2-W-088) keep to the comparison's own reports.
-        if w.report_behind && w.kind_escapes && matches!(ty(e), "paragraph" | "cell_paragraph") {
+        if w.report_behind && w.kind_escapes && is_leaf_block(e) {
             report_unheld(w, c, e, a);
         }
         c.stop_node = outer_node.or(c.stop_node);
@@ -4420,6 +4420,19 @@ fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) 
     c.span_marks = marks;
     c.flags = flags;
     true
+}
+
+/// C2-W-088: a block that directly holds inline content, the unit of a kind round.
+fn is_leaf_block(e: N<'_>) -> bool {
+    matches!(
+        ty(e),
+        "paragraph"
+            | "cell_paragraph"
+            | "heading"
+            | "definition_term"
+            | "line"
+            | "citation_definition"
+    )
 }
 
 /// A text of the tree as written in a paragraph: its node, the node holding it, and the byte range of its spelling
@@ -4555,10 +4568,17 @@ fn content_lines(source: &str, start: usize, content: &str) -> Option<Vec<(usize
             .and_then(|r| r.find('\n'))
             .map_or(source.len(), |p| p + line_start);
         let line = source.get(line_start..line_end)?;
-        if !line.ends_with(part) {
-            return None;
-        }
-        lines.push((content_at, line_end - part.len()));
+        let part_start = if line.ends_with(part) {
+            line_end - part.len()
+        } else {
+            // A table cell's content stops before the rest of its row.
+            let from = line_start.max(start);
+            if content_at != 0 || from > line_end {
+                return None;
+            }
+            from + source.get(from..line_end)?.find(part)?
+        };
+        lines.push((content_at, part_start));
         content_at += part.len() + 1;
         line_start = line_end + 1;
     }
