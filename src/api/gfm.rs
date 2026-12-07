@@ -1377,7 +1377,6 @@ fn restore_ordered(node: &mut Value, media: &[Media], queues: &mut MediaQueues) 
             map.insert("key".into(), key.clone().into());
             map.insert("namespace".into(), "link".into());
             map.insert("refForm".into(), form.into());
-            map.remove("tooltip");
         }
     }
     if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
@@ -1424,7 +1423,6 @@ fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues)
                     map.insert("key".into(), key.clone().into());
                     map.insert("namespace".into(), "link".into());
                     map.insert("refForm".into(), form.into());
-                    map.remove("tooltip");
                 }
                 if entry.probed {
                     crate::import::probe_reference(node);
