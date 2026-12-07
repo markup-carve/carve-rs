@@ -25,7 +25,10 @@ fn nested_caret_and_literal_brackets_preserve_source_meaning() {
     for (source, expected) in [
         (":kbd[^x]\n", "[\\^x]{kbd}\n"),
         ("^:kbd[x]\n", "\\^[x]{kbd}\n"),
+        ("{^:kbd[x]^}\n", "{^[x]{kbd}^}\n"),
         ("\\^:kbd[x]\n", "\\^[x]{kbd}\n"),
+        ("[x]:kbd[y]\n", "\\[x\\][y]{kbd}\n"),
+        ("[x]:kbd[y]\n\n[y]: /u\n", "\\[x\\][y]{kbd}\n\n[y]: /u\n"),
         (":abbr[:kbd[^x]]\n", "[[\\^x]{kbd}]{abbr}\n"),
         (":kbd[[x]:abbr[y]]\n", "[\\[x\\][y]{abbr}]{kbd}\n"),
         (":kbd[foo[x]:abbr[y]]\n", "[foo\\[x\\][y]{abbr}]{kbd}\n"),

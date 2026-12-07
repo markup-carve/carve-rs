@@ -56,21 +56,30 @@ pub(super) fn apply(source: &str, ranges: &[(usize, usize)]) -> Option<(String, 
 }
 
 fn plan(source: &str, tree: Option<V<'_>>, wanted: &HashMap<usize, usize>) -> Option<Plan> {
-    let mut pending = vec![(tree?, false)];
+    let mut pending = vec![(tree?, false, None)];
     let mut result = Plan::new();
-    while let Some((node, withheld)) = pending.pop() {
+    while let Some((node, withheld, superscript_start)) = pending.pop() {
         let unresolved = withheld || unresolved_reference(node);
         let mut block_children = unresolved;
+        if !unresolved {
+            escape_adjacent_brackets(source, node, wanted, &mut result);
+        }
         if node.ty().as_str() == Some("inline_extension") {
             let first_footnote = starts_with_footnote(node);
             block_children |= first_footnote;
             if !unresolved && !first_footnote {
-                plan_form(source, node, wanted, &mut result);
-                escape_adjacent_brackets(source, node, wanted, &mut result);
+                plan_form(source, node, wanted, superscript_start, &mut result);
             }
         }
         if let Some(children) = node.at("children").as_array() {
-            pending.extend(children.into_iter().map(|child| (child, block_children)));
+            let parent_superscript = (node.ty().as_str() == Some("superscript"))
+                .then(|| node.offsets().map(|(start, _)| start))
+                .flatten();
+            pending.extend(
+                children
+                    .into_iter()
+                    .map(|child| (child, block_children, parent_superscript)),
+            );
         }
     }
     Some(result)
@@ -100,7 +109,13 @@ fn starts_with_footnote(node: V<'_>) -> bool {
         })
 }
 
-fn plan_form(source: &str, node: V<'_>, wanted: &HashMap<usize, usize>, plan: &mut Plan) {
+fn plan_form(
+    source: &str,
+    node: V<'_>,
+    wanted: &HashMap<usize, usize>,
+    superscript_start: Option<usize>,
+    plan: &mut Plan,
+) {
     let Some((start, node_end)) = node.offsets() else {
         return;
     };
@@ -121,7 +136,9 @@ fn plan_form(source: &str, node: V<'_>, wanted: &HashMap<usize, usize>, plan: &m
     };
     plan.push(start, open_end, opener);
     plan.push(end - 1, end, format!("]{{{name}}}"));
-    if bare_caret_before(source, start) {
+    if bare_caret_before(source, start)
+        && superscript_start.is_none_or(|parent_start| parent_start + 2 != start)
+    {
         plan.push(start - 1, start - 1, "\\");
     }
     semantic_attribute_edits(source, end, node_end, plan);
@@ -237,6 +254,7 @@ fn escape_adjacent_brackets(
         if end != next_start
             || source.as_bytes().get(end - 1) != Some(&b']')
             || !wanted.contains_key(&next_start)
+            || starts_with_footnote(*next)
         {
             continue;
         }
