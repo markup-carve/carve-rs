@@ -761,6 +761,12 @@ fn audit(cx: &mut Cx, id: Id) {
         }
         let list = cx.dom.attrs(n).to_vec();
         for (name, value) in &list {
+            if cx.edges == Edges::Djot
+                && cx.dom.is(n, "img")
+                && name == crate::jotdown::html::DJOT_ALT_CARRIER
+            {
+                continue;
+            }
             if let Some(reason) = attrs::dropped_attribute(name, value) {
                 cx.report(
                     n,
