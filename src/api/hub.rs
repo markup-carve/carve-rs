@@ -3128,8 +3128,17 @@ fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
         let Some(&ordinal) = sink.djot_numbers.get(label) else {
             continue;
         };
+        // The HTML renderer may emit a nested, unreferenced definition before
+        // its outer definition. Prefer its authored key over renderer order.
+        let by_key = notes.iter().position(|candidate| {
+            candidate
+                .as_ref()
+                .and_then(|note| note.get("key"))
+                .and_then(Value::as_str)
+                == Some(label.as_str())
+        });
         if let Some(note) = notes
-            .get_mut(ordinal.saturating_sub(1))
+            .get_mut(by_key.unwrap_or_else(|| ordinal.saturating_sub(1)))
             .and_then(Option::take)
             && let Some(slot) = slots.get_mut((*before).min(flow_len))
         {
