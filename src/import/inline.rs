@@ -1653,13 +1653,18 @@ impl Cx {
     /// the rendered description, which occupies HTML's single alt field.
     fn image_attrs(&mut self, id: Id, omit: &[&str]) -> super::attrs::Mapped {
         let mut mapped = self.attrs(id, omit, false);
-        if self.dom.has(id, "data-carve-djot-alt-carrier") {
-            mapped.attrs.key_values.retain(|(name, _)| {
-                name != "data-carve-djot-alt" && name != "data-carve-djot-alt-carrier"
-            });
-            if let Some(alt) = self.dom.attr(id, "data-carve-djot-alt") {
-                mapped.attrs.key_values.push(("alt".into(), alt.into()));
-            }
+        let carrier = self
+            .dom
+            .attrs(id)
+            .iter()
+            .filter(|(name, _)| {
+                name.strip_prefix("data-carve-djot-alt-carrier")
+                    .is_some_and(|suffix| suffix.bytes().all(|byte| byte == b'_'))
+            })
+            .max_by_key(|(name, _)| name.len());
+        if let Some((name, alt)) = carrier {
+            mapped.attrs.key_values.retain(|(key, _)| key != name);
+            mapped.attrs.key_values.push(("alt".into(), alt.clone()));
         }
         mapped
     }
