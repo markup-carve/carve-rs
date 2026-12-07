@@ -10,6 +10,7 @@ use crate::ast::{
 use crate::hash::AddrMap;
 
 /// One cell placed on the grid.
+#[derive(Clone, Copy)]
 pub struct Placed<'r, 'a> {
     pub node: &'r Node<'a>,
     pub row: usize,
@@ -131,8 +132,8 @@ impl<'r, 'a> Placement<'r, 'a> {
     }
 
     fn import_pending(&mut self, span: PendingSpan, row: usize, col: usize, skip: usize) {
-        if let Some(owner) = self.placed.get_mut(span.owner) {
-            if skip == 0 { owner.rowspan = span.rows as i64; }
+        if skip == 0 && let Some(owner) = self.placed.get_mut(span.owner) {
+            owner.rowspan = i64::try_from(span.rows).unwrap_or(1);
         }
         for offset in skip..span.width {
             fill(&mut self.grid, row, col + offset, 1, span.start + span.rows - row, span.owner);
@@ -165,7 +166,7 @@ fn place_mixed_rows<'r, 'a>(rows: &[(&'r Node<'a>, GroupKind)]) -> Vec<Placed<'r
             };
             let owner = placement.placed.len();
             placement.placed.push(Placed {
-                colspan: width as i64,
+                colspan: if following_marks > 0 { 1 } else { x.colspan.unwrap_or(1).max(1) },
                 ..base
             });
             fill(&mut placement.grid, r, c, width, 1, owner);
