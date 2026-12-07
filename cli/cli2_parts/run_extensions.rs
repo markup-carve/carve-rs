@@ -199,11 +199,12 @@ type FixCandidates = BTreeMap<(usize, usize), Vec<(String, String)>>;
 fn collect_fix_candidates(
     source: &str,
     options: &LintOptions,
-) -> Result<(FixCandidates, Vec<String>, BTreeSet<usize>), i32> {
+) -> Result<(FixCandidates, Vec<String>, BTreeSet<usize>, Vec<(usize, usize)>), i32> {
     let entries = api::lint(source.as_bytes(), options).map_err(api_fail)?;
     let mut candidates = FixCandidates::new();
     let mut order = Vec::new();
     let mut headings = BTreeSet::new();
+    let mut semantic = Vec::new();
     let plus = if entries.iter().any(|e| e.code == "plus-attach") {
         crate::lint::plus_fixes(source)
     } else {
@@ -217,13 +218,15 @@ fn collect_fix_candidates(
         let Some(range) = entry.range else {
             continue;
         };
+        if entry.code == "deprecated-semantic-name-form" {
+            semantic.push((range.start_offset, range.end_offset));
+            continue;
+        }
         if entry.code == "plus-attach" {
             plus_candidate(&plus, range.start_offset, &mut candidates, &mut order);
             continue;
         }
-        if entry.code == "snippet-in-heading-id" {
-            headings.insert(range.start_offset);
-        }
+        headings.extend((entry.code == "snippet-in-heading-id").then_some(range.start_offset));
         let Some(slice) = source.get(range.start_offset..range.end_offset) else {
             continue;
         };
@@ -247,7 +250,7 @@ fn collect_fix_candidates(
                 .push((entry.code.to_string(), replacement));
         }
     }
-    Ok((candidates, order, headings))
+    Ok((candidates, order, headings, semantic))
 }
 
 /// C2-W-162: the fix range of a plus is wider than its finding.
