@@ -221,7 +221,7 @@ fn collect_fix_candidates(
             plus_candidate(&plus, range.start_offset, &mut candidates, &mut order);
             continue;
         }
-        if entry.code == "snippet-in-heading-id" && entry.file.is_none() {
+        if entry.code == "snippet-in-heading-id" {
             headings.insert(range.start_offset);
         }
         let Some(slice) = source.get(range.start_offset..range.end_offset) else {
