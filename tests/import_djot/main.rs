@@ -78,6 +78,7 @@ mod djot_span_edges_5303;
 mod djot_tab_bullet_5160;
 mod djot_task_raw_7330;
 mod djot_task_wrapped_attribute_5358;
+mod djot_literal_brace_before_span_5567;
 mod djot_tight_paragraph_attributes_5306;
 mod djot_unresolved_nested_label_5414;
 mod djot_unresolved_nul_heading_7231;
