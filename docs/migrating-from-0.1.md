@@ -30,7 +30,7 @@ Each options type now goes to a factory in `api::extensions` (`autolink`, `exter
 
 The 0.2 public AST nodes, options, records, and extension declarations are non-exhaustive. Create an option with `Default` and assign its public fields, for example `let mut opts = api::Options::default(); opts.heading_shift = 1;`. Owned nodes use `Default`; `api::Entry::new`, `api::Range::new`, and `api::ExtensionDeclaration::new` create records that callers must supply. Match public enums with a wildcard arm. Typed AST field enums are re-exported under `api::ast`, for example `api::ast::XrefDisplay`.
 
-`parse_snapshot` and `parse_snapshot_with_identity` now return `Result<IncrementalParse, IncrementalParseError>`; handle the failure with `?` or `expect` before accessing `.document`. Their old module paths `carve::incremental::parse_snapshot` and `carve::stream::StreamOutcome` moved to `api::incremental` and `api::stream` (and are also re-exported directly under `api`). `carve::NodeIdentityEntry` moved to `api::NodeIdentityEntry`. The old root `carve::SPEC_VERSION` string is now `api::SPEC_VERSION.version`; `api::SPEC_VERSION.commit` names the pinned spec commit.
+`parse_snapshot` and `parse_snapshot_with_identity` now return `Result<IncrementalParse, IncrementalParseError>`; handle the failure with `?` or `expect` before accessing `.tree`. Their old module paths `carve::incremental::parse_snapshot` and `carve::stream::StreamOutcome` moved to `api::incremental` and `api::stream` (and are also re-exported directly under `api`). `carve::NodeIdentityEntry` moved to `api::NodeIdentityEntry`. The old root `carve::SPEC_VERSION` string is now `api::SPEC_VERSION.version`; `api::SPEC_VERSION.commit` names the pinned spec commit.
 
 ## `Document::summary`
 

@@ -128,13 +128,13 @@ fn assert_fresh_tree(state: &carve::IncrementalParse, label: &str) {
     let document = api::parse(state.snapshot.source(), &Options::default())
         .unwrap()
         .into_document();
-    assert_eq!(state.document, document, "{label}: tree differs");
+    assert_eq!(state.tree, document, "{label}: tree differs");
 }
 
 /// Each step's tree and layout equal a fresh parse of the step's source.
 fn assert_fresh(state: &carve::IncrementalParse, label: &str) {
     let (document, layout) = fresh(state.snapshot.source());
-    assert_eq!(state.document, document, "{label}: tree differs");
+    assert_eq!(state.tree, document, "{label}: tree differs");
     assert_eq!(state.source_layout_json, layout, "{label}: layout differs");
 }
 
@@ -217,7 +217,7 @@ fn complex_edits_fall_back_and_noop_reuses_everything() {
             changed.parsed_source_bytes,
             if plain { 0 } else { source.len() }
         );
-        assert_eq!(changed.document, first.document);
+        assert_eq!(changed.tree, first.tree);
     }
 }
 

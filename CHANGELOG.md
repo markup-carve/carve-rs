@@ -13,6 +13,7 @@ which the published crate does not carry.
 
 ### Breaking
 
+- `IncrementalParse` exposes its parsed tree as `.tree` instead of `.document`, matching the other public parse and import results (markup-carve/carve#7801).
 - The diagnostic record fields `Entry::code`, `Entry::severity`, `Entry::channel`, `Assessment::fidelity` and `Assessment::confidence` are enums; read them with `.as_str()` or match the enum. JSON output is unchanged (#5472, #5476, #5481).
 - The engine modules behind `carve::api` are private; import from `carve::api` and `carve::api::ast` instead of the crate root (#5505).
 - Each stage takes its own options: `FormatOptions` for `format`, `WriteOptions` for supplied trees, `Options` for HTML and `ExportOptions` for export targets. A value from the wrong stage returns `Error::Option` (#5485).

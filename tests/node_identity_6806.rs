@@ -105,7 +105,7 @@ fn edited_text_does_not_keep_its_session_id_from_a_host_id() {
         .id
         .clone();
     let second = reparse(first.snapshot, &[TextChange::new(1..2, "x")]).unwrap();
-    let tree = serde_json::to_value(&second.document).unwrap();
+    let tree = serde_json::to_value(&second.tree).unwrap();
     assert!(tree.pointer("/children/0/children/0/id").is_none());
     let new_id = &second
         .node_identity
@@ -175,7 +175,7 @@ fn editor_carries_host_id_past_sibling_insertion() {
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(first.snapshot, &[TextChange::new(8..8, "New.\n\n")]).unwrap();
-    let value = serde_json::to_value(second.document).unwrap();
+    let value = serde_json::to_value(second.tree).unwrap();
     assert_eq!(value["children"][2]["id"], "second");
     assert!(value["children"][1].get("id").is_none());
 }
@@ -190,7 +190,7 @@ fn deleting_a_paragraph_keeps_the_survivors_host_id() {
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(first.snapshot, &[TextChange::new(0..8, "")]).unwrap();
-    let value = serde_json::to_value(second.document).unwrap();
+    let value = serde_json::to_value(second.tree).unwrap();
     assert_eq!(value["children"][0]["id"], "second");
 }
 
@@ -209,7 +209,7 @@ fn edited_identity(
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(first.snapshot, &[TextChange::new(at..remove_to, insert)]).unwrap();
-    let value = serde_json::to_value(second.document).unwrap();
+    let value = serde_json::to_value(second.tree).unwrap();
     assert_eq!(value.pointer(&format!("{new_path}/id")), Some(&json!(id)));
     value
 }
