@@ -195,11 +195,12 @@ fn skip_standard_extension(rows: &[Value], name: &str) -> bool {
 }
 
 type FixCandidates = BTreeMap<(usize, usize), Vec<(String, String)>>;
+type CollectedFixes = (FixCandidates, Vec<String>, BTreeSet<usize>, Vec<(usize, usize)>);
 
 fn collect_fix_candidates(
     source: &str,
     options: &LintOptions,
-) -> Result<(FixCandidates, Vec<String>, BTreeSet<usize>, Vec<(usize, usize)>), i32> {
+) -> Result<CollectedFixes, i32> {
     let entries = api::lint(source.as_bytes(), options).map_err(api_fail)?;
     let mut candidates = FixCandidates::new();
     let mut order = Vec::new();
