@@ -85,8 +85,9 @@ fn whitespace_only_bbcode_has_no_whitespace_loss() {
     for input in ["\n", " \t\n", "\n\n"] {
         let imported = import(input);
         assert_eq!(imported.source, "\n");
-        assert!(
-            imported.diagnostics.is_empty(),
+        assert_eq!(
+            imported.diagnostics.len(),
+            0,
             "{input:?}: {:?}",
             imported.diagnostics
         );
