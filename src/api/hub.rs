@@ -2867,7 +2867,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::Entry
             crate::import::fill_empty_notes(children);
         }
         if let Some(marker) = &sink.djot_space {
-            djot_space::restore(children, marker);
+            djot_space::restore(children, marker, true);
         }
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
