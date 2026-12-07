@@ -1976,10 +1976,14 @@ fn djot_events<'a>(
     input: &'a str,
     losses: Option<&'a std::cell::RefCell<Vec<bool>>>,
     dropped: Option<&'a std::cell::RefCell<Vec<usize>>>,
+    heading_links: Option<&'a std::cell::RefCell<Vec<bool>>>,
 ) -> Box<dyn Iterator<Item = (crate::jotdown::Event<'a>, std::ops::Range<usize>)> + 'a> {
     let mut parser = crate::jotdown::Parser::new(input);
     if let Some(dropped) = dropped {
         parser.record_dropped_attributes(dropped);
+    }
+    if let Some(heading_links) = heading_links {
+        parser.record_heading_link_targets(heading_links);
     }
     let unresolved = input.contains("][") || nested_brackets(input);
     let headings = if unresolved {
@@ -2079,7 +2083,14 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     let mut raw: Option<(String, String)> = None;
     let unresolved = std::cell::RefCell::new(Vec::new());
     let dropped = std::cell::RefCell::new(Vec::new());
-    let mut parser = djot_events(input, Some(&unresolved), Some(&dropped)).peekable();
+    let heading_links = std::cell::RefCell::new(Vec::new());
+    let mut parser = djot_events(
+        input,
+        Some(&unresolved),
+        Some(&dropped),
+        Some(&heading_links),
+    )
+    .peekable();
     let comment_ends = djot_space::comment_ends(input, sink.djot_space.is_some());
     while let Some(mut event) = next_djot_event(
         &mut sink.djot_notes,
@@ -2182,7 +2193,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
         .collect();
     record_djot_whitespace_losses(input, &events, &raw_image_text_indices, sink);
     events = mark_trailing_breaks(events, input, sink);
-    sink.djot_heading_refs = djot_heading_refs::mark(&mut events, input);
+    sink.djot_heading_refs = djot_heading_refs::mark(&mut events, input, &heading_links.borrow());
     encode_djot_destinations(&mut events);
     let marker = crate::jotdown::html::nested_link_marker(input);
     let html = render_djot_events(events, sink, has_section_carrier, has_image, &marker);
@@ -2293,7 +2304,7 @@ fn reconcile_cr_losses(
     // Jotdown keeps some CR in text and elides attribute metadata.
     // Compare both event walks for reporting without changing the import.
     let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
-    let normalized_events: Vec<_> = djot_events(&normalized, None, None)
+    let normalized_events: Vec<_> = djot_events(&normalized, None, None, None)
         .map(|(event, _)| event)
         .collect();
     let normalized_losses = djot_whitespace_loss::report(&normalized_events, &[], false, false);

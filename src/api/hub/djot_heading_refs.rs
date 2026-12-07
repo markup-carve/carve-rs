@@ -32,12 +32,17 @@ fn has_id(attrs: &Attributes<'_>) -> bool {
 }
 
 /// Gives each heading a reference names a marker id and points those links at it.
-/// A heading with an authored id keeps it, and so do its links.
-pub(super) fn mark(events: &mut [Event<'_>], input: &str) -> Option<Refs> {
+/// A heading with an authored id keeps it, and so do its links, even when an
+/// earlier heading's generated id is the same (carve-rs#5540). `authored` holds,
+/// per heading link in order, whether its heading's id is authored.
+pub(super) fn mark(events: &mut [Event<'_>], input: &str, authored: &[bool]) -> Option<Refs> {
+    let to_generated = |n: usize| !authored.get(n).copied().unwrap_or(false);
     let mut by_id: HashMap<String, Option<String>> = events
         .iter()
         .filter_map(is_heading_link)
-        .map(|id| (id.to_owned(), None))
+        .enumerate()
+        .filter(|&(n, _)| to_generated(n))
+        .map(|(_, id)| (id.to_owned(), None))
         .collect();
     if by_id.is_empty() {
         return None;
@@ -80,11 +85,17 @@ pub(super) fn mark(events: &mut [Event<'_>], input: &str) -> Option<Refs> {
         refs.targets.insert(marker.clone(), id.to_string());
         *slot = Some(marker);
     }
+    let mut n = 0;
     for event in events.iter_mut() {
         if let Event::Start(Container::Link(dst, LinkType::Span(SpanLinkType::Heading)), _) = event
-            && let Some(Some(marker)) = dst.strip_prefix('#').and_then(|id| by_id.get(id))
         {
-            *dst = format!("#{marker}").into();
+            let generated = to_generated(n);
+            n += 1;
+            if generated
+                && let Some(Some(marker)) = dst.strip_prefix('#').and_then(|id| by_id.get(id))
+            {
+                *dst = format!("#{marker}").into();
+            }
         }
     }
     (!refs.targets.is_empty()).then_some(refs)

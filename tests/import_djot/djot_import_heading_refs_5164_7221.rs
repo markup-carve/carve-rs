@@ -218,3 +218,15 @@ fn an_empty_heading_with_a_referenced_id_reports_no_marker_5298() {
         assert_eq!(codes, ["structure-unspellable"], "{empty}");
     }
 }
+
+/// carve-rs#5540: a link to a heading's authored id keeps it, even where an
+/// earlier heading generated the same id; a link to that earlier heading
+/// still takes its native id.
+#[test]
+fn an_authored_id_shared_with_a_generated_one_5540() {
+    let (source, codes) = import("#\n\n{#s-1}\n# x\n\n[x][]\n");
+    assert_eq!(source, "{#s-1}\n= x\n\n[x](#s-1)\n");
+    assert_eq!(codes, ["structure-unspellable"]);
+    let (source, _) = import("# a\n\n{#a}\n# x\n\n[x][] [a][]\n");
+    assert_eq!(source, "= a\n\n{#a}\n= x\n\n[x](#a) [a](#a-2)\n");
+}

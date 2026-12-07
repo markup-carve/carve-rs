@@ -2160,6 +2160,9 @@ pub struct Parser<'s> {
     /// Where dropped groups of `pending_groups` go (carve#7402).
     dropped_groups: Option<&'s std::cell::RefCell<Vec<usize>>>,
 
+    /// Per reference link resolved to a heading, whether that heading has an authored id.
+    heading_link_authored: Option<&'s std::cell::RefCell<Vec<bool>>>,
+
     /// Last byte of the last event other than attributes, as djot.js positions it.
     last_end: Option<usize>,
 
@@ -2427,6 +2430,10 @@ impl<'s> PrePass<'s> {
         }
     }
 
+    fn heading_by_tag(&self, tag: &str) -> Option<&Heading> {
+        self.heading_index_by_tag(tag).map(|i| &self.headings[i])
+    }
+
     fn heading_id(&self, i: usize) -> &str {
         let h = &self.headings[i];
         h.id_override.as_ref().unwrap_or(&h.id_auto)
@@ -2440,7 +2447,7 @@ impl<'s> PrePass<'s> {
     }
 
     /// As djot.js, the first heading with the folded text; the stable sort keeps document order.
-    fn heading_id_by_tag(&self, tag: &str) -> Option<&str> {
+    fn heading_index_by_tag(&self, tag: &str) -> Option<usize> {
         let tag = normalize_label(tag);
         let tag = tag.as_ref();
         // An empty reference key cannot name a heading (C2-I-084).
@@ -2452,8 +2459,8 @@ impl<'s> PrePass<'s> {
             .partition_point(|i| self.headings[*i].text.as_str() < tag);
         self.headings_lex
             .get(at)
-            .filter(|i| self.headings[**i].text == tag)
-            .map(|i| self.heading_id(*i))
+            .copied()
+            .filter(|i| self.headings[*i].text == tag)
     }
 }
 
@@ -2471,6 +2478,7 @@ impl<'s> Parser<'s> {
             block_attributes: None,
             pending_groups: Vec::new(),
             dropped_groups: None,
+            heading_link_authored: None,
             last_end: None,
             table_head_row: false,
             verbatim: false,
@@ -2673,10 +2681,7 @@ impl<'s> Parser<'s> {
                                 } else {
                                     SpanLinkType::Reference
                                 };
-                                self.pre_pass.heading_id_by_tag(tag.as_ref()).map_or_else(
-                                    || (tag.clone(), SpanLinkType::Unresolved),
-                                    |id| (format!("#{id}").into(), resolved),
-                                )
+                                self.resolve_heading_tag(tag, resolved, enter)
                             };
 
                             if matches!(c, inline::Container::ReferenceLink(..)) {
@@ -3034,6 +3039,30 @@ impl<'s> Parser<'s> {
     /// attribute and that no block takes (carve#7402).
     pub fn record_dropped_attributes(&mut self, into: &'s std::cell::RefCell<Vec<usize>>) {
         self.dropped_groups = Some(into);
+    }
+
+    /// carve-rs: an undefined reference names the first heading with its text, as in djot.js.
+    fn resolve_heading_tag(
+        &self,
+        tag: &CowStr<'s>,
+        resolved: SpanLinkType,
+        enter: bool,
+    ) -> (CowStr<'s>, SpanLinkType) {
+        let Some(heading) = self.pre_pass.heading_by_tag(tag.as_ref()) else {
+            return (tag.clone(), SpanLinkType::Unresolved);
+        };
+        if enter && resolved == SpanLinkType::Heading {
+            if let Some(into) = self.heading_link_authored {
+                into.borrow_mut().push(heading.id_override.is_some());
+            }
+        }
+        let id = heading.id_override.as_ref().unwrap_or(&heading.id_auto);
+        (format!("#{id}").into(), resolved)
+    }
+
+    /// Records, per reference link resolved to a heading, whether the heading's id is authored.
+    pub fn record_heading_link_targets(&mut self, into: &'s std::cell::RefCell<Vec<bool>>) {
+        self.heading_link_authored = Some(into);
     }
 }
 
