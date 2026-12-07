@@ -587,7 +587,14 @@ impl<'s> Renderer<'s> {
                 let mut class_written = false;
                 for (a, v) in attrs.unique_pairs() {
                     self.note_like = self.note_like || is_note_like(a, &v.to_string());
-                    write!(out, r#" {a}=""#)?;
+                    // The image's HTML alt spells its Djot description. Keep an
+                    // authored alt attribute in a separate import carrier.
+                    let name = if matches!(c, Container::Image(..)) && a == "alt" {
+                        "data-carve-djot-alt"
+                    } else {
+                        a
+                    };
+                    write!(out, r#" {name}=""#)?;
                     let div_name_first = a == "class"
                         && self.carve_div_class_first
                         && matches!(&c, Container::Div { class } if !class.is_empty());
@@ -598,6 +605,9 @@ impl<'s> Renderer<'s> {
                         }
                     }
                     v.parts().try_for_each(|part| write_attr(part, out))?;
+                    if a == "alt" && matches!(c, Container::Image(..)) {
+                        out.write_str(r#"" data-carve-djot-alt-carrier=""#)?;
+                    }
                     match a {
                         "class" => {
                             class_written = true;
