@@ -282,6 +282,15 @@ fn media_entry(
             shields,
         )
     };
+    // A shortcut before `(` would read as an inline link in Carve.
+    let form = form.map(|form| {
+        let next = node_end(starts, data.sourcepos).and_then(|end| source.as_bytes().get(end));
+        if form == "shortcut" && next == Some(&b'(') {
+            "collapsed"
+        } else {
+            form
+        }
+    });
     let empty_title = form.is_none()
         && (explicit_empty_title(raw, href)
             || continued_title(source, starts, data.sourcepos, raw, href));
@@ -607,10 +616,14 @@ fn node_source<'a>(source: &'a str, starts: &[usize], pos: Sourcepos) -> Option<
     let start = starts
         .get(pos.start.line.checked_sub(1)?)?
         .checked_add(pos.start.column.checked_sub(1)?)?;
-    let end = starts
+    source.get(start..node_end(starts, pos)?)
+}
+
+/// The byte offset just past a node.
+fn node_end(starts: &[usize], pos: Sourcepos) -> Option<usize> {
+    starts
         .get(pos.end.line.checked_sub(1)?)?
-        .checked_add(pos.end.column)?;
-    source.get(start..end)
+        .checked_add(pos.end.column)
 }
 
 /// C2-I-124: an angle autolink whose body Carve does not read as one stays a
@@ -624,17 +637,74 @@ fn spelled_as_autolink(raw: &str, label: &str) -> bool {
             Some(crate::inline::Angle::Autolink { end, .. }) if end == raw.len())
 }
 
+/// The label text the imported link is matched by. A raw tag counts as its text, as the imported
+/// `raw_inline` does, unless it is a paired semantic tag (carve-js `preserveRawLabelTags`).
 fn visible_label(node: Node<'_>) -> String {
+    let paired = paired_label_tags(node);
     let mut out = String::new();
     for child in node.descendants().skip(1) {
         match &child.data.borrow().value {
             NodeValue::Text(value) => out.push_str(value),
             NodeValue::Code(value) => out.push_str(&value.literal),
+            NodeValue::Math(value) => out.push_str(&value.literal),
+            NodeValue::HtmlInline(tag)
+                if html_tag_name(tag).is_some() && !paired.contains(&std::ptr::from_ref(child)) =>
+            {
+                out.push_str(tag);
+            }
             NodeValue::SoftBreak | NodeValue::LineBreak => out.push('\n'),
             _ => {}
         }
     }
     out
+}
+
+const SEMANTIC_LABEL_TAGS: &[&str] = &[
+    "abbr", "b", "del", "em", "i", "ins", "mark", "s", "strike", "strong", "sub", "sup", "u",
+];
+
+/// The name and closing flag of a whole start or end tag, as `<b>`, `</b>` or `<img src="x">`.
+fn html_tag_name(tag: &str) -> Option<(String, bool)> {
+    let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
+    let (closing, inner) = inner
+        .strip_prefix('/')
+        .map_or((false, inner), |rest| (true, rest));
+    let end = inner
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .unwrap_or(inner.len());
+    let (name, rest) = inner.split_at(end);
+    let well_formed = name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && (rest.trim().is_empty() || rest.starts_with(char::is_whitespace))
+        && !rest.contains(['<', '>']);
+    well_formed.then(|| (name.to_ascii_lowercase(), closing))
+}
+
+/// The semantic tags of a label that close in order, which render as markup rather than text.
+fn paired_label_tags<'a>(node: Node<'a>) -> HashSet<*const comrak::nodes::AstNode<'a>> {
+    let mut paired = HashSet::new();
+    let mut open: Vec<(String, Node<'a>)> = Vec::new();
+    for child in node.descendants().skip(1) {
+        let NodeValue::HtmlInline(tag) = &child.data.borrow().value else {
+            continue;
+        };
+        let Some((name, closing)) = html_tag_name(tag) else {
+            continue;
+        };
+        if !SEMANTIC_LABEL_TAGS.contains(&name.as_str()) {
+            continue;
+        }
+        if !closing {
+            open.push((name, child));
+        } else if open.last().is_some_and(|(last, _)| *last == name) {
+            if let Some((_, opener)) = open.pop() {
+                paired.insert(std::ptr::from_ref(opener));
+                paired.insert(std::ptr::from_ref(child));
+            }
+        } else {
+            open.clear();
+        }
+    }
+    paired
 }
 
 /// An inline link or image source ending in an empty title: `""`, `''` or `()`
@@ -1377,7 +1447,6 @@ fn restore_ordered(node: &mut Value, media: &[Media], queues: &mut MediaQueues) 
             map.insert("key".into(), key.clone().into());
             map.insert("namespace".into(), "link".into());
             map.insert("refForm".into(), form.into());
-            map.remove("tooltip");
         }
     }
     if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
@@ -1424,7 +1493,6 @@ fn restore_node(node: &mut Value, media: &mut [Media], queues: &mut MediaQueues)
                     map.insert("key".into(), key.clone().into());
                     map.insert("namespace".into(), "link".into());
                     map.insert("refForm".into(), form.into());
-                    map.remove("tooltip");
                 }
                 if entry.probed {
                     crate::import::probe_reference(node);
