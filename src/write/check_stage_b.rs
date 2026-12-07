@@ -58,34 +58,8 @@ impl<'t> Repair<'_, 't> {
         let after = text_at(self.nodes, self.index + 1);
         let reads_past =
             after.is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
-        if !reads_past && self.check.inline_context.parsed_text_only {
-            // The last brace of the text run before the node, as carve-js reads this row.
-            for &node in self
-                .nodes
-                .get(..self.index)
-                .unwrap_or_default()
-                .iter()
-                .rev()
-            {
-                if ty(node) != "text" {
-                    break;
-                }
-                if let Some(brace) = text(node).rfind('{') {
-                    if escape_at(self.w, self.check, node, brace) {
-                        return true;
-                    }
-                    break;
-                }
-            }
-        }
-        if !reads_past && let Some(before) = before {
-            let value = text(before);
-            if value.ends_with('{')
-                && (self.check.inline_context.parsed_text_only || value.ends_with("{{"))
-                && escape_at(self.w, self.check, before, value.len() - 1)
-            {
-                return true;
-            }
+        if !reads_past && (self.brace_in_text_run() || self.brace_ending(before)) {
+            return true;
         }
         self.brace_before_own_attribute()
             || self.brace_at_content_tail()
@@ -96,6 +70,34 @@ impl<'t> Repair<'_, 't> {
                     ty(first) == "text" && text(first).as_bytes().first() == Some(&mark)
                 })
             }) && self.opening_brace(self.node))
+    }
+
+    /// The last brace of the text run before the node, where the parse holds only text.
+    fn brace_in_text_run(&mut self) -> bool {
+        if !self.check.inline_context.parsed_text_only {
+            return false;
+        }
+        let before = self.nodes.get(..self.index).unwrap_or_default();
+        let Some((node, brace)) = before
+            .iter()
+            .rev()
+            .take_while(|node| ty(**node) == "text")
+            .find_map(|&node| text(node).rfind('{').map(|brace| (node, brace)))
+        else {
+            return false;
+        };
+        escape_at(self.w, self.check, node, brace)
+    }
+
+    /// A brace that ends the last text before the node, glued to another brace where the parse holds more than text.
+    fn brace_ending(&mut self, before: Option<N<'t>>) -> bool {
+        let Some(before) = before else {
+            return false;
+        };
+        let value = text(before);
+        value.ends_with('{')
+            && (self.check.inline_context.parsed_text_only || value.ends_with("{{"))
+            && escape_at(self.w, self.check, before, value.len() - 1)
     }
 
     fn brace_before_own_attribute(&mut self) -> bool {

@@ -4139,10 +4139,7 @@ fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>)
     if !has(e, "children") {
         return;
     }
-    if matches!(ty(e), "span" | "inline_footnote" | "inline_extension")
-        && !super::node::trees_equal(e, a)
-        && !reads_extra_bracket_construct(w, c, e, a)
-    {
+    if takes_lone_brackets(w, c, e, a) {
         let lone = lone_brackets(w, c, e);
         if !lone.is_empty() {
             // C2-W-125: a lone `[` that opened a bracket construct in the parse still reports its kind (C2-W-088).
@@ -4167,6 +4164,13 @@ fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>)
     c.flags = content_flags(c, e);
     compare_inlines(w, c, &refs(children(e)), children(a), e);
     c.flags = outer;
+}
+
+/// A bracketed node whose content does not read back repairs its lone brackets before its content is compared.
+fn takes_lone_brackets(w: &Writer<'_>, c: &Check<'_>, e: N<'_>, a: V<'_>) -> bool {
+    matches!(ty(e), "span" | "inline_footnote" | "inline_extension")
+        && !super::node::trees_equal(e, a)
+        && !reads_extra_bracket_construct(w, c, e, a)
 }
 
 /// C2-W-088: the parsed note content holds a bracket construct the tree's lacks, and every lone bracket is a `[` in
