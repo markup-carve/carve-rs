@@ -1832,6 +1832,28 @@ fn alert<'a>(arena: &'a comrak::Arena<'a>, quote: comrak::nodes::Node<'a>) {
 
 /// An empty Djot code event has no Carve spelling: a lone backtick stays text,
 /// a longer one is dropped as C2-M-069 drops empty code (carve-js#5823, carve-rs#5218).
+fn record_terminal_note_attribute<'s>(
+    notes: &mut djot_notes::Notes,
+    parser: &mut std::iter::Peekable<
+        impl Iterator<Item = (crate::jotdown::Event<'s>, std::ops::Range<usize>)>,
+    >,
+    event: &crate::jotdown::Event<'s>,
+    span: &std::ops::Range<usize>,
+    source: &str,
+) {
+    use crate::jotdown::{Container, Event};
+    if notes.inside_note()
+        && let Event::Attributes(attrs) = event
+        && attrs.unique_pairs().next().is_some()
+        && matches!(parser.peek(), Some((Event::End(Container::Paragraph), _)))
+        && source[source[..span.start].rfind('\n').map_or(0, |at| at + 1)..span.start]
+            .trim()
+            .is_empty()
+    {
+        notes.dropped_groups.push(span.start);
+    }
+}
+
 fn next_djot_event<'s>(
     notes: &mut djot_notes::Notes,
     parser: &mut std::iter::Peekable<
@@ -1853,16 +1875,7 @@ fn next_djot_event<'s>(
         }
         break (event, span);
     };
-    if notes.inside_note()
-        && let Event::Attributes(attrs) = &event
-        && attrs.unique_pairs().next().is_some()
-        && matches!(parser.peek(), Some((Event::End(Container::Paragraph), _)))
-        && source[source[..span.start].rfind('\n').map_or(0, |at| at + 1)..span.start]
-            .trim()
-            .is_empty()
-    {
-        notes.dropped_groups.push(span.start);
-    }
+    record_terminal_note_attribute(notes, parser, &event, &span, source);
     notes.see(&event, &span, source);
     let refused_indent = match &event {
         Event::Str(text) if text.starts_with('>') => rejected_crlf_indent(source, span.start),
