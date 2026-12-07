@@ -578,7 +578,7 @@ fn block_tag(tag: &Tag, out: &mut String) {
             out.push_str("</div>");
         }
         "center" | "left" | "right" => {
-            out.push_str("<div style=\"text-align:");
+            out.push_str("<div align=\"");
             out.push_str(&tag.name);
             out.push_str("\">");
             block(&tag.children, out);

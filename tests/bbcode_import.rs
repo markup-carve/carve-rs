@@ -69,6 +69,15 @@ fn list_and_table_use_native_structure() {
 }
 
 #[test]
+fn alignment_tags_preserve_alignment_as_an_attribute() {
+    for alignment in ["left", "center", "right"] {
+        let input = format!("[{alignment}]x[/{alignment}]");
+        let imported = import(&input);
+        assert_eq!(imported.source, format!("{{align={alignment}}}\n:::\nx\n:::\n"));
+    }
+}
+
+#[test]
 fn strict_unknown_tag_and_html_only_options_refuse() {
     let mut options = ImportOptions::default();
     options.from = ImportFormat::Bbcode;
