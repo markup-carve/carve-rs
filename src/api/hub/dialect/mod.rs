@@ -90,7 +90,8 @@ fn source_of<'t>(node: Node<'_>, read: &'t str, starts: &[usize]) -> Option<&'t 
 /// A character reference at the start of `text`, by its length.
 fn reference_len(text: &str) -> Option<usize> {
     let body = text.strip_prefix('&')?;
-    let end = body.find(';')?;
+    // A reference name is at most 32 bytes, so the search stops there.
+    let end = body.bytes().take(34).position(|b| b == b';')?;
     let name = &body[..end];
     let numeric = name.strip_prefix('#').is_some_and(|n| {
         n.strip_prefix(['x', 'X']).map_or_else(

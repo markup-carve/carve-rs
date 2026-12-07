@@ -86,13 +86,34 @@ impl Fences {
             if let NodeValue::Text(text) = &mut node.data.borrow_mut().value
                 && text.contains(&self.marker)
             {
-                let mut value = text.to_string();
-                for (index, line) in self.lines.iter().enumerate().rev() {
-                    value = value.replace(&format!("{HEADING}{}{index}", self.marker), line);
-                }
-                *text = value.into();
+                *text = self.unmask(text).into();
             }
         }
+    }
+
+    /// A text that holds sentinels that read as text, with each fence line put back.
+    fn unmask(&self, text: &str) -> String {
+        let sentinel = format!("{HEADING}{}", self.marker);
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find(&sentinel) {
+            let after = rest.get(at + sentinel.len()..).unwrap_or_default();
+            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+            let line = after
+                .get(..digits)
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| self.lines.get(n));
+            out.push_str(rest.get(..at).unwrap_or_default());
+            match line {
+                Some(line) => out.push_str(line),
+                None => out.push_str(&sentinel),
+            }
+            rest = after
+                .get(if line.is_some() { digits } else { 0 }..)
+                .unwrap_or_default();
+        }
+        out.push_str(rest);
+        out
     }
 
     fn group_children<'a>(&mut self, arena: &'a comrak::Arena<'a>, parent: Node<'a>) {

@@ -22,6 +22,8 @@ struct Slot<'a> {
     deleted: bool,
     /// HTML inserted before the atom.
     before: Vec<String>,
+    /// For a `[`, the `]` that closes it.
+    close: Option<usize>,
 }
 
 /// One sibling list as atoms, and the edits the scan makes to it.
@@ -31,6 +33,9 @@ struct Line<'a> {
     after: Vec<String>,
     /// Inside an image description only the text stays.
     in_image: bool,
+    /// Where the last list scan that reached its line end stopped, and the last `}` it passed:
+    /// a later `{` with no `}` after it in that stretch cannot close either.
+    open_list: std::cell::Cell<Option<(usize, usize)>>,
 }
 
 /// The pass over a whole tree.
@@ -68,7 +73,7 @@ impl Carriers<'_> {
             }
             let mut line = Line::of(parent, read, &starts, in_image.contains(&node_id(parent)));
             if self.attributes && matches!(parent.data.borrow().value, NodeValue::Paragraph) {
-                self.attribute_line(arena, parent, &mut line, read);
+                self.attribute_line(arena, parent, &mut line, (read, &starts));
             }
             let end = line.slots.len();
             self.scan(&mut line, 0, end);
@@ -144,7 +149,7 @@ impl Carriers<'_> {
         arena: &'a comrak::Arena<'a>,
         paragraph: Node<'a>,
         line: &mut Line<'a>,
-        read: &str,
+        (read, starts): (&str, &[usize]),
     ) {
         let Some((end, payload)) = line.list(0, line.slots.len()) else {
             return;
@@ -157,7 +162,7 @@ impl Carriers<'_> {
             matches!(slot.atom, Atom::Node(node) if matches!(node.data.borrow().value, NodeValue::SoftBreak))
         });
         let last = rest == line.slots.len();
-        if !(breaks || last && next_line_follows(paragraph, read))
+        if !(breaks || last && next_line_follows(paragraph, read, starts))
             || !self.cache.accepts(&payload, false)
         {
             return;
@@ -177,17 +182,17 @@ impl Carriers<'_> {
 }
 
 /// The line after the paragraph holds text, or the document ends after its line ending.
-fn next_line_follows(paragraph: Node<'_>, read: &str) -> bool {
+fn next_line_follows(paragraph: Node<'_>, read: &str, starts: &[usize]) -> bool {
     let end = paragraph.data.borrow().sourcepos.end.line;
-    let mut lines = read.split_inclusive('\n').skip(end - 1);
-    if !lines.next().is_some_and(|line| line.ends_with('\n')) {
+    let Some(&next) = starts.get(end) else {
         return false;
-    }
-    lines.next().is_none_or(|line| {
-        !line
-            .trim_matches(|c: char| c.is_whitespace() || c == '>')
-            .is_empty()
-    })
+    };
+    let line = read.get(next..).unwrap_or_default();
+    let line = line.split('\n').next().unwrap_or_default();
+    !line
+        .trim_matches(|c: char| c.is_whitespace() || c == '>')
+        .is_empty()
+        || next == read.len()
 }
 
 /// An inline element a glued list attaches to; its source ends in one of `` *_~`)>]} ``.
@@ -217,18 +222,21 @@ impl<'a> Line<'a> {
                 atoms.extend(part.chars().map(|ch| Atom::Char { ch, run }));
             }
         }
-        let slots = atoms
+        let mut slots: Vec<Slot<'a>> = atoms
             .into_iter()
             .map(|atom| Slot {
                 atom,
                 deleted: false,
                 before: Vec::new(),
+                close: None,
             })
             .collect();
+        pair_brackets(&mut slots);
         Self {
             slots,
             after: Vec::new(),
             in_image,
+            open_list: std::cell::Cell::new(None),
         }
     }
 
@@ -274,56 +282,40 @@ impl<'a> Line<'a> {
         if first >= hi || !note && self.is(first, '^') {
             return None;
         }
-        let mut depth = 0;
-        for at in first..hi {
-            if self.is(at, '[') {
-                if depth == MAX_DEPTH {
-                    return None;
-                }
-                depth += 1;
-            } else if self.is(at, ']') {
-                if depth == 0 {
-                    return Some(at);
-                }
-                depth -= 1;
-            }
-        }
-        None
+        self.slots
+            .get(open)
+            .and_then(|slot| slot.close)
+            .filter(|&close| close < hi)
     }
 
     /// A `{...}` list on one line of plain text, quotes respected: its end and its text.
     fn list(&self, at: usize, hi: usize) -> Option<(usize, String)> {
-        if !self.is(at, '{') {
+        let cannot_close = |(end, brace): (usize, usize)| at < end && brace < at;
+        if !self.is(at, '{') || self.open_list.get().is_some_and(cannot_close) {
             return None;
         }
-        let mut payload = String::from("{");
-        let mut quote = None;
-        let mut escaped = false;
+        let mut scan = ListScan::default();
+        let mut stop = hi;
         for (offset, slot) in self.slots.get(at + 1..hi)?.iter().enumerate() {
             let k = at + 1 + offset;
             let (ch, run) = match slot.atom {
                 Atom::Char { ch, run } if run != Run::Reference => (ch, run),
-                _ => return None,
+                _ => {
+                    stop = k;
+                    break;
+                }
             };
             // An escape reads as its backslash and its character, as in the source.
             let escape = (run == Run::Escape).then_some('\\');
             for ch in escape.into_iter().chain(std::iter::once(ch)) {
-                payload.push(if ch == '\t' { ' ' } else { ch });
-                if let Some(q) = quote {
-                    if !escaped && ch == q {
-                        quote = None;
-                    }
-                    escaped = !escaped && ch == '\\';
-                    continue;
-                }
-                match ch {
-                    '"' | '\'' => quote = Some(ch),
-                    '{' => return None,
-                    '}' => return Some((k + 1, payload)),
-                    _ => {}
+                match scan.step(ch, k) {
+                    Step::More => {}
+                    Step::Fail => return None,
+                    Step::Closed => return Some((k + 1, scan.payload)),
                 }
             }
         }
+        self.open_list.set(Some((stop, scan.last_brace)));
         None
     }
 
@@ -381,6 +373,96 @@ impl<'a> Line<'a> {
         }
         for node in out {
             parent.append(node);
+        }
+    }
+}
+
+/// What one character does to a list scan.
+enum Step {
+    More,
+    Fail,
+    Closed,
+}
+
+/// The state of a `{...}` list scan (carve-js `attributeList`).
+struct ListScan {
+    payload: String,
+    quote: Option<char>,
+    escaped: bool,
+    last_brace: usize,
+}
+
+impl Default for ListScan {
+    fn default() -> Self {
+        Self {
+            payload: String::from("{"),
+            quote: None,
+            escaped: false,
+            last_brace: 0,
+        }
+    }
+}
+
+impl ListScan {
+    fn step(&mut self, ch: char, at: usize) -> Step {
+        if ch == '}' {
+            self.last_brace = at;
+        }
+        self.payload.push(if ch == '\t' { ' ' } else { ch });
+        if let Some(quote) = self.quote {
+            if !self.escaped && ch == quote {
+                self.quote = None;
+            }
+            self.escaped = !self.escaped && ch == '\\';
+            return Step::More;
+        }
+        match ch {
+            '"' | '\'' => self.quote = Some(ch),
+            '{' => return Step::Fail,
+            '}' => return Step::Closed,
+            _ => {}
+        }
+        Step::More
+    }
+}
+
+/// The `]` closing each `[` of plain text, with balanced brackets between; a `[` whose content
+/// nests deeper than carve-js scans has none.
+fn pair_brackets(slots: &mut [Slot<'_>]) {
+    let mut open: Vec<usize> = Vec::new();
+    let mut too_deep = HashSet::new();
+    let mut closes = Vec::new();
+    for (at, slot) in slots.iter().enumerate() {
+        match slot.atom {
+            Atom::Char {
+                ch: '[',
+                run: Run::Plain,
+            } => {
+                open.push(at);
+                if let Some(&outer) = open
+                    .len()
+                    .checked_sub(MAX_DEPTH + 2)
+                    .and_then(|i| open.get(i))
+                {
+                    too_deep.insert(outer);
+                }
+            }
+            Atom::Char {
+                ch: ']',
+                run: Run::Plain,
+            } => {
+                if let Some(opener) = open.pop()
+                    && !too_deep.contains(&opener)
+                {
+                    closes.push((opener, at));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (opener, close) in closes {
+        if let Some(slot) = slots.get_mut(opener) {
+            slot.close = Some(close);
         }
     }
 }
