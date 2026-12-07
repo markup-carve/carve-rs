@@ -55,6 +55,7 @@ mod writer_hyphen_runs;
 mod writer_image_alt_6443;
 mod writer_image_src_tracking_5011;
 mod writer_joined_text_losses;
+mod writer_kind_openers_6579;
 mod writer_kind_probe_6411;
 mod writer_lazy_comment_run_6472;
 mod writer_lead_fence_indent_6440;

@@ -44,6 +44,7 @@ fn repair_group_stage_b<'t>(
     w.reported_openers.clear();
     w.reported_stars.clear();
     w.kept_trials.clear();
+    w.table_notes.clear();
     w.kind_failed = false;
     w.kind_keys_only = false;
     w.kind_escapes = true;
@@ -73,6 +74,8 @@ fn repair_group_stage_b<'t>(
 struct Choices<'t> {
     direct: Vec<(N<'t>, usize)>,
     reported: Vec<(N<'t>, usize)>,
+    /// Bare-round trials no C2-W-125 row asked for, which the fallback leaves to the authored block.
+    rowless: HashSet<(usize, usize)>,
 }
 
 struct StageB<'w, 't, 'r> {
@@ -210,6 +213,11 @@ impl<'t> StageB<'_, 't, '_> {
                 .copied()
                 .collect(),
             reported: bare.constructs.clone(),
+            rowless: if self.w.authored.is_some() {
+                bare.rowless_trials.clone()
+            } else {
+                HashSet::new()
+            },
         };
         let kinds: HashSet<_> = choices
             .reported
@@ -302,7 +310,12 @@ impl<'t> StageB<'_, 't, '_> {
             .reported
             .iter()
             .chain(verified.constructs.iter())
-            .chain(choices.direct.iter())
+            .chain(
+                choices
+                    .direct
+                    .iter()
+                    .filter(|(node, at)| !choices.rowless.contains(&(id(*node), *at))),
+            )
         {
             if collapsed.contains(&id(*node)) && text(*node).as_bytes().get(*at) == Some(&b'[') {
                 continue;
@@ -311,28 +324,48 @@ impl<'t> StageB<'_, 't, '_> {
                 self.w.add_escape(*node, *at);
             }
         }
+        for (node, at) in self.verified_repairs(verified, choices, &collapsed) {
+            if offsets.insert((id(node), at)) {
+                self.w.add_escape(node, at);
+            }
+        }
+        drop_case_eight_carets(self.w, self.group);
+    }
+
+    /// The repairs of the verified comparison the fallback adds beside the reported openers and direct repairs.
+    fn verified_repairs(
+        &self,
+        verified: &Check<'t>,
+        choices: &Choices<'t>,
+        collapsed: &HashSet<usize>,
+    ) -> Vec<(N<'t>, usize)> {
         let constructs: HashSet<_> = verified
             .constructs
             .iter()
             .map(|(node, at)| (id(*node), *at))
             .collect();
-        for (node, at) in &verified.escapes {
-            if collapsed.contains(&id(*node)) || constructs.contains(&(id(*node), *at)) {
-                continue;
-            }
-            let behind_bulk_only = self.w.reported_openers.iter().any(|&(n, p)| {
-                n == id(*node)
-                    && p < *at
-                    && !choices.reported.iter().any(|(r, q)| id(*r) == n && *q == p)
-            });
-            if choices.direct.is_empty() && behind_bulk_only {
-                continue;
-            }
-            if offsets.insert((id(*node), *at)) {
-                self.w.add_escape(*node, *at);
-            }
-        }
-        drop_case_eight_carets(self.w, self.group);
+        // A trial no C2-W-125 row asked for gives way to the authored block, as in carve-js (carve-rs#5596).
+        let rowless = |key: &(usize, usize)| {
+            self.w.authored.is_some() && verified.rowless_trials.contains(key)
+        };
+        let behind_bulk_only = |node: usize, at: usize| {
+            self.w.reported_openers.iter().any(|&(n, p)| {
+                n == node && p < at && !choices.reported.iter().any(|(r, q)| id(*r) == n && *q == p)
+            })
+        };
+        verified
+            .escapes
+            .iter()
+            .copied()
+            .filter(|&(node, at)| {
+                let key = (id(node), at);
+                let skipped = collapsed.contains(&key.0)
+                    || constructs.contains(&key)
+                    || rowless(&key)
+                    || (choices.direct.is_empty() && behind_bulk_only(key.0, at));
+                !skipped
+            })
+            .collect()
     }
 }
 

@@ -681,7 +681,11 @@ fn raw_ref(node: V<'_>, src: &str, quote_depth: usize) -> Option<String> {
             }
             let mut t = l.trim_start_matches([' ', '\t']);
             for _ in 0..quote_depth {
-                let Some(rest) = t.strip_prefix('>') else {
+                // A `>` before a non-blank is label text on a lazy line, not a quote marker.
+                let Some(rest) = t
+                    .strip_prefix('>')
+                    .filter(|r| r.is_empty() || r.starts_with([' ', '\t']))
+                else {
                     break;
                 };
                 t = rest.trim_start_matches([' ', '\t']);

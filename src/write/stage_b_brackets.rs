@@ -6,8 +6,8 @@ use super::super::state::Writer;
 use crate::view::Arr;
 use std::collections::HashSet;
 
-/// Once a literal opening brace takes its escape, the caret immediately
-/// behind it is ordinary text unless that caret starts an inline note.
+/// A caret escape right behind a literal opening brace moves to that brace,
+/// unless the caret starts an inline note.
 pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
     let before_caret: Vec<_> = check
         .escapes
@@ -28,29 +28,6 @@ pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
         if escape_at(w, check, node, prev) {
             check.drop_escapes(id(node), at);
         }
-    }
-    let escaped: HashSet<_> = check
-        .escapes
-        .iter()
-        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'{'))
-        .map(|(node, at)| (id(*node), *at))
-        .collect();
-    let redundant: Vec<_> = check
-        .escapes
-        .iter()
-        .copied()
-        .filter(|(node, at)| {
-            let value = text(*node).as_bytes();
-            value.get(*at) == Some(&b'^')
-                && value.get(*at + 1) != Some(&b'[')
-                && (at
-                    .checked_sub(1)
-                    .is_some_and(|prev| escaped.contains(&(id(*node), prev)))
-                    || value.get(*at + 1) == Some(&b'{') && escaped.contains(&(id(*node), at + 1)))
-        })
-        .collect();
-    for (node, at) in redundant {
-        check.drop_escapes(id(node), at);
     }
 }
 

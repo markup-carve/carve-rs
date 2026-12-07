@@ -302,7 +302,11 @@ fn cell_content<'t>(w: &mut Writer<'t>, cell: N<'t>, flags: u32) -> String {
     };
     let nodes = refs(children(block));
     super::backtick_kind::escape_backtick_kind(w, &nodes);
-    let content = write_inlines(w, &nodes, flags | IN_CELL);
+    // C2-W-088: the authored-block fallback writes the cell's content as authored.
+    let content = match w.authored_leaves.get(&id(block)) {
+        Some(authored) => authored.clone(),
+        None => write_inlines(w, &nodes, flags | IN_CELL),
+    };
     if content == "^" || content == "<" {
         format!("\\{content}")
     } else {
