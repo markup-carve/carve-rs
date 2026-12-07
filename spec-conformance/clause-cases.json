@@ -118042,6 +118042,614 @@
    "diagnosticsComplete": true
   },
   "from": []
+ },
+ {
+  "id": "CC-3299",
+  "clauses": [
+   "C2-B-213",
+   "C2-A-093"
+  ],
+  "why": "C2-B-213: Then comes the mark for that axis of the last header cell in the head that starts in the cell's column and carries a mark for that axis, then the entry of that column in `aligns` for the horizontal axis and in `valigns` for the vertical axis. C2-A-093: The mark decides the effective span, and counts without a mark describe an imported span.",
+  "summary": "an empty head row uses up the row a span covers, so the next row starts in the first column (carve#7707)",
+  "kind": "render",
+  "tree": {
+   "type": "document",
+   "astVersion": "2.0",
+   "children": [
+    {
+     "type": "table",
+     "columns": [
+      {
+       "type": "table_column"
+      },
+      {
+       "type": "table_column"
+      }
+     ],
+     "children": [
+      {
+       "type": "table_head",
+       "children": [
+        {
+         "type": "table_row",
+         "children": [
+          {
+           "type": "table_cell",
+           "header": true,
+           "rowspan": 2,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "H"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "type": "table_cell",
+           "header": true,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "I"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "type": "table_row",
+         "children": []
+        },
+        {
+         "type": "table_row",
+         "children": [
+          {
+           "type": "table_cell",
+           "header": true,
+           "align": "right",
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "J"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "type": "table_cell",
+           "header": true,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "K"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "table_body",
+       "children": [
+        {
+         "type": "table_row",
+         "children": [
+          {
+           "type": "table_cell",
+           "header": false,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "x"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "type": "table_cell",
+           "header": false,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "y"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "options": {},
+  "expected": {
+   "html": "<table>\n  <thead>\n    <tr><th rowspan=\"2\" scope=\"col\" style=\"text-align: right;\">H</th><th scope=\"col\">I</th></tr>\n    <tr></tr>\n    <tr><th scope=\"col\" style=\"text-align: right;\">J</th><th scope=\"col\">K</th></tr>\n  </thead>\n  <tbody>\n    <tr><td style=\"text-align: right;\">x</td><td>y</td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3300",
+  "clauses": [
+   "C2-B-213",
+   "C2-B-174"
+  ],
+  "why": "C2-B-213: Then comes the mark for that axis of the last header cell in the head that starts in the cell's column and carries a mark for that axis, then the entry of that column in `aligns` for the horizontal axis and in `valigns` for the vertical axis. C2-B-174: For the head test (C2-B-178) a `<` with a cell to its left and a `^` below a cell of one column are part of that cell and add no cell to their row, but such a mark with the header mark counts as a header cell; any other span mark counts as the cell it is.",
+  "summary": "a row span spelled with `^` reserves no slot in a later head row (carve#7707)",
+  "kind": "render",
+  "input": "|= a |= b |\n|= ^ |= c |\n|={>} d |= e |\n| x | y |",
+  "options": {},
+  "expected": {
+   "html": "<table>\n  <thead>\n    <tr><th rowspan=\"2\" scope=\"col\" style=\"text-align: right;\">a</th><th scope=\"col\">b</th></tr>\n    <tr><th scope=\"col\">c</th></tr>\n    <tr><th scope=\"col\" style=\"text-align: right;\">d</th><th scope=\"col\">e</th></tr>\n  </thead>\n  <tbody>\n    <tr><td style=\"text-align: right;\">x</td><td>y</td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3301",
+  "clauses": [
+   "C2-H-057",
+   "C2-A-093"
+  ],
+  "why": "C2-H-057: A cell with a resolved alignment (C2-B-213) carries `style=\"text-align: VALUE;\"`. C2-A-093: The mark decides the effective span, and counts without a mark describe an imported span.",
+  "summary": "an empty body row uses up an imported body span, so a later cell writes its own column's alignment (carve#7707)",
+  "kind": "render",
+  "tree": {
+   "type": "document",
+   "astVersion": "2.0",
+   "children": [
+    {
+     "type": "table",
+     "columns": [
+      {
+       "type": "table_column"
+      },
+      {
+       "type": "table_column"
+      }
+     ],
+     "children": [
+      {
+       "type": "table_head",
+       "children": [
+        {
+         "type": "table_row",
+         "children": [
+          {
+           "type": "table_cell",
+           "header": true,
+           "align": "right",
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "H"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "type": "table_cell",
+           "header": true,
+           "align": "center",
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "I"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "table_body",
+       "children": [
+        {
+         "type": "table_row",
+         "children": [
+          {
+           "type": "table_cell",
+           "header": false,
+           "rowspan": 2,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "a"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "type": "table_cell",
+           "header": false,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "b"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "type": "table_row",
+         "children": []
+        },
+        {
+         "type": "table_row",
+         "children": [
+          {
+           "type": "table_cell",
+           "header": false,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "c"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "type": "table_cell",
+           "header": false,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "d"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "options": {},
+  "expected": {
+   "html": "<table>\n  <thead>\n    <tr><th scope=\"col\" style=\"text-align: right;\">H</th><th scope=\"col\" style=\"text-align: center;\">I</th></tr>\n  </thead>\n  <tbody>\n    <tr><td rowspan=\"2\" style=\"text-align: right;\">a</td><td style=\"text-align: center;\">b</td></tr>\n    <tr></tr>\n    <tr><td style=\"text-align: right;\">c</td><td style=\"text-align: center;\">d</td></tr>\n  </tbody>\n</table>",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3302",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-091"
+  ],
+  "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report. The leaf block directly holds the affected inline content, such as a paragraph, heading, term or table cell C2-W-091: A verified candidate keeps its placed backslashes, even when another backslash would have made one unnecessary; the writer does not prune them",
+  "summary": "a heading reports the code span its bare text forms, so both backtick runs keep a backslash (carve#7752)",
+  "kind": "format",
+  "input": "intro\n\n= [\\`a]()a` *b*",
+  "options": {},
+  "expected": {
+   "carve": "intro\n\n= [\\`a]()a\\` *b*\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3303",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-091"
+  ],
+  "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report. The leaf block directly holds the affected inline content, such as a paragraph, heading, term or table cell C2-W-091: A verified candidate keeps its placed backslashes, even when another backslash would have made one unnecessary; the writer does not prune them",
+  "summary": "a table cell reports the code span its bare text forms, so both backtick runs keep a backslash (carve#7752)",
+  "kind": "format",
+  "input": "| [\\`a]()a` *b* | x |",
+  "options": {},
+  "expected": {
+   "carve": "| [\\`a]()a\\` *b* | x |\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3304",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-075"
+  ],
+  "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report. The leaf block directly holds the affected inline content, such as a paragraph, heading, term or table cell C2-W-075: The verbatim text goes back after the candidate of C2-W-088, whose bare and verify parses read every reference from the tree",
+  "summary": "a caption reference is written from the tree in the bare parse, so the backtick behind it keeps a backslash (carve#7752)",
+  "kind": "format",
+  "input": "| a |\n^ [\\`a][r] a`",
+  "options": {},
+  "expected": {
+   "carve": "| a |\n^ [\\`a][r] a\\`\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3305",
+  "clauses": [
+   "C2-I-032",
+   "C2-W-107"
+  ],
+  "why": "Catalog inline-attribute-as-text: if a quote is unmatched, through the final `}` on that line; an inner `{` is content, not a nested opener (C2-I-032), and a brace block inside the candidate is no candidate of its own, whether or not the candidate has a host",
+  "summary": "a formed host inside an unmatched quoted candidate starts no second warning (carve#7696)",
+  "kind": "lint",
+  "input": "[x]{key=\"foo} [y]{#bad%}\n",
+  "options": {},
+  "expected": {
+   "diagnostics": [
+    {
+     "code": "inline-attribute-as-text",
+     "line": 1,
+     "column": 4,
+     "endLine": 1,
+     "endColumn": 25,
+     "channel": "lint",
+     "severity": "warning"
+    }
+   ]
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3306",
+  "clauses": [
+   "C2-I-032",
+   "C2-I-036",
+   "C2-W-107"
+  ],
+  "why": "Catalog inline-attribute-as-text: if a quote is unmatched, through the final `}` on that line; an inner `{` is content, not a nested opener (C2-I-032), and a brace block inside the candidate is no candidate of its own, whether or not the candidate has a host",
+  "summary": "a brace with no host and an unmatched quote reads through the final brace, as an unquoted one reads through its first, so no block inside it is a candidate (carve#7696)",
+  "kind": "lint",
+  "input": "a {k=\"x} [y]{#bad%}\n",
+  "options": {},
+  "expected": {
+   "notReported": [
+    "inline-attribute-as-text"
+   ]
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3307",
+  "clauses": [
+   "C2-B-193",
+   "C2-I-028",
+   "C2-I-040",
+   "C2-W-107"
+  ],
+  "why": "Catalog inline-attribute-as-text: an empty block in the glued run of a span or inline extension is valid, and an empty block behind any other host is reported (C2-B-193, C2-I-040)",
+  "summary": "an empty block behind strong emphasis is reported (carve#7756)",
+  "kind": "lint",
+  "input": "*a*{}\n",
+  "options": {},
+  "expected": {
+   "diagnostics": [
+    {
+     "code": "inline-attribute-as-text",
+     "line": 1,
+     "column": 4,
+     "endLine": 1,
+     "endColumn": 6,
+     "channel": "lint",
+     "severity": "warning"
+    }
+   ]
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3308",
+  "clauses": [
+   "C2-B-193",
+   "C2-I-028",
+   "C2-I-040",
+   "C2-W-107"
+  ],
+  "why": "Catalog inline-attribute-as-text: an empty block in the glued run of a span or inline extension is valid, and an empty block behind any other host is reported (C2-B-193, C2-I-040)",
+  "summary": "an empty block behind a link is reported (carve#7756)",
+  "kind": "lint",
+  "input": "[l](u){}\n",
+  "options": {},
+  "expected": {
+   "diagnostics": [
+    {
+     "code": "inline-attribute-as-text",
+     "line": 1,
+     "column": 7,
+     "endLine": 1,
+     "endColumn": 9,
+     "channel": "lint",
+     "severity": "warning"
+    }
+   ]
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3309",
+  "clauses": [
+   "C2-I-028",
+   "C2-I-040",
+   "C2-W-107"
+  ],
+  "why": "Catalog inline-attribute-as-text: an empty block in the glued run of a span or inline extension is valid, and an empty block behind any other host is reported (C2-B-193, C2-I-040)",
+  "summary": "an empty block before another block of a span stays silent (carve#7756)",
+  "kind": "lint",
+  "input": "[a]{}{#x}\n",
+  "options": {},
+  "expected": {
+   "notReported": [
+    "inline-attribute-as-text"
+   ]
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3310",
+  "clauses": [
+   "C2-B-193",
+   "C2-I-028",
+   "C2-I-040",
+   "C2-W-107"
+  ],
+  "why": "Catalog inline-attribute-as-text: an empty block in the glued run of a span or inline extension is valid, and an empty block behind any other host is reported (C2-B-193, C2-I-040)",
+  "summary": "an empty block behind a link inside a span is reported, though the span covers it (carve#7756)",
+  "kind": "lint",
+  "input": "[a [l](u){}]{#x}\n",
+  "options": {},
+  "expected": {
+   "diagnostics": [
+    {
+     "code": "inline-attribute-as-text",
+     "line": 1,
+     "column": 10,
+     "endLine": 1,
+     "endColumn": 12,
+     "channel": "lint",
+     "severity": "warning"
+    }
+   ]
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3311",
+  "clauses": [
+   "C2-I-028",
+   "C2-I-040",
+   "C2-W-107"
+  ],
+  "why": "Catalog inline-attribute-as-text: an empty block in the glued run of a span or inline extension is valid, and an empty block behind any other host is reported (C2-B-193, C2-I-040)",
+  "summary": "an empty block in an outer span's run stays silent after an inner span (carve#7756)",
+  "kind": "lint",
+  "input": "[a [b]{#x} c]{}{#y}\n",
+  "options": {},
+  "expected": {
+   "notReported": [
+    "inline-attribute-as-text"
+   ]
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3312",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-091"
+  ],
+  "why": "C2-W-088: Otherwise compare the failed verify parse with the tree. Rebuild one reported-openers-only candidate from the bare text: escape only the individual openers reported by either the bare or the failed verify parse, not every potential opener of their kinds, and apply the C2-W-125 repairs that those parses and their proposed escapes require. C2-W-091: A verified candidate keeps its placed backslashes, even when another backslash would have made one unnecessary; the writer does not prune them.",
+  "summary": "a code-span and link paragraph whose bulk backtick candidate fails readback takes the reported-openers-only fallback (carve-js#6360)",
+  "kind": "format",
+  "input": "z ```a[\\`\\`a]()a`` *b*",
+  "options": {},
+  "expected": {
+   "carve": "z `\\``a[\\``a]()a`` *b*\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3314",
+  "clauses": [
+   "C2-B-081",
+   "C2-W-088"
+  ],
+  "why": "C2-B-081: A definition stands at column 0 outside every container, so a definition-shaped line inside a container is text, and `definition-in-container` reports it. C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report.",
+  "summary": "a definition-shaped line below an escaped colon fence in a quote takes no bracket escape (carve-php#6324)",
+  "kind": "format",
+  "input": "> \\[a]: /u\n> \\:::\n> \\[a]: /u\n",
+  "options": {},
+  "expected": {
+   "carve": "> [a]: /u\n> \\:::\n> [a]: /u\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3313",
+  "clauses": [
+   "C2-B-081",
+   "C2-W-088"
+  ],
+  "why": "C2-B-081: A definition stands at column 0 outside every container, so a definition-shaped line inside a container is text, and `definition-in-container` reports it. C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report.",
+  "summary": "a footnote-definition-shaped line below an escaped colon fence in a list item stays bare (carve-php#6324)",
+  "kind": "format",
+  "input": "- \\[a]: /u\n  \\::::\n  [^1]: x\n  v\n",
+  "options": {},
+  "expected": {
+   "carve": "- [a]: /u\n  \\::::\n  [^1]: x\n  v\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
  }
  ]
 }
