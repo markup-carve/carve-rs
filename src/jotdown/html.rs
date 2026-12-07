@@ -18,6 +18,9 @@ use crate::jotdown::SpanLinkType;
 use crate::jotdown::Set;
 use crate::chars::fold_label;
 
+/// A bridge-only name: Djot attribute keys are ASCII names and cannot spell U+E000.
+pub(crate) const DJOT_ALT_CARRIER: &str = "data-carve-djot-alt-\u{e000}";
+
 /// Render events into a string.
 ///
 /// This is a convenience function for using [`Renderer::push_events`] with fewer imports and
@@ -583,20 +586,6 @@ impl<'s> Renderer<'s> {
                     Container::LinkDefinition { .. } => return Ok(()),
                 }
 
-                let mut alt_carrier = String::from("data-carve-djot-alt-carrier");
-                if matches!(c, Container::Image(..)) {
-                    for (name, _) in attrs.unique_pairs() {
-                        if let Some(suffix) = name
-                            .to_ascii_lowercase()
-                            .strip_prefix("data-carve-djot-alt-carrier")
-                            && suffix.bytes().all(|byte| byte == b'_')
-                        {
-                            while alt_carrier.len() <= name.len() {
-                                alt_carrier.push('_');
-                            }
-                        }
-                    }
-                }
                 let mut id_written = false;
                 let mut class_written = false;
                 for (a, v) in attrs.unique_pairs() {
@@ -604,7 +593,7 @@ impl<'s> Renderer<'s> {
                     // The image's HTML alt spells its Djot description. Keep an
                     // authored alt attribute in a separate import carrier.
                     let name = if matches!(c, Container::Image(..)) && a == "alt" {
-                        alt_carrier.as_str()
+                        DJOT_ALT_CARRIER
                     } else {
                         a
                     };
