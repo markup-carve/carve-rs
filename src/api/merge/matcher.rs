@@ -229,3 +229,66 @@ pub(super) fn insertion_gaps(
     }
     out
 }
+
+/// Base gaps, ascending, of insertions whose anchors the other side separates by a move (C2-T-064). Each
+/// revision is its base-to-side map and its length.
+pub(super) fn displaced_gaps(
+    ours: (&[Option<usize>], usize),
+    theirs: (&[Option<usize>], usize),
+) -> Vec<Option<usize>> {
+    let mut gaps = displaced_side(ours, theirs);
+    gaps.extend(displaced_side(theirs, ours));
+    gaps.sort_unstable();
+    gaps.dedup();
+    gaps.into_iter().map(Some).collect()
+}
+
+/// Anchors are the nearest base siblings both revisions keep, or the list edge (`None`); a moving `other` must
+/// keep them adjacent.
+fn displaced_side(
+    (map, side_len): (&[Option<usize>], usize),
+    (other, other_len): (&[Option<usize>], usize),
+) -> Vec<usize> {
+    let other_order = sequence(other, other_len);
+    if monotone(&other_order) {
+        return Vec::new();
+    }
+    let common: Vec<usize> = other_order
+        .into_iter()
+        .filter(|&base| map.get(base).copied().flatten().is_some())
+        .collect();
+    let mut follower: HashMap<Option<usize>, Option<usize>> =
+        HashMap::from([(None, common.first().copied())]);
+    for (at, &base) in common.iter().enumerate() {
+        follower.insert(Some(base), common.get(at + 1).copied());
+    }
+    let mut reverse = vec![None; side_len];
+    for (base, at) in map.iter().enumerate() {
+        if let Some(slot) = at.and_then(|at| reverse.get_mut(at)) {
+            *slot = Some(base);
+        }
+    }
+    let mut displaced = Vec::new();
+    let mut pending = Vec::new();
+    let mut anchor = None;
+    let mut gap = 0;
+    for matched in reverse {
+        let Some(base) = matched else {
+            pending.push(gap);
+            continue;
+        };
+        gap = base + 1;
+        if other.get(base).copied().flatten().is_none() {
+            continue;
+        }
+        if follower.get(&anchor).copied().flatten() != Some(base) {
+            displaced.append(&mut pending);
+        }
+        pending.clear();
+        anchor = Some(base);
+    }
+    if follower.get(&anchor).copied().flatten().is_some() {
+        displaced.append(&mut pending);
+    }
+    displaced
+}

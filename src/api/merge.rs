@@ -6,8 +6,8 @@ use std::collections::{BTreeSet, HashMap};
 
 mod matcher;
 use matcher::{
-    ambiguous_duplicates, cross_gap_collision, duplicate_identity, insertion_gaps, mapping,
-    monotone, moved_members, sequence,
+    ambiguous_duplicates, cross_gap_collision, displaced_gaps, duplicate_identity, insertion_gaps,
+    mapping, monotone, moved_members, sequence,
 };
 
 /// A structural reason that prevents a safe automatic merge.
@@ -434,14 +434,16 @@ impl Merger {
             return Value::Array(Vec::new());
         }
         let plan = SequencePlan::new(base, ours, theirs);
-        if let Some((gap, reason)) = plan.conflict() {
-            let at = gap.map_or_else(|| path.to_string(), |gap| format!("{path}/{gap}"));
-            let base_node = if reason == MergeConflictReason::DeleteEdit {
-                gap.and_then(|index| base.get(index))
-            } else {
-                None
-            };
-            self.conflict(&at, reason, base_node);
+        if let Some((gaps, reason)) = plan.conflict() {
+            for gap in gaps {
+                let at = gap.map_or_else(|| path.to_string(), |gap| format!("{path}/{gap}"));
+                let base_node = if reason == MergeConflictReason::DeleteEdit {
+                    gap.and_then(|index| base.get(index))
+                } else {
+                    None
+                };
+                self.conflict(&at, reason, base_node);
+            }
             return Value::Array(Vec::new());
         }
         Value::Array(plan.merge(self, path))
@@ -502,18 +504,27 @@ impl<'a> SequencePlan<'a> {
         }
     }
 
-    fn conflict(&self) -> Option<(Option<usize>, MergeConflictReason)> {
+    fn conflict(&self) -> Option<(Vec<Option<usize>>, MergeConflictReason)> {
         if let Some(index) = self.ambiguous_match {
-            return Some((Some(index), MergeConflictReason::ConcurrentSequenceEdit));
+            return Some((
+                vec![Some(index)],
+                MergeConflictReason::ConcurrentSequenceEdit,
+            ));
         }
         if let Some(gap) = self.unconsumed_gap() {
-            return Some((Some(gap), MergeConflictReason::ConcurrentSequenceEdit));
+            return Some((vec![Some(gap)], MergeConflictReason::ConcurrentSequenceEdit));
         }
         if let Some(index) = self.ambiguous_deleted_span() {
-            return Some((Some(index), MergeConflictReason::ConcurrentSequenceEdit));
+            return Some((
+                vec![Some(index)],
+                MergeConflictReason::ConcurrentSequenceEdit,
+            ));
         }
         if let Some(index) = self.deleted_edit_with_insertion() {
-            return Some((Some(index), MergeConflictReason::ConcurrentSequenceEdit));
+            return Some((
+                vec![Some(index)],
+                MergeConflictReason::ConcurrentSequenceEdit,
+            ));
         }
         if ambiguous_duplicates(
             self.base,
@@ -523,13 +534,20 @@ impl<'a> SequencePlan<'a> {
             &self.theirs_map,
         ) || self.incompatible_moves
         {
-            return Some((None, MergeConflictReason::ConcurrentSequenceEdit));
+            return Some((vec![None], MergeConflictReason::ConcurrentSequenceEdit));
+        }
+        let displaced = displaced_gaps(
+            (&self.ours_map, self.ours.len()),
+            (&self.theirs_map, self.theirs.len()),
+        );
+        if !displaced.is_empty() {
+            return Some((displaced, MergeConflictReason::ConcurrentSequenceEdit));
         }
         if let Some(index) = self.deleted_changed_index() {
-            return Some((Some(index), MergeConflictReason::DeleteEdit));
+            return Some((vec![Some(index)], MergeConflictReason::DeleteEdit));
         }
         cross_gap_collision(&self.ours_gaps, &self.theirs_gaps)
-            .map(|gap| (Some(gap), MergeConflictReason::IdentityCollision))
+            .map(|gap| (vec![Some(gap)], MergeConflictReason::IdentityCollision))
     }
 
     fn unconsumed_gap(&self) -> Option<usize> {
