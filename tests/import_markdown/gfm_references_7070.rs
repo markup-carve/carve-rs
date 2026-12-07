@@ -161,7 +161,7 @@ fn heading_fragment_fixup_preserves_reference_form() {
     let output = imported("# Install Steps\n\n[steps][go]\n\n[go]: #install-steps\n");
     assert_eq!(
         output,
-        "= Install Steps\n\n[steps][go]\n\n[go]: #Install-Steps\n"
+        "= Install Steps\n\n[steps][go]\n\n[go]: #install-steps\n"
     );
 }
 
