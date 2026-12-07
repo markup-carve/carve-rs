@@ -1,9 +1,11 @@
 //! The brace block of a node (C2-W-047 to C2-W-050), the fence runs of C2-W-038
 //! and the list markers of C2-W-044 and C2-W-045.
 
-use super::node::{attrs, children, classes, key_values, marker, marker_start, s, task, text, ty};
+use super::node::{attrs, children, classes, key_values, marker, marker_start, s, task, text};
 use super::state::Writer;
+use crate::ast::NodeKind;
 use crate::view::V;
+use crate::write::node::kind;
 
 /// C2-I-030: a name is one or more ASCII letters, digits, `_` and `-`.
 pub fn is_name(text: &str) -> bool {
@@ -286,12 +288,12 @@ fn item_starts_dot_space(item: V<'_>) -> bool {
     let Some(first) = children(item).first() else {
         return false;
     };
-    if ty(first) != "paragraph" {
+    if kind(first) != NodeKind::Paragraph {
         return false;
     }
     let mut seen_dot = false;
     for inline in children(first) {
-        if ty(inline) != "text" {
+        if kind(inline) != NodeKind::Text {
             break;
         }
         for ch in text(inline).chars() {
@@ -379,7 +381,7 @@ fn same_ordered_kind(a: V<'_>, b: V<'_>) -> bool {
 /// C2-W-028: ordered lists of two styles and one delimiter, which need no
 /// blank line when `b` would not continue `a`.
 pub fn ordered_style_pair(a: V<'_>, b: V<'_>) -> bool {
-    let ordered = |l: V<'_>| ty(l) == "list" && marker_field(l, "kind", "") == "ordered";
+    let ordered = |l: V<'_>| kind(l) == NodeKind::List && marker_field(l, "kind", "") == "ordered";
     ordered(a)
         && ordered(b)
         && marker_field(a, "delimiter", ".") == marker_field(b, "delimiter", ".")
@@ -388,10 +390,10 @@ pub fn ordered_style_pair(a: V<'_>, b: V<'_>) -> bool {
 
 /// C2-B-049, C2-B-053: whether the list `b` directly after the list `a` would continue it.
 pub fn same_list_kind(a: V<'_>, b: V<'_>) -> bool {
-    if ty(a) == "definition_list" {
-        return ty(b) == "definition_list";
+    if kind(a) == NodeKind::DefinitionList {
+        return kind(b) == NodeKind::DefinitionList;
     }
-    if ty(a) != "list" || ty(b) != "list" {
+    if kind(a) != NodeKind::List || kind(b) != NodeKind::List {
         return false;
     }
     let (ka, kb) = (marker_field(a, "kind", ""), marker_field(b, "kind", ""));

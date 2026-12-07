@@ -1,6 +1,7 @@
 //! C2-I-118, C2-W-088: a flat event count before ordered paragraph repairs.
 
 use super::{GroupReads, Writer, children, node};
+use crate::ast::NodeKind;
 use crate::inline::{CounterPair, counter_pairs};
 use crate::view::{Arr, V};
 
@@ -13,25 +14,25 @@ thread_local! {
 /// Pairs supplied by the intended tree, in authored byte offsets. An inline
 /// kind the event counter cannot represent leaves the decision to the tree.
 fn tree_pairs(paragraph: V<'_>) -> Option<Vec<CounterPair>> {
-    if node::ty(paragraph) != "paragraph" {
+    if node::kind(paragraph) != NodeKind::Paragraph {
         return None;
     }
     let mut pairs = Vec::new();
     let mut pending: Vec<V<'_>> = children(paragraph).iter().collect();
     while let Some(item) = pending.pop() {
-        let kind = node::ty(item);
+        let kind = node::kind(item);
         match kind {
-            "link" | "emphasis" | "strong" => {
+            NodeKind::Link | NodeKind::Emphasis | NodeKind::Strong => {
                 let (start, end) = node::span(item)?;
                 pairs.push(CounterPair {
                     kind: match kind {
-                        "link" => "link",
-                        "emphasis" => "emphasis",
+                        NodeKind::Link => "link",
+                        NodeKind::Emphasis => "emphasis",
                         _ => "strong",
                     },
                     start,
                     end,
-                    key: if kind == "link" {
+                    key: if kind == NodeKind::Link {
                         node::s(item, "key").map(str::to_owned)
                     } else {
                         None
@@ -39,8 +40,8 @@ fn tree_pairs(paragraph: V<'_>) -> Option<Vec<CounterPair>> {
                 });
                 pending.extend(children(item).iter());
             }
-            "text" if !node::text(item).contains('\n') => {}
-            "soft_break" | "hard_break" => {}
+            NodeKind::Text if !node::text(item).contains('\n') => {}
+            NodeKind::SoftBreak | NodeKind::HardBreak => {}
             _ => return None,
         }
     }
@@ -52,11 +53,13 @@ fn tree_pairs(paragraph: V<'_>) -> Option<Vec<CounterPair>> {
 /// the authored readback then checks all fields, positions and keys.
 fn tree_pair_count(paragraph: V<'_>) -> Option<usize> {
     fn modeled_fields(item: V<'_>) -> bool {
-        let fields: &[&str] = match node::ty(item) {
-            "paragraph" | "emphasis" | "strong" => &["type", "children", "pos"],
-            "link" => &["type", "children", "pos", "key", "namespace", "refForm"],
-            "text" => &["type", "value", "pos"],
-            "soft_break" | "hard_break" => &["type", "pos"],
+        let fields: &[&str] = match node::kind(item) {
+            NodeKind::Paragraph | NodeKind::Emphasis | NodeKind::Strong => {
+                &["type", "children", "pos"]
+            }
+            NodeKind::Link => &["type", "children", "pos", "key", "namespace", "refForm"],
+            NodeKind::Text => &["type", "value", "pos"],
+            NodeKind::SoftBreak | NodeKind::HardBreak => &["type", "pos"],
             _ => return false,
         };
         let mut supported = true;
@@ -72,24 +75,26 @@ fn tree_pair_count(paragraph: V<'_>) -> Option<usize> {
             if !modeled_fields(item) {
                 return None;
             }
-            match node::ty(item) {
-                "link" | "emphasis" | "strong" => {
+            match node::kind(item) {
+                NodeKind::Link | NodeKind::Emphasis | NodeKind::Strong => {
                     // C2-W-075 chooses full and shortcut reference spellings
                     // after the kind rounds.
-                    if node::ty(item) == "link" && node::s(item, "refForm") != Some("collapsed") {
+                    if node::kind(item) == NodeKind::Link
+                        && node::s(item, "refForm") != Some("collapsed")
+                    {
                         return None;
                     }
                     node::span(item)?;
                     count += 1 + count_children(item, depth + 1)?;
                 }
-                "text" if !node::text(item).contains('\n') => {}
-                "soft_break" | "hard_break" => {}
+                NodeKind::Text if !node::text(item).contains('\n') => {}
+                NodeKind::SoftBreak | NodeKind::HardBreak => {}
                 _ => return None,
             }
         }
         Some(count)
     }
-    (node::ty(paragraph) == "paragraph" && modeled_fields(paragraph))
+    (node::kind(paragraph) == NodeKind::Paragraph && modeled_fields(paragraph))
         .then(|| count_children(paragraph, 0))
         .flatten()
 }

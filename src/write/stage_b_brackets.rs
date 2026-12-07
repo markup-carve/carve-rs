@@ -1,9 +1,11 @@
 //! Bracket scans shared by the Stage B candidate and bounded depth rescue.
 
 use super::super::check::{Check, escape_at};
-use super::super::node::{N, children, id, text, ty};
+use super::super::node::{N, children, id, text};
 use super::super::state::Writer;
+use crate::ast::NodeKind;
 use crate::view::Arr;
+use crate::write::node::kind;
 use std::collections::HashSet;
 
 /// A caret escape right behind a literal opening brace moves to that brace,
@@ -60,7 +62,7 @@ pub(super) fn repaired_below(check: &Check<'_>, root: N<'_>) -> bool {
     }
     let mut pending: Vec<_> = children(root).iter().collect();
     while let Some(node) = pending.pop() {
-        if ty(node) == "text" && escaped.contains(&id(node)) {
+        if kind(node) == NodeKind::Text && escaped.contains(&id(node)) {
             return true;
         }
         super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
@@ -77,7 +79,7 @@ pub(super) fn repair_nested_closers<'t>(w: &Writer<'t>, check: &mut Check<'t>, g
     }
     let mut pending: Vec<_> = group.iter().map(|node| (node, Vec::<u8>::new())).collect();
     while let Some((node, marks)) = pending.pop() {
-        if ty(node) == "text" {
+        if kind(node) == NodeKind::Text {
             let value = text(node).as_bytes();
             for mark in marks {
                 for (at, pair) in value.windows(2).enumerate() {
@@ -88,11 +90,12 @@ pub(super) fn repair_nested_closers<'t>(w: &Writer<'t>, check: &mut Check<'t>, g
             }
             continue;
         }
-        let next = super::super::check::closing_mark(ty(node)).filter(|mark| !marks.contains(mark));
+        let next =
+            super::super::check::closing_mark(kind(node)).filter(|mark| !marks.contains(mark));
         super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
             for child in slot {
                 let mut inherited = marks.clone();
-                if ty(child) != "text"
+                if kind(child) != NodeKind::Text
                     && let Some(mark) = next
                 {
                     inherited.push(mark);
@@ -107,7 +110,7 @@ pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
     let mut out = Vec::new();
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
-        if ty(node) == "text" {
+        if kind(node) == NodeKind::Text {
             let value = text(node).as_bytes();
             let mut run = 0;
             for (at, &byte) in value.iter().enumerate() {

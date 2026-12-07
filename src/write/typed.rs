@@ -4,6 +4,8 @@ use super::{
     Entry, HashSet, JsonFacts, Pool, Settings, V, flatten, in_document_order, loss_entry, node,
     write_trimmed,
 };
+use crate::ast::NodeKind;
+use crate::write::node::kind;
 
 #[path = "owned_normalize.rs"]
 mod owned_normalize;
@@ -23,8 +25,7 @@ impl JsonFacts {
                 if !facts.adjacent_plain_text {
                     let mut previous_plain = false;
                     for node in items {
-                        let plain =
-                            node.ty().as_str() == Some("text") && node.get("attrs").is_none();
+                        let plain = kind(node) == NodeKind::Text && node.get("attrs").is_none();
                         if previous_plain && plain {
                             facts.adjacent_plain_text = true;
                             break;

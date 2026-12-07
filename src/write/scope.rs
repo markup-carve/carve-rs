@@ -1,9 +1,11 @@
 //! What a document defines for the content of one of its nodes, where that
 //! content is written or read on its own (C2-X-026, C2-W-089).
 
-use super::node::{children, for_each_slot, has, s, text, ty};
+use super::node::{children, for_each_slot, has, s, text};
+use crate::ast::NodeKind;
 use crate::ast::{Node, owned};
 use crate::view::{V, json_any};
+use crate::write::node::kind;
 use serde_json::Value;
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -30,9 +32,9 @@ pub(crate) enum Definition {
 impl Definition {
     pub fn of_view(node: V<'_>) -> Option<Self> {
         let field = |key| s(node, key).unwrap_or("").to_string();
-        match ty(node) {
-            "link_reference_definition" => Some(Self::Link(field("key"))),
-            "abbreviation_def" => Some(Self::Term(field("key"), field("expansion"))),
+        match kind(node) {
+            NodeKind::LinkReferenceDefinition => Some(Self::Link(field("key"))),
+            NodeKind::AbbreviationDef => Some(Self::Term(field("key"), field("expansion"))),
             _ => None,
         }
     }
@@ -152,11 +154,11 @@ fn view_reads(root: V<'_>) -> (bool, bool) {
     let (mut terms, mut keys) = (false, false);
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
-        match ty(node) {
-            "abbreviation" => terms = true,
-            "text" => keys = keys || text(node).contains('['),
-            "link" | "image" => keys = keys || has(node, "key"),
-            "document" => pending.extend(children(node)),
+        match kind(node) {
+            NodeKind::Abbreviation => terms = true,
+            NodeKind::Text => keys = keys || text(node).contains('['),
+            NodeKind::Link | NodeKind::Image => keys = keys || has(node, "key"),
+            NodeKind::Document => pending.extend(children(node)),
             _ => {}
         }
         if terms && keys {

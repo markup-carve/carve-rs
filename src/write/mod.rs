@@ -6,6 +6,8 @@
 //! This engine places every opener found by a repair round of C2-W-088, with
 //! the work limit of C2-W-133; the bytes are those the clauses define (C2-W-010).
 
+use crate::ast::NodeKind;
+use crate::write::node::kind;
 mod attrs;
 mod backtick_kind;
 mod blocks;
@@ -50,7 +52,7 @@ use crate::hash::{AddrMap, AddrSet};
 use crate::shared_value::Value as Imp;
 use crate::view::{Arr, V};
 use check::{Check, Chunk, compare_blocks, escape_at, escape_openers, exhausted};
-use node::{N, children, has, id, span, text, ty};
+use node::{N, children, has, id, span, text};
 use serde_json::Value;
 use state::{GroupCertificate, Writer, lose};
 use std::collections::HashSet;
@@ -821,30 +823,35 @@ pub(crate) struct JsonFacts {
     nodes: [u32; COUNTED.len()],
 }
 
-/// The node types whose count the GFM import assessments compare, sorted.
-const COUNTED: [&str; 21] = [
-    "admonition",
-    "block_quote",
-    "code",
-    "code_block",
-    "delete",
-    "div",
-    "emphasis",
-    "footnote",
-    "footnote_ref",
-    "frontmatter",
-    "hard_break",
-    "heading",
-    "image",
-    "link",
-    "list",
-    "math",
-    "raw_block",
-    "raw_inline",
-    "strong",
-    "table",
-    "thematic_break",
+/// The node types whose count the GFM import assessments compare.
+const COUNTED: [NodeKind; 21] = [
+    NodeKind::Admonition,
+    NodeKind::BlockQuote,
+    NodeKind::Code,
+    NodeKind::CodeBlock,
+    NodeKind::Delete,
+    NodeKind::Div,
+    NodeKind::Emphasis,
+    NodeKind::Footnote,
+    NodeKind::FootnoteRef,
+    NodeKind::Frontmatter,
+    NodeKind::HardBreak,
+    NodeKind::Heading,
+    NodeKind::Image,
+    NodeKind::Link,
+    NodeKind::List,
+    NodeKind::Math,
+    NodeKind::RawBlock,
+    NodeKind::RawInline,
+    NodeKind::Strong,
+    NodeKind::Table,
+    NodeKind::ThematicBreak,
 ];
+
+/// The index of `kind` in [`COUNTED`].
+fn counted_at(kind: NodeKind) -> Option<usize> {
+    COUNTED.iter().position(|&counted| counted == kind)
+}
 
 impl JsonFacts {
     fn of(doc: &Value) -> Self {
@@ -935,7 +942,7 @@ impl JsonFacts {
 
     /// The number of `kind` nodes in the tree, where `kind` is one of [`COUNTED`].
     pub(crate) fn nodes(&self, kind: &str) -> Option<usize> {
-        let at = COUNTED.binary_search(&kind).ok()?;
+        let at = counted_at(NodeKind::from_name(kind))?;
         self.nodes.get(at).map(|&n| n as usize)
     }
 
@@ -944,13 +951,6 @@ impl JsonFacts {
     fn read<'v>(&mut self, node: V<'v>) -> &'v str {
         let field = |key: &str| node.get(key);
         let kind = node.ty().as_str().unwrap_or("");
-        if let Some(n) = COUNTED
-            .binary_search(&kind)
-            .ok()
-            .and_then(|at| self.nodes.get_mut(at))
-        {
-            *n = n.saturating_add(1);
-        }
         let attrs = if self.attribute_lines {
             None
         } else {
@@ -966,21 +966,28 @@ impl JsonFacts {
                         .any(|pair| pair.item(1).as_str().is_some_and(|v| v.contains('\n')))
                 });
         }
-        self.block_slots = self.block_slots || flatten::is_block_slot(node, kind);
-        self.marker_nodes |= markers::is_marker(kind);
-        match kind {
-            "text" => {
+        let nk = match node {
+            V::Node(n) => n.kind(),
+            _ => NodeKind::from_name(kind),
+        };
+        if let Some(n) = counted_at(nk).and_then(|at| self.nodes.get_mut(at)) {
+            *n = n.saturating_add(1);
+        }
+        self.block_slots = self.block_slots || flatten::is_block_slot(node, nk);
+        self.marker_nodes |= markers::is_marker(nk);
+        match nk {
+            NodeKind::Text => {
                 if let Some(text) = field("value").and_then(V::as_str) {
                     self.spaced_text |= text.ends_with([' ', '\t']);
                     self.mark_text |= text.bytes().any(pairs::is_asked_byte);
                 }
             }
-            "table_cell" => {
+            NodeKind::TableCell => {
                 let counted = |v: Option<V<'_>>| v.and_then(V::as_i64).unwrap_or(1) > 1;
                 self.counts |= counted(field("colspan")) || counted(field("rowspan"));
                 self.span_marks |= field("span").is_some();
             }
-            "link" => {
+            NodeKind::Link => {
                 self.caret_link |= field("children")
                     .and_then(V::as_array)
                     .and_then(Arr::first)
@@ -1048,7 +1055,7 @@ fn replace_attribute_lines(value: &mut Value, path: &str, losses: &mut Vec<Entry
                 .and_then(Value::as_str)
                 .map(|t| {
                     let mut names = vec!["title", "children", "caption"];
-                    for p in node::slot_paths(t) {
+                    for p in node::slot_paths(NodeKind::from_name(t)) {
                         if let Some(first) = p.first()
                             && !names.contains(&first.as_str())
                         {
@@ -1700,7 +1707,7 @@ fn write_tree_once<'t>(
         None => std::sync::Arc::new(
             children(doc)
                 .iter()
-                .filter(|n| ty(n) == "link_reference_definition")
+                .filter(|n| kind(n) == NodeKind::LinkReferenceDefinition)
                 .filter_map(|n| node::s(n, "key"))
                 .map(str::to_string)
                 .collect(),
@@ -1905,8 +1912,11 @@ fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&HashSet<usize>>) -> Vec<N<'
     while let Some((n, below)) = pending.pop() {
         let inside = below || lost.is_none_or(|l| l.contains(&id(n)));
         if matches!(
-            ty(n),
-            "paragraph" | "heading" | "definition_term" | "cell_paragraph"
+            kind(n),
+            NodeKind::Paragraph
+                | NodeKind::Heading
+                | NodeKind::DefinitionTerm
+                | NodeKind::CellParagraph
         ) {
             if inside || lost.is_some_and(|l| holds_lost(n, l)) {
                 found.push(n);
@@ -2020,7 +2030,7 @@ fn line_breaks<'t>(nodes: Arr<'t>) -> Vec<N<'t>> {
     let mut breaks = Vec::new();
     let mut pending: Vec<N<'t>> = nodes.iter().rev().collect();
     while let Some(n) = pending.pop() {
-        if matches!(ty(n), "soft_break" | "hard_break") {
+        if matches!(kind(n), NodeKind::SoftBreak | NodeKind::HardBreak) {
             breaks.push(n);
         }
         let mut below = Vec::new();
@@ -2098,7 +2108,7 @@ fn read_abbreviations(doc: V<'_>) -> scope::Terms {
     let mut seen = HashSet::new();
     let mut terms = Vec::new();
     for c in children(doc) {
-        if ty(c) != "abbreviation_def" {
+        if kind(c) != NodeKind::AbbreviationDef {
             continue;
         }
         let key = node::s(c, "key").unwrap_or("").to_string();
@@ -2286,7 +2296,7 @@ fn root_metadata_losses(doc: V<'_>, out: &mut Vec<Entry>) {
 fn last_block<'t>(nodes: Arr<'t>, from: usize, to: usize, list: Option<N<'t>>) -> Option<N<'t>> {
     nodes
         .slice(from, to)
-        .and_then(|g| g.iter().rev().find(|n| ty(n) != "comment"))
+        .and_then(|g| g.iter().rev().find(|n| kind(n) != NodeKind::Comment))
         .or(list)
 }
 
@@ -2295,7 +2305,7 @@ fn write_document<'t>(w: &mut Writer<'t>, doc: N<'t>) -> String {
     w.leading_frontmatter = nodes
         .iter()
         .next()
-        .filter(|n| ty(*n) == "frontmatter" && !has(*n, "attrs"))
+        .filter(|n| kind(*n) == NodeKind::Frontmatter && !has(*n, "attrs"))
         .map(id);
     w.top_blocks = nodes.iter().map(id).collect();
     (w.below_list, w.indented) = blocks::below_list(w, nodes);
@@ -2417,17 +2427,18 @@ fn write_group_rounds<'t>(
 
 /// Whether `node` is written into one group with the block `before` above it.
 fn joins_group(w: &mut Writer<'_>, before: V<'_>, node: V<'_>) -> bool {
-    if ty(node) == "paragraph" {
+    if kind(node) == NodeKind::Paragraph {
         // C2-W-154: the paragraph below the container reads back only in its context, and one without a
         // spelling is reported alone.
         return w
             .below_list
             .get(&id(node))
-            .map_or(ty(before) == "definition_list", |b| {
+            .map_or(kind(before) == NodeKind::DefinitionList, |b| {
                 *b != state::Below::Unspellable
             });
     }
-    ty(node) == "comment" && blocks::blank_lines_between(w, before, None, node, false) == 0
+    kind(node) == NodeKind::Comment
+        && blocks::blank_lines_between(w, before, None, node, false) == 0
 }
 
 /// `prior` is the last block of the group before `at` that is no comment, and `following` the block behind the
@@ -2442,11 +2453,14 @@ fn is_bridged<'a>(
     let Some(prior) = prior else {
         return false;
     };
-    if !matches!(ty(prior), "list" | "definition_list" | "footnote") {
+    if !matches!(
+        kind(prior),
+        NodeKind::List | NodeKind::DefinitionList | NodeKind::Footnote
+    ) {
         return false;
     }
     let node = nodes.get(at);
-    let following = if node.is_some_and(|n| ty(n) == "comment") {
+    let following = if node.is_some_and(|n| kind(n) == NodeKind::Comment) {
         following
     } else {
         node
@@ -2457,19 +2471,19 @@ fn is_bridged<'a>(
 fn group_end(w: &mut Writer<'_>, nodes: Arr<'_>, from: usize) -> usize {
     let mut end = from + 1;
     // Kept as the group grows, so a run of comments is walked once rather than once per comment.
-    let mut prior = nodes.get(from).filter(|n| ty(*n) != "comment");
+    let mut prior = nodes.get(from).filter(|n| kind(*n) != NodeKind::Comment);
     let mut after = 0;
     while let (Some(before), Some(node)) = (nodes.get(end - 1), nodes.get(end)) {
         if after <= end {
             after = blocks::comment_lines_end(nodes, end);
         }
         let bridged = is_bridged(w, nodes, prior, end, nodes.get(after));
-        let hoisted = ty(node) == "comment" && bridged;
-        let belongs = ty(before) == "comment" && bridged;
+        let hoisted = kind(node) == NodeKind::Comment && bridged;
+        let belongs = kind(before) == NodeKind::Comment && bridged;
         if !hoisted && !belongs && !joins_group(w, before, node) {
             break;
         }
-        if ty(node) != "comment" {
+        if kind(node) != NodeKind::Comment {
             prior = Some(node);
         }
         end += 1;

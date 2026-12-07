@@ -1,7 +1,9 @@
 //! Structural tree comparison for the writer's equivalence and loss checks.
 
-use super::{Value, children, has, result_fields, results, s, skipped_in, text, ty};
+use super::{Value, children, has, result_fields, results, s, skipped_in, text};
+use crate::ast::NodeKind;
 use crate::view::{Arr, JsonTree, V};
+use crate::write::node::kind;
 
 /// The compared fields of a node held on the stack; a node with more spills to a vector.
 const FIELDS: usize = 12;
@@ -58,7 +60,7 @@ fn has_adjacent_text(items: Arr<'_>) -> bool {
     }
     let mut last_text = false;
     for item in items {
-        let is_text = ty(item) == "text";
+        let is_text = kind(item) == NodeKind::Text;
         if is_text && last_text {
             return true;
         }
@@ -76,7 +78,7 @@ struct Item<'t> {
 
 /// Two text nodes whose other fields agree; only such runs join, so a field that differs is compared.
 fn joinable_texts(last: V<'_>, next: V<'_>) -> bool {
-    if ty(last) != "text" || ty(next) != "text" {
+    if kind(last) != NodeKind::Text || kind(next) != NodeKind::Text {
         return false;
     }
     let run = |k: &str| matches!(k, "type" | "value" | "pos" | "segments");
@@ -121,7 +123,7 @@ fn list_has_span_marks(table: V<'_>) -> bool {
         children(g).iter().any(|r| {
             children(r)
                 .iter()
-                .any(|c| ty(c) == "table_cell" && has(c, "span"))
+                .any(|c| kind(c) == NodeKind::TableCell && has(c, "span"))
         })
     })
 }
@@ -277,7 +279,7 @@ fn equal_tree_node<'n, J: JsonTree>(
         return None;
     }
     let inner = inner_marks(a, b, name == "table", span_marks, unmarked);
-    let fields = results().get(name);
+    let fields = results(node.kind());
     let mut left = map.filter(|(k, _)| !skipped_in(a, fields, k, inner));
     let mut same = true;
     node.view_each(&mut |kr, q| {
@@ -310,7 +312,7 @@ fn unset_alt_equal(a: V<'_>, b: V<'_>) -> bool {
     let unset =
         |x: V<'_>, y: V<'_>| !has(x, "alt") && s(y, "alt") == Some("") && !has(y, "decorative");
     let no_src = |x: V<'_>, y: V<'_>| !has(x, "src") && !has(x, "key") && s(y, "src") == Some("");
-    if ty(a) != "image" || ty(b) != "image" {
+    if kind(a) != NodeKind::Image || kind(b) != NodeKind::Image {
         return false;
     }
     let alt = unset(a, b) || unset(b, a);
@@ -351,7 +353,7 @@ fn equal_fields_of(
     {
         return same;
     }
-    let inner = inner_marks(a, b, ty(a) == "table", span_marks, unmarked);
+    let inner = inner_marks(a, b, kind(a) == NodeKind::Table, span_marks, unmarked);
     if let Some(same) = equal_nodes(a, b, (lv, rv), inner, unmarked) {
         return same;
     }

@@ -793,7 +793,41 @@ fn write_node_enum(out: &mut String, nodes: &[NodeDef], fam: Fam) {
     out.push_str("        }\n    }\n}\n\n");
     if fam == Fam::Owned {
         write_node_tag_dispatch(out, nodes);
+    } else {
+        write_node_kind(out, nodes);
     }
+}
+
+/// `NodeKind`: one variant per schema node type plus `Unknown`, the writer's dispatch key. A node
+/// added to the schema adds a variant, so every exhaustive writer match fails to build until it is handled.
+fn write_node_kind(out: &mut String, nodes: &[NodeDef]) {
+    out.push_str(concat!(
+        "/// The type of a node as the writer dispatches on it; `Unknown` is a supplied value whose\n",
+        "/// `type` is missing or names no schema node.\n",
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\npub(crate) enum NodeKind {\n"
+    ));
+    for n in nodes {
+        let _ = writeln!(out, "    {},", n.ty);
+    }
+    out.push_str(concat!(
+        "    Unknown,\n}\n\nimpl NodeKind {\n",
+        "    /// The number of kinds, `Unknown` included; `kind as usize` indexes a table of this length.\n",
+        "    pub(crate) const COUNT: usize = Self::Unknown as usize + 1;\n\n",
+        "    /// The kind the type name `name` spells.\n    #[must_use]\n",
+        "    pub(crate) fn from_name(name: &str) -> Self {\n        match name {\n"
+    ));
+    for n in nodes {
+        let _ = writeln!(out, "            {:?} => Self::{},", n.name, n.ty);
+    }
+    out.push_str(concat!(
+        "            _ => Self::Unknown,\n        }\n    }\n}\n\n",
+        "impl Node<'_> {\n    /// The kind of the node.\n    #[must_use]\n    #[inline]\n",
+        "    pub(crate) const fn kind(&self) -> NodeKind {\n        match self {\n"
+    ));
+    for n in nodes {
+        let _ = writeln!(out, "            Self::{0}(_) => NodeKind::{0},", n.ty);
+    }
+    out.push_str("        }\n    }\n}\n\n");
 }
 
 /// The tag lookup and per-variant decode the owned `Node` deserializer in `src/ast.rs` calls.

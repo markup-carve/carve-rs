@@ -3,14 +3,16 @@
 //! standard extensions a write enables (C2-X-005).
 
 use super::attrs::{longest_bare_run, quoted};
-use super::node::{attrs, caption, children, classes, has, list, s, trees_equal, ty};
+use super::node::{attrs, caption, children, classes, has, list, s, same_type, trees_equal};
 use super::state::Writer;
 use super::{Definition, SourceScope};
 use crate::api::standard::plain_text;
+use crate::ast::NodeKind;
 use crate::block::line::Cursor;
 use crate::block::shapes::div_opener;
 use crate::syntax::is_claimable_name;
 use crate::view::V;
+use crate::write::node::kind;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -162,16 +164,16 @@ impl CoreSources {
 /// C2-X-005: enabled tabs read back claimed.
 pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<'_>>) -> bool {
     let Some(actual) = actual else { return false };
-    match ty(expected) {
+    match kind(expected) {
         // C2-X-023: the inline form reads back as the core inline extension of that name.
-        "inline_extension" => {
+        NodeKind::InlineExtension => {
             core_inline(w, expected).is_some_and(|core| trees_equal(&core, actual))
         }
-        "block_extension" if reads_back_claimed(w, expected) => {
+        NodeKind::BlockExtension if reads_back_claimed(w, expected) => {
             trees_equal(expected, actual)
                 || with_core_sources(w, expected).is_some_and(|e| trees_equal(&e, actual))
         }
-        "block_extension" => attributed_core_block(w, expected).is_some_and(|core| {
+        NodeKind::BlockExtension => attributed_core_block(w, expected).is_some_and(|core| {
             let name = expected.get("source").and_then(|x| s(x, "name"));
             same_core_node(&core, actual, name.unwrap_or(""))
         }),
@@ -180,11 +182,11 @@ pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<
 }
 
 fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {
-    if ty(core) != ty(actual) {
+    if !same_type(core, actual) {
         return false;
     }
-    let named = match ty(actual) {
-        "code_block" => {
+    let named = match kind(actual) {
+        NodeKind::CodeBlock => {
             let expected_caption = core.get("caption");
             let read = caption(actual);
             return s(actual, "syntax") == Some(name)
@@ -195,8 +197,8 @@ fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {
                     _ => false,
                 };
         }
-        "leaf_extension" => s(actual, "name") == Some(name),
-        "div" => classes(actual).contains(&name),
+        NodeKind::LeafExtension => s(actual, "name") == Some(name),
+        NodeKind::Div => classes(actual).contains(&name),
         _ => false,
     };
     let mine = json_kids(core);
@@ -226,7 +228,7 @@ fn core_block(w: &Writer<'_>, node: V<'_>) -> Option<Rc<Value>> {
 fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     let mut core = (*core_block(w, node)?).clone();
     let mut attrs = attrs(node).map(V::to_value);
-    if ty(&core) == "div" {
+    if kind(&core) == NodeKind::Div {
         let mut names = vec![s(node.get("source")?, "name")?];
         names.extend(classes(node));
         let names = serde_json::json!(names);
@@ -258,7 +260,7 @@ fn core_inline(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     let content = w.core_sources.read(body, || {
         let parsed = super::parse_in_scope(body, &w.scope().of_text(body))?;
         match json_kids(&parsed) {
-            [p] if ty(p) == "paragraph" => Some(Value::Array(json_kids(p).to_vec())),
+            [p] if kind(p) == NodeKind::Paragraph => Some(Value::Array(json_kids(p).to_vec())),
             [] => Some(Value::Array(Vec::new())),
             _ => None,
         }
@@ -282,9 +284,9 @@ fn reads_back_claimed(w: &Writer<'_>, node: V<'_>) -> bool {
 /// node it reads back as, or `None` when it has none.
 pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>) -> Option<Value> {
     fn walk(w: &Writer<'_>, v: &mut Value, changed: &mut bool) {
-        let core = match ty(&*v) {
-            "inline_extension" => core_inline(w, V::Json(v)),
-            "block_extension" if !reads_back_claimed(w, V::Json(v)) => {
+        let core = match kind(&*v) {
+            NodeKind::InlineExtension => core_inline(w, V::Json(v)),
+            NodeKind::BlockExtension if !reads_back_claimed(w, V::Json(v)) => {
                 attributed_core_block(w, V::Json(v))
             }
             _ => None,
@@ -307,7 +309,10 @@ pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>) -> Option<Value> {
         if !v.is_object() {
             return false;
         }
-        let mut found = matches!(ty(v), "inline_extension" | "block_extension");
+        let mut found = matches!(
+            kind(v),
+            NodeKind::InlineExtension | NodeKind::BlockExtension
+        );
         v.each(&mut |_, x| found = found || holds_extension(x));
         found
     }
@@ -367,7 +372,7 @@ fn claim_tree(v: &mut Value, source: &str, scope: &SourceScope) -> bool {
     match v {
         Value::Array(items) => {
             for item in items.iter_mut() {
-                if ty(&*item) == "div"
+                if kind(&*item) == NodeKind::Div
                     && opener_name(item, source) == Some("tabs")
                     && let Some(claimed) = tabs(item, source, scope)
                 {
@@ -479,7 +484,7 @@ fn tab_node(node: &Value, scope: &SourceScope) -> Option<Value> {
 fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
     let body = json_kids(node);
     let is_tab = |n: &Value| {
-        ty(n) == "div"
+        kind(n) == NodeKind::Div
             && opener_name(n, source) == Some("tab")
             && n.get("title")
                 .and_then(Value::as_array)

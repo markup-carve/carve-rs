@@ -5,10 +5,12 @@
 use super::attrs::{BlockParts, brace_block, plain_block, quoted_ticks};
 use super::node::{N, attrs, children, has, id, s, text, ty, written_inlines};
 use super::state::{Writer, lose, trim_end};
+use crate::ast::NodeKind;
 use crate::block::line::Cursor;
 use crate::block::shapes::{MarkerKind, list_marker};
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
+use crate::write::node::kind;
 
 /// The content stands in a table cell: a pipe in text takes a backslash (C2-W-098).
 pub const IN_CELL: u32 = 1;
@@ -198,8 +200,9 @@ fn text_node(w: &Writer<'_>, node: V<'_>, flags: u32) -> String {
 /// C2-I-023, C2-I-024: a line comment that starts or ends the content of a span.
 pub fn edge_comment(node: V<'_>) -> bool {
     let c = children(node);
-    let line =
-        |n: Option<V<'_>>| n.is_some_and(|n| ty(n) == "comment" && s(n, "form") == Some("line"));
+    let line = |n: Option<V<'_>>| {
+        n.is_some_and(|n| kind(n) == NodeKind::Comment && s(n, "form") == Some("line"))
+    };
     line(c.first()) || line(c.last())
 }
 
@@ -210,9 +213,9 @@ pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
     }
     let mut kinds = 0;
     for c in children(node) {
-        match ty(c) {
-            "emphasis" => kinds |= 1,
-            "strong" => kinds |= 2,
+        match kind(c) {
+            NodeKind::Emphasis => kinds |= 1,
+            NodeKind::Strong => kinds |= 2,
             _ => {}
         }
         if has(c, "children") {
@@ -243,7 +246,8 @@ pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside:
 /// A nested child can expose a pairing mark to its parent's bare closer.
 fn nested_pairing_mark(node: V<'_>, mark: char) -> bool {
     children(node).iter().any(|child| {
-        matches!(ty(child), "emphasis" | "strong") && nested_closing_mark(children(child), mark)
+        matches!(kind(child), NodeKind::Emphasis | NodeKind::Strong)
+            && nested_closing_mark(children(child), mark)
     })
 }
 
@@ -251,12 +255,12 @@ fn nested_pairing_mark(node: V<'_>, mark: char) -> bool {
 fn nested_combined_run(node: V<'_>, mark: char) -> bool {
     let items = children(node);
     items.iter().enumerate().any(|(at, item)| {
-        ty(item) == "text"
+        kind(item) == NodeKind::Text
             && text(item).ends_with(mark)
             && items.get(at + 1).is_some_and(|next| {
-                matches!(ty(next), "emphasis" | "strong")
+                matches!(kind(next), NodeKind::Emphasis | NodeKind::Strong)
                     && children(next).iter().any(|child| {
-                        ty(child) == "text"
+                        kind(child) == NodeKind::Text
                             && text(child).contains(if mark == '*' { '/' } else { '*' })
                     })
             })
@@ -269,14 +273,14 @@ fn lone_nested_mark(node: V<'_>, mark: char) -> bool {
     let Some(child) = outer.first().filter(|_| outer.len() == 1) else {
         return false;
     };
-    if !matches!(ty(child), "emphasis" | "strong") {
+    if !matches!(kind(child), NodeKind::Emphasis | NodeKind::Strong) {
         return false;
     }
     let inner = children(child);
     inner.len() == 1
         && inner
             .first()
-            .is_some_and(|n| ty(n) == "text" && text(n).as_bytes() == [mark as u8])
+            .is_some_and(|n| kind(n) == NodeKind::Text && text(n).as_bytes() == [mark as u8])
 }
 
 /// C2-W-069: the node's own mark needs a braced form only where a text child can pair with it.
@@ -286,8 +290,8 @@ pub fn braced_by_content(node: V<'_>, mark: char) -> bool {
 
 /// A nested pair's content can reach the outer closer when that nested pair itself needs braces.
 fn nested_closing_mark(nodes: Arr<'_>, mark: char) -> bool {
-    nodes.iter().any(|n| match ty(n) {
-        "text" => text(n).char_indices().any(|(at, ch)| {
+    nodes.iter().any(|n| match kind(n) {
+        NodeKind::Text => text(n).char_indices().any(|(at, ch)| {
             if ch != mark {
                 return false;
             }
@@ -301,27 +305,27 @@ fn nested_closing_mark(nodes: Arr<'_>, mark: char) -> bool {
                 || before.is_some_and(|c| !crate::chars::is_flank_space(c))
                     && after.is_some_and(crate::chars::is_flank_space)
         }),
-        "emphasis" | "strong" => nested_closing_mark(children(n), mark),
+        NodeKind::Emphasis | NodeKind::Strong => nested_closing_mark(children(n), mark),
         _ => false,
     })
 }
 
 fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
     nodes.iter().enumerate().any(|(index, node)| {
-        if ty(node) != "text" {
+        if kind(node) != NodeKind::Text {
             return false;
         }
         // A mark split from the smart punctuation behind it can pair in the bare form.
         if text(node).ends_with(mark)
             && nodes
                 .get(index + 1)
-                .is_some_and(|n| ty(n) == "smart_punctuation")
+                .is_some_and(|n| kind(n) == NodeKind::SmartPunctuation)
         {
             return true;
         }
         let mut chars = text(node).chars().peekable();
         let mut previous = None;
-        let next = nodes.get(index + 1).filter(|n| ty(*n) == "text");
+        let next = nodes.get(index + 1).filter(|n| kind(*n) == NodeKind::Text);
         while let Some(ch) = chars.next() {
             let following = chars.peek().copied();
             if ch == mark
@@ -355,21 +359,21 @@ fn mark_inside_text_pairs(before: char, after: char, mark: char) -> bool {
 /// joining character, nor close behind whitespace, so the form is braced before any repair round.
 fn edge_space(node: V<'_>) -> bool {
     let c = children(node);
-    let opens = c.first().is_some_and(|n| match ty(n) {
-        "text" => text(n)
+    let opens = c.first().is_some_and(|n| match kind(n) {
+        NodeKind::Text => text(n)
             .chars()
             .next()
             .is_some_and(|ch| crate::chars::is_flank_space(ch) || crate::chars::is_joining(ch)),
-        "soft_break" | "non_breaking_space" => true,
+        NodeKind::SoftBreak | NodeKind::NonBreakingSpace => true,
         _ => false,
     });
     opens
-        || c.last().is_some_and(|n| match ty(n) {
-            "text" => text(n)
+        || c.last().is_some_and(|n| match kind(n) {
+            NodeKind::Text => text(n)
                 .chars()
                 .next_back()
                 .is_some_and(crate::chars::is_flank_space),
-            "soft_break" | "hard_break" | "non_breaking_space" => true,
+            NodeKind::SoftBreak | NodeKind::HardBreak | NodeKind::NonBreakingSpace => true,
             _ => false,
         })
 }
@@ -379,9 +383,9 @@ fn edge_space(node: V<'_>) -> bool {
 fn edge_mark(node: V<'_>, mark: char) -> bool {
     let c = children(node);
     c.first()
-        .is_some_and(|n| ty(n) == "text" && text(n).starts_with(mark))
+        .is_some_and(|n| kind(n) == NodeKind::Text && text(n).starts_with(mark))
         || c.last().is_some_and(|n| {
-            ty(n) == "text"
+            kind(n) == NodeKind::Text
                 && text(n).ends_with(mark)
                 && !text(n).trim_end_matches(mark).ends_with('{')
         })
@@ -651,7 +655,7 @@ pub fn key_is_content(node: V<'_>) -> bool {
 pub fn leading_caret(node: V<'_>) -> bool {
     let kids = children(node);
     kids.first().is_some_and(|f| {
-        ty(f) == "text"
+        kind(f) == NodeKind::Text
             && text(f)
                 .strip_prefix('^')
                 .is_some_and(|rest| match rest.chars().next() {
@@ -667,7 +671,7 @@ fn escape_leading_caret(w: &mut Writer<'_>, kids: Arr<'_>, flags: u32) {
         return;
     }
     if let Some(first) = kids.first()
-        && ty(first) == "text"
+        && kind(first) == NodeKind::Text
         && text(first).starts_with('^')
         && w.escapes_of(first).first() != Some(&0)
     {
@@ -737,8 +741,8 @@ fn scan_link_brackets<'t>(
     scan: &mut BracketScan<'t>,
 ) {
     for node in nodes {
-        match ty(node) {
-            "text" => {
+        match kind(node) {
+            NodeKind::Text => {
                 for (at, ch) in text(node).bytes().enumerate() {
                     if ch == b'[' {
                         scan.open.push(BracketPlace::Text(node, at));
@@ -754,12 +758,12 @@ fn scan_link_brackets<'t>(
                 }
             }
             // A nested link bounds no pairs (carve#6544): text brackets on either side pair through it.
-            "link" => {
+            NodeKind::Link => {
                 let counts = link_bracket_counts(w, node);
                 counted_brackets(scan, counts);
             }
-            "citation_group" => {}
-            "ruby" => scan_link_brackets(w, written_inlines(node), scan),
+            NodeKind::CitationGroup => {}
+            NodeKind::Ruby => scan_link_brackets(w, written_inlines(node), scan),
             _ => scan_link_brackets(w, children(node), scan),
         }
     }
@@ -873,7 +877,7 @@ fn reads_as_collapsed(w: &mut Writer<'_>, node: V<'_>, candidate: &str, key: &st
         let parsed = children(chunk.parse_keys(w, Some(&keys)))
             .single()
             .and_then(|p| children(p).single())
-            .filter(|link| ty(*link) == "link" && s(*link, "key") == Some(key));
+            .filter(|link| kind(*link) == NodeKind::Link && s(*link, "key") == Some(key));
         let reads =
             parsed.is_some_and(|link| super::node::lists_equal(children(link), children(node)));
         let retained = candidate.len().saturating_add(key.len());
@@ -1024,7 +1028,7 @@ fn collapsed_alt(w: &mut Writer<'_>, node: V<'_>, alt: String) -> String {
         .single()
         .and_then(|p| children(p).single())
         .is_some_and(|img| {
-            ty(img) == "image"
+            kind(img) == NodeKind::Image
                 && s(img, "key") == Some(key)
                 && s(img, "alt") == Some(s(node, "alt").unwrap_or(""))
         });
@@ -1291,7 +1295,7 @@ fn reads_back_alt(w: &mut Writer<'_>, spelled: &str, alt: &str, tail: &str) -> b
     children(chunk.parse_keys(w, Some(&keys)))
         .single()
         .and_then(|p| children(p).single())
-        .is_some_and(|img| ty(img) == "image" && s(img, "alt") == Some(alt))
+        .is_some_and(|img| kind(img) == NodeKind::Image && s(img, "alt") == Some(alt))
 }
 
 fn autolink_node(w: &mut Writer<'_>, node: V<'_>) -> String {
@@ -1377,7 +1381,7 @@ fn ruby_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
 /// C2-A-175: records the pair text of the lost `node`, which takes only bracket escapes (check.rs).
 fn mark_lost_content(w: &mut Writer<'_>, node: N<'_>) {
     for child in written_inlines(node) {
-        if ty(child) == "text" {
+        if kind(child) == NodeKind::Text {
             w.lost_content.insert(id(child));
         }
     }
@@ -1386,7 +1390,7 @@ fn mark_lost_content(w: &mut Writer<'_>, node: N<'_>) {
 /// C2-A-175: a node with no spelling of its own is its children, or its fallback.
 fn children_only<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     lose(w, node, None);
-    if ty(node) == "small_caps" {
+    if kind(node) == NodeKind::SmallCaps {
         mark_lost_content(w, node);
     }
     let kids = super::node::list(node, "fallback").unwrap_or_else(|| children(node));
@@ -1411,7 +1415,7 @@ fn inline_extension<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
         let same = w.extensions.is_empty() || {
             let chunk = super::check::Chunk::new(format!("{form}{}\n", plain_block(node)));
             children(chunk.parse(w)).single().is_some_and(|p| {
-                ty(p) == "paragraph"
+                kind(p) == NodeKind::Paragraph
                     && children(p)
                         .single()
                         .is_some_and(|x| super::extension::source_core_equivalent(w, node, Some(x)))
@@ -1427,49 +1431,49 @@ fn inline_extension<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
 }
 
 fn own<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
-    Some(match ty(node) {
-        "text" => text_node(w, node, flags),
-        "soft_break" => "\n".into(),
-        "hard_break" => if flags & BARE_BREAKS != 0 {
+    Some(match kind(node) {
+        NodeKind::Text => text_node(w, node, flags),
+        NodeKind::SoftBreak => "\n".into(),
+        NodeKind::HardBreak => if flags & BARE_BREAKS != 0 {
             "\n"
         } else {
             "\\\n"
         }
         .into(),
-        "emphasis" => paired(w, node, flags, '/', 1, IN_EMPHASIS),
-        "strong" => paired(w, node, flags, '*', 2, IN_STRONG),
-        "underline" => braced(w, node, flags, '_', '_'),
-        "strike" => braced(w, node, flags, '~', '~'),
+        NodeKind::Emphasis => paired(w, node, flags, '/', 1, IN_EMPHASIS),
+        NodeKind::Strong => paired(w, node, flags, '*', 2, IN_STRONG),
+        NodeKind::Underline => braced(w, node, flags, '_', '_'),
+        NodeKind::Strike => braced(w, node, flags, '~', '~'),
         _ => return own_markup(w, node, flags),
     })
 }
 
 fn own_markup<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
-    Some(match ty(node) {
-        "highlight" => braced(w, node, flags, '=', '='),
-        "superscript" => braced(w, node, flags, '^', '^'),
-        "subscript" => braced(w, node, flags, ',', ','),
-        "insert" => braced(w, node, flags, '+', '+'),
-        "delete" => braced(w, node, flags, '-', '-'),
-        "critic_comment" => format!("{{#{}#}}", cell_value(w, node, text(node), flags)),
-        "span" => format!("[{}]", write_inlines(w, &refs(children(node)), flags)),
+    Some(match kind(node) {
+        NodeKind::Highlight => braced(w, node, flags, '=', '='),
+        NodeKind::Superscript => braced(w, node, flags, '^', '^'),
+        NodeKind::Subscript => braced(w, node, flags, ',', ','),
+        NodeKind::Insert => braced(w, node, flags, '+', '+'),
+        NodeKind::Delete => braced(w, node, flags, '-', '-'),
+        NodeKind::CriticComment => format!("{{#{}#}}", cell_value(w, node, text(node), flags)),
+        NodeKind::Span => format!("[{}]", write_inlines(w, &refs(children(node)), flags)),
         _ => return own_links(w, node, flags),
     })
 }
 
 fn own_links<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
-    Some(match ty(node) {
-        "link" => link_node(w, node, flags),
-        "image" => image_node(w, node, flags),
-        "inline_footnote" => format!(
+    Some(match kind(node) {
+        NodeKind::Link => link_node(w, node, flags),
+        NodeKind::Image => image_node(w, node, flags),
+        NodeKind::InlineFootnote => format!(
             "^[{}]",
             write_inlines(w, &refs(children(node)), flags | IN_NOTE)
         ),
-        "inline_extension" => inline_extension(w, node, flags),
-        "footnote_ref" => format!("[^{}]", label_text(s(node, "key").unwrap_or(""))),
-        "code" => span_value(w, node, flags),
-        "literal_inline" => format!("!{}", span_value(w, node, flags)),
-        "math" => {
+        NodeKind::InlineExtension => inline_extension(w, node, flags),
+        NodeKind::FootnoteRef => format!("[^{}]", label_text(s(node, "key").unwrap_or(""))),
+        NodeKind::Code => span_value(w, node, flags),
+        NodeKind::LiteralInline => format!("!{}", span_value(w, node, flags)),
+        NodeKind::Math => {
             let mark = if super::node::flag(node, "display") {
                 "$$"
             } else {
@@ -1477,7 +1481,7 @@ fn own_links<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> 
             };
             format!("{mark}{}", span_value(w, node, flags))
         }
-        "raw_inline" => format!(
+        NodeKind::RawInline => format!(
             "{}{{={}}}",
             span_value(w, node, flags),
             s(node, "format").unwrap_or("")
@@ -1487,72 +1491,186 @@ fn own_links<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> 
 }
 
 fn own_symbols<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
-    Some(match ty(node) {
-        "symbol" => format!(":{}:", s(node, "name").unwrap_or("")),
-        "mention" => mention_node(w, node),
-        "tag" => format!("#{}", s(node, "name").unwrap_or("")),
-        "snippet_use" => crate::snippet::spelling(s(node, "name").unwrap_or("")),
-        "autolink" => autolink_node(w, node),
-        "xref" => format!("</#{}>", s(node, "key").unwrap_or("")),
+    Some(match kind(node) {
+        NodeKind::Symbol => format!(":{}:", s(node, "name").unwrap_or("")),
+        NodeKind::Mention => mention_node(w, node),
+        NodeKind::Tag => format!("#{}", s(node, "name").unwrap_or("")),
+        NodeKind::SnippetUse => crate::snippet::spelling(s(node, "name").unwrap_or("")),
+        NodeKind::Autolink => autolink_node(w, node),
+        NodeKind::Xref => format!("</#{}>", s(node, "key").unwrap_or("")),
         _ => return own_misc(w, node, flags),
     })
 }
 
 fn own_misc<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
-    Some(match ty(node) {
-        "non_breaking_space" => "\\ ".into(),
-        "smart_punctuation" => s(node, "source").unwrap_or("").to_string(),
-        "abbreviation" => abbreviation_node(w, node),
+    Some(match kind(node) {
+        NodeKind::NonBreakingSpace => "\\ ".into(),
+        NodeKind::SmartPunctuation => s(node, "source").unwrap_or("").to_string(),
+        NodeKind::Abbreviation => abbreviation_node(w, node),
         // The mark of a caption number is the first bare `#` of the caption (C2-B-207).
-        "caption_number" => "#".into(),
-        "comment" => comment_node(w, node, flags),
-        "citation_group" => {
+        NodeKind::CaptionNumber => "#".into(),
+        NodeKind::Comment => comment_node(w, node, flags),
+        NodeKind::CitationGroup => {
             lose(w, node, None);
             s(node, "raw").unwrap_or("").to_string()
         }
-        "ruby" => ruby_node(w, node, flags),
-        _ => return None,
+        NodeKind::Ruby => ruby_node(w, node, flags),
+        // No wildcard: a node type added to the schema fails this match until the writer spells it.
+        NodeKind::AbbreviationDef
+        | NodeKind::Admonition
+        | NodeKind::Autolink
+        | NodeKind::BlockExtension
+        | NodeKind::BlockQuote
+        | NodeKind::Caption
+        | NodeKind::CellParagraph
+        | NodeKind::Citation
+        | NodeKind::CitationDefinition
+        | NodeKind::Code
+        | NodeKind::CodeBlock
+        | NodeKind::CriticComment
+        | NodeKind::DefinitionDescription
+        | NodeKind::DefinitionList
+        | NodeKind::DefinitionTerm
+        | NodeKind::Delete
+        | NodeKind::Directive
+        | NodeKind::Div
+        | NodeKind::Document
+        | NodeKind::Emphasis
+        | NodeKind::FigureGroup
+        | NodeKind::Footnote
+        | NodeKind::FootnoteRef
+        | NodeKind::Frontmatter
+        | NodeKind::HardBreak
+        | NodeKind::Heading
+        | NodeKind::Highlight
+        | NodeKind::Image
+        | NodeKind::Include
+        | NodeKind::InlineExtension
+        | NodeKind::InlineFootnote
+        | NodeKind::Insert
+        | NodeKind::LeafExtension
+        | NodeKind::Line
+        | NodeKind::LineBlock
+        | NodeKind::Link
+        | NodeKind::LinkReferenceDefinition
+        | NodeKind::List
+        | NodeKind::ListItem
+        | NodeKind::LiteralInline
+        | NodeKind::Math
+        | NodeKind::Mention
+        | NodeKind::Paragraph
+        | NodeKind::RawBlock
+        | NodeKind::RawInline
+        | NodeKind::RubyPair
+        | NodeKind::Section
+        | NodeKind::SmallCaps
+        | NodeKind::SnippetDefinition
+        | NodeKind::SnippetUse
+        | NodeKind::SoftBreak
+        | NodeKind::Span
+        | NodeKind::Strike
+        | NodeKind::Strong
+        | NodeKind::Subscript
+        | NodeKind::Superscript
+        | NodeKind::Symbol
+        | NodeKind::Table
+        | NodeKind::TableBody
+        | NodeKind::TableCell
+        | NodeKind::TableColumn
+        | NodeKind::TableFoot
+        | NodeKind::TableHead
+        | NodeKind::TableRow
+        | NodeKind::Tag
+        | NodeKind::Text
+        | NodeKind::ThematicBreak
+        | NodeKind::Underline
+        | NodeKind::Xref
+        | NodeKind::Unknown => return None,
     })
 }
 
-/// Whether a node of type `kind` has a spelling in inline content.
-pub fn is_inline_node(kind: &str) -> bool {
-    const KINDS: [&str; 33] = [
-        "abbreviation",
-        "autolink",
-        "caption_number",
-        "citation_group",
-        "code",
-        "comment",
-        "critic_comment",
-        "delete",
-        "emphasis",
-        "footnote_ref",
-        "hard_break",
-        "highlight",
-        "image",
-        "inline_extension",
-        "inline_footnote",
-        "insert",
-        "link",
-        "literal_inline",
-        "math",
-        "mention",
-        "non_breaking_space",
-        "raw_inline",
-        "ruby",
-        "small_caps",
-        "smart_punctuation",
-        "snippet_use",
-        "soft_break",
-        "span",
-        "strike",
-        "strong",
-        "subscript",
-        "superscript",
-        "symbol",
-    ];
-    KINDS.binary_search(&kind).is_ok() || matches!(kind, "tag" | "text" | "underline" | "xref")
+/// Whether a node of type `kind` has a spelling in inline content. No wildcard: a node type added to the
+/// schema fails this match until it is classified.
+pub const fn is_inline_node(kind: NodeKind) -> bool {
+    match kind {
+        NodeKind::Abbreviation
+        | NodeKind::Autolink
+        | NodeKind::CaptionNumber
+        | NodeKind::CitationGroup
+        | NodeKind::Code
+        | NodeKind::Comment
+        | NodeKind::CriticComment
+        | NodeKind::Delete
+        | NodeKind::Emphasis
+        | NodeKind::FootnoteRef
+        | NodeKind::HardBreak
+        | NodeKind::Highlight
+        | NodeKind::Image
+        | NodeKind::InlineExtension
+        | NodeKind::InlineFootnote
+        | NodeKind::Insert
+        | NodeKind::Link
+        | NodeKind::LiteralInline
+        | NodeKind::Math
+        | NodeKind::Mention
+        | NodeKind::NonBreakingSpace
+        | NodeKind::RawInline
+        | NodeKind::Ruby
+        | NodeKind::SmallCaps
+        | NodeKind::SmartPunctuation
+        | NodeKind::SnippetUse
+        | NodeKind::SoftBreak
+        | NodeKind::Span
+        | NodeKind::Strike
+        | NodeKind::Strong
+        | NodeKind::Subscript
+        | NodeKind::Superscript
+        | NodeKind::Symbol
+        | NodeKind::Tag
+        | NodeKind::Text
+        | NodeKind::Underline
+        | NodeKind::Xref => true,
+        NodeKind::AbbreviationDef
+        | NodeKind::Admonition
+        | NodeKind::BlockExtension
+        | NodeKind::BlockQuote
+        | NodeKind::Caption
+        | NodeKind::CellParagraph
+        | NodeKind::Citation
+        | NodeKind::CitationDefinition
+        | NodeKind::CodeBlock
+        | NodeKind::DefinitionDescription
+        | NodeKind::DefinitionList
+        | NodeKind::DefinitionTerm
+        | NodeKind::Directive
+        | NodeKind::Div
+        | NodeKind::Document
+        | NodeKind::FigureGroup
+        | NodeKind::Footnote
+        | NodeKind::Frontmatter
+        | NodeKind::Heading
+        | NodeKind::Include
+        | NodeKind::LeafExtension
+        | NodeKind::Line
+        | NodeKind::LineBlock
+        | NodeKind::LinkReferenceDefinition
+        | NodeKind::List
+        | NodeKind::ListItem
+        | NodeKind::Paragraph
+        | NodeKind::RawBlock
+        | NodeKind::RubyPair
+        | NodeKind::Section
+        | NodeKind::SnippetDefinition
+        | NodeKind::Table
+        | NodeKind::TableBody
+        | NodeKind::TableCell
+        | NodeKind::TableColumn
+        | NodeKind::TableFoot
+        | NodeKind::TableHead
+        | NodeKind::TableRow
+        | NodeKind::ThematicBreak
+        | NodeKind::Unknown => false,
+    }
 }
 
 fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
@@ -1560,7 +1678,7 @@ fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut 
     if !spelled {
         out.push_str(&children_only(w, node, flags));
     }
-    if !spelled || matches!(ty(node), "ruby" | "citation_group") {
+    if !spelled || matches!(kind(node), NodeKind::Ruby | NodeKind::CitationGroup) {
         return;
     }
     let no_attrs = match node {
@@ -1569,7 +1687,7 @@ fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut 
     };
     // C2-I-036, C2-W-117: an atom that hosts no attribute block leaves its attributes out.
     if (!no_attrs || node.get("lang").is_some() || node.get("dir").is_some())
-        && NO_HOSTS.contains(&ty(node))
+        && NO_HOSTS.contains(&kind(node))
     {
         lose_atom_attributes(w, node);
         return;
@@ -1577,7 +1695,7 @@ fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut 
     if no_attrs {
         match s(node, "lang") {
             None => {
-                if ty(node) == "span" {
+                if kind(node) == NodeKind::Span {
                     out.push_str("{}");
                 }
                 return;
@@ -1597,7 +1715,7 @@ fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut 
             ..BlockParts::default()
         },
     );
-    if ty(node) == "span" && block.is_empty() {
+    if kind(node) == NodeKind::Span && block.is_empty() {
         out.push_str("{}");
     } else {
         out.push_str(&block);
@@ -1606,16 +1724,16 @@ fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut 
 
 /// [`own`] written onto `out`; false, with nothing written, where `own` gives `None`.
 fn own_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) -> bool {
-    let (open, close) = match ty(node) {
-        "underline" => ('_', '_'),
-        "strike" => ('~', '~'),
-        "highlight" => ('=', '='),
-        "superscript" => ('^', '^'),
-        "subscript" => (',', ','),
-        "insert" => ('+', '+'),
-        "delete" => ('-', '-'),
-        "emphasis" => return paired_into(w, node, flags, ('/', 1, IN_EMPHASIS), out),
-        "strong" => return paired_into(w, node, flags, ('*', 2, IN_STRONG), out),
+    let (open, close) = match kind(node) {
+        NodeKind::Underline => ('_', '_'),
+        NodeKind::Strike => ('~', '~'),
+        NodeKind::Highlight => ('=', '='),
+        NodeKind::Superscript => ('^', '^'),
+        NodeKind::Subscript => (',', ','),
+        NodeKind::Insert => ('+', '+'),
+        NodeKind::Delete => ('-', '-'),
+        NodeKind::Emphasis => return paired_into(w, node, flags, ('/', 1, IN_EMPHASIS), out),
+        NodeKind::Strong => return paired_into(w, node, flags, ('*', 2, IN_STRONG), out),
         _ => {
             let Some(part) = own(w, node, flags) else {
                 return false;
@@ -1677,9 +1795,9 @@ pub fn joins_next_code(nodes: &[N<'_>], at: usize) -> bool {
     let Some(&node) = nodes.get(at) else {
         return false;
     };
-    ty(node) == "code"
+    kind(node) == NodeKind::Code
         && plain_block(node).is_empty()
-        && nodes.get(at + 1).is_some_and(|n| ty(n) == "code")
+        && nodes.get(at + 1).is_some_and(|n| kind(n) == NodeKind::Code)
 }
 
 fn part_end(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize) -> usize {
@@ -1700,7 +1818,7 @@ fn part_end(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize) -> usize {
 fn code_run(nodes: &[N<'_>], from: usize, end: usize) -> String {
     let mut value = String::new();
     for n in nodes.get(from..end).unwrap_or(&[]) {
-        if ty(n) == "code" {
+        if kind(n) == NodeKind::Code {
             value.push_str(text(n));
         }
     }
@@ -1726,12 +1844,12 @@ fn write_part_into<'t>(
         return;
     };
     let next = nodes.get(at + 1).copied();
-    if ty(node) == "non_breaking_space" && super::node::is(next, "soft_break") {
+    if kind(node) == NodeKind::NonBreakingSpace && super::node::is(next, NodeKind::SoftBreak) {
         out.push_str(&unspelled_space(w, node));
         return;
     }
     // C2-W-117, C2-W-124: two line endings make a blank line, so each soft break behind a break is lost.
-    if ty(node) == "soft_break"
+    if kind(node) == NodeKind::SoftBreak
         && super::node::is_break(at.checked_sub(1).and_then(|i| nodes.get(i)).copied())
     {
         lose(w, node, None);
@@ -1743,7 +1861,7 @@ fn write_part_into<'t>(
         write_inline_into(w, node, flags, out);
     }
     // C2-W-022: no space or tab of text stands at the end of a line.
-    if ty(node) == "text" && super::node::is(next, "soft_break") {
+    if kind(node) == NodeKind::Text && super::node::is(next, NodeKind::SoftBreak) {
         let kept = trim_end(out.get(start..).unwrap_or("")).len();
         out.truncate(start + kept);
     }
@@ -1761,9 +1879,9 @@ fn glued_part_into<'t>(
     let Some(&node) = nodes.get(at) else {
         return;
     };
-    let mark = match ty(node) {
-        "emphasis" => Some('/'),
-        "strong" => Some('*'),
+    let mark = match kind(node) {
+        NodeKind::Emphasis => Some('/'),
+        NodeKind::Strong => Some('*'),
         _ => None,
     };
     if let Some(m) = mark {
@@ -1799,7 +1917,7 @@ fn mark_form(
     before: Option<char>,
 ) {
     let touches_closer = plain_block(node).is_empty();
-    let next_text = next.filter(|n| ty(*n) == "text").map(text);
+    let next_text = next.filter(|n| kind(*n) == NodeKind::Text).map(text);
     if touches_closer && next_text.is_some_and(|t| t.starts_with(mark)) {
         w.brace(node);
     // C2-I-047, C2-I-048: behind a word character a bare mark cannot open, and before one it cannot close. That
@@ -1830,7 +1948,7 @@ fn cannot_pair(part: &str, mark: Option<char>, before: Option<char>, next: Optio
     }
     let space = |c: Option<char>| c.is_none_or(crate::chars::is_flank_space);
     let after = next
-        .filter(|n| ty(*n) == "text")
+        .filter(|n| kind(*n) == NodeKind::Text)
         .and_then(|n| text(n).chars().next());
     before.is_some_and(crate::chars::is_word)
         || space(content.chars().next())
@@ -1840,7 +1958,7 @@ fn cannot_pair(part: &str, mark: Option<char>, before: Option<char>, next: Optio
 
 /// C2-I-102: in a hard-break block a line ending alone at the start of a line is a blank line.
 pub fn line_start_break(node: V<'_>, line_start: bool) -> Option<&'static str> {
-    (ty(node) == "hard_break" && line_start).then_some("\\\n")
+    (kind(node) == NodeKind::HardBreak && line_start).then_some("\\\n")
 }
 
 fn unclosed_braces(value: &str) -> Vec<usize> {
@@ -1872,7 +1990,7 @@ fn brace_before_comment_closer(
     flags: u32,
 ) {
     let Some(comment) = comment else { return };
-    if ty(comment) != "comment"
+    if kind(comment) != NodeKind::Comment
         || s(comment, "form") != Some("line")
         || after.is_some()
         || flags & (IN_NOTE | IN_BRACKET) == 0
@@ -1886,11 +2004,11 @@ fn brace_before_comment_closer(
 
 fn span_closing_bracket(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>) {
     let Some(before) = before else { return };
-    if !matches!(ty(before), "strong" | "emphasis") || !text(node).contains(']') {
+    if !matches!(kind(before), NodeKind::Strong | NodeKind::Emphasis) || !text(node).contains(']') {
         return;
     }
     let opens = children(before).iter().any(|c| {
-        if ty(c) != "text" {
+        if kind(c) != NodeKind::Text {
             return false;
         }
         let v = text(c);
@@ -1940,7 +2058,7 @@ fn brace_beside_pair(
 
 fn braced_by(after: Option<V<'_>>, mark: char) -> bool {
     after.is_some_and(|n| {
-        ty(n) == "text"
+        kind(n) == NodeKind::Text
             && (text(n).starts_with(mark)
                 || text(n).chars().next().is_some_and(crate::chars::is_word))
     })
@@ -1964,7 +2082,7 @@ fn double_last_backslash<'t>(
         return;
     }
     if let Some(&after) = nodes.get(next)
-        && !matches!(ty(after), "soft_break" | "hard_break")
+        && !matches!(kind(after), NodeKind::SoftBreak | NodeKind::HardBreak)
     {
         let end = part_end(w, nodes, next);
         let mut spelled = String::new();
@@ -1983,13 +2101,16 @@ fn escape_braced_key(w: &mut Writer<'_>, node: V<'_>) {
     if !w.seed_cases {
         return;
     }
-    let mark = match ty(node) {
-        "underline" => '_',
-        "delete" => '-',
+    let mark = match kind(node) {
+        NodeKind::Underline => '_',
+        NodeKind::Delete => '-',
         _ => return,
     };
     let kids = children(node);
-    let Some(first) = kids.first().filter(|f| kids.len() == 1 && ty(f) == "text") else {
+    let Some(first) = kids
+        .first()
+        .filter(|f| kids.len() == 1 && kind(f) == NodeKind::Text)
+    else {
         return;
     };
     let value = text(first);
@@ -2015,7 +2136,10 @@ fn escape_glued_backtick(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>)
     let Some(before) = before else { return };
     if !text(node).starts_with('`')
         || has(before, "attrs")
-        || !matches!(ty(before), "code" | "literal_inline" | "math")
+        || !matches!(
+            kind(before),
+            NodeKind::Code | NodeKind::LiteralInline | NodeKind::Math
+        )
     {
         return;
     }
@@ -2033,7 +2157,7 @@ fn place_escapes<'t>(
     after_bang: bool,
 ) {
     let Some(&node) = nodes.get(at) else { return };
-    if ty(node) == "text" {
+    if kind(node) == NodeKind::Text {
         double_last_backslash(w, node, nodes, end, flags);
         escape_glued_backtick(
             w,
@@ -2063,21 +2187,21 @@ fn place_escapes<'t>(
     }
     escape_braced_key(w, node);
     // Behind an unescaped `!` the bracket reads as span text whatever the caret starts.
-    if ty(node) == "span" && !after_bang {
+    if kind(node) == NodeKind::Span && !after_bang {
         escape_leading_caret(w, children(node), flags);
     }
 }
 
 /// C2-I-036: the atoms that are no host of an attribute block.
-pub const NO_HOSTS: [&str; 8] = [
-    "mention",
-    "tag",
-    "xref",
-    "comment",
-    "raw_inline",
-    "smart_punctuation",
-    "soft_break",
-    "hard_break",
+pub const NO_HOSTS: [NodeKind; 8] = [
+    NodeKind::Mention,
+    NodeKind::Tag,
+    NodeKind::Xref,
+    NodeKind::Comment,
+    NodeKind::RawInline,
+    NodeKind::SmartPunctuation,
+    NodeKind::SoftBreak,
+    NodeKind::HardBreak,
 ];
 
 /// C2-W-117: reports the attributes of an atom in [`NO_HOSTS`], which every path that writes the atom leaves out.
@@ -2114,7 +2238,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
     while at < nodes.len() {
         let Some(&node) = nodes.get(at) else { break };
         // C2-I-023: a line comment starts at the start of a line or after whitespace.
-        if ty(node) == "comment" && s(node, "form") != Some("braced") && !line_start {
+        if kind(node) == NodeKind::Comment && s(node, "form") != Some("braced") && !line_start {
             out.push(' ');
             last = Some(' ');
         }
@@ -2165,7 +2289,7 @@ fn inline_part_into<'t>(
     if let Some(b) = line_start_break(node, line_start) {
         lose_atom_attributes(w, node);
         out.push_str(b);
-    } else if ty(node) == "hard_break"
+    } else if kind(node) == NodeKind::HardBreak
         && flags & BARE_BREAKS != 0
         && matches!(last, Some(' ' | '\t'))
     {
@@ -2181,15 +2305,15 @@ pub fn write_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> Str
     let Some(&last) = nodes.last() else {
         return String::new();
     };
-    if ty(last) == "non_breaking_space" {
+    if kind(last) == NodeKind::NonBreakingSpace {
         let head = write_inlines(w, nodes.get(..nodes.len() - 1).unwrap_or(&[]), flags);
         return head + &unspelled_space(w, last);
     }
     let out = write_inlines(w, nodes, flags);
-    if ty(last) == "text" {
+    if kind(last) == NodeKind::Text {
         return trim_end(&out).to_string();
     }
-    if ty(last) != "hard_break" || !out.ends_with('\n') {
+    if kind(last) != NodeKind::HardBreak || !out.ends_with('\n') {
         return out;
     }
     let b = out.as_bytes();

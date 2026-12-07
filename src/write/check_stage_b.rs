@@ -4,10 +4,12 @@ use super::{
     Check, N, Writer, children, closing_mark, escape_after, escape_at, escape_attribute_key,
     escape_before, escape_before_extension, escape_closer_before_brace, escape_in_content,
     escape_key_caret, escape_lone_bracket, escape_owner_mark, escape_text_note, id, is_escaped,
-    last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at, ty, write_inlines,
+    last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at, write_inlines,
     written_texts_below,
 };
+use crate::ast::NodeKind;
 use crate::view::V;
+use crate::write::node::kind;
 use std::collections::HashSet;
 
 pub(super) fn repair<'t>(
@@ -65,9 +67,9 @@ impl<'t> Repair<'_, 't> {
             || self.brace_at_content_tail()
             || self.nested_opening_brace()
             || (self.check.inline_context.parsed_text_only && self.opening_brace(self.node))
-            || (closing_mark(ty(self.node)).is_some_and(|mark| {
+            || (closing_mark(kind(self.node)).is_some_and(|mark| {
                 children(self.node).first().is_some_and(|first| {
-                    ty(first) == "text" && text(first).as_bytes().first() == Some(&mark)
+                    kind(first) == NodeKind::Text && text(first).as_bytes().first() == Some(&mark)
                 })
             }) && self.opening_brace(self.node))
     }
@@ -81,7 +83,7 @@ impl<'t> Repair<'_, 't> {
         let Some((node, brace)) = before
             .iter()
             .rev()
-            .take_while(|node| ty(**node) == "text")
+            .take_while(|node| kind(**node) == NodeKind::Text)
             .find_map(|&node| text(node).rfind('{').map(|brace| (node, brace)))
         else {
             return false;
@@ -103,7 +105,7 @@ impl<'t> Repair<'_, 't> {
     fn brace_before_own_attribute(&mut self) -> bool {
         let Some(first) = children(self.node)
             .first()
-            .filter(|first| ty(*first) == "text")
+            .filter(|first| kind(*first) == NodeKind::Text)
         else {
             return false;
         };
@@ -130,7 +132,7 @@ impl<'t> Repair<'_, 't> {
         let Some(last) = last_text(Some(self.node)) else {
             return false;
         };
-        if closing_mark(ty(self.node)).is_none() || !text(next).starts_with('}') {
+        if closing_mark(kind(self.node)).is_none() || !text(next).starts_with('}') {
             return false;
         }
         let value = text(last);
@@ -145,7 +147,7 @@ impl<'t> Repair<'_, 't> {
     fn nested_opening_brace(&mut self) -> bool {
         let mut pending = vec![self.node];
         while let Some(node) = pending.pop() {
-            if closing_mark(ty(node)).is_some() && self.opening_brace(node) {
+            if closing_mark(kind(node)).is_some() && self.opening_brace(node) {
                 return true;
             }
             pending.extend(children(node).iter());
@@ -159,7 +161,7 @@ impl<'t> Repair<'_, 't> {
             return false;
         };
         let value = text(last).as_bytes();
-        let closer = closing_mark(ty(node));
+        let closer = closing_mark(kind(node));
         for at in (0..value.len()).rev() {
             if value.get(at) != Some(&b'{') {
                 continue;
@@ -175,7 +177,7 @@ impl<'t> Repair<'_, 't> {
     }
 
     fn smart_quote_right_neighbor(&mut self) -> bool {
-        ty(self.node) == "smart_punctuation"
+        kind(self.node) == NodeKind::SmartPunctuation
             && matches!(
                 s(self.node, "kind"),
                 Some("right_single_quote" | "right_double_quote")
@@ -184,11 +186,12 @@ impl<'t> Repair<'_, 't> {
     }
 
     fn sigil_before_reference(&mut self) -> bool {
-        ty(self.node) == "footnote_ref" && escape_before(self.w, self.check, self.nodes, self.index)
+        kind(self.node) == NodeKind::FootnoteRef
+            && escape_before(self.w, self.check, self.nodes, self.index)
     }
 
     fn dash_before_hyphen(&mut self) -> bool {
-        ty(self.node) == "smart_punctuation"
+        kind(self.node) == NodeKind::SmartPunctuation
             && s(self.node, "source")
                 .is_some_and(|source| !source.is_empty() && source.bytes().all(|byte| byte == b'-'))
             && text_at(self.nodes, self.index + 1).is_some_and(|next| text(next).starts_with('-'))
@@ -207,8 +210,8 @@ impl<'t> Repair<'_, 't> {
 
     fn unclosed_brackets(&mut self) -> bool {
         if !matches!(
-            ty(self.node),
-            "link" | "span" | "inline_footnote" | "inline_extension"
+            kind(self.node),
+            NodeKind::Link | NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
         ) {
             return false;
         }
@@ -227,17 +230,17 @@ impl<'t> Repair<'_, 't> {
 
     fn text_lengthens_node(&mut self) -> bool {
         matches!(
-            ty(self.node),
-            "code"
-                | "literal_inline"
-                | "math"
-                | "raw_inline"
-                | "mention"
-                | "tag"
-                | "link"
-                | "image"
-                | "autolink"
-                | "inline_footnote"
+            kind(self.node),
+            NodeKind::Code
+                | NodeKind::LiteralInline
+                | NodeKind::Math
+                | NodeKind::RawInline
+                | NodeKind::Mention
+                | NodeKind::Tag
+                | NodeKind::Link
+                | NodeKind::Image
+                | NodeKind::Autolink
+                | NodeKind::InlineFootnote
         ) && escape_after(self.w, self.check, self.nodes, self.index)
     }
 
@@ -280,7 +283,7 @@ pub(super) fn lose_code_across_closer<'t>(
     es: &[N<'t>],
     i: usize,
 ) -> bool {
-    let Some(&e) = es.get(i).filter(|&&e| closing_mark(ty(e)) == Some(b']')) else {
+    let Some(&e) = es.get(i).filter(|&&e| closing_mark(kind(e)) == Some(b']')) else {
         return false;
     };
     if !code_across_closer(w, c, es, i) {
@@ -321,14 +324,14 @@ fn code_across_closer<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>], i: usize)
 fn tick_runs<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>]) -> Vec<TickRun> {
     let mut runs = Vec::new();
     for (sibling, &node) in es.iter().enumerate() {
-        let texts = if ty(node) == "text" {
+        let texts = if kind(node) == NodeKind::Text {
             vec![node]
         } else {
             written_texts_below(node)
         };
         let before_code = es
             .get(sibling + 1)
-            .is_some_and(|&n| matches!(ty(n), "code" | "raw_inline"));
+            .is_some_and(|&n| matches!(kind(n), NodeKind::Code | NodeKind::RawInline));
         for t in texts {
             let b = text(t).as_bytes();
             let mut at = 0;
@@ -344,7 +347,7 @@ fn tick_runs<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>]) -> Vec<TickRun> {
                 runs.push(TickRun {
                     len: at - start,
                     bare: at - start - usize::from(is_escaped(w, c, t, start)),
-                    glued: before_code && ty(node) == "text" && at == b.len(),
+                    glued: before_code && kind(node) == NodeKind::Text && at == b.len(),
                     sibling,
                 });
             }
@@ -357,12 +360,17 @@ fn tick_runs<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>]) -> Vec<TickRun> {
 pub(super) fn opens_first_bracket(e: N<'_>, a: V<'_>) -> bool {
     let starts = children(e)
         .first()
-        .is_some_and(|first| ty(first) == "text" && text(first).starts_with('['));
+        .is_some_and(|first| kind(first) == NodeKind::Text && text(first).starts_with('['));
     starts
         && children(a).first().is_some_and(|first| {
             matches!(
-                ty(first),
-                "footnote_ref" | "inline_footnote" | "link" | "span" | "image" | "inline_extension"
+                kind(first),
+                NodeKind::FootnoteRef
+                    | NodeKind::InlineFootnote
+                    | NodeKind::Link
+                    | NodeKind::Span
+                    | NodeKind::Image
+                    | NodeKind::InlineExtension
             )
         })
 }

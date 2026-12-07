@@ -5,6 +5,7 @@
 use super::check::Chunk;
 use super::node::trees_equal;
 use super::state::Writer;
+use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::V;
 
@@ -217,7 +218,7 @@ fn collect<'v>(v: V<'v>, found: &mut Vec<V<'v>>) {
     if !v.is_object() {
         return;
     }
-    let is_control = v.get("type").and_then(V::as_str) == Some("comment")
+    let is_control = super::node::kind(v) == NodeKind::Comment
         && v.get("form").and_then(V::as_str) == Some("line")
         && v.get("value")
             .and_then(V::as_str)
