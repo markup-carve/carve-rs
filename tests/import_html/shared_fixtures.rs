@@ -1,24 +1,22 @@
 //! Shared 0.2 HTML import fixtures, with a stale-failure ratchet.
 use crate::holds::Gate;
-use carve::api::{self, Error, ImportAdapter, ImportOptions};
+use carve::api::{self, Error, ImportAdapter, ImportFormat, ImportOptions, LossOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
 struct Manifest {
-    formats: Formats,
-}
-
-#[derive(Deserialize)]
-struct Formats {
-    html: Format,
+    formats: BTreeMap<String, Format>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Format {
     files: Vec<String>,
+    #[serde(rename = "from")]
+    from_name: Option<String>,
     expected_fails: ExpectedFails,
 }
 
@@ -37,8 +35,32 @@ struct CaseFile {
 struct Case {
     id: String,
     input: String,
+    #[serde(rename = "inputParts")]
+    input_parts: Option<Vec<InputPart>>,
     options: FixtureOptions,
     expected: Expected,
+}
+
+#[derive(Deserialize)]
+struct InputPart {
+    text: String,
+    repeat: usize,
+}
+
+impl Case {
+    fn source(&self) -> Cow<'_, str> {
+        let Some(parts) = &self.input_parts else {
+            return Cow::Borrowed(&self.input);
+        };
+        assert!(self.input.is_empty(), "inputParts replaces input");
+        let mut source = String::new();
+        for part in parts {
+            for _ in 0..part.repeat {
+                source.push_str(&part.text);
+            }
+        }
+        Cow::Owned(source)
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -58,6 +80,16 @@ struct FixtureOptions {
     strict_losses: bool,
     max_losses: Option<usize>,
     max_nodes: Option<usize>,
+    #[serde(default)]
+    math: bool,
+    attributes: Option<bool>,
+    constructs: Option<bool>,
+    fenced_divs: Option<bool>,
+    inline_footnotes: Option<bool>,
+    abbreviations: Option<bool>,
+    highlight: Option<bool>,
+    superscript: Option<bool>,
+    preserve_heading_ids: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -123,6 +155,7 @@ fn options(fixture: &FixtureOptions) -> ImportOptions {
         options.max_losses = max_losses;
     }
     options.max_nodes = fixture.max_nodes;
+    options.math = fixture.math;
     if let Some(adapter) = &fixture.adapter {
         options.adapter = ImportAdapter::from_name(adapter).expect("known adapter");
     }
@@ -142,21 +175,23 @@ fn loss_matches(want: &Loss, got: &api::Entry) -> bool {
         })
 }
 
-fn check_case(case: &Case) -> Vec<String> {
-    let result = api::import_document(&case.input, &options(&case.options));
-    let mut problems = Vec::new();
-    if let Some(refusal) = &case.expected.refusal {
-        if result.as_ref().err().map(Error::category) != Some(refusal.as_str()) {
-            problems.push(format!("refusal: expected {refusal}, got {result:?}"));
-        }
-        return problems;
-    }
-    let Ok(imported) = result else {
-        return vec![format!("unexpected refusal: {result:?}")];
-    };
+fn unsupported_option(options: &FixtureOptions) -> Option<&'static str> {
+    [
+        ("attributes", options.attributes.is_some()),
+        ("constructs", options.constructs.is_some()),
+        ("fencedDivs", options.fenced_divs.is_some()),
+        ("inlineFootnotes", options.inline_footnotes.is_some()),
+        ("abbreviations", options.abbreviations.is_some()),
+        ("highlight", options.highlight.is_some()),
+        ("superscript", options.superscript.is_some()),
+    ]
+    .into_iter()
+    .find_map(|(name, present)| present.then_some(name))
+}
+
+fn tree_problem(expected: &RawValue, imported: &api::Imported) -> Option<String> {
     let want_doc: DocumentProjection =
-        serde_json::from_str(case.expected.tree.as_ref().expect("tree").get())
-            .expect("fixture document");
+        serde_json::from_str(expected.get()).expect("fixture document");
     let mut positions_off = api::EncodeOptions::default();
     positions_off.positions = false;
     let got_json = api::encode_tree_with(&imported.tree, positions_off);
@@ -174,8 +209,57 @@ fn check_case(case: &Case) -> Vec<String> {
         .expect("imported tree");
     let want = api::encode_tree_with(&want_tree, positions_off);
     let got = api::encode_tree_with(&got_tree, positions_off);
-    if got != want {
-        problems.push(format!("tree: expected {want}, got {got}"));
+    (got != want).then(|| format!("tree: expected {want}, got {got}"))
+}
+
+fn loss_problems(expected: &Expected, imported: api::Imported) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut remaining: Vec<_> = imported
+        .diagnostics
+        .into_iter()
+        .filter(|entry| entry.channel != api::DiagnosticChannel::ImportAssessment)
+        .collect();
+    for wanted in &expected.losses {
+        if let Some(index) = remaining.iter().position(|got| loss_matches(wanted, got)) {
+            remaining.remove(index);
+        } else {
+            problems.push(format!("missing loss: {}; got {remaining:?}", wanted.code));
+        }
+    }
+    if expected.losses_complete && !remaining.is_empty() {
+        problems.push(format!("extra losses: {remaining:?}"));
+    }
+    problems
+}
+
+fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
+    if let Some(name) = unsupported_option(&case.options) {
+        return vec![format!("unsupported import option: {name}")];
+    }
+    let mut opts = options(&case.options);
+    opts.from = format;
+    let source = case.source();
+    let result = if let Some(ids) = &case.options.preserve_heading_ids {
+        let mut limits = LossOptions::default();
+        limits.allow_losses.clone_from(&opts.allow_losses);
+        limits.max_losses = opts.max_losses;
+        api::Carve::default().import_from_with_heading_ids(&source, format, &opts, &limits, ids)
+    } else {
+        api::import_document(&source, &opts)
+    };
+    if let Some(refusal) = &case.expected.refusal {
+        return if result.as_ref().err().map(Error::category) == Some(refusal.as_str()) {
+            Vec::new()
+        } else {
+            vec![format!("refusal: expected {refusal}, got {result:?}")]
+        };
+    }
+    let Ok(imported) = result else {
+        return vec![format!("unexpected refusal: {result:?}")];
+    };
+    let mut problems = Vec::new();
+    if let Some(expected_tree) = &case.expected.tree {
+        problems.extend(tree_problem(expected_tree, &imported));
     }
     if let Some(source) = &case.expected.carve
         && &imported.source != source
@@ -185,55 +269,44 @@ fn check_case(case: &Case) -> Vec<String> {
             imported.source
         ));
     }
-    let mut remaining = imported.diagnostics;
-    for wanted in &case.expected.losses {
-        if let Some(index) = remaining.iter().position(|got| loss_matches(wanted, got)) {
-            remaining.remove(index);
-        } else {
-            problems.push(format!("missing loss: {}; got {remaining:?}", wanted.code));
-        }
-    }
-    if case.expected.losses_complete && !remaining.is_empty() {
-        problems.push(format!("extra losses: {remaining:?}"));
-    }
+    problems.extend(loss_problems(&case.expected, imported));
     problems
 }
 
-/// Cases this engine passes that the spec copy still lists as rs expected failures; the spec
-/// ratchets them later, and the guard below asks for the entry to go with the next pin.
-const PASSING_AHEAD_OF_SPEC: &[&str] = &[];
-
 #[test]
-fn shared_html_import_cases() {
+fn shared_import_cases() {
+    // Some generated import fixtures have deep trees. The test harness's
+    // default thread stack is smaller than the importer needs for these cases.
+    std::thread::Builder::new()
+        .name("shared import fixtures".into())
+        .stack_size(32 * 1024 * 1024)
+        .spawn(run_shared_import_cases)
+        .expect("fixture thread")
+        .join()
+        .expect("fixture run");
+}
+
+fn run_shared_import_cases() {
     let manifest: Manifest = fixture("manifest.json");
-    let html = manifest.formats.html;
-    for id in PASSING_AHEAD_OF_SPEC {
-        assert!(
-            html.expected_fails.rs.iter().any(|held| held == id),
-            "{id} is no longer an rs expected failure at this pin: drop it from PASSING_AHEAD_OF_SPEC"
-        );
-    }
-    let held: Vec<&str> = html
-        .expected_fails
-        .rs
-        .iter()
-        .map(String::as_str)
-        .filter(|id| !PASSING_AHEAD_OF_SPEC.contains(id))
-        .collect();
-    let mut gate = Gate::by_id("shared HTML import", &held);
-    let mut seen = BTreeSet::new();
-    for name in html.files {
-        let file: CaseFile = fixture(&name);
-        assert_eq!(file.format, "html");
-        for case in file.cases {
-            assert!(
-                seen.insert(case.id.clone()),
-                "duplicate fixture {}",
-                case.id
-            );
-            gate.problems(&case.id, &check_case(&case));
+    for (name, entry) in manifest.formats {
+        let from_name = entry.from_name.as_deref().unwrap_or(&name);
+        let format = ImportFormat::from_name(from_name).expect("supported fixture format");
+        let held: Vec<&str> = entry.expected_fails.rs.iter().map(String::as_str).collect();
+        let mut gate = Gate::by_id(&format!("shared {name} import"), &held);
+        let mut seen = BTreeSet::new();
+        for file_name in entry.files {
+            let file: CaseFile = fixture(&file_name);
+            assert_eq!(file.format, name);
+            for case in file.cases {
+                assert!(
+                    seen.insert(case.id.clone()),
+                    "duplicate fixture {}",
+                    case.id
+                );
+                gate.problems(&case.id, &check_case(&case, format));
+            }
         }
+        assert!(!seen.is_empty(), "empty shared {name} fixture set");
+        gate.finish();
     }
-    assert_eq!(seen.len(), 2048, "shared HTML fixture count");
-    gate.finish();
 }

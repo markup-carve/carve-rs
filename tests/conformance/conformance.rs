@@ -17,6 +17,11 @@ use std::sync::Arc;
 /// C2-T-005: `(entry id, checked field)` of `c2_conformance_clause_cases` held outside the
 /// core stage.
 const CLAUSE_HELD: &[(&str, &str)] = &[
+    // carve#7738, CC-3291/3293/3294: imported table span counts beside marks
+    // await the supplied-tree span implementation in carve-rs.
+    ("CC-3291", "html"),
+    ("CC-3293", "html"),
+    ("CC-3294", "html"),
     // C2-H-206, C2-H-207: `codeBlockRenderer` is a host function this engine does not take yet.
     ("CC-1272", "html"),
     ("CC-1274", "html"),
