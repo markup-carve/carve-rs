@@ -359,10 +359,11 @@ impl<'t> StageB<'_, 't, '_> {
             .copied()
             .filter(|&(node, at)| {
                 let key = (id(node), at);
-                !collapsed.contains(&key.0)
-                    && !constructs.contains(&key)
-                    && !rowless(&key)
-                    && !(choices.direct.is_empty() && behind_bulk_only(key.0, at))
+                let skipped = collapsed.contains(&key.0)
+                    || constructs.contains(&key)
+                    || rowless(&key)
+                    || (choices.direct.is_empty() && behind_bulk_only(key.0, at));
+                !skipped
             })
             .collect()
     }
