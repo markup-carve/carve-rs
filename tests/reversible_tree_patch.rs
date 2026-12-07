@@ -192,7 +192,7 @@ fn identified_swap_with_addition_and_changed_id() {
             .iter()
             .filter(|change| change.kind == TreeChangeKind::Moved)
             .count(),
-        2,
+        1,
         "{changes:?}"
     );
     assert_eq!(
@@ -297,24 +297,67 @@ fn replacement_shift_preserves_survivor_and_data_array_is_field_change() {
     let field_changes = summarize_tree_changes(&original, &updated).unwrap();
     assert_eq!(field_changes.len(), 1, "{field_changes:?}");
     assert_eq!(field_changes[0].kind, TreeChangeKind::Changed);
-    assert_eq!(field_changes[0].field.as_deref(), Some("items"));
+    assert_eq!(field_changes[0].path, "/children/0");
+    assert_eq!(field_changes[0].field.as_deref(), Some("data"));
 }
 
 #[test]
 fn reorder_with_insertion_reports_surviving_siblings() {
     let before = api::parse("a\n\nb\n", &Options::default()).unwrap();
     let after = api::parse("b\n\na\n\nc\n", &Options::default()).unwrap();
-    let changes = summarize_tree_changes(&before, &after).unwrap();
-    assert!(
-        changes
-            .iter()
-            .any(|change| change.kind == TreeChangeKind::Removed)
+    let changes = serde_json::to_value(summarize_tree_changes(&before, &after).unwrap()).unwrap();
+    assert_eq!(
+        changes,
+        serde_json::json!([
+            {"kind":"moved","path":"/children/1","beforePath":"/children/0","afterPath":"/children/1",
+             "nodeType":"paragraph"},
+            {"kind":"added","path":"/children/2","nodeType":"paragraph"}
+        ])
     );
-    assert!(
-        changes
+}
+
+#[test]
+fn cross_parent_move_is_reported_when_parents_swap_places() {
+    let quote = |id: &str, texts: &[&str]| {
+        let children: Vec<_> = texts
             .iter()
-            .filter(|change| change.kind == TreeChangeKind::Added)
-            .count()
-            >= 2
+            .map(|text| serde_json::json!({"type":"paragraph","children":[{"type":"text","value":text}]}))
+            .collect();
+        serde_json::json!({"type":"block_quote","data":{"carve.identity":{"id":id}},"children":children})
+    };
+    let wrap = |children| {
+        let value = serde_json::json!({"type":"document","astVersion":"2.0",
+            "extensions":[{"name":"carve.identity","version":"1","required":false,"slots":[]}],
+            "children":children});
+        api::decode_tree(&value.to_string()).unwrap()
+    };
+    let before = wrap(vec![quote("q0", &["a"]), quote("q1", &["b"])]);
+    let after = wrap(vec![quote("q1", &["b", "a"]), quote("q0", &[])]);
+    let changes = serde_json::to_value(summarize_tree_changes(&before, &after).unwrap()).unwrap();
+    assert_eq!(
+        changes,
+        serde_json::json!([
+            {"kind":"moved","path":"/children/0/children/1","beforePath":"/children/0/children/0",
+             "afterPath":"/children/0/children/1","nodeType":"paragraph"},
+            {"kind":"moved","path":"/children/1","beforePath":"/children/0","afterPath":"/children/1",
+             "nodeType":"block_quote"}
+        ])
+    );
+}
+
+#[test]
+fn moved_paragraph_between_unidentified_lists_keeps_paths_per_tree() {
+    let before = api::parse("> a\n>\n> b\n\n> c\n", &Options::default()).unwrap();
+    let after = api::parse("> b\n\n> c\n>\n> a\n", &Options::default()).unwrap();
+    let changes = summarize_tree_changes(&before, &after).unwrap();
+    let removed: Vec<_> = changes
+        .iter()
+        .filter(|change| change.kind == TreeChangeKind::Removed)
+        .collect();
+    assert!(
+        removed
+            .iter()
+            .all(|change| change.path.starts_with("/children/0/")),
+        "a removal names its earlier-tree path: {changes:?}"
     );
 }
