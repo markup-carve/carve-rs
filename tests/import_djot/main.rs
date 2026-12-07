@@ -19,6 +19,7 @@ mod djot_fence_attributes_7127;
 mod djot_footnote_attributes_7561;
 mod djot_footnotes_heading_7549;
 mod djot_formatted_collapsed_shadow_7298;
+mod djot_heading_lazy_5571;
 mod djot_heading_unresolved_ref_7337;
 mod djot_hosted_raw_7322;
 mod djot_image_alt_7335;

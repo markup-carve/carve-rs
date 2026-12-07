@@ -1221,6 +1221,7 @@ struct Lazy {
     /// The markers before the open paragraph, if one is open, which of them are quotes, and the
     /// column of the innermost one.
     para: Option<(u8, u64, usize)>,
+    heading: bool,
     attributes: bool,
     /// An attribute block still unfinished at the end of the line.
     unfinished_attributes: bool,
@@ -1268,6 +1269,7 @@ impl Lazy {
         self.unfinished_attributes = matches!(kind, Kind::AttributeLines { .. });
         self.attributes = matches!(kind, Kind::Atom(Attributes)) || self.unfinished_attributes;
         self.para = matches!(kind, Kind::Paragraph).then_some((depth, quotes, col));
+        self.heading = matches!(kind, Kind::Heading { .. });
     }
 
     /// Whether the rest of a line at column `at`, after `depth` markers, goes on in the open
@@ -1289,7 +1291,7 @@ impl Lazy {
     }
 
     fn allows(self) -> bool {
-        self.para.is_some() && !self.attributes
+        (self.para.is_some() || self.heading) && !self.attributes
     }
 }
 
