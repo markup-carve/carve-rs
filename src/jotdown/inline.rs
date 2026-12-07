@@ -149,10 +149,20 @@ impl<'s> Input<'s> {
     fn closing_quote_ahead(&self, mark: u8) -> bool {
         let bytes = &self.src.as_bytes()[self.span.end..];
         let mut at = 0;
+        let mut depth = 0usize;
         while let Some(&byte) = bytes.get(at) {
             match byte {
                 b'\n' | b'\r' => return false,
                 b'\\' => at += 2,
+                b'(' => {
+                    depth += 1;
+                    at += 1;
+                }
+                b')' if depth == 0 => return false,
+                b')' => {
+                    depth -= 1;
+                    at += 1;
+                }
                 byte if byte == mark => {
                     return bytes[at + 1..]
                         .iter()
