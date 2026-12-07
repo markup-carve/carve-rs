@@ -404,6 +404,19 @@ fn diagnostics_file(
 }
 
 fn fix_fragment(code: &str, text: &str) -> Option<String> {
+    if code == "deprecated-semantic-name-form" {
+        return fix_semantic_name(text);
+    }
+    fix_other_fragment(code, text)
+}
+
+fn fix_semantic_name(text: &str) -> Option<String> {
+    let open = text.find('[')?;
+    text.ends_with(']')
+        .then(|| format!("[{}]{{{}}}", &text[open + 1..text.len() - 1], &text[1..open]))
+}
+
+fn fix_other_fragment(code: &str, text: &str) -> Option<String> {
     let paired = |open: &str, close: &str, left: &str, right: &str| {
         let start = text.find(open)?;
         let end = text.rfind(close)?;
@@ -419,10 +432,6 @@ fn fix_fragment(code: &str, text: &str) -> Option<String> {
         })
     };
     match code {
-        "deprecated-semantic-name-form" => {
-            let open = text.find('[')?;
-            text.ends_with(']').then(|| format!("[{}]{{{}}}", &text[open + 1..text.len() - 1], &text[1..open]))
-        }
         "markdown-strong-double-star" => paired("**", "**", "*", "*"),
         "markdown-strikethrough-double-tilde" => paired("~~", "~~", "{~", "~}"),
         "deprecated-bare-strike" => paired("~", "~", "{~", "~}"),
