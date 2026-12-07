@@ -96,12 +96,12 @@ impl ParserSnapshot {
     }
 }
 
-/// Updated document, source layout, and snapshot after parsing.
+/// Updated tree, source layout, and snapshot after parsing.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct IncrementalParse {
     /// Parsed 0.2 tree, equal to a fresh [`super::parse`] of the source.
-    pub document: Document,
+    pub tree: Document,
     /// Source-layout JSON of [`super::parse_with_layout`].
     pub source_layout_json: String,
     /// Snapshot to pass to the next [`reparse`] call.
@@ -213,7 +213,7 @@ pub fn parse_snapshot(source: &str) -> Result<IncrementalParse, IncrementalParse
     let (document, source_layout_json) = full_parse(source)?;
     let plain_paragraphs = reusable_paragraphs(source, &document);
     Ok(IncrementalParse {
-        document: document.clone(),
+        tree: document.clone(),
         source_layout_json,
         snapshot: ParserSnapshot {
             source: source.to_owned(),
@@ -252,7 +252,7 @@ pub fn parse_snapshot_with_identity(
             .as_nanos(),
         serial
     );
-    let value = tree_value(&result.document)?;
+    let value = tree_value(&result.tree)?;
     let nodes = node_keys(&value)
         .into_iter()
         .enumerate()
@@ -285,12 +285,12 @@ pub fn parse_snapshot_with_prior_tree(
 ) -> Result<IncrementalParse, IncrementalParseError> {
     let mut result = parse_snapshot_with_identity(source)?;
     let prior: Value = serde_json::from_str(prior_tree.json())?;
-    let mut fresh = tree_value(&result.document)?;
+    let mut fresh = tree_value(&result.tree)?;
     host_identity::carry(&prior, &mut fresh, &[], source, source, true);
     let document = document_from_value(fresh)?;
     result.snapshot.host_ids = has_host_identity(&document);
     result.snapshot.document = document.clone();
-    result.document = document;
+    result.tree = document;
     Ok(result)
 }
 
@@ -430,7 +430,7 @@ pub fn reparse(
         _ => None,
     };
     Ok(IncrementalParse {
-        document: document.clone(),
+        tree: document.clone(),
         source_layout_json,
         snapshot: ParserSnapshot {
             source,
