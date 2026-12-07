@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 
 fn tree(start: &Value) -> Value {
     json!({
-        "type": "document", "astVersion": "2.0", "children": [{
+        "type": "document", "astVersion": "3.0", "children": [{
             "type": "list", "marker": {
                 "kind": "ordered", "style": "1", "delimiter": ".", "start": start
             },

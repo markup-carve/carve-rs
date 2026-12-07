@@ -52,7 +52,7 @@ fn the_early_closer_of_a_text_note_takes_the_backslash() {
 fn a_supplied_tree_takes_the_early_closer_escape() {
     // CC-1754.
     let tree = decode_tree(
-        r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[
             {"type":"text","value":"^[ ]} "},
             {"type":"link","key":"^[b]\\]","namespace":"link","refForm":"collapsed",
              "children":[{"type":"text","value":"^[b]]"}]}]}]}"#,

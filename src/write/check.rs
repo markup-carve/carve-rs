@@ -359,7 +359,7 @@ fn same_fields(l: V<'_>, r: V<'_>) -> bool {
 }
 
 fn is_compared(c: &Check<'_>, node: V<'_>, fields: Option<&Fields>, name: &str) -> bool {
-    if matches!(name, "children" | "caption") {
+    if matches!(name, "children" | "caption" | "id") {
         return false;
     }
     if name == "data"

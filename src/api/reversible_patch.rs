@@ -192,17 +192,5 @@ pub fn summarize_tree_changes(before: &Tree, after: &Tree) -> Result<Vec<TreeCha
         super::deep_json(&super::encode_tree(before)).map_err(|_| refusal("", "invalid-tree"))?;
     let right: Value =
         super::deep_json(&super::encode_tree(after)).map_err(|_| refusal("", "invalid-tree"))?;
-    let identity = declares_identity(&left) && declares_identity(&right);
-    Ok(summary::semantic_tree_changes(&left, &right, identity))
-}
-
-fn declares_identity(tree: &Value) -> bool {
-    tree.get("extensions")
-        .and_then(Value::as_array)
-        .is_some_and(|entries| {
-            entries.iter().any(|entry| {
-                entry.get("name").and_then(Value::as_str) == Some("carve.identity")
-                    && entry.get("version").and_then(Value::as_str) == Some("1")
-            })
-        })
+    Ok(summary::semantic_tree_changes(&left, &right, true))
 }

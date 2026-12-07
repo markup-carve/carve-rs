@@ -434,7 +434,7 @@ fn c2_a_171_reader_counts_list_description_and_inline_note_levels() {
                 serde_json::json!({"type":kind,"children":[{"type":"list_item","children":[child]}]})
             };
         }
-        let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":[child]});
+        let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[child]});
         assert!(read_tree_value(tree).is_err(), "{kind}");
     }
 }
@@ -442,7 +442,7 @@ fn c2_a_171_reader_counts_list_description_and_inline_note_levels() {
 #[test]
 fn c2_h_176_lone_surrogate_in_supplied_name_is_rejected_without_panic() {
     let json = concat!(
-        r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":["#,
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":["#,
         r#"{"type":"mention","kind":"user","target":"\ud800","label":"ok"}]}]}"#,
     );
     assert!(carve::reader::read_tree_json(json).is_err());

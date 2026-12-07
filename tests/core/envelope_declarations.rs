@@ -4,9 +4,9 @@ use carve::api::{self, TreeReadOptions};
 use serde_json::{Value, json};
 
 fn envelope() -> Value {
-    json!({"astVersion":"2.0","extensions":[
+    json!({"astVersion":"3.0","extensions":[
         {"name":"x.note","version":"1","required":false,"slots":[]}],
-        "document":{"type":"document","astVersion":"2.0","children":[
+        "document":{"type":"document","astVersion":"3.0","children":[
             {"type":"paragraph","data":{"x.note":{"by":"a"}},
              "children":[{"type":"text","value":"Hello"}]}]}})
 }
@@ -44,7 +44,7 @@ fn encoded_envelope_decodes_again() {
 
 #[test]
 fn patch_on_decoded_tree_applies() {
-    let patch = [json!({"op":"test","path":"/astVersion","value":"2.0"})];
+    let patch = [json!({"op":"test","path":"/astVersion","value":"3.0"})];
     api::apply_patch(&decoded(), &patch, None).expect("a test operation changes nothing");
 }
 

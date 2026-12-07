@@ -120,7 +120,7 @@ fn check_schema(root: &Value) -> Result<(), TreeError> {
     let Some((major, minor)) = version.split_once('.') else {
         return Err(schema("/astVersion", "invalid AST version"));
     };
-    if major != "2"
+    if major != "3"
         || minor.is_empty()
         || minor.starts_with('0') && minor != "0"
         || !minor.bytes().all(|b| b.is_ascii_digit())
@@ -1139,13 +1139,6 @@ fn check_data(
             return Err(reader(&format!("{path}/{key}"), "undeclared data key"));
         }
         check_opaque(value, &format!("{path}/{key}"))?;
-        if key == "carve.identity"
-            && declarations
-                .get(key)
-                .is_some_and(|entry| entry["version"] == "1")
-        {
-            identity::check_value(value, &format!("{path}/{key}"))?;
-        }
     }
     Ok(())
 }

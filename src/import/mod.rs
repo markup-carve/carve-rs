@@ -646,7 +646,7 @@ pub(crate) fn fill_empty_notes(children: &mut [Value]) {
 fn document_of(cx: &Cx, children: Vec<Value>) -> Value {
     let mut doc = Map::new();
     doc.insert("type".into(), "document".into());
-    doc.insert("astVersion".into(), "2.0".into());
+    doc.insert("astVersion".into(), "3.0".into());
     doc.insert("children".into(), Value::Array(children));
     if let Some(lang) = &cx.root_lang {
         doc.insert("lang".into(), lang.clone().into());

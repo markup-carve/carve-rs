@@ -35,7 +35,7 @@ fn definition(href: &str, key: &str) -> Value {
 }
 
 fn document(children: &[Value]) -> Value {
-    json!({"type":"document", "astVersion":"2.0", "srcByteLength":0, "children":children})
+    json!({"type":"document", "astVersion":"3.0", "srcByteLength":0, "children":children})
 }
 
 fn first_link(value: &mut Value) -> Option<&mut Value> {

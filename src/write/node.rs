@@ -553,6 +553,9 @@ pub fn holds_standard_data(n: V<'_>, identity_v1: bool) -> bool {
     if !n.is_object() {
         return false;
     }
+    if n.get("id").is_some() {
+        return true;
+    }
     if let Some(d) = n.get("data").filter(|d| d.is_object()) {
         let mut empty = true;
         d.each(&mut |_, _| empty = false);
@@ -630,6 +633,9 @@ pub fn without_standard_data(n: V<'_>, identity_v1: bool) -> Value {
 fn strip_data(v: &mut Value, identity_v1: bool) {
     match v {
         Value::Object(m) => {
+            if m.get("type").is_some() {
+                m.remove("id");
+            }
             if let Some(Value::Object(d)) = m.get_mut("data") {
                 d.retain(|k, _| {
                     !(matches!(

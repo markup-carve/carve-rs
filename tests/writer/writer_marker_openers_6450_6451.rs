@@ -19,17 +19,17 @@ fn code(v: &str) -> Value {
 }
 
 fn paragraph(children: &[Value]) -> Value {
-    json!({ "type": "document", "astVersion": "2.0", "children": [{ "type": "paragraph", "children": children }] })
+    json!({ "type": "document", "astVersion": "3.0", "children": [{ "type": "paragraph", "children": children }] })
 }
 
 fn quote(children: &[Value]) -> Value {
-    json!({ "type": "document", "astVersion": "2.0", "children": [
+    json!({ "type": "document", "astVersion": "3.0", "children": [
         { "type": "block_quote", "children": [{ "type": "paragraph", "children": children }] }
     ] })
 }
 
 fn bullet(children: &[Value]) -> Value {
-    json!({ "type": "document", "astVersion": "2.0", "children": [{
+    json!({ "type": "document", "astVersion": "3.0", "children": [{
         "type": "list", "marker": { "kind": "bullet", "char": "-" }, "spacing": "tight",
         "children": [{ "type": "list_item", "children": [{ "type": "paragraph", "children": children }] }]
     }] })

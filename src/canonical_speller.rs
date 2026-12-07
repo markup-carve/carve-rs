@@ -13,7 +13,7 @@ impl CanonicalSpeller for Standard {
             .collect();
         plain_abbreviations(&mut children);
         let doc =
-            serde_json::json!({"type": "document", "astVersion": "2.0", "children": children});
+            serde_json::json!({"type": "document", "astVersion": "3.0", "children": children});
         let (source, entries) = crate::write::write_value(&doc, &crate::write::Settings::default());
         let losses = entries
             .iter()

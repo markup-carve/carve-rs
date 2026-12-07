@@ -100,7 +100,7 @@ impl Saver {
             );
         }
         let mut tree = typed("document");
-        tree.insert("astVersion".into(), Value::String("2.0".into()));
+        tree.insert("astVersion".into(), Value::String("3.0".into()));
         for (k, v) in tree_fields(&carve_of(doc)) {
             tree.insert(k, v);
         }

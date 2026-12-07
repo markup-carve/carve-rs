@@ -271,31 +271,12 @@ pub(super) fn same_readback(a: &Tree, b: &Tree) -> Result<bool, Error> {
 
 fn strip_identity(root: &mut Value) {
     walk_nodes(root, |map| {
-        if map.get("type").and_then(Value::as_str) == Some("document")
-            && let Some(extensions) = map.get_mut("extensions").and_then(Value::as_array_mut)
-        {
-            extensions.retain(|declaration| {
-                declaration.get("name").and_then(Value::as_str) != Some("carve.identity")
-            });
-            if extensions.is_empty() {
-                map.remove("extensions");
-            }
-        }
-        if let Some(data) = map.get_mut("data").and_then(Value::as_object_mut) {
-            data.remove("carve.identity");
-            if data.is_empty() {
-                map.remove("data");
-            }
-        }
+        map.remove("id");
     });
 }
 
 fn identity(value: &Value) -> Option<&str> {
-    value
-        .get("data")?
-        .get("carve.identity")?
-        .get("id")?
-        .as_str()
+    value.get("id")?.as_str()
 }
 
 fn pointer(path: &str, field: &str) -> String {

@@ -2,7 +2,7 @@ use carve::api::{self, Carve, WriteOptions};
 use serde_json::{Value, json};
 
 fn written(caption: &Value) -> (String, Vec<String>) {
-    let input = json!({"type":"document","astVersion":"2.0","children":[{
+    let input = json!({"type":"document","astVersion":"3.0","children":[{
         "type":"paragraph","role":"image",
         "children":[{"type":"image","src":"i","alt":"x"}],
         "caption":caption

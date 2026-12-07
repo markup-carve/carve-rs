@@ -1,7 +1,7 @@
 //! Host-supplied tree identities carried through an editor reparse (C2-A-227).
 
 use super::incremental::TextChange;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 type SpanIndex = HashMap<(String, String, (usize, usize)), Vec<String>>;
@@ -27,6 +27,12 @@ fn nodes(tree: &Value) -> Vec<(String, &Value)> {
         }
     }
     found
+}
+
+pub(crate) fn has_ids(tree: &Value) -> bool {
+    nodes(tree)
+        .into_iter()
+        .any(|(_, node)| node.get("id").is_some())
 }
 
 fn escape(key: &str) -> String {
@@ -427,35 +433,14 @@ fn matched_paths(
 }
 
 fn host_ids(old: &Value, matched: HashMap<String, String>) -> Vec<(String, Value)> {
-    let mut ids = Vec::new();
-    for (old_path, new_path) in matched {
-        let Some(identity) = old
-            .pointer(&old_path)
-            .and_then(|node| node.pointer("/data/carve.identity"))
-        else {
-            continue;
-        };
-        ids.push((new_path, identity.clone()));
-    }
-    ids
-}
-
-fn declare(new: &mut Value, declaration: &Value) {
-    let Some(root) = new.as_object_mut() else {
-        return;
-    };
-    let entries = root
-        .entry("extensions")
-        .or_insert_with(|| Value::Array(Vec::new()));
-    let Some(entries) = entries.as_array_mut() else {
-        return;
-    };
-    if !entries
-        .iter()
-        .any(|entry| entry["name"] == "carve.identity")
-    {
-        entries.push(declaration.clone());
-    }
+    matched
+        .into_iter()
+        .filter_map(|(old_path, new_path)| {
+            old.pointer(&old_path)?
+                .get("id")
+                .map(|id| (new_path, id.clone()))
+        })
+        .collect()
 }
 
 /// Copy only ids of uniquely matched nodes; unmatched nodes remain without a host id.
@@ -467,29 +452,13 @@ pub(crate) fn carry(
     after: &str,
     initial: bool,
 ) {
-    let Some(declaration) = old["extensions"].as_array().and_then(|entries| {
-        entries
-            .iter()
-            .find(|entry| entry["name"] == "carve.identity" && entry["version"] == "1")
-    }) else {
-        return;
-    };
     let ids = host_ids(
         old,
         matched_paths(old, new, changes, before, after, initial),
     );
-    if ids.is_empty() {
-        return;
-    }
-    declare(new, declaration);
-    for (path, identity) in ids {
+    for (path, id) in ids {
         if let Some(node) = new.pointer_mut(&path).and_then(Value::as_object_mut) {
-            let data = node
-                .entry("data")
-                .or_insert_with(|| Value::Object(Map::default()));
-            if let Some(fields) = data.as_object_mut() {
-                fields.insert("carve.identity".to_string(), identity);
-            }
+            node.insert("id".to_string(), id);
         }
     }
 }

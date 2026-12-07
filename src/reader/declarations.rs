@@ -30,17 +30,8 @@ pub(super) fn extension_names_with(
                 "unknown required extension",
             ));
         }
-        if name == "carve.identity"
-            && decl["version"] == "1"
-            && (decl["required"] != false
-                || decl["slots"]
-                    .as_array()
-                    .is_none_or(|slots| !slots.is_empty()))
-        {
-            return Err(reader(
-                "/extensions",
-                "carve.identity version 1 must be optional and have no slots",
-            ));
+        if name == "carve.identity" {
+            return Err(reader("/extensions", "carve.identity is retired in AST 3.0"));
         }
         if name == "carve.range"
             && decl["version"] == "1"

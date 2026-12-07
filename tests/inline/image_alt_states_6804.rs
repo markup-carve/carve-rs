@@ -130,7 +130,7 @@ fn c2_h_080_render_import_render_keeps_each_state() {
         let node = import(html);
         assert_eq!(node, parse_json(image), "{html}");
         let tree = format!(
-            r#"{{"type":"document","astVersion":"2.0","children":[{{"type":"paragraph","children":[{image}]}}]}}"#
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{image}]}}]}}"#
         );
         let rendered =
             api::render_tree(&api::decode_tree(&tree).unwrap(), &Options::default()).unwrap();

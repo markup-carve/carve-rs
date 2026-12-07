@@ -39,7 +39,7 @@ fn superscript_with_escaped_carets_and_braces_round_trips() {
 
 #[test]
 fn glued_span_loss_names_the_missing_child() {
-    let input = json!({"type":"document","astVersion":"2.0","children":[{"type":"line_block","children":[{"type":"line","children":[{"type":"emphasis","children":[{"type":"math","display":false,"value":"."},{"type":"code","value":"c"}]}]}]}]});
+    let input = json!({"type":"document","astVersion":"3.0","children":[{"type":"line_block","children":[{"type":"line","children":[{"type":"emphasis","children":[{"type":"math","display":false,"value":"."},{"type":"code","value":"c"}]}]}]}]});
     let tree = api::decode_tree(&input.to_string()).unwrap();
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
@@ -66,7 +66,7 @@ fn glued_span_loss_names_the_missing_child() {
 
 #[test]
 fn glued_span_loss_in_a_paragraph_names_the_missing_child() {
-    let input = json!({"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"emphasis","children":[{"type":"math","display":false,"value":"."},{"type":"code","value":"c"}]}]}]});
+    let input = json!({"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"emphasis","children":[{"type":"math","display":false,"value":"."},{"type":"code","value":"c"}]}]}]});
     let tree = api::decode_tree(&input.to_string()).unwrap();
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())

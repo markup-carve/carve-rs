@@ -38,7 +38,7 @@ fn role_shape_accepts_invisible_children_on_either_side() {
         for _ in 0..i / 4 % 4 {
             children.push(json!({"type":"soft_break"}));
         }
-        let tree = json!({"type":"document","astVersion":"2.0","children":[
+        let tree = json!({"type":"document","astVersion":"3.0","children":[
             {"type":"paragraph","role":kind,"children":children}
         ]});
         api::decode_tree(&tree.to_string()).unwrap_or_else(|e| panic!("variant {i}: {e}"));
@@ -52,7 +52,7 @@ fn role_shape_rejects_multiple_images_and_unrelated_text() {
         json!([{"type":"comment","form":"braced","value":""},
                {"type":"text","value":"x"},{"type":"image","src":"x"}]),
     ] {
-        let tree = json!({"type":"document","astVersion":"2.0","children":[
+        let tree = json!({"type":"document","astVersion":"3.0","children":[
             {"type":"paragraph","role":"image","children":children}
         ]});
         assert!(api::decode_tree(&tree.to_string()).is_err());

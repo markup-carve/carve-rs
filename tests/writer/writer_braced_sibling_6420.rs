@@ -5,7 +5,7 @@ use carve::api::{self, Carve, Options, WriteOptions};
 use serde_json::{Value, json};
 
 fn write(children: &[Value]) -> String {
-    let tree = json!({ "type": "document", "astVersion": "2.0",
+    let tree = json!({ "type": "document", "astVersion": "3.0",
         "children": [{ "type": "paragraph", "children": children }] });
     let tree = api::decode_tree(&tree.to_string()).expect("a valid tree");
     let out = Carve::new()

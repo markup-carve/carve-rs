@@ -140,7 +140,7 @@ fn inserted_sibling_keeps_survivors_and_deep_tree_is_readable() {
     for _ in 0..130 {
         node = serde_json::json!({"type":"block_quote","children":[node]});
     }
-    let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":[node]});
+    let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[node]});
     let deep = api::decode_tree(&tree.to_string()).unwrap();
     assert!(summarize_tree_changes(&deep, &deep).unwrap().is_empty());
 }
@@ -148,11 +148,10 @@ fn inserted_sibling_keeps_survivors_and_deep_tree_is_readable() {
 #[test]
 fn host_identified_sibling_swap_reports_moves() {
     let wrap = |first: (&str, &str), second: (&str, &str)| {
-        serde_json::json!({"type":"document","astVersion":"2.0",
-        "extensions":[{"name":"carve.identity","version":"1","required":false,"slots":[]}],
+        serde_json::json!({"type":"document","astVersion":"3.0",
         "children":[
-            {"type":"paragraph","data":{"carve.identity":{"id":first.0}},"children":[{"type":"text","value":first.1}]},
-            {"type":"paragraph","data":{"carve.identity":{"id":second.0}},"children":[{"type":"text","value":second.1}]}
+            {"type":"paragraph","id":first.0,"children":[{"type":"text","value":first.1}]},
+            {"type":"paragraph","id":second.0,"children":[{"type":"text","value":second.1}]}
         ]})
     };
     let before = api::decode_tree(&wrap(("a", "A"), ("b", "B")).to_string()).unwrap();
@@ -174,14 +173,13 @@ fn identified_swap_with_addition_and_changed_id() {
             .iter()
             .map(|(id, text)| {
                 serde_json::json!({
-                    "type":"paragraph", "data":{"carve.identity":{"id":id}},
+                    "type":"paragraph", "id":id,
                     "children":[{"type":"text","value":text}]
                 })
             })
             .collect();
-        let value = serde_json::json!({"type":"document","astVersion":"2.0",
-            "extensions":[{"name":"carve.identity","version":"1","required":false,"slots":[]}],
-            "children":children});
+        let value = serde_json::json!({"type":"document","astVersion":"3.0",
+                "children":children});
         api::decode_tree(&value.to_string()).unwrap()
     };
     let before = decode(&[("a", "A"), ("b", "B")]);
@@ -255,12 +253,12 @@ fn source_segments_are_ignored_but_extension_data_is_not() {
 
 #[test]
 fn identified_node_crosses_unidentified_sibling() {
-    let identified = serde_json::json!({"type":"paragraph","data":{"carve.identity":{"id":"a"}},"children":[{"type":"text","value":"A"}]});
+    let identified =
+        serde_json::json!({"type":"paragraph","id":"a","children":[{"type":"text","value":"A"}]});
     let plain =
         serde_json::json!({"type":"paragraph","children":[{"type":"text","value":"plain"}]});
     let wrap = |children| {
-        serde_json::json!({"type":"document","astVersion":"2.0",
-        "extensions":[{"name":"carve.identity","version":"1","required":false,"slots":[]}],
+        serde_json::json!({"type":"document","astVersion":"3.0",
         "children":children})
     };
     let before =
@@ -286,7 +284,7 @@ fn replacement_shift_preserves_survivor_and_data_array_is_field_change() {
             .any(|change| change.path == "/children/1" && change.kind == TreeChangeKind::Removed),
         "{changes:?}"
     );
-    let tree = serde_json::json!({"type":"document","astVersion":"2.0",
+    let tree = serde_json::json!({"type":"document","astVersion":"3.0",
         "extensions":[{"name":"ex.opaque","version":"1","required":false,"slots":[]}],
         "children":[{"type":"paragraph","data":{"ex.opaque":{"items":[1,2]}},
             "children":[{"type":"text","value":"a"}]}]});
@@ -323,12 +321,11 @@ fn cross_parent_move_is_reported_when_parents_swap_places() {
             .iter()
             .map(|text| serde_json::json!({"type":"paragraph","children":[{"type":"text","value":text}]}))
             .collect();
-        serde_json::json!({"type":"block_quote","data":{"carve.identity":{"id":id}},"children":children})
+        serde_json::json!({"type":"block_quote","id":id,"children":children})
     };
     let wrap = |children| {
-        let value = serde_json::json!({"type":"document","astVersion":"2.0",
-            "extensions":[{"name":"carve.identity","version":"1","required":false,"slots":[]}],
-            "children":children});
+        let value = serde_json::json!({"type":"document","astVersion":"3.0",
+                "children":children});
         api::decode_tree(&value.to_string()).unwrap()
     };
     let before = wrap(vec![quote("q0", &["a"]), quote("q1", &["b"])]);

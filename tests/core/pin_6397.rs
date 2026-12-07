@@ -58,7 +58,7 @@ fn typed_opener_paragraph_below_a_lazy_footnote_or_description_is_unspellable() 
         ]}));
     }
     for container in containers {
-        let tree = json!({"type": "document", "astVersion": "2.0",
+        let tree = json!({"type": "document", "astVersion": "3.0",
             "children": [container, opener_paragraph()]});
         let r = reply(&json!({"call": "write", "tree": tree}));
         if container["type"] == "definition_list" {

@@ -39,7 +39,7 @@ fn code_payload_fence_lookalikes_do_not_end_the_fence_7104() {
 #[test]
 fn tab_indented_backticks_stay_in_code_payload_7104() {
     let tree = api::decode_tree(
-        r#"{"type":"document","astVersion":"2.0","children":[{"type":"code_block","value":"a\n\t```\n\n\n\nb\n"}]}"#,
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"code_block","value":"a\n\t```\n\n\n\nb\n"}]}"#,
     )
     .unwrap();
     let output = export::to_markdown(&tree, &ExportOptions::default())
@@ -103,7 +103,7 @@ fn lone_underscores_are_bare_7072() {
 #[test]
 fn adjacent_text_nodes_do_not_pair_bare_underscores_7072() {
     let tree = api::decode_tree(
-        r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a _"},{"type":"text","value":"b_"}]}]}"#,
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a _"},{"type":"text","value":"b_"}]}]}"#,
     )
     .unwrap();
     assert_eq!(
@@ -122,7 +122,7 @@ fn literal_underscores_do_not_pair_across_a_deletion_7072() {
 #[test]
 fn literal_underscores_do_not_pair_through_a_span_7072() {
     let tree = api::decode_tree(
-        r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"text","value":"_a"},{"type":"span","children":[{"type":"text","value":"b_"}]}]}]}"#,
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"_a"},{"type":"span","children":[{"type":"text","value":"b_"}]}]}]}"#,
     )
     .unwrap();
     assert_eq!(
@@ -160,7 +160,7 @@ fn deletion_keeps_its_element_where_tildes_cannot_pair_7097() {
 fn tilde_fence_separates_a_tilde_language_7112() {
     // Port of carve-js 0.1.17 test/markdown-fence-info-backticks.test.ts.
     let tree = api::decode_tree(
-        r#"{"type":"document","astVersion":"2.0","children":[{"type":"code_block","syntax":"~x","title":[{"type":"text","value":"a`b"}],"value":"body\n"},{"type":"paragraph","children":[{"type":"text","value":"after"}]}]}"#,
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"code_block","syntax":"~x","title":[{"type":"text","value":"a`b"}],"value":"body\n"},{"type":"paragraph","children":[{"type":"text","value":"after"}]}]}"#,
     )
     .unwrap();
     assert_eq!(
@@ -392,7 +392,7 @@ fn cli_loss_report_counts_capped_include_causes_5021() {
 #[test]
 fn unspellable_inline_drops_its_attributes_7083() {
     // Port of carve-grammars v0.1.24 tests/interchange-nodes-test.js.
-    let source = r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"small_caps","attrs":{"id":"agency","classes":["org"]},"children":[{"type":"text","value":"nasa"}]}]}]}"#;
+    let source = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"small_caps","attrs":{"id":"agency","classes":["org"]},"children":[{"type":"text","value":"nasa"}]}]}]}"#;
     let tree = api::decode_tree(source).unwrap();
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
@@ -405,7 +405,7 @@ fn unspellable_inline_drops_its_attributes_7083() {
 #[test]
 fn nested_unspellable_inline_and_ruby_drop_only_their_own_attributes_7083() {
     // Additional shapes from carve-grammars v0.1.24 tests/interchange-nodes-test.js.
-    let nested = r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"span","attrs":{"id":"outer"},"children":[{"type":"small_caps","attrs":{"id":"inner"},"children":[{"type":"text","value":"word"}]}]}]}]}"#;
+    let nested = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"span","attrs":{"id":"outer"},"children":[{"type":"small_caps","attrs":{"id":"inner"},"children":[{"type":"text","value":"word"}]}]}]}]}"#;
     let tree = api::decode_tree(nested).unwrap();
     assert_eq!(
         Carve::new()
@@ -415,7 +415,7 @@ fn nested_unspellable_inline_and_ruby_drop_only_their_own_attributes_7083() {
         "[word]{#outer}\n"
     );
 
-    let ruby = r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"ruby","attrs":{"classes":["furigana"]},"pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"a"}],"annotation":[{"type":"text","value":"b"}]}]}]}]}"#;
+    let ruby = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"ruby","attrs":{"classes":["furigana"]},"pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"a"}],"annotation":[{"type":"text","value":"b"}]}]}]}]}"#;
     let tree = api::decode_tree(ruby).unwrap();
     assert_eq!(
         Carve::new()
@@ -500,7 +500,7 @@ fn check_text_variants(i: usize, word: &str) {
     assert_eq!(md(&code), code, "code fence lookalike {i}");
 
     let tree = api::decode_tree(&format!(
-        r#"{{"type":"document","astVersion":"2.0","children":[{{"type":"code_block","value":"{word}\n\t```\n\n\n\nend\n"}}]}}"#
+        r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"code_block","value":"{word}\n\t```\n\n\n\nend\n"}}]}}"#
     ))
     .unwrap();
     let output = export::to_markdown(&tree, &ExportOptions::default())
@@ -526,7 +526,7 @@ fn check_text_variants(i: usize, word: &str) {
     assert_eq!(md(&source), source, "lone underscore {i}");
 
     let source = format!(
-        r#"{{"type":"document","astVersion":"2.0","children":[{{"type":"paragraph","children":[{{"type":"text","value":"{word} _"}},{{"type":"text","value":"b_"}}]}}]}}"#
+        r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{{"type":"text","value":"{word} _"}},{{"type":"text","value":"b_"}}]}}]}}"#
     );
     let tree = api::decode_tree(&source).unwrap();
     assert_eq!(
@@ -617,7 +617,7 @@ fn check_structure_variants(i: usize, word: &str, include_opts: &Options) {
     );
 
     let source = format!(
-        r#"{{"type":"document","astVersion":"2.0","children":[{{"type":"code_block","syntax":"~{word}","title":[{{"type":"text","value":"a`b"}}],"value":"body\n"}}]}}"#
+        r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"code_block","syntax":"~{word}","title":[{{"type":"text","value":"a`b"}}],"value":"body\n"}}]}}"#
     );
     let tree = api::decode_tree(&source).unwrap();
     assert_eq!(
@@ -629,7 +629,7 @@ fn check_structure_variants(i: usize, word: &str, include_opts: &Options) {
     );
 
     let source = format!(
-        r#"{{"type":"document","astVersion":"2.0","children":[{{"type":"paragraph","children":[{{"type":"small_caps","attrs":{{"id":"{word}"}},"children":[{{"type":"text","value":"nasa"}}]}}]}}]}}"#
+        r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{{"type":"small_caps","attrs":{{"id":"{word}"}},"children":[{{"type":"text","value":"nasa"}}]}}]}}]}}"#
     );
     let tree = api::decode_tree(&source).unwrap();
     assert_eq!(

@@ -1,6 +1,6 @@
 //! C2-A-224 and C2-A-225: declared host ids belong to tree nodes, in slot order.
 
-use super::{TreeError, reader, schema};
+use super::{TreeError, reader};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -12,41 +12,17 @@ fn slots() -> &'static Value {
     })
 }
 
-pub(super) fn check_value(value: &Value, path: &str) -> Result<(), TreeError> {
-    let Some(fields) = value.as_object() else {
-        return Err(schema(path, "identity value is not an object"));
-    };
-    for key in fields.keys() {
-        if key != "id" {
-            return Err(schema(&format!("{path}/{key}"), "unknown identity field"));
-        }
-    }
-    let Some(id) = fields.get("id").and_then(Value::as_str) else {
-        return Err(schema(&format!("{path}/id"), "identity id is not a string"));
-    };
-    if id.is_empty() {
-        return Err(schema(&format!("{path}/id"), "identity id is empty"));
-    }
-    Ok(())
-}
-
 pub(super) fn check(root: &Value, declarations: &HashMap<String, Value>) -> Result<(), TreeError> {
-    if declarations
-        .get("carve.identity")
-        .is_none_or(|d| d["version"] != "1")
-    {
-        return Ok(());
-    }
     let mut seen = HashSet::new();
     let mut pending = vec![(root, String::new())];
     while let Some((node, path)) = pending.pop() {
         if let Some(id) = node
-            .pointer("/data/carve.identity/id")
+            .get("id")
             .and_then(Value::as_str)
             && !seen.insert(id)
         {
             return Err(reader(
-                &format!("{path}/data/carve.identity/id"),
+                &format!("{path}/id"),
                 "duplicate node identity",
             ));
         }

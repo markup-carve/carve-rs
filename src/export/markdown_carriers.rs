@@ -35,7 +35,7 @@ pub(super) fn markers(node: &Value, depth: usize) -> Option<Markers> {
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     bodyless.insert("children".into(), json!([]));
-    let doc = json!({"type": "document", "astVersion": "2.0", "children": [bodyless]});
+    let doc = json!({"type": "document", "astVersion": "3.0", "children": [bodyless]});
     let (source, losses) = crate::write::write_value(&doc, &crate::write::Settings::default());
     if crate::write::has_loss(&losses) {
         return None;

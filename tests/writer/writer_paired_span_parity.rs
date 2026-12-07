@@ -4,7 +4,7 @@ use serde_json::json;
 fn supplied(children: &serde_json::Value, expected: &str) {
     let value = json!({
         "type": "document",
-        "astVersion": "2.0",
+        "astVersion": "3.0",
         "children": [{"type": "paragraph", "children": children}]
     });
     let tree = api::decode_tree(&value.to_string()).unwrap();

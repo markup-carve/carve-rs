@@ -486,7 +486,7 @@ mod plain_table_certificate_test {
             ..Table::default()
         }));
         let doc = Document {
-            ast_version: "2.0",
+            ast_version: "3.0",
             children: arena.one(table),
             ..Document::default()
         };
@@ -3340,7 +3340,7 @@ mod break_after_break_test {
 
     #[test]
     fn note_tree_reports_each_lost_soft_break() {
-        let doc = json!({"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":inlines(3, "soft_break")}]});
+        let doc = json!({"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":inlines(3, "soft_break")}]});
         let (out, entries) = write_value(&doc, &Settings::default());
         assert_eq!(out, "Note\n\n\nA note.\n");
         let got: Vec<_> = entries

@@ -16,7 +16,7 @@ fn load(name: &str) -> Value {
 
 #[test]
 fn c2_a_044_reader_replaces_nul_in_ingested_strings() {
-    let json = r#"{"type":"document","astVersion":"2.0","children":[
+    let json = r#"{"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[{"type":"text","value":"a\u0000b"}]}
     ]}"#;
     let read = read_tree_json(json).expect("tree");
@@ -26,17 +26,17 @@ fn c2_a_044_reader_replaces_nul_in_ingested_strings() {
 
 #[test]
 fn c2_a_044_public_decoder_and_writer_see_the_replacement() {
-    let json = r#"{"type":"document","astVersion":"2.0","children":[
+    let json = r#"{"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[{"type":"text","value":"a\u0000b"}]}
     ]}"#;
     let tree = carve::api::decode_tree(json).expect("tree");
     let encoded: Value = serde_json::from_str(&carve::api::encode_tree(&tree)).expect("JSON");
     assert_eq!(encoded["children"][0]["children"][0]["value"], "a\u{fffd}b");
-    let envelope = format!(r#"{{"astVersion":"2.0","document":{json}}}"#);
+    let envelope = format!(r#"{{"astVersion":"3.0","document":{json}}}"#);
     let tree = carve::api::decode_tree(&envelope).expect("envelope");
     let encoded: Value = serde_json::from_str(&carve::api::encode_tree(&tree)).expect("JSON");
     assert_eq!(encoded["children"][0]["children"][0]["value"], "a\u{fffd}b");
-    let xref = r#"{"type":"document","astVersion":"2.0","stages":["referenceResolution","tableAlignment"],
+    let xref = r#"{"type":"document","astVersion":"3.0","stages":["referenceResolution","tableAlignment"],
         "children":[{"type":"paragraph","children":[{"type":"xref","namespace":"heading","key":"a\u0000b"}]}]}"#;
     let written = carve::api::Carve::default()
         .write(
@@ -98,14 +98,14 @@ fn c2_a_132_metadata_depth_bound() {
         metadata = serde_json::json!({"kind":"list","value":[metadata]});
     }
     let accepted = serde_json::json!({
-        "type":"document", "astVersion":"2.0", "children":[],
+        "type":"document", "astVersion":"3.0", "children":[],
         "metadata":{"fields":{"deep":metadata}}
     });
     assert!(read_tree_value(accepted.clone()).is_ok());
     let metadata =
         serde_json::json!({"kind":"list","value":[accepted["metadata"]["fields"]["deep"].clone()]});
     let tree = serde_json::json!({
-        "type":"document", "astVersion":"2.0", "children":[],
+        "type":"document", "astVersion":"3.0", "children":[],
         "metadata":{"fields":{"deep":metadata}}
     });
     assert!(matches!(
@@ -173,7 +173,7 @@ fn c2_a_170_imported_corpus_trees_pass_the_reader() {
         let Some(children) = entry["expected"]["children"].as_array() else {
             continue;
         };
-        let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":children});
+        let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":children});
         let result = read_tree_value(tree);
         gate.check(entry["id"].as_str().unwrap_or(""), result.is_ok(), || {
             format!("{:?}", result.err())
@@ -263,7 +263,7 @@ fn c2_a_018_unknown_type_is_refused_without_recursive_schema_search() {
     for _ in 0..20 {
         child = serde_json::json!({"type":"unknown","children":[child]});
     }
-    let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":[child]});
+    let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[child]});
     assert!(matches!(
         read_tree_value(tree),
         Err(TreeError::Schema { .. })
@@ -272,7 +272,7 @@ fn c2_a_018_unknown_type_is_refused_without_recursive_schema_search() {
 
 #[test]
 fn c2_a_181_reversed_column_range_is_refused() {
-    let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":[
+    let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[
         {"type":"include","path":"a.crv","options":{"cols":"5-2"}}
     ]});
     assert!(matches!(
@@ -283,8 +283,8 @@ fn c2_a_181_reversed_column_range_is_refused() {
 
 #[test]
 fn c2_a_188_envelope_schema_and_round_trip() {
-    let tree = serde_json::json!({"astVersion":"2.0","document":{
-        "type":"document","astVersion":"2.0","children":[]
+    let tree = serde_json::json!({"astVersion":"3.0","document":{
+        "type":"document","astVersion":"3.0","children":[]
     },"extensions":[]});
     let read = read_tree_value(tree.clone()).expect("envelope");
     assert_eq!(
@@ -329,7 +329,7 @@ fn c2_a_171_accepts_parser_tree_at_the_block_limit() {
 
 #[test]
 fn c2_a_171_accepts_included_files_at_their_own_block_limits() {
-    let mut text = String::from("{\"type\":\"document\",\"astVersion\":\"2.0\",\"children\":[");
+    let mut text = String::from("{\"type\":\"document\",\"astVersion\":\"3.0\",\"children\":[");
     for _ in 0..200 {
         text.push_str("{\"type\":\"block_quote\",\"children\":[");
     }
@@ -358,7 +358,7 @@ fn c2_a_171_accepts_included_files_at_their_own_block_limits() {
 
 #[test]
 fn c2_a_018_known_required_extension_is_accepted() {
-    let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":[],"extensions":[
+    let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[],"extensions":[
         {"name":"carve.tabs","version":"1","required":true,"slots":["tabs"]}
     ]});
     assert!(read_tree_value(tree).is_ok());
@@ -366,7 +366,7 @@ fn c2_a_018_known_required_extension_is_accepted() {
 
 #[test]
 fn c2_a_170_all_of_checks_extension_slot_item_name() {
-    let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":[{
+    let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[{
         "type":"block_extension","name":"carve.tabs","version":"1","children":[],"fallback":[],
         "slots":{"tabs":[{"type":"block_extension","name":"org.example.other","version":"1",
             "children":[],"fallback":[]}]}

@@ -7,7 +7,7 @@ fn call(request: &Value) -> Value {
 #[test]
 fn supplied_tree_losses_name_the_node_and_destination_field() {
     let tree = json!({
-        "type":"document", "astVersion":"2.0",
+        "type":"document", "astVersion":"3.0",
         "extensions":[{"name":"ex.box","version":"1","required":false,"slots":[]}],
         "children":[{"type":"block_extension","name":"ex.box","version":"1",
             "children":[],"fallback":[{"type":"paragraph","children":[
@@ -26,7 +26,7 @@ fn supplied_tree_losses_name_the_node_and_destination_field() {
 #[test]
 fn denied_attribute_does_not_steal_a_later_link_path() {
     let tree = json!({
-        "type":"document", "astVersion":"2.0", "children":[
+        "type":"document", "astVersion":"3.0", "children":[
             {"type":"paragraph","attrs":{"keyValues":[["ping","https://x.test"]]},
                 "children":[{"type":"link","href":"https://y.test",
                     "children":[{"type":"text","value":"a"}]}]}
@@ -47,7 +47,7 @@ fn denied_attribute_does_not_steal_a_later_link_path() {
 
 #[test]
 fn denied_link_in_admonition_title_keeps_its_slot_path() {
-    let tree = json!({"type":"document","astVersion":"2.0","children":[
+    let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"admonition","kind":"note","children":[],"title":[
             {"type":"link","href":"javascript:x","children":[{"type":"text","value":"a"}]}
         ]}
@@ -65,7 +65,7 @@ fn denied_link_in_admonition_title_keeps_its_slot_path() {
 
 #[test]
 fn denied_link_in_caption_keeps_its_singular_slot_path() {
-    let tree = json!({"type":"document","astVersion":"2.0","children":[
+    let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","role":"image","children":[{"type":"image","src":"a.png","alt":"a"}],
             "caption":{"type":"caption","children":[{"type":"paragraph","children":[
                 {"type":"link","href":"javascript:x","children":[{"type":"text","value":"b"}]}
@@ -116,7 +116,7 @@ fn tabs_wrapper_replaces_generated_role_without_case_sensitivity() {
 
 #[test]
 fn writer_loss_messages_use_the_catalog_template() {
-    let tree = json!({"type":"document","astVersion":"2.0","children":[
+    let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","role":"image","children":[{"type":"image","src":"i.png","decorative":false,"alt":"a"}]}
     ]});
     let reply = call(&json!({"call":"writeWithDiagnostics","tree":tree}));
@@ -138,7 +138,7 @@ fn writer_loss_messages_use_the_catalog_template() {
 
 #[test]
 fn source_only_write_error_carries_loss_diagnostics() {
-    let tree = json!({"type":"document","astVersion":"2.0","children":[
+    let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","role":"image","children":[
             {"type":"image","src":"i.png","decorative":false,"alt":"a"}
         ]}

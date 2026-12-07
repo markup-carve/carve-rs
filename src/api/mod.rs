@@ -179,7 +179,7 @@ mod imported_tree_tests {
             for children in invalid_children {
                 let value = serde_json::json!({
                     "type": "document",
-                    "astVersion": "2.0",
+                    "astVersion": "3.0",
                     "children": children
                 });
                 let result = Tree::trusted_imported_value(value.into());

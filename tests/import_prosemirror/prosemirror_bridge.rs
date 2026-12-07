@@ -766,7 +766,7 @@ fn code_blocks_keep_their_trailing_newlines() {
     for length in 1..=64usize {
         for newlines in 0..=3 {
             let value = "a".repeat(length) + &"\n".repeat(newlines);
-            let tree = json!({"type": "document", "astVersion": "2.0", "children": [{"type": "code_block", "value": value}]});
+            let tree = json!({"type": "document", "astVersion": "3.0", "children": [{"type": "code_block", "value": value}]});
             let doc = to_prosemirror(&tree_of(&tree)).expect("render");
             let back =
                 prosemirror_tree_value(&doc.doc, &ProseMirrorOptions::default()).expect("save");

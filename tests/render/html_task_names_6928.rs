@@ -22,7 +22,7 @@ fn code_titles_and_direct_paragraph_captions_name_the_task() {
 #[test]
 fn declared_extension_body_names_a_textless_task() {
     let tree = json!({
-        "type": "document", "astVersion": "2.0",
+        "type": "document", "astVersion": "3.0",
         "extensions": [{"name": "ex.box", "version": "1", "required": false, "slots": ["body"]}],
         "children": [{
             "type": "list", "marker": {"kind": "bullet", "char": "-"}, "spacing": "tight",

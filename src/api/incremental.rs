@@ -271,7 +271,7 @@ pub fn parse_snapshot_with_identity(
 }
 
 /// Starts an editor parse with a validated prior tree for the same source.
-/// Host supplied `carve.identity` ids survive at matching node paths, and
+/// Host supplied core `id` fields survive at matching node paths, and
 /// later [`reparse`] calls carry them through uniquely matched nodes.
 ///
 /// # Errors
@@ -297,15 +297,10 @@ fn document_from_value(mut value: Value) -> Result<Document, IncrementalParseErr
 }
 
 fn has_host_identity(document: &Document) -> bool {
-    document
-        .extensions
-        .as_ref()
-        .and_then(Value::as_array)
-        .is_some_and(|entries| {
-            entries
-                .iter()
-                .any(|entry| entry["name"] == "carve.identity" && entry["version"] == "1")
-        })
+    let Ok(value) = tree_value(document) else {
+        return false;
+    };
+    host_identity::has_ids(&value)
 }
 
 fn carry_host_identity(
@@ -706,10 +701,7 @@ fn retain_identity(
         .nodes
         .iter()
         .filter_map(|entry| {
-            let host_id = old_tree
-                .pointer(&entry.path)?
-                .pointer("/data/carve.identity/id")?
-                .as_str()?;
+            let host_id = old_tree.pointer(&entry.path)?.get("id")?.as_str()?;
             Some((host_id.to_string(), entry.id.clone()))
         })
         .collect();
@@ -736,7 +728,7 @@ fn retain_identity(
                     node.span.is_none().then_some(())?;
                     fresh_tree
                         .pointer(&node.path)
-                        .and_then(|value| value.pointer("/data/carve.identity/id"))
+                        .and_then(|value| value.get("id"))
                         .and_then(Value::as_str)
                         .and_then(|id| host_ids.remove(id))
                 })

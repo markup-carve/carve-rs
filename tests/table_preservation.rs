@@ -159,7 +159,7 @@ fn json_call_keeps_render_options_and_strict_report() {
     assert!(response.get("error").is_none(), "{response}");
     assert!(response["ok"]["output"].as_str().unwrap().contains("--"));
     let response: serde_json::Value = serde_json::from_str(&api::json::call(
-        r#"{"call":"assessTablePreservation","target":"plain","tree":{"type":"document","astVersion":"2.0","children":[{"type":"table","columns":[{"type":"table_column","width":0.25}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"x"}]}]}]}]}]}]},"options":{"strictPreservation":true,"maxDiagnostics":0}}"#,
+        r#"{"call":"assessTablePreservation","target":"plain","tree":{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column","width":0.25}],"children":[{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"x"}]}]}]}]}]}]},"options":{"strictPreservation":true,"maxDiagnostics":0}}"#,
     )).unwrap();
     assert_eq!(response["error"]["name"], "CarvePreservationError");
     assert!(
@@ -179,7 +179,7 @@ fn tables_inside_extension_slots_are_assessed() {
     let parsed = api::parse("|= H |\n| x |\n", &Options::default()).unwrap();
     let value: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     let tree = serde_json::json!({
-        "type": "document", "astVersion": "2.0",
+        "type": "document", "astVersion": "3.0",
         "extensions": [{"name": "ex.box", "version": "1", "required": false, "slots": ["body"]}],
         "children": [{"type": "block_extension", "name": "ex.box", "version": "1",
             "children": [], "slots": {"body": [value["children"][0].clone()]}, "fallback": []}]
@@ -338,7 +338,7 @@ fn spanned_table(
     };
     let tree = serde_json::json!({
         "type": "document",
-        "astVersion": "2.0",
+        "astVersion": "3.0",
         "children": [{
             "type": "table",
             "columns": [{"type": "table_column"}, {"type": "table_column"}],

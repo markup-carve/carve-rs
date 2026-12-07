@@ -175,7 +175,7 @@ fn claimed_fence_keeps_caption_language_and_direction_on_figure() {
 #[test]
 fn profile_degrades_other_extensions_from_their_children() {
     let tree = api::decode_tree(
-        &json!({"type":"document","astVersion":"2.0",
+        &json!({"type":"document","astVersion":"3.0",
             "extensions":[{"name":"sample.custom","version":"1","required":false,"slots":[]}],
             "children":[{"type":"block_extension","name":"sample.custom","version":"1",
                 "children":[{"type":"paragraph","children":[{"type":"text","value":"Semantic"}]}],

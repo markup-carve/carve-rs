@@ -33,7 +33,7 @@ fn c2_a_135_c2_a_134_renderer_resolves_supplied_results() {
 #[test]
 fn c2_h_009_c2_h_013_direction_field_replaces_key() {
     let json = concat!(
-        r#"{"type":"document","astVersion":"2.0","children":["#,
+        r#"{"type":"document","astVersion":"3.0","children":["#,
         r#"{"type":"paragraph","dir":"rtl","attrs":{"keyValues":[["dir","ltr"]]},"#,
         r#""children":[{"type":"text","value":"x"}]}]}"#
     );
@@ -46,7 +46,7 @@ fn c2_h_009_c2_h_013_direction_field_replaces_key() {
 
 #[test]
 fn c2_h_009_inline_direction_follows_language() {
-    let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":[
+    let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[{"type":"span","lang":"de","dir":"rtl","children":[
             {"type":"text","value":"x"}
         ]}]}
@@ -124,7 +124,7 @@ fn c2_n_074_c2_a_025_copied_include_caption_note_is_numbered() {
 #[test]
 fn c2_h_200_cell_blocks_use_row_relative_indentation() {
     let json = serde_json::json!({
-        "type":"document","astVersion":"2.0","children":[{"type":"table",
+        "type":"document","astVersion":"3.0","children":[{"type":"table",
         "columns":[{"type":"table_column"}],"children":[{"type":"table_body","children":[
             {"type":"table_row","children":[
                 {"type":"table_cell","header":false,"children":[
@@ -149,7 +149,7 @@ fn c2_h_200_cell_blocks_use_row_relative_indentation() {
 }
 
 fn table_with_one_cell(children: &[serde_json::Value]) -> serde_json::Value {
-    serde_json::json!({"type":"document","astVersion":"2.0","children":[{
+    serde_json::json!({"type":"document","astVersion":"3.0","children":[{
         "type":"table","columns":[{"type":"table_column"}],"children":[{
             "type":"table_body","children":[{"type":"table_row","children":[
                 {"type":"table_cell","header":false,"children":children}

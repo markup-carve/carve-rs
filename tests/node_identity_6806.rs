@@ -4,14 +4,13 @@ use serde_json::{Value, json};
 
 fn declared(children: &Value) -> Value {
     json!({
-        "type": "document", "astVersion": "2.0",
-        "extensions": [{"name": "carve.identity", "version": "1", "required": false, "slots": []}],
+        "type": "document", "astVersion": "3.0",
         "children": children
     })
 }
 
 fn paragraph(id: &str, text: &str) -> Value {
-    json!({"type":"paragraph", "data":{"carve.identity":{"id":id}},
+    json!({"type":"paragraph", "id":id,
         "children":[{"type":"text","value":text}]})
 }
 
@@ -27,20 +26,21 @@ fn declared_host_ids_are_validated_in_structural_order() {
         api::decode_tree(&duplicate.to_string())
             .unwrap_err()
             .to_string()
-            .contains("/children/1/data/carve.identity/id")
+            .contains("/children/1/id")
     );
     let mut empty = accepted.clone();
-    empty["children"][0]["data"]["carve.identity"]["id"] = json!("");
+    empty["children"][0]["id"] = json!("");
     assert!(
         api::decode_tree(&empty.to_string())
             .unwrap_err()
             .to_string()
-            .contains("/children/0/data/carve.identity/id")
+            .contains("/children/0/id")
     );
-    let mut wrong_slots = accepted;
-    wrong_slots["extensions"][0]["slots"] = json!(["extra"]);
+    let mut retired = accepted;
+    retired["extensions"] =
+        json!([{"name":"carve.identity","version":"1","required":false,"slots":[]}]);
     assert!(
-        api::decode_tree(&wrong_slots.to_string())
+        api::decode_tree(&retired.to_string())
             .unwrap_err()
             .to_string()
             .contains("/extensions")
@@ -51,11 +51,11 @@ fn declared_host_ids_are_validated_in_structural_order() {
 fn duplicate_id_in_metadata_inline_value_is_refused() {
     let mut tree = declared(&json!([paragraph("dup", "Body.")]));
     tree["metadata"] = json!({"fields":{"extra":{"kind":"inlines","value":[
-        {"type":"text","value":"Meta","data":{"carve.identity":{"id":"dup"}}}
+        {"type":"text","value":"Meta","id":"dup"}
     ]}}});
     let error = api::decode_tree(&tree.to_string()).unwrap_err().to_string();
     assert!(
-        error.contains("/metadata/fields/extra/value/0/data/carve.identity/id"),
+        error.contains("/metadata/fields/extra/value/0/id"),
         "{error}"
     );
 }
@@ -64,29 +64,25 @@ fn duplicate_id_in_metadata_inline_value_is_refused() {
 fn duplicate_id_path_escapes_metadata_field_names() {
     let mut tree = declared(&json!([paragraph("dup", "Body.")]));
     tree["metadata"] = json!({"fields":{"a/b~c":{"kind":"inlines","value":[
-        {"type":"text","value":"Meta","data":{"carve.identity":{"id":"dup"}}}
+        {"type":"text","value":"Meta","id":"dup"}
     ]}}});
     let error = api::decode_tree(&tree.to_string()).unwrap_err().to_string();
     assert!(
-        error.contains("/metadata/fields/a~1b~0c/value/0/data/carve.identity/id"),
+        error.contains("/metadata/fields/a~1b~0c/value/0/id"),
         "{error}"
     );
 }
 
 #[test]
-fn unknown_optional_version_stays_opaque() {
+fn retired_identity_declaration_is_refused_at_any_version() {
     let mut value = declared(&json!([paragraph("p-17", "First.")]));
-    value["extensions"][0]["version"] = json!("2");
-    value["children"][0]["data"]["carve.identity"] = json!({"opaque":12});
-    let tree = api::decode_tree(&value.to_string()).unwrap();
-    let written = Carve::new()
-        .write_with_diagnostics(&tree, &WriteOptions::default())
-        .unwrap();
+    value["extensions"] =
+        json!([{"name":"carve.identity","version":"2","required":false,"slots":[]}]);
     assert!(
-        written
-            .diagnostics
-            .iter()
-            .any(|entry| entry.code == "field-unspellable")
+        api::decode_tree(&value.to_string())
+            .unwrap_err()
+            .to_string()
+            .contains("/extensions")
     );
 }
 
@@ -95,8 +91,7 @@ fn edited_text_does_not_keep_its_session_id_from_a_host_id() {
     let source = "First.";
     let parsed = api::parse(source, &Options::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
-    prior["extensions"] = declared(&json!([]))["extensions"].clone();
-    prior["children"][0]["children"][0]["data"] = json!({"carve.identity":{"id":"text"}});
+    prior["children"][0]["children"][0]["id"] = json!("text");
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let old_id = first
@@ -111,10 +106,7 @@ fn edited_text_does_not_keep_its_session_id_from_a_host_id() {
         .clone();
     let second = reparse(first.snapshot, &[TextChange::new(1..2, "x")]).unwrap();
     let tree = serde_json::to_value(&second.document).unwrap();
-    assert!(
-        tree.pointer("/children/0/children/0/data/carve.identity")
-            .is_none()
-    );
+    assert!(tree.pointer("/children/0/children/0/id").is_none());
     let new_id = &second
         .node_identity
         .unwrap()
@@ -143,7 +135,7 @@ fn patch_keeps_moved_ids_and_refuses_copied_ids() {
     )
     .unwrap();
     let result: Value = serde_json::from_str(&api::encode_tree(&moved)).unwrap();
-    assert_eq!(result["children"][0]["data"]["carve.identity"]["id"], "two");
+    assert_eq!(result["children"][0]["id"], "two");
     assert!(
         api::apply_patch(
             &tree,
@@ -167,7 +159,7 @@ fn host_id_has_no_html_or_writer_output_or_loss() {
         .write_with_diagnostics(&plain, &WriteOptions::default())
         .unwrap();
     assert_eq!(tagged.output, ordinary.output);
-    assert!(tagged.diagnostics.is_empty());
+    assert!(tagged.diagnostics.is_empty(), "{:?}", tagged.diagnostics);
     assert_eq!(
         api::render_tree(&tree, &Options::default()).unwrap(),
         api::render_tree(&plain, &Options::default()).unwrap()
@@ -179,17 +171,13 @@ fn editor_carries_host_id_past_sibling_insertion() {
     let source = "First.\n\nSecond.";
     let parsed = api::parse(source, &Options::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
-    prior["extensions"] = declared(&json!([]))["extensions"].clone();
-    prior["children"][1]["data"] = json!({"carve.identity":{"id":"second"}});
+    prior["children"][1]["id"] = json!("second");
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(first.snapshot, &[TextChange::new(8..8, "New.\n\n")]).unwrap();
     let value = serde_json::to_value(second.document).unwrap();
-    assert_eq!(
-        value["children"][2]["data"]["carve.identity"]["id"],
-        "second"
-    );
-    assert!(value["children"][1].get("data").is_none());
+    assert_eq!(value["children"][2]["id"], "second");
+    assert!(value["children"][1].get("id").is_none());
 }
 
 #[test]
@@ -197,17 +185,13 @@ fn deleting_a_paragraph_keeps_the_survivors_host_id() {
     let source = "First.\n\nSecond.";
     let parsed = api::parse(source, &Options::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
-    prior["extensions"] = declared(&json!([]))["extensions"].clone();
-    prior["children"][0]["data"] = json!({"carve.identity":{"id":"first"}});
-    prior["children"][1]["data"] = json!({"carve.identity":{"id":"second"}});
+    prior["children"][0]["id"] = json!("first");
+    prior["children"][1]["id"] = json!("second");
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(first.snapshot, &[TextChange::new(0..8, "")]).unwrap();
     let value = serde_json::to_value(second.document).unwrap();
-    assert_eq!(
-        value["children"][0]["data"]["carve.identity"]["id"],
-        "second"
-    );
+    assert_eq!(value["children"][0]["id"], "second");
 }
 
 fn edited_identity(
@@ -221,16 +205,12 @@ fn edited_identity(
 ) -> Value {
     let parsed = api::parse(source, &Options::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
-    prior["extensions"] = declared(&json!([]))["extensions"].clone();
-    prior.pointer_mut(path).unwrap()["data"] = json!({"carve.identity":{"id":id}});
+    prior.pointer_mut(path).unwrap()["id"] = json!(id);
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(first.snapshot, &[TextChange::new(at..remove_to, insert)]).unwrap();
     let value = serde_json::to_value(second.document).unwrap();
-    assert_eq!(
-        value.pointer(&format!("{new_path}/data/carve.identity/id")),
-        Some(&json!(id))
-    );
+    assert_eq!(value.pointer(&format!("{new_path}/id")), Some(&json!(id)));
     value
 }
 
@@ -321,8 +301,7 @@ fn editor_keeps_positionless_column_session_id() {
     let source = "|= A |= B |\n| x | y |\n\nAfter.";
     let parsed = api::parse(source, &Options::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
-    prior["extensions"] = declared(&json!([]))["extensions"].clone();
-    prior["children"][0]["columns"][0]["data"] = json!({"carve.identity":{"id":"a"}});
+    prior["children"][0]["columns"][0]["id"] = json!("a");
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let before = first

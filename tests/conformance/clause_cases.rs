@@ -149,7 +149,7 @@ fn c2_b_119_c2_i_094_c2_i_129_writer_spelling() {
     );
     let response: Value = serde_json::from_str(&carve::api::json::call(
         &json!({"call":"writeWithDiagnostics","tree":{
-            "type":"document","astVersion":"2.0","children":[
+            "type":"document","astVersion":"3.0","children":[
                 {"type":"paragraph","children":[{"type":"text","value":":::note"}]}
             ]
         }})

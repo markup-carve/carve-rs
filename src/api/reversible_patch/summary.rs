@@ -178,13 +178,7 @@ impl Summary {
         if !self.identity {
             return None;
         }
-        value
-            .get("data")
-            .filter(|data| data.is_object())
-            .and_then(|data| data.get("carve.identity"))
-            .filter(|identity| identity.is_object())
-            .and_then(|identity| identity.get("id"))
-            .and_then(Value::as_str)
+        value.get("id").and_then(Value::as_str)
     }
 
     fn key(&self, value: &Value) -> String {

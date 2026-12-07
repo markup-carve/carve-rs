@@ -501,7 +501,7 @@ mod typed_branch_depth_test {
         for _ in 0..8 {
             child = serde_json::json!({"type":"superscript", "children":[child]});
         }
-        let doc = serde_json::json!({"type":"document", "astVersion":"2.0", "children":[child]});
+        let doc = serde_json::json!({"type":"document", "astVersion":"3.0", "children":[child]});
         let fallback = Value::Null;
         let definitions = super::super::definitions();
         assert!(definitions.is_ok());

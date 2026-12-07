@@ -8,7 +8,7 @@ fn losses(values: &[&str]) -> Vec<String> {
         .iter()
         .map(|value| json!({"type":"text", "value":value}))
         .collect();
-    let input = json!({"astVersion":"2.0", "type":"document", "children":[{"type":"paragraph", "children":children}]});
+    let input = json!({"astVersion":"3.0", "type":"document", "children":[{"type":"paragraph", "children":children}]});
     let tree = api::decode_tree(&input.to_string()).expect("tree");
     Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
@@ -40,7 +40,7 @@ fn line_break_in_each_joined_text_names_both_values() {
 
 #[test]
 fn later_piece_precedes_a_loss_in_the_next_block() {
-    let input = json!({"astVersion":"2.0", "type":"document", "children":[
+    let input = json!({"astVersion":"3.0", "type":"document", "children":[
         {"type":"paragraph", "children":[{"type":"text", "value":"@line\nb"}, {"type":"text", "value":"@line\nb"}]},
         {"type":"paragraph", "children":[{"type":"text", "value":"@line\nb"}]}
     ]});

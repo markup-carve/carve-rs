@@ -115,7 +115,7 @@ fn declared_tree(names: &[&str], children: &Value) -> Tree {
         .map(|n| json!({"name": n, "version": "1", "required": false, "slots": []}))
         .collect();
     api::decode_tree(
-        &json!({"type": "document", "astVersion": "2.0", "extensions": extensions, "children": children})
+        &json!({"type": "document", "astVersion": "3.0", "extensions": extensions, "children": children})
             .to_string(),
     )
     .unwrap()
@@ -275,7 +275,7 @@ impl Renderer for Broken {
 fn boxed_tree() -> Tree {
     let mut node = block("ex.box", "fallback");
     node["slots"] = json!({"body": [para("*inside*")]});
-    let tree = json!({"type": "document", "astVersion": "2.0",
+    let tree = json!({"type": "document", "astVersion": "3.0",
         "extensions": [{"name": "ex.box", "version": "1", "required": false, "slots": ["body"]}],
         "children": [node]});
     api::decode_tree(&tree.to_string()).unwrap()
@@ -389,7 +389,7 @@ fn call(request: &Value) -> Value {
 
 #[test]
 fn json_host_document_transforms() {
-    let tree = json!({"type": "document", "astVersion": "2.0",
+    let tree = json!({"type": "document", "astVersion": "3.0",
         "extensions": [{"name": "sample.insert", "version": "1", "required": false, "slots": []}],
         "children": [para("A")]});
     let out = call(

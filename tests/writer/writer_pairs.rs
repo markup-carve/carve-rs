@@ -7,7 +7,7 @@ fn invoke(request: &Value) -> Value {
 
 #[test]
 fn paired_brackets_inside_labels_stay_bare() {
-    let tree = json!({"type":"document","astVersion":"2.0","children":[
+    let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[{"type":"link","href":"#x","children":[
             {"type":"span","attrs":{"classes":["c"]},"children":[
                 {"type":"text","value":"[1]"}
@@ -35,7 +35,7 @@ fn bare_text_pairs_take_escaped_openers() {
         ("~é~", "\\~é~\n"),
         ("~a~\u{200d}b~", "\\~a~\u{200d}b~\n"),
     ] {
-        let tree = json!({"type":"document","astVersion":"2.0","children":[
+        let tree = json!({"type":"document","astVersion":"3.0","children":[
             {"type":"paragraph","children":[{"type":"text","value":value}]}]});
         let result = invoke(&json!({"call":"writeWithDiagnostics","tree":tree}));
         assert_eq!(result["ok"]["output"], expected, "{value}");
