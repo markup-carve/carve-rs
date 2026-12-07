@@ -583,6 +583,18 @@ impl<'s> Renderer<'s> {
                     Container::LinkDefinition { .. } => return Ok(()),
                 }
 
+                let mut alt_carrier = String::from("data-carve-djot-alt-carrier");
+                if matches!(c, Container::Image(..)) {
+                    for (name, _) in attrs.unique_pairs() {
+                        if let Some(suffix) = name.strip_prefix("data-carve-djot-alt-carrier")
+                            && suffix.bytes().all(|byte| byte == b'_')
+                        {
+                            while alt_carrier.len() <= name.len() {
+                                alt_carrier.push('_');
+                            }
+                        }
+                    }
+                }
                 let mut id_written = false;
                 let mut class_written = false;
                 for (a, v) in attrs.unique_pairs() {
@@ -590,7 +602,7 @@ impl<'s> Renderer<'s> {
                     // The image's HTML alt spells its Djot description. Keep an
                     // authored alt attribute in a separate import carrier.
                     let name = if matches!(c, Container::Image(..)) && a == "alt" {
-                        "data-carve-djot-alt"
+                        alt_carrier.as_str()
                     } else {
                         a
                     };
@@ -605,9 +617,6 @@ impl<'s> Renderer<'s> {
                         }
                     }
                     v.parts().try_for_each(|part| write_attr(part, out))?;
-                    if a == "alt" && matches!(c, Container::Image(..)) {
-                        out.write_str(r#"" data-carve-djot-alt-carrier=""#)?;
-                    }
                     match a {
                         "class" => {
                             class_written = true;

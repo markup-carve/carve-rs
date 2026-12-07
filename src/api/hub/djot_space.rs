@@ -111,7 +111,18 @@ fn strip(node: &mut Value, marker: &str) {
                 .is_some_and(|ty| {
                     matches!(
                         ty,
-                        "strong" | "emphasis" | "link" | "image" | "span" | "underline" | "delete"
+                        "strong"
+                            | "emphasis"
+                            | "link"
+                            | "image"
+                            | "span"
+                            | "underline"
+                            | "delete"
+                            | "strike"
+                            | "insert"
+                            | "highlight"
+                            | "subscript"
+                            | "superscript"
                     )
                 });
             for (key, value) in fields.iter_mut() {

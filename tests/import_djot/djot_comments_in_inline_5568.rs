@@ -18,6 +18,11 @@ fn comment_inside_emphasis_is_removed() {
 }
 
 #[test]
+fn comment_inside_highlight_does_not_add_an_empty_comment() {
+    assert_eq!(imported("{={% x %} z=}").source, "{= z=}\n");
+}
+
+#[test]
 fn wrapped_attribute_with_comment_reports_dropped_group() {
     let result = imported("{#a\n    b %}\n");
     assert_eq!(result.source, "\n");
