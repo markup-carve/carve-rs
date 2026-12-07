@@ -105,3 +105,57 @@ fn draft_contract_two_shapes_still_migrate() {
         assert_eq!(tree, case["expected"]["tree"], "{id}");
     }
 }
+
+fn wrapped(kind: usize, node: Value) -> Value {
+    match kind % 4 {
+        0 => json!({"type":"block_quote","children":[node]}),
+        1 => json!({"type":"div","children":[node]}),
+        2 => json!({"type":"list","marker":{"kind":"bullet","char":"-"},
+            "spacing":"tight","children":[{"type":"list_item","children":[node]}]}),
+        _ => json!({"type":"admonition","kind":"note","children":[node]}),
+    }
+}
+
+#[test]
+fn core_identity_migration_covers_1024_container_and_sibling_variants() {
+    let sibling = json!({"type":"paragraph","children":[{"type":"text","value":"s"}]});
+    let mut verified = 0;
+    for shape in 0..4 {
+        for depth in 0..4 {
+            for prefix in 0..8 {
+                for suffix in 0..8 {
+                    let mut before = json!({"type":"paragraph",
+                        "data":{"carve.identity":{"id":"host"}},
+                        "children":[{"type":"text","value":"target"}]});
+                    let mut after = json!({"type":"paragraph","id":"host",
+                        "children":[{"type":"text","value":"target"}]});
+                    for level in 0..depth {
+                        before = wrapped(shape + level, before);
+                        after = wrapped(shape + level, after);
+                    }
+                    let mut old_children = vec![sibling.clone(); prefix];
+                    old_children.push(before);
+                    old_children.extend(vec![sibling.clone(); suffix]);
+                    let mut expected_children = vec![sibling.clone(); prefix];
+                    expected_children.push(after);
+                    expected_children.extend(vec![sibling.clone(); suffix]);
+                    let old = json!({"type":"document","astVersion":"2.0",
+                        "extensions":[{"name":"carve.identity","version":"1","required":false,"slots":[]}],
+                        "children":old_children});
+                    let expected = json!({"type":"document","astVersion":"3.0",
+                        "children":expected_children});
+                    let result = api::migrate_tree(&old, &MigrateOptions::default())
+                        .expect("variant migration");
+                    let output: Value = serde_json::from_str(&api::encode_tree(&result.tree))
+                        .expect("variant output");
+                    assert_eq!(
+                        output, expected,
+                        "shape {shape}, depth {depth}, prefix {prefix}, suffix {suffix}"
+                    );
+                    verified += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(verified, 1024);
+}
