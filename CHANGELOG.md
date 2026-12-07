@@ -20,6 +20,7 @@ which the published crate does not carry.
 - `migrate_tree` takes `MigrateOptions` and returns `Migrated`, the `import_document_with*` variants fold into `ImportOptions`, and `IncrementalParseError` is an enum (#5480, #5492).
 - A lone `+` at column 0 under a list item or quote, or `- +`, now attaches the next block; write `\+` for a literal plus. `carve lint` reports `plus-attach` and `carve fix` writes the plus-free form (#5498).
 - `carve fmt` and tree writes follow the Stage B escape procedure, so escape placement changes for some inputs. Pin the exact version where CI runs `fmt --check` (#5488, #5519, #5530).
+- AST trees and envelopes use version 3.0, with host identity in each node's core `id` field; AST 2.x and retired identity declarations are refused (#5606).
 
 `docs/migrating-from-0.1.md` shows the before and after code for each change.
 
@@ -37,6 +38,16 @@ which the published crate does not carry.
 - The typed API and `import --allow-loss` refuse an `allowLosses` value that is no render-loss code, as the JSON boundary already did (C2-H-204, #5537).
 - `carve fmt` and tree writes match the shared Stage B escapes beside a no-break space, before a cell pipe in a quoted brace value, for a caption that starts with a break, and for emphasis, strong and glued backticks in captions (CC-3119, CC-3120, CC-3122, #5098, #5370).
 - A supplied table keeps an imported colspan or rowspan on a cell that no span mark joins, and later cells keep their column (markup-carve/carve#7738, #5549).
+- Supplied table span marks render only when their grid owner can join the marked cells (#5553).
+- Tree change summaries pair moves across parents, use the earlier path for removals, and avoid reporting both sides of a sibling swap as moved (#5559).
+- Table preservation reports place head marks on the grid (#5560).
+- Markdown and GFM import honor the 0.1 switches for highlight, superscript, inline footnotes, attributes, fenced divs, and abbreviations (#5586).
+- Markdown and GFM import preserve reference links and their titles (#5590).
+- Stage B writer escapes cover kind openers, authored-block fallback, and lazy label lines (#5591).
+- GFM import preserves abbreviation expansions and heading resolution results (#5599).
+- Writer loss reports cover unheld constructs in heading, term, table, caption, and line-block leaves (#5602).
+- `merge_tree` reports a concurrent sequence edit when a move separates the anchors of an insertion gap (#5603).
+- Upgrade lint and fix handle former semantic inline names (#5604).
 
 ### Improvements
 
@@ -48,6 +59,10 @@ which the published crate does not carry.
 - `StreamingSession` renders append-only input and reuses unchanged paragraph HTML (#5460, #5503).
 - Lint: `api::prepare_lint` returns a reusable handle, the Stage B rules for inline attributes and bare slash emphasis run, rules come from the pinned spec model, and `carve lint --llms` prints compact findings (#5457, #5479, #5490).
 - Typed rendering of inline extension nodes and a generated diagnostic code enum (#5473).
+- Shared import fixtures run for every pinned format, with expected failures tracked per format (#5552).
+- Unreleased notes include the merges from the previous changelog pass (#5554).
+- Writer dispatch uses typed node kinds in place of type-name strings (#5601).
+- `api::smart_typography_tree` applies locale-aware typography to prose text, and inline attribute lint reports one warning per unmatched candidate with linear scanning (#5594).
 
 ## [0.2.0] - 2026-12-04
 
