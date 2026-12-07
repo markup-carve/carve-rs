@@ -71,6 +71,11 @@ fn lookup(locale: &str) -> Option<&'static QuoteCharacters> {
     row(&normalized).or_else(|| row(language))
 }
 
+/// The glyphs of the locale or its language, English when the table has neither (C2-X-075).
+pub(crate) fn quote_glyphs_for_locale(locale: &str) -> &'static QuoteCharacters {
+    lookup(locale).unwrap_or(&ENGLISH)
+}
+
 /// The locales of the table.
 #[must_use]
 pub fn smart_quote_locales() -> Vec<&'static str> {

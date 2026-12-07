@@ -107,3 +107,32 @@ fn bracket_runs() {
     check("labels sharing a destination", "[[a] (x) ");
     check("destinations spanning labels", "[[a] (x [b] ");
 }
+
+/// carve#7696: an unmatched quoted attribute candidate reads to the line end, so one line of
+/// `{"a` or `{"}` must not rescan the rest of the line from every brace.
+#[test]
+fn unmatched_quoted_attribute_candidates_on_one_line() {
+    for unit in ["{\"a", "{\"}"] {
+        check(unit, unit);
+        let _serial = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let opts = LintOptions::default();
+        let line = |bytes: usize| format!("x {}\n", unit.repeat(bytes / unit.len()));
+        let scale = || {
+            let small = time_of(&line(8 * 1024), &opts).as_secs_f64();
+            let large = time_of(&line(64 * 1024), &opts).as_secs_f64();
+            large / small.max(1e-9)
+        };
+        // Eight times the line is linear at 8 and quadratic at 64.
+        let first = scale();
+        if first < 16.0 {
+            continue;
+        }
+        let second = scale();
+        assert!(
+            second < 16.0,
+            "{unit}: a 64 KiB line took {first:.1}x and {second:.1}x an 8 KiB line"
+        );
+    }
+}
