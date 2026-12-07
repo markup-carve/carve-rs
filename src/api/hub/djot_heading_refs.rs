@@ -20,12 +20,10 @@ pub(crate) struct Refs {
 fn generated_heading_target<'e>(event: &'e Event<'_>) -> Option<&'e str> {
     match event {
         Event::Start(
-            Container::Link(dst, LinkType::Span(SpanLinkType::Heading { authored: false })),
+            Container::Link(dst, LinkType::Span(SpanLinkType::Heading { authored: false }))
+            | Container::Image(dst, SpanLinkType::Heading { authored: false }),
             _,
-        )
-        | Event::Start(Container::Image(dst, SpanLinkType::Heading { authored: false }), _) => {
-            dst.strip_prefix('#')
-        }
+        ) => dst.strip_prefix('#'),
         _ => None,
     }
 }
@@ -87,14 +85,14 @@ pub(super) fn mark(events: &mut [Event<'_>], input: &str) -> Option<Refs> {
         *slot = Some(marker);
     }
     for event in events.iter_mut() {
-        let dst = match event {
-            Event::Start(
-                Container::Link(dst, LinkType::Span(SpanLinkType::Heading { authored: false })),
-                _,
-            )
-            | Event::Start(Container::Image(dst, SpanLinkType::Heading { authored: false }), _)
-            | Event::End(Container::Image(dst, SpanLinkType::Heading { authored: false })) => dst,
-            _ => continue,
+        let (Event::Start(
+            Container::Link(dst, LinkType::Span(SpanLinkType::Heading { authored: false }))
+            | Container::Image(dst, SpanLinkType::Heading { authored: false }),
+            _,
+        )
+        | Event::End(Container::Image(dst, SpanLinkType::Heading { authored: false }))) = event
+        else {
+            continue;
         };
         if let Some(Some(marker)) = dst.strip_prefix('#').and_then(|id| by_id.get(id)) {
             *dst = format!("#{marker}").into();

@@ -487,10 +487,11 @@ fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option
     // The HTML bridge cannot keep that nested link inside an unresolved one;
     // retain the complete source tail once as text.
     if input.get(node.last()?.1.start..=end)?.contains("](") {
+        let close_end = node.last()?.1.end.max(end + 1);
         return Some(Reference {
             key,
             collapsed,
-            suffix: Some(input.get(node.last()?.1.start..=end)?.to_string()),
+            suffix: Some(input.get(node.last()?.1.start..close_end)?.to_string()),
         });
     }
     if !key.is_empty() {

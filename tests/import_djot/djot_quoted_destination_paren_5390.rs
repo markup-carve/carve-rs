@@ -12,3 +12,16 @@ fn quoted_open_paren_stays_inside_link_destination() {
         .expect("Djot import succeeds");
     assert_eq!(imported.source, "[t](a%20%22b\\(%22)\n");
 }
+
+#[test]
+fn unmatched_destination_quote_does_not_hide_the_link_close() {
+    let imported = Carve::new()
+        .import_from(
+            "[x](a \"b)\n",
+            ImportFormat::Djot,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("Djot import succeeds");
+    assert_eq!(imported.source, "[x](a%20%22b)\n");
+}
