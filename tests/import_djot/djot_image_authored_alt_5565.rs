@@ -33,4 +33,25 @@ fn authored_attribute_named_like_the_bridge_carrier_is_preserved() {
         "{result}"
     );
     assert!(result.contains("alt=custom"), "{result}");
+    let result = imported("![x](u){DATA-CARVE-DJOT-ALT-CARRIER=other alt=custom}");
+    assert!(
+        result.contains("data-carve-djot-alt-carrier=other"),
+        "{result}"
+    );
+    assert!(result.contains("alt=custom"), "{result}");
+}
+
+#[test]
+fn html_image_attribute_with_carrier_name_remains_authored() {
+    let result = Carve::new()
+        .import_from(
+            "<img src=\"u\" alt=\"visible\" data-carve-djot-alt-carrier=\"x\">",
+            ImportFormat::Html,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("HTML import succeeds")
+        .source;
+    assert!(result.contains("data-carve-djot-alt-carrier=x"), "{result}");
+    assert!(result.contains("![visible](u)"), "{result}");
 }

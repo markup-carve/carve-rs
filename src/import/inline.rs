@@ -1653,6 +1653,9 @@ impl Cx {
     /// the rendered description, which occupies HTML's single alt field.
     fn image_attrs(&mut self, id: Id, omit: &[&str]) -> super::attrs::Mapped {
         let mut mapped = self.attrs(id, omit, false);
+        if self.edges != super::Edges::Djot {
+            return mapped;
+        }
         let carrier = self
             .dom
             .attrs(id)
