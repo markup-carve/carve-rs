@@ -21,6 +21,7 @@ mod lines;
 mod nodes;
 mod pairs;
 mod plus;
+mod semantic_names;
 // The command line (fs feature) and the conformance tests call it.
 #[cfg_attr(not(feature = "fs"), allow(unused_imports))]
 #[doc(hidden)]
@@ -364,6 +365,7 @@ fn lint_core<'a>(
         ));
     }
     plus::scan(&parsed, opts, &mut out);
+    semantic_names::scan(source, &parsed, opts, &values, &mut out);
     out.sort_by_key(|d| d.pos.map_or(0, |p| p.start_offset));
     controls::filter(source, out, &comments)
 }
