@@ -53,7 +53,7 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     for node in &*resolved.children {
         collect_headings(node, &mut aliases, 0);
     }
-    let results = stamp.then(|| resolved_value(&resolved)).flatten();
+    let results = stamp.then(|| resolved_value(&resolved));
     let diagnostics = if sites.links.is_empty() {
         Vec::new()
     } else {
@@ -75,10 +75,8 @@ fn stamp_generated_ids(value: &mut Value, generated: Vec<String>) {
 }
 
 /// The wire form of a resolved tree, results included.
-fn resolved_value(resolved: &crate::ast::Document<'_>) -> Option<Value> {
-    serde_json::from_str::<serde_json::Value>(&crate::owned_json(&resolved.owned()))
-        .ok()
-        .map(Value::from)
+fn resolved_value(resolved: &crate::ast::Document<'_>) -> Value {
+    Value::from(crate::engine::tree_value(resolved))
 }
 
 /// carve-js resolves the imported nodes in place, so every result field the

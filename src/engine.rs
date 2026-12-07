@@ -1817,7 +1817,7 @@ pub(crate) fn owned_json(doc: &ast::owned::Document) -> String {
 }
 
 /// The value [`to_json`] writes, without the text round trip.
-fn tree_value(doc: &ast::Document<'_>) -> serde_json::Value {
+pub(crate) fn tree_value(doc: &ast::Document<'_>) -> serde_json::Value {
     serde_json::to_value(Root::Document(doc)).unwrap_or_default()
 }
 
