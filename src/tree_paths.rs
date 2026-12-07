@@ -178,29 +178,34 @@ pub(crate) fn node_paths_by<'a>(
     targets: &HashSet<usize>,
     key: impl Fn(&ast::Node<'a>) -> usize,
 ) -> HashMap<usize, String> {
-    locate(nodes, targets, key)
+    locate(nodes, targets, key, &Kept::default())
         .into_iter()
         .map(|(addr, located)| (addr, located.path))
         .collect()
 }
 
-/// Where each of the `targets` nodes stands in the authored tree of the running render.
+/// Where each of the `targets` nodes stands in the authored tree of the running
+/// render; `flat` holds the origins of the lists an include flattening built.
 pub(crate) fn locate<'n, 'a>(
     nodes: &'n [ast::Node<'a>],
     targets: &HashSet<usize>,
     key: impl Fn(&ast::Node<'a>) -> usize,
+    flat: &Kept,
 ) -> HashMap<usize, Located<'n, 'a>> {
     if targets.is_empty() {
         return HashMap::new();
     }
     crate::snippet::expand::with_side(|side| {
         let kept = side.map(|side| &side.kept).filter(|kept| !kept.is_empty());
-        Walk::new(kept).run(nodes, targets, &key)
+        let mut walk = Walk::new(kept);
+        walk.flat = (!flat.is_empty()).then_some(flat);
+        walk.run(nodes, targets, &key)
     })
 }
 
 struct Walk<'k, 'n, 'a> {
     kept: Option<&'k Kept>,
+    flat: Option<&'k Kept>,
     /// Each authored definition and its place, by payload address.
     definitions: AddrMap<usize, (Place, &'n ast::Node<'a>)>,
 }
@@ -209,6 +214,7 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
     fn new(kept: Option<&'k Kept>) -> Self {
         Self {
             kept,
+            flat: None,
             definitions: AddrMap::default(),
         }
     }
@@ -230,7 +236,10 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
                     let addr = key(node);
                     if targets.contains(&addr) {
                         found.entry(addr).or_insert_with(|| place.clone());
-                        if self.kept.is_none() && found.len() == targets.len() {
+                        if self.kept.is_none()
+                            && self.flat.is_none()
+                            && found.len() == targets.len()
+                        {
                             break;
                         }
                     }
@@ -261,19 +270,41 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
         prefix: &Place,
         pending: &mut Vec<PathItem<'n, 'a>>,
     ) {
-        let origins = self.kept.and_then(|kept| kept.get(nodes));
+        let origins = (!nodes.is_empty())
+            .then(|| self.origins(crate::snippet::origin::key(nodes)))
+            .flatten();
         for (i, node) in nodes.iter().enumerate().rev() {
-            let place = match origins.and_then(|o| o.get(i)) {
-                Some(Origin::Copied { def, k }) => Place::new(*def, format!("/children/{k}")),
-                Some(Origin::Used { index, pos }) => {
-                    let mut place = prefix.at(&format!("/{index}"));
-                    place.used = Some(*pos);
-                    place
-                }
-                Some(Origin::Authored(j)) => prefix.at(&format!("/{j}")),
-                None => prefix.at(&format!("/{i}")),
-            };
-            pending.push(PathItem::One(node, place));
+            let origin = origins
+                .and_then(|o| o.get(i).copied())
+                .unwrap_or(Origin::Authored(i));
+            pending.push(PathItem::One(node, self.place(prefix, origin)));
+        }
+    }
+
+    /// The origins of the list at address `list`, from the include flattening or the expansion.
+    fn origins(&self, list: usize) -> Option<&'k [Origin]> {
+        self.flat
+            .and_then(|flat| flat.at(list))
+            .or_else(|| self.kept.and_then(|kept| kept.at(list)))
+    }
+
+    /// The place of an item of a list at `prefix` that came from `origin`.
+    fn place(&self, prefix: &Place, origin: Origin) -> Place {
+        match origin {
+            Origin::Authored(j) => prefix.at(&format!("/{j}")),
+            Origin::Used { index, pos } => {
+                let mut place = prefix.at(&format!("/{index}"));
+                place.used = Some(pos);
+                place
+            }
+            Origin::Copied { def, k } => Place::new(def, format!("/children/{k}")),
+            Origin::Included { at, list, k } => {
+                let inner = self
+                    .origins(list)
+                    .and_then(|o| o.get(k).copied())
+                    .unwrap_or(Origin::Authored(k));
+                self.place(&prefix.at(&format!("/{at}/children")), inner)
+            }
         }
     }
 
@@ -327,6 +358,7 @@ pub(crate) fn locate_losses(
     nodes: &[ast::Node<'_>],
     losses: &mut crate::html::LossDetails,
     files: Option<&crate::resolve::files::Files<'_>>,
+    flat: &Kept,
 ) {
     let targets: HashSet<usize> = losses
         .destinations
@@ -334,7 +366,7 @@ pub(crate) fn locate_losses(
         .filter_map(|loss| loss.site.as_ref().map(|(addr, _)| *addr))
         .chain(losses.carriers.iter().filter_map(|loss| loss.site))
         .collect();
-    let found = locate(nodes, &targets, crate::resolve::order::addr);
+    let found = locate(nodes, &targets, crate::resolve::order::addr, flat);
     if found.is_empty() {
         return;
     }

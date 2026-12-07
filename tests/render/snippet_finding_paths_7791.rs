@@ -145,3 +145,48 @@ fn carrier_on_a_wrapper_is_placed_at_the_use() {
         )
     );
 }
+
+#[test]
+fn flattened_include_keeps_tree_paths() {
+    let sources: std::collections::HashMap<String, Vec<u8>> = [(
+        "c.crv".to_string(),
+        b"i [k](javascript:k)\n\nj []{data-carve-raw=r}\n".to_vec(),
+    )]
+    .into_iter()
+    .collect();
+    let mut options = Options::default();
+    options.includes = Some(carve::api::Includes::new(std::sync::Arc::new(
+        move |request: &carve::api::Request<'_>| {
+            sources
+                .get(request.path)
+                .cloned()
+                .map(|bytes| (bytes, request.path.to_string()))
+                .ok_or(carve::api::Cause::NotFound)
+        },
+    )));
+    let input = "a [z](javascript:g)\n\n{{ c.crv }}\n\nb {{ $v }} [z](javascript:h)\n";
+    let mut paths: Vec<_> = losses(input, &options)
+        .into_iter()
+        .map(|(code, path, _)| (code, path.unwrap_or_default()))
+        .collect();
+    let expected = [
+        ("snippet-unresolved", "/children/2/children/1"),
+        ("destination-denied", "/children/0/children/1/href"),
+        (
+            "destination-denied",
+            "/children/1/children/0/children/1/href",
+        ),
+        (
+            "carrier-attribute-dropped",
+            "/children/1/children/1/children/1",
+        ),
+        ("destination-denied", "/children/2/children/3/href"),
+    ];
+    paths.sort();
+    let mut expected: Vec<_> = expected
+        .iter()
+        .map(|(code, path)| ((*code).to_string(), (*path).to_string()))
+        .collect();
+    expected.sort();
+    assert_eq!(paths, expected);
+}

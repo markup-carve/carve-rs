@@ -14,22 +14,33 @@ pub(crate) enum Origin {
     Used { index: usize, pos: Option<Pos> },
     /// The child at `k` of the definition at payload address `def` (C2-N-093).
     Copied { def: usize, k: usize },
+    /// Item `k` of the children list at address `list` of the include at index `at`, which
+    /// the render flattened into this list (C2-N-075).
+    Included { at: usize, list: usize, k: usize },
 }
 
 /// The origins of the items of each list the expansion built, by the list's address.
 #[derive(Debug, Default)]
 pub(crate) struct Kept(AddrMap<usize, Vec<Origin>>);
 
-fn key(list: &[Node<'_>]) -> usize {
+pub(crate) fn key(list: &[Node<'_>]) -> usize {
     list.as_ptr().addr()
 }
 
 impl Kept {
     pub(crate) fn get(&self, list: &[Node<'_>]) -> Option<&[Origin]> {
-        if self.0.is_empty() || list.is_empty() {
+        if list.is_empty() {
             return None;
         }
-        self.0.get(&key(list)).map(Vec::as_slice)
+        self.at(key(list))
+    }
+
+    /// The origins of the list at address `list`.
+    pub(crate) fn at(&self, list: usize) -> Option<&[Origin]> {
+        if self.0.is_empty() {
+            return None;
+        }
+        self.0.get(&list).map(Vec::as_slice)
     }
 
     pub(crate) fn take(&mut self, list: &[Node<'_>]) -> Option<Vec<Origin>> {

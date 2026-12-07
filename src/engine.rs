@@ -1053,16 +1053,15 @@ pub(crate) fn render_parts(
             opts.profile,
             options::Profile::Full | options::Profile::Article
         );
-        if flattened {
-            include::flatten(&mut doc, arena);
-        }
+        let flat = if flattened {
+            include::flatten(&mut doc, arena)
+        } else {
+            snippet::origin::Kept::default()
+        };
         let src = source::Source::new(input);
         let (out, mut losses) =
             html::render_files(&doc, opts, src.text(), &files, Some(&mut details.losses));
-        // A flattened view no longer holds the include around a node.
-        if !flattened {
-            crate::tree_paths::locate_losses(doc.children, &mut details.losses, Some(&files));
-        }
+        crate::tree_paths::locate_losses(doc.children, &mut details.losses, Some(&files), &flat);
         details.record_chains(&files);
         losses.extend(extra);
         return Ok((out, losses));
@@ -1088,7 +1087,12 @@ pub(crate) fn render_parts(
             key_values,
         )
     };
-    crate::tree_paths::locate_losses(doc.children, &mut details.losses, None);
+    crate::tree_paths::locate_losses(
+        doc.children,
+        &mut details.losses,
+        None,
+        &snippet::origin::Kept::default(),
+    );
     Ok((out, losses))
 }
 

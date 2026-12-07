@@ -213,6 +213,7 @@ pub(crate) fn dependencies(nodes: &[Node<'_>], from: Option<&str>, out: &mut Vec
 
 use crate::Arena;
 use crate::ast::{Document, Node};
+use crate::snippet::origin::{self, Kept, Origin};
 
 fn take<'a>(n: &mut Node<'a>, arena: &'a Arena) -> Node<'a> {
     std::mem::replace(
@@ -222,52 +223,79 @@ fn take<'a>(n: &mut Node<'a>, arena: &'a Arena) -> Node<'a> {
 }
 
 /// C2-N-075: an expanded include renders its children in its place, so the
-/// rules that read the blocks of a container read them there.
-pub(crate) fn flatten<'a>(doc: &mut Document<'a>, arena: &'a Arena) {
-    if let Some(new) = flatten_list(doc.children, arena) {
+/// rules that read the blocks of a container read them there. Returns where
+/// the items of each list it built stand in the tree (C2-A-173).
+pub(crate) fn flatten<'a>(doc: &mut Document<'a>, arena: &'a Arena) -> Kept {
+    let mut kept = Kept::default();
+    if let Some(new) = flatten_list(doc.children, arena, &mut kept) {
         doc.children = new;
     }
+    kept
 }
 
-fn flatten_list<'a>(nodes: &mut [Node<'a>], arena: &'a Arena) -> Option<&'a mut [Node<'a>]> {
+fn flatten_list<'a>(
+    nodes: &mut [Node<'a>],
+    arena: &'a Arena,
+    kept: &mut Kept,
+) -> Option<&'a mut [Node<'a>]> {
     let mut any = false;
     for n in nodes.iter_mut() {
         if let Node::Include(i) = n {
             if let Some(children) = i.children.as_deref_mut() {
                 any = true;
-                if let Some(new) = flatten_list(children, arena) {
+                if let Some(new) = flatten_list(children, arena, kept) {
                     i.children = Some(new);
                 }
             }
         } else {
-            flatten_node(n, arena);
+            flatten_node(n, arena, kept);
         }
     }
     if !any {
         return None;
     }
+    // A list the snippet expansion built keeps its own origins.
+    let before = crate::snippet::expand::with_side(|side| {
+        side.and_then(|side| side.kept.get(nodes)).map(<[Origin]>::to_vec)
+    });
     let mut out = Vec::with_capacity(nodes.len());
-    for n in nodes.iter_mut() {
+    let mut origins = Vec::with_capacity(nodes.len());
+    for (index, n) in nodes.iter_mut().enumerate() {
+        let own = before
+            .as_ref()
+            .and_then(|b| b.get(index).copied())
+            .unwrap_or(Origin::Authored(index));
         match n {
             Node::Include(i) if i.children.is_some() => {
                 let kids = i.children.take().unwrap_or_default();
+                let at = match own {
+                    Origin::Authored(at) => at,
+                    _ => index,
+                };
+                let list = origin::key(kids);
+                origins.extend((0..kids.len()).map(|k| Origin::Included { at, list, k }));
                 out.extend(kids.iter_mut().map(|k| take(k, arena)));
             }
-            _ => out.push(take(n, arena)),
+            _ => {
+                out.push(take(n, arena));
+                origins.push(own);
+            }
         }
     }
-    Some(arena.nodes(&mut out))
+    let new = arena.nodes(&mut out);
+    kept.set(new, origins);
+    Some(new)
 }
 
-fn flatten_node<'a>(n: &mut Node<'a>, arena: &'a Arena) {
+fn flatten_node<'a>(n: &mut Node<'a>, arena: &'a Arena, kept: &mut Kept) {
     if matches!(n, Node::List(_) | Node::DefinitionList(_)) {
-        n.for_each_child_mut(&mut |c| flatten_node(c, arena));
+        n.for_each_child_mut(&mut |c| flatten_node(c, arena, kept));
         return;
     }
     if !expand::holds_blocks(n) {
         return;
     }
-    let new = n.children_mut().and_then(|c| flatten_list(c, arena));
+    let new = n.children_mut().and_then(|c| flatten_list(c, arena, kept));
     if let Some(new) = new {
         n.set_children(new);
     }
