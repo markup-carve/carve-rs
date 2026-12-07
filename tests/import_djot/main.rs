@@ -68,6 +68,7 @@ mod djot_nested_task_div_5159;
 mod djot_note_attributes_7238;
 mod djot_note_order_5331;
 mod djot_ordered_delimiter_7214;
+mod djot_quoted_destination_paren_5390;
 mod djot_rejected_multiline_comment_5157;
 mod djot_scheme_autolinks_7213;
 mod djot_span_edges_5303;
