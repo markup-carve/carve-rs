@@ -1070,12 +1070,15 @@ fn migrate_identity(value: &mut Value, path: &str, version: Option<&str>, state:
         Value::Object(map) => {
             if map.get("type").and_then(Value::as_str).is_some() {
                 let mut moved_id = None;
+                let has_id = map.contains_key("id");
                 if let Some(data) = map.get_mut("data").and_then(Value::as_object_mut) {
                     if let Some(identity) = data.remove("carve.identity") {
-                        if version == Some("1") {
-                            if let Some(id) = identity.get("id").and_then(Value::as_str) {
-                                moved_id = Some(Value::String(id.to_string()));
-                            }
+                        if version == Some("1")
+                            && !has_id
+                            && let Some(id) = identity.get("id").and_then(Value::as_str)
+                            && !id.is_empty()
+                        {
+                            moved_id = Some(Value::String(id.to_string()));
                         } else {
                             loss(
                                 state,
@@ -1093,7 +1096,17 @@ fn migrate_identity(value: &mut Value, path: &str, version: Option<&str>, state:
                 }
             }
             for (key, item) in map.iter_mut() {
-                if !matches!(key.as_str(), "data" | "props") {
+                if !matches!(
+                    key.as_str(),
+                    "data"
+                        | "props"
+                        | "attrs"
+                        | "pos"
+                        | "segments"
+                        | "payload"
+                        | "resources"
+                        | "extensions"
+                ) {
                     migrate_identity(item, &format!("{path}/{key}"), version, state);
                 }
             }
@@ -1105,7 +1118,9 @@ fn migrate_identity(value: &mut Value, path: &str, version: Option<&str>, state:
 fn drop_identity_declaration(value: &mut Value) {
     if let Some(map) = value.as_object_mut() {
         if let Some(entries) = map.get_mut("extensions").and_then(Value::as_array_mut) {
-            entries.retain(|entry| entry["name"] != "carve.identity");
+            entries.retain(|entry| {
+                entry["name"] != "carve.identity" && entry["id"] != "carve.identity"
+            });
             if entries.is_empty() {
                 map.remove("extensions");
             }
@@ -1116,10 +1131,11 @@ fn drop_identity_declaration(value: &mut Value) {
 fn identity_version(document: &Fields, envelope: Option<&Fields>) -> Option<String> {
     document
         .get("extensions")
-        .or_else(|| envelope.and_then(|e| e.get("extensions")))
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|entry| entry["name"] == "carve.identity")?
+        .into_iter()
+        .chain(envelope.and_then(|e| e.get("extensions")))
+        .filter_map(Value::as_array)
+        .flatten()
+        .find(|entry| entry["name"] == "carve.identity" || entry["id"] == "carve.identity")?
         .get("version")?
         .as_str()
         .map(str::to_string)
@@ -1176,7 +1192,12 @@ fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, E
             used: Vec::new(),
         };
         let identity_version = identity_version(old, envelope);
-        migrate_identity(&mut document, "", identity_version.as_deref(), &mut state);
+        migrate_identity(
+            &mut document,
+            if envelope.is_some() { "/document" } else { "" },
+            identity_version.as_deref(),
+            &mut state,
+        );
         drop_identity_declaration(&mut document);
         document["astVersion"] = "3.0".into();
         let wrapped = envelope.map(|input| {
@@ -1210,7 +1231,12 @@ fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, E
         strip_layout(doc, "", &mut Vec::new());
     }
     let identity_version = identity_version(old, envelope);
-    migrate_identity(&mut document, "", identity_version.as_deref(), &mut state);
+    migrate_identity(
+        &mut document,
+        if envelope.is_some() { "/document" } else { "" },
+        identity_version.as_deref(),
+        &mut state,
+    );
     drop_identity_declaration(&mut document);
     if let Some(wrapped) = wrapped.as_mut() {
         wrapped["document"] = document.clone();

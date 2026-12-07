@@ -37,7 +37,7 @@ const checks = [
   // carve-rs#4327, #4328, #4329: the writer, the HTML importer and the standard extensions.
   [{ call: "format", source: "Hi _there_\n" }, 0, (r) => r.ok.source === "Hi \\_there_\n"],
   [
-    { call: "write", tree: { type: "document", astVersion: "2.0", children: [{ type: "thematic_break" }] } },
+    { call: "write", tree: { type: "document", astVersion: "3.0", children: [{ type: "thematic_break" }] } },
     0,
     (r) => r.ok.output === "***\n",
   ],
