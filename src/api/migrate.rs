@@ -1141,21 +1141,8 @@ fn identity_version(document: &Fields, envelope: Option<&Fields>) -> Option<Stri
         .map(str::to_string)
 }
 
-fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, Error> {
-    let input = input_value(json)?;
-    let input = input.as_ref();
-    let envelope = input.as_object().filter(|m| !m.contains_key("type"));
-    let value = envelope.map_or(Some(input), |e| e.get("document"));
-    let Some(old) = value
-        .and_then(Value::as_object)
-        .filter(|o| ty(o) == "document")
-    else {
-        return Err(refuse("migration input is not a document"));
-    };
-    check_node_depth(old)?;
-    let version = string(old.get("astVersion"))
-        .or_else(|| envelope.and_then(|e| string(e.get("astVersion"))));
-    let supported = version.is_none_or(|v| {
+fn supported_version(version: Option<&str>) -> bool {
+    version.is_none_or(|v| {
         matches!(v, "0.2" | "1.0" | "1.1" | "1.2")
             || v.split_once('.').is_some_and(|(major, minor)| {
                 matches!(major, "2" | "3")
@@ -1163,58 +1150,69 @@ fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, E
                     && (minor == "0" || !minor.starts_with('0'))
                     && minor.bytes().all(|b| b.is_ascii_digit())
             })
+    })
+}
+
+fn migrate_v3(
+    old: &Fields,
+    envelope: Option<&Fields>,
+    opts: &MigrateOptions,
+) -> Result<Migrated, Error> {
+    let document = Value::Object(old.clone());
+    let wrapped = envelope.map(|e| Value::Object(e.clone()));
+    let tree = read(&document, wrapped.as_ref())?;
+    Ok(Migrated {
+        tree,
+        envelope: wrapped.map(|e| e.to_string()),
+        diagnostics: Vec::new(),
+        layout: migration_layout(opts.source.as_deref(), &[])?,
+    })
+}
+
+fn migrate_v2(
+    old: &Fields,
+    envelope: Option<&Fields>,
+    opts: &MigrateOptions,
+) -> Result<Migrated, Error> {
+    let mut document = Value::Object(old.clone());
+    let mut state = State {
+        source: opts.source.as_deref(),
+        draft: true,
+        diagnostics: Vec::new(),
+        declared: Vec::new(),
+        used: Vec::new(),
+    };
+    let identity_version = identity_version(old, envelope);
+    migrate_identity(
+        &mut document,
+        if envelope.is_some() { "/document" } else { "" },
+        identity_version.as_deref(),
+        &mut state,
+    );
+    drop_identity_declaration(&mut document);
+    document["astVersion"] = "3.0".into();
+    let wrapped = envelope.map(|input| {
+        let mut out = Value::Object(input.clone());
+        out["astVersion"] = "3.0".into();
+        out["document"] = document.clone();
+        drop_identity_declaration(&mut out);
+        out
     });
-    if !supported {
-        return Err(refuse(format!(
-            "unsupported AST version {}",
-            version.unwrap_or("")
-        )));
-    }
+    let tree = read(&document, wrapped.as_ref())?;
+    Ok(Migrated {
+        tree,
+        envelope: wrapped.map(|v| v.to_string()),
+        diagnostics: state.diagnostics,
+        layout: migration_layout(opts.source.as_deref(), &[])?,
+    })
+}
+
+fn migrate_legacy(
+    old: &Fields,
+    envelope: Option<&Fields>,
+    opts: &MigrateOptions,
+) -> Result<Migrated, Error> {
     let tag = string(old.get("astVersion"));
-    if version.is_some_and(|v| v.starts_with("3.")) {
-        let document = Value::Object(old.clone());
-        let wrapped = envelope.map(|e| Value::Object(e.clone()));
-        let tree = read(&document, wrapped.as_ref())?;
-        return Ok(Migrated {
-            tree,
-            envelope: wrapped.map(|e| e.to_string()),
-            diagnostics: Vec::new(),
-            layout: migration_layout(opts.source.as_deref(), &[])?,
-        });
-    }
-    if version.is_some_and(|v| v.starts_with("2.")) {
-        let mut document = Value::Object(old.clone());
-        let mut state = State {
-            source: opts.source.as_deref(),
-            draft: true,
-            diagnostics: Vec::new(),
-            declared: Vec::new(),
-            used: Vec::new(),
-        };
-        let identity_version = identity_version(old, envelope);
-        migrate_identity(
-            &mut document,
-            if envelope.is_some() { "/document" } else { "" },
-            identity_version.as_deref(),
-            &mut state,
-        );
-        drop_identity_declaration(&mut document);
-        document["astVersion"] = "3.0".into();
-        let wrapped = envelope.map(|input| {
-            let mut out = Value::Object(input.clone());
-            out["astVersion"] = "3.0".into();
-            out["document"] = document.clone();
-            drop_identity_declaration(&mut out);
-            out
-        });
-        let tree = read(&document, wrapped.as_ref())?;
-        return Ok(Migrated {
-            tree,
-            envelope: wrapped.map(|v| v.to_string()),
-            diagnostics: state.diagnostics,
-            layout: migration_layout(opts.source.as_deref(), &[])?,
-        });
-    }
     let mut state = State {
         source: opts.source.as_deref(),
         draft: tag == Some("0.2"),
@@ -1249,6 +1247,36 @@ fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, E
         diagnostics: state.diagnostics,
         layout: migration_layout(opts.source.as_deref(), &entries)?,
     })
+}
+
+fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, Error> {
+    let input = input_value(json)?;
+    let input = input.as_ref();
+    let envelope = input.as_object().filter(|m| !m.contains_key("type"));
+    let Some(old) = envelope
+        .map_or(Some(input), |e| e.get("document"))
+        .and_then(Value::as_object)
+        .filter(|o| ty(o) == "document")
+    else {
+        return Err(refuse("migration input is not a document"));
+    };
+    check_node_depth(old)?;
+    let version = string(old.get("astVersion"))
+        .or_else(|| envelope.and_then(|e| string(e.get("astVersion"))));
+    if !supported_version(version) {
+        return Err(refuse(format!(
+            "unsupported AST version {}",
+            version.unwrap_or("")
+        )));
+    }
+    match version
+        .and_then(|v| v.split_once('.'))
+        .map(|(major, _)| major)
+    {
+        Some("3") => migrate_v3(old, envelope, opts),
+        Some("2") => migrate_v2(old, envelope, opts),
+        _ => migrate_legacy(old, envelope, opts),
+    }
 }
 
 fn migration_layout(source: Option<&str>, entries: &[Value]) -> Result<Value, Error> {
