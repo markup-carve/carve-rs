@@ -60,6 +60,7 @@ mod writer_kind_probe_6411;
 mod writer_lazy_comment_run_6472;
 mod writer_lead_fence_indent_6440;
 mod writer_leaf_backtick_5260;
+mod writer_leaf_block_unheld_5558;
 mod writer_line_comment_fence_6548;
 mod writer_line_end_spaces;
 mod writer_link_text_closers_4792;
