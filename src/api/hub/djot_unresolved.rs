@@ -483,6 +483,16 @@ fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option
     } else {
         djot_reference(tag)
     };
+    // A link in the reference label has its own brackets and destination.
+    // The HTML bridge cannot keep that nested link inside an unresolved one;
+    // retain the complete source tail once as text.
+    if input.get(node.last()?.1.start..=end)?.contains("](") {
+        return Some(Reference {
+            key,
+            collapsed,
+            suffix: Some(input.get(node.last()?.1.start..=end)?.to_string()),
+        });
+    }
     if !key.is_empty() {
         let written = input.get(start + 1..end.saturating_sub(2));
         if let Some(suffix) = kept_brackets(&key, written.filter(|_| collapsed), image) {
@@ -529,12 +539,26 @@ fn kept_brackets(key: &str, collapsed: Option<&str>, image: bool) -> Option<Stri
 /// the end event's span also covers attributes after it.
 fn label_close(bytes: &[u8], close: usize) -> Option<usize> {
     let mut at = close + 2;
+    let mut depth = 1usize;
     while let Some(byte) = bytes.get(at) {
         match byte {
-            b'\\' => at += 2,
-            b']' => return Some(at),
-            _ => at += 1,
+            b'\\' => {
+                at += 2;
+                continue;
+            }
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
         }
+        if at >= bytes.len() {
+            break;
+        }
+        at += 1;
     }
     None
 }
