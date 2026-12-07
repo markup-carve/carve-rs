@@ -11,15 +11,15 @@ fn mark(span: &str) -> Value {
     json!({"type":"table_cell","header":false,"children":[],"span":span})
 }
 
-fn row(cells: Vec<Value>) -> Value {
+fn row(cells: &[Value]) -> Value {
     json!({"type":"table_row","children":cells})
 }
 
-fn group(kind: &str, rows: Vec<Value>) -> Value {
+fn group(kind: &str, rows: &[Value]) -> Value {
     json!({"type":kind,"children":rows})
 }
 
-fn render(groups: Vec<Value>) -> String {
+fn render(groups: &[Value]) -> String {
     let input = json!({"type":"document","astVersion":"2.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],"children":groups}]});
     let tree = read_tree_json(&input.to_string()).expect("valid supplied table");
     render_tree_with_diagnostics(tree.document(), &Options::default())
@@ -29,9 +29,9 @@ fn render(groups: Vec<Value>) -> String {
 
 #[test]
 fn a_row_mark_cannot_cross_a_group_boundary() {
-    let html = render(vec![
-        group("table_head", vec![row(vec![cell("h"), cell("i")])]),
-        group("table_body", vec![row(vec![mark("rowspan"), cell("b")])]),
+    let html = render(&[
+        group("table_head", &[row(&[cell("h"), cell("i")])]),
+        group("table_body", &[row(&[mark("rowspan"), cell("b")])]),
     ]);
     assert_eq!(
         html,
@@ -41,11 +41,11 @@ fn a_row_mark_cannot_cross_a_group_boundary() {
 
 #[test]
 fn a_column_mark_cannot_join_a_cell_covered_from_above() {
-    let html = render(vec![group(
+    let html = render(&[group(
         "table_body",
-        vec![
-            row(vec![cell("a"), cell("b")]),
-            row(vec![mark("rowspan"), mark("colspan")]),
+        &[
+            row(&[cell("a"), cell("b")]),
+            row(&[mark("rowspan"), mark("colspan")]),
         ],
     )]);
     assert_eq!(
@@ -56,11 +56,11 @@ fn a_column_mark_cannot_join_a_cell_covered_from_above() {
 
 #[test]
 fn a_row_mark_cannot_join_a_wide_cell() {
-    let html = render(vec![group(
+    let html = render(&[group(
         "table_body",
-        vec![
-            row(vec![cell("a"), mark("colspan")]),
-            row(vec![mark("rowspan"), cell("b")]),
+        &[
+            row(&[cell("a"), mark("colspan")]),
+            row(&[mark("rowspan"), cell("b")]),
         ],
     )]);
     assert_eq!(
