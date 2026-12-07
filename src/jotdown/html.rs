@@ -839,13 +839,15 @@ impl<'s> Renderer<'s> {
     where
         W: std::fmt::Write,
     {
+        // HTML attribute names are case-insensitive: `ID=q` is the id (carve-rs#5541).
+        let is_id = |key: &str| key.eq_ignore_ascii_case("id");
         out.write_str("<a id=\"")?;
-        match attrs.get_value("id") {
-            Some(id) => write_attr(&id.to_string(), out)?,
+        match attrs.unique_pairs().find(|(key, _)| is_id(key)) {
+            Some((_, id)) => write_attr(&id.to_string(), out)?,
             None => write!(out, "fnref{number}")?,
         }
         write!(out, r##"" href="#fn{number}" role="doc-noteref""##)?;
-        for (key, value) in attrs.unique_pairs().filter(|(key, _)| *key != "id") {
+        for (key, value) in attrs.unique_pairs().filter(|(key, _)| !is_id(key)) {
             let value = value.to_string();
             self.note_like |= is_note_like(key, &value);
             write!(out, r#" {key}=""#)?;

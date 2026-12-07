@@ -30,9 +30,9 @@ which the published crate does not carry.
 - Writer: loss reports for empty and adjacent caption content, the cost of direct writes, and a stable `fmt` for continued table cells that end in a hard break (#5463, #5466).
 - HTML rendering: heading references keep their spelling when the profile hides the target, xref titles drop a later caption number mark, supplied captions number from their heading mark, textless task checkboxes get a name, and definition-derived reference attributes survive a `roundtrip` render and import (#5451, #5477, #5482, #5484, #5534).
 - Markdown export escapes every line-start pipe (#5465).
-- Djot import keeps table captions across comments, drops empty inline markers around comments, and keeps heading attributes when the id is empty (#5453, #5454, #5487).
+- Djot import keeps table captions across comments, drops empty inline markers around comments, keeps heading attributes when the id is empty, keeps a heading reference on an authored id that an earlier heading also generated, and keeps a note reference id written `ID=` (#5453, #5454, #5487, #5540, #5541).
 - HTML import: text that a cell line break leaves inside an inline element is joined, nested anchor source ranges end at the implied close, unused heading id carriers and replaced figure attributes are reported, the shared import fixtures pass for their listed causes, and an import whose internal tree cannot decode fails instead of reporting success (#5475, #5489, #5515, #5516, #5517, #5528, #5535).
-- Prose writes and HTML import of lists and tables no longer cost more instructions than 0.2.0 (#5525, #5526).
+- Prose writes and HTML import of lists and tables no longer cost more instructions than 0.2.0 (#5525, #5526, #5544).
 - A panic inside parse, import, snippet expansion or write no longer leaves thread-local state behind for the next call (#5508).
 - The typed API and `import --allow-loss` refuse an `allowLosses` value that is no render-loss code, as the JSON boundary already did (C2-H-204, #5537).
 

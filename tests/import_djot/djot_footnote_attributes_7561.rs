@@ -98,3 +98,33 @@ fn a_note_reference_keeps_its_attributes_and_superscript() {
         keeps(&format!("{text}\n\n[^1]: one\n"), "");
     }
 }
+
+/// carve-rs#5541: HTML attribute names fold case, so `ID=q` is the reference's id.
+#[test]
+fn a_note_reference_keeps_an_id_written_in_any_case_5541() {
+    for (input, expected) in [
+        ("[x](u){ID=q} a[^1]{ID=q}", "[x](u){#q} a[^1]{#q}"),
+        ("a[^1]{Id=q}", "a[^1]{#q}"),
+        ("a[^1]{ID=q k=v}", "a[^1]{#q k=v}"),
+        ("a[^1]{id=a ID=b}", "a[^1]{#a}"),
+    ] {
+        let result = Carve::new()
+            .import_from(
+                &format!("{input}\n\n[^1]: one\n"),
+                ImportFormat::Djot,
+                &ImportOptions::default(),
+                &LossOptions::default(),
+            )
+            .expect("the import succeeds");
+        assert_eq!(
+            result.source,
+            format!("{expected}\n\n[^1]: one\n"),
+            "{input}"
+        );
+        assert!(
+            result.diagnostics.is_empty(),
+            "{input}: {:?}",
+            result.diagnostics
+        );
+    }
+}

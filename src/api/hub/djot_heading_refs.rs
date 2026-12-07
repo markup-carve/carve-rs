@@ -15,11 +15,14 @@ pub(crate) struct Refs {
     targets: HashMap<String, String>,
 }
 
-fn is_heading_link<'e>(event: &'e Event<'_>) -> Option<&'e str> {
+/// The target of a link to a heading whose id is generated; a link to an authored id
+/// keeps it, even when an earlier heading generated the same id (carve-rs#5540).
+fn generated_heading_target<'e>(event: &'e Event<'_>) -> Option<&'e str> {
     match event {
-        Event::Start(Container::Link(dst, LinkType::Span(SpanLinkType::Heading)), _) => {
-            dst.strip_prefix('#')
-        }
+        Event::Start(
+            Container::Link(dst, LinkType::Span(SpanLinkType::Heading { authored: false })),
+            _,
+        ) => dst.strip_prefix('#'),
         _ => None,
     }
 }
@@ -36,7 +39,7 @@ fn has_id(attrs: &Attributes<'_>) -> bool {
 pub(super) fn mark(events: &mut [Event<'_>], input: &str) -> Option<Refs> {
     let mut by_id: HashMap<String, Option<String>> = events
         .iter()
-        .filter_map(is_heading_link)
+        .filter_map(generated_heading_target)
         .map(|id| (id.to_owned(), None))
         .collect();
     if by_id.is_empty() {
@@ -81,7 +84,10 @@ pub(super) fn mark(events: &mut [Event<'_>], input: &str) -> Option<Refs> {
         *slot = Some(marker);
     }
     for event in events.iter_mut() {
-        if let Event::Start(Container::Link(dst, LinkType::Span(SpanLinkType::Heading)), _) = event
+        if let Event::Start(
+            Container::Link(dst, LinkType::Span(SpanLinkType::Heading { authored: false })),
+            _,
+        ) = event
             && let Some(Some(marker)) = dst.strip_prefix('#').and_then(|id| by_id.get(id))
         {
             *dst = format!("#{marker}").into();

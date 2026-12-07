@@ -1963,8 +1963,9 @@ pub enum SpanLinkType {
     Reference,
     /// Like reference, but the tag is unresolved.
     Unresolved,
-    /// A reference link without a definition that names a heading.
-    Heading,
+    /// A reference link without a definition that names a heading; `authored` when the
+    /// heading's id is written rather than generated.
+    Heading { authored: bool },
 }
 
 /// The type of an inline link.
@@ -2427,6 +2428,10 @@ impl<'s> PrePass<'s> {
         }
     }
 
+    fn heading_by_tag(&self, tag: &str) -> Option<&Heading> {
+        self.heading_index_by_tag(tag).map(|i| &self.headings[i])
+    }
+
     fn heading_id(&self, i: usize) -> &str {
         let h = &self.headings[i];
         h.id_override.as_ref().unwrap_or(&h.id_auto)
@@ -2440,7 +2445,7 @@ impl<'s> PrePass<'s> {
     }
 
     /// As djot.js, the first heading with the folded text; the stable sort keeps document order.
-    fn heading_id_by_tag(&self, tag: &str) -> Option<&str> {
+    fn heading_index_by_tag(&self, tag: &str) -> Option<usize> {
         let tag = normalize_label(tag);
         let tag = tag.as_ref();
         // An empty reference key cannot name a heading (C2-I-084).
@@ -2452,8 +2457,8 @@ impl<'s> PrePass<'s> {
             .partition_point(|i| self.headings[*i].text.as_str() < tag);
         self.headings_lex
             .get(at)
-            .filter(|i| self.headings[**i].text == tag)
-            .map(|i| self.heading_id(*i))
+            .copied()
+            .filter(|i| self.headings[*i].text == tag)
     }
 }
 
@@ -2669,14 +2674,11 @@ impl<'s> Parser<'s> {
                                 (url, SpanLinkType::Reference)
                             } else {
                                 let resolved = if matches!(c, inline::Container::ReferenceLink(..)) {
-                                    SpanLinkType::Heading
+                                    SpanLinkType::Heading { authored: false }
                                 } else {
                                     SpanLinkType::Reference
                                 };
-                                self.pre_pass.heading_id_by_tag(tag.as_ref()).map_or_else(
-                                    || (tag.clone(), SpanLinkType::Unresolved),
-                                    |id| (format!("#{id}").into(), resolved),
-                                )
+                                self.resolve_heading_tag(tag, resolved)
                             };
 
                             if matches!(c, inline::Container::ReferenceLink(..)) {
@@ -3034,6 +3036,26 @@ impl<'s> Parser<'s> {
     /// attribute and that no block takes (carve#7402).
     pub fn record_dropped_attributes(&mut self, into: &'s std::cell::RefCell<Vec<usize>>) {
         self.dropped_groups = Some(into);
+    }
+
+    /// carve-rs: an undefined reference names the first heading with its text, as in djot.js.
+    fn resolve_heading_tag(
+        &self,
+        tag: &CowStr<'s>,
+        resolved: SpanLinkType,
+    ) -> (CowStr<'s>, SpanLinkType) {
+        let Some(heading) = self.pre_pass.heading_by_tag(tag.as_ref()) else {
+            return (tag.clone(), SpanLinkType::Unresolved);
+        };
+        let resolved = match resolved {
+            // carve-rs#5540: an empty id is no authored id.
+            SpanLinkType::Heading { .. } => SpanLinkType::Heading {
+                authored: heading.id_override.as_ref().is_some_and(|id| !id.is_empty()),
+            },
+            other => other,
+        };
+        let id = heading.id_override.as_ref().unwrap_or(&heading.id_auto);
+        (format!("#{id}").into(), resolved)
     }
 }
 
