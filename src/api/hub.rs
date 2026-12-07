@@ -2171,6 +2171,14 @@ fn wrap_empty_heading<'s>(
     {
         return false;
     }
+    // The section exists to carry the empty heading through the HTML bridge.
+    // Its parser-generated id is not an authored heading attribute.
+    let container = match container {
+        crate::jotdown::Container::Section { .. } => {
+            crate::jotdown::Container::Section { id: "".into() }
+        }
+        other => other,
+    };
     events.insert(at, Event::Start(container, Attributes::new()));
     if let Some(w) = wrapped.last_mut() {
         *w = true;

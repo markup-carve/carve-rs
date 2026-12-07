@@ -28,6 +28,28 @@ fn render(source: &str) -> String {
 }
 
 #[test]
+fn empty_heading_has_no_generated_authored_id_5569() {
+    let imported = Carve::new()
+        .import_from(
+            "#\n\n##\n",
+            ImportFormat::Djot,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("Djot import succeeds");
+    let tree: serde_json::Value = serde_json::from_str(&carve::api::encode_tree_with(
+        &imported.tree,
+        carve::api::EncodeOptions::default(),
+    ))
+    .expect("encoded tree");
+    let headings = tree["children"].as_array().expect("document children");
+    assert_eq!(headings.len(), 2);
+    for heading in headings {
+        assert!(heading.get("attrs").is_none(), "{heading:?}");
+    }
+}
+
+#[test]
 fn collision_suffix_follows_native_allocation_7221() {
     let (source, _) = import("# A b\0\n\n# A-b\0\n\n[A-b\0][]");
     assert_eq!(
