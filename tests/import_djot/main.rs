@@ -57,6 +57,7 @@ mod djot_import_unicode_id_5115;
 mod djot_import_unresolved_reference_5061;
 mod djot_import_whitespace_7228;
 mod djot_import_word_attributes_7055;
+mod djot_indented_attribute_5330;
 mod djot_invalid_div_5147;
 mod djot_invalid_raw_format_5148;
 mod djot_lazy_after_attributes_7398;

@@ -744,6 +744,12 @@ impl<'s> TreeParser<'s> {
                 Kind::ListItem { ty: Task(..), indent, .. } => {
                     whitespace.min(indent.saturating_add(2))
                 }
+                Kind::ListItem { .. }
+                    if whitespace <= outer_width
+                        && matches!(IdentifiedBlock::new(src).kind, Kind::Atom(Attributes)) =>
+                {
+                    0
+                }
                 Kind::ListItem { .. } => whitespace.min(outer_width),
                 // carve-rs: djot.js compares absolute columns. Blocks opened after the marker
                 // sit at its width; otherwise a note strips the same amount from every line it
@@ -1117,11 +1123,15 @@ impl<'s> MeteredBlock<'s> {
                 span.end = span.start + 1;
             }
             let base = if matches!(kind, Kind::Blockquote { .. }) { 0 } else { span.end.min(l.len()) };
+            let list_item = matches!(kind, Kind::ListItem { .. });
             if let Kind::Blockquote { lazy, .. }
             | Kind::ListItem { lazy, .. }
             | Kind::Definition { lazy, .. } = &mut kind
             {
                 lazy.step_at(&l[span.end.min(l.len())..], base);
+                if list_item {
+                    lazy.content_col = base + 1;
+                }
             }
             if let Kind::ListItem { code_fence, .. } = &mut kind {
                 *code_fence = code_fence_opener(&l[span.end.min(l.len())..]);
@@ -1222,6 +1232,7 @@ struct Lazy {
     /// column of the innermost one.
     para: Option<(u8, u64, usize)>,
     heading: bool,
+    content_col: usize,
     attributes: bool,
     /// An attribute block still unfinished at the end of the line.
     unfinished_attributes: bool,
@@ -1681,6 +1692,7 @@ impl<'s> Kind<'s> {
                 .is_empty(),
             Self::ListItem {
                 indent,
+                ty,
                 last_blankline,
                 lazy,
                 code_fence,
@@ -1706,7 +1718,13 @@ impl<'s> Kind<'s> {
                     && lazy.allows()
                     && matches!(next, Self::Paragraph)
                     && !table_candidate(line);
-                lazy.step(line);
+                let under_width_attribute = matches!(next, Self::Atom(Attributes))
+                    && !matches!(ty, ListType::Description)
+                    && whitespace == lazy.content_col
+                    && lazy.para.is_some();
+                if !under_width_attribute {
+                    lazy.step(line);
+                }
                 *last_blankline = matches!(next, Self::Atom(Blankline));
                 let inside = *last_blankline || whitespace > *indent || para;
                 if inside {
