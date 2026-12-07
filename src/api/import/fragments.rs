@@ -217,8 +217,10 @@ fn visit_site_object(map: &Map, path: &mut String, sites: &mut Sites, depth: usi
     {
         sites.local = true;
     }
+    // carve-js leaves a reference link and its definition as written.
     if ty == Some("link")
         && !map.contains_key("ref")
+        && !map.contains_key("key")
         && map
             .get("targetKind")
             .and_then(Value::as_str)
@@ -420,12 +422,7 @@ fn rewrite_link(
     }
     let encoded = encode_fragment(target);
     let node = value.pointer_mut(&link.path)?.as_object_mut()?;
-    let key = node.get("key").and_then(Value::as_str).map(str::to_owned);
-    let href = format!("#{encoded}");
-    node.insert("href".into(), Value::String(href.clone()));
-    if let Some(key) = key {
-        rewrite_reference_definition(value, &key, &link.href, &href);
-    }
+    node.insert("href".into(), Value::String(format!("#{encoded}")));
     Some(Entry {
         code: "link-fragment-case-rewritten".into(),
         severity: "hint".into(),
@@ -440,23 +437,6 @@ fn rewrite_link(
         assessment: None,
         included_by: Vec::new(),
     })
-}
-
-fn rewrite_reference_definition(value: &mut Value, key: &str, old: &str, new: &str) {
-    let Some(children) = value.get_mut("children").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for node in children {
-        if node.get("type").and_then(Value::as_str) == Some("link_reference_definition")
-            && node.get("key").and_then(Value::as_str) == Some(key)
-            && node.get("href").and_then(Value::as_str) == Some(old)
-        {
-            if let Some(map) = node.as_object_mut() {
-                map.insert("href".into(), new.into());
-            }
-            break;
-        }
-    }
 }
 
 fn decode_fragment(value: &str) -> Option<String> {
