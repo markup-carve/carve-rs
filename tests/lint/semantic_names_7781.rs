@@ -19,4 +19,14 @@ fn semantic_name_migration_reports_only_form_without_attributes() {
             .iter()
             .all(|finding| finding.code != "deprecated-semantic-name-form")
     );
+
+    let code_bracket = ":kbd[`]` x]\n";
+    let finding = lint(code_bracket, &options)
+        .into_iter()
+        .find(|finding| finding.code == "deprecated-semantic-name-form")
+        .expect("the enclosing extension is reported");
+    assert_eq!(
+        finding.pos.expect("the extension has a range").end_offset,
+        11
+    );
 }

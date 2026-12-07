@@ -28,7 +28,13 @@ pub(super) fn scan(
         let Some(form) = source.get(start..end) else {
             continue;
         };
-        let Some(close) = closing_bracket(form, name) else {
+        let body_end = node
+            .at("children")
+            .as_array()
+            .and_then(crate::view::Arr::last)
+            .and_then(V::offsets)
+            .map_or(name.len() + 2, |(_, end)| end.saturating_sub(start));
+        let Some(close) = closing_bracket(form, name, body_end) else {
             continue;
         };
         out.push(Diagnostic::new(
@@ -41,29 +47,16 @@ pub(super) fn scan(
 }
 
 /// Byte offset immediately after the matching bracket, before any attributes.
-fn closing_bracket(form: &str, name: &str) -> Option<usize> {
+fn closing_bracket(form: &str, name: &str, body_end: usize) -> Option<usize> {
     let open = name.len() + 2;
-    if !form.starts_with(&format!(":{name}[")) {
+    if form
+        .strip_prefix(':')
+        .and_then(|rest| rest.strip_prefix(name))
+        .and_then(|rest| rest.strip_prefix('['))
+        .is_none()
+    {
         return None;
     }
-    let mut depth = 1usize;
-    let mut escaped = false;
-    for (offset, byte) in form.bytes().enumerate().skip(open) {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match byte {
-            b'\\' => escaped = true,
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(offset + 1);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
+    let begin = body_end.max(open);
+    form.get(begin..)?.find(']').map(|at| begin + at + 1)
 }
