@@ -128,7 +128,7 @@ fn strip(node: &mut Value, marker: &str) {
             for (key, value) in fields.iter_mut() {
                 match value {
                     Value::Array(children) if key == "children" => {
-                        restore(children, marker, parent_is_block)
+                        restore(children, marker, parent_is_block);
                     }
                     _ => strip(value, marker),
                 }

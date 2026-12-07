@@ -146,6 +146,20 @@ impl<'s> Input<'s> {
         self.lexer.peek()
     }
 
+    fn closing_quote_ahead(&self, mark: u8) -> bool {
+        let bytes = &self.src.as_bytes()[self.span.end..];
+        let mut at = 0;
+        while let Some(&byte) = bytes.get(at) {
+            match byte {
+                b'\n' | b'\r' => return false,
+                b'\\' => at += 2,
+                byte if byte == mark => return true,
+                _ => at += 1,
+            }
+        }
+        false
+    }
+
     fn reset_span(&mut self) {
         self.span.start = self.span.end;
     }
@@ -848,6 +862,7 @@ impl<'s> Parser<'s> {
                         .as_bytes()
                         .get(self.input.span.start.saturating_sub(1))
                         .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'(')
+                    && self.input.closing_quote_ahead(mark)
                 {
                     *quote = Some(mark);
                 }
