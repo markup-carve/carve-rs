@@ -873,7 +873,9 @@ fn read(document: &Value, envelope: Option<&Value>) -> Result<Tree, Error> {
             }
         }
     }
-    let (document, mut wire) = crate::reader::read_tree_value(checked)?.into_parts();
+    let typed_document = crate::reader::read_tree_value(checked)?.into_document();
+    let mut wire = envelope.unwrap_or(document).clone();
+    crate::reader::replace_nul(&mut wire);
     if let Some(envelope) = wire
         .as_object_mut()
         .filter(|map| map.contains_key("document"))
@@ -885,7 +887,7 @@ fn read(document: &Value, envelope: Option<&Value>) -> Result<Tree, Error> {
         }
     }
     Ok(Tree {
-        document: document.into(),
+        document: typed_document.into(),
         json: crate::tree_number::to_string(&wire).into(),
         canonical: true,
         top: None,

@@ -111,6 +111,22 @@ fn migrated_envelopes_keep_reader_normalized_bare_wire() {
 }
 
 #[test]
+fn migration_preserves_required_extension_declarations() {
+    let input = json!({"astVersion":"3.0",
+    "extensions":[{"name":"ex.box","version":"1","required":true,"slots":[]}],
+    "document":{"type":"document","astVersion":"3.0","children":[
+        {"type":"block_extension","name":"ex.box","version":"1",
+            "children":[],"fallback":[]}
+    ]}});
+    let migrated = api::migrate_tree(&input, &MigrateOptions::default()).expect("migration");
+    let wire: Value = serde_json::from_str(&api::encode_tree(&migrated.tree)).expect("wire");
+    assert_eq!(wire["extensions"][0]["required"], true);
+    let envelope: Value = serde_json::from_str(migrated.envelope.as_deref().expect("envelope"))
+        .expect("envelope JSON");
+    assert_eq!(envelope["extensions"][0]["required"], true);
+}
+
+#[test]
 fn draft_contract_two_shapes_still_migrate() {
     let mut de =
         serde_json::Deserializer::from_str(include_str!("../spec-conformance/clause-cases.json"));

@@ -485,7 +485,7 @@ fn read_tree_value_inner(
         let path = crate::tree_number::lost_integer(&value).unwrap_or_default();
         return Err(lost_number(&path));
     }
-    check_known_types(&value)?;
+    let has_core_ids = check_known_types(&value)?;
     schema::validate(&value, definitions()?)?;
     let wire = value.clone();
     if let Some(document) = value.get("document") {
@@ -501,7 +501,7 @@ fn read_tree_value_inner(
         value = inside;
     }
     check_schema(&value)?;
-    check_reader(&value, extensions)?;
+    check_reader(&value, extensions, has_core_ids)?;
     value.as_object_mut().map(|m| m.remove("type"));
     let mut document: owned::Document =
         serde_json::from_value(value).map_err(|e| TreeError::Decode {
@@ -516,7 +516,7 @@ fn read_tree_value_inner(
 
 /// Replaces NUL in strings; false when a number does not keep its value as
 /// binary64 (C2-A-219).
-fn replace_nul(value: &mut Value) -> bool {
+pub(crate) fn replace_nul(value: &mut Value) -> bool {
     let mut kept = true;
     let mut pending = vec![value];
     while let Some(item) = pending.pop() {
@@ -683,8 +683,9 @@ pub(crate) fn is_block(kind: &str) -> bool {
     )
 }
 
-fn check_known_types(root: &Value) -> Result<(), TreeError> {
+fn check_known_types(root: &Value) -> Result<bool, TreeError> {
     let defs = definitions()?;
+    let mut has_core_ids = false;
     let mut pending = vec![(root, String::new())];
     while let Some((value, path)) = pending.pop() {
         match value {
@@ -700,6 +701,7 @@ fn check_known_types(root: &Value) -> Result<(), TreeError> {
                 {
                     return Err(schema(&format!("{path}/type"), "unknown node type"));
                 }
+                has_core_ids |= map.contains_key("type") && map.contains_key("id");
                 pending.extend(
                     map.iter()
                         .filter(|(key, _)| !matches!(key.as_str(), "data" | "props"))
@@ -709,15 +711,18 @@ fn check_known_types(root: &Value) -> Result<(), TreeError> {
             _ => {}
         }
     }
-    Ok(())
+    Ok(has_core_ids)
 }
 
 fn check_reader(
     root: &Value,
     extensions: &[crate::api::extension::ExtensionDeclaration],
+    has_core_ids: bool,
 ) -> Result<(), TreeError> {
     let declarations = extension_names_with(root, extensions)?;
-    identity::check(root, &declarations)?;
+    if has_core_ids {
+        identity::check(root, &declarations)?;
+    }
     check_annotation_ids(root)?;
     check_unqualified_depth(root)?;
     registered::validate(root)?;
