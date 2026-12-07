@@ -12,13 +12,7 @@ use holds::{Gate, Holds};
 use serde_json::Value;
 
 /// `(entry id, reason)` of the `write` and `format` clause cases.
-const HELD: Holds = &[
-    // carve#6579 Stage B: the current writer still escapes the mention sigil.
-    // Stage B cases pinned by carve#7684, waiting for their carve-rs lines.
-    ("CC-3119", "carve#6571 (carve-rs)"),
-    ("CC-3120", "carve#6721 (carve-rs)"),
-    ("CC-3122", "carve#7521 (carve-rs)"),
-];
+const HELD: Holds = &[];
 
 /// `(example id, reason)` of the `write` examples.
 const EXAMPLES_HELD: Holds = &[];

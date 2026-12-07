@@ -6,13 +6,14 @@ use super::attrs::{
     BlockParts, ListMarkers, brace_block, is_name, list_markers, longest_bare_run,
     ordered_style_pair, plain_block, quoted, same_list_kind,
 };
+use super::backtick_kind::escape_backtick_kind;
 use super::inline::{
     BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, label_text, line_comment_text, write_content,
     write_inlines,
 };
 use super::node::{
-    N, caption, children, classes, has, id, int, list, marker, marker_start, s, task, task_mark,
-    text, ty,
+    N, caption, children, classes, has, id, int, is_break, list, marker, marker_start, s, task,
+    task_mark, text, ty,
 };
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
 use super::table::{table_attribute, write_table};
@@ -293,7 +294,9 @@ fn text_leaf<'t>(
         emit_lines(w, prefix, &indent, &authored);
         return;
     }
-    let mut content = write_content(w, &refs(children(node)), flags);
+    let nodes = refs(children(node));
+    escape_backtick_kind(w, &nodes);
+    let mut content = write_content(w, &nodes, flags);
     // C2-W-154: no escape keeps an em dash node, so a first line that reads as a
     // typed metadata opener is indented by one space, which C2-B-232 leaves as text.
     let below = w.below_list.get(&id(node)).copied();
@@ -490,7 +493,9 @@ fn snippet_definition<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
         format!("{{${name} {inner}}}: ")
     };
     w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + &marker);
-    let mut content = write_content(w, &refs(children(node)), flags);
+    let nodes = refs(children(node));
+    escape_backtick_kind(w, &nodes);
+    let mut content = write_content(w, &nodes, flags);
     let terminal_break = children(node)
         .last()
         .is_some_and(|last| ty(last) == "hard_break");
@@ -725,7 +730,11 @@ fn block_quote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
 }
 
 fn title_tail<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
-    let title = list(node, "title").map(|t| write_inlines(w, &refs(t), flags));
+    let title = list(node, "title").map(|t| {
+        let nodes = refs(t);
+        escape_backtick_kind(w, &nodes);
+        write_inlines(w, &nodes, flags)
+    });
     let spelled = title.as_deref().map_or(String::new(), title_quotes);
     opener_tail(w, node, title.as_deref(), &spelled)
 }
@@ -840,7 +849,19 @@ fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flag
     if has(node, "short") {
         lose(w, node, Some("short"));
     }
-    let text = write_content(w, &refs(children(block)), flags);
+    let mut nodes = refs(children(block));
+    // C2-B-146, C2-W-117: content must stand on the caret line, so leading breaks are lost.
+    let first = nodes.iter().take_while(|n| is_break(Some(**n))).count();
+    for &lost in nodes.get(..first).unwrap_or(&[]) {
+        lose(w, lost, None);
+    }
+    if first == nodes.len() {
+        lose(w, node, None);
+        return;
+    }
+    nodes.drain(..first);
+    escape_backtick_kind(w, &nodes);
+    let text = write_content(w, &nodes, flags);
     if let Some(part) = w.caption_parts.get_mut(&id(block)) {
         part.text.clone_from(&text);
     }
@@ -954,6 +975,7 @@ fn lazy_comment(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
 }
 
 fn line_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> String {
+    escape_backtick_kind(w, nodes);
     match nodes.last() {
         Some(last) if ty(last) == "hard_break" => {
             let head = write_inlines(w, nodes.get(..nodes.len() - 1).unwrap_or(&[]), flags);

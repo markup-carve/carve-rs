@@ -65,9 +65,25 @@ fn doubles(value: &[u8], at: usize, c: &mut BraceQuote) -> bool {
     (next == b' ' || next.is_ascii_punctuation()) && !in_quoted_brace(value, at, c)
 }
 
+/// An opaque quoted value keeps its authored backslash, which also shields the pipe in a table cell.
+fn quoted_pipe_already_escaped(value: &[u8], at: usize, c: &mut BraceQuote) -> bool {
+    if at == 0 || value.get(at - 1) != Some(&b'\\') || !in_quoted_brace(value, at, c) {
+        return false;
+    }
+    let backslashes = value
+        .get(..at)
+        .unwrap_or(&[])
+        .iter()
+        .rev()
+        .take_while(|&&b| b == b'\\')
+        .count();
+    backslashes % 2 == 1
+}
+
 fn always_escaped(value: &[u8], at: usize, flags: u32, c: &mut BraceQuote) -> bool {
     let code = value.get(at).copied().unwrap_or(0);
-    (code == b'\\' && doubles(value, at, c)) || (flags & IN_CELL != 0 && code == b'|')
+    (code == b'\\' && doubles(value, at, c))
+        || (flags & IN_CELL != 0 && code == b'|' && !quoted_pipe_already_escaped(value, at, c))
 }
 
 /// The index of the first entry of `offsets` that is not below `from`.
@@ -294,6 +310,14 @@ fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
     nodes.iter().enumerate().any(|(index, node)| {
         if ty(node) != "text" {
             return false;
+        }
+        // A mark split from the smart punctuation behind it can pair in the bare form.
+        if text(node).ends_with(mark)
+            && nodes
+                .get(index + 1)
+                .is_some_and(|n| ty(n) == "smart_punctuation")
+        {
+            return true;
         }
         let mut chars = text(node).chars().peekable();
         let mut previous = None;

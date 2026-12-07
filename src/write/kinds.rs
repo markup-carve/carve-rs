@@ -17,6 +17,8 @@ enum Edge {
     Markup,
     /// A hard break written with its backslash (C2-I-047: no whitespace).
     Backslash,
+    /// A no-break space node, whitespace in every flanking test (C2-I-011).
+    Space,
 }
 
 /// Adjacent text nodes of one block, as one string.
@@ -245,6 +247,8 @@ fn collect<'t>(
         }
         let at = if is_break(Some(node)) {
             Edge::Line
+        } else if ty(node) == "non_breaking_space" {
+            Edge::Space
         } else {
             Edge::Markup
         };
@@ -473,6 +477,7 @@ fn can_open(run: &Run<'_>, at: usize) -> bool {
         Edge::Line => None,
         Edge::Markup => Some('!'),
         Edge::Backslash => Some('\\'),
+        Edge::Space => Some(' '),
     };
     let before = value
         .get(..at)

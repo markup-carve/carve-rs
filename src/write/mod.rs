@@ -7,6 +7,7 @@
 //! the work limit of C2-W-133; the bytes are those the clauses define (C2-W-010).
 
 mod attrs;
+mod backtick_kind;
 mod blocks;
 mod captions;
 mod carets;

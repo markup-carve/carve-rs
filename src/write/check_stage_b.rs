@@ -1,11 +1,11 @@
 //! Ordered, parse-free repairs for a missing Stage B inline node (C2-W-125).
 
 use super::{
-    Check, N, Writer, change_form, children, closing_mark, escape_after, escape_at,
-    escape_attribute_key, escape_before, escape_before_extension, escape_closer_before_brace,
-    escape_in_content, escape_key_caret, escape_lone_bracket, escape_owner_mark, escape_text_note,
-    has_other_form, id, is_escaped, last_text, lost_or_split, reads_on, s, scan_lone_brackets,
-    text, text_at, ty, write_inlines, written_texts_below,
+    Check, N, Writer, children, closing_mark, escape_after, escape_at, escape_attribute_key,
+    escape_before, escape_before_extension, escape_closer_before_brace, escape_in_content,
+    escape_key_caret, escape_lone_bracket, escape_owner_mark, escape_text_note, id, is_escaped,
+    last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at, ty, write_inlines,
+    written_texts_below,
 };
 use crate::view::V;
 use std::collections::HashSet;
@@ -19,7 +19,6 @@ pub(super) fn repair<'t>(
     let Some(node) = nodes.get(index).copied() else {
         return false;
     };
-    let alternate = matches!(ty(node), "emphasis" | "strong") && has_other_form(w, check, node);
     if lost_or_split(w, node) || !check.respelled.insert(id(node)) {
         return false;
     }
@@ -29,9 +28,8 @@ pub(super) fn repair<'t>(
         nodes,
         index,
         node,
-        alternate,
     };
-    if repair.brace_before_node()
+    repair.brace_before_node()
         || repair.smart_quote_right_neighbor()
         || repair.sigil_before_note()
         || repair.dash_before_hyphen()
@@ -39,10 +37,6 @@ pub(super) fn repair<'t>(
         || repair.text_lengthens_node()
         || repair.early_note_closer()
         || repair.attribute_key()
-    {
-        return true;
-    }
-    repair.alternate_form()
 }
 
 struct Repair<'a, 't> {
@@ -51,7 +45,6 @@ struct Repair<'a, 't> {
     nodes: &'a [N<'t>],
     index: usize,
     node: N<'t>,
-    alternate: bool,
 }
 
 impl<'t> Repair<'_, 't> {
@@ -138,6 +131,7 @@ impl<'t> Repair<'_, 't> {
         false
     }
 
+    /// The last unescaped brace of the node's last text that a braced mark follows, or its closing mark at the end.
     fn opening_brace(&mut self, node: N<'t>) -> bool {
         let Some(last) = last_text(Some(node)) else {
             return false;
@@ -149,18 +143,10 @@ impl<'t> Repair<'_, 't> {
                 continue;
             }
             let next = value.get(at + 1).copied().or(closer);
-            let closes = match (value.get(at + 1).copied(), next) {
-                (Some(mark), _) => value
-                    .get(at + 2..)
-                    .is_some_and(|tail| tail.windows(2).any(|pair| pair == [mark, b'}'])),
-                (None, Some(_)) => true,
-                _ => false,
-            };
-            if closes
-                && next.is_some_and(|byte| b"*/_~=^,+-".contains(&byte))
-                && escape_at(self.w, self.check, last, at)
+            if next.is_some_and(|byte| crate::tables::BRACED_MARKS.as_bytes().contains(&byte))
+                && !is_escaped(self.w, self.check, last, at)
             {
-                return true;
+                return escape_at(self.w, self.check, last, at);
             }
         }
         false
@@ -248,14 +234,6 @@ impl<'t> Repair<'_, 't> {
             self.check,
             self.nodes.get(self.index..).unwrap_or_default(),
         )
-    }
-
-    fn alternate_form(&mut self) -> bool {
-        if !self.alternate || !self.check.constructs.is_empty() {
-            return false;
-        }
-        change_form(self.check, self.node);
-        true
     }
 }
 
