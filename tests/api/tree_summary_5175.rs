@@ -36,7 +36,7 @@ fn summary_counts_direct_children_only() {
 #[test]
 fn summary_of_a_decoded_tree_without_source_length() {
     let tree = api::decode_tree(
-        r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a"}]}]}"#,
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a"}]}]}"#,
     )
     .unwrap();
     let s = tree.summary();

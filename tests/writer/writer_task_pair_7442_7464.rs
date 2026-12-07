@@ -101,7 +101,7 @@ fn reads_a_pair_that_stands_in_several_text_nodes() {
             .collect();
         children.push(json!({"type":"emphasis","children":[{"type":"text","value":"b"}]}));
         children.push(json!({"type":"text","value":" [c]"}));
-        let tree = json!({"type":"document","astVersion":"2.0","children":[
+        let tree = json!({"type":"document","astVersion":"3.0","children":[
             {"type":"list","marker":{"char":"-","kind":"bullet"},"spacing":"tight","children":[
                 {"type":"list_item","children":[{"type":"paragraph","children":children}]}]},
             {"type":"link_reference_definition","namespace":"link","key":"y","href":"/u"}

@@ -67,7 +67,7 @@ fn duplicate_target_and_captionless_panel_follow_first_target_and_empty_title() 
 
 #[test]
 fn a_later_heading_mark_selects_the_number_and_title() {
-    let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":[
+    let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","role":"math","attrs":{"id":"e1"},
          "children":[{"type":"math","display":true,"value":"E=mc^2"}],
          "caption":{"type":"caption","children":[
@@ -94,7 +94,7 @@ fn a_later_heading_mark_selects_the_number_and_title() {
 
 #[test]
 fn a_heading_first_mark_selects_number_and_title() {
-    let tree = serde_json::json!({"type":"document","astVersion":"2.0","children":[
+    let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","role":"math","attrs":{"id":"e1"},
          "children":[{"type":"math","display":true,"value":"E=mc^2"}],
          "caption":{"type":"caption","children":[

@@ -163,7 +163,7 @@ fn envelope_round_trip() {
     let tree = api::parse("Text", &opts()).unwrap();
     let envelope = api::encode_envelope(&tree);
     let v: Value = serde_json::from_str(&envelope).unwrap();
-    assert_eq!(v["astVersion"], "2.0");
+    assert_eq!(v["astVersion"], "3.0");
     assert_eq!(v["document"]["type"], "document");
     assert_eq!(
         v["document"],

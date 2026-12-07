@@ -83,7 +83,7 @@ fn cell(value: &str) -> Value {
 }
 
 fn table(columns: usize, rows: Vec<Vec<Value>>) -> Value {
-    json!({"type": "document", "astVersion": "2.0", "children": [{"type": "table",
+    json!({"type": "document", "astVersion": "3.0", "children": [{"type": "table",
         "columns": vec![json!({"type": "table_column"}); columns],
         "children": [{"type": "table_body", "children": rows.into_iter()
             .map(|cells| json!({"type": "table_row", "children": cells})).collect::<Vec<_>>()}]}]})

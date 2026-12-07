@@ -45,7 +45,7 @@ fn run_into_footnote_or_across_comment_is_unspellable() {
         ),
     ] {
         children.extend(blocks(" * b\n\n ---yaml\nk: v\n---\n"));
-        let tree = json!({"type": "document", "astVersion": "2.0", "children": children});
+        let tree = json!({"type": "document", "astVersion": "3.0", "children": children});
         let r = reply(&json!({"call": "write", "tree": tree}));
         let diagnostics = &r["error"]["diagnostics"];
         assert_eq!(diagnostics.as_array().map(Vec::len), Some(1), "{r}");

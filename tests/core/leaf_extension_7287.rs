@@ -32,7 +32,7 @@ fn write(tree: &Value) -> Value {
 }
 
 fn leaf_doc(children: &Value) -> Value {
-    json!({"type": "document", "astVersion": "2.0", "children": [
+    json!({"type": "document", "astVersion": "3.0", "children": [
         {"type": "leaf_extension", "name": "a", "children": children},
     ]})
 }
@@ -129,7 +129,7 @@ fn c2_b_238_writes_label_brackets_that_keep_the_line() {
 
 #[test]
 fn c2_b_238_writes_a_paragraph_that_reads_like_a_leaf_line_escaped() {
-    let tree = json!({"type": "document", "astVersion": "2.0", "children": [
+    let tree = json!({"type": "document", "astVersion": "3.0", "children": [
         {"type": "paragraph", "children": [{"type": "text", "value": "::a[x]"}]},
     ]});
     let out = write(&tree);
@@ -184,7 +184,7 @@ fn c2_b_238_a_leaf_source_form_writes_back_its_line() {
             node["attrs"] = attrs;
         }
         let tree =
-            json!({"type": "document", "astVersion": "2.0", "extensions": ext, "children": [node]});
+            json!({"type": "document", "astVersion": "3.0", "extensions": ext, "children": [node]});
         let out = write(&tree);
         assert_eq!(out["ok"]["output"], line);
         assert!(codes(&out).is_empty(), "{out}");

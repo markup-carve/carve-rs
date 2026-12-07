@@ -1225,7 +1225,7 @@ fn reads_back(node: &Value, decl: &ExtensionDeclaration, form: Form) -> bool {
     };
     let doc = json!({
         "type": "document",
-        "astVersion": "2.0",
+        "astVersion": "3.0",
         "extensions": [{"name": decl.name, "version": decl.version, "required": false, "slots": decl.slots}],
         "children": [child],
     });

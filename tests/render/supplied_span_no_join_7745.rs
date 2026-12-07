@@ -20,7 +20,7 @@ fn group(kind: &str, rows: &[Value]) -> Value {
 }
 
 fn render(groups: &[Value]) -> String {
-    let input = json!({"type":"document","astVersion":"2.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],"children":groups}]});
+    let input = json!({"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],"children":groups}]});
     let tree = read_tree_json(&input.to_string()).expect("valid supplied table");
     render_tree_with_diagnostics(tree.document(), &Options::default())
         .expect("render supplied table")

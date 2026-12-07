@@ -3,7 +3,7 @@
     "id": "CC-3035",
     "tree": {
       "type": "document",
-      "astVersion": "2.0",
+      "astVersion": "3.0",
       "children": [
         {
           "type": "paragraph",
@@ -73,7 +73,7 @@
     "id": "CC-3036",
     "tree": {
       "type": "document",
-      "astVersion": "2.0",
+      "astVersion": "3.0",
       "children": [
         {
           "type": "paragraph",
@@ -143,7 +143,7 @@
     "id": "CC-3037",
     "tree": {
       "type": "document",
-      "astVersion": "2.0",
+      "astVersion": "3.0",
       "children": [
         {
           "type": "paragraph",
@@ -213,7 +213,7 @@
     "id": "CC-3038",
     "tree": {
       "type": "document",
-      "astVersion": "2.0",
+      "astVersion": "3.0",
       "children": [
         {
           "type": "heading",
@@ -261,7 +261,7 @@
     "id": "CC-3039",
     "tree": {
       "type": "document",
-      "astVersion": "2.0",
+      "astVersion": "3.0",
       "children": [
         {
           "type": "heading",
@@ -309,7 +309,7 @@
     "id": "CC-3040",
     "tree": {
       "type": "document",
-      "astVersion": "2.0",
+      "astVersion": "3.0",
       "children": [
         {
           "type": "paragraph",
@@ -379,7 +379,7 @@
     "id": "CC-3045",
     "tree": {
       "type": "document",
-      "astVersion": "2.0",
+      "astVersion": "3.0",
       "children": [
         {
           "type": "figure_group",
@@ -471,7 +471,7 @@
     "id": "CC-3046",
     "tree": {
       "type": "document",
-      "astVersion": "2.0",
+      "astVersion": "3.0",
       "children": [
         {
           "type": "figure_group",

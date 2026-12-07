@@ -85,7 +85,7 @@ fn folded_blocks_keep_a_space_between_their_spans() {
 
 #[test]
 fn a_braced_comment_between_blocks_stays() {
-    let request = r#"{"call":"writeWithDiagnostics","tree":{"type":"document","astVersion":"2.0","children":[
+    let request = r#"{"call":"writeWithDiagnostics","tree":{"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","role":"image","children":[{"type":"image","src":"i","alt":"x"}],
         "caption":{"type":"caption","children":[{"type":"block_quote","children":[
             {"type":"paragraph","children":[{"type":"text","value":"A"}]},

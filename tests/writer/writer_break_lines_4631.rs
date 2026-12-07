@@ -33,7 +33,7 @@ fn a_paragraph_keeps_its_escapes_wherever_it_starts() {
 #[test]
 fn a_tree_without_positions_takes_the_same_escapes() {
     let tree = decode_tree(
-        r#"{"astVersion":"2.0","type":"document","children":[
+        r#"{"astVersion":"3.0","type":"document","children":[
             {"type":"table","columns":[{"type":"table_column"}],"children":[{"type":"table_body","children":[
                 {"type":"table_row","children":[{"type":"table_cell","header":false,"children":[
                     {"type":"cell_paragraph","children":[{"type":"text","value":"=a"}]}]}]}]}]},

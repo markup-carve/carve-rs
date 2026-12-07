@@ -22,7 +22,7 @@ fn transform(tree: &Value, locale: &str) -> Value {
 }
 
 fn paragraph(text: &str) -> Value {
-    json!({"type":"document","astVersion":"2.0","children":[
+    json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[{"type":"text","value":text}]}
     ]})
 }
@@ -61,7 +61,7 @@ fn c2_t_061_shared_cases() {
 
 #[test]
 fn c2_t_061_adjacent_text_nodes_read_as_one_text() {
-    let tree = json!({"type":"document","astVersion":"2.0","children":[
+    let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
             {"type":"text","value":"a -"},{"type":"text","value":"- \"b"},
             {"type":"text","value":"\" see www.x.test/a"},{"type":"text","value":"--b..."}
@@ -87,7 +87,7 @@ fn c2_t_061_adjacent_text_nodes_read_as_one_text() {
 
 #[test]
 fn c2_t_061_a_node_between_texts_closes_a_quote() {
-    let tree = json!({"type":"document","astVersion":"2.0","children":[
+    let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
             {"type":"text","value":"\""},{"type":"code","value":"x"},{"type":"text","value":"\" it's"}
         ]}
@@ -141,7 +141,7 @@ fn c2_t_061_unknown_locale_uses_english_and_language_falls_back() {
 
 #[test]
 fn c2_t_061_metadata_text_is_a_prose_slot() {
-    let tree = json!({"type":"document","astVersion":"2.0",
+    let tree = json!({"type":"document","astVersion":"3.0",
         "metadata":{"title":[{"type":"text","value":"\"T\" -- x"}]},
         "children":[]});
     let got = transform(&tree, "en");

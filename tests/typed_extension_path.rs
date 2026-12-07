@@ -24,7 +24,7 @@ fn host_uses_typed_renderer_for_block_and_inline_nodes() -> Result<(), Box<dyn s
         .push((Channel::Interactive, Box::new(TypedRenderer)));
     host.register_extension(extension)?;
     let value = json!({
-        "type": "document", "astVersion": "2.0",
+        "type": "document", "astVersion": "3.0",
         "extensions": [{"name":"ex.typed", "version":"1", "required":false, "slots":[]}],
         "children": [
             {"type":"paragraph", "children":[
@@ -56,7 +56,7 @@ fn captioned_extension_keeps_the_figure_with_a_typed_callback()
         .push((Channel::Interactive, Box::new(TypedRenderer)));
     host.register_extension(extension)?;
     let value = json!({
-        "type": "document", "astVersion": "2.0",
+        "type": "document", "astVersion": "3.0",
         "extensions": [{"name":"ex.typed", "version":"1", "required":false, "slots":[]}],
         "children": [{
             "type":"block_extension", "name":"ex.typed", "version":"1",
@@ -110,7 +110,7 @@ fn context_helpers_take_typed_children_and_slots() -> Result<(), Box<dyn std::er
         .push((Channel::Interactive, Box::new(Helpers)));
     host.register_extension(extension)?;
     let value = json!({
-        "type": "document", "astVersion": "2.0",
+        "type": "document", "astVersion": "3.0",
         "extensions": [{"name":"ex.helpers", "version":"1", "required":false, "slots":["title"]}],
         "children": [{
             "type":"block_extension", "name":"ex.helpers", "version":"1",

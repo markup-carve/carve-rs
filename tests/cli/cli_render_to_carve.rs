@@ -3,7 +3,7 @@ use crate::cli_stdin::WriteStdin;
 use std::process::{Command, Stdio};
 
 /// A head with no rows, which no source spells (C2-W-011).
-const EMPTY_HEAD: &str = r#"{"type":"document","astVersion":"2.0","children":[{"type":"table","columns":[{"type":"table_column"}],"children":[{"type":"table_head","children":[]},{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"H"}]}]}]}]}]}]}"#;
+const EMPTY_HEAD: &str = r#"{"type":"document","astVersion":"3.0","children":[{"type":"table","columns":[{"type":"table_column"}],"children":[{"type":"table_head","children":[]},{"type":"table_body","children":[{"type":"table_row","children":[{"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":[{"type":"text","value":"H"}]}]}]}]}]}]}"#;
 const REFUSAL: &str = "carve[writer-refused]: writer carve: the source cannot be returned without its loss report: structure-unspellable at /children/0/children/0\n";
 
 fn run(args: &[&str], input: &str) -> (i32, String, String) {

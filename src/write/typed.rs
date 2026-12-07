@@ -245,27 +245,27 @@ mod tests {
     #[test]
     fn mutable_owned_normalization_matches_wire_writer() -> Result<(), Box<dyn std::error::Error>> {
         for wire in [
-            json!({"type":"document","astVersion":"2.0","children":[
+            json!({"type":"document","astVersion":"3.0","children":[
                 {"type":"paragraph","children":[
                     {"type":"text","value":"one"},{"type":"text","value":" two "}
                 ]}
             ]}),
-            json!({"type":"document","astVersion":"2.0","children":[
+            json!({"type":"document","astVersion":"3.0","children":[
                 {"type":"paragraph","children":[
                     {"type":"text","value":"first "},{"type":"soft_break"},
                     {"type":"text","value":"second "}
                 ]}
             ]}),
-            json!({"type":"document","astVersion":"2.0","children":[
+            json!({"type":"document","astVersion":"3.0","children":[
                 {"type":"paragraph","children":[
                     {"type":"text","value":"one"},{"type":"text","value":" two"}
                 ]}
             ]}),
-            json!({"type":"document","astVersion":"2.0","children":[
+            json!({"type":"document","astVersion":"3.0","children":[
                 {"type":"paragraph","attrs":{"keyValues":[["title","a\nb"]]},
                  "children":[{"type":"text","value":"text"}]}
             ]}),
-            json!({"type":"document","astVersion":"2.0","children":[
+            json!({"type":"document","astVersion":"3.0","children":[
                 {"type":"table","columns":[{"type":"table_column"}],"children":[
                     {"type":"table_body","children":[
                         {"type":"table_row","children":[
@@ -313,7 +313,7 @@ mod tests {
                                 {"type":"text","value":"after"}
                             ]}));
                         }
-                        assert_wire_parity(&json!({"type":"document","astVersion":"2.0",
+                        assert_wire_parity(&json!({"type":"document","astVersion":"3.0",
                             "children":children}))?;
                     }
                 }
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn opaque_slot_normalization_matches_wire_writer() -> Result<(), Box<dyn std::error::Error>> {
         for wire in [
-            json!({"type":"document","astVersion":"2.0","children":[
+            json!({"type":"document","astVersion":"3.0","children":[
                 {"type":"paragraph","children":[
                     {"type":"citation_group","raw":"[@doe, p. 4]","children":[
                         {"type":"citation","key":"doe","namespace":"citation","locator":{
@@ -336,7 +336,7 @@ mod tests {
                     ]}
                 ]}
             ]}),
-            json!({"type":"document","astVersion":"2.0",
+            json!({"type":"document","astVersion":"3.0",
               "extensions":[{"name":"sample.widget","version":"1","required":false,
                              "slots":["body"]}],"children":[
                 {"type":"block_extension","name":"sample.widget","version":"1",
@@ -344,7 +344,7 @@ mod tests {
                      {"type":"text","value":"one"},{"type":"text","value":" two "}
                  ]}]},"children":[],"fallback":[]}
             ]}),
-            json!({"type":"document","astVersion":"2.0",
+            json!({"type":"document","astVersion":"3.0",
               "metadata":{"title":[{"type":"text","value":"one"},
                                    {"type":"text","value":" two"}]},
               "children":[]}),
@@ -379,7 +379,7 @@ mod tests {
                                 nodes.push(json!({"type":"text","value":" y "}));
                             }
                             let tree = if citation {
-                                json!({"type":"document","astVersion":"2.0","children":[
+                                json!({"type":"document","astVersion":"3.0","children":[
                                     {"type":"paragraph","children":[
                                         {"type":"citation_group","raw":"[@doe]","children":[
                                             {"type":"citation","key":"doe","namespace":"citation",
@@ -388,7 +388,7 @@ mod tests {
                                     ]}
                                 ]})
                             } else {
-                                json!({"type":"document","astVersion":"2.0",
+                                json!({"type":"document","astVersion":"3.0",
                                   "extensions":[{"name":"sample.widget","version":"1",
                                                  "required":false,"slots":["body"]}],
                                   "children":[{"type":"block_extension","name":"sample.widget",
@@ -409,7 +409,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let wire = json!({
             "type": "document",
-            "astVersion": "2.0",
+            "astVersion": "3.0",
             "children": [{
                 "type": "paragraph",
                 "role": "image",

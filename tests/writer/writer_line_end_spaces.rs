@@ -26,7 +26,7 @@ fn soft() -> Value {
 }
 
 fn paragraph(children: &[Value]) -> Value {
-    json!({ "type": "document", "astVersion": "2.0", "children": [{ "type": "paragraph", "children": children }] })
+    json!({ "type": "document", "astVersion": "3.0", "children": [{ "type": "paragraph", "children": children }] })
 }
 
 #[test]
@@ -52,11 +52,11 @@ fn line_end_spaces_of_text_are_no_loss() {
         ),
         (paragraph(&[text("a"), text("  ")]), "a\n"),
         (
-            json!({ "type": "document", "astVersion": "2.0", "children": [{ "type": "heading", "level": 1, "children": [text("T ")] }] }),
+            json!({ "type": "document", "astVersion": "3.0", "children": [{ "type": "heading", "level": 1, "children": [text("T ")] }] }),
             "= T\n",
         ),
         (
-            json!({ "type": "document", "astVersion": "2.0", "children": [{ "type": "line_block", "children": [
+            json!({ "type": "document", "astVersion": "3.0", "children": [{ "type": "line_block", "children": [
                 { "type": "line", "children": [text("x ")] }, { "type": "line", "children": [text("y")] }] }] }),
             "::: |\nx\ny\n:::\n",
         ),
@@ -68,7 +68,7 @@ fn line_end_spaces_of_text_are_no_loss() {
 
 #[test]
 fn a_delimited_cell_keeps_its_spaces_as_data() {
-    let tree = json!({ "type": "document", "astVersion": "2.0", "children": [{ "type": "table",
+    let tree = json!({ "type": "document", "astVersion": "3.0", "children": [{ "type": "table",
         "columns": [{ "type": "table_column" }],
         "children": [{ "type": "table_body", "children": [{ "type": "table_row", "children": [
             { "type": "table_cell", "header": false, "children": [{ "type": "cell_paragraph", "children": [text("x ")] }] }] }] }] }] });
@@ -83,7 +83,7 @@ fn a_delimited_cell_keeps_its_spaces_as_data() {
 
 #[test]
 fn the_caption_of_a_delimited_table_is_trimmed() {
-    let tree = json!({ "type": "document", "astVersion": "2.0", "children": [{ "type": "table",
+    let tree = json!({ "type": "document", "astVersion": "3.0", "children": [{ "type": "table",
         "columns": [{ "type": "table_column" }],
         "children": [{ "type": "table_body", "children": [{ "type": "table_row", "children": [
             { "type": "table_cell", "header": false, "children": [{ "type": "cell_paragraph", "children": [text("x ")] }] }] }] }],
@@ -100,7 +100,7 @@ fn the_caption_of_a_delimited_table_is_trimmed() {
 #[test]
 fn a_table_that_trimming_would_turn_delimited_keeps_its_cells() {
     let cell = |children: Vec<Value>| json!({ "type": "table_cell", "header": false, "children": [{ "type": "cell_paragraph", "children": children }] });
-    let tree = json!({ "type": "document", "astVersion": "2.0", "children": [{ "type": "table",
+    let tree = json!({ "type": "document", "astVersion": "3.0", "children": [{ "type": "table",
         "columns": [{ "type": "table_column" }, { "type": "table_column" }],
         "children": [{ "type": "table_body", "children": [{ "type": "table_row", "children": [
             cell(vec![text("a"), text(" ")]), cell(vec![text(" b")])] }] }] }] });

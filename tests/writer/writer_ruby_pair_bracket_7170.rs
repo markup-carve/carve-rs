@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 fn doc(inlines: &str) -> Value {
     let children: Value = serde_json::from_str(inlines).unwrap();
-    json!({"type": "document", "astVersion": "2.0", "children": [{"type": "paragraph", "children": children}]})
+    json!({"type": "document", "astVersion": "3.0", "children": [{"type": "paragraph", "children": children}]})
 }
 
 fn write(tree: &Value) -> (String, Vec<String>) {

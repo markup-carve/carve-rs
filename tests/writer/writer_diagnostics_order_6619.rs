@@ -47,7 +47,7 @@ fn fields_of_a_table_group_come_before_the_nodes_inside_it() {
         { "type": "table_foot", "attrs": { "id": "foot" }, "children": [row(&[plain(false), plain(false)])] },
     ] });
     assert_eq!(
-        entries(&json!({ "type": "document", "astVersion": "2.0", "children": [table] })),
+        entries(&json!({ "type": "document", "astVersion": "3.0", "children": [table] })),
         [
             "field-unspellable /children/0/children/0/attrs",
             "field-unspellable /children/0/children/1/attrs",
@@ -82,7 +82,7 @@ fn each_index_compares_as_a_number() {
     children.extend((0..9).map(|_| json!({ "type": "paragraph", "children": [text("p")] })));
     children.push(table(Some(json!({ "id": "late" }))));
     assert_eq!(
-        entries(&json!({ "type": "document", "astVersion": "2.0", "children": children })),
+        entries(&json!({ "type": "document", "astVersion": "3.0", "children": children })),
         [
             "structure-unspellable /children/0/children/0/children/2/children/1",
             "structure-unspellable /children/0/children/0/children/10/children/1",
@@ -98,7 +98,7 @@ fn fields_of_the_document_come_before_its_blocks() {
     let table = json!({ "type": "table", "columns": columns(),
         "children": [{ "type": "table_body", "children": [row(&[plain(false), blocks()])] }] });
     let got = entries(
-        &json!({ "type": "document", "astVersion": "2.0", "lang": "de",
+        &json!({ "type": "document", "astVersion": "3.0", "lang": "de",
         "metadata": { "keywords": ["a"] }, "children": [table] }),
     );
     assert_eq!(
@@ -119,7 +119,7 @@ fn an_attribute_line_feed_stands_at_its_node() {
         "children": [text("p")] });
     assert_eq!(
         entries(
-            &json!({ "type": "document", "astVersion": "2.0", "children": [table.clone(), para, table] })
+            &json!({ "type": "document", "astVersion": "3.0", "children": [table.clone(), para, table] })
         ),
         [
             "structure-unspellable /children/0/children/0/children/0/children/1",
@@ -136,7 +136,7 @@ fn a_title_comes_before_the_children_of_its_node() {
         "title": [{ "type": "span", "attrs": lf(), "children": [text("t")] }],
         "children": [{ "type": "paragraph", "attrs": lf(), "children": [text("p")] }] });
     assert_eq!(
-        entries(&json!({ "type": "document", "astVersion": "2.0", "children": [div] })),
+        entries(&json!({ "type": "document", "astVersion": "3.0", "children": [div] })),
         [
             "structure-unspellable /children/0/title/0",
             "field-unspellable /children/0/title/0/attrs/keyValues/0/1",

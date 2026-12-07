@@ -20,7 +20,7 @@ fn corpus() -> Value {
 
 fn metadata(number: &str) -> String {
     format!(
-        r#"{{"type":"document","astVersion":"2.0","children":[],"metadata":{{"fields":{{"n":{{"kind":"number","value":{number}}}}}}}}}"#
+        r#"{{"type":"document","astVersion":"3.0","children":[],"metadata":{{"fields":{{"n":{{"kind":"number","value":{number}}}}}}}}}"#
     )
 }
 
@@ -128,7 +128,7 @@ fn accepted_numbers_are_written_as_rfc_8785_spells_them() {
 
 #[test]
 fn a_key_with_escapes_is_unescaped_in_the_path() {
-    let text = r#"{"type":"document","astVersion":"2.0","children":[],"metadata":{"fields":{"a/b~\"c":{"kind":"number","value":1e400}}}}"#;
+    let text = r#"{"type":"document","astVersion":"3.0","children":[],"metadata":{"fields":{"a/b~\"c":{"kind":"number","value":1e400}}}}"#;
     let err = api::decode_tree(text).unwrap_err();
     assert_eq!(
         err.path().as_deref(),

@@ -119,7 +119,7 @@ pub fn build_nested<'a>(
     while b.stack.pop().is_some() {}
     let doc = ast::Document {
         children: arena.nodes(&mut b.root),
-        ast_version: "2.0",
+        ast_version: "3.0",
         src_byte_length: i64::try_from(src.original_len()).ok(),
         ..ast::Document::default()
     };

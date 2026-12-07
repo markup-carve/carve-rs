@@ -249,7 +249,7 @@ fn the_tabs_renderer_reads_a_supplied_tree() {
                 "body": [{"type": "paragraph", "children": [{"type": "text", "value": body}]}]},
             "fallback": [{"type": "paragraph", "children": [{"type": "text", "value": body}]}]})
     };
-    let tree = json!({"type": "document", "astVersion": "2.0",
+    let tree = json!({"type": "document", "astVersion": "3.0",
         "extensions": [
             {"name": "carve.tab", "version": "1", "required": false, "slots": ["title", "body"]},
             {"name": "carve.tabs", "version": "1", "required": false, "slots": ["tabs"]}],

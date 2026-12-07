@@ -5,7 +5,7 @@ use carve::api::{self, Carve, Options, WriteOptions};
 
 #[test]
 fn a_forged_end_offset_renders_and_writes() {
-    let json = r#"{"type":"document","astVersion":"2.0","children":[{"type":"code_block","value":"a\n  b\nc\n","pos":{"startLine":1,"endLine":5,"startColumn":3,"endColumn":6,"startOffset":2,"endOffset":4294967295}}],"srcByteLength":24,"stages":["referenceResolution","tableAlignment"]}"#;
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"code_block","value":"a\n  b\nc\n","pos":{"startLine":1,"endLine":5,"startColumn":3,"endColumn":6,"startOffset":2,"endOffset":4294967295}}],"srcByteLength":24,"stages":["referenceResolution","tableAlignment"]}"#;
     let tree = api::decode_tree(json).expect("the tree decodes");
     let rendered =
         api::render_tree_with_diagnostics(&tree, &Options::default()).expect("the tree renders");

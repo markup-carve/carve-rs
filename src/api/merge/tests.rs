@@ -43,9 +43,9 @@ fn side_paths_follow_extension_slots() {
 #[test]
 fn duplicate_identities_across_parents_are_detected() {
     let mut tree = serde_json::json!({"type":"document","children":[
-        {"type":"paragraph","data":{"carve.identity":{"id":"shared"}}},
+        {"type":"paragraph","id":"shared"},
         {"type":"block_quote","children":[{"type":"paragraph",
-            "data":{"carve.identity":{"id":"shared"}}}]}
+            "id":"shared"}]}
     ]});
     assert!(duplicate_identity(&mut tree));
 }

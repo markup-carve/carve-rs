@@ -449,7 +449,7 @@ pub(crate) fn div_record(text: &str, node: V<'_>, name: &str) -> Option<Value> {
 
 /// The source record of a div, written in its context.
 fn div_source(node: &Value, name: &str, scope: &SourceScope) -> Option<Value> {
-    let doc = serde_json::json!({"type": "document", "astVersion": "2.0", "children": [node]});
+    let doc = serde_json::json!({"type": "document", "astVersion": "3.0", "children": [node]});
     let text = super::write_value(&doc, &scope.of_tree(V::Json(node)).settings()).0;
     div_record(&text, V::Json(node), name)
 }

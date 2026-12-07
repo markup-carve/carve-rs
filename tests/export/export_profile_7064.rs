@@ -123,7 +123,7 @@ fn disallowed_reference_definitions_do_not_export() {
 #[test]
 fn degraded_ruby_keeps_base_and_annotation() {
     let tree = api::decode_tree(
-        r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"ruby","pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"漢"}],"annotation":[{"type":"text","value":"kan"}]}]}]}]}"#,
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"ruby","pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"漢"}],"annotation":[{"type":"text","value":"kan"}]}]}]}]}"#,
     )
     .unwrap();
     let minimal = {
@@ -140,7 +140,7 @@ fn degraded_ruby_keeps_base_and_annotation() {
 #[test]
 fn degraded_block_extension_keeps_its_fallback() {
     let tree = api::decode_tree(
-        r#"{"type":"document","astVersion":"2.0","children":[{"type":"block_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"paragraph","children":[{"type":"text","value":"Fallback"}]}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#,
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"block_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"paragraph","children":[{"type":"text","value":"Fallback"}]}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#,
     )
     .unwrap();
     let minimal = {
@@ -326,7 +326,7 @@ fn comment_profile_writes_a_denied_link_as_its_text() {
 #[test]
 fn extension_declarations_are_not_filtered_as_nodes() {
     let tree = api::decode_tree(
-        r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a"}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#,
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a"}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#,
     )
     .unwrap();
     let minimal = {

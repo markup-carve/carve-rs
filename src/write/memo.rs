@@ -449,7 +449,7 @@ mod tests {
                         {"type": "paragraph", "children": [{"type": "text", "value": "y"}]}]}]}})
             })
             .collect();
-        let doc = json!({"type": "document", "astVersion": "2.0", "children": blocks});
+        let doc = json!({"type": "document", "astVersion": "3.0", "children": blocks});
         let pool = Pool::new();
         let settings = Settings {
             source: Some(src.clone()),

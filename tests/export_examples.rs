@@ -224,7 +224,7 @@ fn markdown_writes_each_construct() {
 
 #[test]
 fn markdown_keeps_text_from_reading_as_a_block() {
-    let json = r##"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[
+    let json = r##"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[
         {"type":"text","value":"a"},{"type":"soft_break"},{"type":"text","value":"- b"},{"type":"soft_break"},
         {"type":"text","value":"# c"},{"type":"soft_break"},{"type":"text","value":"1. d"},{"type":"soft_break"},
         {"type":"text","value":"***"}]}]}"##;
@@ -305,7 +305,7 @@ fn ansi_marks_quote_lines_and_task_states() {
 
 #[test]
 fn ansi_drops_control_characters_of_the_author() {
-    let json = r#"{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[
         {"type":"text","value":"a\u001b]0;x\u0007b"}]}]}"#;
     let t = api::decode_tree(json).unwrap();
     assert_eq!(

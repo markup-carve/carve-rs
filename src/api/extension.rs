@@ -515,7 +515,7 @@ impl<'a> Host<'a> {
     ) -> String {
         let arena = crate::Arena::new();
         let mut doc = crate::ast::Document {
-            ast_version: "2.0",
+            ast_version: "3.0",
             children: arena.nodes_from(children),
             extensions: self.declared,
             ..Default::default()

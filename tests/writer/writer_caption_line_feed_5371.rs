@@ -3,7 +3,7 @@ use serde_json::json;
 
 #[test]
 fn lost_caption_paragraph_still_reports_its_text_line_feed() {
-    let input = json!({"type":"document","astVersion":"2.0","children":[{
+    let input = json!({"type":"document","astVersion":"3.0","children":[{
         "type":"paragraph","role":"image","children":[{"type":"image","src":"i","alt":"x"}],
         "caption":{"type":"caption","children":[{"type":"div","children":[
             {"type":"paragraph","children":[{"type":"text","value":"l\nm"},{"type":"image","src":"j","alt":"y"}]},

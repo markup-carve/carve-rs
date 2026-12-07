@@ -6,7 +6,7 @@ fn invoke(request: &Value) -> Value {
 }
 
 fn paragraph(children: &Value) -> Value {
-    json!({"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":children}]})
+    json!({"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":children}]})
 }
 
 #[test]

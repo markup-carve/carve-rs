@@ -59,7 +59,7 @@ fn c2_a_178_migrate_clause_cases() {
         });
     }
     gate.finish();
-    assert_eq!(seen, 6);
+    assert_eq!(seen, 10);
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn migrate_tree_on_the_json_boundary() {
         &json!({"call": "migrateTree", "tree": envelope}).to_string(),
     ))
     .unwrap();
-    assert_eq!(out["ok"]["envelope"]["astVersion"], "2.0");
+    assert_eq!(out["ok"]["envelope"]["astVersion"], "3.0");
     assert_eq!(out["ok"]["envelope"]["document"], out["ok"]["tree"]);
 }
 

@@ -7,7 +7,7 @@ fn invoke(request: &Value) -> Value {
 }
 
 fn paragraph(children: &Value) -> Value {
-    json!({"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":children}]})
+    json!({"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":children}]})
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn wrap_offset_moves_with_the_second_text_fragment() {
 #[test]
 fn adjacent_table_text_coalesces_when_the_table_form_stays_pipe() {
     let cell = |children: Value| json!({"type":"table_cell","header":false,"children":[{"type":"cell_paragraph","children":children}]});
-    let tree = json!({"type":"document","astVersion":"2.0","children":[{"type":"table",
+    let tree = json!({"type":"document","astVersion":"3.0","children":[{"type":"table",
     "columns":[{"type":"table_column"},{"type":"table_column"}],
     "children":[{"type":"table_body","children":[{"type":"table_row","children":[
         cell(json!([{"type":"text","value":"a"},{"type":"text","value":"b"}])),
@@ -99,7 +99,7 @@ fn adjacent_table_text_coalesces_when_the_table_form_stays_pipe() {
     assert_eq!(output["ok"]["output"], "| ab | c |\n", "{output}");
     assert_eq!(output["ok"]["diagnostics"], json!([]), "{output}");
 
-    let spaced = json!({"type":"document","astVersion":"2.0","children":[{"type":"table",
+    let spaced = json!({"type":"document","astVersion":"3.0","children":[{"type":"table",
     "columns":[{"type":"table_column"},{"type":"table_column"}],
     "children":[{"type":"table_body","children":[{"type":"table_row","children":[
         cell(json!([{"type":"text","value":"a"},{"type":"text","value":" "}])),

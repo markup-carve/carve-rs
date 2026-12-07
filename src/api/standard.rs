@@ -371,7 +371,7 @@ fn document_scope(doc: &Value) -> SourceScope {
 /// what its document defines for it keeps its form. The engine's own claim input
 /// skips the reader checks and the typed decode (carve-rs#4366).
 fn write_claimed(node: Value, scope: &SourceScope) -> Option<String> {
-    let mut doc = json!({"type": "document", "astVersion": "2.0"});
+    let mut doc = json!({"type": "document", "astVersion": "3.0"});
     // `json!` would serialize the node again.
     doc.as_object_mut()?
         .insert("children".into(), Value::Array(vec![node]));
@@ -396,7 +396,7 @@ pub(crate) fn div_source_typed(
     let children = std::iter::once(node.owned()).collect();
     let arena = crate::Arena::new();
     let doc = crate::ast::owned::Document {
-        ast_version: "2.0".into(),
+        ast_version: "3.0".into(),
         children,
         ..Default::default()
     }

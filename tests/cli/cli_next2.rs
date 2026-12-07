@@ -343,7 +343,7 @@ fn ast_and_reports_are_json_values() {
     assert_eq!(status, 0);
     assert_eq!(stderr, "");
     let tree: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(tree["astVersion"], "2.0");
+    assert_eq!(tree["astVersion"], "3.0");
     assert_eq!(tree["children"][0]["children"][0]["value"], "a");
     assert!(tree["children"][0].get("pos").is_none());
 

@@ -7,11 +7,7 @@ pub(super) fn duplicate_identity(root: &mut Value) -> bool {
     let mut ids = HashSet::new();
     let mut duplicate = false;
     walk_nodes(root, |node| {
-        if let Some(id) = node
-            .get("data")
-            .and_then(|data| data.get("carve.identity"))
-            .and_then(|identity| identity.get("id"))
-            .and_then(Value::as_str)
+        if let Some(id) = node.get("id").and_then(Value::as_str)
             && !ids.insert(id.to_owned())
         {
             duplicate = true;

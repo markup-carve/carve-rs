@@ -186,7 +186,7 @@ fn a_changed_copy_keeps_its_carriers() {
 fn a_kept_definition_without_a_position_is_no_finding() {
     let request = json!({
         "call": "renderWithDiagnostics",
-        "tree": {"type": "document", "astVersion": "2.0", "children": [
+        "tree": {"type": "document", "astVersion": "3.0", "children": [
             {"type": "snippet_definition", "name": "v", "children": [{"type": "text", "value": "X"}]},
             {"type": "paragraph", "children": [{"type": "snippet_use", "name": "v", "mode": "inline"}]},
         ]},
@@ -294,7 +294,7 @@ fn one_element_copies_carry_their_carriers() {
 /// C2-A-221: a use in a metadata title, an inline list without a node type of its own, is read.
 #[test]
 fn a_use_in_a_metadata_title_is_read() {
-    let tree = json!({"type": "document", "astVersion": "2.0", "children": [
+    let tree = json!({"type": "document", "astVersion": "3.0", "children": [
         {"type": "paragraph", "metadata": {"title": [
             {"type": "snippet_use", "name": "v", "mode": "inline"},
         ]}, "children": [{"type": "text", "value": "a"}]},

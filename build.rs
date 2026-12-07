@@ -1088,6 +1088,7 @@ fn walk_bodies(
 /// The match arms gathered for the accessors of `Node`.
 #[derive(Default)]
 struct Arms {
+    id: String,
     pos: String,
     pos_mut: String,
     attrs: String,
@@ -1158,6 +1159,14 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
         out,
         "#[allow(unreachable_patterns, clippy::match_wildcard_for_single_variants)]
 {head} {{
+    /// The host supplied core identity, if present.
+    #[must_use]
+    pub fn id(&self) -> Option<&str> {{
+        match self {{
+{}            _ => None,
+        }}
+    }}
+
     /// The source position, when the node carries one.
     #[must_use]
     pub fn pos(&self) -> Option<&crate::ast::Pos> {{
@@ -1235,6 +1244,7 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
         }}
     }}
 ",
+        a.id,
         a.pos,
         a.pos_mut,
         s.attrs,
@@ -1302,6 +1312,10 @@ fn slot_arms(a: &mut Arms, ty: &str, def: &Value, fam: Fam) {
         .get("required")
         .and_then(Value::as_array)
         .is_some_and(|r| r.iter().any(|x| x == "children"));
+    if props.contains_key("id") {
+        let get = if arena { "n.id" } else { "n.id.as_deref()" };
+        let _ = writeln!(a.id, "            Self::{ty}(n) => {get},");
+    }
     if props.contains_key("pos") {
         let _ = writeln!(a.pos, "            Self::{ty}(n) => n.pos.as_ref(),");
         let _ = writeln!(a.pos_mut, "            Self::{ty}(n) => Some(&mut n.pos),");

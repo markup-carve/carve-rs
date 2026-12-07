@@ -121,7 +121,7 @@ mod tests {
         serde_json::from_str(json).map_err(|e| e.to_string())
     }
 
-    const TREE: &str = r#"{"astVersion":"2.0","children":[
+    const TREE: &str = r#"{"astVersion":"3.0","children":[
         {"type":"paragraph","attrs":{"id":"p"},"children":[
             {"type":"emphasis","children":[{"type":"text","value":"a"}]},
             {"children":[{"value":"b","type":"text"}],"type":"strong"}

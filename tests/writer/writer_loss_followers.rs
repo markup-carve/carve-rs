@@ -3,7 +3,7 @@ use carve::api::{self, Carve, WriteOptions};
 use serde_json::{Value, json};
 
 fn write(children: &[Value]) -> (String, Vec<String>) {
-    let input = json!({"type":"document", "astVersion":"2.0", "extensions":[{"name":"carve.source","version":"1","required":false,"slots":[]}], "children":[
+    let input = json!({"type":"document", "astVersion":"3.0", "extensions":[{"name":"carve.source","version":"1","required":false,"slots":[]}], "children":[
         {"type":"paragraph", "children":children}
     ]});
     let tree = api::decode_tree(&input.to_string()).unwrap();

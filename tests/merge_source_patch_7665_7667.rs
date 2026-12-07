@@ -140,14 +140,7 @@ fn with_second_paragraph_id(tree: &api::Tree) -> api::Tree {
 fn with_paragraph_id(tree: &api::Tree, index: usize, id: &str) -> api::Tree {
     api::apply_patch(
         tree,
-        &[
-            serde_json::json!({"op":"add","path":"/extensions","value":[
-                {"name":"carve.identity","version":"1","required":false,"slots":[]}
-            ]}),
-            serde_json::json!({"op":"add","path":format!("/children/{index}/data"),"value":{
-                "carve.identity":{"id":id}
-            }}),
-        ],
+        &[serde_json::json!({"op":"add","path":format!("/children/{index}/id"),"value":id})],
         None,
     )
     .unwrap()
@@ -339,7 +332,7 @@ fn merge_shared_gap_identity_once_alongside_other_insertions() {
 
 #[test]
 fn merge_preserves_opaque_extension_data_named_like_geometry() {
-    let value = serde_json::json!({"type":"document","astVersion":"2.0",
+    let value = serde_json::json!({"type":"document","astVersion":"3.0",
         "extensions":[{"name":"ex.opaque","version":"1","required":false,"slots":[]}],
         "children":[{"type":"paragraph","data":{"ex.opaque":{
             "pos":"kept","segments":[1,2],"srcByteLength":7}},
@@ -541,7 +534,7 @@ fn source_patch_escapes_literal_openers_or_refuses_unspellable_fields() {
 #[test]
 fn json_boundary_exposes_typed_merge_and_source_patches() {
     let node = |value: &str| {
-        serde_json::json!({"type":"document","astVersion":"2.0",
+        serde_json::json!({"type":"document","astVersion":"3.0",
         "children":[{"type":"paragraph","children":[{"type":"text","value":value}]}]})
     };
     let request = serde_json::json!({"call":"mergeTree","base":node("a"),

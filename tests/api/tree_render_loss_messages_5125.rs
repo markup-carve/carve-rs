@@ -5,7 +5,7 @@ use carve::reader::read_tree_json;
 use carve::{Options, render_tree_with_diagnostics};
 
 const TREE: &str = concat!(
-    r#"{"type":"document","astVersion":"2.0","children":["#,
+    r#"{"type":"document","astVersion":"3.0","children":["#,
     r#"{"type":"paragraph","children":[{"type":"text","value":"a "},"#,
     r#"{"type":"raw_inline","format":"typst","value":"y"},"#,
     r#"{"type":"image","src":"javascript:x","alt":"i"},{"type":"text","value":" "},"#,

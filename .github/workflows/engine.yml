@@ -103,6 +103,9 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
+      # AST 3.0 adds a common field to every generated node. Deep schema
+      # round trips need more test-thread stack than Rust's 2 MiB default.
+      RUST_MIN_STACK: "33554432"
       IMPORT_TARGETS: api import import_djot import_html import_markdown import_prosemirror parser
     steps:
       - uses: actions/checkout@v6

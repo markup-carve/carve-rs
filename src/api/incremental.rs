@@ -84,6 +84,7 @@ pub struct ParserSnapshot {
     document: Document,
     plain_paragraphs: bool,
     identity: Option<NodeIdentity>,
+    host_ids: bool,
     next_identity_id: usize,
 }
 
@@ -219,6 +220,7 @@ pub fn parse_snapshot(source: &str) -> Result<IncrementalParse, IncrementalParse
             document,
             plain_paragraphs,
             identity: None,
+            host_ids: false,
             next_identity_id: 0,
         },
         changed_source: std::iter::once(0..source.len()).collect(),
@@ -271,7 +273,7 @@ pub fn parse_snapshot_with_identity(
 }
 
 /// Starts an editor parse with a validated prior tree for the same source.
-/// Host supplied `carve.identity` ids survive at matching node paths, and
+/// Host supplied core `id` fields survive at matching node paths, and
 /// later [`reparse`] calls carry them through uniquely matched nodes.
 ///
 /// # Errors
@@ -286,6 +288,7 @@ pub fn parse_snapshot_with_prior_tree(
     let mut fresh = tree_value(&result.document)?;
     host_identity::carry(&prior, &mut fresh, &[], source, source, true);
     let document = document_from_value(fresh)?;
+    result.snapshot.host_ids = has_host_identity(&document);
     result.snapshot.document = document.clone();
     result.document = document;
     Ok(result)
@@ -297,15 +300,19 @@ fn document_from_value(mut value: Value) -> Result<Document, IncrementalParseErr
 }
 
 fn has_host_identity(document: &Document) -> bool {
-    document
-        .extensions
-        .as_ref()
-        .and_then(Value::as_array)
-        .is_some_and(|entries| {
-            entries
-                .iter()
-                .any(|entry| entry["name"] == "carve.identity" && entry["version"] == "1")
-        })
+    document.id.is_some() || document.children.iter().any(node_has_id)
+}
+
+fn node_has_id(node: &Node) -> bool {
+    let mut found = node.id().is_some();
+    if !found {
+        node.for_each_child(&mut |child| found |= node_has_id(child));
+    }
+    found
+}
+
+fn retained_host_ids(previous: bool, document: &Document) -> bool {
+    previous && has_host_identity(document)
 }
 
 fn carry_host_identity(
@@ -382,12 +389,12 @@ pub fn reparse(
         document: old_document,
         plain_paragraphs,
         identity: old_identity,
+        host_ids: old_has_host_ids,
         mut next_identity_id,
     } = snapshot;
     let ordered = ordered_changes(&old_source, changes)?;
     let source = applied(&old_source, &ordered);
-    let has_host_identity = has_host_identity(&old_document);
-    let old_tree = old_tree_for_identity(&old_document, old_identity.is_some(), has_host_identity)?;
+    let old_tree = old_tree_for_identity(&old_document, old_identity.is_some(), old_has_host_ids)?;
     let old_blocks = old_document.children.len();
     let mut attempted_bytes = 0;
     let incremental = if !plain_paragraphs {
@@ -407,9 +414,10 @@ pub fn reparse(
             let (document, layout) = full_parse(&source)?;
             (document, layout, source.len() + attempted_bytes)
         };
-    if has_host_identity && let Some(previous) = &old_tree {
+    if old_has_host_ids && let Some(previous) = &old_tree {
         document = carry_host_identity(previous, &document, &ordered, &old_source, &source)?;
     }
+    let host_ids = retained_host_ids(old_has_host_ids, &document);
     let plain_paragraphs = reusable_paragraphs(&source, &document);
     let identity = match (old_identity, old_tree) {
         (Some(previous), Some(old_tree)) => Some(retain_identity(
@@ -429,6 +437,7 @@ pub fn reparse(
             document,
             plain_paragraphs,
             identity: identity.clone(),
+            host_ids,
             next_identity_id,
         },
         changed_source: ordered.into_iter().map(|change| change.range).collect(),
@@ -706,10 +715,7 @@ fn retain_identity(
         .nodes
         .iter()
         .filter_map(|entry| {
-            let host_id = old_tree
-                .pointer(&entry.path)?
-                .pointer("/data/carve.identity/id")?
-                .as_str()?;
+            let host_id = old_tree.pointer(&entry.path)?.get("id")?.as_str()?;
             Some((host_id.to_string(), entry.id.clone()))
         })
         .collect();
@@ -736,7 +742,7 @@ fn retain_identity(
                     node.span.is_none().then_some(())?;
                     fresh_tree
                         .pointer(&node.path)
-                        .and_then(|value| value.pointer("/data/carve.identity/id"))
+                        .and_then(|value| value.get("id"))
                         .and_then(Value::as_str)
                         .and_then(|id| host_ids.remove(id))
                 })

@@ -60,7 +60,7 @@ fn abbreviation_definition_stays_unreported() {
 
 #[test]
 fn tree_render_names_the_profile_and_the_construct() {
-    let json = r#"{"astVersion":"2.0","type":"document","children":[{"type":"citation_definition","key":"k","namespace":"citation","children":[{"type":"text","value":"Smith 2020"}]},{"type":"paragraph","children":[{"type":"text","value":"A b."}]}]}"#;
+    let json = r#"{"astVersion":"3.0","type":"document","children":[{"type":"citation_definition","key":"k","namespace":"citation","children":[{"type":"text","value":"Smith 2020"}]},{"type":"paragraph","children":[{"type":"text","value":"A b."}]}]}"#;
     let tree = api::decode_tree(json).expect("the tree decodes");
     let rendered =
         api::render_tree_with_diagnostics(&tree, &opts(Profile::Minimal)).expect("renders");

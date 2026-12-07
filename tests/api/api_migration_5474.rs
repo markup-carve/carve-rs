@@ -14,7 +14,7 @@ fn migration_returns_the_full_result_through_its_only_name() {
     let result = api::migrate_tree(&old, &MigrateOptions::default()).expect("valid API result");
     assert!(result.envelope.is_some());
     assert_eq!(result.diagnostics[0].code, "migration-loss");
-    assert!(api::encode_tree(&result.tree).contains("\"astVersion\":\"2.0\""));
+    assert!(api::encode_tree(&result.tree).contains("\"astVersion\":\"3.0\""));
 }
 
 #[test]

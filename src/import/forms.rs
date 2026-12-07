@@ -184,7 +184,7 @@ fn read_back(candidates: &[&Candidate], defined: &HashSet<String>) -> Vec<bool> 
             "type":"link_reference_definition","key":key,"namespace":"link","href":"/"
         })
     }));
-    let probe = serde_json::json!({"type":"document","astVersion":"2.0","children":children});
+    let probe = serde_json::json!({"type":"document","astVersion":"3.0","children":children});
     let (source, losses) = crate::write::write_value(&probe, &crate::write::Settings::default());
     let Some(parsed) = crate::write::parse_plain(&source) else {
         return fallback(candidates, defined);

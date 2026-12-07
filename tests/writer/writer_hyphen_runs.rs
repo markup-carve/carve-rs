@@ -12,7 +12,7 @@ fn inlines(values: &[&str]) -> Vec<Value> {
 }
 
 fn written(block: &Value) -> String {
-    let tree = json!({"type":"document","astVersion":"2.0","children":[block]});
+    let tree = json!({"type":"document","astVersion":"3.0","children":[block]});
     let out: Value = serde_json::from_str(&call(
         &json!({"call":"writeWithDiagnostics","tree":tree}).to_string(),
     ))

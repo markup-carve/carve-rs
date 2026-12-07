@@ -29,7 +29,7 @@ fn fields() -> [(&'static str, Value); 3] {
 }
 
 fn paragraph(children: &[Value]) -> Value {
-    json!({ "type": "document", "astVersion": "2.0", "children": [{ "type": "paragraph", "children": children }] })
+    json!({ "type": "document", "astVersion": "3.0", "children": [{ "type": "paragraph", "children": children }] })
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn a_field_on_a_text_after_a_text_is_reported() {
 
 fn hosts(children: &[Value]) -> Vec<Value> {
     let doc =
-        |block: Value| json!({ "type": "document", "astVersion": "2.0", "children": [block] });
+        |block: Value| json!({ "type": "document", "astVersion": "3.0", "children": [block] });
     vec![
         doc(json!({ "type": "paragraph", "children": children })),
         doc(json!({ "type": "heading", "level": 2, "children": children })),

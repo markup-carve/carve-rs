@@ -281,7 +281,7 @@ declaration.slots.push("body".into());
 let mut extension = Extension::new(declaration);
 extension.renderers.push((Channel::Interactive, Box::new(Note)));
 carve.register_extension(extension)?;
-let tree = api::decode_tree(r#"{"type":"document","astVersion":"2.0",
+let tree = api::decode_tree(r#"{"type":"document","astVersion":"3.0",
   "extensions":[{"name":"ex.note","version":"1","required":false,"slots":["body"]}],
   "children":[{"type":"block_extension","name":"ex.note","version":"1","children":[],
     "slots":{"body":[{"type":"paragraph","children":[{"type":"text","value":"Hi"}]}]},
@@ -301,7 +301,7 @@ A renderer receives the typed node and a `RenderContext` with the options, the m
 Over JSON, `host.documentTransforms` registers transforms that need no host code: each `{"name", "after", "insert"}` inserts the node `insert` after the node at the JSON pointer `after`. This is the form of the conformance host:
 
 ```json
-{"call":"render","tree":{"type":"document","astVersion":"2.0","children":[{"type":"paragraph","children":[{"type":"text","value":"Hi"}]}]},"host":{"documentTransforms":[{"name":"sample.insert","after":"/children/0","insert":{"type":"paragraph","children":[{"type":"text","value":"There"}]}}]}}
+{"call":"render","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"Hi"}]}]},"host":{"documentTransforms":[{"name":"sample.insert","after":"/children/0","insert":{"type":"paragraph","children":[{"type":"text","value":"There"}]}}]}}
 ```
 
 `Carve::enable_standard("carve.tabs", renderer)` enables the standard `carve.tabs` extension (C2-X-039, provisional): its matcher claims `tabs` divs, and with `renderer` its standard renderers render them. Over JSON, the option `extensions` names it and `renderers` maps it to `"standard"`:

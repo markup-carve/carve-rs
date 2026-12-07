@@ -4,7 +4,7 @@ use carve::api::{self, TreeReadOptions};
 use serde_json::{Value, json};
 
 fn tree() -> Value {
-    json!({"type":"document","astVersion":"2.0","extensions":[
+    json!({"type":"document","astVersion":"3.0","extensions":[
         {"name":"x.note","version":"1","required":false,"slots":[]}],
         "children":[{"type":"paragraph","children":[{"type":"text","value":"hello"}]}]})
 }
@@ -55,11 +55,11 @@ fn round_trips_the_sidecar_through_json() {
 fn accepts_a_declaration_on_the_envelope() {
     let mut bare = tree();
     let extensions = bare.as_object_mut().unwrap().remove("extensions").unwrap();
-    let envelope = json!({"astVersion":"2.0","extensions":extensions,"document":bare});
+    let envelope = json!({"astVersion":"3.0","extensions":extensions,"document":bare});
     decode(&envelope, &sidecar(&json!({"x.note":{"by":"a"}}))).unwrap();
     let mut empty = bare.clone();
     empty["extensions"] = json!([]);
-    let both = json!({"astVersion":"2.0","extensions":envelope["extensions"],"document":empty});
+    let both = json!({"astVersion":"3.0","extensions":envelope["extensions"],"document":empty});
     decode(&both, &sidecar(&json!({"x.note":{"by":"a"}}))).unwrap();
 }
 

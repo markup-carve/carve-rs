@@ -3,7 +3,7 @@ use serde_json::json;
 
 #[test]
 fn public_tree_calls_check_optional_annotation_ranges() {
-    let tree = json!({"type":"document","astVersion":"2.0","extensions":[
+    let tree = json!({"type":"document","astVersion":"3.0","extensions":[
         {"name":"carve.annotation","version":"1","required":false,"slots":[]}],
         "children":[{"type":"paragraph","children":[{"type":"text","value":"a"}],
             "data":{"carve.annotation":{"ids":["note"]}}}]});
@@ -48,7 +48,7 @@ fn sidecar_preserves_deep_tree_reader_depth() {
     for _ in 0..130 {
         child = json!({"type":"block_quote","children":[child]});
     }
-    let tree = json!({"type":"document","astVersion":"2.0","children":[child]});
+    let tree = json!({"type":"document","astVersion":"3.0","children":[child]});
     let text = tree.to_string();
     let empty = json!({"ranges":[]});
     api::decode_tree(&text).unwrap();

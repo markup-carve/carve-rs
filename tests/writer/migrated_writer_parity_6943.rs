@@ -1,4 +1,4 @@
-//! Canonical source for seven 0.1 trees migrated to identical 2.0 trees (carve#6943).
+//! Canonical source for seven 0.1 trees migrated to identical 3.0 trees (carve#6943).
 
 use carve::api::{self, Carve, WriteOptions};
 use serde_json::Value;
@@ -42,7 +42,7 @@ fn bracket_spelling_follows_a_paragraph_into_quotes_and_lists() {
             "- ",
         ),
     ] {
-        let document = json!({"type":"document","astVersion":"2.0","children":[block]});
+        let document = json!({"type":"document","astVersion":"3.0","children":[block]});
         let tree = api::decode_tree(&document.to_string()).unwrap();
         let output = Carve::new().write(&tree, &WriteOptions::default()).unwrap();
         assert_eq!(output, format!("{prefix}{source}"));
@@ -76,7 +76,7 @@ fn reported_star_kind_keeps_the_star_after_a_soft_break() {
             "{*{/\\*/\n/\\*/}*} [k][]\n\n[k]: /u\n",
         ),
     ] {
-        let document = json!({"type":"document","astVersion":"2.0","children":blocks});
+        let document = json!({"type":"document","astVersion":"3.0","children":blocks});
         let tree = api::decode_tree(&document.to_string()).unwrap();
         let output = Carve::new().write(&tree, &WriteOptions::default()).unwrap();
         assert_eq!(output, expected);
