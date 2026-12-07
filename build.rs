@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "build/lint_codegen.rs"]
 mod lint_codegen;
+#[path = "build/slot_codegen.rs"]
+mod slot_codegen;
 
 /// The repository's own tests reach the engine modules (`engine_modules!` in
 /// src/lib.rs). The published package holds no `tests/`, so a downstream build
@@ -32,6 +34,7 @@ fn main() {
     println!("cargo:rerun-if-changed=spec-conformance/writer-escape-tables.json");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build/lint_codegen.rs");
+    println!("cargo:rerun-if-changed=build/slot_codegen.rs");
     println!("cargo:rerun-if-changed=src/lint/data_runtime.rs");
     internals_cfg();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
@@ -1215,60 +1218,11 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
     );
     emit_has_json(out, a);
     if fam == Fam::Arena {
-        emit_arena_slots(out, a);
+        slot_codegen::emit_arena_slots(out, &a.children_slot, &a.addr, &a.lists);
     } else {
-        emit_owned_slots(out, a);
+        slot_codegen::emit_owned_slots(out, &a.lists);
     }
     out.push_str("}\n");
-}
-
-/// The slot walk of the owned family: each node-bearing slot as one list, a single node or JSON.
-fn emit_owned_slots(out: &mut String, a: &Arms) {
-    let _ = write!(
-        out,
-        "
-/// Visits every node-bearing slot, a list, a single node or a JSON field holding nodes, mutable.
-// generated from the schema
-pub fn for_each_slot_mut(&mut self, f: &mut dyn FnMut(crate::ast::owned::SlotMut<'_>)) {{
-    match self {{
-{}            _ => {{}}
-    }}
-}}
-",
-        a.lists
-    );
-}
-
-/// The accessors only the arena family has: setting and rebuilding slots in place.
-fn emit_arena_slots(out: &mut String, a: &Arms) {
-    let _ = write!(
-        out,
-        "
-/// Sets the primary `children` slot; false when the type has none.
-pub fn set_children(&mut self, kids: &'a mut [Node<'a>]) -> bool {{
-    match self {{
-{}            _ => return false,
-    }}
-    true
-}}
-
-/// The address of the node's own struct, which stays put when a list is rebuilt around it.
-#[must_use]
-pub fn payload_addr(&self) -> usize {{
-    match self {{
-{}        }}
-}}
-
-/// Visits every node-bearing slot, a list or a single node, mutable.
-// generated from the schema
-pub fn for_each_slot_mut(&mut self, f: &mut dyn FnMut(crate::ast::SlotMut<'_, 'a>)) {{
-    match self {{
-{}            _ => {{}}
-    }}
-}}
-",
-        a.children_slot, a.addr, a.lists
-    );
 }
 
 /// The arm of `has_json`: the free JSON fields of the type, a required one always present.
