@@ -10,8 +10,8 @@ use crate::hash::AddrMap;
 pub(crate) enum Origin {
     /// The item at this index of the list as it was before the expansion changed it.
     Authored(usize),
-    /// The wrapper or spelled text in place of the use at this index, and the use's position.
-    Used { index: usize, pos: Option<Pos> },
+    /// The wrapper or spelled text in place of the use at this index.
+    Used { index: usize, site: UseSite },
     /// The child at `k` of the definition at payload address `def` (C2-N-093).
     Copied { def: usize, k: usize },
     /// Item `k` of the children list at address `list` of the include at index `at` of the
@@ -24,9 +24,19 @@ pub(crate) enum Origin {
     },
 }
 
+/// Where a use stood: its position and the file that holds it, an index into [`Kept`]'s files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UseSite {
+    pub pos: Option<Pos>,
+    pub file: Option<usize>,
+}
+
 /// The origins of the items of each list the expansion built, by the list's address.
 #[derive(Debug, Default)]
-pub(crate) struct Kept(AddrMap<usize, Vec<Origin>>);
+pub(crate) struct Kept {
+    lists: AddrMap<usize, Vec<Origin>>,
+    files: Vec<String>,
+}
 
 pub(crate) fn key(list: &[Node<'_>]) -> usize {
     list.as_ptr().addr()
@@ -42,27 +52,40 @@ impl Kept {
 
     /// The origins of the list at address `list`.
     pub(crate) fn at(&self, list: usize) -> Option<&[Origin]> {
-        if self.0.is_empty() {
+        if self.lists.is_empty() {
             return None;
         }
-        self.0.get(&list).map(Vec::as_slice)
+        self.lists.get(&list).map(Vec::as_slice)
     }
 
     pub(crate) fn take(&mut self, list: &[Node<'_>]) -> Option<Vec<Origin>> {
-        if self.0.is_empty() || list.is_empty() {
+        if self.lists.is_empty() || list.is_empty() {
             return None;
         }
-        self.0.remove(&key(list))
+        self.lists.remove(&key(list))
     }
 
     /// An empty list has no address of its own and nothing to place.
     pub(crate) fn set(&mut self, list: &[Node<'_>], origins: Vec<Origin>) {
         if !list.is_empty() {
-            self.0.insert(key(list), origins);
+            self.lists.insert(key(list), origins);
         }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.lists.is_empty()
+    }
+
+    /// The index of the file `name` in this table, added on first use.
+    pub(crate) fn file_index(&mut self, name: &str) -> usize {
+        if let Some(at) = self.files.iter().position(|file| file == name) {
+            return at;
+        }
+        self.files.push(name.to_string());
+        self.files.len() - 1
+    }
+
+    pub(crate) fn file(&self, index: usize) -> Option<&str> {
+        self.files.get(index).map(String::as_str)
     }
 }

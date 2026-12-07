@@ -5,7 +5,7 @@
 
 use crate::ast;
 use crate::hash::AddrMap;
-use crate::snippet::origin::{Kept, Origin};
+use crate::snippet::origin::{Kept, Origin, UseSite};
 use std::collections::{HashMap, HashSet};
 
 /// A path below `anchor`: 0 for the document, else the payload address of the
@@ -14,8 +14,8 @@ use std::collections::{HashMap, HashSet};
 struct Place {
     anchor: usize,
     path: String,
-    /// The position of the use a wrapper or spelled text stands in place of.
-    used: Option<Option<ast::Pos>>,
+    /// The use a wrapper or spelled text stands in place of.
+    used: Option<UseSite>,
 }
 
 impl Place {
@@ -36,8 +36,11 @@ impl Place {
 pub(crate) enum StandIn<'n, 'a> {
     /// The node is authored.
     Itself,
-    /// A wrapper or spelled text in place of the use at this position.
-    Use(Option<ast::Pos>),
+    /// A wrapper or spelled text in place of the use at this position, in this file.
+    Use {
+        pos: Option<ast::Pos>,
+        file: Option<String>,
+    },
     /// A copied node stands in for this node of its definition.
     Node(&'n ast::Node<'a>),
 }
@@ -297,9 +300,9 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
     fn place(&self, prefix: &Place, origin: Origin) -> Place {
         match origin {
             Origin::Authored(j) => prefix.at(&format!("/{j}")),
-            Origin::Used { index, pos } => {
+            Origin::Used { index, site } => {
                 let mut place = prefix.at(&format!("/{index}"));
-                place.used = Some(pos);
+                place.used = Some(site);
                 place
             }
             Origin::Copied { def, k } => Place::new(def, format!("/children/{k}")),
@@ -318,7 +321,13 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
     /// The place of `place` from the document; none for a definition the walk did not meet.
     fn resolve(&self, place: Place) -> Option<Located<'n, 'a>> {
         if place.anchor == 0 {
-            let stand_in = place.used.map_or(StandIn::Itself, StandIn::Use);
+            let stand_in = place.used.map_or(StandIn::Itself, |site| StandIn::Use {
+                pos: site.pos,
+                file: site
+                    .file
+                    .and_then(|at| self.kept.and_then(|kept| kept.file(at)))
+                    .map(str::to_string),
+            });
             return Some(Located {
                 path: place.path,
                 stand_in,
@@ -397,7 +406,10 @@ pub(crate) fn locate_losses(
         loss.path = Some(format!("{}{field}", located.path));
         match located.stand_in {
             StandIn::Itself => {}
-            StandIn::Use(pos) => loss.pos = pos,
+            StandIn::Use { pos, ref file } => {
+                loss.pos = pos;
+                loss.file.clone_from(file);
+            }
             StandIn::Node(node) => {
                 loss.pos = node.pos().copied();
                 loss.file = file_of(node);
@@ -411,9 +423,10 @@ pub(crate) fn locate_losses(
         loss.path = Some(located.path.clone());
         match located.stand_in {
             StandIn::Itself => {}
-            StandIn::Use(pos) => {
+            StandIn::Use { pos, ref file } => {
                 loss.pos = pos;
                 loss.regions.clear();
+                loss.file.clone_from(file);
             }
             StandIn::Node(node) => {
                 loss.pos = node.pos().copied();

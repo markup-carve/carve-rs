@@ -5,7 +5,7 @@
 //! kept by the address of each node's own struct while the render runs.
 
 use crate::Arena;
-use super::origin::Origin;
+use super::origin::{Origin, UseSite};
 use crate::ast::{self, Node, Pos, SlotMut, owned};
 use crate::hash::AddrMap;
 use serde_json::{Map, Value};
@@ -813,7 +813,11 @@ impl<'a> Pass<'a, '_> {
                 .unwrap_or(Origin::Authored(i));
             if let Node::SnippetUse(u) = n {
                 let used = match own {
-                    Origin::Authored(index) => Origin::Used { index, pos: u.pos },
+                    Origin::Authored(index) if keeps => {
+                        let file = self.file.as_deref().map(|f| self.side.kept.file_index(f));
+                        let site = UseSite { pos: u.pos, file };
+                        Origin::Used { index, site }
+                    }
                     other => other,
                 };
                 let placed = self.expand_use(u);
