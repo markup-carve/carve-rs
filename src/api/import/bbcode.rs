@@ -273,7 +273,8 @@ impl Reader {
         }
         let leading = input.len() - input.trim_start_matches(char::is_whitespace).len();
         let trailing = input.trim_end_matches(char::is_whitespace).len();
-        if leading > 0 {
+        let has_content = !input.trim().is_empty();
+        if leading > 0 && has_content {
             let mut entry = Entry::new(
                 "import-whitespace-normalized",
                 "hint",
@@ -283,7 +284,7 @@ impl Reader {
             entry.range = Some(crate::api::Range::new(0, leading));
             self.diagnostics.push(entry);
         }
-        if trailing < input.len() && trailing >= leading {
+        if trailing < input.len() && trailing >= leading && has_content {
             let mut entry = Entry::new(
                 "import-whitespace-normalized",
                 "hint",
@@ -578,7 +579,7 @@ fn block_tag(tag: &Tag, out: &mut String) {
             out.push_str("</div>");
         }
         "center" | "left" | "right" => {
-            out.push_str("<div style=\"text-align:");
+            out.push_str("<div align=\"");
             out.push_str(&tag.name);
             out.push_str("\">");
             block(&tag.children, out);
