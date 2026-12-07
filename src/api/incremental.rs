@@ -297,10 +297,15 @@ fn document_from_value(mut value: Value) -> Result<Document, IncrementalParseErr
 }
 
 fn has_host_identity(document: &Document) -> bool {
-    let Ok(value) = tree_value(document) else {
-        return false;
-    };
-    host_identity::has_ids(&value)
+    document.id.is_some() || document.children.iter().any(node_has_id)
+}
+
+fn node_has_id(node: &Node) -> bool {
+    let mut found = node.id().is_some();
+    if !found {
+        node.for_each_child(&mut |child| found |= node_has_id(child));
+    }
+    found
 }
 
 fn carry_host_identity(

@@ -28,12 +28,6 @@ fn nodes(tree: &Value) -> Vec<(String, &Value)> {
     found
 }
 
-pub(crate) fn has_ids(tree: &Value) -> bool {
-    nodes(tree)
-        .into_iter()
-        .any(|(_, node)| node.get("id").is_some())
-}
-
 fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
