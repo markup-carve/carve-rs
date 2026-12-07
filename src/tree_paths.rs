@@ -298,12 +298,14 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
                 place
             }
             Origin::Copied { def, k } => Place::new(def, format!("/children/{k}")),
-            Origin::Included { at, list, k } => {
-                let inner = self
-                    .origins(list)
-                    .and_then(|o| o.get(k).copied())
-                    .unwrap_or(Origin::Authored(k));
-                self.place(&prefix.at(&format!("/{at}/children")), inner)
+            Origin::Included { from, at, list, k } => {
+                let origin_of = |list: usize, i: usize| {
+                    self.origins(list)
+                        .and_then(|o| o.get(i).copied())
+                        .unwrap_or(Origin::Authored(i))
+                };
+                let include = self.place(prefix, origin_of(from, at)).at("/children");
+                self.place(&include, origin_of(list, k))
             }
         }
     }

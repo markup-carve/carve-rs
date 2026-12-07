@@ -258,6 +258,7 @@ fn flatten_list<'a>(
     let before = crate::snippet::expand::with_side(|side| {
         side.and_then(|side| side.kept.get(nodes)).map(<[Origin]>::to_vec)
     });
+    let from = origin::key(nodes);
     let mut out = Vec::with_capacity(nodes.len());
     let mut origins = Vec::with_capacity(nodes.len());
     for (index, n) in nodes.iter_mut().enumerate() {
@@ -268,12 +269,13 @@ fn flatten_list<'a>(
         match n {
             Node::Include(i) if i.children.is_some() => {
                 let kids = i.children.take().unwrap_or_default();
-                let at = match own {
-                    Origin::Authored(at) => at,
-                    _ => index,
-                };
                 let list = origin::key(kids);
-                origins.extend((0..kids.len()).map(|k| Origin::Included { at, list, k }));
+                origins.extend((0..kids.len()).map(|k| Origin::Included {
+                    from,
+                    at: index,
+                    list,
+                    k,
+                }));
                 out.extend(kids.iter_mut().map(|k| take(k, arena)));
             }
             _ => {

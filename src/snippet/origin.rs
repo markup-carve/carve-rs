@@ -14,9 +14,14 @@ pub(crate) enum Origin {
     Used { index: usize, pos: Option<Pos> },
     /// The child at `k` of the definition at payload address `def` (C2-N-093).
     Copied { def: usize, k: usize },
-    /// Item `k` of the children list at address `list` of the include at index `at`, which
-    /// the render flattened into this list (C2-N-075).
-    Included { at: usize, list: usize, k: usize },
+    /// Item `k` of the children list at address `list` of the include at index `at` of the
+    /// list at address `from`, which the render flattened into this list (C2-N-075).
+    Included {
+        from: usize,
+        at: usize,
+        list: usize,
+        k: usize,
+    },
 }
 
 /// The origins of the items of each list the expansion built, by the list's address.
