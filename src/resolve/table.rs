@@ -102,42 +102,57 @@ fn place_rows<'r, 'a>(
                 extended_in: r,
             };
             if let (true, Some(span)) = (marks, x.span) {
-                let owner = match span {
-                    TableCellSpan::Colspan => c.checked_sub(1).and_then(|p| at(&grid, r, p)),
-                    TableCellSpan::Rowspan => r.checked_sub(1).and_then(|p| at(&grid, p, c)),
-                };
-                extend(&mut placed, owner, span, r);
-                let idx = placed.len();
-                placed.push(Placed { mark: true, ..base });
-                fill(&mut grid, r, c, 1, 1, owner.unwrap_or(idx));
+                place_mark(&mut grid, &mut placed, base, span);
                 c += 1;
             } else {
-                let cs = if marks && derived.is_none() || mark_counts.is_some_and(|p| p.colspan > 1) {
-                    1
-                } else {
-                    x.colspan.unwrap_or(1).max(1)
-                };
-                let rs = if marks && derived.is_none() || mark_counts.is_some_and(|p| p.rowspan > 1) {
-                    1
-                } else {
-                    x.rowspan.unwrap_or(1).max(1)
-                };
-                let idx = placed.len();
-                placed.push(Placed {
-                    colspan: cs,
-                    rowspan: rs,
-                    ..base
-                });
-                let (width, height) = (
-                    usize::try_from(cs).unwrap_or(1),
-                    usize::try_from(rs).unwrap_or(1),
-                );
-                fill(&mut grid, r, c, width, height, idx);
-                c += width;
+                c += place_counted(&mut grid, &mut placed, base, marks && derived.is_none(), mark_counts);
             }
         }
     }
     placed
+}
+
+fn place_mark<'r, 'a>(
+    grid: &mut [Vec<Option<usize>>],
+    placed: &mut Vec<Placed<'r, 'a>>,
+    base: Placed<'r, 'a>,
+    span: TableCellSpan,
+) {
+    let (r, c) = (base.row, base.col);
+    let owner = match span {
+        TableCellSpan::Colspan => c.checked_sub(1).and_then(|p| at(grid, r, p)),
+        TableCellSpan::Rowspan => r.checked_sub(1).and_then(|p| at(grid, p, c)),
+    };
+    extend(placed, owner, span, r);
+    let idx = placed.len();
+    placed.push(Placed { mark: true, ..base });
+    fill(grid, r, c, 1, 1, owner.unwrap_or(idx));
+}
+
+fn place_counted<'r, 'a>(
+    grid: &mut [Vec<Option<usize>>],
+    placed: &mut Vec<Placed<'r, 'a>>,
+    base: Placed<'r, 'a>,
+    marks_only: bool,
+    derived: Option<&Placed<'r, 'a>>,
+) -> usize {
+    let Node::TableCell(x) = base.node else { return 1 };
+    let cs = if marks_only || derived.is_some_and(|p| p.colspan > 1) {
+        1
+    } else {
+        x.colspan.unwrap_or(1).max(1)
+    };
+    let rs = if marks_only || derived.is_some_and(|p| p.rowspan > 1) {
+        1
+    } else {
+        x.rowspan.unwrap_or(1).max(1)
+    };
+    let idx = placed.len();
+    let (r, c) = (base.row, base.col);
+    placed.push(Placed { colspan: cs, rowspan: rs, ..base });
+    let width = usize::try_from(cs).unwrap_or(1);
+    fill(grid, r, c, width, usize::try_from(rs).unwrap_or(1), idx);
+    width
 }
 
 fn cells<'r, 'a>(row: &'r Node<'a>) -> impl Iterator<Item = &'r Node<'a>> {
