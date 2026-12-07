@@ -122,7 +122,7 @@ impl<'r, 'a> Placement<'r, 'a> {
             if cell.mark { return false; }
             match span {
                 TableCellSpan::Colspan => cell.row == r,
-                TableCellSpan::Rowspan => !self.group_starts[r] && cell.colspan == 1,
+                TableCellSpan::Rowspan => self.group_starts.get(r) == Some(&false) && cell.colspan == 1,
             }
         });
         extend(&mut self.placed, owner, span, r);
