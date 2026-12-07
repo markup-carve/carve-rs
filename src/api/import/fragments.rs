@@ -84,30 +84,37 @@ fn keep_results(value: &mut Value, resolved: &serde_json::Value, depth: usize) {
                 keep_results(item, done, depth + 1);
             }
         }
-        (Value::Object(map), serde_json::Value::Object(done)) => {
+        (Value::Object(map), serde_json::Value::Object(done))
             if map.get("type").and_then(Value::as_str)
-                != done.get("type").and_then(serde_json::Value::as_str)
-            {
-                return;
-            }
-            for (key, child) in map.iter_mut() {
-                if !matches!(key.as_str(), "attrs" | "pos" | "data" | "extensions")
-                    && (child.is_array() || child.is_object())
-                    && let Some(done) = done.get(key.as_str())
-                {
-                    keep_results(child, done, depth + 1);
-                }
-            }
-            if depth == 0 {
-                return;
-            }
-            for (key, result) in done {
-                if !result.is_array() && !result.is_object() && !map.contains_key(key) {
-                    map.insert(key.into(), Value::from(result.clone()));
-                }
-            }
+                == done.get("type").and_then(serde_json::Value::as_str) =>
+        {
+            keep_node_results(map, done, depth);
         }
         _ => {}
+    }
+}
+
+fn keep_node_results(
+    map: &mut Map,
+    done: &serde_json::Map<String, serde_json::Value>,
+    depth: usize,
+) {
+    for (key, child) in map.iter_mut() {
+        if !matches!(key.as_str(), "attrs" | "pos" | "data" | "extensions")
+            && (child.is_array() || child.is_object())
+            && let Some(done) = done.get(key.as_str())
+        {
+            keep_results(child, done, depth + 1);
+        }
+    }
+    // The document is a wrapper carve-js builds for the resolve.
+    if depth == 0 {
+        return;
+    }
+    for (key, result) in done {
+        if !result.is_array() && !result.is_object() && !map.contains_key(key) {
+            map.insert(key.into(), Value::from(result.clone()));
+        }
     }
 }
 

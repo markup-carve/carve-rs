@@ -61,13 +61,18 @@ static CONTAINER_PREFIX: Re = LazyLock::new(|| Regex::new(r"^(?:[ \t]*>[ \t]?)*[
 static DEFINITION_PREFIX: Re = LazyLock::new(|| Regex::new(r"^(\*\[[^\]]+\]:[ \t]*)").ok());
 static GFM_ESCAPE: Re =
     LazyLock::new(|| Regex::new(r"\\([\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E])").ok());
-static OPEN_TAG: Re = LazyLock::new(|| {
-    Regex::new(r#"<!--[\s\S]*?-->|<([A-Za-z][A-Za-z0-9:-]*)(?-u:\b)(?:[^<>"']|"[^"]*"|'[^']*')*>"#)
-        .ok()
-});
 static BRACKETED_LABEL: Re = LazyLock::new(|| Regex::new(r"\[((?:\\[\s\S]|[^\\\[\]])*)\]").ok());
 static DEFINITION_LABEL: Re = LazyLock::new(|| Regex::new(r"^\[((?:\\[\s\S]|[^\\\[\]])*)\]:").ok());
-static TAG_NAME: Re = LazyLock::new(|| Regex::new(r"^</?([A-Za-z][A-Za-z0-9:-]*)(?-u:\b)").ok());
+/// The tags the 0.1 GFM bridge read in an expansion, and only without attributes.
+static READ_TAG: Re =
+    LazyLock::new(|| Regex::new(r"(?i)^</?(?:b|code|del|em|i|ins|mark|s|strong|sub|sup|u)>$").ok());
+/// An authored tag, read right after its mark.
+static AUTHORED_TAG: Re = LazyLock::new(|| {
+    Regex::new(
+        r#"^(?:<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<![A-Za-z][^>]*>|</?([A-Za-z][A-Za-z0-9:-]*)(?-u:\b)(?:[^<>"']|"[^"]*"|'[^']*')*>)"#,
+    )
+    .ok()
+});
 
 fn html_tags(html: &str) -> impl Iterator<Item = regex::Captures<'_>> {
     TAG.as_ref()
@@ -536,11 +541,35 @@ fn unique(base: char, extra: char, text: &str) -> String {
     out
 }
 
-fn expansion_html(prefixed: &str) -> String {
+/// The expansion as HTML with each authored tag behind a mark, so it stays
+/// apart from the tags generated for links and images. A decoded character
+/// reference can collide with the mark, so the mark grows until it counts right.
+fn marked_expansion_html(source: &str, expansion: &str) -> (String, String) {
     let mut options = comrak::Options::default();
     options.extension.strikethrough = true;
     options.render.r#unsafe = true;
-    comrak::markdown_to_html(prefixed, &options)
+    let mut authored = String::from('\u{E500}');
+    loop {
+        while expansion.contains(&authored) {
+            authored.push('\u{E501}');
+        }
+        let arena = comrak::Arena::new();
+        let root = comrak::parse_document(&arena, source, &options);
+        let mut count = 0;
+        for node in root.descendants() {
+            if let comrak::nodes::NodeValue::HtmlInline(tag) = &mut node.data.borrow_mut().value {
+                tag.insert_str(0, &authored);
+                count += 1;
+            }
+        }
+        let mut html = String::new();
+        if comrak::format_html(root, &options, &mut html).is_ok()
+            && html.matches(authored.as_str()).count() == count
+        {
+            return (html, authored);
+        }
+        authored.push('\u{E501}');
+    }
 }
 
 /// A formatted expansion follows the same GFM-to-HTML import path as
@@ -593,12 +622,13 @@ fn formatted_expansion(value: &str, definitions: &Definitions) -> Option<String>
     let prefix = unique('\u{E200}', '\u{E201}', expansion) + " ";
     let prefixed = format!("{prefix}{expansion}");
     let referenced = with_references(&prefixed, definitions);
-    let with_prefix = expansion_html(referenced.as_deref().unwrap_or(&prefixed));
+    let (with_prefix, authored) =
+        marked_expansion_html(referenced.as_deref().unwrap_or(&prefixed), expansion);
     let rendered = format!("<p>{}", with_prefix.strip_prefix(&format!("<p>{prefix}"))?);
     let marker = unique('\u{E000}', '\u{E001}', &rendered);
-    let (html, markers) = raw_code_tags(&rendered, expansion, &prefix)?;
+    let (html, markers) = raw_unread_tags(rendered, &authored);
     let (html, markers) = raw_comments(html, markers);
-    let html = strike_html(&html, &marker);
+    let html = strike_html(&html.replace(&authored, ""), &marker);
     let imported = match &referenced {
         Some(source) => super::super::import::import_document_edited(&html, |tree| {
             if let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) {
@@ -648,7 +678,7 @@ fn record_strike(
     open: &mut Vec<OpenStrike>,
     spans: &mut Vec<(usize, usize)>,
 ) {
-    let Some(name) = tag_name(tag).filter(|n| matches!(n.as_str(), "del" | "s" | "strike")) else {
+    let Some(name) = tag_name(tag).filter(|n| matches!(n.as_str(), "del" | "s")) else {
         return;
     };
     let Some(whole) = tag.get(0) else {
@@ -664,8 +694,7 @@ fn record_strike(
             spans.push((whole.start(), whole.end()));
         }
     } else if !text.ends_with("/>") {
-        let plain =
-            text.to_ascii_lowercase() == format!("<{name}>") && !open.iter().any(|p| p.plain);
+        let plain = text.to_ascii_lowercase() == format!("<{name}>");
         open.push(OpenStrike {
             name,
             start: whole.start(),
@@ -675,20 +704,13 @@ fn record_strike(
     }
 }
 
-/// The source ranges of paired strike tags; tags inside code and quoted
-/// attributes do not count.
+/// The source ranges of paired strike tags; tag-looking text in quoted
+/// attributes does not count.
 fn strike_spans(html: &str) -> Vec<(usize, usize)> {
     let mut open = Vec::new();
     let mut spans = Vec::new();
-    let mut protected = Vec::new();
     for tag in html_tags(html) {
-        if let Some(name) = tag_name(&tag).filter(|n| is_protected(n)) {
-            update_protected(&mut protected, &name, &tag[0]);
-            continue;
-        }
-        if protected.is_empty() {
-            record_strike(&tag, &mut open, &mut spans);
-        }
+        record_strike(&tag, &mut open, &mut spans);
     }
     spans
 }
@@ -745,79 +767,7 @@ fn raw_tag(tag: &str) -> String {
     format!("{fence}{tag}{fence}{{=html}}")
 }
 
-/// The first match of the JavaScript pattern ``/(`+)[\s\S]*?\1/`` at or after `from`.
-fn backtick_span(text: &str, from: usize) -> Option<(usize, usize)> {
-    let bytes = text.as_bytes();
-    let mut at = from;
-    while at < bytes.len() {
-        if bytes.get(at) == Some(&b'`') {
-            let run = bytes
-                .get(at..)
-                .unwrap_or_default()
-                .iter()
-                .take_while(|&&b| b == b'`')
-                .count();
-            for len in (1..=run).rev() {
-                let fence = text.get(at..at + len).unwrap_or("");
-                if let Some(close) = text.get(at + len..).and_then(|rest| rest.find(fence)) {
-                    return Some((at, at + len + close + len));
-                }
-            }
-        }
-        at += 1;
-    }
-    None
-}
-
-fn without_backtick_spans(text: &str) -> String {
-    let mut out = String::new();
-    let mut at = 0;
-    while let Some((start, end)) = backtick_span(text, at) {
-        out.push_str(text.get(at..start).unwrap_or(""));
-        at = end;
-    }
-    out.push_str(text.get(at..).unwrap_or(""));
-    out
-}
-
 type Markers = Vec<(String, String)>;
-
-/// `<name\b[^>]*>[\s\S]*?<[^>]+>[\s\S]*?</name>`, case-insensitive. A scan, since
-/// compiling that pattern costs more than importing a large document.
-fn has_nested_tag(text: &str, name: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    let open = format!("<{name}");
-    let mut from = 0;
-    let opener_end = loop {
-        let Some(at) = lower[from..].find(&open).map(|at| at + from + open.len()) else {
-            return false;
-        };
-        if !bytes
-            .get(at)
-            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-        {
-            break at;
-        }
-        from = at;
-    };
-    let Some(mut at) = lower[opener_end..].find('>').map(|at| at + opener_end + 1) else {
-        return false;
-    };
-    let inner_end = loop {
-        let Some(lt) = lower[at..].find('<').map(|lt| lt + at) else {
-            return false;
-        };
-        let Some(gt) = lower[lt + 1..].find('>').map(|gt| gt + lt + 1) else {
-            return false;
-        };
-        if gt > lt + 1 {
-            break gt + 1;
-        }
-        at = lt + 1;
-    };
-    lower[inner_end..].contains(&format!("</{name}>"))
-}
 
 /// An HTML comment in an expansion stays raw inline HTML, as in 0.1; the HTML importer would drop it.
 fn raw_comments(html: String, mut markers: Markers) -> (String, Markers) {
@@ -842,173 +792,137 @@ fn raw_comments(html: String, mut markers: Markers) -> (String, Markers) {
     (out, markers)
 }
 
-fn raw_code_tags(html: &str, expansion: &str, prefix: &str) -> Option<(String, Markers)> {
-    let authored = without_backtick_spans(expansion);
-    let raw_text = OPEN_TAG.as_ref().is_some_and(|re| {
-        re.captures_iter(&authored)
-            .any(|tag| tag_name(&tag).is_some_and(|name| is_raw_text(&name)))
-    });
-    let nested = has_nested_tag(&authored, "code") || has_nested_tag(&authored, "pre");
-    if !raw_text && !nested {
-        return Some((html.to_string(), Vec::new()));
-    }
-    let base = unique('\u{E100}', '\u{E101}', html);
-    if backtick_span(expansion, 0).is_some() {
-        return raw_code_tags_beside_spans(html, expansion, prefix, &base);
-    }
-    let mut markers = Vec::new();
-    let mut out = String::new();
-    let mut at = 0;
-    let mut protected = Vec::new();
-    for tag in html_tags(html) {
-        let whole = tag.get(0)?;
-        let name = tag_name(&tag);
-        let outer = name.as_deref().is_some_and(is_protected);
-        if outer || !protected.is_empty() {
-            let token = format!("{base}{}{base}", markers.len());
-            out.push_str(html.get(at..whole.start()).unwrap_or(""));
-            out.push_str(&token);
-            markers.push((token, raw_tag(whole.as_str())));
-            at = whole.end();
-        }
-        if let (true, Some(name)) = (outer, name) {
-            update_protected(&mut protected, &name, whole.as_str());
-        }
-    }
-    out.push_str(html.get(at..).unwrap_or(""));
-    Some((out, markers))
-}
-
-struct SourceItem {
+struct FoundTag<'h> {
+    text: &'h str,
+    name: Option<String>,
     start: usize,
-    tag: Option<String>,
+    end: usize,
 }
 
-/// Source code spans and raw tags in order, tags inside code spans omitted.
-fn raw_code_source_items(expansion: &str, prefix: &str) -> Vec<SourceItem> {
-    use comrak::nodes::NodeValue;
-    let arena = comrak::Arena::new();
-    let mut options = comrak::Options::default();
-    options.extension.strikethrough = true;
-    let text = format!("{prefix}{expansion}");
-    let root = comrak::parse_document(&arena, &text, &options);
-    let code: Vec<(usize, usize)> = root
-        .descendants()
-        .filter_map(|n| {
-            let data = n.data.borrow();
-            if !matches!(data.value, NodeValue::Code(_)) || data.sourcepos.start.line != 1 {
-                return None;
-            }
-            let start = (data.sourcepos.start.column - 1).checked_sub(prefix.len())?;
-            let end = data.sourcepos.end.column.checked_sub(prefix.len())?;
-            Some((start, end))
-        })
-        .collect();
-    let mut items: Vec<SourceItem> = code
-        .iter()
-        .map(|&(start, _)| SourceItem { start, tag: None })
-        .collect();
-    let mut at = 0;
-    for m in TAG
-        .as_ref()
-        .into_iter()
-        .flat_map(|re| re.find_iter(expansion))
-    {
-        while code.get(at).is_some_and(|c| c.1 <= m.start()) {
-            at += 1;
-        }
-        if code.get(at).is_some_and(|c| c.0 <= m.start()) {
+/// The authored tags of `inner`: each starts right after a mark.
+fn authored_tags<'h>(inner: &'h str, authored: &str) -> Vec<FoundTag<'h>> {
+    let mut found = Vec::new();
+    let Some(re) = AUTHORED_TAG.as_ref() else {
+        return found;
+    };
+    let mut from = 0;
+    for (at, _) in inner.match_indices(authored) {
+        let start = at + authored.len();
+        if start < from {
             continue;
         }
-        items.push(SourceItem {
-            start: m.start(),
-            tag: Some(m.as_str().to_string()),
+        let Some(tag) = inner.get(start..).and_then(|rest| re.captures(rest)) else {
+            continue;
+        };
+        let Some(whole) = tag.get(0) else {
+            continue;
+        };
+        found.push(FoundTag {
+            text: whole.as_str(),
+            name: tag_name(&tag),
+            start,
+            end: start + whole.end(),
         });
+        from = start + whole.end();
     }
-    items.sort_by_key(|item| item.start);
-    items
+    found
 }
 
-fn after_generated_code(html: &str, at: usize) -> Option<usize> {
-    let open = at + html.get(at..)?.find("<code>")?;
-    let close = open + 6 + html.get(open + 6..)?.find("</code>")?;
-    Some(close + 7)
+struct OpenRead {
+    name: String,
+    at: usize,
+    strike_inside: bool,
 }
 
-/// Keep raw code tags while leaving the HTML wrappers generated by backtick
-/// spans alone.
-fn raw_code_tags_beside_spans(
-    html: &str,
-    expansion: &str,
-    prefix: &str,
-    base: &str,
-) -> Option<(String, Markers)> {
-    let mut markers = Vec::new();
-    let mut protected = Vec::new();
-    let mut out = String::new();
-    let mut source_at = 0;
-    let mut html_at = 0;
-    for item in raw_code_source_items(expansion, prefix) {
-        let Some(tag) = item.tag else {
-            html_at = after_generated_code(html, html_at)?;
+/// Pops the opener a closer names, and returns it only when the closer
+/// crosses no other opener.
+fn pair_opener(open: &mut Vec<OpenRead>, name: &str) -> Option<OpenRead> {
+    let depth = open.iter().rposition(|o| o.name == name)?;
+    let mut crossed = open.split_off(depth);
+    (crossed.len() == 1).then(|| crossed.pop()).flatten()
+}
+
+/// An empty pair, code holding any element or comment, and a strike holding
+/// a strike stay raw.
+fn pair_read(opener: &OpenRead, content: &str) -> bool {
+    if content.is_empty() {
+        return false;
+    }
+    if opener.name == "code" {
+        return !content.contains('<');
+    }
+    !(opener.strike_inside && matches!(opener.name.as_str(), "del" | "s"))
+}
+
+/// Which tags are read: only properly nested, non-empty pairs of
+/// attribute-less read tags.
+fn read_tags(tags: &[FoundTag<'_>], inner: &str, authored: &str) -> Vec<bool> {
+    let mut read = vec![false; tags.len()];
+    let mut open: Vec<OpenRead> = Vec::new();
+    let is_read = |tag: &FoundTag<'_>| READ_TAG.as_ref().is_some_and(|re| re.is_match(tag.text));
+    for (at, tag) in tags.iter().enumerate() {
+        let Some(name) = tag.name.as_deref().filter(|_| is_read(tag)) else {
             continue;
         };
-        let found = html_at + html.get(html_at..)?.find(&tag)?;
-        html_at = found + tag.len();
-        let Some(name) = TAG_NAME
-            .as_ref()
-            .and_then(|re| re.captures(&tag))
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str().to_ascii_lowercase())
-        else {
+        if !tag.text.starts_with("</") {
+            open.push(OpenRead {
+                name: name.to_string(),
+                at,
+                strike_inside: false,
+            });
+            continue;
+        }
+        let Some(opener) = pair_opener(&mut open, name) else {
             continue;
         };
-        let outer = is_protected(&name);
-        if outer || !protected.is_empty() {
-            let token = format!("{base}{}{base}", markers.len());
-            out.push_str(html.get(source_at..found).unwrap_or(""));
-            out.push_str(&token);
-            markers.push((token, raw_tag(&tag)));
-            source_at = found + tag.len();
+        if matches!(name, "del" | "s") {
+            for outer in &mut open {
+                outer.strike_inside = true;
+            }
         }
-        if outer {
-            update_protected(&mut protected, &name, &tag);
-        }
-    }
-    out.push_str(html.get(source_at..).unwrap_or(""));
-    Some((out, markers))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::has_nested_tag;
-
-    #[test]
-    fn nested_tag_scan_matches_the_carve_js_pattern() {
-        let atoms = [
-            "<code>", "<CODE x>", "<codex>", "<pre>", "</code>", "</PRE>", "<br>", "<>", "<", ">",
-            "a", "\n", "`", "<b\n>", "</pre>", "<code",
-        ];
-        for name in ["code", "pre"] {
-            let pattern = regex::Regex::new(&format!(
-                r"(?i)<{name}\b[^>]*>[\s\S]*?<[^>]+>[\s\S]*?</{name}>"
-            ));
-            assert!(pattern.is_ok());
-            let Ok(re) = pattern else { return };
-            let mut seed = 5027_u64;
-            for _ in 0..20_000 {
-                let mut text = String::new();
-                for _ in 0..(seed % 7 + 1) {
-                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                    text.push_str(
-                        atoms
-                            .get((seed >> 33) as usize % atoms.len())
-                            .copied()
-                            .unwrap_or(""),
-                    );
+        let content = tags
+            .get(opener.at)
+            .and_then(|start| inner.get(start.end..tag.start))
+            .unwrap_or("")
+            .replace(authored, "");
+        if pair_read(&opener, &content) {
+            for index in [opener.at, at] {
+                if let Some(slot) = read.get_mut(index) {
+                    *slot = true;
                 }
-                assert_eq!(has_nested_tag(&text, name), re.is_match(&text), "{text:?}");
             }
         }
     }
+    read
+}
+
+/// Every authored tag but a read pair stays raw inline HTML, as in 0.1; links
+/// and images render as unmarked tags and are read.
+fn raw_unread_tags(html: String, authored: &str) -> (String, Markers) {
+    let inner = html.strip_prefix("<p>").and_then(|rest| {
+        rest.strip_suffix("</p>\n")
+            .or_else(|| rest.strip_suffix("</p>"))
+    });
+    let Some(inner) = inner.filter(|inner| html.contains(authored) && inner.contains('<')) else {
+        return (html, Vec::new());
+    };
+    let tags = authored_tags(inner, authored);
+    let read = read_tags(&tags, inner, authored);
+    let base = unique('\u{E400}', '\u{E401}', &html);
+    let mut markers = Vec::new();
+    let mut out = String::from("<p>");
+    let mut at = 0;
+    for (tag, read) in tags.iter().zip(read) {
+        if read {
+            continue;
+        }
+        let token = format!("{base}{}{base}", markers.len());
+        out.push_str(inner.get(at..tag.start).unwrap_or(""));
+        out.push_str(&token);
+        markers.push((token, raw_tag(tag.text)));
+        at = tag.end;
+    }
+    out.push_str(inner.get(at..).unwrap_or(""));
+    out.push_str("</p>");
+    (out, markers)
 }
