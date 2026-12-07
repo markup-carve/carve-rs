@@ -2422,7 +2422,7 @@ impl<'s> PrePass<'s> {
                     drop_before_blank(&mut attr_prev, blocks.as_slice());
                 }
                 block::EventKind::Inline => {
-                    reserve_inline_ids(inline_parser, e.span.clone(), self.src, &mut used_ids);
+                    reserve_inline_ids(inline_parser, e.span.clone(), src, &mut used_ids);
                 }
                 // As in the event stream: pending attributes pass a section boundary and a
                 // blank line, and the next block or container takes them; a close drops
