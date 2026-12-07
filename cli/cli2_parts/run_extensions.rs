@@ -210,6 +210,10 @@ fn collect_fix_candidates(
         Vec::new()
     };
     for entry in entries {
+        // An included file's offsets are local to that file, not to the entry source.
+        if entry.file.is_some() {
+            continue;
+        }
         let Some(range) = entry.range else {
             continue;
         };
