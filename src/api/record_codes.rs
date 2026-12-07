@@ -507,6 +507,8 @@ pub enum DiagnosticCode {
     PlusAttach,
     /// The `plus-refused` built-in code.
     PlusRefused,
+    /// The `deprecated-semantic-name-form` built-in code.
+    DeprecatedSemanticNameForm,
 }
 
 impl DiagnosticCode {
@@ -556,6 +558,7 @@ impl DiagnosticCode {
             DiagnosticCode::DeprecatedContinuationMarker,
             DiagnosticCode::DeprecatedIndentedLineUnderHeading,
             DiagnosticCode::DeprecatedLooseAttribute,
+            DiagnosticCode::DeprecatedSemanticNameForm,
             DiagnosticCode::DeprecatedSeparatorRow,
             DiagnosticCode::DeprecatedSpacedThematicBreak,
             DiagnosticCode::DeprecatedSubstitutionArrow,

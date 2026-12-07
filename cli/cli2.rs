@@ -11,6 +11,8 @@ use std::path::Path;
 
 #[path = "lint_llms.rs"]
 mod lint_llms;
+#[path = "cli2_parts/semantic_fix.rs"]
+mod semantic_fix;
 
 include!("cli2_parts/flags.rs");
 include!("cli2_parts/positions_commands.rs");

@@ -250,4 +250,5 @@ pub(super) const CODES: &[&str] = &[
     "writer-refused",
     "plus-attach",
     "plus-refused",
+    "deprecated-semantic-name-form",
 ];
