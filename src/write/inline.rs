@@ -86,6 +86,10 @@ fn always_escaped(value: &[u8], at: usize, flags: u32, c: &mut BraceQuote) -> bo
     let code = value.get(at).copied().unwrap_or(0);
     (code == b'\\' && doubles(value, at, c))
         || (flags & IN_CELL != 0 && code == b'|' && !quoted_pipe_already_escaped(value, at, c))
+        || (code == b'['
+            && at > 0
+            && value.get(at - 1) == Some(&b']')
+            && value.get(at + 1) == Some(&b'['))
 }
 
 /// The index of the first entry of `offsets` that is not below `from`.
@@ -2148,6 +2152,29 @@ fn escape_glued_backtick(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>)
     }
 }
 
+fn escape_definition_like_strong(w: &mut Writer<'_>, node: V<'_>, line_start: bool) {
+    if !line_start || ty(node) != "strong" || w.lead.as_deref() != Some("") {
+        return;
+    }
+    let kids = children(node);
+    let Some(first) = kids
+        .first()
+        .filter(|first| kids.len() == 1 && ty(*first) == "text")
+    else {
+        return;
+    };
+    let value = text(first);
+    if value.starts_with('[')
+        && value.find(']').is_some_and(|end| {
+            value
+                .get(end + 1..)
+                .is_some_and(|tail| tail.starts_with(':'))
+        })
+    {
+        w.add_escape(first, 0);
+    }
+}
+
 fn place_escapes<'t>(
     w: &mut Writer<'t>,
     nodes: &[N<'t>],
@@ -2155,8 +2182,10 @@ fn place_escapes<'t>(
     end: usize,
     flags: u32,
     after_bang: bool,
+    line_start: bool,
 ) {
     let Some(&node) = nodes.get(at) else { return };
+    escape_definition_like_strong(w, node, line_start);
     if kind(node) == NodeKind::Text {
         double_last_backslash(w, node, nodes, end, flags);
         escape_glued_backtick(
@@ -2256,7 +2285,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
             && !out
                 .get(base..out.len().saturating_sub(1))
                 .is_some_and(|o| o.ends_with('\\'));
-        place_escapes(w, nodes, at, end, flags, after_bang);
+        place_escapes(w, nodes, at, end, flags, after_bang, line_start);
         let start = out.len();
         inline_part_into(w, nodes, (at, end), flags, (line_start, last), out);
         let part = out.get(start..).unwrap_or("");

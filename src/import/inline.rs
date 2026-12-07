@@ -1591,7 +1591,7 @@ impl Cx {
         let long_safe = long.and_then(|l| self.safe_url(id, &l));
         let alt = self.dom.attr(id, "alt").map(str::to_string);
         let reference = self.reference(id, Label::Text(alt.as_deref()));
-        let mapped = self.attrs(id, &["src", "alt", "title", "longdesc"], false);
+        let mapped = self.image_attrs(id, &["src", "alt", "title", "longdesc"]);
         let (own, given) =
             self.reference_attrs(id, reference.as_ref().map(|(k, _)| k.as_str()), mapped);
         if let Some((key, _)) = &reference {
@@ -1649,6 +1649,23 @@ impl Cx {
         }
     }
 
+    /// The Djot HTML bridge carries an authored image alt separately from
+    /// the rendered description, which occupies HTML's single alt field.
+    fn image_attrs(&mut self, id: Id, omit: &[&str]) -> super::attrs::Mapped {
+        let mut mapped = self.attrs(id, omit, false);
+        if self.edges != super::Edges::Djot {
+            return mapped;
+        }
+        if let Some(alt) = self.dom.attr(id, crate::jotdown::html::DJOT_ALT_CARRIER) {
+            mapped
+                .attrs
+                .key_values
+                .retain(|(key, _)| key != crate::jotdown::html::DJOT_ALT_CARRIER);
+            mapped.attrs.key_values.push(("alt".into(), alt.into()));
+        }
+        mapped
+    }
+
     /// C2-M-051: the span of a denied image keeps its `title` and an allowed `longdesc` as attributes.
     pub(super) fn denied_image(&mut self, id: Id, long_allowed: bool) -> Vec<Value> {
         let mut m = node("image");
@@ -1658,7 +1675,7 @@ impl Cx {
         } else {
             &["src", "alt", "longdesc"]
         };
-        self.attrs(id, dropped, false).apply(&mut m);
+        self.image_attrs(id, dropped).apply(&mut m);
         let mut fallback = with_destination(Value::Object(m));
         for child in &mut fallback {
             if ty(child) == "span"

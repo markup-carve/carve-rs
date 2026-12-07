@@ -74,9 +74,9 @@ pub(super) fn mark_text(
 
 /// Removes the marker; a text that opens with it at the start of its parent or
 /// after a break gets an empty braced comment in front.
-pub(super) fn restore(nodes: &mut Vec<Value>, marker: &str) {
+pub(super) fn restore(nodes: &mut Vec<Value>, marker: &str, parent_is_block: bool) {
     let mut restored = Vec::with_capacity(nodes.len());
-    let mut after_break = true;
+    let mut after_break = parent_is_block;
     for mut node in std::mem::take(nodes) {
         let ty = node.get("type").and_then(Value::as_str).unwrap_or("");
         let breaks = matches!(ty, "soft_break" | "hard_break");
@@ -105,9 +105,31 @@ fn strip(node: &mut Value, marker: &str) {
             }
         }
         Value::Object(fields) => {
+            let parent_is_block = !fields
+                .get("type")
+                .and_then(Value::as_str)
+                .is_some_and(|ty| {
+                    matches!(
+                        ty,
+                        "strong"
+                            | "emphasis"
+                            | "link"
+                            | "image"
+                            | "span"
+                            | "underline"
+                            | "delete"
+                            | "strike"
+                            | "insert"
+                            | "highlight"
+                            | "subscript"
+                            | "superscript"
+                    )
+                });
             for (key, value) in fields.iter_mut() {
                 match value {
-                    Value::Array(children) if key == "children" => restore(children, marker),
+                    Value::Array(children) if key == "children" => {
+                        restore(children, marker, parent_is_block);
+                    }
                     _ => strip(value, marker),
                 }
             }

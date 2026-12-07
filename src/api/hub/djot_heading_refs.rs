@@ -20,7 +20,8 @@ pub(crate) struct Refs {
 fn generated_heading_target<'e>(event: &'e Event<'_>) -> Option<&'e str> {
     match event {
         Event::Start(
-            Container::Link(dst, LinkType::Span(SpanLinkType::Heading { authored: false })),
+            Container::Link(dst, LinkType::Span(SpanLinkType::Heading { authored: false }))
+            | Container::Image(dst, SpanLinkType::Heading { authored: false }),
             _,
         ) => dst.strip_prefix('#'),
         _ => None,
@@ -84,12 +85,16 @@ pub(super) fn mark(events: &mut [Event<'_>], input: &str) -> Option<Refs> {
         *slot = Some(marker);
     }
     for event in events.iter_mut() {
-        if let Event::Start(
-            Container::Link(dst, LinkType::Span(SpanLinkType::Heading { authored: false })),
+        let (Event::Start(
+            Container::Link(dst, LinkType::Span(SpanLinkType::Heading { authored: false }))
+            | Container::Image(dst, SpanLinkType::Heading { authored: false }),
             _,
-        ) = event
-            && let Some(Some(marker)) = dst.strip_prefix('#').and_then(|id| by_id.get(id))
-        {
+        )
+        | Event::End(Container::Image(dst, SpanLinkType::Heading { authored: false }))) = event
+        else {
+            continue;
+        };
+        if let Some(Some(marker)) = dst.strip_prefix('#').and_then(|id| by_id.get(id)) {
             *dst = format!("#{marker}").into();
         }
     }
@@ -159,14 +164,19 @@ fn rewrite_links(value: &mut Value, target: &dyn Fn(&str) -> Option<String>) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(|v| rewrite_links(v, target)),
         Value::Object(map) => {
-            if map.get("type").and_then(Value::as_str) == Some("link")
+            let destination = match map.get("type").and_then(Value::as_str) {
+                Some("link") => Some("href"),
+                Some("image") => Some("src"),
+                _ => None,
+            };
+            if let Some(field) = destination
                 && let Some(id) = map
-                    .get("href")
+                    .get(field)
                     .and_then(Value::as_str)
                     .and_then(|href| href.strip_prefix('#'))
                     .and_then(target)
             {
-                map.insert("href".into(), Value::String(format!("#{id}")));
+                map.insert(field.into(), Value::String(format!("#{id}")));
             }
             map.values_mut().for_each(|v| rewrite_links(v, target));
         }

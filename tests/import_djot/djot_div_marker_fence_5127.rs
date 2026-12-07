@@ -34,10 +34,10 @@ fn a_div_closes_after_a_code_block_opened_behind_a_marker() {
 }
 
 #[test]
-fn an_unclosed_code_block_behind_a_marker_keeps_the_div_open() {
+fn an_unclosed_code_block_ends_with_the_list_item() {
     assert_eq!(
         source(":::\n- ```\n  x\n:::\n"),
-        "::::\n- ```\n  x\n  ```\n\n:::\n\n:::\n::::\n"
+        ":::\n- ```\n  x\n  ```\n:::\n"
     );
 }
 

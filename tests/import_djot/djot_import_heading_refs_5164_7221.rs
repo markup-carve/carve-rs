@@ -28,6 +28,28 @@ fn render(source: &str) -> String {
 }
 
 #[test]
+fn empty_heading_has_no_generated_authored_id_5569() {
+    let imported = Carve::new()
+        .import_from(
+            "#\n\n##\n",
+            ImportFormat::Djot,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("Djot import succeeds");
+    let tree: serde_json::Value = serde_json::from_str(&carve::api::encode_tree_with(
+        &imported.tree,
+        carve::api::EncodeOptions::default(),
+    ))
+    .expect("encoded tree");
+    let headings = tree["children"].as_array().expect("document children");
+    assert_eq!(headings.len(), 2);
+    for heading in headings {
+        assert!(heading.get("attrs").is_none(), "{heading:?}");
+    }
+}
+
+#[test]
 fn collision_suffix_follows_native_allocation_7221() {
     let (source, _) = import("# A b\0\n\n# A-b\0\n\n[A-b\0][]");
     assert_eq!(
@@ -71,33 +93,33 @@ fn punctuation_takes_the_native_slug_5164() {
 }
 
 #[test]
-fn image_heading_references_use_djot_delimiters_5241() {
+fn image_heading_references_use_native_heading_ids_5557() {
     let (source, _) = import("![A(b)][]\n\n# A(b)\n");
     assert_eq!(source, "![A(b)](#A-b)\n\n= A(b)\n");
 
     let (source, _) = import("# a:b\n\n![a:b][]\n");
-    assert_eq!(source, "= a:b\n\n![a:b](#a:b)\n");
+    assert_eq!(source, "= a:b\n\n![a:b](#a-b)\n");
 
     let (source, _) = import("# A'b\n\n![A'b][]\n");
-    assert_eq!(source, "= A’b\n\n![A'b](#A'b)\n");
+    assert_eq!(source, "= A’b\n\n![A'b](#A-b)\n");
 
     let (source, _) = import("# \"A\"\n\n![A][]\n");
     assert_eq!(source, "= “A”\n\n![A](#A)\n");
 
     let (source, _) = import("# A\u{FEFF}B\n\n![A\u{FEFF}B][]\n");
-    assert_eq!(source, "= A\u{FEFF}B\n\n![A\u{FEFF}B](#A-B)\n");
+    assert_eq!(source, "= A\u{FEFF}B\n\n![A\u{FEFF}B](#AB)\n");
 
     let (source, _) = import("# A\u{0085}B\n\n![A\u{0085}B][]\n");
     assert_eq!(source, "= A\u{0085}B\n\n![A\u{0085}B](#A\u{0085}B)\n");
 
     let (source, _) = import("# A\"B\n\n![A\"B][]\n");
-    assert_eq!(source, "= A“B\n\n![A\"B](#A%22B)\n");
+    assert_eq!(source, "= A“B\n\n![A\"B](#A-B)\n");
 
     let (source, _) = import("# A{\"B\n\n![A\"B][]\n");
-    assert_eq!(source, "= A“B\n\n![A\"B](#A%22B)\n");
+    assert_eq!(source, "= A“B\n\n![A\"B](#A-B)\n");
 
     let (source, _) = import("# A{'B\n\n![A'B][]\n");
-    assert_eq!(source, "= A‘B\n\n![A'B](#A'B)\n");
+    assert_eq!(source, "= A‘B\n\n![A'B](#A-B)\n");
 
     let (source, _) = import("# A(\n B\n\n![A( B][]\n");
     assert_eq!(source, "= A(\n  B\n\n![A( B](#A-B)\n");
@@ -106,10 +128,10 @@ fn image_heading_references_use_djot_delimiters_5241() {
     assert_eq!(source, "![A...B](#A-B)\n\n= A…B\n");
 
     let (source, _) = import("![A--B][]\n\n# A--B\n");
-    assert_eq!(source, "![A--B](#A--B)\n\n= A–B\n");
+    assert_eq!(source, "![A--B](#A-B)\n\n= A–B\n");
 
     let (source, _) = import("![A---B][]\n\n# A---B\n");
-    assert_eq!(source, "![A---B](#A---B)\n\n= A—B\n");
+    assert_eq!(source, "![A---B](#A-B)\n\n= A—B\n");
 }
 
 #[test]
@@ -121,7 +143,7 @@ fn explicit_links_and_images_keep_their_destination() {
     );
     assert!(source.contains("[x](#A-b\u{FFFD}-1)"), "{source}");
     assert!(
-        source.contains("![A-b\u{FFFD}](#A-b\u{FFFD}-1)"),
+        source.contains("![A-b\u{FFFD}](#A-b\u{FFFD}-2)"),
         "{source}"
     );
 }

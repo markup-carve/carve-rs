@@ -2237,6 +2237,27 @@ fn push_djot_heading_id(id: &mut String, last_delimiter: &mut bool, part: &str) 
     }
 }
 
+/// Authored inline ids before a heading reserve that heading's generated slug.
+fn reserve_inline_ids<'s>(
+    parser: &mut inline::Parser<'s>,
+    span: std::ops::Range<usize>,
+    source: &str,
+    used: &mut Set<String>,
+) {
+    if !source[span.clone()].as_bytes().contains(&b'{') {
+        return;
+    }
+    parser.reset();
+    parser.feed_line(span, true);
+    while let Some(event) = parser.next() {
+        if let inline::EventKind::Attributes { attrs, .. } = event.kind
+            && let Some(id) = parser.store_attributes[attrs as usize].get_value("id")
+        {
+            used.insert(id.to_string());
+        }
+    }
+}
+
 impl<'s> PrePass<'s> {
     #[must_use]
     fn new(
@@ -2400,6 +2421,9 @@ impl<'s> PrePass<'s> {
                     }
                     drop_before_blank(&mut attr_prev, blocks.as_slice());
                 }
+                block::EventKind::Inline => {
+                    reserve_inline_ids(inline_parser, e.span.clone(), src, &mut used_ids);
+                }
                 // As in the event stream: pending attributes pass a section boundary and a
                 // blank line, and the next block or container takes them; a close drops
                 // them (carve#7402).
@@ -2409,7 +2433,6 @@ impl<'s> PrePass<'s> {
                 | block::EventKind::Exit(block::Node::Container(block::Container::Section {
                     ..
                 }))
-                | block::EventKind::Inline
                 | block::EventKind::Stale
                 | block::EventKind::Atom(block::Atom::Blankline) => {}
                 _ => {
@@ -2673,12 +2696,10 @@ impl<'s> Parser<'s> {
                                 }
                                 (url, SpanLinkType::Reference)
                             } else {
-                                let resolved = if matches!(c, inline::Container::ReferenceLink(..)) {
-                                    SpanLinkType::Heading { authored: false }
-                                } else {
-                                    SpanLinkType::Reference
-                                };
-                                self.resolve_heading_tag(tag, resolved)
+                                self.resolve_heading_tag(
+                                    tag,
+                                    SpanLinkType::Heading { authored: false },
+                                )
                             };
 
                             if matches!(c, inline::Container::ReferenceLink(..)) {
@@ -2787,7 +2808,13 @@ impl<'s> Parser<'s> {
                             lines.push(more.span);
                         }
                         let group = block_attributes(self.src, &lines);
-                        if group.unique_pairs().next().is_some() {
+                        let authored = self.src[ev_span.clone()]
+                            .trim_start_matches([' ', '\t', '{']);
+                        let named = authored.as_bytes().first().is_some_and(|c| matches!(c, b'#' | b'.'))
+                            && authored.as_bytes().get(1).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'));
+                        if group.unique_pairs().next().is_some()
+                            || named
+                        {
                             self.pending_groups.push(ev_span.start);
                         }
                         merge_block_attributes(&mut attrs, group);

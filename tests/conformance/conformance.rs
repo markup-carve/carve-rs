@@ -32,7 +32,11 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
 ];
 
 /// `(entry id, checked field)` of `c2_t_005_parse_and_render_clause_diagnostics` held.
-const DIAGNOSTICS_HELD: &[(&str, &str)] = &[];
+const DIAGNOSTICS_HELD: &[(&str, &str)] = &[
+    // carve#7791 (carve-rs): render-loss paths around snippet copies.
+    ("CC-3337", "diagnostic:carrier-attribute-dropped"),
+    ("CC-3338", "diagnostic:destination-denied"),
+];
 
 /// `(entry id, checked field)` of `c2_conformance_examples` held.
 const EXAMPLES_HELD: &[(&str, &str)] = &[];

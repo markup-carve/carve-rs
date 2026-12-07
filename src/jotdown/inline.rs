@@ -146,6 +146,37 @@ impl<'s> Input<'s> {
         self.lexer.peek()
     }
 
+    fn closing_quote_ahead(&self, mark: u8) -> bool {
+        let bytes = &self.src.as_bytes()[self.span.end..];
+        let mut at = 0;
+        let mut depth = 0usize;
+        while let Some(&byte) = bytes.get(at) {
+            match byte {
+                b'\n' | b'\r' => return false,
+                b'\\' => at += 2,
+                b'(' => {
+                    depth += 1;
+                    at += 1;
+                }
+                b')' if depth == 0 => return false,
+                b')' => {
+                    depth -= 1;
+                    at += 1;
+                }
+                byte if byte == mark => {
+                    return bytes[at + 1..]
+                        .iter()
+                        .copied()
+                        .skip_while(u8::is_ascii_whitespace)
+                        .next()
+                        == Some(b')');
+                }
+                _ => at += 1,
+            }
+        }
+        false
+    }
+
     fn reset_span(&mut self) {
         self.span.start = self.span.end;
     }
@@ -233,7 +264,7 @@ pub struct Parser<'s> {
     /// carve-rs: the first byte of the current leaf.
     leaf_start: Option<usize>,
     /// carve-rs: the open parentheses inside each open link destination, by its opener.
-    destination_parens: Vec<(usize, usize)>,
+    destination_parens: Vec<(usize, usize, Option<u8>)>,
     /// End of a rejected attribute run whose inner brace must stay literal.
     rejected_attribute_until: usize,
     /// End of a rejected comment run whose inner comment opener stays literal.
@@ -790,7 +821,7 @@ impl<'s> Parser<'s> {
 
     fn truncate_openers(&mut self, len: usize) {
         self.openers.truncate(len);
-        self.destination_parens.retain(|&(o, _)| o < len);
+        self.destination_parens.retain(|&(o, _, _)| o < len);
         for class in &mut self.opener_classes {
             while class.last().is_some_and(|&i| i >= len) {
                 class.pop();
@@ -825,19 +856,41 @@ impl<'s> Parser<'s> {
     fn parse_container(&mut self, first: &lex::Token) -> Option<ControlFlow> {
         // carve-rs: parentheses inside a link destination nest, as in djot.js.
         if let Some(&link) = self.opener_classes[1].last() {
-            let depth = match self.destination_parens.last_mut() {
-                Some((o, depth)) if *o == link => depth,
+            let (depth, quote) = match self.destination_parens.last_mut() {
+                Some((o, depth, quote)) if *o == link => (depth, quote),
                 _ => {
-                    self.destination_parens.push((link, 0));
-                    &mut self.destination_parens.last_mut()?.1
+                    self.destination_parens.push((link, 0, None));
+                    let (_, depth, quote) = self.destination_parens.last_mut()?;
+                    (depth, quote)
                 }
             };
+            let mark = match first.kind {
+                lex::Kind::Sym(Symbol::Quote1) => Some(b'\''),
+                lex::Kind::Sym(Symbol::Quote2) => Some(b'"'),
+                _ => None,
+            };
+            if let Some(mark) = mark {
+                if *quote == Some(mark) {
+                    *quote = None;
+                } else if quote.is_none()
+                    && self
+                        .input
+                        .src
+                        .as_bytes()
+                        .get(self.input.span.start.saturating_sub(1))
+                        .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == b'(')
+                    && self.input.closing_quote_ahead(mark)
+                {
+                    *quote = Some(mark);
+                }
+            }
             match first.kind {
-                lex::Kind::Open(Delimiter::Paren) => *depth += 1,
-                lex::Kind::Close(Delimiter::Paren) if *depth > 0 => {
+                lex::Kind::Open(Delimiter::Paren) if quote.is_none() => *depth += 1,
+                lex::Kind::Close(Delimiter::Paren) if *depth > 0 && quote.is_none() => {
                     *depth -= 1;
                     return None;
                 }
+                lex::Kind::Close(Delimiter::Paren) if quote.is_some() => return None,
                 _ => {}
             }
             if matches!(first.kind, lex::Kind::Close(Delimiter::Bracket)) {

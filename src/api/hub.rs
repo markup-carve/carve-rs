@@ -1832,6 +1832,28 @@ fn alert<'a>(arena: &'a comrak::Arena<'a>, quote: comrak::nodes::Node<'a>) {
 
 /// An empty Djot code event has no Carve spelling: a lone backtick stays text,
 /// a longer one is dropped as C2-M-069 drops empty code (carve-js#5823, carve-rs#5218).
+fn record_terminal_note_attribute<'s>(
+    notes: &mut djot_notes::Notes,
+    parser: &mut std::iter::Peekable<
+        impl Iterator<Item = (crate::jotdown::Event<'s>, std::ops::Range<usize>)>,
+    >,
+    event: &crate::jotdown::Event<'s>,
+    span: &std::ops::Range<usize>,
+    source: &str,
+) {
+    use crate::jotdown::{Container, Event};
+    if notes.inside_note()
+        && let Event::Attributes(attrs) = event
+        && attrs.unique_pairs().next().is_some()
+        && matches!(parser.peek(), Some((Event::End(Container::Paragraph), _)))
+        && source[source[..span.start].rfind('\n').map_or(0, |at| at + 1)..span.start]
+            .trim()
+            .is_empty()
+    {
+        notes.dropped_groups.push(span.start);
+    }
+}
+
 fn next_djot_event<'s>(
     notes: &mut djot_notes::Notes,
     parser: &mut std::iter::Peekable<
@@ -1853,6 +1875,7 @@ fn next_djot_event<'s>(
         }
         break (event, span);
     };
+    record_terminal_note_attribute(notes, parser, &event, &span, source);
     notes.see(&event, &span, source);
     let refused_indent = match &event {
         Event::Str(text) if text.starts_with('>') => rejected_crlf_indent(source, span.start),
@@ -2034,7 +2057,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
         correct_djot_email(&mut event);
         if let Some((format, text)) = raw.as_mut() {
             match event {
-                Event::Str(s) => text.push_str(&s),
+                Event::Str(s) => text.push_str(&s.replace("\r\n", "\n")),
                 Event::End(Container::RawBlock { .. }) => {
                     let html = placeholder(sink, format, text);
                     events.push(Event::Start(
@@ -2115,6 +2138,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     }
     drop(parser);
     let mut dropped = dropped.take();
+    dropped.append(&mut sink.djot_notes.dropped_groups);
     dropped.sort_unstable();
     dropped.dedup();
     sink.djot_notes.dropped_groups = dropped;
@@ -2171,6 +2195,14 @@ fn wrap_empty_heading<'s>(
     {
         return false;
     }
+    // The section exists to carry the empty heading through the HTML bridge.
+    // Its parser-generated id is not an authored heading attribute.
+    let container = match container {
+        crate::jotdown::Container::Section { .. } => {
+            crate::jotdown::Container::Section { id: "".into() }
+        }
+        other => other,
+    };
     events.insert(at, Event::Start(container, Attributes::new()));
     if let Some(w) = wrapped.last_mut() {
         *w = true;
@@ -2408,7 +2440,10 @@ fn correct_djot_email(event: &mut crate::jotdown::Event<'_>) {
     *kind = LinkType::AutoLink;
     if let Some(attrs) = attrs {
         let angled = format!("<{destination}>");
-        if matches!(crate::inline::angle(&angled, 0), Some(crate::inline::Angle::Autolink { end, .. }) if end == angled.len())
+        if destination
+            .split_once(':')
+            .is_some_and(|(scheme, _)| scheme.len() >= 2)
+            && matches!(crate::inline::angle(&angled, 0), Some(crate::inline::Angle::Autolink { end, .. }) if end == angled.len())
         {
             attrs.extend(Attributes::try_from(r#"{data-carve-autolink=""}"#).unwrap_or_default());
         }
@@ -2431,7 +2466,10 @@ fn encode_djot_destinations(events: &mut [crate::jotdown::Event<'_>]) {
         match event {
             Event::Start(Container::Link(dst, kind), _)
             | Event::End(Container::Link(dst, kind))
-                if !matches!(kind, LinkType::Span(SpanLinkType::Unresolved)) =>
+                if !matches!(
+                    kind,
+                    LinkType::Email | LinkType::Span(SpanLinkType::Unresolved)
+                ) =>
             {
                 encode_djot_destination(dst);
             }
@@ -2675,10 +2713,11 @@ fn record_djot_note_positions<'e, 's>(
     for event in events {
         match event {
             Event::Start(Container::Footnote { label }, _) => {
-                sink.djot_positions.push((label.to_string(), blocks));
+                let label = crate::chars::fold_label(label);
+                sink.djot_positions.push((label.clone(), blocks));
                 // A later definition replaces the earlier body and its references.
-                note_refs.insert(label.to_string(), Vec::new());
-                note_stack.push(label.to_string());
+                note_refs.insert(label.clone(), Vec::new());
+                note_stack.push(label);
             }
             Event::End(Container::Footnote { .. }) => {
                 note_stack.pop();
@@ -2700,13 +2739,11 @@ fn record_djot_note_positions<'e, 's>(
                 record_djot_break(&mut blocks, flow_depth, &note_stack);
             }
             Event::FootnoteReference(label, _) => {
+                let label = crate::chars::fold_label(label);
                 if let Some(note) = note_stack.last() {
-                    note_refs
-                        .entry(note.clone())
-                        .or_default()
-                        .push(label.to_string());
+                    note_refs.entry(note.clone()).or_default().push(label);
                 } else {
-                    main_refs.push(label.to_string());
+                    main_refs.push(label);
                 }
             }
             _ => {}
@@ -2860,7 +2897,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::Entry
             crate::import::fill_empty_notes(children);
         }
         if let Some(marker) = &sink.djot_space {
-            djot_space::restore(children, marker);
+            djot_space::restore(children, marker, true);
         }
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
@@ -3120,8 +3157,17 @@ fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
         let Some(&ordinal) = sink.djot_numbers.get(label) else {
             continue;
         };
+        // The HTML renderer may emit a nested, unreferenced definition before
+        // its outer definition. Prefer its authored key over renderer order.
+        let by_key = notes.iter().position(|candidate| {
+            candidate
+                .as_ref()
+                .and_then(|note| note.get("key"))
+                .and_then(Value::as_str)
+                == Some(label.as_str())
+        });
         if let Some(note) = notes
-            .get_mut(ordinal.saturating_sub(1))
+            .get_mut(by_key.unwrap_or_else(|| ordinal.saturating_sub(1)))
             .and_then(Option::take)
             && let Some(slot) = slots.get_mut((*before).min(flow_len))
         {

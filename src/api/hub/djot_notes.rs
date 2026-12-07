@@ -28,6 +28,10 @@ pub(crate) struct Notes {
 }
 
 impl Notes {
+    pub(crate) fn inside_note(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     /// Records a footnote definition event of the parse of `input`.
     pub(crate) fn see(
         &mut self,

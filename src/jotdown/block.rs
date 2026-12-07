@@ -188,6 +188,9 @@ struct OpenList {
     depth: u16,
     /// Index to event in tree, required to update list type and tightness.
     event: usize,
+    /// A blank before an item beginning with a nested list loosens this list
+    /// only when another direct sibling follows (carve-rs#5572, carve#7602).
+    pending_nested_blank: bool,
 }
 
 impl OpenList {
@@ -454,8 +457,8 @@ impl<'s> TreeParser<'s> {
                 }
             }
 
-            // set list to loose if blankline discovered; djot.js: only a blank line and a block right in the list or one of its items count; a
-            // nested list opening there does not loosen it.
+            // A nested-list item with a blank before it needs a later sibling
+            // before djot.js treats the outer list as loose.
             let in_list = self
                 .open_lists
                 .last()
@@ -465,22 +468,36 @@ impl<'s> TreeParser<'s> {
                     IdentifiedBlock::new(&self.src[lines[0].clone()]).kind,
                     Kind::ListItem { .. }
                 );
+            let pending = self.open_lists.last_mut().and_then(|list| {
+                (matches!(kind, Kind::ListItem { .. })
+                    && self.open.len() == usize::from(list.depth)
+                    && std::mem::take(&mut list.pending_nested_blank))
+                .then_some(list.event)
+            });
+            if let Some(event) = pending
+                && let EventKind::Enter(Node::Container(List { tight, .. })) =
+                    &mut self.events[event].kind
+            {
+                *tight = false;
+            }
             if matches!(kind, Kind::Atom(Atom::Blankline)) {
                 self.prev_blankline |= in_list;
             } else {
                 self.prev_loose = false;
                 if self.prev_blankline {
-                    if let Some(OpenList { event, depth, .. }) = self.open_lists.last() {
-                        if (usize::from(*depth) >= self.open.len() && !item_opens_nested_list)
+                    if let Some(list) = self.open_lists.last_mut() {
+                        if usize::from(list.depth) >= self.open.len() && item_opens_nested_list {
+                            list.pending_nested_blank = true;
+                        } else if (usize::from(list.depth) >= self.open.len())
                             || (in_list && !matches!(kind, Kind::ListItem { .. }))
                         {
                             if let EventKind::Enter(Node::Container(List { tight, .. })) =
-                                &mut self.events[*event].kind
+                                &mut self.events[list.event].kind
                             {
                                 if *tight {
                                     // carve-rs: only a block outside the item may still end the list, so
                                     // only then is the blank line kept out of it when the list closes.
-                                    self.prev_loose = usize::from(*depth) >= self.open.len()
+                                    self.prev_loose = usize::from(list.depth) >= self.open.len()
                                         && !matches!(kind, Kind::ListItem { .. });
                                     *tight = false;
                                 }
@@ -692,10 +709,25 @@ impl<'s> TreeParser<'s> {
             .first()
             .is_some_and(|line| code_fence_line(&self.src[line.clone()]).is_some());
         // update spans, remove indentation / container prefix
+        let mut wrapped_attribute_indent = None;
+        let mut nested_note_indent = None;
         lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
             let src_t = src.trim_matches(is_space);
             let whitespace = src_t.as_ptr() as usize - src.as_ptr() as usize;
+            let attribute_indent = wrapped_attribute_indent;
+            if matches!(k, Kind::Definition { footnote: true, .. }) {
+                if nested_note_indent.is_some_and(|cap| whitespace <= cap)
+                    && !src_t.trim_matches(is_space).is_empty()
+                {
+                    nested_note_indent = None;
+                }
+                if whitespace < outer_width
+                    && matches!(IdentifiedBlock::new(src).kind, Kind::Definition { footnote: true, .. })
+                {
+                    nested_note_indent = Some(whitespace);
+                }
+            }
             let skip = match k {
                 Kind::Blockquote { literal, .. } => {
                     if literal.contains(&index) {
@@ -722,17 +754,23 @@ impl<'s> TreeParser<'s> {
                 Kind::ListItem { ty: Task(..), code_fence, .. }
                     if code_fence.is_some() || task_opens_fence =>
                 {
-                    whitespace.min(outer_width)
+                    whitespace.min(attribute_indent.unwrap_or(outer_width))
                 }
                 Kind::ListItem { ty: Task(..), indent, .. } => {
                     whitespace.min(indent.saturating_add(2))
+                }
+                Kind::ListItem { .. }
+                    if whitespace <= outer_width
+                        && matches!(IdentifiedBlock::new(src).kind, Kind::Atom(Attributes)) =>
+                {
+                    0
                 }
                 Kind::ListItem { .. } => whitespace.min(outer_width),
                 // carve-rs: djot.js compares absolute columns. Blocks opened after the marker
                 // sit at its width; otherwise a note strips the same amount from every line it
                 // continues, keeping later nested blocks in their order.
                 Kind::Definition { indent, .. } if first_is_text => whitespace.min(indent + 1),
-                Kind::Definition { .. } => whitespace.min(outer_width),
+                Kind::Definition { .. } => whitespace.min(nested_note_indent.unwrap_or(outer_width)),
                 Kind::Fenced { indent, .. } => whitespace.min(*indent),
                 _ => panic!("non-container {k:?}"),
             };
@@ -741,6 +779,13 @@ impl<'s> TreeParser<'s> {
                 .take_while(|c| **c != b'\n')
                 .count();
             sp.start += skip.min(len);
+            if task_opens_fence {
+                if matches!(IdentifiedBlock::new(src).kind, Kind::AttributeLines { .. }) {
+                    wrapped_attribute_indent = Some(whitespace);
+                } else if src_t.contains('}') {
+                    wrapped_attribute_indent = None;
+                }
+            }
         });
 
         if let Kind::ListItem { ty, .. } = k {
@@ -759,6 +804,7 @@ impl<'s> TreeParser<'s> {
                     ty_alt: ty.ambiguity(),
                     depth: self.open.len().try_into().unwrap(),
                     event,
+                    pending_nested_blank: false,
                 });
             }
         }
@@ -1099,11 +1145,15 @@ impl<'s> MeteredBlock<'s> {
                 span.end = span.start + 1;
             }
             let base = if matches!(kind, Kind::Blockquote { .. }) { 0 } else { span.end.min(l.len()) };
+            let list_item = matches!(kind, Kind::ListItem { .. });
             if let Kind::Blockquote { lazy, .. }
             | Kind::ListItem { lazy, .. }
             | Kind::Definition { lazy, .. } = &mut kind
             {
                 lazy.step_at(&l[span.end.min(l.len())..], base);
+                if list_item {
+                    lazy.content_col = base + 1;
+                }
             }
             if let Kind::ListItem { code_fence, .. } = &mut kind {
                 *code_fence = code_fence_opener(&l[span.end.min(l.len())..]);
@@ -1160,7 +1210,7 @@ enum Kind<'s> {
         kind: FenceKind,
         spec: &'s str,
         has_closing_fence: bool,
-        nested_raw: Option<(u8, usize)>,
+        nested_raw: Option<(u8, usize, bool)>,
     },
     Definition {
         indent: usize,
@@ -1203,6 +1253,8 @@ struct Lazy {
     /// The markers before the open paragraph, if one is open, which of them are quotes, and the
     /// column of the innermost one.
     para: Option<(u8, u64, usize)>,
+    heading: bool,
+    content_col: usize,
     attributes: bool,
     /// An attribute block still unfinished at the end of the line.
     unfinished_attributes: bool,
@@ -1250,6 +1302,7 @@ impl Lazy {
         self.unfinished_attributes = matches!(kind, Kind::AttributeLines { .. });
         self.attributes = matches!(kind, Kind::Atom(Attributes)) || self.unfinished_attributes;
         self.para = matches!(kind, Kind::Paragraph).then_some((depth, quotes, col));
+        self.heading = matches!(kind, Kind::Heading { .. });
     }
 
     /// Whether the rest of a line at column `at`, after `depth` markers, goes on in the open
@@ -1271,7 +1324,7 @@ impl Lazy {
     }
 
     fn allows(self) -> bool {
-        self.para.is_some() && !self.attributes
+        (self.para.is_some() || self.heading) && !self.attributes
     }
 }
 
@@ -1661,6 +1714,7 @@ impl<'s> Kind<'s> {
                 .is_empty(),
             Self::ListItem {
                 indent,
+                ty,
                 last_blankline,
                 lazy,
                 code_fence,
@@ -1686,7 +1740,17 @@ impl<'s> Kind<'s> {
                     && lazy.allows()
                     && matches!(next, Self::Paragraph)
                     && !table_candidate(line);
-                lazy.step(line);
+                let under_width_attribute = matches!(next, Self::Atom(Attributes))
+                    && !matches!(ty, ListType::Description)
+                    && lazy.para.is_some_and(|(depth, _, _)| {
+                        (depth == 0 && whitespace == lazy.content_col)
+                            || (depth > 0
+                                && lazy.content_col > 2
+                                && whitespace < lazy.content_col)
+                    });
+                if !under_width_attribute {
+                    lazy.step(line);
+                }
                 *last_blankline = matches!(next, Self::Atom(Blankline));
                 let inside = *last_blankline || whitespace > *indent || para;
                 if inside {
@@ -1780,7 +1844,7 @@ fn fence_line(
     fence_length: usize,
     kind: FenceKind,
     closing: &mut bool,
-    nested: &mut Option<(u8, usize)>,
+    nested: &mut Option<(u8, usize, bool)>,
 ) {
     let Kind::Fenced {
         kind: k,
@@ -1790,18 +1854,28 @@ fn fence_line(
     } = IdentifiedBlock::new(line).kind
     else {
         if kind == FenceKind::Div && nested.is_none() {
-            *nested = marked_code_fence(line);
+            *nested = marked_code_fence(line).map(|(c, l)| (c, l, true));
         }
         return;
     };
-    if let Some((c, nested_l)) = *nested {
-        if FenceKind::CodeBlock(c) == k && l >= nested_l && spec.is_empty() {
+    if let Some((c, nested_l, marked)) = *nested {
+        if marked
+            && k == FenceKind::Div
+            && !line.starts_with([' ', '\t'])
+            && l >= fence_length
+            && spec.is_empty()
+        {
+            // A marker-line code fence belongs to its item. A column-zero div
+            // closer is outside that item even when the code fence was unclosed.
+            *nested = None;
+            *closing = true;
+        } else if FenceKind::CodeBlock(c) == k && l >= nested_l && spec.is_empty() {
             *nested = None;
         }
     } else if k == kind {
         *closing = l >= fence_length && spec.is_empty();
     } else if let (FenceKind::Div, FenceKind::CodeBlock(c)) = (kind, k) {
-        *nested = Some((c, l));
+        *nested = Some((c, l, false));
     }
 }
 

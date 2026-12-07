@@ -17,6 +17,8 @@ struct Reference {
     key: String,
     collapsed: bool,
     suffix: Option<String>,
+    /// A nested link in the label makes the unresolved reference plain text.
+    plain_text: bool,
 }
 
 /// The events with each unresolved reference rewritten; only a reference is buffered.
@@ -198,7 +200,8 @@ fn rewrite(
             let reference = events
                 .get(index..=close)
                 .and_then(|node| spelling(node, image, &tag, input));
-            if !image || reference.is_some() {
+            if (!image || reference.is_some()) && !reference.as_ref().is_some_and(|r| r.plain_text)
+            {
                 losses.push(image);
             }
             // The alt text of the image around it is the plain text of the reference.
@@ -245,6 +248,7 @@ fn write_reference(
         key,
         collapsed,
         suffix,
+        plain_text: _,
     } = reference;
     if let Some(suffix) = suffix {
         write_suffix(events, input, node, image, &suffix);
@@ -287,7 +291,7 @@ fn shadowed(
         return false;
     }
     match events.get(node.start..=node.end) {
-        Some(label) if collapsed => headings.shadow(&plain_text(label, input, true)),
+        Some(label) if collapsed => headings.shadow(&plain_text(label, input, NoteText::All)),
         _ => headings.shadow(key),
     }
 }
@@ -349,7 +353,7 @@ fn reference_key(node: &[Spanned<'_>], input: &str) -> Option<String> {
     let end = label_close(input.as_bytes(), close)?;
     let label = input.get(close + 2..end)?;
     let key = if label.is_empty() {
-        djot_reference(&plain_text(node, input, true))
+        djot_reference(&plain_text(node, input, NoteText::All))
     } else {
         djot_reference(label)
     };
@@ -360,7 +364,7 @@ fn reference_key(node: &[Spanned<'_>], input: &str) -> Option<String> {
 fn write_alt(events: &mut Vec<Spanned<'_>>, input: &str, node: Range<usize>) {
     let Some(alt) = events
         .get(node.start..=node.end)
-        .map(|n| plain_text(n, input, false))
+        .map(|n| plain_text(n, input, NoteText::EscapedBracket))
     else {
         return;
     };
@@ -463,7 +467,7 @@ fn collapsed_label(
         )
     });
     if image || unresolved_link {
-        Some(plain_text(node, input, true))
+        Some(plain_text(node, input, NoteText::All))
     } else {
         input
             .get(start + 1..end.checked_sub(2)?)
@@ -483,29 +487,39 @@ fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option
     } else {
         djot_reference(tag)
     };
-    if !key.is_empty() {
-        let written = input.get(start + 1..end.saturating_sub(2));
-        if let Some(suffix) = kept_brackets(&key, written.filter(|_| collapsed), image) {
-            let attributes = input.get(end + 1..node.last()?.1.end).unwrap_or_default();
-            return Some(Reference {
-                key,
-                collapsed,
-                suffix: Some(suffix + attributes),
-            });
-        }
-        return (fold_label(&key) == key).then_some(Reference {
+    // A link in the reference label has its own brackets and destination.
+    // The HTML bridge cannot keep that nested link inside an unresolved one;
+    // retain the complete source tail once as text.
+    if input.get(node.last()?.1.start..=end)?.contains("](") {
+        let close_end = node.last()?.1.end.max(end + 1);
+        return Some(Reference {
             key,
             collapsed,
-            suffix: None,
+            suffix: Some(input.get(node.last()?.1.start..close_end)?.to_string()),
+            plain_text: true,
         });
     }
+    if !key.is_empty() {
+        return keyed_reference(key, collapsed, image, start, end, node.last()?.1.end, input);
+    }
+    empty_key_reference(key, collapsed, image, end, input)
+}
+
+fn empty_key_reference(
+    key: String,
+    collapsed: bool,
+    image: bool,
+    end: usize,
+    input: &str,
+) -> Option<Reference> {
     // Carve reads `[x][ ]` as text, but attributes after it as a span; djot.js
     // then writes the image with its alt text.
-    if bytes.get(end + 1) == Some(&b'{') {
+    if input.as_bytes().get(end + 1) == Some(&b'{') {
         return image.then_some(Reference {
             key,
             collapsed: false,
             suffix: None,
+            plain_text: false,
         });
     }
     let open = input.get(..end)?.rfind('[')?.checked_sub(1)?;
@@ -513,6 +527,34 @@ fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option
         key,
         collapsed,
         suffix: Some(input.get(open..=end)?.to_string()),
+        plain_text: false,
+    })
+}
+
+fn keyed_reference(
+    key: String,
+    collapsed: bool,
+    image: bool,
+    start: usize,
+    end: usize,
+    close_end: usize,
+    input: &str,
+) -> Option<Reference> {
+    let written = input.get(start + 1..end.saturating_sub(2));
+    if let Some(suffix) = kept_brackets(&key, written.filter(|_| collapsed), image) {
+        let attributes = input.get(end + 1..close_end).unwrap_or_default();
+        return Some(Reference {
+            key,
+            collapsed,
+            suffix: Some(suffix + attributes),
+            plain_text: false,
+        });
+    }
+    (fold_label(&key) == key).then_some(Reference {
+        key,
+        collapsed,
+        suffix: None,
+        plain_text: false,
     })
 }
 
@@ -529,19 +571,39 @@ fn kept_brackets(key: &str, collapsed: Option<&str>, image: bool) -> Option<Stri
 /// the end event's span also covers attributes after it.
 fn label_close(bytes: &[u8], close: usize) -> Option<usize> {
     let mut at = close + 2;
+    let mut depth = 1usize;
     while let Some(byte) = bytes.get(at) {
         match byte {
-            b'\\' => at += 2,
-            b']' => return Some(at),
-            _ => at += 1,
+            b'\\' => {
+                at += 2;
+                continue;
+            }
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
         }
+        if at >= bytes.len() {
+            break;
+        }
+        at += 1;
     }
     None
 }
 
 /// The text djot.js reads from a reference: note labels kept (`notes`) or dropped,
 /// a line break as a newline, a quote pair dropped, smart punctuation as written.
-fn plain_text(node: &[Spanned<'_>], input: &str, notes: bool) -> String {
+#[derive(Clone, Copy)]
+enum NoteText {
+    All,
+    EscapedBracket,
+}
+
+fn plain_text(node: &[Spanned<'_>], input: &str, notes: NoteText) -> String {
     let inner = node
         .get(1..node.len().saturating_sub(1))
         .unwrap_or_default();
@@ -550,7 +612,13 @@ fn plain_text(node: &[Spanned<'_>], input: &str, notes: bool) -> String {
     for (index, (event, span)) in inner.iter().enumerate() {
         match event {
             Event::Str(s) => text.push_str(s),
-            Event::FootnoteReference(label, _) if notes => text.push_str(label),
+            Event::FootnoteReference(label, _)
+                if matches!(notes, NoteText::All)
+                    || (matches!(notes, NoteText::EscapedBracket)
+                        && (label.contains("\\[") || label.contains("\\]"))) =>
+            {
+                text.push_str(label);
+            }
             Event::Softbreak | Event::Hardbreak => text.push('\n'),
             Event::Ellipsis
             | Event::EnDash
@@ -608,10 +676,10 @@ fn write_suffix(
     };
     let (open_span, close_span) = (open_span.clone(), close_span.clone());
     if image {
-        // The alt text the 0.1 importer wrote: no note references.
+        // A note call in image alt contributes its authored label text.
         let alt = events
             .get(node.start..=node.end)
-            .map(|n| plain_text(n, input, false))
+            .map(|n| plain_text(n, input, NoteText::EscapedBracket))
             .unwrap_or_default();
         let text = format!("![{alt}{suffix}");
         events.splice(

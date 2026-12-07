@@ -18,6 +18,9 @@ use crate::jotdown::SpanLinkType;
 use crate::jotdown::Set;
 use crate::chars::fold_label;
 
+/// A bridge-only name: Djot attribute keys are ASCII names and cannot spell U+E000.
+pub(crate) const DJOT_ALT_CARRIER: &str = "data-carve-djot-alt-\u{e000}";
+
 /// Render events into a string.
 ///
 /// This is a convenience function for using [`Renderer::push_events`] with fewer imports and
@@ -587,7 +590,14 @@ impl<'s> Renderer<'s> {
                 let mut class_written = false;
                 for (a, v) in attrs.unique_pairs() {
                     self.note_like = self.note_like || is_note_like(a, &v.to_string());
-                    write!(out, r#" {a}=""#)?;
+                    // The image's HTML alt spells its Djot description. Keep an
+                    // authored alt attribute in a separate import carrier.
+                    let name = if matches!(c, Container::Image(..)) && a == "alt" {
+                        DJOT_ALT_CARRIER
+                    } else {
+                        a
+                    };
+                    write!(out, r#" {name}=""#)?;
                     let div_name_first = a == "class"
                         && self.carve_div_class_first
                         && matches!(&c, Container::Div { class } if !class.is_empty());
@@ -1059,9 +1069,9 @@ impl<'s> Footnotes<'s> {
                     }
                     if let Event::FootnoteReference(label, _) = event
                         && images == 0
-                        && seen.insert(label.clone())
+                        && seen.insert(fold_label(label).into())
                     {
-                        references.push(label.clone());
+                        references.push(fold_label(label).into());
                     }
                 }
             }
@@ -1099,6 +1109,7 @@ impl<'s> Footnotes<'s> {
 
     /// Add a footnote reference.
     fn reference(&mut self, label: CowStr<'s>) -> usize {
+        let label: CowStr<'s> = fold_label(&label).into();
         self.references
             .iter()
             .position(|t| *t == label)
@@ -1113,7 +1124,7 @@ impl<'s> Footnotes<'s> {
 
     /// Start aggregating a footnote.
     fn start(&mut self, label: CowStr<'s>, events: Vec<Event<'s>>) {
-        self.open.push((label, events));
+        self.open.push((fold_label(&label).into(), events));
     }
 
     /// Obtain the current (most recently started) footnote.

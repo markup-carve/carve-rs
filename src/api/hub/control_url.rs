@@ -132,7 +132,7 @@ impl Mask {
         positions.dedup();
         let mut bytes = input.as_bytes().to_vec();
         let mut pairs = Vec::new();
-        for marker in [b'*', b'~', b'_'] {
+        for marker in *b"*~_" {
             if !positions.iter().any(|&at| bytes.get(at) == Some(&marker)) {
                 continue;
             }
