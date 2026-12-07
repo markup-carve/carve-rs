@@ -31,3 +31,4 @@ mod tree_numbers_6099;
 mod tree_reader;
 mod tree_render_loss_messages_5125;
 mod tree_summary_5175;
+mod tree_typography_6272;

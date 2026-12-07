@@ -53,6 +53,7 @@ pub use navigation::{
     heading_reference, link_policy, table_of_contents, toc_placement,
 };
 pub use semantic_span::{SEMANTIC_SPAN_KEYS, semantic_span};
+pub(crate) use smart_quotes::quote_glyphs_for_locale;
 pub use smart_quotes::{
     QuoteCharacters, SMART_QUOTE_LOCALES, SmartQuotesOptions, is_smart_quote_locale_supported,
     smart_quote_locales, smart_quotes,

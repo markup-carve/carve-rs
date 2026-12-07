@@ -74,6 +74,7 @@ pub(crate) mod standard;
 pub mod stream;
 pub mod streaming;
 mod tree_read;
+mod tree_typography;
 pub mod writer;
 mod writing;
 
@@ -155,6 +156,7 @@ pub use table_preservation::{
 pub use tree_read::{
     TreeReadOptions, decode_tree, decode_tree_with, validate_tree, validate_tree_with,
 };
+pub use tree_typography::{TreeTypographyOptions, smart_typography_tree};
 pub use writer::{
     CarveWriter, FormatOptions, HtmlWriter, WriteOptions, WriteTargetOptions, Writer, Writers,
     Written,

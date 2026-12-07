@@ -977,32 +977,37 @@ fn walk_bodies(
     let mut body = String::new();
     let mut body_mut = String::new();
     let mut lists = String::new();
+    let slot = if arena {
+        "crate::ast::SlotMut"
+    } else {
+        "crate::ast::owned::SlotMut"
+    };
     let mut opaque = BTreeSet::new();
-    for slot in order {
-        if let Some((root, _)) = slot.split_once('.') {
-            if arena
-                && opaque.insert(root)
+    for path in order {
+        if let Some((root, _)) = path.split_once('.') {
+            if opaque.insert(root)
                 && props
                     .get(root)
                     .is_some_and(|p| matches!(field_kind(root, p), FieldKind::Json))
             {
                 let field = rust_ident(root);
-                let _ = writeln!(
-                    lists,
-                    "                if n.{field}.is_some() {{ f(crate::ast::SlotMut::Json(&mut n.{field}, \"{root}\")); }}"
-                );
+                let line = if arena {
+                    format!(
+                        "if n.{field}.is_some() {{ f({slot}::Json(&mut n.{field}, \"{root}\")); }}"
+                    )
+                } else {
+                    format!("if let Some(v) = &mut n.{field} {{ f({slot}::Json(v, \"{root}\")); }}")
+                };
+                let _ = writeln!(lists, "                {line}");
             }
             continue;
         }
-        let Some(p) = props.get(slot) else { continue };
-        let field = rust_ident(slot);
-        let req = required.contains(slot);
-        match field_kind(slot, p) {
+        let Some(p) = props.get(path) else { continue };
+        let field = rust_ident(path);
+        let req = required.contains(path);
+        match field_kind(path, p) {
             FieldKind::Nodes if req => {
-                let _ = writeln!(
-                    lists,
-                    "                f(crate::ast::SlotMut::List(&mut n.{field}));"
-                );
+                let _ = writeln!(lists, "                f({slot}::List(&mut n.{field}));");
                 let _ = writeln!(body, "                for c in {r}n.{field} {{ f(c); }}");
                 let _ = writeln!(
                     body_mut,
@@ -1012,7 +1017,7 @@ fn walk_bodies(
             FieldKind::Nodes => {
                 let _ = writeln!(
                     lists,
-                    "                if let Some(cs) = &mut n.{field} {{ f(crate::ast::SlotMut::List(cs)); }}"
+                    "                if let Some(cs) = &mut n.{field} {{ f({slot}::List(cs)); }}"
                 );
                 let _ = writeln!(
                     body,
@@ -1026,7 +1031,7 @@ fn walk_bodies(
             FieldKind::NodeBox => {
                 let _ = writeln!(
                     lists,
-                    "                if let Some(c) = &mut n.{field} {{ f(crate::ast::SlotMut::One(c)); }}"
+                    "                if let Some(c) = &mut n.{field} {{ f({slot}::One(c)); }}"
                 );
                 let _ = writeln!(
                     body,
@@ -1211,8 +1216,27 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
     emit_has_json(out, a);
     if fam == Fam::Arena {
         emit_arena_slots(out, a);
+    } else {
+        emit_owned_slots(out, a);
     }
     out.push_str("}\n");
+}
+
+/// The slot walk of the owned family: each node-bearing slot as one list, a single node or JSON.
+fn emit_owned_slots(out: &mut String, a: &Arms) {
+    let _ = write!(
+        out,
+        "
+/// Visits every node-bearing slot, a list, a single node or a JSON field holding nodes, mutable.
+// generated from the schema
+pub fn for_each_slot_mut(&mut self, f: &mut dyn FnMut(crate::ast::owned::SlotMut<'_>)) {{
+    match self {{
+{}            _ => {{}}
+    }}
+}}
+",
+        a.lists
+    );
 }
 
 /// The accessors only the arena family has: setting and rebuilding slots in place.
@@ -1370,10 +1394,15 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
             a.addr,
             "            Self::{ty}(n) => std::ptr::from_ref(&**n).addr(),"
         );
-        if fam == Fam::Arena && !lists.is_empty() {
+        if !lists.is_empty() {
+            let (head, slot) = if fam == Fam::Arena {
+                (format!("impl<'a> {ty}<'a>"), "crate::ast::SlotMut<'_, 'a>")
+            } else {
+                (format!("impl {ty}"), "crate::ast::owned::SlotMut<'_>")
+            };
             let _ = writeln!(
                 out,
-                "impl<'a> {ty}<'a> {{\n    fn visit_slots_mut_generated(&mut self, f: &mut dyn FnMut(crate::ast::SlotMut<'_, 'a>)) {{\n        let n = self;\n{lists}    }}\n}}"
+                "{head} {{\n    fn visit_slots_mut_generated(&mut self, f: &mut dyn FnMut({slot})) {{\n        let n = self;\n{lists}    }}\n}}"
             );
             let _ = writeln!(
                 a.lists,

@@ -606,6 +606,17 @@ pub mod owned {
         }
     }
 
+    /// One node-bearing slot of an owned node, for [`Node::for_each_slot_mut`].
+    #[non_exhaustive]
+    pub enum SlotMut<'s> {
+        /// A list of nodes.
+        List(&'s mut Children),
+        /// A single node.
+        One(&'s mut Node),
+        /// A free JSON field, named by its key, whose declared subpaths hold nodes.
+        Json(&'s mut serde_json::Value, &'static str),
+    }
+
     // Generated from the schema field by field; `ast.md` documents each node.
     #[allow(missing_docs)]
     mod generated {
