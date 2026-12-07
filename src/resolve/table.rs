@@ -58,12 +58,36 @@ pub fn layout<'r, 'a>(t: &'r Table<'a>) -> Vec<Placed<'r, 'a>> {
     let marks = rows
         .iter()
         .any(|(r, _)| cells(r).any(|c| matches!(c, Node::TableCell(x) if x.span.is_some())));
+    if !marks {
+        return place_rows(&rows, false, None);
+    }
+    let derived = place_rows(&rows, true, None);
+    let imported = derived.iter().any(|p| {
+        matches!(p.node, Node::TableCell(x) if !p.mark
+            && (p.colspan == 1 && x.colspan.unwrap_or(1) > 1
+                || p.rowspan == 1 && x.rowspan.unwrap_or(1) > 1))
+    });
+    if imported {
+        place_rows(&rows, true, Some(&derived))
+    } else {
+        derived
+    }
+}
+
+fn place_rows<'r, 'a>(
+    rows: &[(&'r Node<'a>, GroupKind)],
+    marks: bool,
+    derived: Option<&[Placed<'r, 'a>]>,
+) -> Vec<Placed<'r, 'a>> {
     let mut grid: Vec<Vec<Option<usize>>> = vec![Vec::new(); rows.len()];
     let mut placed: Vec<Placed<'r, 'a>> = Vec::new();
+    let mut cell_index = 0;
     for (r, (row, kind)) in rows.iter().enumerate() {
         let mut c = 0usize;
         for cell in cells(row) {
             let Node::TableCell(x) = cell else { continue };
+            let mark_counts = derived.and_then(|items| items.get(cell_index));
+            cell_index += 1;
             while occupied(&grid, r, c) {
                 c += 1;
             }
@@ -88,10 +112,15 @@ pub fn layout<'r, 'a>(t: &'r Table<'a>) -> Vec<Placed<'r, 'a>> {
                 fill(&mut grid, r, c, 1, 1, owner.unwrap_or(idx));
                 c += 1;
             } else {
-                let (cs, rs) = if marks {
-                    (1, 1)
+                let cs = if marks && derived.is_none() || mark_counts.is_some_and(|p| p.colspan > 1) {
+                    1
                 } else {
-                    (x.colspan.unwrap_or(1).max(1), x.rowspan.unwrap_or(1).max(1))
+                    x.colspan.unwrap_or(1).max(1)
+                };
+                let rs = if marks && derived.is_none() || mark_counts.is_some_and(|p| p.rowspan > 1) {
+                    1
+                } else {
+                    x.rowspan.unwrap_or(1).max(1)
                 };
                 let idx = placed.len();
                 placed.push(Placed {
