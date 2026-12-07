@@ -119,8 +119,9 @@ pub use extension::{
 };
 pub use hub::ImportFormat;
 pub use import::{
-    ImportAdapter, ImportBudget, ImportOptions, Imported, LossOptions, import_document,
-    try_migrate_markdown_for_directory, try_migrate_markdown_for_directory_with_destinations,
+    ImportAdapter, ImportBudget, ImportOptions, Imported, LossOptions, MarkdownDialect,
+    import_document, try_migrate_markdown_for_directory,
+    try_migrate_markdown_for_directory_with_destinations,
 };
 pub use incremental::{
     IncrementalParse, IncrementalParseError, InvalidTextChange, NodeIdentity, NodeIdentityEntry,

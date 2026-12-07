@@ -16,6 +16,7 @@ pub(crate) struct Note {
 
 pub(crate) fn is_authored_markup(dom: &Dom, id: Id) -> bool {
     dom.note_markup.as_ref().is_some_and(|n| !n.contains(&id))
+        || dom.settled.get(&id) == Some(&false)
 }
 
 pub(crate) fn has_footnote_marker(dom: &Dom, id: Id) -> bool {
@@ -59,6 +60,7 @@ pub(crate) fn is_backlink(dom: &Dom, id: Id) -> bool {
     // The bridges settle no generated backlink.
     dom.is(id, "a")
         && dom.note_markup.is_none()
+        && !dom.settled.contains_key(&id)
         && (dom.attr(id, "role") == Some("doc-backlink")
             || dom.has(id, "data-footnote-backref")
             || class_list(dom, id).iter().any(|c| c == "footnote-backref"))

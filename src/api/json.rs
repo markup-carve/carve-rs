@@ -663,6 +663,7 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         max_losses: opts.options.max_losses,
         max_nodes: opts.max_nodes,
         max_depth: opts.max_depth,
+        dialect: opts.dialect,
     };
     let losses = super::LossOptions {
         allow_losses: opts.options.allow_losses.clone(),

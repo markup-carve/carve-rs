@@ -22,6 +22,7 @@ mod import_line_block_line_feed_7411;
 mod import_line_block_nbsp_line_feed_7424;
 mod import_marker_field_losses_5539;
 mod import_unused_heading_carrier;
+mod markdown_dialect_options;
 mod reference_attrs_7441;
 
 mod shared_fixture_refusal_losses;
