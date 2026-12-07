@@ -131,6 +131,8 @@ pub struct Check<'t> {
     /// out when the text reads back without them.
     pub ousted: Vec<(N<'t>, usize)>,
     pub trials: Vec<(N<'t>, usize)>,
+    /// Stage B trials of a node no C2-W-125 row repaired; carve-js asks no trial round there (carve-rs#5596).
+    pub rowless_trials: HashSet<(usize, usize)>,
     pub marks: AddrMap<usize, AddrMap<usize, bool>>,
     pub forms: Vec<N<'t>>,
     pub respelled: AddrSet<usize>,
@@ -1001,7 +1003,7 @@ fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
 fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
     // C2-W-125 rows apply to emphasis and strong too; their other form is left to the candidate steps.
     if c.procedure == RepairProcedure::StageB
-        && (!c.inline_context.text_note_in_list || unclosed_note_opener(w, c, es, i))
+        && (!c.inline_context.text_note_in_list || table_note(w, c, es, i))
     {
         if stage_b_table::repair(w, c, es, i) {
             return true;
@@ -1010,19 +1012,36 @@ fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) ->
         if stage_b_table::lose_code_across_closer(w, c, es, i) {
             return false;
         }
+        let before = c.trials.len();
+        let respelled = respell_iterative(w, c, es, i);
+        let rowless: Vec<_> = c
+            .trials
+            .get(before..)
+            .unwrap_or_default()
+            .iter()
+            .map(|(n, at)| (id(*n), *at))
+            .collect();
+        c.rowless_trials.extend(rowless);
+        return respelled;
     }
     respell_iterative(w, c, es, i)
 }
 
 /// C2-W-125 case five: a missing note whose content holds a `[` no later `]` closes takes the ordered row repair, even
-/// beside a text `^[` (carve#6565).
-fn unclosed_note_opener<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>], i: usize) -> bool {
-    es.get(i).is_some_and(|&e| {
-        ty(e) == "inline_footnote"
-            && scan_lone_brackets(w, c, e)
-                .iter()
-                .any(|&(n, at, _)| text(n).as_bytes().get(at) == Some(&b'['))
-    })
+/// beside a text `^[` (carve#6565), and keeps it once that `[` is escaped (carve-rs#5596).
+fn table_note<'t>(w: &mut Writer<'t>, c: &Check<'t>, es: &[N<'t>], i: usize) -> bool {
+    let Some(&e) = es.get(i) else { return false };
+    if w.table_notes.contains(&id(e)) {
+        return true;
+    }
+    let unclosed = ty(e) == "inline_footnote"
+        && scan_lone_brackets(w, c, e)
+            .iter()
+            .any(|&(n, at, _)| text(n).as_bytes().get(at) == Some(&b'['));
+    if unclosed {
+        w.table_notes.insert(id(e));
+    }
+    unclosed
 }
 
 /// The legacy candidate path tries one repair of a missing node per round.

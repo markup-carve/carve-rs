@@ -87,3 +87,17 @@ fn missing_note_rows_follow_the_reference_engine() {
         ),
     ]);
 }
+
+// carve-rs#5596: Stage B applies the first applicable C2-W-125 row and takes no trial round, so a note beside a text
+// `^[` reaches the authored block (C2-W-088) and an unpaired closer is not escaped.
+#[test]
+fn stage_b_takes_no_trial_round() {
+    assert_fmt(&[
+        ("^[^[^[](b),^[^[[^\\[]]]]\n", "^[^[^[](b),^[^[[^\\[]]]]\n"),
+        ("[[*g* *x+]\\{^[a]]\n", "[[*g* *x+]\\{^[a]]\n"),
+        (
+            "^[{^\\{^}{^{^{[a]^^{^{^x^}^}^}^}^}^}]\n",
+            "^[{^\\{^}{^{^{\\[a\\]^^{^{^x^}^}^}^}^}^}]\n",
+        ),
+    ]);
+}
