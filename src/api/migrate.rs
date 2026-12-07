@@ -873,10 +873,20 @@ fn read(document: &Value, envelope: Option<&Value>) -> Result<Tree, Error> {
             }
         }
     }
-    let read = crate::reader::read_tree_value(checked)?;
+    let (document, mut wire) = crate::reader::read_tree_value(checked)?.into_parts();
+    if let Some(envelope) = wire
+        .as_object_mut()
+        .filter(|map| map.contains_key("document"))
+    {
+        let declarations = envelope.get("extensions").cloned();
+        if let Some(mut bare) = envelope.remove("document") {
+            crate::reader::lift_envelope_declarations(&mut bare, declarations.as_ref());
+            wire = bare;
+        }
+    }
     Ok(Tree {
-        document: read.into_document().into(),
-        json: crate::tree_number::to_string(&document).into(),
+        document: document.into(),
+        json: crate::tree_number::to_string(&wire).into(),
         canonical: true,
         top: None,
         sources: std::collections::HashMap::new(),
@@ -1193,11 +1203,15 @@ fn migrate_v2(
     let wrapped = envelope.map(|input| {
         let mut out = Value::Object(input.clone());
         put(&mut out, "astVersion", "3.0".into());
-        put(&mut out, "document", document.clone());
+        put(&mut out, "document", std::mem::take(&mut document));
         drop_identity_declaration(&mut out);
         out
     });
-    let tree = read(&document, wrapped.as_ref())?;
+    let document_ref = wrapped
+        .as_ref()
+        .and_then(|value| value.get("document"))
+        .unwrap_or(&document);
+    let tree = read(document_ref, wrapped.as_ref())?;
     Ok(Migrated {
         tree,
         envelope: wrapped.map(|v| v.to_string()),
@@ -1236,10 +1250,14 @@ fn migrate_legacy(
     );
     drop_identity_declaration(&mut document);
     if let Some(wrapped) = wrapped.as_mut() {
-        wrapped["document"] = document.clone();
+        put(wrapped, "document", std::mem::take(&mut document));
         drop_identity_declaration(wrapped);
     }
-    let tree = read(&document, wrapped.as_ref())?;
+    let document_ref = wrapped
+        .as_ref()
+        .and_then(|value| value.get("document"))
+        .unwrap_or(&document);
+    let tree = read(document_ref, wrapped.as_ref())?;
     Ok(Migrated {
         tree,
         envelope: wrapped.map(|w| w.to_string()),

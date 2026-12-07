@@ -89,6 +89,28 @@ fn migrates_an_envelope_declaration_and_metadata_node() {
 }
 
 #[test]
+fn migrated_envelopes_keep_reader_normalized_bare_wire() {
+    for version in ["2.0", "3.0"] {
+        let input = json!({"astVersion":version,
+        "extensions":[{"name":"ex.box","version":"1","required":false,"slots":[]}],
+        "document":{"type":"document","astVersion":version,"children":[
+            {"type":"block_extension","name":"ex.box","version":"1",
+                "children":[],"fallback":[{"type":"paragraph","children":[
+                    {"type":"text","value":"a\u{0000}b"}]}]}
+        ]}});
+        let migrated = api::migrate_tree(&input, &MigrateOptions::default()).expect("migration");
+        let wire: Value = serde_json::from_str(&api::encode_tree(&migrated.tree)).expect("wire");
+        assert_eq!(wire["extensions"][0]["name"], "ex.box");
+        assert_eq!(
+            wire["children"][0]["fallback"][0]["children"][0]["value"],
+            "a\u{fffd}b"
+        );
+        let decoded = api::decode_tree(&api::encode_tree(&migrated.tree)).expect("bare tree");
+        assert_eq!(api::encode_tree(&decoded), api::encode_tree(&migrated.tree));
+    }
+}
+
+#[test]
 fn draft_contract_two_shapes_still_migrate() {
     let mut de =
         serde_json::Deserializer::from_str(include_str!("../spec-conformance/clause-cases.json"));

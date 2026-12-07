@@ -1,7 +1,6 @@
 //! Host-supplied tree identities carried through an editor reparse (C2-A-227).
 
-use super::incremental::TextChange;
-use serde_json::Value;
+use super::{Value, incremental::TextChange};
 use std::collections::{HashMap, HashSet};
 
 type SpanIndex = HashMap<(String, String, (usize, usize)), Vec<String>>;
