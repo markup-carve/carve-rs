@@ -31,18 +31,17 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
         return Vec::new();
     }
     let stamp = sites.stamp_ids || sites.heading_count > 1;
-    if sites.links.is_empty() || (sites.simple && !sites.headings.is_empty()) {
-        let results = if stamp { resolved_json(value) } else { None };
-        let diagnostics = if sites.links.is_empty() {
-            Vec::new()
-        } else {
-            let (aliases, ids) = simple_targets(&sites.headings);
-            rewrite_links(value, sites.links, &aliases, &ids)
-        };
-        if let Some(results) = results {
-            keep_results(value, &results, 0);
+    // A simple tree holds no result field but the heading ids.
+    if sites.simple {
+        let (aliases, ids, generated) = simple_targets(&sites.headings);
+        let diagnostics = rewrite_links(value, sites.links, &aliases, &ids);
+        if stamp {
+            stamp_generated_ids(value, generated);
         }
         return diagnostics;
+    }
+    if sites.links.is_empty() && !stamp {
+        return Vec::new();
     }
     let Ok(tree) = Tree::trusted_imported_value(value.clone()) else {
         return Vec::new();
@@ -55,19 +54,24 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
         collect_headings(node, &mut aliases, 0);
     }
     let results = stamp.then(|| resolved_value(&resolved)).flatten();
-    let diagnostics = rewrite_resolved(host, value, &tree, sites.links, &aliases);
+    let diagnostics = if sites.links.is_empty() {
+        Vec::new()
+    } else {
+        rewrite_resolved(host, value, &tree, sites.links, &aliases)
+    };
     if let Some(results) = results {
         keep_results(value, &results, 0);
     }
     diagnostics
 }
 
-fn resolved_json(value: &Value) -> Option<Value> {
-    let tree = Tree::trusted_imported_value(value.clone()).ok()?;
-    let arena = crate::Arena::new();
-    let mut resolved = tree.document().in_arena(&arena);
-    crate::resolve::resolve(&mut resolved, &Options::default(), &arena);
-    resolved_value(&resolved)
+fn stamp_generated_ids(value: &mut Value, generated: Vec<String>) {
+    let mut generated = generated.into_iter();
+    super::heading_ids::visit_mut(value, &mut |heading| {
+        if let Some(id) = generated.next() {
+            heading.insert("generatedId".into(), Value::String(id));
+        }
+    });
 }
 
 /// The wire form of a resolved tree, results included.
@@ -290,14 +294,17 @@ fn inspect_stamp(map: &Map, ty: Option<&str>, sites: &mut Sites) {
     }
 }
 
-fn simple_targets(headings: &[String]) -> (HashMap<String, Option<String>>, HashSet<String>) {
+/// Case-only aliases, the set of heading ids, and each heading's id in order.
+fn simple_targets(headings: &[String]) -> SimpleTargets {
     let mut taken = crate::resolve::slug::Taken::default();
     let mut aliases = HashMap::new();
     let mut ids = HashSet::new();
+    let mut generated = Vec::with_capacity(headings.len());
     for heading in headings {
         let slug = crate::resolve::slug::slug(heading, Options::default().heading_ids);
         let id = taken.unique(&slug);
         ids.insert(id.clone());
+        generated.push(id.clone());
         // CARVE-P2-031: collision suffixes do not gain case-only aliases.
         if id == slug {
             aliases
@@ -310,8 +317,14 @@ fn simple_targets(headings: &[String]) -> (HashMap<String, Option<String>>, Hash
                 .or_insert_with(|| Some(id));
         }
     }
-    (aliases, ids)
+    (aliases, ids, generated)
 }
+
+type SimpleTargets = (
+    HashMap<String, Option<String>>,
+    HashSet<String>,
+    Vec<String>,
+);
 
 fn simple_heading_text(map: &Map) -> Option<String> {
     let children = map.get("children")?.as_array()?;
