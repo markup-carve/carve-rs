@@ -80,8 +80,7 @@ struct FixtureOptions {
     strict_losses: bool,
     max_losses: Option<usize>,
     max_nodes: Option<usize>,
-    #[serde(default)]
-    math: bool,
+    math: Option<bool>,
     attributes: Option<bool>,
     constructs: Option<bool>,
     fenced_divs: Option<bool>,
@@ -155,7 +154,7 @@ fn options(fixture: &FixtureOptions) -> ImportOptions {
         options.max_losses = max_losses;
     }
     options.max_nodes = fixture.max_nodes;
-    options.math = fixture.math;
+    options.math = fixture.math.unwrap_or(false);
     if let Some(adapter) = &fixture.adapter {
         options.adapter = ImportAdapter::from_name(adapter).expect("known adapter");
     }
