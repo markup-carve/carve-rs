@@ -76,6 +76,7 @@ mod djot_note_order_5331;
 mod djot_ordered_delimiter_7214;
 mod djot_quoted_destination_paren_5390;
 mod djot_rejected_multiline_comment_5157;
+mod djot_remaining_fixture_cases_5573;
 mod djot_scheme_autolinks_7213;
 mod djot_span_edges_5303;
 mod djot_tab_bullet_5160;

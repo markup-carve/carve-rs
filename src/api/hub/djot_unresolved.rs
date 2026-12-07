@@ -360,7 +360,7 @@ fn reference_key(node: &[Spanned<'_>], input: &str) -> Option<String> {
 fn write_alt(events: &mut Vec<Spanned<'_>>, input: &str, node: Range<usize>) {
     let Some(alt) = events
         .get(node.start..=node.end)
-        .map(|n| plain_text(n, input, false))
+        .map(|n| plain_text(n, input, true))
     else {
         return;
     };
@@ -632,10 +632,10 @@ fn write_suffix(
     };
     let (open_span, close_span) = (open_span.clone(), close_span.clone());
     if image {
-        // The alt text the 0.1 importer wrote: no note references.
+        // A note call in image alt contributes its authored label text.
         let alt = events
             .get(node.start..=node.end)
-            .map(|n| plain_text(n, input, false))
+            .map(|n| plain_text(n, input, true))
             .unwrap_or_default();
         let text = format!("![{alt}{suffix}");
         events.splice(

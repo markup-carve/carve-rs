@@ -2237,6 +2237,23 @@ fn push_djot_heading_id(id: &mut String, last_delimiter: &mut bool, part: &str) 
     }
 }
 
+/// Authored inline ids before a heading reserve that heading's generated slug.
+fn reserve_inline_ids<'s>(
+    parser: &mut inline::Parser<'s>,
+    span: std::ops::Range<usize>,
+    used: &mut Set<String>,
+) {
+    parser.reset();
+    parser.feed_line(span, true);
+    while let Some(event) = parser.next() {
+        if let inline::EventKind::Attributes { attrs, .. } = event.kind
+            && let Some(id) = parser.store_attributes[attrs as usize].get_value("id")
+        {
+            used.insert(id.to_string());
+        }
+    }
+}
+
 impl<'s> PrePass<'s> {
     #[must_use]
     fn new(
@@ -2400,6 +2417,9 @@ impl<'s> PrePass<'s> {
                     }
                     drop_before_blank(&mut attr_prev, blocks.as_slice());
                 }
+                block::EventKind::Inline => {
+                    reserve_inline_ids(inline_parser, e.span.clone(), &mut used_ids);
+                }
                 // As in the event stream: pending attributes pass a section boundary and a
                 // blank line, and the next block or container takes them; a close drops
                 // them (carve#7402).
@@ -2409,7 +2429,6 @@ impl<'s> PrePass<'s> {
                 | block::EventKind::Exit(block::Node::Container(block::Container::Section {
                     ..
                 }))
-                | block::EventKind::Inline
                 | block::EventKind::Stale
                 | block::EventKind::Atom(block::Atom::Blankline) => {}
                 _ => {

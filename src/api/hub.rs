@@ -2034,7 +2034,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
         correct_djot_email(&mut event);
         if let Some((format, text)) = raw.as_mut() {
             match event {
-                Event::Str(s) => text.push_str(&s),
+                Event::Str(s) => text.push_str(&s.replace("\r\n", "\n")),
                 Event::End(Container::RawBlock { .. }) => {
                     let html = placeholder(sink, format, text);
                     events.push(Event::Start(
@@ -2416,7 +2416,10 @@ fn correct_djot_email(event: &mut crate::jotdown::Event<'_>) {
     *kind = LinkType::AutoLink;
     if let Some(attrs) = attrs {
         let angled = format!("<{destination}>");
-        if matches!(crate::inline::angle(&angled, 0), Some(crate::inline::Angle::Autolink { end, .. }) if end == angled.len())
+        if destination
+            .split_once(':')
+            .is_some_and(|(scheme, _)| scheme.len() >= 2)
+            && matches!(crate::inline::angle(&angled, 0), Some(crate::inline::Angle::Autolink { end, .. }) if end == angled.len())
         {
             attrs.extend(Attributes::try_from(r#"{data-carve-autolink=""}"#).unwrap_or_default());
         }
@@ -2439,7 +2442,10 @@ fn encode_djot_destinations(events: &mut [crate::jotdown::Event<'_>]) {
         match event {
             Event::Start(Container::Link(dst, kind), _)
             | Event::End(Container::Link(dst, kind))
-                if !matches!(kind, LinkType::Span(SpanLinkType::Unresolved)) =>
+                if !matches!(
+                    kind,
+                    LinkType::Email | LinkType::Span(SpanLinkType::Unresolved)
+                ) =>
             {
                 encode_djot_destination(dst);
             }
