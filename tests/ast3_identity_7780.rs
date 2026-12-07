@@ -106,7 +106,7 @@ fn draft_contract_two_shapes_still_migrate() {
     }
 }
 
-fn wrapped(kind: usize, node: Value) -> Value {
+fn wrapped(kind: usize, node: &Value) -> Value {
     match kind % 4 {
         0 => json!({"type":"block_quote","children":[node]}),
         1 => json!({"type":"div","children":[node]}),
@@ -130,8 +130,8 @@ fn core_identity_migration_covers_1024_container_and_sibling_variants() {
                     let mut after = json!({"type":"paragraph","id":"host",
                         "children":[{"type":"text","value":"target"}]});
                     for level in 0..depth {
-                        before = wrapped(shape + level, before);
-                        after = wrapped(shape + level, after);
+                        before = wrapped(shape + level, &before);
+                        after = wrapped(shape + level, &after);
                     }
                     let mut old_children = vec![sibling.clone(); prefix];
                     old_children.push(before);
