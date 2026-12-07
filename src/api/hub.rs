@@ -2683,10 +2683,11 @@ fn record_djot_note_positions<'e, 's>(
     for event in events {
         match event {
             Event::Start(Container::Footnote { label }, _) => {
-                sink.djot_positions.push((label.to_string(), blocks));
+                let label = crate::chars::fold_label(label);
+                sink.djot_positions.push((label.clone(), blocks));
                 // A later definition replaces the earlier body and its references.
-                note_refs.insert(label.to_string(), Vec::new());
-                note_stack.push(label.to_string());
+                note_refs.insert(label.clone(), Vec::new());
+                note_stack.push(label);
             }
             Event::End(Container::Footnote { .. }) => {
                 note_stack.pop();
@@ -2708,13 +2709,11 @@ fn record_djot_note_positions<'e, 's>(
                 record_djot_break(&mut blocks, flow_depth, &note_stack);
             }
             Event::FootnoteReference(label, _) => {
+                let label = crate::chars::fold_label(label);
                 if let Some(note) = note_stack.last() {
-                    note_refs
-                        .entry(note.clone())
-                        .or_default()
-                        .push(label.to_string());
+                    note_refs.entry(note.clone()).or_default().push(label);
                 } else {
-                    main_refs.push(label.to_string());
+                    main_refs.push(label);
                 }
             }
             _ => {}
