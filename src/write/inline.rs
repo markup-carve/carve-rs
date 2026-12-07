@@ -2153,7 +2153,7 @@ fn escape_glued_backtick(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>)
 }
 
 fn escape_definition_like_strong(w: &mut Writer<'_>, node: V<'_>, line_start: bool) {
-    if !line_start || ty(node) != "strong" {
+    if !line_start || ty(node) != "strong" || w.lead.as_deref() != Some("") {
         return;
     }
     let kids = children(node);

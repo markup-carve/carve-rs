@@ -2,7 +2,12 @@ use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
 
 fn imported(input: &str) -> String {
     Carve::new()
-        .import_from(input, ImportFormat::Djot, &ImportOptions::default(), &LossOptions::default())
+        .import_from(
+            input,
+            ImportFormat::Djot,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
         .expect("Djot import succeeds")
         .source
 }

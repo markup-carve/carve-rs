@@ -287,7 +287,7 @@ fn shadowed(
         return false;
     }
     match events.get(node.start..=node.end) {
-        Some(label) if collapsed => headings.shadow(&plain_text(label, input, true)),
+        Some(label) if collapsed => headings.shadow(&plain_text(label, input, NoteText::All)),
         _ => headings.shadow(key),
     }
 }
@@ -349,7 +349,7 @@ fn reference_key(node: &[Spanned<'_>], input: &str) -> Option<String> {
     let end = label_close(input.as_bytes(), close)?;
     let label = input.get(close + 2..end)?;
     let key = if label.is_empty() {
-        djot_reference(&plain_text(node, input, true))
+        djot_reference(&plain_text(node, input, NoteText::All))
     } else {
         djot_reference(label)
     };
@@ -360,7 +360,7 @@ fn reference_key(node: &[Spanned<'_>], input: &str) -> Option<String> {
 fn write_alt(events: &mut Vec<Spanned<'_>>, input: &str, node: Range<usize>) {
     let Some(alt) = events
         .get(node.start..=node.end)
-        .map(|n| plain_text(n, input, true))
+        .map(|n| plain_text(n, input, NoteText::EscapedBracket))
     else {
         return;
     };
@@ -463,7 +463,7 @@ fn collapsed_label(
         )
     });
     if image || unresolved_link {
-        Some(plain_text(node, input, true))
+        Some(plain_text(node, input, NoteText::All))
     } else {
         input
             .get(start + 1..end.checked_sub(2)?)
@@ -565,7 +565,13 @@ fn label_close(bytes: &[u8], close: usize) -> Option<usize> {
 
 /// The text djot.js reads from a reference: note labels kept (`notes`) or dropped,
 /// a line break as a newline, a quote pair dropped, smart punctuation as written.
-fn plain_text(node: &[Spanned<'_>], input: &str, notes: bool) -> String {
+#[derive(Clone, Copy)]
+enum NoteText {
+    All,
+    EscapedBracket,
+}
+
+fn plain_text(node: &[Spanned<'_>], input: &str, notes: NoteText) -> String {
     let inner = node
         .get(1..node.len().saturating_sub(1))
         .unwrap_or_default();
@@ -574,7 +580,13 @@ fn plain_text(node: &[Spanned<'_>], input: &str, notes: bool) -> String {
     for (index, (event, span)) in inner.iter().enumerate() {
         match event {
             Event::Str(s) => text.push_str(s),
-            Event::FootnoteReference(label, _) if notes => text.push_str(label),
+            Event::FootnoteReference(label, _)
+                if matches!(notes, NoteText::All)
+                    || (matches!(notes, NoteText::EscapedBracket)
+                        && (label.contains("\\[") || label.contains("\\]"))) =>
+            {
+                text.push_str(label);
+            }
             Event::Softbreak | Event::Hardbreak => text.push('\n'),
             Event::Ellipsis
             | Event::EnDash
@@ -635,7 +647,7 @@ fn write_suffix(
         // A note call in image alt contributes its authored label text.
         let alt = events
             .get(node.start..=node.end)
-            .map(|n| plain_text(n, input, true))
+            .map(|n| plain_text(n, input, NoteText::EscapedBracket))
             .unwrap_or_default();
         let text = format!("![{alt}{suffix}");
         events.splice(

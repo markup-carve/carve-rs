@@ -1853,6 +1853,16 @@ fn next_djot_event<'s>(
         }
         break (event, span);
     };
+    if notes.inside_note()
+        && let Event::Attributes(attrs) = &event
+        && attrs.unique_pairs().next().is_some()
+        && matches!(parser.peek(), Some((Event::End(Container::Paragraph), _)))
+        && source[source[..span.start].rfind('\n').map_or(0, |at| at + 1)..span.start]
+            .trim()
+            .is_empty()
+    {
+        notes.dropped_groups.push(span.start);
+    }
     notes.see(&event, &span, source);
     let refused_indent = match &event {
         Event::Str(text) if text.starts_with('>') => rejected_crlf_indent(source, span.start),
@@ -2115,6 +2125,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     }
     drop(parser);
     let mut dropped = dropped.take();
+    dropped.append(&mut sink.djot_notes.dropped_groups);
     dropped.sort_unstable();
     dropped.dedup();
     sink.djot_notes.dropped_groups = dropped;
