@@ -1,8 +1,10 @@
 //! C2-W-146: find lint pairs in the text runs the writer spells.
-use super::node::{N, children, for_each_slot, id, is_inline_parent, outer_text, text, ty};
+use super::node::{N, children, for_each_slot, id, is_inline_parent, outer_text, text};
 use super::state::Writer;
+use crate::ast::NodeKind;
 use crate::pair_marks::{RULES, pairs};
 use crate::view::Arr;
+use crate::write::node::kind;
 
 type Place<'t> = Option<(N<'t>, usize)>;
 
@@ -68,16 +70,16 @@ fn check_content<'t>(
 ) {
     if !content
         .iter()
-        .any(|c| ty(c) == "text" && text(c).bytes().any(is_mark_byte))
+        .any(|c| kind(c) == NodeKind::Text && text(c).bytes().any(is_mark_byte))
     {
         return;
     }
     run.source.clear();
     run.places.clear();
     for child in content {
-        match ty(child) {
-            "text" => spell(w, child, &mut run.source, &mut run.places),
-            "soft_break" => {
+        match kind(child) {
+            NodeKind::Text => spell(w, child, &mut run.source, &mut run.places),
+            NodeKind::SoftBreak => {
                 run.source.push(b'\n');
                 run.places.push(None);
             }
@@ -111,7 +113,7 @@ fn walk<'t>(
             walk(w, child, run, found, carets);
         }
     });
-    if ty(node) == "caption" && super::carets::starts_caption(node, carets.get(lines)) {
+    if kind(node) == NodeKind::Caption && super::carets::starts_caption(node, carets.get(lines)) {
         carets.remove(lines);
     }
 }

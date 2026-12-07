@@ -2,10 +2,12 @@
 //! the same write reads the same texts in its rounds and decides the same escapes, so it takes that group's result
 //! instead of running them again. Its repair work still counts toward the budget of C2-W-133.
 
-use super::node::{N, id, span, trees_equal, ty};
+use super::node::{N, id, span, trees_equal};
 use super::state::{Below, Facts, GroupCertificate, Loss, Writer};
+use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
+use crate::write::node::kind;
 use std::collections::HashMap;
 
 /// The per-node state of a group, by the place of each node in the group's walk (`group_node_ids`).
@@ -300,7 +302,7 @@ pub fn pending<'t>(
         return None;
     }
     let node = nodes.get(from)?;
-    if ty(node) != "paragraph" {
+    if kind(node) != NodeKind::Paragraph {
         return None;
     }
     let (start, end) = span(node)?;

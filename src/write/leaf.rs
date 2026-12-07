@@ -2,8 +2,10 @@
 
 use super::attrs::{BlockParts, brace_block};
 use super::inline::{escape_offsets, write_inlines};
-use super::node::{N, children, is_inline_parent, s, text, ty};
+use super::node::{N, children, is_inline_parent, s, text};
 use super::state::{Writer, emit, lose};
+use crate::ast::NodeKind;
+use crate::write::node::kind;
 use serde_json::Value;
 
 // A character no spelling holds, which marks where the children of a node stand in its spelling.
@@ -37,10 +39,10 @@ fn escape_label_backticks<'t>(w: &mut Writer<'t>, nodes: &[N<'t>]) {
         if !kids.is_empty() {
             escape_label_backticks(w, &kids);
         }
-        if ty(node) != "text"
+        if kind(node) != NodeKind::Text
             || !nodes
                 .get(at + 1)
-                .is_some_and(|next| matches!(ty(*next), "code" | "raw_inline"))
+                .is_some_and(|next| matches!(kind(*next), NodeKind::Code | NodeKind::RawInline))
         {
             continue;
         }
@@ -62,7 +64,7 @@ fn closes_label(name: &str, label: &str) -> bool {
 
 fn escape_text_brackets<'t>(w: &mut Writer<'t>, nodes: &[N<'t>]) {
     for &node in nodes {
-        if ty(node) == "text" {
+        if kind(node) == NodeKind::Text {
             for (at, b) in text(node).bytes().enumerate() {
                 if b == b'[' || b == b']' {
                     w.add_escape(node, at);
@@ -127,7 +129,7 @@ fn escape_unpaired_brackets<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32)
 
 fn visit<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, brackets: &mut Brackets<'t>) {
     for &node in nodes {
-        if ty(node) == "text" {
+        if kind(node) == NodeKind::Text {
             text_brackets(w, node, flags, brackets);
         } else if is_inline_parent(node) {
             let mut probe = node.to_value();

@@ -11,8 +11,10 @@ use super::node::{
 };
 use super::state::{Writer, lose};
 use super::{Pool, facts};
+use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
+use crate::write::node::kind;
 use serde_json::{Map, Value, json};
 
 /// A node of the paragraph that stands in a slot.
@@ -50,7 +52,7 @@ pub struct Flat<'t> {
 }
 
 fn is_table_cell(node: V<'_>) -> bool {
-    ty(node) == "table_cell"
+    kind(node) == NodeKind::TableCell
 }
 
 fn is_blank_text(value: &str) -> bool {
@@ -62,16 +64,16 @@ fn is_blank_text(value: &str) -> bool {
 /// C2-W-116: formatting needs content.
 fn needs_content(node: V<'_>) -> bool {
     matches!(
-        ty(node),
-        "emphasis"
-            | "strong"
-            | "underline"
-            | "strike"
-            | "highlight"
-            | "superscript"
-            | "subscript"
-            | "insert"
-            | "delete"
+        kind(node),
+        NodeKind::Emphasis
+            | NodeKind::Strong
+            | NodeKind::Underline
+            | NodeKind::Strike
+            | NodeKind::Highlight
+            | NodeKind::Superscript
+            | NodeKind::Subscript
+            | NodeKind::Insert
+            | NodeKind::Delete
     )
 }
 
@@ -106,10 +108,10 @@ pub(super) fn nested_empty_losses(caption: V<'_>, path: &str) -> Vec<(String, St
 
 /// Whether the writer writes nothing for `node` but a blank.
 fn is_blank(node: V<'_>) -> bool {
-    match ty(node) {
-        "text" => attrs(node).is_none() && is_blank_text(text(node)),
-        "soft_break" => attrs(node).is_none(),
-        "small_caps" => children(node).iter().all(is_blank),
+    match kind(node) {
+        NodeKind::Text => attrs(node).is_none() && is_blank_text(text(node)),
+        NodeKind::SoftBreak => attrs(node).is_none(),
+        NodeKind::SmallCaps => children(node).iter().all(is_blank),
         _ => is_left_out(node),
     }
 }
@@ -131,15 +133,17 @@ fn is_spelled(slot: V<'_>) -> bool {
         return blocks.is_empty();
     };
     if is_table_cell(slot) {
-        ty(block) == "cell_paragraph"
+        kind(block) == NodeKind::CellParagraph
     } else {
-        ty(block) == "paragraph" && !has(block, "caption") && !children(block).iter().all(is_blank)
+        kind(block) == NodeKind::Paragraph
+            && !has(block, "caption")
+            && !children(block).iter().all(is_blank)
     }
 }
 
 /// Whether `node`, read off in a walk of the whole tree, is a slot with blocks that source cannot hold.
-pub(super) fn is_block_slot(node: V<'_>, kind: &str) -> bool {
-    matches!(kind, "table_cell" | "caption") && !is_spelled(node)
+pub(super) fn is_block_slot(node: V<'_>, k: NodeKind) -> bool {
+    matches!(k, NodeKind::TableCell | NodeKind::Caption) && !is_spelled(node)
 }
 
 /// Every caption and cell below `doc` that holds content of the document itself.
@@ -147,19 +151,19 @@ fn slots(doc: N<'_>) -> Vec<N<'_>> {
     let mut found = Vec::new();
     let mut pending = vec![doc];
     while let Some(node) = pending.pop() {
-        let mut push = |child| match ty(child) {
+        let mut push = |child| match kind(child) {
             // A slot that source can hold has one leaf of inline content, so nothing below it is a slot.
-            "caption" | "table_cell" => {
+            NodeKind::Caption | NodeKind::TableCell => {
                 if !is_spelled(child) {
                     found.push(child);
                 }
             }
-            "paragraph" if !has(child, "caption") => {}
-            "paragraph" => pending.push(child),
+            NodeKind::Paragraph if !has(child, "caption") => {}
+            NodeKind::Paragraph => pending.push(child),
             _ if is_inline_parent(child) => {}
             _ => pending.push(child),
         };
-        if ty(node) == "paragraph" {
+        if kind(node) == NodeKind::Paragraph {
             caption(node).into_iter().for_each(push);
         } else {
             for_each_slot(node, false, &mut |nodes, _, _| {
@@ -196,13 +200,13 @@ fn ends_line(node: &Out<'_>) -> bool {
 }
 
 fn is_line_comment(node: V<'_>) -> bool {
-    ty(node) == "comment" && s(node, "form") != Some("braced")
+    kind(node) == NodeKind::Comment && s(node, "form") != Some("braced")
 }
 
 fn is_empty_text(node: &Out<'_>) -> bool {
     match node {
         Out::Text(value) => value.is_empty(),
-        Out::Kept(n) => ty(*n) == "text" && text(*n).is_empty(),
+        Out::Kept(n) => kind(*n) == NodeKind::Text && text(*n).is_empty(),
         _ => false,
     }
 }
@@ -234,9 +238,9 @@ fn kept(nodes: Arr<'_>) -> Vec<Out<'_>> {
 }
 
 fn verbatim(node: N<'_>) -> Vec<Out<'_>> {
-    match ty(node) {
-        "code_block" => vec![Out::Text(one_line(text(node)))],
-        "raw_block" => vec![Out::Raw(node)],
+    match kind(node) {
+        NodeKind::CodeBlock => vec![Out::Text(one_line(text(node)))],
+        NodeKind::RawBlock => vec![Out::Raw(node)],
         _ => Vec::new(),
     }
 }
@@ -253,7 +257,7 @@ impl<'t> Flat<'t> {
             out.push(kept(title));
         }
         let cap = caption(node);
-        let first = ty(node) == "table";
+        let first = kind(node) == NodeKind::Table;
         if let Some(cap) = cap.filter(|_| first) {
             out.push(self.nested(cap));
         }
@@ -262,7 +266,7 @@ impl<'t> Flat<'t> {
         } else {
             out.push(verbatim(node));
             // C2-A-175: an extension is its fallback.
-            let blocks = if ty(node) == "block_extension" {
+            let blocks = if kind(node) == NodeKind::BlockExtension {
                 list(node, "fallback").unwrap_or_else(Arr::empty)
             } else {
                 children(node)
@@ -279,7 +283,7 @@ impl<'t> Flat<'t> {
     /// The content of a block below the slot. A line comment would take the block behind it, so it is left out.
     fn nested(&mut self, node: N<'t>) -> Vec<Out<'t>> {
         let line_comment = is_line_comment(node);
-        if is_inline_node(ty(node)) && !line_comment {
+        if is_inline_node(kind(node)) && !line_comment {
             return vec![Out::Kept(node)];
         }
         self.lost.push((node, None));
@@ -297,7 +301,7 @@ impl<'t> Flat<'t> {
         }
         if !is_table_cell(slot) {
             for block in blocks {
-                if ty(block) != "paragraph" {
+                if kind(block) != NodeKind::Paragraph {
                     self.lost.push((block, None));
                 } else if sole && has(block, "role") {
                     self.lost.push((block, Some("role")));
@@ -333,7 +337,7 @@ impl<'t> Flat<'t> {
             }
             let value = match &node {
                 Out::Text(value) => Some(value.as_str()),
-                Out::Kept(n) if ty(*n) == "text" && attrs(*n).is_none() => Some(text(*n)),
+                Out::Kept(n) if kind(*n) == NodeKind::Text && attrs(*n).is_none() => Some(text(*n)),
                 _ => None,
             };
             if let Some(value) = value {
@@ -360,7 +364,7 @@ impl<'t> Flat<'t> {
         if !is_table_cell(slot) {
             let mut pending: Vec<_> = children(slot).iter().collect();
             while let Some(node) = pending.pop() {
-                if ty(node) == "text" && text(node).contains('\n') {
+                if kind(node) == NodeKind::Text && text(node).contains('\n') {
                     self.lost.push((node, Some("value")));
                 }
                 pending.extend(children(node));
@@ -390,7 +394,7 @@ impl<'t> Flat<'t> {
     fn lose_blanks(&mut self, content: &[Out<'t>]) {
         for node in content {
             if let Out::Kept(node) | Out::Parent(node, _) = node
-                && ty(*node) != "soft_break"
+                && kind(*node) != NodeKind::SoftBreak
             {
                 self.lost.push((*node, None));
             }
@@ -398,7 +402,7 @@ impl<'t> Flat<'t> {
     }
 
     fn slot(&self, node: V<'_>) -> Option<&Slot<'t>> {
-        if !matches!(ty(node), "table_cell" | "caption") {
+        if !matches!(kind(node), NodeKind::TableCell | NodeKind::Caption) {
             return None;
         }
         self.index.get(&id(node)).and_then(|&at| self.slots.get(at))
@@ -462,8 +466,10 @@ impl<'t> Flat<'t> {
     fn note_captions(&self, w: &mut Writer<'t>, copy: N<'t>, doc: N<'t>) {
         let sole = |slot: &Slot<'t>| {
             let block = children(slot.node).single()?;
-            (!is_table_cell(slot.node) && ty(block) != "paragraph" && !slot.content.is_empty())
-                .then_some(block)
+            (!is_table_cell(slot.node)
+                && kind(block) != NodeKind::Paragraph
+                && !slot.content.is_empty())
+            .then_some(block)
         };
         if !self.slots.iter().any(|slot| sole(slot).is_some()) {
             return;
@@ -471,7 +477,7 @@ impl<'t> Flat<'t> {
         self.each_origin(copy, doc, &mut |copy, origin| {
             let block = origin.node.and_then(|n| self.slot(n)).and_then(sole);
             if let (Some(block), Some(paragraph)) = (block, children(copy).single())
-                && ty(copy) == "caption"
+                && kind(copy) == NodeKind::Caption
             {
                 let text = String::new();
                 w.caption_parts.insert(id(paragraph), Part { block, text });

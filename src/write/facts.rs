@@ -2,11 +2,13 @@
 //! sidecar (C2-L-009), or read from the source of a `format` call by the
 //! positions of its parse.
 
-use super::node::{N, attrs, caption, children, classes, id, int, list, marker, s, span, text, ty};
+use super::node::{N, attrs, caption, children, classes, id, int, list, marker, s, span, text};
 use super::state::{Facts, Wrap, Writer};
+use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::inline::{Label, label};
 use crate::view::{Arr, V};
+use crate::write::node::kind;
 use std::collections::BTreeMap;
 
 /// One node entry of a sidecar, as far as the writer reads it.
@@ -88,7 +90,7 @@ fn starts_fragment(doc: V<'_>, cell: V<'_>, path: &str) -> bool {
     at == 0
         || children(parent)
             .get(at - 1)
-            .is_some_and(|b| ty(b) == "text" && text(b).ends_with(' '))
+            .is_some_and(|b| kind(b) == NodeKind::Text && text(b).ends_with(' '))
 }
 
 /// C2-L-020, C2-L-021, C2-L-006: the wrap places of a cell; a contradiction drops all of its wraps.
@@ -108,7 +110,7 @@ fn read_wraps<'t>(
         .map(super::state::content_order);
     for wrap in wraps.iter().flat_map(|w| w.iter()) {
         let ok = node_at(doc, &wrap.path).is_some_and(|node| {
-            if ty(node) != "text" {
+            if kind(node) != NodeKind::Text {
                 if wrap.offset != 0
                     || starts.contains(&id(node))
                     || !starts_fragment(doc, cell, &wrap.path)
@@ -173,7 +175,7 @@ pub fn from_source(doc: V<'_>, src: &str) -> Vec<Entry> {
 
 /// `path` is the pointer of `node`, one buffer extended and cut back per step.
 fn walk(node: V<'_>, src: &str, path: &mut String, quote_depth: usize, out: &mut Vec<Entry>) {
-    let mut prefixed = ty(node) == "block_quote";
+    let mut prefixed = kind(node) == NodeKind::BlockQuote;
     if let Some(facts) = node_facts(node, src, path, quote_depth, out) {
         prefixed &= facts.fenced != Some(true);
         out.push(Entry {
@@ -182,7 +184,7 @@ fn walk(node: V<'_>, src: &str, path: &mut String, quote_depth: usize, out: &mut
         });
     }
     let inner = quote_depth + usize::from(prefixed);
-    let include = ty(node) == "include";
+    let include = kind(node) == NodeKind::Include;
     super::node::for_each_slot(node, true, &mut |nodes, step, single| {
         if include && step == "children" {
             return;
@@ -229,27 +231,27 @@ fn node_facts(
     out: &mut Vec<Entry>,
 ) -> Option<Facts> {
     let mut facts = Facts::default();
-    match ty(node) {
-        "list" => {
+    match kind(node) {
+        NodeKind::List => {
             let ordered = marker(node).and_then(|m| s(m, "kind")) == Some("ordered");
             let (start, _) = children(node).first().and_then(span).filter(|_| ordered)?;
             facts.bare = Some(src.as_bytes().get(start) == Some(&b'.'));
         }
-        "block_quote" => {
+        NodeKind::BlockQuote => {
             facts.fenced = Some(opener(node, src, quote_depth).is_some_and(|o| o.starts_with(':')));
         }
-        "div" if classes(node).contains(&super::blocks::HARD_BREAKS_CLASS) => {
+        NodeKind::Div if classes(node).contains(&super::blocks::HARD_BREAKS_CLASS) => {
             facts.hard_break_opener = opener(node, src, quote_depth).map(|o| {
                 o.trim_start_matches(':')
                     .trim_start_matches([' ', '\t'])
                     .starts_with('\\')
             });
         }
-        "table" => table_facts(node, src, path, quote_depth, out, &mut facts),
-        "link" | "image" if s(node, "key").is_some() => {
+        NodeKind::Table => table_facts(node, src, path, quote_depth, out, &mut facts),
+        NodeKind::Link | NodeKind::Image if s(node, "key").is_some() => {
             facts.raw_ref = raw_ref(node, src, quote_depth);
         }
-        "include" => facts.option_spelling = option_spelling(node, src, quote_depth),
+        NodeKind::Include => facts.option_spelling = option_spelling(node, src, quote_depth),
         _ => return None,
     }
     Some(facts)
@@ -334,8 +336,13 @@ fn table_facts(
     if declares_header_rows(attribute_text(node, src, quotes)) {
         let count = children(node)
             .iter()
-            .filter(|g| ty(g) == "table_head")
-            .map(|g| children(g).iter().filter(|r| ty(r) == "table_row").count())
+            .filter(|g| kind(g) == NodeKind::TableHead)
+            .map(|g| {
+                children(g)
+                    .iter()
+                    .filter(|r| kind(r) == NodeKind::TableRow)
+                    .count()
+            })
             .sum::<usize>();
         facts.header_rows = i64::try_from(count).ok();
     }
@@ -490,7 +497,7 @@ fn rows(table: V<'_>, src: &str, first_row: Option<usize>, path: &str, out: &mut
     let mut rows = Vec::new();
     for (g, group) in children(table).iter().enumerate() {
         for (r, row) in children(group).iter().enumerate() {
-            if ty(row) == "table_row" {
+            if kind(row) == NodeKind::TableRow {
                 rows.push((g, r, row));
             }
         }
@@ -614,7 +621,7 @@ fn offset_in(src: &str, part: &str) -> usize {
 /// The end of the label in `raw`, the source from `start` to the end of the reference `node` (C2-L-049). An
 /// attribute value can hold brackets, so it is read forward from the end of the content.
 fn label_end(node: V<'_>, raw: &str, start: usize) -> Option<usize> {
-    let content = if ty(node) == "image" {
+    let content = if kind(node) == NodeKind::Image {
         alt_end(raw, s(node, "alt").unwrap_or(""))
     } else {
         let last = children(node).last().and_then(span);
@@ -655,7 +662,7 @@ fn alt_end(raw: &str, alt: &str) -> usize {
 
 fn raw_ref(node: V<'_>, src: &str, quote_depth: usize) -> Option<String> {
     let (start, end) = span(node)?;
-    let start = if ty(node) == "image" {
+    let start = if kind(node) == NodeKind::Image {
         start + 1
     } else {
         start
@@ -777,7 +784,7 @@ pub(crate) fn locate_wraps(
             }
             let (a, b) = ranges.get(child).copied().flatten()?;
             let kid = *kids.get(child)?;
-            if ty(kid) != "text" || !(a <= space && space < b) {
+            if kind(kid) != NodeKind::Text || !(a <= space && space < b) {
                 return None;
             }
             let offset = unescaped_len(content.get(a..space)?) + 1;
@@ -827,7 +834,7 @@ fn child_ranges(
     let mut from = Some(0);
     let mut open_text = None;
     for (i, &kid) in kids.iter().enumerate() {
-        if ty(kid) == "text" {
+        if kind(kid) == NodeKind::Text {
             ranges.push(None);
             open_text = Some(i);
             continue;

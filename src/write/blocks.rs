@@ -13,12 +13,14 @@ use super::inline::{
 };
 use super::node::{
     N, caption, children, classes, has, id, int, is_break, list, marker, marker_start, s, task,
-    task_mark, text, ty,
+    task_mark, text,
 };
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
 use super::table::{table_attribute, write_table};
+use crate::ast::NodeKind;
 use crate::syntax::{div_kind, is_fence_word};
 use crate::view::{Arr, V};
+use crate::write::node::kind;
 use serde_json::Value;
 
 const MIN_RUN: usize = 3;
@@ -48,9 +50,13 @@ pub fn is_fenced(w: &Writer<'_>, node: V<'_>) -> bool {
 }
 
 fn has_colon_run(w: &Writer<'_>, node: V<'_>) -> bool {
-    match ty(node) {
-        "block_quote" => is_fenced(w, node),
-        "div" | "admonition" | "directive" | "figure_group" | "line_block" => true,
+    match kind(node) {
+        NodeKind::BlockQuote => is_fenced(w, node),
+        NodeKind::Div
+        | NodeKind::Admonition
+        | NodeKind::Directive
+        | NodeKind::FigureGroup
+        | NodeKind::LineBlock => true,
         _ => false,
     }
 }
@@ -71,7 +77,7 @@ fn runs_below(w: &mut Writer<'_>, node: V<'_>) -> usize {
     }
     let mut longest = 0;
     for c in children(node) {
-        longest = longest.max(if ty(c) == "block_extension" {
+        longest = longest.max(if kind(c) == NodeKind::BlockExtension {
             extension_run(c)
         } else {
             runs_below(w, c) + usize::from(has_colon_run(w, c))
@@ -134,7 +140,7 @@ fn opener_tail(w: &mut Writer<'_>, node: V<'_>, title: Option<&str>, spelled: &s
 }
 
 fn fence_info(w: &mut Writer<'_>, node: V<'_>) -> String {
-    if ty(node) == "raw_block" {
+    if kind(node) == NodeKind::RawBlock {
         let format = s(node, "format").unwrap_or("");
         if !is_fence_word(format, true) {
             lose(w, node, Some("format"));
@@ -151,7 +157,7 @@ fn fence_info(w: &mut Writer<'_>, node: V<'_>) -> String {
 
 fn code_title(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
     let title = list(node, "title")?;
-    if title.iter().any(|p| ty(p) != "text") {
+    if title.iter().any(|p| kind(p) != NodeKind::Text) {
         lose(w, node, Some("title"));
     }
     let t = super::node::plain_text(title);
@@ -190,7 +196,7 @@ fn code_block(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     let lines = value_lines(w, node);
     let run = "`".repeat(MIN_RUN.max(longest_bare_run(lines.iter().copied(), b'`') + 1));
     let mut info = fence_info(w, node);
-    if ty(node) == "code_block" {
+    if kind(node) == NodeKind::CodeBlock {
         let title = code_title(w, node);
         let spelled = title.as_deref().map_or(String::new(), |t| {
             let q = quoted(t, false);
@@ -274,7 +280,7 @@ fn text_leaf<'t>(
         return;
     }
     attribute_line(w, node, prefix, &BlockParts::default());
-    if ty(node) == "paragraph" {
+    if kind(node) == NodeKind::Paragraph {
         note_place(w, node, prefix);
     }
     let top = w.lead.is_none() && prefix.is_empty() && w.top_blocks.contains(&id(node));
@@ -303,7 +309,7 @@ fn text_leaf<'t>(
     if below == Some(Below::Unspellable) {
         lose(w, node, None);
     }
-    if top && ty(node) == "paragraph" && below != Some(Below::Direct) {
+    if top && kind(node) == NodeKind::Paragraph && below != Some(Below::Direct) {
         let first = content.split('\n').next().unwrap_or("");
         if crate::block::shapes::typed_frontmatter_opener(first) {
             content.insert(0, ' ');
@@ -498,7 +504,7 @@ fn snippet_definition<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
     let mut content = write_content(w, &nodes, flags);
     let terminal_break = children(node)
         .last()
-        .is_some_and(|last| ty(last) == "hard_break");
+        .is_some_and(|last| kind(last) == NodeKind::HardBreak);
     if content.contains('\n') {
         lose(w, node, None);
         content = content.replace("\\\n", " ").replace('\n', " ");
@@ -588,7 +594,7 @@ fn footnote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     let mark = format!("[^{}]: ", label_text(s(node, "key").unwrap_or("")));
     let width = if children(node)
         .first()
-        .is_some_and(|c| ty(c) == "definition_list")
+        .is_some_and(|c| kind(c) == NodeKind::DefinitionList)
     {
         mark.len()
     } else {
@@ -825,7 +831,7 @@ fn div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
 
 fn named_div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     attribute_line(w, node, prefix, &BlockParts::default());
-    if ty(node) == "directive" && has(node, "tocTarget") {
+    if kind(node) == NodeKind::Directive && has(node, "tocTarget") {
         lose(w, node, Some("tocTarget"));
     }
     let opener = format!(
@@ -873,7 +879,7 @@ fn trailing_comments(nodes: Arr<'_>) -> usize {
     nodes
         .iter()
         .rev()
-        .take_while(|n| ty(n) == "comment")
+        .take_while(|n| kind(n) == NodeKind::Comment)
         .count()
 }
 
@@ -913,7 +919,7 @@ fn captioned_code<'t>(
     flags: u32,
 ) -> usize {
     let Some(node) = nodes.get(at) else { return at };
-    if ty(node) == "block_extension" {
+    if kind(node) == NodeKind::BlockExtension {
         if !extension_source(w, node, prefix) {
             lose(w, node, None);
             if let Some(code) = claimed_fence(node) {
@@ -925,7 +931,7 @@ fn captioned_code<'t>(
     }
     let mut last = at;
     while let Some(next) = nodes.get(last + 1) {
-        if ty(next) != "comment" || s(next, "form") != Some("line") {
+        if kind(next) != NodeKind::Comment || s(next, "form") != Some("line") {
             break;
         }
         comment(w, next, prefix);
@@ -939,7 +945,7 @@ fn line_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     attribute_line(w, node, prefix, &BlockParts::default());
     fenced(w, node, prefix, " |", false, &mut |w| {
         for line in children(node) {
-            if ty(line) == "comment" {
+            if kind(line) == NodeKind::Comment {
                 comment(w, line, prefix);
                 continue;
             }
@@ -948,7 +954,7 @@ fn line_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
             let lazy = kids
                 .iter()
                 .rev()
-                .take_while(|l| ty(l) == "comment" && s(l, "form") == Some("line"))
+                .take_while(|l| kind(l) == NodeKind::Comment && s(l, "form") == Some("line"))
                 .count();
             let content = kids.slice(0, kids.len() - lazy).unwrap_or_else(Arr::empty);
             let written = line_content(w, &refs(content), flags | BARE_BREAKS);
@@ -977,7 +983,7 @@ fn lazy_comment(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
 fn line_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> String {
     escape_backtick_kind(w, nodes);
     match nodes.last() {
-        Some(last) if ty(last) == "hard_break" => {
+        Some(last) if kind(last) == NodeKind::HardBreak => {
             let head = write_inlines(w, nodes.get(..nodes.len() - 1).unwrap_or(&[]), flags);
             format!("{head}\\")
         }
@@ -1006,7 +1012,7 @@ fn extension_spelling(node: V<'_>) -> Option<String> {
 }
 
 fn claimed_fence(node: V<'_>) -> Option<V<'_>> {
-    if ty(node) != "block_extension" {
+    if kind(node) != NodeKind::BlockExtension {
         return None;
     }
     let claimed = node.get("source").map_or_else(
@@ -1018,7 +1024,8 @@ fn claimed_fence(node: V<'_>) -> Option<V<'_>> {
     }
     let fallback = list(node, "fallback")?;
     let code = fallback.get(0)?;
-    (fallback.len() == 1 && ty(code) == "code_block" && caption(code).is_some()).then_some(code)
+    (fallback.len() == 1 && kind(code) == NodeKind::CodeBlock && caption(code).is_some())
+        .then_some(code)
 }
 
 fn written_caption(node: V<'_>) -> Option<V<'_>> {
@@ -1080,27 +1087,27 @@ fn source_form_reads_back(w: &mut Writer<'_>, node: V<'_>, spelling: &str) -> bo
 }
 
 fn write_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
-    match ty(node) {
-        "paragraph" => paragraph(w, node, prefix, flags),
-        "heading" => heading(w, node, prefix, flags),
-        "thematic_break" => {
+    match kind(node) {
+        NodeKind::Paragraph => paragraph(w, node, prefix, flags),
+        NodeKind::Heading => heading(w, node, prefix, flags),
+        NodeKind::ThematicBreak => {
             attribute_line(w, node, prefix, &BlockParts::default());
             emit(w, prefix, "***");
         }
-        "code_block" => {
+        NodeKind::CodeBlock => {
             code_block(w, node, prefix);
             write_caption(w, caption(node), prefix, flags);
         }
-        "table" => {
+        NodeKind::Table => {
             write_table(w, node, prefix, flags);
             write_caption(w, caption(node), prefix, flags);
         }
-        "raw_block" => code_block(w, node, prefix),
-        "comment" => comment(w, node, prefix),
-        "frontmatter" => frontmatter(w, node, prefix),
-        "include" => include(w, node, prefix, flags),
-        "link_reference_definition" => link_definition(w, node, prefix),
-        "abbreviation_def" => abbreviation_definition(w, node, prefix),
+        NodeKind::RawBlock => code_block(w, node, prefix),
+        NodeKind::Comment => comment(w, node, prefix),
+        NodeKind::Frontmatter => frontmatter(w, node, prefix),
+        NodeKind::Include => include(w, node, prefix, flags),
+        NodeKind::LinkReferenceDefinition => link_definition(w, node, prefix),
+        NodeKind::AbbreviationDef => abbreviation_definition(w, node, prefix),
         _ => container_block(w, node, prefix, flags),
     }
 }
@@ -1109,7 +1116,10 @@ fn write_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
 /// so it is written as one and reported.
 fn paragraph<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     let kids = children(node);
-    let only_use = kids.len() == 1 && kids.first().is_some_and(|c| ty(c) == "snippet_use");
+    let only_use = kids.len() == 1
+        && kids
+            .first()
+            .is_some_and(|c| kind(c) == NodeKind::SnippetUse);
     if only_use && super::node::attrs(node).is_none() && caption(node).is_none() {
         lose(w, node, None);
         let name = kids.first().and_then(|c| s(c, "name")).unwrap_or("");
@@ -1121,55 +1131,121 @@ fn paragraph<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
 }
 
 fn container_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
-    match ty(node) {
-        "snippet_definition" => snippet_definition(w, node, prefix, flags),
-        "snippet_use" => emit(
+    match kind(node) {
+        NodeKind::SnippetDefinition => snippet_definition(w, node, prefix, flags),
+        NodeKind::SnippetUse => emit(
             w,
             prefix,
             &crate::snippet::spelling(s(node, "name").unwrap_or("")),
         ),
-        "footnote" => footnote(w, node, prefix, flags),
-        "list" => write_list(w, node, prefix, flags),
-        "definition_term" => text_leaf(w, node, prefix, flags, ":: ", "   "),
-        "definition_description" => body(w, node, prefix, flags, ": ", 2, false),
-        "definition_list" => definition_list(w, node, prefix, flags),
-        "block_quote" => block_quote(w, node, prefix, flags),
-        "div" => div(w, node, prefix, flags),
-        "admonition" | "directive" => named_div(w, node, prefix, flags),
-        "figure_group" => figure_group(w, node, prefix, flags),
-        "line_block" => line_block(w, node, prefix, flags),
-        "block_extension" => block_extension(w, node, prefix, flags),
-        "leaf_extension" => super::leaf::leaf_extension(w, node, prefix, flags),
-        _ => children_only(w, node, prefix, flags),
+        NodeKind::Footnote => footnote(w, node, prefix, flags),
+        NodeKind::List => write_list(w, node, prefix, flags),
+        NodeKind::DefinitionTerm => text_leaf(w, node, prefix, flags, ":: ", "   "),
+        NodeKind::DefinitionDescription => body(w, node, prefix, flags, ": ", 2, false),
+        NodeKind::DefinitionList => definition_list(w, node, prefix, flags),
+        NodeKind::BlockQuote => block_quote(w, node, prefix, flags),
+        NodeKind::Div => div(w, node, prefix, flags),
+        NodeKind::Admonition | NodeKind::Directive => named_div(w, node, prefix, flags),
+        NodeKind::FigureGroup => figure_group(w, node, prefix, flags),
+        NodeKind::LineBlock => line_block(w, node, prefix, flags),
+        NodeKind::BlockExtension => block_extension(w, node, prefix, flags),
+        NodeKind::LeafExtension => super::leaf::leaf_extension(w, node, prefix, flags),
+        // No wildcard: a node type added to the schema fails this match until the writer places it.
+        NodeKind::Abbreviation
+        | NodeKind::AbbreviationDef
+        | NodeKind::Autolink
+        | NodeKind::Caption
+        | NodeKind::CaptionNumber
+        | NodeKind::CellParagraph
+        | NodeKind::Citation
+        | NodeKind::CitationDefinition
+        | NodeKind::CitationGroup
+        | NodeKind::Code
+        | NodeKind::CodeBlock
+        | NodeKind::Comment
+        | NodeKind::CriticComment
+        | NodeKind::Delete
+        | NodeKind::Document
+        | NodeKind::Emphasis
+        | NodeKind::FootnoteRef
+        | NodeKind::Frontmatter
+        | NodeKind::HardBreak
+        | NodeKind::Heading
+        | NodeKind::Highlight
+        | NodeKind::Image
+        | NodeKind::Include
+        | NodeKind::InlineExtension
+        | NodeKind::InlineFootnote
+        | NodeKind::Insert
+        | NodeKind::Line
+        | NodeKind::Link
+        | NodeKind::LinkReferenceDefinition
+        | NodeKind::ListItem
+        | NodeKind::LiteralInline
+        | NodeKind::Math
+        | NodeKind::Mention
+        | NodeKind::NonBreakingSpace
+        | NodeKind::Paragraph
+        | NodeKind::RawBlock
+        | NodeKind::RawInline
+        | NodeKind::Ruby
+        | NodeKind::RubyPair
+        | NodeKind::Section
+        | NodeKind::SmallCaps
+        | NodeKind::SmartPunctuation
+        | NodeKind::SoftBreak
+        | NodeKind::Span
+        | NodeKind::Strike
+        | NodeKind::Strong
+        | NodeKind::Subscript
+        | NodeKind::Superscript
+        | NodeKind::Symbol
+        | NodeKind::Table
+        | NodeKind::TableBody
+        | NodeKind::TableCell
+        | NodeKind::TableColumn
+        | NodeKind::TableFoot
+        | NodeKind::TableHead
+        | NodeKind::TableRow
+        | NodeKind::Tag
+        | NodeKind::Text
+        | NodeKind::ThematicBreak
+        | NodeKind::Underline
+        | NodeKind::Xref
+        | NodeKind::Unknown => children_only(w, node, prefix, flags),
     }
 }
 
-const LAZY_CONTAINERS: &[&str] = &[
-    "list",
-    "list_item",
-    "block_quote",
-    "definition_list",
-    "definition_description",
-    "footnote",
+const LAZY_CONTAINERS: &[NodeKind] = &[
+    NodeKind::List,
+    NodeKind::ListItem,
+    NodeKind::BlockQuote,
+    NodeKind::DefinitionList,
+    NodeKind::DefinitionDescription,
+    NodeKind::Footnote,
 ];
-const OPEN_CONTAINERS: &[&str] = &[
-    "list",
-    "list_item",
-    "definition_list",
-    "definition_description",
-    "footnote",
+const OPEN_CONTAINERS: &[NodeKind] = &[
+    NodeKind::List,
+    NodeKind::ListItem,
+    NodeKind::DefinitionList,
+    NodeKind::DefinitionDescription,
+    NodeKind::Footnote,
 ];
 
 /// Whether a comment-only line directly below `node` would be read into it.
 fn takes_line_below(w: &Writer<'_>, node: V<'_>) -> bool {
-    let t = ty(node);
-    if matches!(t, "paragraph" | "heading" | "definition_term" | "table") || has_caption(node) {
+    let t = kind(node);
+    if matches!(
+        t,
+        NodeKind::Paragraph | NodeKind::Heading | NodeKind::DefinitionTerm | NodeKind::Table
+    ) || has_caption(node)
+    {
         return true;
     }
     if !LAZY_CONTAINERS.contains(&t) || is_fenced(w, node) {
         return false;
     }
-    if t == "block_quote" {
+    if t == NodeKind::BlockQuote {
         return true;
     }
     children(node)
@@ -1178,7 +1254,7 @@ fn takes_line_below(w: &Writer<'_>, node: V<'_>) -> bool {
 }
 
 fn is_open_container(w: &Writer<'_>, node: V<'_>) -> bool {
-    OPEN_CONTAINERS.contains(&ty(node)) && !is_fenced(w, node)
+    OPEN_CONTAINERS.contains(&kind(node)) && !is_fenced(w, node)
 }
 
 /// The fence that ends the open container `node`, with the colon containers between them in `colons`. A colon
@@ -1203,19 +1279,21 @@ fn last_fence<'t>(
     if has_caption(at) {
         return None;
     }
-    (matches!(ty(at), "code_block" | "raw_block")
-        || (ty(at) == "comment" && s(at, "form") == Some("block")))
+    (matches!(kind(at), NodeKind::CodeBlock | NodeKind::RawBlock)
+        || (kind(at) == NodeKind::Comment && s(at, "form") == Some("block")))
     .then_some(at)
 }
 
 fn is_open_colon(w: &Writer<'_>, node: V<'_>) -> bool {
     !has_caption(node)
-        && (matches!(ty(node), "div" | "admonition" | "line_block")
-            || (ty(node) == "block_quote" && is_fenced(w, node)))
+        && (matches!(
+            kind(node),
+            NodeKind::Div | NodeKind::Admonition | NodeKind::LineBlock
+        ) || (kind(node) == NodeKind::BlockQuote && is_fenced(w, node)))
 }
 
 fn is_comment_line(node: Option<V<'_>>) -> bool {
-    node.is_some_and(|n| ty(n) == "comment" && s(n, "form") != Some("block"))
+    node.is_some_and(|n| kind(n) == NodeKind::Comment && s(n, "form") != Some("block"))
 }
 
 /// The index of the first block behind `at` that is no comment line, or `nodes.len()`.
@@ -1228,7 +1306,7 @@ pub fn comment_lines_end(nodes: Arr<'_>, at: usize) -> usize {
 }
 
 fn is_region_marker(node: V<'_>) -> bool {
-    ty(node) == "comment"
+    kind(node) == NodeKind::Comment
         && s(node, "form") == Some("line")
         && crate::include::lines::is_carve_region_marker(&format!("%% {}", text(node)))
 }
@@ -1253,9 +1331,9 @@ fn blank_lines_before_comment(w: &mut Writer<'_>, before: V<'_>, node: V<'_>) ->
 
 /// C2-W-059: the blank lines before the comment `node`, which follows `before`, without reporting anything.
 fn comment_blank_lines(w: &Writer<'_>, before: V<'_>, node: V<'_>) -> usize {
-    if ty(before) == "code_block"
+    if kind(before) == NodeKind::CodeBlock
         && has_caption(before)
-        && ty(node) == "comment"
+        && kind(node) == NodeKind::Comment
         && s(node, "form") == Some("line")
     {
         return 0;
@@ -1275,9 +1353,9 @@ pub fn following_attributes(w: &Writer<'_>, node: Option<V<'_>>) -> String {
     let Some(node) = node else {
         return String::new();
     };
-    match ty(node) {
-        "list" => list_attributes(node, list_markers(w, node).start.as_ref()),
-        "div" => {
+    match kind(node) {
+        NodeKind::List => list_attributes(node, list_markers(w, node).start.as_ref()),
+        NodeKind::Div => {
             let count = classes(node).len();
             if uses_hard_break_opener(w, node) {
                 return brace_block(
@@ -1303,7 +1381,7 @@ pub fn following_attributes(w: &Writer<'_>, node: Option<V<'_>>) -> String {
                 block
             }
         }
-        "table" => {
+        NodeKind::Table => {
             let a = table_attribute(w, node);
             if a.is_empty() {
                 "{footer-rows=0}".into()
@@ -1330,7 +1408,7 @@ pub fn blank_lines_between(
     node: V<'_>,
     nested: bool,
 ) -> usize {
-    if ty(node) == "comment" {
+    if kind(node) == NodeKind::Comment {
         return blank_lines_before_comment(w, before, node);
     }
     if w.below_list.get(&id(node)) == Some(&Below::Direct) {
@@ -1358,7 +1436,7 @@ fn leaves_no_direct_line(w: &Writer<'_>, node: V<'_>) -> bool {
 /// C2-B-137: whether a blank line stands before or among the comment lines `node` ends with, at any depth.
 fn blank_among_end_comments(w: &Writer<'_>, node: V<'_>) -> bool {
     let mut at = node;
-    while LAZY_CONTAINERS.contains(&ty(at)) && !has_colon_run(w, at) {
+    while LAZY_CONTAINERS.contains(&kind(at)) && !has_colon_run(w, at) {
         let kids = children(at);
         let Some(last) = kids.iter().rev().find(|k| !is_comment_line(Some(*k))) else {
             return false;
@@ -1377,9 +1455,11 @@ fn blank_among_end_comments(w: &Writer<'_>, node: V<'_>) -> bool {
 
 /// Whether a column-0 line directly below `node` would be a lazy line of a block in it (C2-B-024).
 fn takes_lazy_line(w: &Writer<'_>, node: V<'_>) -> bool {
-    match ty(node) {
-        "paragraph" | "definition_term" => true,
-        _ if is_open_container(w, node) || (ty(node) == "block_quote" && !is_fenced(w, node)) => {
+    match kind(node) {
+        NodeKind::Paragraph | NodeKind::DefinitionTerm => true,
+        _ if is_open_container(w, node)
+            || (kind(node) == NodeKind::BlockQuote && !is_fenced(w, node)) =>
+        {
             // C2-B-137: a trailing line comment opens and closes nothing. The last
             // substantive child still decides whether the container takes a lazy line.
             children(node)
@@ -1397,15 +1477,15 @@ fn starts_typed_opener(node: V<'_>) -> bool {
     let kids = children(node);
     if !kids
         .first()
-        .is_some_and(|k| ty(k) == "smart_punctuation" && s(k, "source") == Some("---"))
+        .is_some_and(|k| kind(k) == NodeKind::SmartPunctuation && s(k, "source") == Some("---"))
     {
         return false;
     }
     let mut line = String::from("---");
     for k in kids.iter().skip(1) {
-        match ty(k) {
-            "soft_break" | "hard_break" => break,
-            "text" => line.push_str(text(k).split('\n').next().unwrap_or("")),
+        match kind(k) {
+            NodeKind::SoftBreak | NodeKind::HardBreak => break,
+            NodeKind::Text => line.push_str(text(k).split('\n').next().unwrap_or("")),
             _ => return false,
         }
     }
@@ -1414,7 +1494,7 @@ fn starts_typed_opener(node: V<'_>) -> bool {
 
 /// A paragraph without attributes whose first line would read as a typed opener (C2-W-154).
 pub fn typed_opener_paragraph(node: V<'_>) -> bool {
-    ty(node) == "paragraph" && !has(node, "attrs") && starts_typed_opener(node)
+    kind(node) == NodeKind::Paragraph && !has(node, "attrs") && starts_typed_opener(node)
 }
 
 /// C2-W-154, C2-W-155: the spelling of each top-level paragraph without attributes whose first line would read as a
@@ -1437,8 +1517,10 @@ pub fn below_list(
         ) else {
             continue;
         };
-        if !matches!(ty(before), "list" | "footnote" | "definition_list")
-            || !typed_opener_paragraph(node)
+        if !matches!(
+            kind(before),
+            NodeKind::List | NodeKind::Footnote | NodeKind::DefinitionList
+        ) || !typed_opener_paragraph(node)
         {
             continue;
         }
@@ -1450,7 +1532,7 @@ pub fn below_list(
             } else {
                 Below::Unspellable
             }
-        } else if ty(before) == "footnote" {
+        } else if kind(before) == NodeKind::Footnote {
             Below::Unspellable
         } else if let Some(run) = indent_run(w, nodes, &above, at) {
             indented.extend(run);
@@ -1513,14 +1595,19 @@ fn indent_run(
             .copied()
             .flatten()
             .and_then(|i| nodes.get(i))
-            .filter(|a| matches!(ty(a), "list" | "definition_list" | "footnote"))
+            .filter(|a| {
+                matches!(
+                    kind(a),
+                    NodeKind::List | NodeKind::DefinitionList | NodeKind::Footnote
+                )
+            })
         else {
             run.push((id(node), false));
             return Some(run);
         };
         let departure = DEPARTURES.into_iter().find(|d| match d {
             Departure::AttributeLine => has_attribute_line(w, node),
-            Departure::IndentAbove => ty(over) != "footnote",
+            Departure::IndentAbove => kind(over) != NodeKind::Footnote,
         })?;
         run.push((id(node), departure == Departure::AttributeLine));
         if departure == Departure::AttributeLine {
@@ -1532,7 +1619,7 @@ fn indent_run(
 
 /// Whether the list or description list `node` is written with an attribute line above its first line.
 fn has_attribute_line(w: &Writer<'_>, node: V<'_>) -> bool {
-    if ty(node) == "list" {
+    if kind(node) == NodeKind::List {
         !list_attributes(node, list_markers(w, node).start.as_ref()).is_empty()
     } else {
         !brace_block(node, &BlockParts::default()).is_empty()
@@ -1540,7 +1627,7 @@ fn has_attribute_line(w: &Writer<'_>, node: V<'_>) -> bool {
 }
 
 fn is_nested_list(w: &Writer<'_>, before: V<'_>, node: V<'_>, at: usize) -> bool {
-    if at != 1 || ty(node) != "list" || ty(before) != "paragraph" {
+    if at != 1 || kind(node) != NodeKind::List || kind(before) != NodeKind::Paragraph {
         return false;
     }
     let marker = marker(node);
@@ -1631,7 +1718,9 @@ fn write_siblings<'t>(
         );
         mark_fence_before_comment(w, node, nodes.get(at + 1));
         let written = w.lines.len();
-        if matches!(ty(node), "code_block" | "block_extension") && written_caption(node).is_some() {
+        if matches!(kind(node), NodeKind::CodeBlock | NodeKind::BlockExtension)
+            && written_caption(node).is_some()
+        {
             at = captioned_code(w, nodes, at, prefix, flags);
         } else if let Some(&column_0) = w.indented.get(&id(node)) {
             // C2-W-155: one space in; an attribute line at column 0 closes the container above. C2-W-122: one written
@@ -1654,7 +1743,7 @@ fn write_siblings<'t>(
             continue;
         }
         before = Some(node);
-        if ty(node) != "comment" {
+        if kind(node) != NodeKind::Comment {
             list_before = Some(node);
         }
     }

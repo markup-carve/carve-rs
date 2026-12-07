@@ -1,13 +1,15 @@
 //! The bounded C2-W-088 group procedure with document-wide parse accounting.
 
 use super::check::Check;
-use super::node::{N, children, id, text, ty};
+use super::node::{N, children, id, text};
 use super::state::Writer;
 use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
     group_end, refuse_repair, report_unread, reset_lines,
 };
+use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::node::kind;
 use std::collections::{HashMap, HashSet};
 
 #[path = "stage_b_brackets.rs"]
@@ -371,7 +373,7 @@ impl<'t> StageB<'_, 't, '_> {
 
 fn mark_reported_line_kinds(w: &Writer<'_>, check: &mut Check<'_>, group: Arr<'_>) {
     let paragraph_lost = check.losses.iter().any(|(node, field)| {
-        matches!(ty(*node), "paragraph" | "cell_paragraph")
+        matches!(kind(*node), NodeKind::Paragraph | NodeKind::CellParagraph)
             && (field.is_none() || field.as_deref() == Some("attrs"))
     });
     if !paragraph_lost || check.escapes.is_empty() {
@@ -394,7 +396,10 @@ fn initial_blank(
     parsed: Option<crate::view::V<'_>>,
     losses: usize,
 ) -> bool {
-    if group.first().is_none_or(|node| ty(node) != "paragraph") {
+    if group
+        .first()
+        .is_none_or(|node| kind(node) != NodeKind::Paragraph)
+    {
         return false;
     }
     if w.lines
@@ -404,7 +409,7 @@ fn initial_blank(
         return true;
     }
     let first_read = parsed.and_then(|doc| children(doc).first());
-    first_read.is_some_and(|node| ty(node) != "paragraph")
+    first_read.is_some_and(|node| kind(node) != NodeKind::Paragraph)
         && w.sp.losses.len() == losses
         && !bare.losses.is_empty()
         && bare.losses.iter().all(|(_, field)| field.is_none())
@@ -442,8 +447,10 @@ fn drop_case_eight_carets(w: &mut Writer<'_>, group: Arr<'_>) {
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
         if w.case_eight_links.contains(&id(node))
-            && ty(node) == "link"
-            && let Some(first) = children(node).first().filter(|n| ty(*n) == "text")
+            && kind(node) == NodeKind::Link
+            && let Some(first) = children(node)
+                .first()
+                .filter(|n| kind(*n) == NodeKind::Text)
             && let Some(offsets) = w.sp.escapes.get_mut(&id(first))
         {
             offsets.retain(|at| *at != 0);
@@ -455,7 +462,7 @@ fn drop_case_eight_carets(w: &mut Writer<'_>, group: Arr<'_>) {
 fn escape_comment_text<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>) {
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
-        if ty(node) == "text" {
+        if kind(node) == NodeKind::Text {
             let value = text(node).as_bytes();
             for (at, pair) in value.windows(2).enumerate() {
                 if pair == b"%%"
@@ -477,14 +484,14 @@ fn collapsed_reference_texts(group: Arr<'_>) -> HashSet<usize> {
     let mut texts = HashSet::new();
     let mut pending: Vec<_> = group.iter().map(|node| (node, false)).collect();
     while let Some((node, inside)) = pending.pop() {
-        if ty(node) == "text" {
+        if kind(node) == NodeKind::Text {
             if inside {
                 texts.insert(id(node));
             }
             continue;
         }
         let label = inside
-            || matches!(ty(node), "link" | "image")
+            || matches!(kind(node), NodeKind::Link | NodeKind::Image)
                 && matches!(
                     super::node::s(node, "refForm"),
                     Some("collapsed" | "shortcut")
@@ -543,7 +550,7 @@ fn repair_before_siblings<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
     }
 }
 
-fn collect_before_pairs<'t>(node: N<'t>, out: &mut Vec<(N<'t>, &'t str)>) {
+fn collect_before_pairs<'t>(node: N<'t>, out: &mut Vec<(N<'t>, NodeKind)>) {
     super::node::for_each_slot(node, false, &mut |slot, _, _| {
         let children: Vec<_> = slot.iter().collect();
         for (at, &child) in children.iter().enumerate() {
@@ -551,7 +558,7 @@ fn collect_before_pairs<'t>(node: N<'t>, out: &mut Vec<(N<'t>, &'t str)>) {
             if let Some(&following) = children.get(at + 1)
                 && let Some(last) = super::check::last_text(Some(child))
             {
-                out.push((last, ty(following)));
+                out.push((last, kind(following)));
             }
         }
     });
@@ -628,8 +635,8 @@ fn repair_bracket_content<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
         if matches!(
-            ty(node),
-            "link" | "span" | "inline_footnote" | "inline_extension"
+            kind(node),
+            NodeKind::Link | NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
         ) {
             let repairs = super::check::lone_brackets(w, check, node);
             for (text, at, _) in repairs {
@@ -744,7 +751,7 @@ fn quoted_openers(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
     let mut out = Vec::new();
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
-        if ty(node) == "text" {
+        if kind(node) == NodeKind::Text {
             let value = text(node).as_bytes();
             for (at, &byte) in value.iter().enumerate() {
                 if byte != b'{' {

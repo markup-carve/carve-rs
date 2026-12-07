@@ -1,9 +1,11 @@
 //! C2-W-088, C2-W-125 case six: the backtick kind of a block whose glued backtick lengthens a code span.
 
 use super::inline::code_span;
-use super::node::{N, children, has, is_break, s, text, ty};
+use super::node::{N, children, has, is_break, s, text};
 use super::state::Writer;
+use crate::ast::NodeKind;
 use crate::hash::AddrSet;
+use crate::write::node::kind;
 
 /// The bare spelling of a block's inline content, as the backtick runs of the parse see it.
 #[derive(Default)]
@@ -31,10 +33,10 @@ impl<'t> Bare<'t> {
         let mut rest = nodes.clone().skip(1);
         for node in nodes {
             let next = rest.next();
-            if ty(node) == "text" {
+            if kind(node) == NodeKind::Text {
                 self.add_text(node, before);
                 if text(node).ends_with('`')
-                    && next.is_some_and(|n| matches!(ty(n), "code" | "raw_inline"))
+                    && next.is_some_and(|n| matches!(kind(n), NodeKind::Code | NodeKind::RawInline))
                 {
                     self.glued = true;
                     self.glued_before = true;
@@ -45,7 +47,7 @@ impl<'t> Bare<'t> {
                 let start = self.text.len();
                 self.spans.push((start, start + spelled.len()));
                 self.add(spelled.as_bytes(), false);
-                if ty(node) == "raw_inline" {
+                if kind(node) == NodeKind::RawInline {
                     self.add(b"\x01", false);
                 }
             } else if is_break(Some(node)) {
@@ -62,7 +64,10 @@ impl<'t> Bare<'t> {
     fn add_text(&mut self, node: N<'t>, before: Option<N<'t>>) {
         if text(node).starts_with('`')
             && before.is_some_and(|b| {
-                matches!(ty(b), "code" | "literal_inline" | "math") && !has(b, "attrs")
+                matches!(
+                    kind(b),
+                    NodeKind::Code | NodeKind::LiteralInline | NodeKind::Math
+                ) && !has(b, "attrs")
             })
         {
             self.glued = true;
@@ -131,13 +136,13 @@ impl<'t> Bare<'t> {
 fn glued_anywhere<'t>(nodes: impl Iterator<Item = N<'t>> + Clone) -> bool {
     let mut before: Option<N<'t>> = None;
     for node in nodes {
-        if ty(node) == "text" {
+        if kind(node) == NodeKind::Text {
             let value = text(node);
             if value.starts_with('`') && before.is_some_and(|b| code_like(b).is_some()) {
                 return true;
             }
         } else if code_like(node).is_some() {
-            if before.is_some_and(|b| ty(b) == "text" && text(b).ends_with('`')) {
+            if before.is_some_and(|b| kind(b) == NodeKind::Text && text(b).ends_with('`')) {
                 return true;
             }
         } else if glued_anywhere(children(node).iter()) {
@@ -149,9 +154,12 @@ fn glued_anywhere<'t>(nodes: impl Iterator<Item = N<'t>> + Clone) -> bool {
 }
 
 fn code_like(node: N<'_>) -> Option<&str> {
-    matches!(ty(node), "code" | "literal_inline" | "math" | "raw_inline")
-        .then(|| s(node, "value"))
-        .flatten()
+    matches!(
+        kind(node),
+        NodeKind::Code | NodeKind::LiteralInline | NodeKind::Math | NodeKind::RawInline
+    )
+    .then(|| s(node, "value"))
+    .flatten()
 }
 
 /// C2-W-088, C2-W-125 case six: a backtick of text glued behind a code span lengthens its closing run. Where the bare

@@ -3,12 +3,11 @@
 //! equality of C2-A-161 (positions and the results of `data/ast-results.json`
 //! are not compared).
 
+use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, JsonTree, V};
 use serde_json::Value;
 use std::borrow::Cow;
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::OnceLock;
 
 #[path = "node_fields.rs"]
@@ -18,45 +17,6 @@ mod lists;
 #[path = "node_scalars.rs"]
 mod scalars;
 pub use fields::{has, marker, marker_start, task, task_mark, width};
-
-/// The tables keyed by node type: fixed spec data, so the default hasher's
-/// protection buys nothing.
-type TypeMap<V> = HashMap<String, V, BuildHasherDefault<TypeHasher>>;
-
-/// One multiply per eight bytes of a type name, as [`crate::hash::AddrHasher`] takes one per address.
-#[derive(Default, Clone, Copy)]
-struct TypeHasher(u64);
-
-impl TypeHasher {
-    const K: u64 = 0x9E37_79B9_7F4A_7C15;
-
-    fn mix(&mut self, word: u64) {
-        self.0 = (self.0 ^ word).wrapping_mul(Self::K);
-    }
-}
-
-impl Hasher for TypeHasher {
-    fn finish(&self) -> u64 {
-        self.0.rotate_left(26)
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            let mut word = [0u8; 8];
-            word.copy_from_slice(chunk);
-            self.mix(u64::from_le_bytes(word));
-        }
-        let rest = chunks.remainder();
-        if !rest.is_empty() {
-            let mut word = [0u8; 8];
-            word.get_mut(..rest.len())
-                .unwrap_or(&mut [])
-                .copy_from_slice(rest);
-            self.mix(u64::from_le_bytes(word) ^ (u64::try_from(rest.len()).unwrap_or(0) << 59));
-        }
-    }
-}
 
 pub type N<'t> = V<'t>;
 
@@ -74,8 +34,25 @@ pub fn ty<'t>(n: impl Into<V<'t>>) -> &'t str {
     }
 }
 
-pub fn is(n: Option<V<'_>>, t: &str) -> bool {
-    n.is_some_and(|n| ty(n) == t)
+/// The kind of `n`: a parsed node's own, else the one its `type` names.
+pub fn kind<'t>(n: impl Into<V<'t>>) -> NodeKind {
+    let n: V<'t> = n.into();
+    match n {
+        V::Node(node) => node.kind(),
+        V::Doc(_) => NodeKind::Document,
+        _ => NodeKind::from_name(ty(n)),
+    }
+}
+
+/// Whether `a` and `b` have one type; two unknown types compare by name.
+pub fn same_type<'t, 'u>(a: impl Into<V<'t>>, b: impl Into<V<'u>>) -> bool {
+    let (a, b): (V<'t>, V<'u>) = (a.into(), b.into());
+    let k = kind(a);
+    k == kind(b) && (k != NodeKind::Unknown || ty(a) == ty(b))
+}
+
+pub fn is(n: Option<V<'_>>, k: NodeKind) -> bool {
+    n.is_some_and(|n| kind(n) == k)
 }
 
 pub fn children<'t>(n: impl Into<V<'t>>) -> Arr<'t> {
@@ -93,7 +70,7 @@ pub fn children<'t>(n: impl Into<V<'t>>) -> Arr<'t> {
 /// C2-A-175: the inline content of `n` in written order; a ruby gives each base, then its annotation.
 pub fn written_inlines<'t>(n: impl Into<V<'t>>) -> Vec<V<'t>> {
     let n: V<'t> = n.into();
-    if ty(n) != "ruby" {
+    if kind(n) != NodeKind::Ruby {
         return children(n).iter().collect();
     }
     let mut out = Vec::new();
@@ -201,17 +178,20 @@ pub fn title<'t>(n: impl Into<V<'t>>) -> Option<Arr<'t>> {
 /// content (C2-B-120).
 pub fn outer_text<'t>(n: impl Into<V<'t>>) -> (Option<Arr<'t>>, Option<V<'t>>) {
     let n: V<'t> = n.into();
-    match ty(n) {
-        "div" | "admonition" | "directive" => (title(n), None),
-        "paragraph" | "block_quote" | "code_block" | "figure_group" | "include" | "table" => {
-            (None, caption(n))
-        }
+    match kind(n) {
+        NodeKind::Div | NodeKind::Admonition | NodeKind::Directive => (title(n), None),
+        NodeKind::Paragraph
+        | NodeKind::BlockQuote
+        | NodeKind::CodeBlock
+        | NodeKind::FigureGroup
+        | NodeKind::Include
+        | NodeKind::Table => (None, caption(n)),
         _ => (None, None),
     }
 }
 
 pub fn is_break(n: Option<V<'_>>) -> bool {
-    n.is_some_and(|n| matches!(ty(n), "soft_break" | "hard_break"))
+    n.is_some_and(|n| matches!(kind(n), NodeKind::SoftBreak | NodeKind::HardBreak))
 }
 
 pub fn attrs<'t>(n: impl Into<V<'t>>) -> Option<V<'t>> {
@@ -291,31 +271,86 @@ pub fn pointer<'t>(n: V<'t>, path: &str) -> Option<V<'t>> {
 }
 
 pub fn is_inline_parent<'t>(n: impl Into<V<'t>>) -> bool {
-    let n: V<'t> = n.into();
-    matches!(
-        ty(n),
-        "paragraph"
-            | "heading"
-            | "definition_term"
-            | "cell_paragraph"
-            | "line"
-            | "citation_definition"
-            | "emphasis"
-            | "strong"
-            | "underline"
-            | "strike"
-            | "highlight"
-            | "superscript"
-            | "subscript"
-            | "insert"
-            | "delete"
-            | "span"
-            | "link"
-            | "inline_footnote"
-            | "inline_extension"
-            | "leaf_extension"
-            | "small_caps"
-    )
+    // No wildcard: a node type added to the schema fails this match until it is classified.
+    match kind(n) {
+        NodeKind::Paragraph
+        | NodeKind::Heading
+        | NodeKind::DefinitionTerm
+        | NodeKind::CellParagraph
+        | NodeKind::Line
+        | NodeKind::CitationDefinition
+        | NodeKind::Emphasis
+        | NodeKind::Strong
+        | NodeKind::Underline
+        | NodeKind::Strike
+        | NodeKind::Highlight
+        | NodeKind::Superscript
+        | NodeKind::Subscript
+        | NodeKind::Insert
+        | NodeKind::Delete
+        | NodeKind::Span
+        | NodeKind::Link
+        | NodeKind::InlineFootnote
+        | NodeKind::InlineExtension
+        | NodeKind::LeafExtension
+        | NodeKind::SmallCaps => true,
+        NodeKind::Abbreviation
+        | NodeKind::AbbreviationDef
+        | NodeKind::Admonition
+        | NodeKind::Autolink
+        | NodeKind::BlockExtension
+        | NodeKind::BlockQuote
+        | NodeKind::Caption
+        | NodeKind::CaptionNumber
+        | NodeKind::Citation
+        | NodeKind::CitationGroup
+        | NodeKind::Code
+        | NodeKind::CodeBlock
+        | NodeKind::Comment
+        | NodeKind::CriticComment
+        | NodeKind::DefinitionDescription
+        | NodeKind::DefinitionList
+        | NodeKind::Directive
+        | NodeKind::Div
+        | NodeKind::Document
+        | NodeKind::FigureGroup
+        | NodeKind::Footnote
+        | NodeKind::FootnoteRef
+        | NodeKind::Frontmatter
+        | NodeKind::HardBreak
+        | NodeKind::Image
+        | NodeKind::Include
+        | NodeKind::LineBlock
+        | NodeKind::LinkReferenceDefinition
+        | NodeKind::List
+        | NodeKind::ListItem
+        | NodeKind::LiteralInline
+        | NodeKind::Math
+        | NodeKind::Mention
+        | NodeKind::NonBreakingSpace
+        | NodeKind::RawBlock
+        | NodeKind::RawInline
+        | NodeKind::Ruby
+        | NodeKind::RubyPair
+        | NodeKind::Section
+        | NodeKind::SmartPunctuation
+        | NodeKind::SnippetDefinition
+        | NodeKind::SnippetUse
+        | NodeKind::SoftBreak
+        | NodeKind::Symbol
+        | NodeKind::Table
+        | NodeKind::TableBody
+        | NodeKind::TableCell
+        | NodeKind::TableColumn
+        | NodeKind::TableFoot
+        | NodeKind::TableHead
+        | NodeKind::TableRow
+        | NodeKind::Tag
+        | NodeKind::Text
+        | NodeKind::ThematicBreak
+        | NodeKind::Xref
+        | NodeKind::Unknown => false,
+    }
 }
 
 /// The slot paths of a node type, and whether one of them is the `title` alone.
@@ -324,18 +359,29 @@ struct TypeSlots {
     title: bool,
 }
 
-fn slots_table() -> &'static TypeMap<TypeSlots> {
-    static SLOTS: OnceLock<TypeMap<TypeSlots>> = OnceLock::new();
+/// The table index of a schema node type named in the spec data; `None` for a name the schema lacks.
+fn known(name: &str) -> Option<usize> {
+    let k = NodeKind::from_name(name);
+    (k != NodeKind::Unknown).then_some(k as usize)
+}
+
+fn slots_table() -> &'static [Option<TypeSlots>] {
+    static SLOTS: OnceLock<Vec<Option<TypeSlots>>> = OnceLock::new();
     SLOTS.get_or_init(|| {
-        let mut out = TypeMap::default();
+        let mut out: Vec<Option<TypeSlots>> = (0..NodeKind::COUNT).map(|_| None).collect();
         for (name, slots) in crate::tables::NODE_SLOTS {
+            let Some(at) = known(name) else {
+                continue;
+            };
             let paths: Vec<Vec<String>> = slots
                 .iter()
                 .filter(|p| !p.starts_with("metadata."))
                 .map(|p| p.split('.').map(str::to_string).collect())
                 .collect();
             let title = paths.iter().any(|p| is_step(p, "title"));
-            out.insert((*name).to_string(), TypeSlots { paths, title });
+            if let Some(slot) = out.get_mut(at) {
+                *slot = Some(TypeSlots { paths, title });
+            }
         }
         out
     })
@@ -397,14 +443,16 @@ fn is_step(path: &[String], name: &str) -> bool {
 }
 
 /// The slot paths of a node type, split at their dots, without the metadata slots.
-pub fn slot_paths(ty: &str) -> &'static [Vec<String>] {
-    slots_table()
-        .get(ty)
-        .map_or(&[], |slots| slots.paths.as_slice())
+pub fn slot_paths(k: NodeKind) -> &'static [Vec<String>] {
+    type_slots(k).map_or(&[], |slots| slots.paths.as_slice())
+}
+
+fn type_slots(k: NodeKind) -> Option<&'static TypeSlots> {
+    slots_table().get(k as usize)?.as_ref()
 }
 
 pub fn for_each_slot<'t>(n: V<'t>, source_order: bool, f: &mut dyn FnMut(Arr<'t>, &str, bool)) {
-    let Some(slots) = slots_table().get(ty(n)) else {
+    let Some(slots) = type_slots(kind(n)) else {
         return;
     };
     if source_order
@@ -440,18 +488,22 @@ pub fn descendants<'t>(n: V<'t>, out: &mut Vec<V<'t>>) {
 }
 
 pub type Fields = Vec<(String, Option<String>)>;
-type Results = TypeMap<Fields>;
 
-fn results() -> &'static Results {
-    static RESULTS: OnceLock<Results> = OnceLock::new();
+fn results_table() -> &'static [Option<Fields>] {
+    static RESULTS: OnceLock<Vec<Option<Fields>>> = OnceLock::new();
     RESULTS.get_or_init(|| {
-        let mut out = TypeMap::default();
+        let mut out: Vec<Option<Fields>> = (0..NodeKind::COUNT).map(|_| None).collect();
         for (name, fields) in crate::tables::NODE_RESULTS {
+            let Some(at) = known(name) else {
+                continue;
+            };
             let fields = fields
                 .iter()
                 .map(|(field, when)| ((*field).to_string(), when.map(str::to_string)))
                 .collect();
-            out.insert((*name).to_string(), fields);
+            if let Some(slot) = out.get_mut(at) {
+                *slot = Some(fields);
+            }
         }
         out
     })
@@ -459,11 +511,12 @@ fn results() -> &'static Results {
 
 /// The result fields of the node's type, `None` for a node without a known type.
 pub fn result_fields(node: V<'_>) -> Option<&'static Fields> {
-    let name = match node {
-        V::Node(n) => n.type_name(),
-        _ => node.get("type").and_then(V::as_str)?,
-    };
-    results().get(name)
+    results(kind(node))
+}
+
+/// The result fields of a node type.
+pub fn results(k: NodeKind) -> Option<&'static Fields> {
+    results_table().get(k as usize)?.as_ref()
 }
 
 /// C2-A-162: positions and resolution results are not compared. `fields` is
@@ -533,7 +586,7 @@ pub fn holds_atom_attributes(n: V<'_>) -> bool {
         if !v.is_object() {
             continue;
         }
-        if super::inline::NO_HOSTS.contains(&ty(v))
+        if super::inline::NO_HOSTS.contains(&kind(v))
             && ["attrs", "lang", "dir"].iter().any(|f| v.get(f).is_some())
         {
             return true;
@@ -555,7 +608,7 @@ fn strip_atom_attributes(v: &mut Value) {
         Value::Object(m) => {
             if m.get("type")
                 .and_then(Value::as_str)
-                .is_some_and(|t| super::inline::NO_HOSTS.contains(&t))
+                .is_some_and(|t| super::inline::NO_HOSTS.contains(&NodeKind::from_name(t)))
             {
                 for field in ["attrs", "lang", "dir"] {
                     m.remove(field);
@@ -601,13 +654,16 @@ fn strip_data(v: &mut Value, identity_v1: bool) {
 /// The line endings an inline node spells: its breaks and the newlines of the values below it, as [`plain_text`]
 /// writes them.
 pub fn newlines(n: V<'_>) -> usize {
-    match ty(n) {
-        "text" | "code" | "literal_inline" | "math" | "raw_inline" | "smart_punctuation" => {
-            s(n, "value")
-                .or_else(|| s(n, "text"))
-                .map_or(0, |v| v.bytes().filter(|&b| b == b'\n').count())
-        }
-        "soft_break" | "hard_break" => 1,
+    match kind(n) {
+        NodeKind::Text
+        | NodeKind::Code
+        | NodeKind::LiteralInline
+        | NodeKind::Math
+        | NodeKind::RawInline
+        | NodeKind::SmartPunctuation => s(n, "value")
+            .or_else(|| s(n, "text"))
+            .map_or(0, |v| v.bytes().filter(|&b| b == b'\n').count()),
+        NodeKind::SoftBreak | NodeKind::HardBreak => 1,
         _ => children(n).iter().map(newlines).sum(),
     }
 }
@@ -616,12 +672,17 @@ pub fn newlines(n: V<'_>) -> usize {
 pub fn plain_text(nodes: Arr<'_>) -> String {
     let mut out = String::new();
     for n in nodes {
-        match ty(n) {
-            "text" | "code" | "literal_inline" | "math" | "raw_inline" | "smart_punctuation" => {
+        match kind(n) {
+            NodeKind::Text
+            | NodeKind::Code
+            | NodeKind::LiteralInline
+            | NodeKind::Math
+            | NodeKind::RawInline
+            | NodeKind::SmartPunctuation => {
                 out.push_str(s(n, "value").or_else(|| s(n, "text")).unwrap_or(""));
             }
-            "soft_break" | "hard_break" => out.push('\n'),
-            "non_breaking_space" => out.push('\u{a0}'),
+            NodeKind::SoftBreak | NodeKind::HardBreak => out.push('\n'),
+            NodeKind::NonBreakingSpace => out.push('\u{a0}'),
             _ => out.push_str(&plain_text(children(n))),
         }
     }
@@ -705,7 +766,7 @@ fn index_at(segments: &[&str], at: usize) -> Option<usize> {
 
 /// [`descend`] in a JSON value without a walk of every slot; `None` where a slot path has a wildcard.
 fn descend_json<'t, J: JsonTree>(node: &'t J, segments: &[&str]) -> Option<Option<(V<'t>, usize)>> {
-    for p in slot_paths(ty(node.view())) {
+    for p in slot_paths(kind(node.view())) {
         if p.iter().any(|part| part == "*") {
             return None;
         }

@@ -3,10 +3,12 @@
 //! run of text, as the parser reads them.
 
 use super::blocks::uses_hard_break_opener;
-use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, s, text, ty};
+use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, s, text};
 use super::state::Writer;
+use crate::ast::NodeKind;
 use crate::hash::AddrMap;
 use crate::view::Arr;
+use crate::write::node::kind;
 
 /// What stands on either side of a run of text.
 #[derive(Clone, Copy, PartialEq)]
@@ -84,8 +86,8 @@ impl<'t> KindBlocks<'t> {
             }
             // C2-W-080: below a hard-break opener and in a line block a hard break is the bare line ending.
             let bare = bare
-                || ty(node) == "line_block"
-                || (ty(node) == "div" && uses_hard_break_opener(w, node));
+                || kind(node) == NodeKind::LineBlock
+                || (kind(node) == NodeKind::Div && uses_hard_break_opener(w, node));
             pending.extend(children(node).iter().map(|n| (n, bare)));
         }
         blocks
@@ -220,7 +222,7 @@ impl<'t> KindBlocks<'t> {
 fn has_reference<'t>(nodes: impl IntoIterator<Item = N<'t>>) -> bool {
     let mut pending: Vec<N<'t>> = nodes.into_iter().collect();
     while let Some(node) = pending.pop() {
-        if matches!(ty(node), "link" | "image") && has(node, "key") {
+        if matches!(kind(node), NodeKind::Link | NodeKind::Image) && has(node, "key") {
             return true;
         }
         pending.extend(children(node).iter());
@@ -240,7 +242,7 @@ fn collect<'t>(
     for node in nodes {
         let after_dash = prev.is_some_and(is_dash);
         prev = Some(node);
-        if ty(node) == "text" {
+        if kind(node) == NodeKind::Text {
             match runs.last_mut().filter(|_| *joined) {
                 Some(run) => {
                     run.nodes.push((node, run.text.len()));
@@ -261,13 +263,13 @@ fn collect<'t>(
         }
         let at = if is_break(Some(node)) {
             Edge::Line
-        } else if ty(node) == "non_breaking_space" {
+        } else if kind(node) == NodeKind::NonBreakingSpace {
             Edge::Space
         } else {
             Edge::Markup
         };
         if *joined && let Some(run) = runs.last_mut() {
-            run.after = if ty(node) == "hard_break" && !bare_breaks {
+            run.after = if kind(node) == NodeKind::HardBreak && !bare_breaks {
                 Edge::Backslash
             } else {
                 at
@@ -291,34 +293,39 @@ fn collect<'t>(
 
 /// The first character a node is written with, where its form does not change it.
 fn opening_char(node: N<'_>) -> Option<char> {
-    match ty(node) {
-        "underline" | "strike" | "highlight" | "superscript" | "subscript" | "insert"
-        | "delete" => Some('{'),
-        "span" | "link" | "footnote_ref" => Some('['),
-        "code" => Some('`'),
+    match kind(node) {
+        NodeKind::Underline
+        | NodeKind::Strike
+        | NodeKind::Highlight
+        | NodeKind::Superscript
+        | NodeKind::Subscript
+        | NodeKind::Insert
+        | NodeKind::Delete => Some('{'),
+        NodeKind::Span | NodeKind::Link | NodeKind::FootnoteRef => Some('['),
+        NodeKind::Code => Some('`'),
         _ => None,
     }
 }
 
 /// The first character of the closer of a node, the same in its bare and braced forms.
 fn closing_char(node: N<'_>) -> Option<char> {
-    Some(match ty(node) {
-        "emphasis" => '/',
-        "strong" => '*',
-        "underline" => '_',
-        "strike" => '~',
-        "highlight" => '=',
-        "superscript" => '^',
-        "subscript" => ',',
-        "insert" => '+',
-        "delete" => '-',
-        "span" | "link" | "inline_footnote" => ']',
+    Some(match kind(node) {
+        NodeKind::Emphasis => '/',
+        NodeKind::Strong => '*',
+        NodeKind::Underline => '_',
+        NodeKind::Strike => '~',
+        NodeKind::Highlight => '=',
+        NodeKind::Superscript => '^',
+        NodeKind::Subscript => ',',
+        NodeKind::Insert => '+',
+        NodeKind::Delete => '-',
+        NodeKind::Span | NodeKind::Link | NodeKind::InlineFootnote => ']',
         _ => return None,
     })
 }
 
 fn is_dash(node: N<'_>) -> bool {
-    ty(node) == "smart_punctuation"
+    kind(node) == NodeKind::SmartPunctuation
         && s(node, "source").is_some_and(|src| !src.is_empty() && src.bytes().all(|b| b == b'-'))
 }
 

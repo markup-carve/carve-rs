@@ -1,7 +1,9 @@
 //! A readback certificate for a forest of nested spans with literal brackets.
 
+use crate::ast::NodeKind;
 use crate::ast::{Attrs, Node};
 use crate::view::{Arr, JsonTree, V};
+use crate::write::node::kind;
 use std::collections::HashSet;
 
 /// Every text leaf is `[ ` inside a span. Escaping that bracket prevents a
@@ -36,27 +38,11 @@ pub(super) fn bracket_texts(group: Arr<'_>) -> Vec<V<'_>> {
     if spans == 0 { Vec::new() } else { texts }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ForestKind {
-    Paragraph,
-    Span,
-    Text,
-}
-
-fn imported_kind(node: V<'_>) -> Option<ForestKind> {
-    match node.get("type")?.as_str()? {
-        "paragraph" => Some(ForestKind::Paragraph),
-        "span" => Some(ForestKind::Span),
-        "text" => Some(ForestKind::Text),
-        _ => None,
-    }
-}
-
 fn imported_bracket_texts(group: Arr<'_>) -> Vec<V<'_>> {
     let Some(paragraph) = group.single() else {
         return Vec::new();
     };
-    if imported_kind(paragraph) != Some(ForestKind::Paragraph)
+    if kind(paragraph) != NodeKind::Paragraph
         || !allowed_fields(paragraph, &["type", "children", "pos"])
     {
         return Vec::new();
@@ -68,8 +54,8 @@ fn imported_bracket_texts(group: Arr<'_>) -> Vec<V<'_>> {
     let mut texts = Vec::new();
     let mut spans = 0;
     while let Some((node, inside)) = pending.pop() {
-        match imported_kind(node) {
-            Some(ForestKind::Span)
+        match kind(node) {
+            NodeKind::Span
                 if allowed_fields(node, &["type", "attrs", "children", "pos"])
                     && node.get("attrs").is_some_and(safe_imported_attrs) =>
             {
@@ -79,7 +65,7 @@ fn imported_bracket_texts(group: Arr<'_>) -> Vec<V<'_>> {
                 spans += 1;
                 pending.extend(children.iter().map(|child| (child, true)));
             }
-            Some(ForestKind::Text)
+            NodeKind::Text
                 if inside
                     && allowed_fields(node, &["type", "value", "pos"])
                     && node.get("value").and_then(V::as_str) == Some("[ ") =>

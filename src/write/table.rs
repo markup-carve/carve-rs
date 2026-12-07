@@ -3,19 +3,21 @@
 
 use super::attrs::{BlockParts, brace_block, longest_bare_run, plain_block};
 use super::inline::{IN_CELL, TICKED_CELL, line_comment_text, refs, write_inlines};
-use super::node::{N, children, has, id, int, list, s, text, ty, width};
+use super::node::{N, children, has, id, int, list, s, text, width};
 use super::state::{Writer, emit, lose, lose_key};
 use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WIDE};
+use crate::ast::NodeKind;
 use crate::block::table::separators;
 use crate::view::{Arr, V};
+use crate::write::node::kind;
 
 const MIN_RUN: usize = 3;
 
-fn rows_of<'t>(table: V<'t>, kind: &str) -> Vec<V<'t>> {
+fn rows_of(table: V<'_>, group: NodeKind) -> Vec<V<'_>> {
     children(table)
         .iter()
-        .filter(|g| ty(g) == kind)
-        .flat_map(|g| children(g).iter().filter(|r| ty(r) == "table_row"))
+        .filter(|g| kind(g) == group)
+        .flat_map(|g| children(g).iter().filter(|r| kind(r) == NodeKind::TableRow))
         .collect()
 }
 
@@ -74,7 +76,7 @@ fn column_list(table: V<'_>, field: &str) -> Option<String> {
 }
 
 fn is_header_row(row: V<'_>) -> bool {
-    ty(row) == "table_row"
+    kind(row) == NodeKind::TableRow
         && children(row).iter().any(|c| super::node::flag(c, "header"))
         && children(row)
             .iter()
@@ -84,7 +86,7 @@ fn is_header_row(row: V<'_>) -> bool {
 fn leading_header_rows(body: V<'_>) -> usize {
     children(body)
         .iter()
-        .filter(|r| ty(r) == "table_row")
+        .filter(|r| kind(r) == NodeKind::TableRow)
         .take_while(|r| is_header_row(*r))
         .count()
 }
@@ -92,14 +94,14 @@ fn leading_header_rows(body: V<'_>) -> usize {
 fn bodies_of(table: V<'_>) -> Vec<V<'_>> {
     children(table)
         .iter()
-        .filter(|g| ty(g) == "table_body")
+        .filter(|g| kind(g) == NodeKind::TableBody)
         .collect()
 }
 
 fn partitioned(bodies: &[V<'_>]) -> bool {
     bodies.len() > 1
         || bodies.iter().any(|b| {
-            !children(b).iter().any(|r| ty(r) == "table_row")
+            !children(b).iter().any(|r| kind(r) == NodeKind::TableRow)
                 || leading_header_rows(*b) > 0
                 || has(b, "rowHeadColumns")
         })
@@ -113,8 +115,8 @@ fn is_head_row(row: V<'_>) -> bool {
 }
 
 fn head_ends_above_foot(table: V<'_>) -> bool {
-    let head = rows_of(table, "table_head");
-    let foot = rows_of(table, "table_foot");
+    let head = rows_of(table, NodeKind::TableHead);
+    let foot = rows_of(table, NodeKind::TableFoot);
     head.iter().all(|r| is_head_row(*r)) && foot.first().is_some_and(|r| is_header_row(*r))
 }
 
@@ -144,7 +146,8 @@ fn body_keys_unspellable(table: V<'_>) -> bool {
     keeps_body_key(table)
         && (bodies.len() > 1
             || bodies.iter().any(|b| {
-                !children(b).iter().any(|r| ty(r) == "table_row") || has(b, "rowHeadColumns")
+                !children(b).iter().any(|r| kind(r) == NodeKind::TableRow)
+                    || has(b, "rowHeadColumns")
             }))
 }
 
@@ -170,20 +173,22 @@ fn written_head(table: V<'_>) -> usize {
     let strip = makes_body_keys(table) && partitioned(&bodies_of(table));
     let (mut head, mut total, mut open) = (0, 0, true);
     for group in children(table) {
-        let kind = ty(group);
-        if kind == "comment" {
+        let group_kind = kind(group);
+        if group_kind == NodeKind::Comment {
             continue;
         }
-        let bare = if strip && kind == "table_body" {
+        let bare = if strip && group_kind == NodeKind::TableBody {
             leading_header_rows(group)
         } else {
             0
         };
-        let rows = children(group).iter().filter(|r| ty(r) == "table_row");
+        let rows = children(group)
+            .iter()
+            .filter(|r| kind(r) == NodeKind::TableRow);
         for (at, row) in rows.enumerate() {
             total += 1;
             // A mark in the head is written with a header mark (C2-W-063).
-            let reads = if kind == "table_head" {
+            let reads = if group_kind == NodeKind::TableHead {
                 !children(row).is_empty() && is_head_row(row)
             } else {
                 at >= bare && is_header_row(row)
@@ -192,7 +197,7 @@ fn written_head(table: V<'_>) -> usize {
             head += usize::from(open);
         }
     }
-    let foot = rows_of(table, "table_foot").len();
+    let foot = rows_of(table, NodeKind::TableFoot).len();
     if foot > 0 && foot <= total && writes_no_body(table) {
         head = head.min(total - foot);
     }
@@ -202,7 +207,7 @@ fn written_head(table: V<'_>) -> usize {
 /// C2-W-066: a pipe table writes `header-rows` wherever the written rows and keys give another
 /// head without it.
 fn pipe_header_rows(table: V<'_>) -> Option<usize> {
-    let head = rows_of(table, "table_head").len();
+    let head = rows_of(table, NodeKind::TableHead).len();
     (written_head(table) != head).then_some(head)
 }
 
@@ -226,7 +231,14 @@ fn body_keys(table: V<'_>) -> Vec<(String, String)> {
     let data: Vec<String> = bodies
         .iter()
         .zip(&header)
-        .map(|(b, h)| (children(b).iter().filter(|r| ty(r) == "table_row").count() - h).to_string())
+        .map(|(b, h)| {
+            (children(b)
+                .iter()
+                .filter(|r| kind(r) == NodeKind::TableRow)
+                .count()
+                - h)
+                .to_string()
+        })
         .collect();
     let mut keys = vec![("body-rows".to_string(), data.join(","))];
     if header.iter().any(|&h| h > 0) {
@@ -260,7 +272,7 @@ fn table_keys(
         }
     }
     let widths = column_list(table, "width");
-    let foot = rows_of(table, "table_foot").len();
+    let foot = rows_of(table, NodeKind::TableFoot).len();
     if let Some(a) = aligns {
         keys.push(("aligns".into(), a));
     }
@@ -449,7 +461,7 @@ fn written_cell<'t>(
         && children(cell)
             .first()
             .and_then(|block| children(block).last())
-            .is_some_and(|last| ty(last) == "hard_break")
+            .is_some_and(|last| kind(last) == NodeKind::HardBreak)
         && w.fact(cell)
             .and_then(|f| f.wraps.as_ref())
             .is_some_and(|wraps| wraps.first().is_some_and(|wrap| wrap.offset == 0))
@@ -661,18 +673,18 @@ fn table_entries<'t>(w: &mut Writer<'t>, table: N<'t>, flags: u32) -> Vec<Entry<
     let mut entries = Vec::new();
     let split = makes_body_keys(table) && partitioned(&bodies_of(table));
     for group in children(table) {
-        if ty(group) == "comment" {
+        if kind(group) == NodeKind::Comment {
             entries.push(Entry::Comment(group));
             continue;
         }
-        let head = ty(group) == "table_head";
-        let mut bare = if split && ty(group) == "table_body" {
+        let head = kind(group) == NodeKind::TableHead;
+        let mut bare = if split && kind(group) == NodeKind::TableBody {
             leading_header_rows(group)
         } else {
             0
         };
         for row in children(group) {
-            if ty(row) == "table_row" {
+            if kind(row) == NodeKind::TableRow {
                 let is_bare = bare > 0;
                 bare = bare.saturating_sub(1);
                 entries.push(Entry::Row(written_row(w, row, flags, head, is_bare)));
@@ -686,7 +698,10 @@ fn table_entries<'t>(w: &mut Writer<'t>, table: N<'t>, flags: u32) -> Vec<Entry<
 
 fn ends_with_group_comment(table: V<'_>) -> bool {
     children(table).last().is_some_and(|g| {
-        ty(g) != "comment" && children(g).last().is_some_and(|r| ty(r) == "comment")
+        kind(g) != NodeKind::Comment
+            && children(g)
+                .last()
+                .is_some_and(|r| kind(r) == NodeKind::Comment)
     })
 }
 
@@ -778,7 +793,7 @@ fn is_plain_cell(cell: V<'_>, header: bool) -> bool {
     let Some(block) = children(cell).single() else {
         return false;
     };
-    if ty(block) != "cell_paragraph" {
+    if kind(block) != NodeKind::CellParagraph {
         return false;
     }
     let kids = children(block);
@@ -786,7 +801,7 @@ fn is_plain_cell(cell: V<'_>, header: bool) -> bool {
         0 => true,
         1 => kids
             .first()
-            .is_some_and(|first| ty(first) == "text" && !has(first, "attrs")),
+            .is_some_and(|first| kind(first) == NodeKind::Text && !has(first, "attrs")),
         _ => false,
     }
 }
@@ -812,10 +827,10 @@ fn delimited_shape(table: V<'_>) -> Option<(usize, bool)> {
 /// `body-header-rows` spells (C2-B-230). `header-rows`, `body-rows` and `footer-rows` spell the
 /// head, the bodies and one foot in this order (C2-B-227); `seen` counts each.
 fn delimited_group(group: V<'_>, seen: &mut [usize; 3]) -> Option<Option<bool>> {
-    let (slot, fixed) = match ty(group) {
-        "table_head" if seen[1] == 0 && seen[2] == 0 => (0, Some(true)),
-        "table_body" if seen[2] == 0 => (1, None),
-        "table_foot"
+    let (slot, fixed) = match kind(group) {
+        NodeKind::TableHead if seen[1] == 0 && seen[2] == 0 => (0, Some(true)),
+        NodeKind::TableBody if seen[2] == 0 => (1, None),
+        NodeKind::TableFoot
             if seen[2] == 0
                 && !children(group).is_empty()
                 && !has(group, "attrs")
@@ -831,7 +846,7 @@ fn delimited_group(group: V<'_>, seen: &mut [usize; 3]) -> Option<Option<bool>> 
 
 /// Whether a plain `row` needs the delimited form, or `None` where that form cannot hold it.
 fn delimited_row(row: V<'_>, fixed: Option<bool>, leading: &mut bool) -> Option<bool> {
-    if ty(row) != "table_row" || has(row, "attrs") {
+    if kind(row) != NodeKind::TableRow || has(row, "attrs") {
         return None;
     }
     let cells = children(row);
@@ -866,8 +881,10 @@ fn cell_needs_delimited(cell: V<'_>) -> bool {
 }
 
 fn header_rows(w: &Writer<'_>, table: V<'_>) -> Option<usize> {
-    let head = rows_of(table, "table_head").len();
-    let all = head + rows_of(table, "table_body").len() + rows_of(table, "table_foot").len();
+    let head = rows_of(table, NodeKind::TableHead).len();
+    let all = head
+        + rows_of(table, NodeKind::TableBody).len()
+        + rows_of(table, NodeKind::TableFoot).len();
     let first = usize::from(all != 0);
     if head != first {
         return Some(head);
@@ -911,11 +928,11 @@ fn delimited_cell(cell: V<'_>, separator: &str) -> String {
 fn delimited_body(table: V<'_>, separator: &str) -> Vec<String> {
     let mut body = Vec::new();
     for group in children(table) {
-        if ty(group) == "comment" {
+        if kind(group) == NodeKind::Comment {
             continue;
         }
         for row in children(group) {
-            body.push(if ty(row) == "table_row" {
+            body.push(if kind(row) == NodeKind::TableRow {
                 children(row)
                     .iter()
                     .map(|c| delimited_cell(c, separator))
@@ -930,9 +947,9 @@ fn delimited_body(table: V<'_>, separator: &str) -> Vec<String> {
     let one_cell = children(table)
         .iter()
         .rev()
-        .take_while(|g| ty(g) != "comment")
+        .take_while(|g| kind(g) != NodeKind::Comment)
         .find_map(|g| children(g).last())
-        .is_some_and(|r| ty(r) == "table_row" && children(r).len() == 1);
+        .is_some_and(|r| kind(r) == NodeKind::TableRow && children(r).len() == 1);
     if body.last().is_some_and(String::is_empty)
         && one_cell
         && let Some(last) = body.last_mut()

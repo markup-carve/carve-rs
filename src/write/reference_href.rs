@@ -1,10 +1,12 @@
 //! C2-B-085, C2-I-084, C2-W-117: a supplied keyed link must reread with its href.
 
-use super::node::{self, N, children, id, s, ty};
+use super::node::{self, N, children, id, s};
 use super::state::{Writer, lose_href};
+use crate::ast::NodeKind;
 use crate::chars::fold_label;
 use crate::options::HeadingIds;
 use crate::view::V;
+use crate::write::node::kind;
 use std::collections::{HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
 
@@ -14,7 +16,7 @@ type Headings = HashMap<String, Option<String>>;
 fn first_definitions(doc: N<'_>) -> Targets {
     let mut first = Targets::new();
     for child in children(doc) {
-        if ty(child) == "link_reference_definition"
+        if kind(child) == NodeKind::LinkReferenceDefinition
             && let (Some(key), Some(href)) = (s(child, "key"), s(child, "href"))
         {
             first
@@ -33,9 +35,9 @@ fn simple_headings(doc: N<'_>, source: &str, w: &Writer<'_>) -> Option<Headings>
     let mut found = Headings::new();
     let mut seen = HashSet::new();
     for child in children(doc) {
-        match ty(child) {
-            "paragraph" | "link_reference_definition" => {}
-            "heading" => {
+        match kind(child) {
+            NodeKind::Paragraph | NodeKind::LinkReferenceDefinition => {}
+            NodeKind::Heading => {
                 let plain = node::plain_text(children(child));
                 let id = s(child, "generatedId")?;
                 if node::attrs(child)
@@ -76,17 +78,17 @@ impl<'t> HeadingWalk<'t> {
     fn scan(&mut self, root: N<'t>) {
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
-            match ty(node) {
-                "footnote" | "snippet_definition" => continue,
-                "footnote_ref" => {
+            match kind(node) {
+                NodeKind::Footnote | NodeKind::SnippetDefinition => continue,
+                NodeKind::FootnoteRef => {
                     self.queue(s(node, "key").and_then(|key| self.definitions.get(key).copied()));
                     continue;
                 }
-                "inline_footnote" => {
+                NodeKind::InlineFootnote => {
                     self.queue(Some(node));
                     continue;
                 }
-                "heading" => {
+                NodeKind::Heading => {
                     let key: String = fold_label(&node::plain_text(children(node)))
                         .nfc()
                         .collect();
@@ -122,7 +124,7 @@ fn written_headings(doc: N<'_>) -> Headings {
         seen: HashSet::new(),
     };
     for child in children(doc) {
-        if ty(child) == "footnote"
+        if kind(child) == NodeKind::Footnote
             && let Some(key) = s(child, "key")
         {
             walk.definitions.entry(key.to_string()).or_insert(child);
@@ -184,9 +186,9 @@ pub(super) fn report<'t>(
     if w.keyed_link_hrefs.is_empty() {
         return;
     }
-    let lost_definition = children(doc)
-        .iter()
-        .any(|child| ty(child) == "link_reference_definition" && w.sp.lost.contains(&id(child)));
+    let lost_definition = children(doc).iter().any(|child| {
+        kind(child) == NodeKind::LinkReferenceDefinition && w.sp.lost.contains(&id(child))
+    });
     let written = lost_definition
         .then(|| super::parse_plain(source))
         .flatten();
@@ -219,7 +221,9 @@ pub(super) fn report<'t>(
     }
     let mut pending = vec![doc];
     while let Some(node) = pending.pop() {
-        if ty(node) == "link" && href_lost(node, &first, &headings, external_keys, arena.as_ref()) {
+        if kind(node) == NodeKind::Link
+            && href_lost(node, &first, &headings, external_keys, arena.as_ref())
+        {
             lose_href(w, node);
         }
         node::for_each_slot(node, false, &mut |slot, _, _| {

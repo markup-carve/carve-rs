@@ -5,6 +5,7 @@
 
 use super::facts::Entry;
 use super::node::slot_paths;
+use crate::ast::NodeKind;
 use crate::view::JsonTree;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -86,7 +87,7 @@ pub(super) fn has_spaced_text(value: &Value) -> bool {
 pub(super) fn has_trim_target<J: JsonTree>(node: &J) -> bool {
     let kind = kind(node);
     let holder = LINE_HOLDERS.contains(&kind);
-    slot_paths(kind).iter().any(|path| {
+    slot_paths(NodeKind::from_name(kind)).iter().any(|path| {
         let children = matches!(path.as_slice(), [only] if only == "children");
         has_trim_target_path(node, path, holder && children)
     })
@@ -136,7 +137,7 @@ struct Run<'a> {
 fn trim_node(node: &mut Value, at: &str, run: &mut Run<'_>) {
     let kind = ty(node).to_string();
     let holder = LINE_HOLDERS.contains(&kind.as_str());
-    for path in slot_paths(&kind) {
+    for path in slot_paths(NodeKind::from_name(&kind)) {
         let children = matches!(path.as_slice(), [only] if only == "children");
         if kind == "table" && children {
             trim_cells(node, path, at, run);
@@ -176,7 +177,7 @@ fn trim_path(v: &mut Value, parts: &[String], at: &str, line_end: bool, run: &mu
     let Some((first, rest)) = parts.split_first() else {
         if v.is_array() {
             trim_list(v, at, line_end, run);
-        } else if v.get("type").is_some() && ty(v) != "text" {
+        } else if v.get("type").is_some() && NodeKind::from_name(ty(v)) != NodeKind::Text {
             trim_node(v, at, run);
         }
         return;
@@ -233,7 +234,7 @@ fn trim_list(list: &mut Value, at: &str, line_end: bool, run: &mut Run<'_>) {
         let Some(item) = items.get_mut(i) else {
             continue;
         };
-        if ty(item) != "text" {
+        if NodeKind::from_name(ty(item)) != NodeKind::Text {
             trim_node(item, &format!("{at}/{i}"), run);
             continue;
         }

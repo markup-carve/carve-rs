@@ -3,8 +3,10 @@
 //! The writer writes a copy of the tree with the marks added; a loss path is mapped back to the
 //! supplied tree, and an added mark reports at its covering cell.
 
-use super::node::{has, list as node_list, s, ty};
+use super::node::{has, list as node_list, s};
+use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::node::kind;
 use serde_json::{Value, json};
 
 /// The copy of the tree with the marks, and how its rows map back to the supplied ones.
@@ -61,14 +63,14 @@ fn groups(table: V<'_>) -> impl Iterator<Item = (usize, V<'_>)> {
     list(table)
         .iter()
         .enumerate()
-        .filter(|(_, g)| ty(*g) != "comment")
+        .filter(|(_, g)| kind(*g) != NodeKind::Comment)
 }
 
 fn rows(group: V<'_>) -> impl Iterator<Item = (usize, V<'_>)> {
     list(group)
         .iter()
         .enumerate()
-        .filter(|(_, r)| ty(*r) == "table_row")
+        .filter(|(_, r)| kind(*r) == NodeKind::TableRow)
 }
 
 fn cells(row: V<'_>) -> Arr<'_> {
@@ -192,7 +194,7 @@ impl GroupMarks {
 
 /// A table below a cell or a caption is written as text (`flatten.rs`), so it takes no marks.
 fn is_slot(node: V<'_>) -> bool {
-    matches!(node.ty().as_str(), Some("table_cell" | "caption"))
+    matches!(kind(node), NodeKind::TableCell | NodeKind::Caption)
 }
 
 fn mark_tables(
@@ -286,7 +288,7 @@ pub(crate) fn table_slots(table: V<'_>) -> (Vec<PlacedRow>, Vec<String>) {
 /// decides, read off the tree without copying it. A parsed tree holds its marks, so its copy would
 /// change nothing (carve#6485).
 fn needs_marks(node: V<'_>) -> bool {
-    if node.ty().as_str() == Some("table") && has_counts(node) && table_needs_marks(node) {
+    if kind(node) == NodeKind::Table && has_counts(node) && table_needs_marks(node) {
         return true;
     }
     if let Some(items) = node.as_array() {
@@ -369,7 +371,7 @@ fn has_any_counts(node: V<'_>) -> bool {
         return false;
     }
     let counted = |field| node.get(field).and_then(V::as_i64).unwrap_or(1) > 1;
-    if ty(node) == "table_cell" && (counted("colspan") || counted("rowspan")) {
+    if kind(node) == NodeKind::TableCell && (counted("colspan") || counted("rowspan")) {
         return true;
     }
     let mut found = false;

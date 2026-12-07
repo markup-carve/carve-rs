@@ -2,8 +2,10 @@
 //! (carve-js `markerFieldLosses`). A term's line is read as attributes of its list, so the loss belongs to the term.
 use super::node::{caption, children, for_each_slot, has, id, is_inline_parent, ty};
 use super::state::{Loss, Writer};
+use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::V;
+use crate::write::node::kind;
 
 const FIELDS: [&str; 3] = ["attrs", "lang", "dir"];
 
@@ -30,16 +32,16 @@ fn find(doc: V<'_>) -> (Vec<V<'_>>, AddrSet<usize>) {
     let mut moved_lists = AddrSet::default();
     let mut pending = vec![doc];
     while let Some(node) = pending.pop() {
-        match ty(node) {
+        match kind(node) {
             // The children of an expanded include are not written; its caption is.
-            "include" => {
+            NodeKind::Include => {
                 pending.extend(caption(node));
                 continue;
             }
-            "definition_list" if !has(node, "attrs") && has_term_attrs(node) => {
+            NodeKind::DefinitionList if !has(node, "attrs") && has_term_attrs(node) => {
                 moved_lists.insert(id(node));
             }
-            kind if is_marker(kind) => markers.push(node),
+            k if is_marker(k) => markers.push(node),
             _ => {}
         }
         // Markers are blocks: inline content holds none, only a caption beside it can.
@@ -53,17 +55,17 @@ fn find(doc: V<'_>) -> (Vec<V<'_>>, AddrSet<usize>) {
 }
 
 /// A node type without an attribute line of its own.
-pub(super) fn is_marker(kind: &str) -> bool {
+pub(super) const fn is_marker(kind: NodeKind) -> bool {
     matches!(
         kind,
-        "definition_term" | "definition_description" | "caption"
+        NodeKind::DefinitionTerm | NodeKind::DefinitionDescription | NodeKind::Caption
     )
 }
 
 fn has_term_attrs(list: V<'_>) -> bool {
     children(list)
         .iter()
-        .any(|c| ty(c) == "definition_term" && has(c, "attrs"))
+        .any(|c| kind(c) == NodeKind::DefinitionTerm && has(c, "attrs"))
 }
 
 fn lose_field(w: &mut Writer<'_>, node: V<'_>, field: &str) {

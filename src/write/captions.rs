@@ -1,10 +1,12 @@
 //! C2-W-117, C2-W-124: a caption line holds text only, so a block written into it is lost at its node, while its one
 //! paragraph may read back as the caption's (carve-js `suppressSurvivingCaptionParagraphs`).
 use super::check::Chunk;
-use super::node::{N, caption, children, id, s, text, trees_equal, ty};
+use super::node::{N, caption, children, id, s, text, trees_equal};
 use super::state::Writer;
+use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::V;
+use crate::write::node::kind;
 
 /// The only block of a caption written as its text (`flatten.rs`), and the source last written for that text.
 #[derive(Clone)]
@@ -35,7 +37,7 @@ pub(super) fn report(w: &mut Writer<'_>) {
         if blank || !lost.contains(&id(part.block)) {
             continue;
         }
-        if ty(part.block) != "block_quote"
+        if kind(part.block) != NodeKind::BlockQuote
             && let Some(paragraph) = sole_paragraph(part.block)
             && lost.contains(&id(paragraph))
             && reads_back(w, paragraph, &part.text)
@@ -57,7 +59,7 @@ fn sole_paragraph(block: N<'_>) -> Option<N<'_>> {
     let mut found = None;
     let mut pending: Vec<N<'_>> = children(block).iter().collect();
     while let Some(node) = pending.pop() {
-        if ty(node) != "paragraph" {
+        if kind(node) != NodeKind::Paragraph {
             pending.extend(children(node));
         } else if found.replace(node).is_some() {
             return None;
@@ -85,7 +87,7 @@ fn reads_back(w: &Writer<'_>, paragraph: N<'_>, part: &str) -> bool {
 fn plain_text(paragraph: N<'_>) -> Option<&str> {
     let only = children(paragraph).first()?;
     let plain = children(paragraph).len() == 1
-        && ty(only) == "text"
+        && kind(only) == NodeKind::Text
         && holds_only(paragraph, "children")
         && holds_only(only, "value")
         && s(only, "value").is_some_and(|v| !v.is_empty())
