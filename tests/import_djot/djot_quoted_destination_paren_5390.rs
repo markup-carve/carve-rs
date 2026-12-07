@@ -38,3 +38,16 @@ fn quote_after_link_close_does_not_complete_destination_quote() {
         .expect("Djot import succeeds");
     assert_eq!(imported.source, "[x](a%20%22b) and “ok”\n");
 }
+
+#[test]
+fn unmatched_close_paren_ends_destination_before_later_quote() {
+    let imported = Carve::new()
+        .import_from(
+            "[x](a \"b)c\")\n",
+            ImportFormat::Djot,
+            &ImportOptions::default(),
+            &LossOptions::default(),
+        )
+        .expect("Djot import succeeds");
+    assert_eq!(imported.source, "[x](a%20%22b)c“)\n");
+}
