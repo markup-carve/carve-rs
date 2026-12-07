@@ -59,6 +59,7 @@ mod djot_invalid_div_5147;
 mod djot_invalid_raw_format_5148;
 mod djot_lazy_after_attributes_7398;
 mod djot_loose_after_block_5316;
+mod djot_loose_nested_list_5572;
 mod djot_nested_inline_7334;
 mod djot_nested_links_7237;
 mod djot_nested_list_tight_5156;
