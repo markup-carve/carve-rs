@@ -24,6 +24,10 @@ fn authored_alt_keeps_the_image_description() {
 
 #[test]
 fn authored_attribute_named_like_the_bridge_carrier_is_preserved() {
+    assert_eq!(
+        imported("![x](u){data-carve-djot-alt-carrier=own}"),
+        "![x](u){data-carve-djot-alt-carrier=own}\n"
+    );
     let result = imported("![x](u){data-carve-djot-alt=other alt=custom}");
     assert!(result.contains("data-carve-djot-alt=other"), "{result}");
     assert!(result.contains("alt=custom"), "{result}");
