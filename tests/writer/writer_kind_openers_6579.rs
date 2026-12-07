@@ -68,3 +68,9 @@ fn authored_code_span_line_drops_its_indent() {
     let expected = format!("{}[][]`\n`]\\[]\n", "[*".repeat(100));
     assert_fmt(&[(source.as_str(), expected.as_str())]);
 }
+
+// carve#6725: a `>` before a non-blank on a lazy label line is label text, kept with its line break (C2-W-127).
+#[test]
+fn lazy_label_line_keeps_its_quote_mark_text() {
+    assert_fmt(&[("> [][\n>]\n", "> [][\n> >]\n")]);
+}
