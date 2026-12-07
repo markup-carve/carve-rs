@@ -314,3 +314,146 @@ fn markdown_keeps_first_body_cell_alignment() {
             .any(|entry| entry.field == TableFeature::CellAlignment)
     );
 }
+
+fn cell(text: &str, header: bool, extra: serde_json::Value) -> serde_json::Value {
+    let mut cell = serde_json::json!({
+        "type": "table_cell",
+        "header": header,
+        "children": [{"type": "cell_paragraph", "children": [{"type": "text", "value": text}]}],
+    });
+    if let (Some(cell), serde_json::Value::Object(extra)) = (cell.as_object_mut(), extra) {
+        cell.extend(extra);
+    }
+    cell
+}
+
+fn spanned_table(
+    head: Vec<Vec<serde_json::Value>>,
+    body: Vec<Vec<serde_json::Value>>,
+) -> api::Tree {
+    let rows = |rows: Vec<Vec<serde_json::Value>>| {
+        rows.into_iter()
+            .map(|cells| serde_json::json!({"type": "table_row", "children": cells}))
+            .collect::<Vec<_>>()
+    };
+    let tree = serde_json::json!({
+        "type": "document",
+        "astVersion": "2.0",
+        "children": [{
+            "type": "table",
+            "columns": [{"type": "table_column"}, {"type": "table_column"}],
+            "children": [
+                {"type": "table_head", "children": rows(head)},
+                {"type": "table_body", "children": rows(body)},
+            ],
+        }],
+    });
+    api::decode_tree(&tree.to_string()).unwrap()
+}
+
+fn alignment_paths(tree: &api::Tree, target: PreservationTarget) -> Vec<String> {
+    api::assess_table_preservation(tree, target, TablePreservationOptions::default())
+        .unwrap()
+        .diagnostics
+        .into_iter()
+        .filter(|entry| entry.field == TableFeature::CellAlignment)
+        .map(|entry| entry.path)
+        .collect()
+}
+
+fn no_extra() -> serde_json::Value {
+    serde_json::json!({})
+}
+
+/// carve#7707: an empty head row uses up a row of the span above it, so the
+/// third row's mark belongs to column 0.
+#[test]
+fn head_mark_under_a_row_span_with_an_empty_row() {
+    let tree = spanned_table(
+        vec![
+            vec![
+                cell("H", true, serde_json::json!({"rowspan": 2})),
+                cell("I", true, no_extra()),
+            ],
+            vec![],
+            vec![
+                cell("J", true, serde_json::json!({"align": "right"})),
+                cell("K", true, no_extra()),
+            ],
+        ],
+        vec![vec![
+            cell("x", false, no_extra()),
+            cell("y", false, no_extra()),
+        ]],
+    );
+    for target in [PreservationTarget::Plain, PreservationTarget::Ansi] {
+        assert_eq!(
+            alignment_paths(&tree, target),
+            [
+                "/children/0/children/0/children/2/children/0",
+                "/children/0/columns/0"
+            ]
+        );
+    }
+    assert!(alignment_paths(&tree, PreservationTarget::Markdown).is_empty());
+    assert!(alignment_paths(&tree, PreservationTarget::Html).is_empty());
+}
+
+/// A span right of a row's last cell is used up by that row too.
+#[test]
+fn head_mark_beside_a_row_span_right_of_the_last_cell() {
+    let tree = spanned_table(
+        vec![
+            vec![
+                cell("A", true, no_extra()),
+                cell("B", true, serde_json::json!({"rowspan": 2})),
+            ],
+            vec![cell("C", true, no_extra())],
+            vec![
+                cell("D", true, no_extra()),
+                cell("E", true, serde_json::json!({"align": "center"})),
+            ],
+        ],
+        vec![vec![
+            cell("x", false, no_extra()),
+            cell("y", false, no_extra()),
+        ]],
+    );
+    assert_eq!(
+        alignment_paths(&tree, PreservationTarget::Plain),
+        [
+            "/children/0/children/0/children/2/children/1",
+            "/children/0/columns/1"
+        ]
+    );
+    assert!(alignment_paths(&tree, PreservationTarget::Markdown).is_empty());
+}
+
+/// A head vertical mark is reported on its column for every export target.
+#[test]
+fn head_valign_is_reported_on_its_column() {
+    let tree = spanned_table(
+        vec![vec![
+            cell("H", true, serde_json::json!({"valign": "top"})),
+            cell("I", true, no_extra()),
+        ]],
+        vec![vec![
+            cell("x", false, no_extra()),
+            cell("y", false, no_extra()),
+        ]],
+    );
+    for target in [
+        PreservationTarget::Markdown,
+        PreservationTarget::Plain,
+        PreservationTarget::Ansi,
+    ] {
+        assert_eq!(
+            alignment_paths(&tree, target),
+            [
+                "/children/0/children/0/children/0/children/0",
+                "/children/0/columns/0"
+            ]
+        );
+    }
+    assert!(alignment_paths(&tree, PreservationTarget::Html).is_empty());
+}

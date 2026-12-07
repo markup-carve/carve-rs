@@ -1,8 +1,9 @@
 //! Narrow, typed table-structure assessment (C2-T-074 and C2-T-075).
 
+use super::table_marks::TableMarks;
 use super::{Entry, Error, Options, Tree, TreeReadOptions};
 use crate::ast::owned::{Attrs, Node, Table, TableCell, TableColumn, TableRow};
-use crate::ast::{TableCellAlign, TableColumnAlign, TableColumnResolvedAlign};
+use crate::ast::{TableCellAlign, TableColumnResolvedAlign};
 use serde::Serialize;
 
 /// The four output formats in the normative table matrix.
@@ -364,44 +365,9 @@ fn validate_target_options(
 struct TableWalker {
     target: PreservationTarget,
     html_flattens_table: bool,
-    markdown_body_aligns: Vec<Option<TableCellAlign>>,
+    marks: TableMarks,
     report: TablePreservationReport,
     pending: Vec<Vec<TablePreservationDiagnostic>>,
-}
-
-fn markdown_body_aligns(table: &Table) -> Vec<Option<TableCellAlign>> {
-    let rows = table
-        .children
-        .iter()
-        .filter_map(Node::children)
-        .flat_map(|children| children.iter())
-        .filter_map(|row| match row {
-            Node::TableRow(row) => Some(row),
-            _ => None,
-        });
-    let mut aligns = Vec::new();
-    for (row_index, row) in rows.enumerate() {
-        if row_index == 0
-            && !row.children.is_empty()
-            && row
-                .children
-                .iter()
-                .all(|cell| matches!(cell, Node::TableCell(c) if c.header || c.span.is_some()))
-        {
-            return Vec::new();
-        }
-        for (index, cell) in row.children.iter().enumerate() {
-            if aligns.len() <= index {
-                aligns.resize(index + 1, None);
-            }
-            if let Some(slot @ None) = aligns.get_mut(index)
-                && let Node::TableCell(cell) = cell
-            {
-                *slot = cell.align;
-            }
-        }
-    }
-    aligns
 }
 
 impl TableWalker {
@@ -409,7 +375,7 @@ impl TableWalker {
         Self {
             target,
             html_flattens_table,
-            markdown_body_aligns: Vec::new(),
+            marks: TableMarks::empty(),
             pending: vec![Vec::new(); TableFeature::ALL.len()],
             report: TablePreservationReport {
                 assessment: "table-structure-v2",
@@ -505,7 +471,7 @@ impl TableWalker {
     }
 
     fn assess_table(&mut self, table: &Table, path: &str) {
-        self.markdown_body_aligns = markdown_body_aligns(table);
+        self.marks = TableMarks::of(table);
         if self.html_flattens_table {
             self.finding(path, TableFeature::GroupPartition, TableReason::Flattened);
         }
@@ -518,7 +484,7 @@ impl TableWalker {
         self.assess_groups(table, path);
         for (index, column) in table.columns.iter().enumerate() {
             if let Node::TableColumn(column) = column {
-                self.assess_column(column, &format!("{path}/columns/{index}"));
+                self.assess_column(column, &format!("{path}/columns/{index}"), index);
             }
         }
         self.finish_table();
@@ -543,7 +509,7 @@ impl TableWalker {
         }
     }
 
-    fn assess_column(&mut self, column: &TableColumn, path: &str) {
+    fn assess_column(&mut self, column: &TableColumn, path: &str, index: usize) {
         if self.target != PreservationTarget::Html && column.width.is_some() {
             let reason = if self.target == PreservationTarget::Markdown {
                 TableReason::Conditional
@@ -551,6 +517,28 @@ impl TableWalker {
                 TableReason::Omitted
             };
             self.finding(path, TableFeature::ColumnWidth, reason);
+        }
+        self.assess_column_alignment(path, index);
+    }
+
+    /// A column mark the target drops, reported once on the column when one
+    /// of its cells has no mark of its own.
+    fn assess_column_alignment(&mut self, path: &str, index: usize) {
+        let Some(marks) = self.marks.columns.get(index).copied() else {
+            return;
+        };
+        let dropped = self.target != PreservationTarget::Html || self.html_flattens_table;
+        if dropped
+            && self.target != PreservationTarget::Markdown
+            && marks.align_fallback
+            && marks
+                .align
+                .is_some_and(|align| align != TableColumnResolvedAlign::Left)
+        {
+            self.finding(path, TableFeature::CellAlignment, TableReason::Omitted);
+        }
+        if dropped && marks.valign_fallback && marks.valign.is_some() {
+            self.finding(path, TableFeature::CellAlignment, TableReason::Omitted);
         }
     }
 
@@ -563,7 +551,6 @@ impl TableWalker {
         let mut rows_seen = 0;
         for (index, group) in table.children.iter().enumerate() {
             self.assess_group(
-                table,
                 group,
                 &format!("{path}/children/{index}"),
                 groups,
@@ -572,14 +559,7 @@ impl TableWalker {
         }
     }
 
-    fn assess_group(
-        &mut self,
-        table: &Table,
-        group: &Node,
-        path: &str,
-        groups: usize,
-        rows_seen: &mut usize,
-    ) {
+    fn assess_group(&mut self, group: &Node, path: &str, groups: usize, rows_seen: &mut usize) {
         if matches!(group, Node::Comment(_)) {
             return;
         }
@@ -594,7 +574,7 @@ impl TableWalker {
                     .iter()
                     .all(|cell| matches!(cell, Node::TableCell(c) if c.header || c.span.is_some()));
             let row_path = format!("{path}/children/{index}");
-            self.assess_row(row, &row_path, first_header, table);
+            self.assess_row(row, &row_path, first_header);
             *rows_seen += 1;
         }
     }
@@ -610,35 +590,23 @@ impl TableWalker {
         }
     }
 
-    fn assess_row(&mut self, row: &TableRow, path: &str, first_header: bool, table: &Table) {
+    fn assess_row(&mut self, row: &TableRow, path: &str, first_header: bool) {
         if self.target != PreservationTarget::Html {
             self.assess_attrs(row.attrs.as_deref(), path);
         }
         for (index, cell) in row.children.iter().enumerate() {
             if let Node::TableCell(cell) = cell {
-                let column = table.columns.get(index).and_then(|node| match node {
-                    Node::TableColumn(column) => Some(column.as_ref()),
-                    _ => None,
-                });
                 self.assess_cell(
                     cell,
                     &format!("{path}/children/{index}"),
                     first_header,
-                    column,
                     index,
                 );
             }
         }
     }
 
-    fn assess_cell(
-        &mut self,
-        cell: &TableCell,
-        path: &str,
-        first_header: bool,
-        column: Option<&TableColumn>,
-        column_index: usize,
-    ) {
+    fn assess_cell(&mut self, cell: &TableCell, path: &str, first_header: bool, index: usize) {
         if self.target == PreservationTarget::Html {
             return;
         }
@@ -653,7 +621,7 @@ impl TableWalker {
             };
             self.finding(path, TableFeature::HeaderRole, reason);
         }
-        self.assess_cell_alignment(cell, path, column, column_index);
+        self.assess_cell_alignment(cell, path, index);
         self.assess_attrs(cell.attrs.as_deref(), path);
         if cell.scope.is_some() {
             self.finding(path, TableFeature::HeaderAssociation, TableReason::Omitted);
@@ -676,50 +644,14 @@ impl TableWalker {
         }
     }
 
-    fn assess_cell_alignment(
-        &mut self,
-        cell: &TableCell,
-        path: &str,
-        column: Option<&TableColumn>,
-        column_index: usize,
-    ) {
-        if cell.align.is_none() && self.target != PreservationTarget::Markdown {
-            let inherited = column.and_then(|column| {
-                column
-                    .resolved_align
-                    .map(TableColumnResolvedAlign::as_str)
-                    .or_else(|| column.align.map(TableColumnAlign::as_str))
-            });
-            if inherited.is_some_and(|align| align != "left") {
-                self.finding(path, TableFeature::CellAlignment, TableReason::Omitted);
-            }
-        }
+    fn assess_cell_alignment(&mut self, cell: &TableCell, path: &str, index: usize) {
         if let Some(align) = cell.align {
-            let survives = if self.target == PreservationTarget::Markdown {
-                let column_align = column.and_then(|column| {
-                    column
-                        .resolved_align
-                        .map(TableColumnResolvedAlign::as_str)
-                        .or_else(|| column.align.map(TableColumnAlign::as_str))
-                });
-                column_align == Some(align.as_str())
-                    || (column_align.is_none()
-                        && self
-                            .markdown_body_aligns
-                            .get(column_index)
-                            .copied()
-                            .flatten()
-                            == Some(align))
-            } else {
-                align.as_str() == "left"
-            };
-            if !survives {
-                let reason = if self.target == PreservationTarget::Markdown {
-                    TableReason::Conditional
-                } else {
-                    TableReason::Omitted
-                };
-                self.finding(path, TableFeature::CellAlignment, reason);
+            if self.target == PreservationTarget::Markdown {
+                if !self.marks.markdown_keeps(index, align) {
+                    self.finding(path, TableFeature::CellAlignment, TableReason::Conditional);
+                }
+            } else if align != TableCellAlign::Left {
+                self.finding(path, TableFeature::CellAlignment, TableReason::Omitted);
             }
         }
         if cell.valign.is_some() {

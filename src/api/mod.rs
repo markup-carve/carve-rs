@@ -66,6 +66,7 @@ mod render_diff;
 pub(crate) mod render_view;
 mod reversible_patch;
 mod source_patch;
+mod table_marks;
 mod table_preservation;
 pub use render_diff::render_diff;
 pub use render_view::{OriginKind, RenderNodeIndex, RenderOrigin, RenderView, render_view};

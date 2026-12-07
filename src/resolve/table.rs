@@ -308,7 +308,7 @@ pub fn resolved_aligns(
     out
 }
 
-fn convert(a: TableCellAlign) -> TableColumnResolvedAlign {
+pub(crate) fn convert(a: TableCellAlign) -> TableColumnResolvedAlign {
     match a {
         TableCellAlign::Left => TableColumnResolvedAlign::Left,
         TableCellAlign::Right => TableColumnResolvedAlign::Right,
