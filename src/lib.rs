@@ -132,6 +132,7 @@ pub(crate) mod shared_value;
 mod social;
 mod syntax;
 mod tree_number;
+mod tree_paths;
 // The read-only tree view the lint rules and the writer read.
 mod view;
 // The canonical Carve writer (`writer.md`), reached through `api`.

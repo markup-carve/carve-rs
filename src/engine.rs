@@ -7,6 +7,7 @@ use crate::{
 };
 
 pub use crate::arena::Arena;
+use crate::tree_paths::{node_paths, node_paths_by};
 
 // 0.1 root paths the engine's tests still name; `api` holds them.
 #[cfg(carve_internal)]
@@ -123,6 +124,7 @@ pub(crate) fn expand_tree<'a>(
         source_len: usize::try_from(doc.src_byte_length.unwrap_or(0)).unwrap_or(0),
         parsed: false,
         origins: false,
+        paths: snippet::expand::PathMode::Keep,
     };
     let guard = snippet::expand::expand(doc, arena, settings, &mut found);
     diags.extend(snippet_diagnostics(doc, &found));
@@ -183,24 +185,19 @@ pub fn render_tree_with_diagnostics(
     let mut expanded = Vec::new();
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut expanded);
     let files = resolve_tree(&mut doc, opts, &arena);
-    let (html, losses, derived, extension_nodes, destinations, profiles, raws) =
-        html::render_tree_parts(&doc, opts, files.as_ref(), None, None, None);
-    let losses = unallowed(losses, opts);
+    let mut parts = html::render_tree_parts(&doc, opts, files.as_ref(), None, None, None);
+    let losses = unallowed(std::mem::take(&mut parts.losses), opts);
     let lost = !losses.is_empty();
     let mut diagnostics = expanded;
     diagnostics.extend(tree_loss_diagnostics(
         &doc,
         losses,
-        derived,
-        &TreeLossRecords {
-            extension_nodes: &extension_nodes,
-            destinations: &destinations,
-            profiles: &profiles,
-            raws: &raws,
-        },
+        &parts,
+        files.as_ref(),
         opts,
         None,
     ));
+    let html = parts.html;
     if opts.strict_losses {
         for diagnostic in &mut diagnostics {
             diagnostic.severity = "error";
@@ -266,12 +263,12 @@ pub(crate) fn resolve_kept<'a>(
     let ids = resolve::generated_ids(doc);
     let files = resolve_unflattened_kept(doc, opts, arena);
     resolve::restore_generated_ids(doc, &ids);
-    let files = files?;
+    let mut files = files?;
     if matches!(
         opts.profile,
         options::Profile::Full | options::Profile::Article
     ) {
-        include::flatten(doc, arena);
+        files.flat = include::flatten(doc, arena);
     }
     Some(files)
 }
@@ -311,28 +308,18 @@ pub(crate) fn render_arena_hooked<'a>(
     shift_override: Option<&heading_shift::Found>,
     source: Option<&str>,
 ) -> Rendered {
-    let (html, losses, derived, extension_nodes, destinations, profiles, raws) =
-        html::render_tree_parts(
-            doc,
-            opts,
-            files,
-            Some(hook),
-            shift_override.cloned(),
-            source,
-        );
-    let mut diagnostics = tree_loss_diagnostics(
+    let mut parts = html::render_tree_parts(
         doc,
-        unallowed(losses, opts),
-        derived,
-        &TreeLossRecords {
-            extension_nodes: &extension_nodes,
-            destinations: &destinations,
-            profiles: &profiles,
-            raws: &raws,
-        },
         opts,
-        shift_override,
+        files,
+        Some(hook),
+        shift_override.cloned(),
+        source,
     );
+    let losses = unallowed(std::mem::take(&mut parts.losses), opts);
+    let mut diagnostics =
+        tree_loss_diagnostics(doc, losses, &parts, files, opts, shift_override);
+    let html = parts.html;
     if opts.strict_losses {
         for diagnostic in &mut diagnostics {
             diagnostic.severity = "error";
@@ -373,186 +360,16 @@ fn cap_losses(diags: &mut Vec<diagnostic::Diagnostic>, opts: &Options) -> Vec<&'
     dropped
 }
 
-enum PathItem<'n, 'a> {
-    Array(&'n [ast::Node<'a>], String),
-    One(&'n ast::Node<'a>, String),
-}
-
-fn secondary_node_paths<'n, 'a>(
-    node: &'n ast::Node<'a>,
-    path: &str,
-    pending: &mut Vec<PathItem<'n, 'a>>,
-) {
-    use PathItem::{Array, One};
-    match node {
-        ast::Node::Admonition(e) => {
-            if let Some(title) = e.title.as_deref() {
-                pending.push(Array(title, format!("{path}/title")));
-            }
-        }
-        ast::Node::BlockExtension(e) => pending.push(Array(e.fallback, format!("{path}/fallback"))),
-        ast::Node::InlineExtension(e) => {
-            if let Some(fallback) = e.fallback.as_deref() {
-                pending.push(Array(fallback, format!("{path}/fallback")));
-            }
-        }
-        ast::Node::BlockQuote(e) => {
-            if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, format!("{path}/caption")));
-            }
-        }
-        ast::Node::Caption(e) => {
-            if let Some(short) = e.short.as_deref() {
-                pending.push(Array(short, format!("{path}/short")));
-            }
-        }
-        _ => secondary_node_paths_middle(node, path, pending),
-    }
-}
-
-fn secondary_node_paths_middle<'n, 'a>(
-    node: &'n ast::Node<'a>,
-    path: &str,
-    pending: &mut Vec<PathItem<'n, 'a>>,
-) {
-    use PathItem::{Array, One};
-    match node {
-        ast::Node::Citation(e) => {
-            if let Some(prefix) = e.prefix.as_deref() {
-                pending.push(Array(prefix, format!("{path}/prefix")));
-            }
-            if let Some(suffix) = e.suffix.as_deref() {
-                pending.push(Array(suffix, format!("{path}/suffix")));
-            }
-        }
-        ast::Node::CodeBlock(e) => {
-            if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, format!("{path}/caption")));
-            }
-            if let Some(title) = e.title.as_deref() {
-                pending.push(Array(title, format!("{path}/title")));
-            }
-        }
-        ast::Node::Directive(e) => {
-            if let Some(title) = e.title.as_deref() {
-                pending.push(Array(title, format!("{path}/title")));
-            }
-        }
-        ast::Node::Div(e) => {
-            if let Some(title) = e.title.as_deref() {
-                pending.push(Array(title, format!("{path}/title")));
-            }
-        }
-        _ => secondary_node_paths_tail(node, path, pending),
-    }
-}
-
-fn secondary_node_paths_tail<'n, 'a>(
-    node: &'n ast::Node<'a>,
-    path: &str,
-    pending: &mut Vec<PathItem<'n, 'a>>,
-) {
-    use PathItem::{Array, One};
-    match node {
-        ast::Node::FigureGroup(e) => {
-            if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, format!("{path}/caption")));
-            }
-        }
-        ast::Node::Image(e) => {
-            if let Some(description) = e.long_description.as_deref() {
-                pending.push(Array(description, format!("{path}/longDescription")));
-            }
-        }
-        ast::Node::Include(e) => {
-            if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, format!("{path}/caption")));
-            }
-        }
-        ast::Node::Paragraph(e) => {
-            if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, format!("{path}/caption")));
-            }
-        }
-        ast::Node::Ruby(e) => pending.push(Array(e.pairs, format!("{path}/pairs"))),
-        ast::Node::RubyPair(e) => {
-            pending.push(Array(e.base, format!("{path}/base")));
-            pending.push(Array(e.annotation, format!("{path}/annotation")));
-        }
-        ast::Node::Table(e) => {
-            if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, format!("{path}/caption")));
-            }
-            pending.push(Array(e.columns, format!("{path}/columns")));
-        }
-        _ => {}
-    }
-}
-
-/// The paths of the `targets` nodes, found in one walk that stops once every
-/// target has its path.
-fn node_paths(
-    nodes: &[ast::Node<'_>],
-    targets: &std::collections::HashSet<usize>,
-) -> std::collections::HashMap<usize, String> {
-    node_paths_by(nodes, targets, resolve::order::addr)
-}
-
-/// [`node_paths`] with the targets named by `key`.
-fn node_paths_by<'a>(
-    nodes: &[ast::Node<'a>],
-    targets: &std::collections::HashSet<usize>,
-    key: impl Fn(&ast::Node<'a>) -> usize,
-) -> std::collections::HashMap<usize, String> {
-    use PathItem::{Array, One};
-    let mut found = std::collections::HashMap::new();
-    let mut pending = if targets.is_empty() {
-        Vec::new()
-    } else {
-        vec![Array(nodes, "/children".to_string())]
-    };
-    while let Some(item) = pending.pop() {
-        match item {
-            Array(nodes, prefix) => {
-                for (i, node) in nodes.iter().enumerate().rev() {
-                    pending.push(One(node, format!("{prefix}/{i}")));
-                }
-            }
-            One(node, path) => {
-                let addr = key(node);
-                if targets.contains(&addr) {
-                    found.entry(addr).or_insert_with(|| path.clone());
-                    if found.len() == targets.len() {
-                        break;
-                    }
-                }
-                if let Some(children) = node.children() {
-                    pending.push(Array(children, format!("{path}/children")));
-                }
-                secondary_node_paths(node, &path, &mut pending);
-            }
-        }
-    }
-    found
-}
-
-/// The renderer's records that name what each tree loss is about.
-struct TreeLossRecords<'r> {
-    extension_nodes: &'r [(usize, String)],
-    destinations: &'r [html::DestinationLoss],
-    profiles: &'r [html::ProfileLoss],
-    raws: &'r [html::RawLoss],
-}
-
 fn tree_loss_diagnostics(
     doc: &ast::Document<'_>,
     losses: Vec<&'static str>,
-    derived: Option<usize>,
-    records: &TreeLossRecords<'_>,
+    records: &html::TreeParts,
+    files: Option<&resolve::files::Files<'_>>,
     opts: &Options,
     shift_override: Option<&heading_shift::Found>,
 ) -> Vec<diagnostic::Diagnostic> {
-    let (extension_nodes, destination_losses) = (records.extension_nodes, records.destinations);
+    let derived = records.derived;
+    let (extension_nodes, destination_losses) = (&records.extension_nodes, &records.destinations);
     let shift = opts.heading_shift.to_string();
     let targets: std::collections::HashSet<usize> = extension_nodes
         .iter()
@@ -562,14 +379,16 @@ fn tree_loss_diagnostics(
                 .iter()
                 .filter_map(|loss| loss.site.as_ref().map(|(target, _)| *target)),
         )
+        .chain(records.carriers.iter().filter_map(|loss| loss.site))
         .chain(derived)
         .collect();
-    let paths = node_paths(doc.children, &targets);
+    let paths = node_paths(doc.children, &targets, files);
     let node_path = |target: usize| paths.get(&target).cloned();
     let mut extensions = extension_nodes.iter();
     let mut destinations = destination_losses.iter();
     let mut profiles = records.profiles.iter();
     let mut raws = records.raws.iter();
+    let mut carriers = records.carriers.iter();
     let profile_name = opts.profile.name();
     losses
         .into_iter()
@@ -590,8 +409,11 @@ fn tree_loss_diagnostics(
             let raw = (code == "raw-format-dropped")
                 .then(|| raws.next())
                 .flatten();
+            let carrier = (code == "carrier-attribute-dropped")
+                .then(|| carriers.next())
+                .flatten();
             let (raw_variant, raw_values) =
-                loss_message(code, raw, destination, None, None, opts, None);
+                loss_message(code, raw, destination, carrier, None, opts, None);
             let values = match (name, profile, code) {
                 (Some((_, name)), _, _) => vec![("name", name.as_str())],
                 (None, Some(p), _) => vec![("profile", profile_name), ("construct", p.construct)],
@@ -626,6 +448,7 @@ fn tree_loss_diagnostics(
                         })
                 }
                 "derived-text-budget" => derived.and_then(node_path),
+                "carrier-attribute-dropped" => carrier.and_then(|loss| loss.site).and_then(node_path),
                 _ => None,
             };
             finding
@@ -689,12 +512,13 @@ pub fn try_render(input: &str, opts: &Options) -> Result<String, RenderError> {
         #[cfg(debug_assertions)]
         {
             let arena = Arena::for_input(input);
-            let generic = render_parts(
+            let generic = render_parts_once(
                 input,
                 opts,
                 &arena,
                 &mut Vec::new(),
                 &mut RenderDetails::default(),
+                snippet::expand::PathMode::Skip,
             );
             assert_eq!(
                 generic.ok().map(|(h, _)| h).as_deref(),
@@ -706,12 +530,13 @@ pub fn try_render(input: &str, opts: &Options) -> Result<String, RenderError> {
     }
     let arena = Arena::for_input(input);
     let mut diags = Vec::new();
-    let (out, losses) = render_parts(
+    let (out, losses) = render_parts_once(
         input,
         opts,
         &arena,
         &mut diags,
         &mut RenderDetails::default(),
+        snippet::expand::PathMode::Skip,
     )?;
     let unallowed = unallowed(losses, opts);
     if opts.strict_losses && !unallowed.is_empty() {
@@ -753,6 +578,7 @@ pub(crate) fn prepare_with<'a>(
 pub(crate) type SnippetRun<'r> = (
     &'r mut Vec<snippet::expand::Finding>,
     &'r mut Option<snippet::expand::Guard>,
+    snippet::expand::PathMode,
 );
 
 /// [`prepare_with`] that expands the snippet uses after the includes, when `snippets` is given.
@@ -816,7 +642,7 @@ fn prepare_expanding_source<'a>(
     if expanded && braces {
         cross_file_snippet_duplicates(&doc, src, &included_sources, diags);
     }
-    if let Some((found, guard)) = snippets
+    if let Some((found, guard, paths)) = snippets
         && braces
     {
         let settings = snippet::expand::Settings {
@@ -824,6 +650,7 @@ fn prepare_expanding_source<'a>(
             source_len: input_len,
             parsed: true,
             origins: false,
+            paths,
         };
         *guard = snippet::expand::expand(&mut doc, arena, settings, found);
     }
@@ -1203,6 +1030,57 @@ pub(crate) fn render_parts(
     diags: &mut Vec<diagnostic::Diagnostic>,
     details: &mut RenderDetails,
 ) -> Result<(String, Vec<&'static str>), RenderError> {
+    let (possible_snippet, possible_include) = possible_brace_uses(input);
+    if !(opts.includes.is_some() && possible_include)
+        && opts.code_block_renderer.is_none()
+        && opts.social_resolvers.is_none()
+    {
+        let mut trial_diags = Vec::new();
+        let mut trial_details = RenderDetails::default();
+        let result = render_parts_once(
+            input,
+            opts,
+            arena,
+            &mut trial_diags,
+            &mut trial_details,
+            snippet::expand::PathMode::Skip,
+        );
+        if let Ok((_, losses)) = &result
+            && (!possible_snippet
+                || (losses.is_empty()
+                    && !trial_diags.iter().any(|d| d.channel == "render-loss")))
+        {
+            diags.extend(trial_diags);
+            *details = trial_details;
+            return result;
+        }
+    }
+    render_parts_once(input, opts, arena, diags, details, snippet::expand::PathMode::Keep)
+}
+
+/// A brace opener can name a snippet use or ask the host to resolve a file.
+fn possible_brace_uses(input: &str) -> (bool, bool) {
+    let mut snippet = false;
+    let mut include = false;
+    for (index, _) in input.match_indices("{{") {
+        let tail = input[index + 2..].trim_start_matches([' ', '\t']);
+        if tail.starts_with('$') {
+            snippet = true;
+        } else {
+            include = true;
+        }
+    }
+    (snippet, include)
+}
+
+fn render_parts_once(
+    input: &str,
+    opts: &Options,
+    arena: &Arena,
+    diags: &mut Vec<diagnostic::Diagnostic>,
+    details: &mut RenderDetails,
+    paths: snippet::expand::PathMode,
+) -> Result<(String, Vec<&'static str>), RenderError> {
     // C2-H-208: after includes, before the first transform; resolution reads no level.
     let mut found = Vec::new();
     let mut guard = None;
@@ -1214,12 +1092,18 @@ pub(crate) fn render_parts(
         &mut |doc| {
             heading_shift::apply(doc.children, opts.heading_shift);
         },
-        Some((&mut found, &mut guard)),
+        Some((&mut found, &mut guard, paths)),
     );
-    diags.extend(found.iter().map(snippet::expand::Finding::diagnostic));
-    let (mut doc, ordered, files) = prepared?;
+    let (mut doc, ordered, files) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            diags.extend(found.iter().map(snippet::expand::Finding::diagnostic));
+            return Err(error);
+        }
+    };
+    diags.extend(snippet_diagnostics(&doc, &found));
     include::unexpanded(doc.children, None, &mut details.places);
-    if let Some(files) = files {
+    if let Some(mut files) = files {
         details.included_sources.extend(
             files
                 .sources()
@@ -1230,15 +1114,17 @@ pub(crate) fn render_parts(
         } else {
             Vec::new()
         };
-        if matches!(
+        let flattened = matches!(
             opts.profile,
             options::Profile::Full | options::Profile::Article
-        ) {
-            include::flatten(&mut doc, arena);
+        );
+        if flattened {
+            files.flat = include::flatten(&mut doc, arena);
         }
         let src = source::Source::new(input);
         let (out, mut losses) =
             html::render_files(&doc, opts, src.text(), &files, Some(&mut details.losses));
+        crate::tree_paths::locate_losses(doc.children, &mut details.losses, Some(&files));
         details.record_chains(&files);
         losses.extend(extra);
         return Ok((out, losses));
@@ -1264,6 +1150,7 @@ pub(crate) fn render_parts(
             key_values,
         )
     };
+    crate::tree_paths::locate_losses(doc.children, &mut details.losses, None);
     Ok((out, losses))
 }
 
@@ -1403,6 +1290,9 @@ fn loss_diagnostics(
                 .collect();
             let mut diagnostic =
                 diagnostic::Diagnostic::nth(c, variant, &values, file.as_deref(), pos);
+            diagnostic.path = destination
+                .and_then(|d| d.path.clone())
+                .or_else(|| carrier.and_then(|c| c.path.clone()));
             let at = record.recorded().or_else(|| shift.and_then(|s| s.0));
             diagnostic.included_by = details.chain(file.as_deref(), at);
             if *c == heading_shift::ABOVE_6 {
@@ -1444,7 +1334,7 @@ fn render_loss_position(
     opts: &Options,
     parse_diags: &[diagnostic::Diagnostic],
     record: &LossPosition<'_>,
-    carrier_cursors: &mut std::collections::HashMap<(Option<String>, u32, u32), usize>,
+    carrier_cursors: &mut std::collections::HashMap<CursorKey, usize>,
 ) -> Option<ast::Pos> {
     record
         .raw
@@ -1492,13 +1382,17 @@ fn destination_loss_position(
     Some(source.pos(at, at + loss.value.len()))
 }
 
+/// A carrier search cursor: the file, range and slot address of the node.
+type CursorKey = (Option<String>, u32, u32, Option<usize>);
+
 fn carrier_loss_position(
     source: &source::Source<'_>,
     loss: &html::CarrierLoss,
-    cursors: &mut std::collections::HashMap<(Option<String>, u32, u32), usize>,
+    cursors: &mut std::collections::HashMap<CursorKey, usize>,
 ) -> Option<ast::Pos> {
     let node = loss.pos?;
-    let id = (loss.file.clone(), node.start_offset, node.end_offset);
+    // Each copy of a definition node searches its source anew.
+    let id = (loss.file.clone(), node.start_offset, node.end_offset, loss.site);
     let cursor = cursors.get(&id).copied().unwrap_or(0);
     let at = loss.regions.iter().find_map(|(from, to)| {
         let start = usize::try_from(*from).ok()?.max(cursor);

@@ -3,6 +3,7 @@
 //! the inline scan, the writer and lint all read them here.
 
 pub(crate) mod expand;
+pub(crate) mod origin;
 
 /// Conformance harness limit overrides, scoped to one call.
 #[doc(hidden)]

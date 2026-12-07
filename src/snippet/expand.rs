@@ -5,6 +5,7 @@
 //! kept by the address of each node's own struct while the render runs.
 
 use crate::Arena;
+use super::origin::{Origin, UseSite};
 use crate::ast::{self, Node, Pos, SlotMut, owned};
 use crate::hash::AddrMap;
 use serde_json::{Map, Value};
@@ -40,6 +41,8 @@ pub(crate) struct Side {
     pub budget: Option<Budget>,
     /// Provenance belongs only to a requested render view, never to the interchange tree.
     pub origins: AddrMap<usize, Value>,
+    /// Where the items of each list the pass built stand in the authored tree (C2-A-173).
+    pub kept: super::origin::Kept,
 }
 
 thread_local! {
@@ -125,6 +128,8 @@ struct Entry {
     attrs: Option<owned::Attrs>,
     include: usize,
     file: Option<String>,
+    /// The definition's payload address, which its copies stand for (C2-A-173).
+    def: usize,
     /// The copy, its node count and its bytes, made at the first use: every copy of a definition is alike.
     copy: Option<(Vec<owned::Node>, usize, usize)>,
 }
@@ -363,6 +368,14 @@ pub(crate) struct Settings {
     pub parsed: bool,
     /// Only the public render-view call tracks admitted copy roots.
     pub origins: bool,
+    /// Keep authored paths for findings on the render view.
+    pub paths: PathMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathMode {
+    Skip,
+    Keep,
 }
 
 struct Pass<'a, 'p> {
@@ -381,6 +394,8 @@ struct Pass<'a, 'p> {
     side: Side,
     file: Option<String>,
     origin: Option<Value>,
+    /// The origins of the nodes the last unwrapped copy placed.
+    placed: Option<Vec<Origin>>,
 }
 
 /// Whether tree JSON holds a note reference, or a use whose definition holds one.
@@ -635,6 +650,7 @@ impl<'a> Pass<'a, '_> {
         single: bool,
         carrier: Carrier,
     ) -> Vec<Node<'a>> {
+        self.placed = self.side.kept.take(slice);
         let out: Vec<Node<'a>> = slice.iter_mut().map(|c| take(self.arena, c)).collect();
         if single && let Some(first) = out.first() {
             self.side.carriers.insert(first.payload_addr(), carrier);
@@ -652,6 +668,10 @@ impl<'a> Pass<'a, '_> {
             self.mark_notes(node);
         }
         let mut slice = self.arena.fill(nodes.drain(..));
+        if self.keeps_origins() {
+            let def = self.entries.get(index).map_or(0, |e| e.def);
+            self.side.kept.set_copy(slice, def);
+        }
         self.walk_list(&mut slice);
         self.current = outer;
         self.stack.pop();
@@ -789,6 +809,40 @@ impl<'a> Pass<'a, '_> {
             }
             return;
         }
+        if !self.keeps_origins() {
+            self.walk_list_without_paths(list);
+            return;
+        }
+        let before = self.side.kept.take(list);
+        let mut out = Vec::with_capacity(list.len());
+        let mut origins = Vec::with_capacity(list.len());
+        for (i, n) in list.iter_mut().enumerate() {
+            let own = before
+                .as_ref()
+                .and_then(|b| b.get(i).copied())
+                .unwrap_or(Origin::Authored(i));
+            if let Node::SnippetUse(u) = n {
+                let used = self.used_origin(own, u.pos);
+                let placed = self.expand_use(u);
+                // A wrapper or a spelled use stands for the use; an unwrapped copy for its definition.
+                match self.placed.take() {
+                    Some(from) if from.len() == placed.len() => origins.extend(from),
+                    _ => origins.extend(placed.iter().map(|_| used)),
+                }
+                out.extend(placed);
+            } else {
+                self.walk_node(n);
+                out.push(take(self.arena, n));
+                origins.push(own);
+            }
+        }
+        *list = self.arena.fill(out.into_iter());
+        self.side.kept.set(list, origins);
+    }
+
+    /// Expand a render that has no finding to place in the authored tree yet.
+    #[allow(clippy::mut_mut)] // the expanded list replaces the arena slice
+    fn walk_list_without_paths(&mut self, list: &mut &'a mut [Node<'a>]) {
         let mut out = Vec::with_capacity(list.len());
         for n in list.iter_mut() {
             if let Node::SnippetUse(u) = n {
@@ -799,6 +853,23 @@ impl<'a> Pass<'a, '_> {
             }
         }
         *list = self.arena.fill(out.into_iter());
+    }
+
+    /// What a wrapper or spelled text in place of a use with origin `own` stands for.
+    fn used_origin(&mut self, own: Origin, pos: Option<Pos>) -> Origin {
+        match own {
+            Origin::Authored(index) => {
+                let file = self.file.as_deref().map(|f| self.side.kept.file_index(f));
+                let site = UseSite { pos, file };
+                Origin::Used { index, site }
+            }
+            other => other,
+        }
+    }
+
+    /// A render view tracks its own provenance; only a render keeps the authored places.
+    fn keeps_origins(&self) -> bool {
+        !self.settings.origins && self.settings.paths == PathMode::Keep
     }
 
     fn walk_node(&mut self, n: &mut Node<'a>) {
@@ -903,6 +974,7 @@ pub(crate) fn expand<'a>(
             attrs: d.attrs.map(ast::Attrs::owned),
             include,
             file: file.map(str::to_string),
+            def: std::ptr::from_ref(d).addr(),
             copy: None,
         });
     });
@@ -928,6 +1000,7 @@ pub(crate) fn expand<'a>(
         side: Side::default(),
         file: None,
         origin: None,
+        placed: None,
     };
     pass.walk_list(&mut doc.children);
     pass.walk_json_field(&mut doc.metadata, "document", "metadata");

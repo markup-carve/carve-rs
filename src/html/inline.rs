@@ -404,6 +404,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                         if image { "/src" } else { "/href" }.to_string(),
                     )
                 }),
+                path: None,
             });
             Cow::Borrowed("")
         }
@@ -458,6 +459,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 value: href.to_string(),
                 file: self.file_of(l.pos.as_ref()),
                 site: Some((crate::resolve::order::addr(n), "/href".to_string())),
+                path: None,
             });
             esc::text(
                 &crate::resolve::plain::text_of_degraded_block(&*l.children, true),
@@ -575,6 +577,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 value: a.href.to_string(),
                 file: self.file_of(a.pos.as_ref()),
                 site: Some((crate::resolve::order::addr(n), "/href".to_string())),
+                path: None,
             });
             esc::text(text, out);
             return;
