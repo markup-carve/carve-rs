@@ -1,4 +1,5 @@
 use carve::api::{self, MigrateOptions, Options, WriteOptions};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 fn original() -> Value {
@@ -89,8 +90,10 @@ fn migrates_an_envelope_declaration_and_metadata_node() {
 
 #[test]
 fn draft_contract_two_shapes_still_migrate() {
-    let corpus: Value = serde_json::from_str(include_str!("../spec-conformance/clause-cases.json"))
-        .expect("clause cases");
+    let mut de =
+        serde_json::Deserializer::from_str(include_str!("../spec-conformance/clause-cases.json"));
+    de.disable_recursion_limit();
+    let corpus = Value::deserialize(&mut de).expect("clause cases");
     for id in ["CC-502", "CC-503", "CC-504"] {
         let case = corpus["cases"]
             .as_array()

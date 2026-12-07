@@ -59,7 +59,7 @@ fn c2_a_178_migrate_clause_cases() {
         });
     }
     gate.finish();
-    assert_eq!(seen, 6);
+    assert_eq!(seen, 10);
 }
 
 #[test]
