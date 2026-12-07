@@ -494,24 +494,21 @@ fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option
         });
     }
     if !key.is_empty() {
-        let written = input.get(start + 1..end.saturating_sub(2));
-        if let Some(suffix) = kept_brackets(&key, written.filter(|_| collapsed), image) {
-            let attributes = input.get(end + 1..node.last()?.1.end).unwrap_or_default();
-            return Some(Reference {
-                key,
-                collapsed,
-                suffix: Some(suffix + attributes),
-            });
-        }
-        return (fold_label(&key) == key).then_some(Reference {
-            key,
-            collapsed,
-            suffix: None,
-        });
+        return keyed_reference(key, collapsed, image, start, end, node.last()?.1.end, input);
     }
+    empty_key_reference(key, collapsed, image, end, input)
+}
+
+fn empty_key_reference(
+    key: String,
+    collapsed: bool,
+    image: bool,
+    end: usize,
+    input: &str,
+) -> Option<Reference> {
     // Carve reads `[x][ ]` as text, but attributes after it as a span; djot.js
     // then writes the image with its alt text.
-    if bytes.get(end + 1) == Some(&b'{') {
+    if input.as_bytes().get(end + 1) == Some(&b'{') {
         return image.then_some(Reference {
             key,
             collapsed: false,
@@ -523,6 +520,31 @@ fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option
         key,
         collapsed,
         suffix: Some(input.get(open..=end)?.to_string()),
+    })
+}
+
+fn keyed_reference(
+    key: String,
+    collapsed: bool,
+    image: bool,
+    start: usize,
+    end: usize,
+    close_end: usize,
+    input: &str,
+) -> Option<Reference> {
+    let written = input.get(start + 1..end.saturating_sub(2));
+    if let Some(suffix) = kept_brackets(&key, written.filter(|_| collapsed), image) {
+        let attributes = input.get(end + 1..close_end).unwrap_or_default();
+        return Some(Reference {
+            key,
+            collapsed,
+            suffix: Some(suffix + attributes),
+        });
+    }
+    (fold_label(&key) == key).then_some(Reference {
+        key,
+        collapsed,
+        suffix: None,
     })
 }
 
