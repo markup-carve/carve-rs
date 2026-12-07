@@ -873,7 +873,7 @@ fn read(document: &Value, envelope: Option<&Value>) -> Result<Tree, Error> {
             }
         }
     }
-    let typed_document = crate::reader::read_tree_value(checked)?.into_document();
+    let mut typed_document = crate::reader::read_tree_value(checked)?.into_document();
     let mut wire = envelope.unwrap_or(document).clone();
     crate::reader::replace_nul(&mut wire);
     if let Some(envelope) = wire
@@ -886,6 +886,7 @@ fn read(document: &Value, envelope: Option<&Value>) -> Result<Tree, Error> {
             wire = bare;
         }
     }
+    typed_document.extensions = wire.get("extensions").cloned();
     Ok(Tree {
         document: typed_document.into(),
         json: crate::tree_number::to_string(&wire).into(),
@@ -1119,7 +1120,8 @@ fn migrate_identity(value: &mut Value, path: &str, version: Option<&str>, state:
                         | "resources"
                         | "extensions"
                 ) {
-                    migrate_identity(item, &format!("{path}/{key}"), version, state);
+                    let segment = key.replace('~', "~0").replace('/', "~1");
+                    migrate_identity(item, &format!("{path}/{segment}"), version, state);
                 }
             }
         }

@@ -121,9 +121,24 @@ fn migration_preserves_required_extension_declarations() {
     let migrated = api::migrate_tree(&input, &MigrateOptions::default()).expect("migration");
     let wire: Value = serde_json::from_str(&api::encode_tree(&migrated.tree)).expect("wire");
     assert_eq!(wire["extensions"][0]["required"], true);
+    let typed = serde_json::to_value(migrated.tree.document()).expect("typed document");
+    assert_eq!(typed["extensions"][0]["required"], true);
     let envelope: Value = serde_json::from_str(migrated.envelope.as_deref().expect("envelope"))
         .expect("envelope JSON");
     assert_eq!(envelope["extensions"][0]["required"], true);
+}
+
+#[test]
+fn migration_loss_escapes_metadata_field_names() {
+    let mut input = original();
+    input["extensions"][0]["version"] = json!("2");
+    input["metadata"] = json!({"fields":{"a/b~c":{"kind":"inlines","value":[
+        {"type":"text","value":"x","data":{"carve.identity":{"id":"meta"}}}
+    ]}}});
+    let migrated = api::migrate_tree(&input, &MigrateOptions::default()).expect("migration");
+    assert!(migrated.diagnostics.iter().any(|entry| {
+        entry.path.as_deref() == Some("/metadata/fields/a~1b~0c/value/0/data/carve.identity")
+    }));
 }
 
 #[test]
