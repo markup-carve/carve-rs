@@ -1000,7 +1000,9 @@ fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
 
 fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
     // C2-W-125 rows apply to emphasis and strong too; their other form is left to the candidate steps.
-    if c.procedure == RepairProcedure::StageB && !c.inline_context.text_note_in_list {
+    if c.procedure == RepairProcedure::StageB
+        && (!c.inline_context.text_note_in_list || unclosed_note_opener(w, c, es, i))
+    {
         if stage_b_table::repair(w, c, es, i) {
             return true;
         }
@@ -1010,6 +1012,17 @@ fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) ->
         }
     }
     respell_iterative(w, c, es, i)
+}
+
+/// C2-W-125 case five: a missing note whose content holds a `[` no later `]` closes takes the ordered row repair, even
+/// beside a text `^[` (carve#6565).
+fn unclosed_note_opener<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>], i: usize) -> bool {
+    es.get(i).is_some_and(|&e| {
+        ty(e) == "inline_footnote"
+            && scan_lone_brackets(w, c, e)
+                .iter()
+                .any(|&(n, at, _)| text(n).as_bytes().get(at) == Some(&b'['))
+    })
 }
 
 /// The legacy candidate path tries one repair of a missing node per round.

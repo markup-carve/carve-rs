@@ -1898,13 +1898,16 @@ fn authored_reads_back<'t>(
 }
 
 /// The leaf blocks of `group` in document order that can be written as authored and hold a node of `lost` or stand
-/// below one; every one for `None`. A table cell is not one of them.
+/// below one; every one for `None`.
 fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&HashSet<usize>>) -> Vec<N<'t>> {
     let mut found = Vec::new();
     let mut pending: Vec<(N<'t>, bool)> = group.iter().rev().map(|n| (n, false)).collect();
     while let Some((n, below)) = pending.pop() {
         let inside = below || lost.is_none_or(|l| l.contains(&id(n)));
-        if matches!(ty(n), "paragraph" | "heading" | "definition_term") {
+        if matches!(
+            ty(n),
+            "paragraph" | "heading" | "definition_term" | "cell_paragraph"
+        ) {
             if inside || lost.is_some_and(|l| holds_lost(n, l)) {
                 found.push(n);
             }
@@ -1954,7 +1957,33 @@ fn authored_content(w: &Writer<'_>, leaf: N<'_>) -> Option<String> {
         append_authored_break(b, to, &mut at, &mut prefix, &mut text, &decode)?;
     }
     text.push_str(&without_prefixes(&decode(at, to)?, &prefix));
-    (!ends_line_in_lone_cr(&text)).then_some(text)
+    (!ends_line_in_lone_cr(&text)).then(|| trim_line_edges(&text))
+}
+
+/// C2-W-022, C2-W-024, C2-I-002: a line feed inside a node, as in a code span or a wrapped label, ends no line with
+/// blanks and starts none with them; one blank stays behind an odd run of backslashes, the hard-break spelling.
+fn trim_line_edges(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut lines = text.split('\n').peekable();
+    let mut first = true;
+    while let Some(mut line) = lines.next() {
+        if !first {
+            out.push('\n');
+            line = line.trim_start_matches([' ', '\t']);
+        }
+        first = false;
+        if lines.peek().is_none() {
+            out.push_str(line);
+            break;
+        }
+        let core = line.trim_end_matches([' ', '\t']);
+        out.push_str(core);
+        let slashes = core.len() - core.trim_end_matches('\\').len();
+        if core.len() < line.len() && slashes % 2 == 1 {
+            out.push(' ');
+        }
+    }
+    out
 }
 
 /// Adds a line break's authored spelling, including a terminal hard break with no LF (C2-W-079).

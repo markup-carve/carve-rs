@@ -49,3 +49,22 @@ fn note_bracket_construct_reports_bracket_kind() {
         ("^[[*g* *x*]\\(tm)]\n", "^[\\[*g* *x*\\]\\(tm)]\n"),
     ]);
 }
+
+// carve#6565: the complete candidate and the reported-opener fallback do not read back, so the authored block stays
+// (C2-W-088); in a table cell too.
+#[test]
+fn unclosed_note_bracket_takes_the_authored_block() {
+    assert_fmt(&[
+        ("^[^[,^[^[[^\\[]]]\n", "^[^[,^[^[[^\\[]]]\n"),
+        ("^[[^[^\\[]]]\n", "^[\\[^[^[]]]\n"),
+        ("| ^[^[,^[^[[^\\[]]] |\n", "| ^[^[,^[^[[^\\[]]] |\n"),
+    ]);
+}
+
+// carve#6901: the authored content of a code span line starts with no blank (C2-I-002, C2-W-022).
+#[test]
+fn authored_code_span_line_drops_its_indent() {
+    let source = format!("{}[][]`\n `]\\[]\n", "[*".repeat(100));
+    let expected = format!("{}[][]`\n`]\\[]\n", "[*".repeat(100));
+    assert_fmt(&[(source.as_str(), expected.as_str())]);
+}
