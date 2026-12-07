@@ -323,10 +323,23 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
                 }
             }
         }
+        let referenced: HashSet<usize> = found
+            .values()
+            .map(|place| place.anchor)
+            .filter(|a| *a != 0)
+            .collect();
+        let indexed: HashMap<_, _> = referenced
+            .into_iter()
+            .filter_map(|anchor| {
+                self.definitions
+                    .get(&anchor)
+                    .map(|(_, node)| (anchor, descendants(node)))
+            })
+            .collect();
         found
             .into_iter()
             .filter_map(|(addr, place)| {
-                self.resolve(place, &pending.steps)
+                self.resolve(place, &pending.steps, &indexed)
                     .map(|located| (addr, located))
             })
             .collect()
@@ -384,7 +397,12 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
     }
 
     /// The place of `place` from the document; none for a definition the walk did not meet.
-    fn resolve(&self, place: Place, steps: &Steps) -> Option<Located<'n, 'a>> {
+    fn resolve(
+        &self,
+        place: Place,
+        steps: &Steps,
+        indexed: &HashMap<usize, HashMap<String, &'n ast::Node<'a>>>,
+    ) -> Option<Located<'n, 'a>> {
         let path = steps.path(place.step);
         if place.anchor == 0 {
             let stand_in = place.used.map_or(StandIn::Itself, |site| StandIn::Use {
@@ -396,8 +414,11 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
             });
             return Some(Located { path, stand_in });
         }
-        let (at, definition) = self.definitions.get(&place.anchor)?;
-        let stand_in = descendant(definition, &path).map_or(StandIn::Itself, StandIn::Node);
+        let (at, _) = self.definitions.get(&place.anchor)?;
+        let stand_in = indexed
+            .get(&place.anchor)
+            .and_then(|nodes| nodes.get(&path).copied())
+            .map_or(StandIn::Itself, StandIn::Node);
         Some(Located {
             path: format!("{}{path}", steps.path(at.step)),
             stand_in,
@@ -405,8 +426,8 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
     }
 }
 
-/// The node at `path` below `root`, a definition the expansion left as authored.
-fn descendant<'n, 'a>(root: &'n ast::Node<'a>, path: &str) -> Option<&'n ast::Node<'a>> {
+/// Nodes below an authored definition, indexed once for all copied findings.
+fn descendants<'n, 'a>(root: &'n ast::Node<'a>) -> HashMap<String, &'n ast::Node<'a>> {
     use PathItem::{Array, One};
     let mut pending = Pending::default();
     let top = Place {
@@ -415,6 +436,7 @@ fn descendant<'n, 'a>(root: &'n ast::Node<'a>, path: &str) -> Option<&'n ast::No
         used: None,
     };
     pending.items.push(One(root, top));
+    let mut found = HashMap::new();
     while let Some(item) = pending.items.pop() {
         match item {
             Array(nodes, prefix) => {
@@ -425,12 +447,7 @@ fn descendant<'n, 'a>(root: &'n ast::Node<'a>, path: &str) -> Option<&'n ast::No
             }
             One(node, place) => {
                 let at = pending.steps.path(place.step);
-                if at == path {
-                    return Some(node);
-                }
-                if !path.starts_with(&format!("{at}/")) {
-                    continue;
-                }
+                found.insert(at, node);
                 if let Some(children) = node.children() {
                     pending.list(children, &place, "/children");
                 }
@@ -438,7 +455,7 @@ fn descendant<'n, 'a>(root: &'n ast::Node<'a>, path: &str) -> Option<&'n ast::No
             }
         }
     }
-    None
+    found
 }
 
 /// C2-A-173: the tree paths of the render losses that name a node of `nodes`;
