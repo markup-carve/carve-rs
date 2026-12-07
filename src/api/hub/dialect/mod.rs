@@ -10,6 +10,27 @@ pub(super) mod carriers;
 pub(super) mod fences;
 pub(super) mod pairs;
 
+/// The read switches a document imported for its parts (the unused notes) inherits.
+#[derive(Clone, Copy)]
+pub(crate) struct Reading {
+    pub(super) math: bool,
+    pub(super) dialect: crate::api::MarkdownDialect,
+}
+
+impl Sink {
+    pub(crate) fn reading(&self) -> Reading {
+        Reading {
+            math: self.math == super::Math::On,
+            dialect: self.dialect,
+        }
+    }
+
+    /// `abbreviations` defaults to on for GFM and off for Markdown.
+    pub(crate) fn abbreviations_on(&self) -> bool {
+        self.dialect.abbreviations.unwrap_or(self.gfm)
+    }
+}
+
 /// The input with its fence lines masked, when `fencedDivs` is on and it has any.
 pub(super) fn mask_fences<'t>(
     input: Cow<'t, str>,

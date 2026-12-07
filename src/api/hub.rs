@@ -14,6 +14,7 @@ mod cell_note_keys;
 mod control_url;
 mod definition_carriers;
 mod dialect;
+pub(crate) use dialect::Reading;
 mod djot_frontmatter;
 mod djot_heading_refs;
 pub(super) mod djot_notes;
@@ -121,13 +122,6 @@ pub(crate) struct Sink {
     pub(super) djot_note_like: bool,
 }
 
-/// The read switches a document imported for its parts (the unused notes) inherits.
-#[derive(Clone, Copy)]
-pub(crate) struct Reading {
-    math: bool,
-    dialect: super::MarkdownDialect,
-}
-
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Math {
     #[default]
@@ -141,18 +135,6 @@ impl Sink {
             math: if math { Math::On } else { Math::Off },
             ..Self::default()
         }
-    }
-
-    pub(crate) fn reading(&self) -> Reading {
-        Reading {
-            math: self.math == Math::On,
-            dialect: self.dialect,
-        }
-    }
-
-    /// `abbreviations` defaults to on for GFM and off for Markdown.
-    pub(crate) fn abbreviations_on(&self) -> bool {
-        self.dialect.abbreviations.unwrap_or(self.gfm)
     }
 }
 
