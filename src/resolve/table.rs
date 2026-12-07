@@ -56,23 +56,40 @@ pub enum GroupKind {
 #[must_use]
 pub fn layout<'r, 'a>(t: &'r Table<'a>) -> Vec<Placed<'r, 'a>> {
     let rows = rows(t);
+    let group_starts = group_starts(t);
     let marks = rows
         .iter()
         .any(|(r, _)| cells(r).any(|c| matches!(c, Node::TableCell(x) if x.span.is_some())));
     if !marks {
-        return place_rows(&rows, false);
+        return place_rows(&rows, &group_starts, false);
     }
-    let derived = place_rows(&rows, true);
+    let derived = place_rows(&rows, &group_starts, true);
     let imported = derived.iter().any(|p| {
         matches!(p.node, Node::TableCell(x) if !p.mark
             && (p.colspan == 1 && x.colspan.unwrap_or(1) > 1
                 || p.rowspan == 1 && x.rowspan.unwrap_or(1) > 1))
     });
     if imported {
-        place_mixed_rows(&rows)
+        place_mixed_rows(&rows, &group_starts)
     } else {
         derived
     }
+}
+
+fn group_starts(t: &Table<'_>) -> Vec<bool> {
+    let mut starts = Vec::new();
+    for group in t.children.iter() {
+        if matches!(group, Node::TableHead(_) | Node::TableBody(_) | Node::TableFoot(_)) {
+            let mut first = true;
+            for row in group.children().into_iter().flatten() {
+                if matches!(row, Node::TableRow(_)) {
+                    starts.push(first);
+                    first = false;
+                }
+            }
+        }
+    }
+    starts
 }
 
 #[derive(Clone, Copy)]
@@ -87,11 +104,12 @@ struct Placement<'r, 'a> {
     grid: Vec<Vec<Option<usize>>>,
     placed: Vec<Placed<'r, 'a>>,
     pending: std::collections::BTreeMap<usize, PendingSpan>,
+    group_starts: Vec<bool>,
 }
 
 impl<'r, 'a> Placement<'r, 'a> {
-    fn new(rows: usize) -> Self {
-        Self { grid: vec![Vec::new(); rows], placed: Vec::new(), pending: std::collections::BTreeMap::new() }
+    fn new(group_starts: &[bool]) -> Self {
+        Self { grid: vec![Vec::new(); group_starts.len()], placed: Vec::new(), pending: std::collections::BTreeMap::new(), group_starts: group_starts.to_vec() }
     }
 
     fn mark(&mut self, base: Placed<'r, 'a>, span: TableCellSpan) {
@@ -99,7 +117,14 @@ impl<'r, 'a> Placement<'r, 'a> {
         let owner = match span {
             TableCellSpan::Colspan => c.checked_sub(1).and_then(|p| at(&self.grid, r, p)),
             TableCellSpan::Rowspan => r.checked_sub(1).and_then(|p| at(&self.grid, p, c)),
-        };
+        }.filter(|&idx| {
+            let Some(cell) = self.placed.get(idx) else { return false };
+            if cell.mark { return false; }
+            match span {
+                TableCellSpan::Colspan => cell.row == r,
+                TableCellSpan::Rowspan => !self.group_starts[r] && cell.colspan == 1,
+            }
+        });
         extend(&mut self.placed, owner, span, r);
         let idx = self.placed.len();
         self.placed.push(Placed { mark: true, ..base });
@@ -141,8 +166,8 @@ impl<'r, 'a> Placement<'r, 'a> {
     }
 }
 
-fn place_mixed_rows<'r, 'a>(rows: &[(&'r Node<'a>, GroupKind)]) -> Vec<Placed<'r, 'a>> {
-    let mut placement = Placement::new(rows.len());
+fn place_mixed_rows<'r, 'a>(rows: &[(&'r Node<'a>, GroupKind)], group_starts: &[bool]) -> Vec<Placed<'r, 'a>> {
+    let mut placement = Placement::new(group_starts);
     for (r, (row, kind)) in rows.iter().enumerate() {
         let row_cells: Vec<_> = cells(row).filter(|n| matches!(n, Node::TableCell(_))).collect();
         let mut c = 0;
@@ -188,9 +213,10 @@ fn place_mixed_rows<'r, 'a>(rows: &[(&'r Node<'a>, GroupKind)]) -> Vec<Placed<'r
 
 fn place_rows<'r, 'a>(
     rows: &[(&'r Node<'a>, GroupKind)],
+    group_starts: &[bool],
     marks: bool,
 ) -> Vec<Placed<'r, 'a>> {
-    let mut placement = Placement::new(rows.len());
+    let mut placement = Placement::new(group_starts);
     for (r, (row, kind)) in rows.iter().enumerate() {
         let mut c = 0usize;
         for cell in cells(row) {

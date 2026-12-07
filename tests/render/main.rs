@@ -24,4 +24,5 @@ mod id_prefix_7301;
 mod image_definition_merge_5533;
 mod render_loss_included_by_4862;
 mod supplied_span_counts_7738;
+mod supplied_span_no_join_7745;
 mod svg_sanitize;
