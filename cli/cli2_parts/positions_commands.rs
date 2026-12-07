@@ -472,6 +472,12 @@ fn apply_fixes(bytes: &[u8], options: &LintOptions) -> Result<FixedSource, i32> 
         if let Some((fixed, count)) = semantic_fix::apply(&source, &semantic) {
             source = fixed;
             add_count(&mut counts, "deprecated-semantic-name-form".into(), count);
+            if candidates.is_empty() && headings.is_empty() {
+                return Ok(FixedSource {
+                    source: source.into_bytes(),
+                    counts,
+                });
+            }
             continue;
         }
         let mut changes: Vec<_> = candidates
