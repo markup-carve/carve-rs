@@ -158,6 +158,10 @@ fn bare_caret_before(source: &str, start: usize) -> bool {
 
 fn semantic_attribute_edits(source: &str, mut at: usize, limit: usize, plan: &mut Plan) {
     while at < limit && source.as_bytes().get(at) == Some(&b'{') {
+        if source[at..].starts_with("{}") {
+            escape_empty_boundary(source, at, limit, plan);
+            break;
+        }
         let Some((_, end)) = crate::attr::parse_block(source, at) else {
             break;
         };
@@ -166,6 +170,21 @@ fn semantic_attribute_edits(source: &str, mut at: usize, limit: usize, plan: &mu
         }
         attribute_keys(source, at + 1, end - 1, plan);
         at = end;
+    }
+}
+
+fn escape_empty_boundary(source: &str, mut at: usize, limit: usize, plan: &mut Plan) {
+    plan.push(at, at, "\\");
+    at += 2;
+    while at < limit && source.as_bytes().get(at) == Some(&b'{') {
+        plan.push(at, at, "\\");
+        if source[at..].starts_with("{}") {
+            at += 2;
+        } else if let Some((_, end)) = crate::attr::parse_block(source, at) {
+            at = end;
+        } else {
+            break;
+        }
     }
 }
 
