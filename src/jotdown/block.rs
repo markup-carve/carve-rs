@@ -710,11 +710,24 @@ impl<'s> TreeParser<'s> {
             .is_some_and(|line| code_fence_line(&self.src[line.clone()]).is_some());
         // update spans, remove indentation / container prefix
         let mut wrapped_attribute_indent = None;
+        let mut nested_note_indent = None;
         lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
             let src_t = src.trim_matches(is_space);
             let whitespace = src_t.as_ptr() as usize - src.as_ptr() as usize;
             let attribute_indent = wrapped_attribute_indent;
+            if matches!(k, Kind::Definition { footnote: true, .. }) {
+                if nested_note_indent.is_some_and(|cap| whitespace <= cap)
+                    && !src_t.trim_matches(is_space).is_empty()
+                {
+                    nested_note_indent = None;
+                }
+                if whitespace < outer_width
+                    && matches!(IdentifiedBlock::new(src).kind, Kind::Definition { footnote: true, .. })
+                {
+                    nested_note_indent = Some(whitespace);
+                }
+            }
             let skip = match k {
                 Kind::Blockquote { literal, .. } => {
                     if literal.contains(&index) {
@@ -757,7 +770,7 @@ impl<'s> TreeParser<'s> {
                 // sit at its width; otherwise a note strips the same amount from every line it
                 // continues, keeping later nested blocks in their order.
                 Kind::Definition { indent, .. } if first_is_text => whitespace.min(indent + 1),
-                Kind::Definition { .. } => whitespace.min(outer_width),
+                Kind::Definition { .. } => whitespace.min(nested_note_indent.unwrap_or(outer_width)),
                 Kind::Fenced { indent, .. } => whitespace.min(*indent),
                 _ => panic!("non-container {k:?}"),
             };
