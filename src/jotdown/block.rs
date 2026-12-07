@@ -1742,8 +1742,12 @@ impl<'s> Kind<'s> {
                     && !table_candidate(line);
                 let under_width_attribute = matches!(next, Self::Atom(Attributes))
                     && !matches!(ty, ListType::Description)
-                    && whitespace == lazy.content_col
-                    && lazy.para.is_some();
+                    && lazy.para.is_some_and(|(depth, _, _)| {
+                        (depth == 0 && whitespace == lazy.content_col)
+                            || (depth > 0
+                                && lazy.content_col > 2
+                                && whitespace < lazy.content_col)
+                    });
                 if !under_width_attribute {
                     lazy.step(line);
                 }
