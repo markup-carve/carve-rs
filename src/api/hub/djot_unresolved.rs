@@ -17,6 +17,8 @@ struct Reference {
     key: String,
     collapsed: bool,
     suffix: Option<String>,
+    /// A nested link in the label makes the unresolved reference plain text.
+    plain_text: bool,
 }
 
 /// The events with each unresolved reference rewritten; only a reference is buffered.
@@ -198,7 +200,8 @@ fn rewrite(
             let reference = events
                 .get(index..=close)
                 .and_then(|node| spelling(node, image, &tag, input));
-            if !image || reference.is_some() {
+            if (!image || reference.is_some()) && !reference.as_ref().is_some_and(|r| r.plain_text)
+            {
                 losses.push(image);
             }
             // The alt text of the image around it is the plain text of the reference.
@@ -245,6 +248,7 @@ fn write_reference(
         key,
         collapsed,
         suffix,
+        plain_text: _,
     } = reference;
     if let Some(suffix) = suffix {
         write_suffix(events, input, node, image, &suffix);
@@ -492,6 +496,7 @@ fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option
             key,
             collapsed,
             suffix: Some(input.get(node.last()?.1.start..close_end)?.to_string()),
+            plain_text: true,
         });
     }
     if !key.is_empty() {
@@ -514,6 +519,7 @@ fn empty_key_reference(
             key,
             collapsed: false,
             suffix: None,
+            plain_text: false,
         });
     }
     let open = input.get(..end)?.rfind('[')?.checked_sub(1)?;
@@ -521,6 +527,7 @@ fn empty_key_reference(
         key,
         collapsed,
         suffix: Some(input.get(open..=end)?.to_string()),
+        plain_text: false,
     })
 }
 
@@ -540,12 +547,14 @@ fn keyed_reference(
             key,
             collapsed,
             suffix: Some(suffix + attributes),
+            plain_text: false,
         });
     }
     (fold_label(&key) == key).then_some(Reference {
         key,
         collapsed,
         suffix: None,
+        plain_text: false,
     })
 }
 

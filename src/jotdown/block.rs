@@ -1210,7 +1210,7 @@ enum Kind<'s> {
         kind: FenceKind,
         spec: &'s str,
         has_closing_fence: bool,
-        nested_raw: Option<(u8, usize)>,
+        nested_raw: Option<(u8, usize, bool)>,
     },
     Definition {
         indent: usize,
@@ -1844,7 +1844,7 @@ fn fence_line(
     fence_length: usize,
     kind: FenceKind,
     closing: &mut bool,
-    nested: &mut Option<(u8, usize)>,
+    nested: &mut Option<(u8, usize, bool)>,
 ) {
     let Kind::Fenced {
         kind: k,
@@ -1854,18 +1854,23 @@ fn fence_line(
     } = IdentifiedBlock::new(line).kind
     else {
         if kind == FenceKind::Div && nested.is_none() {
-            *nested = marked_code_fence(line);
+            *nested = marked_code_fence(line).map(|(c, l)| (c, l, true));
         }
         return;
     };
-    if let Some((c, nested_l)) = *nested {
-        if FenceKind::CodeBlock(c) == k && l >= nested_l && spec.is_empty() {
+    if let Some((c, nested_l, marked)) = *nested {
+        if marked && k == FenceKind::Div && !line.starts_with([' ', '\t']) {
+            // A marker-line code fence belongs to its item. A column-zero div
+            // closer is outside that item even when the code fence was unclosed.
+            *nested = None;
+            *closing = l >= fence_length && spec.is_empty();
+        } else if FenceKind::CodeBlock(c) == k && l >= nested_l && spec.is_empty() {
             *nested = None;
         }
     } else if k == kind {
         *closing = l >= fence_length && spec.is_empty();
     } else if let (FenceKind::Div, FenceKind::CodeBlock(c)) = (kind, k) {
-        *nested = Some((c, l));
+        *nested = Some((c, l, false));
     }
 }
 
