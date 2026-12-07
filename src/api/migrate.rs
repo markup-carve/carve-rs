@@ -1116,14 +1116,13 @@ fn migrate_identity(value: &mut Value, path: &str, version: Option<&str>, state:
 }
 
 fn drop_identity_declaration(value: &mut Value) {
-    if let Some(map) = value.as_object_mut() {
-        if let Some(entries) = map.get_mut("extensions").and_then(Value::as_array_mut) {
-            entries.retain(|entry| {
-                entry["name"] != "carve.identity" && entry["id"] != "carve.identity"
-            });
-            if entries.is_empty() {
-                map.remove("extensions");
-            }
+    if let Some(map) = value.as_object_mut()
+        && let Some(entries) = map.get_mut("extensions").and_then(Value::as_array_mut)
+    {
+        entries
+            .retain(|entry| entry["name"] != "carve.identity" && entry["id"] != "carve.identity");
+        if entries.is_empty() {
+            map.remove("extensions");
         }
     }
 }
@@ -1190,11 +1189,11 @@ fn migrate_v2(
         &mut state,
     );
     drop_identity_declaration(&mut document);
-    document["astVersion"] = "3.0".into();
+    put(&mut document, "astVersion", "3.0".into());
     let wrapped = envelope.map(|input| {
         let mut out = Value::Object(input.clone());
-        out["astVersion"] = "3.0".into();
-        out["document"] = document.clone();
+        put(&mut out, "astVersion", "3.0".into());
+        put(&mut out, "document", document.clone());
         drop_identity_declaration(&mut out);
         out
     });
@@ -1215,7 +1214,7 @@ fn migrate_legacy(
     let tag = string(old.get("astVersion"));
     let mut state = State {
         source: opts.source.as_deref(),
-        draft: tag == Some("0.2"),
+        draft: matches!(tag, Some("0.2" | "2.0")),
         diagnostics: Vec::new(),
         declared: Vec::new(),
         used: Vec::new(),
@@ -1274,7 +1273,9 @@ fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, E
         .map(|(major, _)| major)
     {
         Some("3") => migrate_v3(old, envelope, opts),
-        Some("2") => migrate_v2(old, envelope, opts),
+        Some("2") => {
+            migrate_v2(old, envelope, opts).or_else(|_| migrate_legacy(old, envelope, opts))
+        }
         _ => migrate_legacy(old, envelope, opts),
     }
 }

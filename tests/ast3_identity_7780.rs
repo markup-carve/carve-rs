@@ -86,3 +86,22 @@ fn migrates_an_envelope_declaration_and_metadata_node() {
     assert_eq!(envelope["document"], output);
     assert!(envelope.get("extensions").is_none());
 }
+
+#[test]
+fn draft_contract_two_shapes_still_migrate() {
+    let corpus: Value = serde_json::from_str(include_str!("../spec-conformance/clause-cases.json"))
+        .expect("clause cases");
+    for id in ["CC-502", "CC-503", "CC-504"] {
+        let case = corpus["cases"]
+            .as_array()
+            .expect("cases")
+            .iter()
+            .find(|row| row["id"] == id)
+            .expect("draft case");
+        let migrated =
+            api::migrate_tree(&case["tree"], &MigrateOptions::default()).expect("draft migration");
+        let tree: Value =
+            serde_json::from_str(&api::encode_tree(&migrated.tree)).expect("migrated tree");
+        assert_eq!(tree, case["expected"]["tree"], "{id}");
+    }
+}
