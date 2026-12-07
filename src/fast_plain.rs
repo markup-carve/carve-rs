@@ -433,13 +433,12 @@ mod tests {
 
     fn generic(input: &str, opts: &Options) -> String {
         let arena = crate::Arena::for_input(input);
-        super::super::render_parts_once(
+        super::super::render_parts(
             input,
             opts,
             &arena,
             &mut Vec::new(),
             &mut super::super::RenderDetails::default(),
-            crate::snippet::expand::PathMode::Skip,
         )
         .map_or_else(|_| "render error".to_string(), |(html, _)| html)
     }
