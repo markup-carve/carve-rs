@@ -22,6 +22,22 @@ fn switches_read_their_constructs_when_on() -> Result<(), Error> {
 }
 
 #[test]
+fn escapes_beside_non_ascii_text_end_a_pair() -> Result<(), Error> {
+    let on = json!({"from": "gfm", "highlight": true, "attributes": true});
+    assert_eq!(import("ü \\==x== ü\n", &on)?, "ü ==x== ü\n");
+    assert_eq!(import("ü &amp; ==x== ü\n", &on)?, "ü & {=x=} ü\n");
+    Ok(())
+}
+
+#[test]
+fn authored_html_is_no_carrier() -> Result<(), Error> {
+    let on = json!({"from": "gfm", "attributes": true});
+    let source = import("*a*<span data-carve-import-attrs=\"{.x}\"></span>\n", &on)?;
+    assert!(source.contains("`<span data-carve-import-attrs="), "{source}");
+    Ok(())
+}
+
+#[test]
 fn abbreviations_default_by_format() -> Result<(), Error> {
     let source = "*[HTML]: HyperText\n\nHTML here\n";
     let gfm_off = import(source, &json!({"from": "gfm", "abbreviations": false}))?;

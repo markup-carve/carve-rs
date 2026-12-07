@@ -81,8 +81,9 @@ fn source_of<'t>(node: Node<'_>, read: &'t str, starts: &[usize]) -> Option<&'t 
     {
         start -= 1;
     }
+    // The end column is a byte of the last character, not always its first one.
     let last = line + pos.end.column - 1;
-    let end = last + read.get(last..)?.chars().next()?.len_utf8();
+    let end = (last + 1..=read.len()).find(|&end| read.is_char_boundary(end))?;
     read.get(start..end)
 }
 
@@ -132,9 +133,10 @@ fn data_runs(value: &str, source: Option<&str>) -> Vec<(usize, usize, Run)> {
     };
     while i < source.len() {
         let rest = &source[i..];
-        let next = rest[1..].chars().next();
-        if rest.starts_with('\\')
-            && let Some(ch) = next.filter(char::is_ascii_punctuation)
+        if let Some(ch) = rest
+            .strip_prefix('\\')
+            .and_then(|after| after.chars().next())
+            .filter(char::is_ascii_punctuation)
             && value[j..].starts_with(ch)
         {
             cut(&mut runs, &mut from, j, j + 1, Run::Escape);
