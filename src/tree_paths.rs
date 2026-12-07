@@ -8,27 +8,81 @@ use crate::hash::AddrMap;
 use crate::snippet::origin::{Kept, Origin, UseSite};
 use std::collections::{HashMap, HashSet};
 
+/// One step of a path: a field name with its slash, or an index.
+#[derive(Clone, Copy)]
+enum Seg {
+    Name(&'static str),
+    Index(usize),
+}
+
+/// The step above the first step of a path.
+const TOP: usize = usize::MAX;
+
+/// Every step a walk made, each below the step at its first field. A walk
+/// writes a string only for the places it reports.
+#[derive(Default)]
+struct Steps(Vec<(usize, Seg)>);
+
+impl Steps {
+    fn push(&mut self, up: usize, seg: Seg) -> usize {
+        self.0.push((up, seg));
+        self.0.len() - 1
+    }
+
+    fn path(&self, mut at: usize) -> String {
+        let mut segs = Vec::new();
+        while let Some(&(up, seg)) = self.0.get(at) {
+            segs.push(seg);
+            at = up;
+        }
+        let mut path = String::new();
+        for seg in segs.into_iter().rev() {
+            match seg {
+                Seg::Name(name) => path.push_str(name),
+                Seg::Index(i) => {
+                    path.push('/');
+                    path.push_str(&i.to_string());
+                }
+            }
+        }
+        path
+    }
+}
+
 /// A path below `anchor`: 0 for the document, else the payload address of the
 /// snippet definition a copied node stands in.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Place {
     anchor: usize,
-    path: String,
+    step: usize,
     /// The use a wrapper or spelled text stands in place of.
     used: Option<UseSite>,
 }
 
-impl Place {
-    fn new(anchor: usize, path: String) -> Self {
-        Self {
-            anchor,
-            path,
+/// The items a walk has still to visit, and the steps of their places.
+#[derive(Default)]
+struct Pending<'n, 'a> {
+    items: Vec<PathItem<'n, 'a>>,
+    steps: Steps,
+}
+
+impl<'n, 'a> Pending<'n, 'a> {
+    fn place(&mut self, at: &Place, seg: Seg) -> Place {
+        Place {
+            anchor: at.anchor,
+            step: self.steps.push(at.step, seg),
             used: None,
         }
     }
 
-    fn at(&self, step: &str) -> Self {
-        Self::new(self.anchor, format!("{}{step}", self.path))
+    fn list(&mut self, nodes: &'n [ast::Node<'a>], at: &Place, name: &'static str) {
+        let place = self.place(at, Seg::Name(name));
+        self.items.push(PathItem::Array(nodes, place));
+    }
+
+    fn one(&mut self, node: &'n ast::Node<'a>, at: &Place, name: &'static str) {
+        let place = self.place(at, Seg::Name(name));
+        self.items.push(PathItem::One(node, place));
     }
 }
 
@@ -59,29 +113,28 @@ enum PathItem<'n, 'a> {
 fn secondary_node_paths<'n, 'a>(
     node: &'n ast::Node<'a>,
     path: &Place,
-    pending: &mut Vec<PathItem<'n, 'a>>,
+    pending: &mut Pending<'n, 'a>,
 ) {
-    use PathItem::{Array, One};
     match node {
         ast::Node::Admonition(e) => {
             if let Some(title) = e.title.as_deref() {
-                pending.push(Array(title, path.at("/title")));
+                pending.list(title, path, "/title");
             }
         }
-        ast::Node::BlockExtension(e) => pending.push(Array(e.fallback, path.at("/fallback"))),
+        ast::Node::BlockExtension(e) => pending.list(e.fallback, path, "/fallback"),
         ast::Node::InlineExtension(e) => {
             if let Some(fallback) = e.fallback.as_deref() {
-                pending.push(Array(fallback, path.at("/fallback")));
+                pending.list(fallback, path, "/fallback");
             }
         }
         ast::Node::BlockQuote(e) => {
             if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, path.at("/caption")));
+                pending.one(caption, path, "/caption");
             }
         }
         ast::Node::Caption(e) => {
             if let Some(short) = e.short.as_deref() {
-                pending.push(Array(short, path.at("/short")));
+                pending.list(short, path, "/short");
             }
         }
         _ => secondary_node_paths_middle(node, path, pending),
@@ -91,34 +144,33 @@ fn secondary_node_paths<'n, 'a>(
 fn secondary_node_paths_middle<'n, 'a>(
     node: &'n ast::Node<'a>,
     path: &Place,
-    pending: &mut Vec<PathItem<'n, 'a>>,
+    pending: &mut Pending<'n, 'a>,
 ) {
-    use PathItem::{Array, One};
     match node {
         ast::Node::Citation(e) => {
             if let Some(prefix) = e.prefix.as_deref() {
-                pending.push(Array(prefix, path.at("/prefix")));
+                pending.list(prefix, path, "/prefix");
             }
             if let Some(suffix) = e.suffix.as_deref() {
-                pending.push(Array(suffix, path.at("/suffix")));
+                pending.list(suffix, path, "/suffix");
             }
         }
         ast::Node::CodeBlock(e) => {
             if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, path.at("/caption")));
+                pending.one(caption, path, "/caption");
             }
             if let Some(title) = e.title.as_deref() {
-                pending.push(Array(title, path.at("/title")));
+                pending.list(title, path, "/title");
             }
         }
         ast::Node::Directive(e) => {
             if let Some(title) = e.title.as_deref() {
-                pending.push(Array(title, path.at("/title")));
+                pending.list(title, path, "/title");
             }
         }
         ast::Node::Div(e) => {
             if let Some(title) = e.title.as_deref() {
-                pending.push(Array(title, path.at("/title")));
+                pending.list(title, path, "/title");
             }
         }
         _ => secondary_node_paths_tail(node, path, pending),
@@ -128,40 +180,39 @@ fn secondary_node_paths_middle<'n, 'a>(
 fn secondary_node_paths_tail<'n, 'a>(
     node: &'n ast::Node<'a>,
     path: &Place,
-    pending: &mut Vec<PathItem<'n, 'a>>,
+    pending: &mut Pending<'n, 'a>,
 ) {
-    use PathItem::{Array, One};
     match node {
         ast::Node::FigureGroup(e) => {
             if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, path.at("/caption")));
+                pending.one(caption, path, "/caption");
             }
         }
         ast::Node::Image(e) => {
             if let Some(description) = e.long_description.as_deref() {
-                pending.push(Array(description, path.at("/longDescription")));
+                pending.list(description, path, "/longDescription");
             }
         }
         ast::Node::Include(e) => {
             if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, path.at("/caption")));
+                pending.one(caption, path, "/caption");
             }
         }
         ast::Node::Paragraph(e) => {
             if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, path.at("/caption")));
+                pending.one(caption, path, "/caption");
             }
         }
-        ast::Node::Ruby(e) => pending.push(Array(e.pairs, path.at("/pairs"))),
+        ast::Node::Ruby(e) => pending.list(e.pairs, path, "/pairs"),
         ast::Node::RubyPair(e) => {
-            pending.push(Array(e.base, path.at("/base")));
-            pending.push(Array(e.annotation, path.at("/annotation")));
+            pending.list(e.base, path, "/base");
+            pending.list(e.annotation, path, "/annotation");
         }
         ast::Node::Table(e) => {
             if let Some(caption) = e.caption.as_deref() {
-                pending.push(One(caption, path.at("/caption")));
+                pending.one(caption, path, "/caption");
             }
-            pending.push(Array(e.columns, path.at("/columns")));
+            pending.list(e.columns, path, "/columns");
         }
         _ => {}
     }
@@ -236,14 +287,20 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
     ) -> HashMap<usize, Located<'n, 'a>> {
         use PathItem::{Array, One};
         let mut found: HashMap<usize, Place> = HashMap::new();
-        let mut pending = vec![Array(nodes, Place::new(0, "/children".to_string()))];
-        while let Some(item) = pending.pop() {
+        let mut pending = Pending::default();
+        let top = Place {
+            anchor: 0,
+            step: TOP,
+            used: None,
+        };
+        pending.list(nodes, &top, "/children");
+        while let Some(item) = pending.items.pop() {
             match item {
                 Array(nodes, prefix) => self.items(nodes, &prefix, &mut pending),
                 One(node, place) => {
                     let addr = key(node);
                     if targets.contains(&addr) {
-                        found.entry(addr).or_insert_with(|| place.clone());
+                        found.entry(addr).or_insert(place);
                         if self.kept.is_none()
                             && self.flat.is_none()
                             && found.len() == targets.len()
@@ -257,10 +314,10 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
                     {
                         self.definitions
                             .entry(node.payload_addr())
-                            .or_insert_with(|| (place.clone(), node));
+                            .or_insert((place, node));
                     }
                     if let Some(children) = node.children() {
-                        pending.push(Array(children, place.at("/children")));
+                        pending.list(children, &place, "/children");
                     }
                     secondary_node_paths(node, &place, &mut pending);
                 }
@@ -268,16 +325,14 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
         }
         found
             .into_iter()
-            .filter_map(|(addr, place)| self.resolve(place).map(|located| (addr, located)))
+            .filter_map(|(addr, place)| {
+                self.resolve(place, &pending.steps)
+                    .map(|located| (addr, located))
+            })
             .collect()
     }
 
-    fn items(
-        &self,
-        nodes: &'n [ast::Node<'a>],
-        prefix: &Place,
-        pending: &mut Vec<PathItem<'n, 'a>>,
-    ) {
+    fn items(&self, nodes: &'n [ast::Node<'a>], prefix: &Place, pending: &mut Pending<'n, 'a>) {
         let origins = (!nodes.is_empty())
             .then(|| self.origins(crate::snippet::origin::key(nodes)))
             .flatten();
@@ -285,7 +340,8 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
             let origin = origins
                 .and_then(|o| o.get(i).copied())
                 .unwrap_or(Origin::Authored(i));
-            pending.push(PathItem::One(node, self.place(prefix, origin)));
+            let place = self.place(prefix, origin, pending);
+            pending.items.push(PathItem::One(node, place));
         }
     }
 
@@ -297,29 +353,39 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
     }
 
     /// The place of an item of a list at `prefix` that came from `origin`.
-    fn place(&self, prefix: &Place, origin: Origin) -> Place {
+    fn place(&self, prefix: &Place, origin: Origin, pending: &mut Pending<'n, 'a>) -> Place {
         match origin {
-            Origin::Authored(j) => prefix.at(&format!("/{j}")),
+            Origin::Authored(j) => pending.place(prefix, Seg::Index(j)),
             Origin::Used { index, site } => {
-                let mut place = prefix.at(&format!("/{index}"));
+                let mut place = pending.place(prefix, Seg::Index(index));
                 place.used = Some(site);
                 place
             }
-            Origin::Copied { def, k } => Place::new(def, format!("/children/{k}")),
+            Origin::Copied { def, k } => {
+                let definition = Place {
+                    anchor: def,
+                    step: TOP,
+                    used: None,
+                };
+                let children = pending.place(&definition, Seg::Name("/children"));
+                pending.place(&children, Seg::Index(k))
+            }
             Origin::Included { from, at, list, k } => {
                 let origin_of = |list: usize, i: usize| {
                     self.origins(list)
                         .and_then(|o| o.get(i).copied())
                         .unwrap_or(Origin::Authored(i))
                 };
-                let include = self.place(prefix, origin_of(from, at)).at("/children");
-                self.place(&include, origin_of(list, k))
+                let include = self.place(prefix, origin_of(from, at), pending);
+                let children = pending.place(&include, Seg::Name("/children"));
+                self.place(&children, origin_of(list, k), pending)
             }
         }
     }
 
     /// The place of `place` from the document; none for a definition the walk did not meet.
-    fn resolve(&self, place: Place) -> Option<Located<'n, 'a>> {
+    fn resolve(&self, place: Place, steps: &Steps) -> Option<Located<'n, 'a>> {
+        let path = steps.path(place.step);
         if place.anchor == 0 {
             let stand_in = place.used.map_or(StandIn::Itself, |site| StandIn::Use {
                 pos: site.pos,
@@ -328,15 +394,12 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
                     .and_then(|at| self.kept.and_then(|kept| kept.file(at)))
                     .map(str::to_string),
             });
-            return Some(Located {
-                path: place.path,
-                stand_in,
-            });
+            return Some(Located { path, stand_in });
         }
         let (at, definition) = self.definitions.get(&place.anchor)?;
-        let stand_in = descendant(definition, &place.path).map_or(StandIn::Itself, StandIn::Node);
+        let stand_in = descendant(definition, &path).map_or(StandIn::Itself, StandIn::Node);
         Some(Located {
-            path: format!("{}{}", at.path, place.path),
+            path: format!("{}{path}", steps.path(at.step)),
             stand_in,
         })
     }
@@ -345,21 +408,31 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
 /// The node at `path` below `root`, a definition the expansion left as authored.
 fn descendant<'n, 'a>(root: &'n ast::Node<'a>, path: &str) -> Option<&'n ast::Node<'a>> {
     use PathItem::{Array, One};
-    let mut pending = vec![One(root, Place::new(0, String::new()))];
-    while let Some(item) = pending.pop() {
+    let mut pending = Pending::default();
+    let top = Place {
+        anchor: 0,
+        step: TOP,
+        used: None,
+    };
+    pending.items.push(One(root, top));
+    while let Some(item) = pending.items.pop() {
         match item {
             Array(nodes, prefix) => {
                 for (i, node) in nodes.iter().enumerate() {
-                    pending.push(One(node, prefix.at(&format!("/{i}"))));
+                    let place = pending.place(&prefix, Seg::Index(i));
+                    pending.items.push(One(node, place));
                 }
             }
-            One(node, place) if place.path == path => return Some(node),
             One(node, place) => {
-                if !path.starts_with(&format!("{}/", place.path)) {
+                let at = pending.steps.path(place.step);
+                if at == path {
+                    return Some(node);
+                }
+                if !path.starts_with(&format!("{at}/")) {
                     continue;
                 }
                 if let Some(children) = node.children() {
-                    pending.push(Array(children, place.at("/children")));
+                    pending.list(children, &place, "/children");
                 }
                 secondary_node_paths(node, &place, &mut pending);
             }
