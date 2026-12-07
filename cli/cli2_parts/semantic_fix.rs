@@ -81,6 +81,18 @@ fn plan(source: &str, tree: Option<V<'_>>, wanted: &HashMap<usize, usize>) -> Op
                     .map(|child| (child, block_children, parent_superscript)),
             );
         }
+        for slot in ["title", "caption"] {
+            let value = node.at(slot);
+            if let Some(children) = value.as_array() {
+                pending.extend(
+                    children
+                        .into_iter()
+                        .map(|child| (child, block_children, None)),
+                );
+            } else if value.ty().as_str().is_some() {
+                pending.push((value, block_children, None));
+            }
+        }
     }
     Some(result)
 }
@@ -163,6 +175,10 @@ fn semantic_attribute_edits(source: &str, mut at: usize, limit: usize, plan: &mu
             break;
         }
         let Some((_, end)) = crate::attr::parse_block(source, at) else {
+            if let Some(end) = blank_attribute_end(source, at) {
+                at = end;
+                continue;
+            }
             break;
         };
         if end > limit {
@@ -173,6 +189,18 @@ fn semantic_attribute_edits(source: &str, mut at: usize, limit: usize, plan: &mu
     }
 }
 
+fn blank_attribute_end(source: &str, at: usize) -> Option<usize> {
+    let tail = source.as_bytes().get(at..)?;
+    if tail.first() != Some(&b'{') {
+        return None;
+    }
+    let count = tail[1..]
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    (count > 0 && tail.get(count + 1) == Some(&b'}')).then_some(at + count + 2)
+}
+
 fn escape_empty_boundary(source: &str, mut at: usize, limit: usize, plan: &mut Plan) {
     plan.push(at, at, "\\");
     at += 2;
@@ -181,6 +209,8 @@ fn escape_empty_boundary(source: &str, mut at: usize, limit: usize, plan: &mut P
         if source[at..].starts_with("{}") {
             at += 2;
         } else if let Some((_, end)) = crate::attr::parse_block(source, at) {
+            at = end;
+        } else if let Some(end) = blank_attribute_end(source, at) {
             at = end;
         } else {
             break;
