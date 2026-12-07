@@ -153,7 +153,14 @@ impl<'s> Input<'s> {
             match byte {
                 b'\n' | b'\r' => return false,
                 b'\\' => at += 2,
-                byte if byte == mark => return true,
+                byte if byte == mark => {
+                    return bytes[at + 1..]
+                        .iter()
+                        .copied()
+                        .skip_while(u8::is_ascii_whitespace)
+                        .next()
+                        == Some(b')');
+                }
                 _ => at += 1,
             }
         }
