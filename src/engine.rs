@@ -188,7 +188,14 @@ pub fn render_tree_with_diagnostics(
     let losses = unallowed(std::mem::take(&mut parts.losses), opts);
     let lost = !losses.is_empty();
     let mut diagnostics = expanded;
-    diagnostics.extend(tree_loss_diagnostics(&doc, losses, &parts, opts, None));
+    diagnostics.extend(tree_loss_diagnostics(
+        &doc,
+        losses,
+        &parts,
+        files.as_ref(),
+        opts,
+        None,
+    ));
     let html = parts.html;
     if opts.strict_losses {
         for diagnostic in &mut diagnostics {
@@ -255,12 +262,12 @@ pub(crate) fn resolve_kept<'a>(
     let ids = resolve::generated_ids(doc);
     let files = resolve_unflattened_kept(doc, opts, arena);
     resolve::restore_generated_ids(doc, &ids);
-    let files = files?;
+    let mut files = files?;
     if matches!(
         opts.profile,
         options::Profile::Full | options::Profile::Article
     ) {
-        include::flatten(doc, arena);
+        files.flat = include::flatten(doc, arena);
     }
     Some(files)
 }
@@ -309,7 +316,8 @@ pub(crate) fn render_arena_hooked<'a>(
         source,
     );
     let losses = unallowed(std::mem::take(&mut parts.losses), opts);
-    let mut diagnostics = tree_loss_diagnostics(doc, losses, &parts, opts, shift_override);
+    let mut diagnostics =
+        tree_loss_diagnostics(doc, losses, &parts, files, opts, shift_override);
     let html = parts.html;
     if opts.strict_losses {
         for diagnostic in &mut diagnostics {
@@ -355,6 +363,7 @@ fn tree_loss_diagnostics(
     doc: &ast::Document<'_>,
     losses: Vec<&'static str>,
     records: &html::TreeParts,
+    files: Option<&resolve::files::Files<'_>>,
     opts: &Options,
     shift_override: Option<&heading_shift::Found>,
 ) -> Vec<diagnostic::Diagnostic> {
@@ -372,7 +381,7 @@ fn tree_loss_diagnostics(
         .chain(records.carriers.iter().filter_map(|loss| loss.site))
         .chain(derived)
         .collect();
-    let paths = node_paths(doc.children, &targets);
+    let paths = node_paths(doc.children, &targets, files);
     let node_path = |target: usize| paths.get(&target).cloned();
     let mut extensions = extension_nodes.iter();
     let mut destinations = destination_losses.iter();
@@ -1038,7 +1047,7 @@ pub(crate) fn render_parts(
     };
     diags.extend(snippet_diagnostics(&doc, &found));
     include::unexpanded(doc.children, None, &mut details.places);
-    if let Some(files) = files {
+    if let Some(mut files) = files {
         details.included_sources.extend(
             files
                 .sources()
@@ -1053,15 +1062,13 @@ pub(crate) fn render_parts(
             opts.profile,
             options::Profile::Full | options::Profile::Article
         );
-        let flat = if flattened {
-            include::flatten(&mut doc, arena)
-        } else {
-            snippet::origin::Kept::default()
-        };
+        if flattened {
+            files.flat = include::flatten(&mut doc, arena);
+        }
         let src = source::Source::new(input);
         let (out, mut losses) =
             html::render_files(&doc, opts, src.text(), &files, Some(&mut details.losses));
-        crate::tree_paths::locate_losses(doc.children, &mut details.losses, Some(&files), &flat);
+        crate::tree_paths::locate_losses(doc.children, &mut details.losses, Some(&files));
         details.record_chains(&files);
         losses.extend(extra);
         return Ok((out, losses));
@@ -1087,12 +1094,7 @@ pub(crate) fn render_parts(
             key_values,
         )
     };
-    crate::tree_paths::locate_losses(
-        doc.children,
-        &mut details.losses,
-        None,
-        &snippet::origin::Kept::default(),
-    );
+    crate::tree_paths::locate_losses(doc.children, &mut details.losses, None);
     Ok((out, losses))
 }
 

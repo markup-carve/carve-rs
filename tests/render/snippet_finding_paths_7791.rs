@@ -146,8 +146,7 @@ fn carrier_on_a_wrapper_is_placed_at_the_use() {
     );
 }
 
-#[test]
-fn flattened_include_keeps_tree_paths() {
+fn with_include() -> Options {
     let sources: std::collections::HashMap<String, Vec<u8>> = [(
         "c.crv".to_string(),
         b"i [k](javascript:k)\n\nj []{data-carve-raw=r}\n".to_vec(),
@@ -164,6 +163,46 @@ fn flattened_include_keeps_tree_paths() {
                 .ok_or(carve::api::Cause::NotFound)
         },
     )));
+    options
+}
+
+#[test]
+fn flattened_include_keeps_tree_paths_of_a_supplied_tree() {
+    let options = with_include();
+    let input = "a [z](javascript:g)\n\n{{ c.crv }}\n\nb [z](javascript:h)\n";
+    let tree: serde_json::Value = serde_json::from_str(&carve::tree_json(input, &options)).unwrap();
+    let read = carve::reader::read_tree_value(tree).unwrap();
+    let mut paths: Vec<_> = carve::render_tree_with_diagnostics(read.document(), &options)
+        .unwrap()
+        .diagnostics
+        .iter()
+        .filter(|d| d.channel == "render-loss")
+        .map(|d| (d.code.to_string(), d.path.clone().unwrap_or_default()))
+        .collect();
+    let expected = [
+        ("destination-denied", "/children/0/children/1/href"),
+        (
+            "destination-denied",
+            "/children/1/children/0/children/1/href",
+        ),
+        (
+            "carrier-attribute-dropped",
+            "/children/1/children/1/children/1",
+        ),
+        ("destination-denied", "/children/2/children/1/href"),
+    ];
+    let mut expected: Vec<_> = expected
+        .iter()
+        .map(|(code, path)| ((*code).to_string(), (*path).to_string()))
+        .collect();
+    paths.sort();
+    expected.sort();
+    assert_eq!(paths, expected);
+}
+
+#[test]
+fn flattened_include_keeps_tree_paths() {
+    let options = with_include();
     let input = "a [z](javascript:g)\n\n{{ c.crv }}\n\nb {{ $v }} [z](javascript:h)\n";
     let mut paths: Vec<_> = losses(input, &options)
         .into_iter()

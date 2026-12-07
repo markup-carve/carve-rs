@@ -168,8 +168,13 @@ fn secondary_node_paths_tail<'n, 'a>(
 pub(crate) fn node_paths(
     nodes: &[ast::Node<'_>],
     targets: &HashSet<usize>,
+    files: Option<&crate::resolve::files::Files<'_>>,
 ) -> HashMap<usize, String> {
-    node_paths_by(nodes, targets, crate::resolve::order::addr)
+    let flat = files.map(|files| &files.flat);
+    locate(nodes, targets, crate::resolve::order::addr, flat)
+        .into_iter()
+        .map(|(addr, located)| (addr, located.path))
+        .collect()
 }
 
 /// [`node_paths`] with the targets named by `key`.
@@ -178,7 +183,7 @@ pub(crate) fn node_paths_by<'a>(
     targets: &HashSet<usize>,
     key: impl Fn(&ast::Node<'a>) -> usize,
 ) -> HashMap<usize, String> {
-    locate(nodes, targets, key, &Kept::default())
+    locate(nodes, targets, key, None)
         .into_iter()
         .map(|(addr, located)| (addr, located.path))
         .collect()
@@ -190,7 +195,7 @@ pub(crate) fn locate<'n, 'a>(
     nodes: &'n [ast::Node<'a>],
     targets: &HashSet<usize>,
     key: impl Fn(&ast::Node<'a>) -> usize,
-    flat: &Kept,
+    flat: Option<&Kept>,
 ) -> HashMap<usize, Located<'n, 'a>> {
     if targets.is_empty() {
         return HashMap::new();
@@ -198,7 +203,7 @@ pub(crate) fn locate<'n, 'a>(
     crate::snippet::expand::with_side(|side| {
         let kept = side.map(|side| &side.kept).filter(|kept| !kept.is_empty());
         let mut walk = Walk::new(kept);
-        walk.flat = (!flat.is_empty()).then_some(flat);
+        walk.flat = flat.filter(|flat| !flat.is_empty());
         walk.run(nodes, targets, &key)
     })
 }
@@ -360,7 +365,6 @@ pub(crate) fn locate_losses(
     nodes: &[ast::Node<'_>],
     losses: &mut crate::html::LossDetails,
     files: Option<&crate::resolve::files::Files<'_>>,
-    flat: &Kept,
 ) {
     let targets: HashSet<usize> = losses
         .destinations
@@ -368,7 +372,12 @@ pub(crate) fn locate_losses(
         .filter_map(|loss| loss.site.as_ref().map(|(addr, _)| *addr))
         .chain(losses.carriers.iter().filter_map(|loss| loss.site))
         .collect();
-    let found = locate(nodes, &targets, crate::resolve::order::addr, flat);
+    let found = locate(
+        nodes,
+        &targets,
+        crate::resolve::order::addr,
+        files.map(|files| &files.flat),
+    );
     if found.is_empty() {
         return;
     }

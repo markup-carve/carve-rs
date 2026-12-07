@@ -60,6 +60,8 @@ pub struct Files<'a> {
     reaches: Vec<(&'a str, usize, usize, usize)>,
     /// The file of each expanded include, by [`Node::payload_addr`].
     includes: AddrMap<usize, usize>,
+    /// Where the items of each list the include flattening built stand in the tree (C2-A-173).
+    pub(crate) flat: crate::snippet::origin::Kept,
 }
 
 impl<'a> Files<'a> {
