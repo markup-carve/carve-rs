@@ -9,6 +9,7 @@ mod djot_definition_spaces_7495;
 mod djot_definition_table_boundary_5152;
 mod djot_div_class_order_7583;
 mod djot_div_marker_fence_5127;
+mod djot_empty_attribute_line_5566;
 mod djot_empty_heading_refs_7352;
 mod djot_empty_list_item_5146;
 mod djot_empty_reference_image_5153;
