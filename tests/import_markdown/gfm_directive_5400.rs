@@ -110,4 +110,22 @@ fn directive_probe_ignores_code_and_keeps_literal_fences() {
         )
         .unwrap();
     assert!(incomplete_title.source.starts_with("\\:::note[broken"));
+
+    for container_code in ["> ```\n> x\n", "- ```\n  x\n"] {
+        let input = format!("{container_code}\n:::note\ny\n:::\n");
+        let result = importer
+            .import_from(&input, ImportFormat::Markdown, &options, &losses)
+            .unwrap();
+        assert!(result.source.contains("::: note\ny\n:::"), "{input:?}");
+    }
+
+    let indented_code = importer
+        .import_from(
+            "    :::note\n\n::: bogus words\nx\n:::\n",
+            ImportFormat::Markdown,
+            &options,
+            &losses,
+        )
+        .unwrap();
+    assert!(indented_code.source.contains("\\::: bogus words\nx\n\\:::"));
 }

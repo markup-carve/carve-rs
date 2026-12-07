@@ -265,7 +265,11 @@ fn strip_line<'l>(mut line: &'l str, containers: &[Option<usize>]) -> &'l str {
             }
             Some(width) => {
                 let indent = line.len() - line.trim_start_matches(' ').len();
-                line = &line[indent.min(*width)..];
+                if indent < *width {
+                    // A lazy line has no list prefix to remove.
+                    return line;
+                }
+                line = &line[*width..];
             }
         }
     }

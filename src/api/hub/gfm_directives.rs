@@ -6,25 +6,41 @@ pub(super) fn has_named_opener(input: &str) -> bool {
     if !input.contains(":::") {
         return false;
     }
-    let mut fence = None;
-    for line in input.lines() {
-        if code_fence(line, &mut fence) || fence.is_some() {
-            continue;
-        }
-        let line = content_line(line);
-        let Some(tail) = line.strip_prefix(":::") else {
-            continue;
-        };
-        let info = tail.trim_start_matches(':').trim_end_matches([' ', '\t']);
-        let name = info
-            .split_once(['{', '['])
-            .map_or(info, |(name, _)| name)
-            .trim_end_matches([' ', '\t']);
-        if valid_name(name) && opening_tag(info).is_some() {
-            return true;
-        }
+    let candidates: Vec<_> = input
+        .lines()
+        .enumerate()
+        .filter_map(|(line_number, line)| named_opener(line).then_some(line_number))
+        .collect();
+    if candidates.is_empty() {
+        return false;
     }
-    false
+    if !input.lines().any(might_hold_code_block) {
+        return true;
+    }
+    let code = code_block_lines(input);
+    candidates.into_iter().any(|line| !code[line])
+}
+
+fn might_hold_code_block(line: &str) -> bool {
+    let rest = line.trim_start_matches([' ', '\t']);
+    let content = content_line(line);
+    line.starts_with('\t')
+        || line.len() - rest.len() >= 4
+        || content.starts_with("```")
+        || content.starts_with("~~~")
+}
+
+fn named_opener(line: &str) -> bool {
+    let line = content_line(line);
+    let Some(tail) = line.strip_prefix(":::") else {
+        return false;
+    };
+    let info = tail.trim_start_matches(':').trim_end_matches([' ', '\t']);
+    let name = info
+        .split_once(['{', '['])
+        .map_or(info, |(name, _)| name)
+        .trim_end_matches([' ', '\t']);
+    valid_name(name) && opening_tag(info).is_some()
 }
 
 fn content_line(mut line: &str) -> &str {
@@ -40,33 +56,21 @@ fn content_line(mut line: &str) -> &str {
     }
 }
 
-fn code_fence(line: &str, fence: &mut Option<(u8, usize)>) -> bool {
-    let content = content_line(line);
-    if line.len() - content.len() > 3 && !line.contains(['>', '-', '+', '*']) {
-        return false;
-    }
-    let line = content;
-    let Some(&mark) = line.as_bytes().first() else {
-        return false;
-    };
-    if !matches!(mark, b'`' | b'~') {
-        return false;
-    }
-    let width = line.bytes().take_while(|&b| b == mark).count();
-    if width < 3 {
-        return false;
-    }
-    match fence {
-        Some((open, count)) if *open == mark && width >= *count => {
-            if line[width..].trim().is_empty() {
-                *fence = None;
+fn code_block_lines(input: &str) -> Vec<bool> {
+    let arena = comrak::Arena::new();
+    let root = comrak::parse_document(&arena, input, &comrak::Options::default());
+    let mut code = vec![false; input.lines().count()];
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        if matches!(&data.value, NodeValue::CodeBlock(_)) {
+            for line in data.sourcepos.start.line..=data.sourcepos.end.line {
+                if let Some(slot) = code.get_mut(line.saturating_sub(1)) {
+                    *slot = true;
+                }
             }
         }
-        None if mark == b'`' && line[width..].contains('`') => return false,
-        None => *fence = Some((mark, width)),
-        _ => {}
     }
-    true
+    code
 }
 
 fn valid_name(name: &str) -> bool {
