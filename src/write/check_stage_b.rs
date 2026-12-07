@@ -31,7 +31,7 @@ pub(super) fn repair<'t>(
     };
     repair.brace_before_node()
         || repair.smart_quote_right_neighbor()
-        || repair.sigil_before_note()
+        || repair.sigil_before_reference()
         || repair.dash_before_hyphen()
         || repair.closer_or_bracket()
         || repair.text_lengthens_node()
@@ -58,6 +58,26 @@ impl<'t> Repair<'_, 't> {
         let after = text_at(self.nodes, self.index + 1);
         let reads_past =
             after.is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
+        if !reads_past && self.check.inline_context.parsed_text_only {
+            // The last brace of the text run before the node, as carve-js reads this row.
+            for &node in self
+                .nodes
+                .get(..self.index)
+                .unwrap_or_default()
+                .iter()
+                .rev()
+            {
+                if ty(node) != "text" {
+                    break;
+                }
+                if let Some(brace) = text(node).rfind('{') {
+                    if escape_at(self.w, self.check, node, brace) {
+                        return true;
+                    }
+                    break;
+                }
+            }
+        }
         if !reads_past && let Some(before) = before {
             let value = text(before);
             if value.ends_with('{')
@@ -161,9 +181,8 @@ impl<'t> Repair<'_, 't> {
             && escape_after(self.w, self.check, self.nodes, self.index)
     }
 
-    fn sigil_before_note(&mut self) -> bool {
-        ty(self.node) == "inline_footnote"
-            && escape_before(self.w, self.check, self.nodes, self.index)
+    fn sigil_before_reference(&mut self) -> bool {
+        ty(self.node) == "footnote_ref" && escape_before(self.w, self.check, self.nodes, self.index)
     }
 
     fn dash_before_hyphen(&mut self) -> bool {

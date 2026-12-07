@@ -74,3 +74,16 @@ fn authored_code_span_line_drops_its_indent() {
 fn lazy_label_line_keeps_its_quote_mark_text() {
     assert_fmt(&[("> [][\n>]\n", "> [][\n> >]\n")]);
 }
+
+// carve#6565: the C2-W-125 rows of a missing note match carve-js: a sigil escape serves a footnote reference only,
+// and a bare brace before the node is the last one of the text run before it, where the parse holds only text.
+#[test]
+fn missing_note_rows_follow_the_reference_engine() {
+    assert_fmt(&[
+        ("^[^,^[{-^[[^\\[]]\n", "^[^,^[\\{-^[\\[^[]]\n"),
+        (
+            "^[^,^[{-^[[^\\[]]\n^[^,^[{-^[[^\\[]]\n",
+            "^[^,^[{-^[\\[^[]]\n^[^,^[{-^[\\[^[]]\n",
+        ),
+    ]);
+}
