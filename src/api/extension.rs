@@ -533,7 +533,7 @@ impl<'a> Host<'a> {
             depth,
             None,
         )
-        .0
+        .html
     }
 }
 

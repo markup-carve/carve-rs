@@ -54,15 +54,17 @@ pub(crate) fn render_with_details(
 
 /// [`render_with_details`] of a supplied tree, with the files of its
 /// expanded includes and a host's extension renderers where there are any.
-type TreeParts = (
-    String,
-    Vec<&'static str>,
-    Option<usize>,
-    Vec<(usize, String)>,
-    Vec<DestinationLoss>,
-    Vec<ProfileLoss>,
-    Vec<RawLoss>,
-);
+/// The HTML of a tree render, its losses and the records that name what each loss is about.
+pub(crate) struct TreeParts {
+    pub html: String,
+    pub losses: Vec<&'static str>,
+    pub derived: Option<usize>,
+    pub extension_nodes: Vec<(usize, String)>,
+    pub destinations: Vec<DestinationLoss>,
+    pub profiles: Vec<ProfileLoss>,
+    pub raws: Vec<RawLoss>,
+    pub carriers: Vec<CarrierLoss>,
+}
 
 pub(crate) fn render_tree_parts<'a>(
     doc: &Document<'a>,
@@ -96,15 +98,16 @@ pub(crate) fn render_body_parts<'a>(
     r.shift_override = shift_override;
     r.body_depth = body_depth;
     r.document();
-    (
-        r.out,
-        r.losses,
-        r.derived_failure,
-        r.extension_loss_nodes,
-        r.destination_losses,
-        r.profile_losses,
-        r.raw_losses,
-    )
+    TreeParts {
+        html: r.out,
+        losses: r.losses,
+        derived: r.derived_failure,
+        extension_nodes: r.extension_loss_nodes,
+        destinations: r.destination_losses,
+        profiles: r.profile_losses,
+        raws: r.raw_losses,
+        carriers: r.carrier_losses,
+    }
 }
 
 /// A host's extension renderers (C2-X-033, C2-X-052), asked before the
@@ -232,6 +235,8 @@ pub(crate) struct DestinationLoss {
     pub value: String,
     pub file: Option<String>,
     pub site: Option<(usize, String)>,
+    /// The tree path of `site` (C2-A-173), set once the render is done.
+    pub path: Option<String>,
 }
 
 pub(crate) struct RawLoss {
@@ -246,6 +251,9 @@ pub(crate) struct CarrierLoss {
     pub pos: Option<crate::ast::Pos>,
     pub regions: Vec<(u32, u32)>,
     pub file: Option<String>,
+    /// The node the carrier was on, by slot address, and its tree path (C2-A-173).
+    pub site: Option<usize>,
+    pub path: Option<String>,
 }
 
 pub(crate) struct ProfileLoss {
@@ -809,16 +817,17 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn document_with(&mut self, key_values: bool) {
         let doc = self.doc;
         self.report_shift();
-        for node in doc.children.iter().filter(|_| key_values) {
-            reserved_losses(
-                node,
-                &mut self.losses,
-                &mut self.destination_losses,
-                &mut self.carrier_losses,
-                &self.opts.url_policy,
-                self.files,
-                1,
-            );
+        if key_values {
+            let mut walk = Reserved {
+                losses: &mut self.losses,
+                destinations: &mut self.destination_losses,
+                carriers: &mut self.carrier_losses,
+                policy: &self.opts.url_policy,
+                files: self.files,
+            };
+            for node in doc.children.iter() {
+                walk.node(node, 1);
+            }
         }
         let depth = self.body_depth.unwrap_or(0);
         if self.opts.sections && self.body_depth.is_none() {
@@ -1082,71 +1091,71 @@ fn panel_letter(mut index: usize) -> String {
 }
 
 /// C2-H-116: each authored reserved carrier is a render loss.
-fn reserved_losses(
-    node: &Node<'_>,
-    losses: &mut Vec<&'static str>,
-    destinations: &mut Vec<DestinationLoss>,
-    carriers: &mut Vec<CarrierLoss>,
-    policy: &crate::options::UrlPolicy,
-    files: Option<&crate::resolve::files::Files<'_>>,
-    depth: usize,
-) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    if let Some(attrs) = node
-        .attrs()
-        .filter(|_| !matches!(node, Node::AbbreviationDef(_)))
-    {
-        for (index, (key, value)) in attrs.key_values.iter().enumerate() {
-            if attrs::RESERVED
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(key))
-            {
-                losses.push("carrier-attribute-dropped");
-                carriers.push(CarrierLoss {
-                    key: key.to_string(),
-                    pos: node.pos().copied(),
-                    regions: carrier_attribute_regions(node),
-                    file: files
-                        .and_then(|files| node.pos().and_then(|pos| files.file_of_pos(pos)))
-                        .map(str::to_string),
-                });
-            }
-            if !url::filter_value_in(key, value, None).is_empty()
-                && url::filter_value_in(key, value, Some(policy)).is_empty()
-            {
-                losses.push("destination-denied");
-                destinations.push(DestinationLoss {
-                    image: false,
-                    attribute: true,
-                    pos: node.pos().copied(),
-                    value: value.to_string(),
-                    file: files
-                        .and_then(|files| node.pos().and_then(|pos| files.file_of_pos(pos)))
-                        .map(str::to_string),
-                    site: Some((
-                        crate::resolve::order::addr(node),
-                        format!("/attrs/keyValues/{index}/1"),
-                    )),
-                });
-            }
-        }
-    }
-    node.for_each_child(&mut |child| {
-        reserved_losses(
-            child,
-            losses,
-            destinations,
-            carriers,
-            policy,
-            files,
-            depth + 1,
-        );
-    });
+struct Reserved<'w, 'f> {
+    losses: &'w mut Vec<&'static str>,
+    destinations: &'w mut Vec<DestinationLoss>,
+    carriers: &'w mut Vec<CarrierLoss>,
+    policy: &'w crate::options::UrlPolicy,
+    files: Option<&'w crate::resolve::files::Files<'f>>,
 }
 
-fn carrier_attribute_regions(node: &Node<'_>) -> Vec<(u32, u32)> {
+impl Reserved<'_, '_> {
+    fn node(&mut self, node: &Node<'_>, depth: usize) {
+        // A definition renders only through its copies, which report their own losses (C2-N-091).
+        if depth > crate::resolve::WALK_CAP || matches!(node, Node::SnippetDefinition(_)) {
+            return;
+        }
+        if let Some(attrs) = node
+            .attrs()
+            .filter(|_| !matches!(node, Node::AbbreviationDef(_)))
+        {
+            for (index, (key, value)) in attrs.key_values.iter().enumerate() {
+                self.key_value(node, index, key, value);
+            }
+        }
+        node.for_each_child(&mut |child| self.node(child, depth + 1));
+    }
+
+    fn file_of(&self, node: &Node<'_>) -> Option<String> {
+        self.files
+            .and_then(|files| node.pos().and_then(|pos| files.file_of_pos(pos)))
+            .map(str::to_string)
+    }
+
+    fn key_value(&mut self, node: &Node<'_>, index: usize, key: &str, value: &str) {
+        let site = crate::resolve::order::addr(node);
+        if attrs::RESERVED
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(key))
+        {
+            self.losses.push("carrier-attribute-dropped");
+            self.carriers.push(CarrierLoss {
+                key: key.to_string(),
+                pos: node.pos().copied(),
+                regions: carrier_attribute_regions(node),
+                file: self.file_of(node),
+                site: Some(site),
+                path: None,
+            });
+        }
+        if !url::filter_value_in(key, value, None).is_empty()
+            && url::filter_value_in(key, value, Some(self.policy)).is_empty()
+        {
+            self.losses.push("destination-denied");
+            self.destinations.push(DestinationLoss {
+                image: false,
+                attribute: true,
+                pos: node.pos().copied(),
+                value: value.to_string(),
+                file: self.file_of(node),
+                site: Some((site, format!("/attrs/keyValues/{index}/1"))),
+                path: None,
+            });
+        }
+    }
+}
+
+pub(crate) fn carrier_attribute_regions(node: &Node<'_>) -> Vec<(u32, u32)> {
     let Some(span) = node.pos() else {
         return Vec::new();
     };
