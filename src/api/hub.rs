@@ -2815,7 +2815,10 @@ pub(super) fn import_notes(
     let mut sink = Sink::with_math(reading.math);
     sink.dialect = reading.dialect;
     let html = to_html(synthetic, ImportFormat::Gfm, &mut sink).ok()?;
-    let parsed = crate::import::parse_html(&html).ok()?;
+    let mut parsed = crate::import::parse_html(&html).ok()?;
+    if sink.dialect.attributes {
+        dialect::attach::attach(parsed.dom_mut(), &mut sink.attribute_cache);
+    }
     let imported = crate::import::build(
         &html,
         parsed,

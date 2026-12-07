@@ -240,11 +240,15 @@ impl<'a> Line<'a> {
         }
     }
 
-    /// The atom before `at` is an inline element a glued list attaches to.
+    /// The atom before `at` ends an inline element, or is a character carve-js reads as such an
+    /// end (`` *_~`)>]} ``); the DOM pass leaves a list behind text as its source text.
     fn follows_target(&self, at: usize) -> bool {
         at.checked_sub(1)
             .and_then(|before| self.slots.get(before))
-            .is_some_and(|slot| matches!(slot.atom, Atom::Node(node) if inline_target(node)))
+            .is_some_and(|slot| match slot.atom {
+                Atom::Node(node) => inline_target(node),
+                Atom::Char { ch, .. } => "*_~`)>]}".contains(ch),
+            })
     }
 
     fn is(&self, at: usize, want: char) -> bool {
