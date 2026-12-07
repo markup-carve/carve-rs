@@ -146,6 +146,23 @@ fn carrier_on_a_wrapper_is_placed_at_the_use() {
     );
 }
 
+#[test]
+fn a_host_renderer_runs_once_when_a_snippet_has_a_loss() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let mut options = Options::default();
+    options.code_block_renderer = Some(carve::api::CodeBlockRenderer::new(move |_, _| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        None
+    }));
+    let input = "{$v}: [y](javascript:c)\n\nx {{ $v }}\n\n```txt\nhi\n```\n";
+    let found = losses(input, &options);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].0, "destination-denied");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
 fn with_include() -> Options {
     let sources: std::collections::HashMap<String, Vec<u8>> = [(
         "c.crv".to_string(),

@@ -1030,7 +1030,10 @@ pub(crate) fn render_parts(
     diags: &mut Vec<diagnostic::Diagnostic>,
     details: &mut RenderDetails,
 ) -> Result<(String, Vec<&'static str>), RenderError> {
-    if opts.includes.is_none() {
+    if opts.includes.is_none()
+        && opts.code_block_renderer.is_none()
+        && opts.social_resolvers.is_none()
+    {
         let mut trial_diags = Vec::new();
         let mut trial_details = RenderDetails::default();
         let result = render_parts_once(input, opts, arena, &mut trial_diags, &mut trial_details, false);
