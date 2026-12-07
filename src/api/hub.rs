@@ -245,9 +245,9 @@ pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'stati
     let toml = start.starts_with("+++\n") || start.starts_with("+++\r\n");
     o.extension.front_matter_delimiter = Some(if toml { "+++" } else { "---" }.into());
     o.render.r#unsafe = true;
+    o.extension.block_directive = gfm_directives::has_named_opener(input);
     if gfm {
         o.extension.table = true;
-        o.extension.block_directive = gfm_directives::has_named_opener(input);
         o.extension.strikethrough = true;
         o.extension.tasklist = true;
         o.extension.footnotes = true;
@@ -362,7 +362,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     }
     dialect::read(&arena, root, read, sink, fences.as_mut());
     keep_alt_breaks(root);
-    gfm_directives::restore(&arena, root, read, gfm);
+    gfm_directives::restore(&arena, root, read);
     let mut out = String::new();
     comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
         message: e.to_string(),

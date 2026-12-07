@@ -11,20 +11,29 @@ pub(super) fn has_named_opener(input: &str) -> bool {
         let Some(tail) = line.strip_prefix(":::") else {
             return false;
         };
-        let name = tail.trim_start_matches(':').trim_start();
-        name.as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
+        let info = tail.trim_start_matches(':');
+        let name = info
+            .split_once(['{', '['])
+            .map_or(info, |(name, _)| name);
+        valid_name(name) && (!info.contains('{') || opening_tag(info).is_some())
     })
+}
+
+fn valid_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 pub(super) fn restore<'a>(
     arena: &'a comrak::Arena<'a>,
     root: &'a AstNode<'a>,
     read: &str,
-    gfm: bool,
 ) {
-    if !gfm || !read.contains(":::") {
+    if !read.contains(":::") {
         return;
     }
     let directives: Vec<_> = root
@@ -40,6 +49,12 @@ pub(super) fn restore<'a>(
             opening_tag(&directive.info)
         };
         let Some((open, close)) = open else {
+            if node.children().next().is_none()
+                && matches!(&node.data.borrow().value, NodeValue::BlockDirective(d) if d.info.is_empty())
+            {
+                node.data.borrow_mut().value = NodeValue::Paragraph;
+                node.append(arena.alloc(NodeValue::Text(":::".into()).into()));
+            }
             continue;
         };
         let block = |html| arena.alloc(NodeValue::HtmlBlock(NodeHtmlBlock::new(html)).into());
@@ -57,7 +72,11 @@ fn opening_tag(info: &str) -> Option<(String, &'static str)> {
         Some((name, attrs)) => (name.trim(), attrs.strip_suffix('}')?),
         None => (info.trim(), ""),
     };
-    if name.is_empty() || name.contains(char::is_whitespace) {
+    let (name, title) = match name.split_once('[') {
+        Some((name, title)) => (name, Some(title.strip_suffix(']')?)),
+        None => (name, None),
+    };
+    if !valid_name(name) {
         return None;
     }
     let admonition = matches!(
@@ -84,6 +103,15 @@ fn opening_tag(info: &str) -> Option<(String, &'static str)> {
         html.push('"');
     }
     html.push('>');
+    if let Some(title) = title {
+        html.push_str(if admonition {
+            "<p class=\"admonition-title\">"
+        } else {
+            "<p class=\"div-label\">"
+        });
+        html.push_str(&super::escape(title));
+        html.push_str("</p>");
+    }
     Some((html, if admonition { "</aside>" } else { "</div>" }))
 }
 
@@ -110,7 +138,11 @@ fn read_attributes(attrs: &str, classes: String) -> Option<Attributes<'_>> {
             continue;
         }
         let (key, value) = attr.split_once('=').unwrap_or((attr, ""));
-        if key.is_empty() {
+        if key.is_empty()
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
             return None;
         }
         let value = value.trim_matches(['\'', '"']);
