@@ -82,7 +82,9 @@ struct FixtureOptions {
     max_nodes: Option<usize>,
     math: Option<bool>,
     attributes: Option<bool>,
-    constructs: Option<bool>,
+    /// Only adds construct assessments, which the contract does not compare.
+    #[serde(rename = "constructs")]
+    _constructs: Option<bool>,
     fenced_divs: Option<bool>,
     inline_footnotes: Option<bool>,
     abbreviations: Option<bool>,
@@ -155,6 +157,19 @@ fn options(fixture: &FixtureOptions) -> ImportOptions {
     }
     options.max_nodes = fixture.max_nodes;
     options.math = fixture.math.unwrap_or(false);
+    let switches = [
+        ("highlight", fixture.highlight),
+        ("superscript", fixture.superscript),
+        ("fencedDivs", fixture.fenced_divs),
+        ("attributes", fixture.attributes),
+        ("inlineFootnotes", fixture.inline_footnotes),
+        ("abbreviations", fixture.abbreviations),
+    ];
+    for (name, on) in switches {
+        if let Some(on) = on {
+            options.dialect.set(name, on);
+        }
+    }
     if let Some(adapter) = &fixture.adapter {
         options.adapter = ImportAdapter::from_name(adapter).expect("known adapter");
     }
@@ -172,20 +187,6 @@ fn loss_matches(want: &Loss, got: &api::Entry) -> bool {
                 got.start_offset == range.start_offset && got.end_offset == range.end_offset
             })
         })
-}
-
-fn unsupported_option(options: &FixtureOptions) -> Option<&'static str> {
-    [
-        ("attributes", options.attributes.is_some()),
-        ("constructs", options.constructs.is_some()),
-        ("fencedDivs", options.fenced_divs.is_some()),
-        ("inlineFootnotes", options.inline_footnotes.is_some()),
-        ("abbreviations", options.abbreviations.is_some()),
-        ("highlight", options.highlight.is_some()),
-        ("superscript", options.superscript.is_some()),
-    ]
-    .into_iter()
-    .find_map(|(name, present)| present.then_some(name))
 }
 
 fn tree_problem(expected: &RawValue, imported: &api::Imported) -> Option<String> {
@@ -232,9 +233,6 @@ fn loss_problems(expected: &Expected, imported: api::Imported) -> Vec<String> {
 }
 
 fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
-    if let Some(name) = unsupported_option(&case.options) {
-        return vec![format!("unsupported import option: {name}")];
-    }
     let mut opts = options(&case.options);
     opts.from = format;
     let source = case.source();

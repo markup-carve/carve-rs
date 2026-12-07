@@ -10,7 +10,7 @@ mod fragments;
 pub(super) mod heading_ids;
 mod options;
 use options::djot_line_ends;
-pub use options::{ImportAdapter, ImportBudget, ImportOptions, LossOptions};
+pub use options::{ImportAdapter, ImportBudget, ImportOptions, LossOptions, MarkdownDialect};
 
 /// The imported tree, its canonical Carve source, and the record of the
 /// importer followed by that of the writer (C2-M-001, C2-T-005).
@@ -485,6 +485,7 @@ impl super::Carve {
         let lf_input = djot_line_ends(input, format);
         let input = lf_input.as_ref();
         let mut sink = super::hub::Sink::with_math(opts.math);
+        sink.dialect = opts.dialect;
         let html = super::hub::to_html(input, format, &mut sink)?;
         let has_local_fragment = format == super::ImportFormat::Gfm && html.contains("href=\"#");
         let edges = if format == super::ImportFormat::Djot {
@@ -510,7 +511,7 @@ impl super::Carve {
         if let Some(ids) = published_ids {
             heading_ids::apply(&mut tree, ids)?;
         }
-        if format == super::ImportFormat::Gfm {
+        if sink.abbreviations_on() {
             super::hub::resolve_abbreviations(&mut tree);
         }
         hub_diagnostics(&mut diagnostics, input, format, &sink);
@@ -682,6 +683,7 @@ fn prepares_dom(format: super::ImportFormat, input: &str, sink: &super::hub::Sin
     (format == super::ImportFormat::Gfm && input.contains("<!-- carve:"))
         || sink.djot_nested_links.is_some()
         || sink.djot_note_like
+        || sink.dialect.attributes
 }
 
 fn losses(entries: &[Entry]) -> Vec<String> {

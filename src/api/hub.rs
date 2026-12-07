@@ -13,6 +13,8 @@ mod caret_images;
 mod cell_note_keys;
 mod control_url;
 mod definition_carriers;
+mod dialect;
+pub(crate) use dialect::Reading;
 mod djot_frontmatter;
 mod djot_heading_refs;
 pub(super) mod djot_notes;
@@ -111,6 +113,10 @@ pub(crate) struct Sink {
     pub(crate) assessments: Vec<assess::Assessed>,
     /// Dollar math is read, with the 0.1 rules (carve#7155).
     math: Math,
+    /// The other 0.1 dialect switches.
+    pub(crate) dialect: super::MarkdownDialect,
+    /// The attributes Carve read from each `{...}` list of the input.
+    attribute_cache: dialect::attrs::AttributeCache,
     djot_heading_refs: Option<djot_heading_refs::Refs>,
     /// The Djot HTML holds authored markup the importer could read as note markup (carve#7561).
     pub(super) djot_note_like: bool,
@@ -133,6 +139,9 @@ impl Sink {
 }
 
 pub(crate) fn prepare_carriers(parsed: &mut crate::import::Parsed, input: &str, sink: &mut Sink) {
+    if sink.dialect.attributes {
+        dialect::attach::attach(parsed.dom_mut(), &mut sink.attribute_cache);
+    }
     if let Some(marker) = &sink.djot_nested_links {
         restore_nested_links(parsed, marker);
     }
@@ -270,6 +279,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
         .get(..whole.len() - input.len())
         .map_or(0, |head| lf_endings(head).matches('\n').count());
     let input = lf_endings(input);
+    let (input, mut fences) = dialect::mask_fences(input, &mut options, sink);
     let repair = numeric_refs::Repair::new(&input);
     let input = repair.as_ref().map_or(input, |repair| {
         std::borrow::Cow::Owned(repair.source().to_owned())
@@ -296,7 +306,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     drop_repeated_notes(root);
     keep_image_notes(&arena, root, read);
     reference_tasks(root, read, gfm);
-    if gfm && read.contains("*[") {
+    if sink.abbreviations_on() && read.contains("*[") {
         sink.abbreviations = abbreviations::evidence(root, read);
         if reread.text.is_some() {
             for evidence in &mut sink.abbreviations {
@@ -350,6 +360,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     if sink.math == Math::On {
         rewrite_math(&arena, root, read, &options);
     }
+    dialect::read(&arena, root, read, sink, fences.as_mut());
     keep_alt_breaks(root);
     gfm_directives::restore(&arena, root, read, gfm);
     let mut out = String::new();
@@ -2780,12 +2791,16 @@ fn open_section<'s>(
 pub(super) fn import_notes(
     synthetic: &str,
     notes: usize,
-    math: bool,
+    reading: Reading,
     losses: &mut Vec<super::Entry>,
 ) -> Option<Value> {
-    let mut sink = Sink::with_math(math);
+    let mut sink = Sink::with_math(reading.math);
+    sink.dialect = reading.dialect;
     let html = to_html(synthetic, ImportFormat::Gfm, &mut sink).ok()?;
-    let parsed = crate::import::parse_html(&html).ok()?;
+    let mut parsed = crate::import::parse_html(&html).ok()?;
+    if sink.dialect.attributes {
+        dialect::attach::attach(parsed.dom_mut(), &mut sink.attribute_cache);
+    }
     let imported = crate::import::build(
         &html,
         parsed,
@@ -2817,6 +2832,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::Entry
         if !sink.raw.is_empty() {
             restore(children, sink);
         }
+        if sink.dialect.carries() {
+            dialect::attach::restore_tree(children);
+        }
         if !sink.carrier_admonitions.is_empty() {
             admonition_carriers::restore_fields(children, sink);
         }
@@ -2826,7 +2844,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::Entry
         if sink.gfm {
             attach_list_comments(children);
         }
-        super::gfm::restore(children, &sink.references, sink.math == Math::On, losses);
+        super::gfm::restore(children, &sink.references, sink.reading(), losses);
         if sink.math == Math::On {
             math_code::separate(children);
         }

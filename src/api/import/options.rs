@@ -65,6 +65,73 @@ impl ImportAdapter {
     }
 }
 
+/// The 0.1 Markdown dialect switches of Markdown and GFM import (carve-js `ImportOptions`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // independent switches
+#[non_exhaustive]
+pub struct MarkdownDialect {
+    /// `==x==` is a highlight (JSON option `highlight`).
+    pub highlight: bool,
+    /// `^x^` is a superscript (JSON option `superscript`).
+    pub superscript: bool,
+    /// A `:::` line opens or closes a div as Carve reads it (JSON option `fencedDivs`).
+    pub fenced_divs: bool,
+    /// `{...}` lists Carve reads as attributes, and `[text]{...}` spans (JSON option `attributes`).
+    pub attributes: bool,
+    /// `^[body]` is an inline footnote (JSON option `inlineFootnotes`).
+    pub inline_footnotes: bool,
+    /// `*[ABBR]: expansion` defines an abbreviation; unset means on for GFM and off for Markdown
+    /// (JSON option `abbreviations`).
+    pub abbreviations: Option<bool>,
+}
+
+impl MarkdownDialect {
+    /// The JSON option names, in the order carve-js checks them.
+    pub const NAMES: [&'static str; 6] = [
+        "highlight",
+        "superscript",
+        "fencedDivs",
+        "attributes",
+        "inlineFootnotes",
+        "abbreviations",
+    ];
+
+    /// Sets one switch by its JSON option name; `false` for a name that is not a switch.
+    pub fn set(&mut self, name: &str, on: bool) -> bool {
+        match name {
+            "highlight" => self.highlight = on,
+            "superscript" => self.superscript = on,
+            "fencedDivs" => self.fenced_divs = on,
+            "attributes" => self.attributes = on,
+            "inlineFootnotes" => self.inline_footnotes = on,
+            "abbreviations" => self.abbreviations = Some(on),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The first switch a call sets, by JSON option name; for refusing them outside Markdown.
+    pub(crate) fn first_set(self) -> Option<&'static str> {
+        let set = [
+            self.highlight,
+            self.superscript,
+            self.fenced_divs,
+            self.attributes,
+            self.inline_footnotes,
+            self.abbreviations.is_some(),
+        ];
+        Self::NAMES
+            .into_iter()
+            .zip(set)
+            .find_map(|(name, on)| on.then_some(name))
+    }
+
+    /// Whether `{...}`, `[...]{...}` or `^[...]` need the comrak tree pass.
+    pub(crate) const fn carries(self) -> bool {
+        self.attributes || self.inline_footnotes
+    }
+}
+
 /// The options of [`import_document`] (C2-M-066, C2-M-082). The input format
 /// defaults to HTML, and `from` selects Markdown, GFM, or Djot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +162,8 @@ pub struct ImportOptions {
     pub max_nodes: Option<usize>,
     /// Maximum imported HTML element depth.
     pub max_depth: Option<usize>,
+    /// The 0.1 Markdown dialect switches. Markdown and GFM only.
+    pub dialect: MarkdownDialect,
 }
 
 impl Default for ImportOptions {
@@ -111,6 +180,7 @@ impl Default for ImportOptions {
             max_losses: LossOptions::default().max_losses,
             max_nodes: None,
             max_depth: None,
+            dialect: MarkdownDialect::default(),
         }
     }
 }
@@ -159,10 +229,14 @@ impl ImportOptions {
                 self.from = ImportFormat::from_name(format)
                     .ok_or_else(|| Error::option(name, format!("unknown value \"{format}\"")))?;
             }
-            "rawHtml" | "strictLosses" | "listTable" | "math" => {
-                *self.switch(name) = value
+            "rawHtml" | "strictLosses" | "listTable" | "math" | "highlight" | "superscript"
+            | "fencedDivs" | "attributes" | "inlineFootnotes" | "abbreviations" => {
+                let on = value
                     .as_bool()
                     .ok_or_else(|| Error::option(name, "not a boolean"))?;
+                if !self.dialect.set(name, on) {
+                    *self.switch(name) = on;
+                }
             }
             "labels" => self.labels = labels_from_json(value)?,
             "allowLosses" => self.allow_losses = super::super::options::loss_codes(value)?,
@@ -192,6 +266,11 @@ impl ImportOptions {
     }
 
     pub(super) fn check_budget_format(&self, format: ImportFormat) -> Result<(), Error> {
+        if !matches!(format, ImportFormat::Markdown | ImportFormat::Gfm)
+            && let Some(name) = self.dialect.first_set()
+        {
+            return Err(Error::option(name, "Markdown or GFM only"));
+        }
         if format == ImportFormat::Html {
             return Ok(());
         }

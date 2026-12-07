@@ -118,6 +118,8 @@ pub(crate) struct CallOptions {
     pub preserve_heading_ids: Option<Vec<String>>,
     /// `math` of the Markdown and GFM importers (carve#7155).
     pub math: bool,
+    /// The 0.1 dialect switches of the Markdown and GFM importers.
+    pub dialect: super::MarkdownDialect,
 }
 
 /// Reads the options of a call from a JSON object, refusing an unknown
@@ -271,6 +273,12 @@ fn import_option(out: &mut CallOptions, name: &str, v: &Value) -> Result<bool, E
                 .ok_or_else(|| Error::option(name, "not a boolean"))?;
         }
         "preserveHeadingIds" => out.preserve_heading_ids = Some(id_list(name, v)?),
+        _ if super::MarkdownDialect::NAMES.contains(&name) => {
+            let on = v
+                .as_bool()
+                .ok_or_else(|| Error::option(name, "not a boolean"))?;
+            out.dialect.set(name, on);
+        }
         _ => return Ok(false),
     }
     Ok(true)

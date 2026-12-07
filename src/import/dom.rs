@@ -2,7 +2,7 @@
 //! parser located.
 
 use html5ever::LocalName;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 pub(crate) type Id = usize;
@@ -45,6 +45,9 @@ pub(crate) struct Dom {
     /// For a bridged format, the elements its renderer wrote as note markup. The footnote roles, classes
     /// and data attributes of any other element are the author's (carve#7549, carve#7561).
     pub note_markup: Option<HashSet<Id>>,
+    /// Elements an attribute list of the source reached: `true` for a note call or section the
+    /// bridge wrote, `false` for the author's own markup (carve#7561).
+    pub settled: HashMap<Id, bool>,
 }
 
 const VOID: &[&str] = &[

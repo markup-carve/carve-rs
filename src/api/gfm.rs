@@ -1139,7 +1139,7 @@ fn title(first: &str, more: &[&str]) -> Option<(String, usize)> {
 pub(super) fn restore(
     children: &mut Vec<Value>,
     evidence: &Evidence,
-    math: bool,
+    reading: super::hub::Reading,
     losses: &mut Vec<super::Entry>,
 ) {
     if evidence.media.is_empty() && evidence.definitions.is_empty() && evidence.notes.is_empty() {
@@ -1161,7 +1161,7 @@ pub(super) fn restore(
         restore_node(child, &mut media, &mut queues);
     }
     spell_references(children, &media);
-    restore_unused_notes(children, evidence, math, losses);
+    restore_unused_notes(children, evidence, reading, losses);
     order_notes_by_source(children, evidence);
     let policy = crate::options::UrlPolicy::default();
     for definition in &evidence.definitions {
@@ -1304,7 +1304,7 @@ fn in_table_cell(children: &[Value], label: &str) -> bool {
 fn restore_unused_notes(
     children: &mut Vec<Value>,
     evidence: &Evidence,
-    math: bool,
+    reading: super::hub::Reading,
     losses: &mut Vec<super::Entry>,
 ) {
     let mut present: HashSet<String> = children
@@ -1335,7 +1335,7 @@ fn restore_unused_notes(
         synthetic.push_str(block);
         synthetic.push_str("\n***\n");
     }
-    let Some(tree) = super::hub::import_notes(&synthetic, missing.len(), math, losses) else {
+    let Some(tree) = super::hub::import_notes(&synthetic, missing.len(), reading, losses) else {
         return;
     };
     for node in tree
