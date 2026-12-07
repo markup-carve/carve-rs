@@ -59,25 +59,25 @@ fn djot_note_whitespace_folds_to_a_representable_key_without_loss() {
 }
 
 #[test]
-fn folded_djot_key_collision_keeps_both_notes_distinct() {
+fn folded_djot_key_collision_keeps_the_later_definition_5574() {
     let input = "x[^a  b] y[^a b]\n\n[^a  b]: one\n\n[^a b]: two\n";
     let (written, html) = imported(input);
-    assert!(written.contains("[^1]: one"), "{written:?}");
-    assert!(written.contains("[^2]: two"), "{written:?}");
-    assert!(html.contains("one"), "{html}");
+    assert_eq!(written, "x[^a b] y[^a b]\n\n[^a b]: two\n");
+    assert!(!html.contains("one"), "{html}");
     assert!(html.contains("two"), "{html}");
 }
 
 #[test]
-fn fallback_key_does_not_claim_an_authored_number() {
+fn folded_collision_keeps_the_other_authored_number_5574() {
     let input = "x[^a  b] y[^a b] z[^1]\n\n[^a  b]: one\n\n[^a b]: two\n\n[^1]: three\n";
     let (written, html) = imported(input);
-    assert!(written.contains("[^2]: one"), "{written:?}");
-    assert!(written.contains("[^3]: two"), "{written:?}");
-    assert!(written.contains("[^1]: three"), "{written:?}");
-    for word in ["one", "two", "three"] {
-        assert!(html.contains(word), "{html}");
-    }
+    assert_eq!(
+        written,
+        "x[^a b] y[^a b] z[^1]\n\n[^a b]: two\n\n[^1]: three\n"
+    );
+    assert!(!html.contains("one"), "{html}");
+    assert!(html.contains("two"), "{html}");
+    assert!(html.contains("three"), "{html}");
 }
 
 #[test]

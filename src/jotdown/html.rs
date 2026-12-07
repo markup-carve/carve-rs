@@ -1069,9 +1069,9 @@ impl<'s> Footnotes<'s> {
                     }
                     if let Event::FootnoteReference(label, _) = event
                         && images == 0
-                        && seen.insert(label.clone())
+                        && seen.insert(fold_label(label).into())
                     {
-                        references.push(label.clone());
+                        references.push(fold_label(label).into());
                     }
                 }
             }
@@ -1109,6 +1109,7 @@ impl<'s> Footnotes<'s> {
 
     /// Add a footnote reference.
     fn reference(&mut self, label: CowStr<'s>) -> usize {
+        let label: CowStr<'s> = fold_label(&label).into();
         self.references
             .iter()
             .position(|t| *t == label)
@@ -1123,7 +1124,7 @@ impl<'s> Footnotes<'s> {
 
     /// Start aggregating a footnote.
     fn start(&mut self, label: CowStr<'s>, events: Vec<Event<'s>>) {
-        self.open.push((label, events));
+        self.open.push((fold_label(&label).into(), events));
     }
 
     /// Obtain the current (most recently started) footnote.
