@@ -902,7 +902,12 @@ impl Pass<'_> {
                 .get("pos")
                 .and_then(|pos| pos.get("file"))
                 .and_then(Value::as_str),
-            source: ClaimSource::of(m.form, &source),
+            // Engine claimers read the JSON node and record only.
+            source: if m.claimer.engine() {
+                ClaimSource::blank(m.form)
+            } else {
+                ClaimSource::of(m.form, &source)
+            },
             json: node,
             opener: self.opener,
         };

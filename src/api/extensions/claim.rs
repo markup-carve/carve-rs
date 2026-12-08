@@ -107,6 +107,16 @@ pub struct ClaimSource<'a> {
 }
 
 impl<'a> ClaimSource<'a> {
+    pub(crate) const fn blank(form: Form) -> Self {
+        Self {
+            form,
+            name: "",
+            body: "",
+            title: None,
+            group_label: None,
+        }
+    }
+
     pub(crate) fn of(form: Form, record: &'a Value) -> Self {
         let text = |key: &str| record.get(key).and_then(Value::as_str);
         Self {
