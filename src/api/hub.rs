@@ -17,6 +17,7 @@ mod dialect;
 pub(crate) use dialect::Reading;
 mod djot_frontmatter;
 mod djot_heading_refs;
+mod djot_note_slots;
 pub(super) mod djot_notes;
 mod djot_space;
 mod djot_unresolved;
@@ -2661,6 +2662,11 @@ fn render_djot_events(
             record_djot_note_positions(events.iter(), sink);
         }
     }
+    let events = if sink.djot_positions.is_empty() {
+        events
+    } else {
+        djot_note_slots::mark(events, &sink.marker)
+    };
     let (html, note_like) =
         crate::jotdown::html::render_to_string_for_import(events.into_iter(), marker);
     sink.djot_note_like = note_like;
@@ -3135,6 +3141,7 @@ fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
         comment_empty_djot_notes(children);
         return;
     }
+    let authored = djot_note_slots::take(children, &sink.marker);
     let mut flow = Vec::new();
     let mut notes = Vec::new();
     for node in std::mem::take(children) {
@@ -3169,7 +3176,14 @@ fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
         if let Some(note) = notes
             .get_mut(by_key.unwrap_or_else(|| ordinal.saturating_sub(1)))
             .and_then(Option::take)
-            && let Some(slot) = slots.get_mut((*before).min(flow_len))
+            && let Some(slot) = slots.get_mut(
+                authored
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(*before)
+                    .min(flow_len),
+            )
         {
             slot.push(note);
         }
