@@ -897,7 +897,7 @@
       "severity": "warning",
       "channel": "render-loss",
       "status": "new",
-      "reports": "a host renderer threw or returned a value that was not a string (C2-X-050)",
+      "reports": "a host renderer threw or returned output that failed the check of C2-X-084 (C2-X-050)",
       "clauses": ["C2-X-050"]
     },
     {
@@ -1219,7 +1219,7 @@
       "severity": "warning",
       "channel": "render-loss",
       "status": "new",
-      "reports": "an element without a counterpart read as a div, a span or its children; a block element in inline content; a section without a heading; MathML without TeX",
+      "reports": "an element without a counterpart read as a div, a span or its children; a block element in inline content; a section without a heading; MathML without TeX; an unknown BBCode tag, and a BBCode block tag flattened inside an inline tag",
       "clauses": ["C2-M-014", "C2-M-028", "C2-M-049", "C2-M-057"]
     },
     {

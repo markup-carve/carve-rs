@@ -29,16 +29,48 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-1284", "html"),
     ("CC-1286", "html"),
     ("CC-2228", "html"),
+    // C2-X-083 to C2-X-085, structured extension renderer output: carve#7839 (carve-rs line).
+    ("CC-3341", "html"),
+    ("CC-3342", "html"),
+    ("CC-3343", "html"),
+    ("CC-3344", "html"),
+    ("CC-3345", "html"),
+    ("CC-3346", "html"),
+    ("CC-3347", "html"),
+    ("CC-3348", "html"),
+    ("CC-3351", "html"),
 ];
 
 /// `(entry id, checked field)` of `c2_t_005_parse_and_render_clause_diagnostics` held.
-const DIAGNOSTICS_HELD: &[(&str, &str)] = &[];
+const DIAGNOSTICS_HELD: &[(&str, &str)] = &[
+    // C2-X-083 to C2-X-085, structured extension renderer output: carve#7839 (carve-rs line).
+    ("CC-3341", "diagnosticsComplete"),
+    ("CC-3342", "diagnosticsComplete"),
+    ("CC-3343", "diagnosticsComplete"),
+    ("CC-3344", "diagnostic:destination-denied"),
+    ("CC-3345", "diagnosticsComplete"),
+    ("CC-3346", "diagnosticsComplete"),
+    ("CC-3347", "diagnosticsComplete"),
+    ("CC-3348", "diagnosticsComplete"),
+    ("CC-3349", "diagnostic:extension-renderer-failed"),
+    ("CC-3350", "diagnostic:extension-renderer-failed"),
+    ("CC-3351", "diagnosticsComplete"),
+    ("CC-3352", "diagnostic:extension-renderer-failed"),
+    ("CC-3353", "diagnostic:extension-renderer-failed"),
+    ("CC-3354", "diagnostic:extension-renderer-failed"),
+    ("CC-3355", "diagnostic:extension-renderer-failed"),
+    ("CC-3356", "diagnostic:extension-renderer-failed"),
+    ("CC-3357", "diagnostic:extension-renderer-failed"),
+];
 
 /// `(entry id, checked field)` of `c2_conformance_examples` held.
 const EXAMPLES_HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of `c2_t_005_tree_clause_cases` held.
-const TREE_CASES_HELD: &[(&str, &str)] = &[];
+const TREE_CASES_HELD: &[(&str, &str)] = &[
+    // C2-T-080 typed error fields and reasons: carve#7843 (carve-rs#5623, open PR carve-rs#5648).
+    ("CC-3404", "refusal"),
+];
 
 /// `(entry id, checked field)` of `c2_t_005_core_render_refusals` held.
 const REFUSALS_HELD: &[(&str, &str)] = &[];

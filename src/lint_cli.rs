@@ -70,7 +70,7 @@ fn simple_arg(arg: &str, cli: &mut Cli) -> Option<bool> {
             return Some(true);
         }
         "-V" | "--version" => {
-            println!("carve {}", env!("CARGO_PKG_VERSION"));
+            println!("carve-rs {}", env!("CARGO_PKG_VERSION"));
             return Some(true);
         }
         flag if flag.starts_with("--include-root=") => {

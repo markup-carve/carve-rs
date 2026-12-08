@@ -64,7 +64,7 @@ fn c2_t_041_position_clause_cases() {
         });
     }
     gate.finish();
-    assert_eq!(seen, 20);
+    assert_eq!(seen, 21);
 }
 
 #[test]
