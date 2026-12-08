@@ -79,41 +79,12 @@ impl RenderContext<'_> {
     /// filters and maps them when it writes the output (C2-X-085).
     #[must_use]
     pub fn attributes(&self, node: &ArenaNode<'_>) -> Vec<Attribute> {
-        use crate::html::{attrs::RESERVED, url};
         let mut pairs: Vec<Attribute> = Vec::new();
         let source_line = (self.block && self.host.opts.source_lines)
             .then(|| node.pos().map(|pos| pos.start_line))
             .flatten();
         if let Some(attrs) = node.attrs() {
-            if let Some(id) = attrs.id {
-                pairs.push(Attribute::new("id", id));
-            }
-            let classes: Vec<&str> = attrs
-                .classes
-                .iter()
-                .copied()
-                .filter(|c| !url::value_fails(c))
-                .collect();
-            if !classes.is_empty() {
-                pairs.push(Attribute::new("class", classes.join(" ")));
-            }
-            for (key, value) in attrs.key_values {
-                let skipped = url::dropped_name(key)
-                    || RESERVED.iter().any(|r| r.eq_ignore_ascii_case(key))
-                    || (source_line.is_some() && key.eq_ignore_ascii_case("data-source-line"))
-                    || pairs.iter().any(|p| p.name.eq_ignore_ascii_case(key));
-                if skipped {
-                    continue;
-                }
-                // C2-H-161: URL and style values reach the host's filter as
-                // authored, so a denial is reported where it is blanked.
-                let value = if crate::html::ext_output::filtered_by_host(key) {
-                    value
-                } else {
-                    url::filter_value(key, value)
-                };
-                pairs.push(Attribute::new(*key, value));
-            }
+            authored_pairs(attrs, source_line.is_some(), &mut pairs);
         }
         if let Some(line) = source_line {
             pairs.push(Attribute::new("data-source-line", line.to_string()));
@@ -306,4 +277,38 @@ pub(crate) fn escape_attribute(text: &str) -> String {
     let mut out = String::new();
     crate::html::esc::attr(text, &mut out);
     out
+}
+
+/// The authored id, classes and keys of an element as core writer pairs.
+fn authored_pairs(attrs: &crate::ast::Attrs<'_>, source_line: bool, pairs: &mut Vec<Attribute>) {
+    use crate::html::{attrs::RESERVED, url};
+    if let Some(id) = attrs.id {
+        pairs.push(Attribute::new("id", id));
+    }
+    let mut classes: Vec<&str> = Vec::new();
+    for class in attrs.classes.iter().copied() {
+        if !url::value_fails(class) && !classes.contains(&class) {
+            classes.push(class);
+        }
+    }
+    if !classes.is_empty() {
+        pairs.push(Attribute::new("class", classes.join(" ")));
+    }
+    for (key, value) in attrs.key_values {
+        let skipped = url::dropped_name(key)
+            || RESERVED.iter().any(|r| r.eq_ignore_ascii_case(key))
+            || (source_line && key.eq_ignore_ascii_case("data-source-line"))
+            || pairs.iter().any(|p| p.name.eq_ignore_ascii_case(key));
+        if skipped {
+            continue;
+        }
+        // C2-H-161: URL and style values reach the host's filter as authored,
+        // so a denial is reported where it is blanked.
+        let value = if crate::html::ext_output::filtered_by_host(key) {
+            value
+        } else {
+            url::filter_value(key, value)
+        };
+        pairs.push(Attribute::new(*key, value));
+    }
 }

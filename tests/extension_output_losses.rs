@@ -147,3 +147,12 @@ fn a_text_attribute_of_the_output_is_not_tested() {
     );
     assert_eq!(denied(&r), 0);
 }
+
+#[test]
+fn repeated_classes_are_written_once() {
+    let r = rendered(
+        json!({"type": "block_extension", "name": "ex.wrap", "version": "1",
+        "attrs": {"classes": ["a", "b", "a"]}, "children": [], "fallback": []}),
+    );
+    assert_eq!(r.html, "<div class=\"a b\"></div>");
+}

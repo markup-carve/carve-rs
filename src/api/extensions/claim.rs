@@ -211,3 +211,59 @@ impl ClaimerSlot {
         }
     }
 }
+
+/// A matcher: the source form and name it claims, and the extension its
+/// claims produce.
+#[non_exhaustive]
+pub struct Matcher {
+    pub(crate) extension: String,
+    pub(crate) form: Form,
+    pub(crate) name: String,
+    pub(crate) claimer: ClaimerSlot,
+}
+
+impl Matcher {
+    /// A matcher with its source form, name, and claimer.
+    #[must_use]
+    pub fn new(
+        extension: impl Into<String>,
+        form: Form,
+        name: impl Into<String>,
+        claimer: impl Claimer + 'static,
+    ) -> Self {
+        Self {
+            extension: extension.into(),
+            form,
+            name: name.into(),
+            claimer: ClaimerSlot::Host(Box::new(claimer)),
+        }
+    }
+
+    /// The qualified name of the extension the claim produces.
+    #[must_use]
+    pub fn extension(&self) -> &str {
+        &self.extension
+    }
+
+    /// The source form this matcher claims.
+    #[must_use]
+    pub const fn form(&self) -> Form {
+        self.form
+    }
+
+    /// The source name this matcher claims.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl std::fmt::Debug for Matcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Matcher")
+            .field("extension", &self.extension)
+            .field("form", &self.form)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}

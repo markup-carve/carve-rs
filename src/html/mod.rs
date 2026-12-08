@@ -8,6 +8,7 @@ mod block;
 mod code_block_callback;
 pub mod esc;
 pub(crate) mod ext_output;
+pub(crate) use ext_output::{ExtensionHook, Hooked};
 mod inline;
 mod notes;
 mod profile;
@@ -108,65 +109,6 @@ pub(crate) fn render_body_parts<'a>(
         profiles: r.profile_losses,
         raws: r.raw_losses,
         carriers: r.carrier_losses,
-    }
-}
-
-/// A host's extension renderers (C2-X-033, C2-X-052), asked before the
-/// fallback of a qualified extension node is written.
-/// A renderer's checked output; `raw_as_text` writes its raw nodes as text
-/// (C2-H-222).
-pub(crate) struct Hooked {
-    pub output: crate::api::Output,
-    pub raw_as_text: bool,
-}
-
-impl Hooked {
-    /// Output written as given, raw nodes included.
-    pub(crate) const fn unescaped(output: crate::api::Output) -> Self {
-        Self {
-            output,
-            raw_as_text: false,
-        }
-    }
-}
-
-pub(crate) trait ExtensionHook {
-    /// The checked output of the node, given as its JSON value, and whether
-    /// its raw nodes are written as text (C2-H-222); `None` when no renderer
-    /// of the selected channel takes it, `Some(Err)` when the renderer or the
-    /// check failed (C2-X-050, C2-X-084).
-    fn render(
-        &self,
-        node: &serde_json::Value,
-        block: bool,
-        depth: usize,
-        captioned: bool,
-    ) -> Option<Result<Hooked, ()>>;
-
-    /// [`ExtensionHook::render`] of the typed node; `None` when its renderer
-    /// reads the JSON value, `Some(None)` when no renderer takes it.
-    fn render_node(
-        &self,
-        _node: &crate::ast::Node<'_>,
-        _block: bool,
-        _depth: usize,
-        _captioned: bool,
-    ) -> Option<Option<Result<Hooked, ()>>> {
-        None
-    }
-
-    /// The core render of the nodes of a content output node (C2-X-083),
-    /// with its losses.
-    fn content(&self, content: &crate::api::Content) -> TreeParts;
-
-    /// The span keys of a registered `semanticSpan` (C2-H-075).
-    fn semantic_keys(&self) -> Option<crate::api::extensions::KeyList> {
-        None
-    }
-
-    /// The quote glyphs of a registered `smartQuotes`.
-    fn quotes(&self) -> Option<&crate::resolve::plain::QuoteGlyphs> {
-        None
     }
 }
 
@@ -545,66 +487,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
             None => self.line(depth, &html),
         }
         Some(true)
-    }
-
-    /// C2-X-085: the HTML of a renderer's checked output; a URL value the
-    /// policy blanks is a `destination-denied` loss on `n`.
-    fn hooked_html(&mut self, n: &Node<'_>, hooked: &Hooked) -> String {
-        let Some(hook) = self.hook else {
-            return String::new();
-        };
-        let mut sink = ext_output::Sink {
-            hook,
-            raw_as_text: hooked.raw_as_text,
-            policy: &self.opts.url_policy,
-            id_prefix: &self.opts.id_prefix,
-            denied: Vec::new(),
-            nested: Vec::new(),
-        };
-        let mut html = String::new();
-        sink.write(&hooked.output, &mut html);
-        for parts in sink.nested {
-            self.nested_losses(parts);
-        }
-        for value in sink.denied {
-            self.losses.push("destination-denied");
-            self.destination_losses.push(DestinationLoss {
-                image: false,
-                attribute: true,
-                pos: n.pos().copied(),
-                value,
-                file: self.file_of(n.pos()),
-                site: None,
-                path: None,
-            });
-        }
-        html
-    }
-
-    /// The losses of a content node a renderer returned, which the core
-    /// rendered apart; their sites lie outside this tree, so they carry no path.
-    fn nested_losses(&mut self, mut parts: TreeParts) {
-        self.losses.append(&mut parts.losses);
-        self.extension_loss_nodes.extend(
-            parts
-                .extension_nodes
-                .into_iter()
-                .map(|(_, name)| (usize::MAX, name)),
-        );
-        self.destination_losses
-            .extend(parts.destinations.into_iter().map(|loss| DestinationLoss {
-                site: None,
-                path: None,
-                ..loss
-            }));
-        self.profile_losses.append(&mut parts.profiles);
-        self.raw_losses.append(&mut parts.raws);
-        self.carrier_losses
-            .extend(parts.carriers.into_iter().map(|loss| CarrierLoss {
-                site: None,
-                path: None,
-                ..loss
-            }));
     }
 
     /// The source of the file `n` stands in, when the renderer holds it.
