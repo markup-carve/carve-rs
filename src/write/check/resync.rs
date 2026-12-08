@@ -1,0 +1,286 @@
+//! Comment closer repairs and the resync of a comparison after a mismatch.
+
+use super::super::node::{N, children, id, is_break, s, same_type, span, text};
+use super::super::state::Writer;
+use super::{Check, Cursor, compare_written, escape_at, has_no_spelling, with_lost_content};
+use crate::ast::NodeKind;
+use crate::view::{Arr, V};
+use crate::write::node::kind;
+
+pub(super) fn brackets_before_comment(value: &str) -> Vec<usize> {
+    let mut open = Vec::new();
+    for (i, &b) in value.as_bytes().iter().enumerate() {
+        if b == b'[' {
+            open.push(i);
+        } else if b == b']' {
+            open.pop();
+        }
+    }
+    open
+}
+
+pub(super) fn repair_comment_closer<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    at: usize,
+    e: V<'_>,
+    a: V<'_>,
+) {
+    if kind(e) != NodeKind::Comment || kind(a) != NodeKind::Comment || s(e, "form") != Some("line")
+    {
+        return;
+    }
+    let before = at.checked_sub(1).and_then(|p| es.get(p)).copied();
+    if !text(e).contains(']') && text(a).contains(']') {
+        if !repair_bracket_before_comment(w, c, before) {
+            repair_brace_before_comment(w, c, es, at);
+        }
+        return;
+    }
+    if !text(e).contains(']') || text(a).contains(']') {
+        return;
+    }
+    let Some(b) = before.filter(|b| kind(b) == NodeKind::Text) else {
+        return;
+    };
+    for bracket in brackets_before_comment(text(b)) {
+        if escape_at(w, c, b, bracket) {
+            return;
+        }
+    }
+}
+
+pub(super) fn repair_bracket_before_comment<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    before: Option<N<'t>>,
+) -> bool {
+    let Some(b) = before.filter(|b| kind(b) == NodeKind::Text) else {
+        return false;
+    };
+    let v = text(b);
+    if !v.contains("[{*{*") {
+        return false;
+    }
+    if v.rfind('[')
+        .and_then(|p| v.get(p..))
+        .is_some_and(|r| r.contains("{*"))
+    {
+        return false;
+    }
+    v.ends_with([']', '^']) && escape_at(w, c, b, v.len() - 1)
+}
+
+pub(super) fn repair_brace_before_comment<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    at: usize,
+) {
+    for index in (0..at).rev() {
+        let Some(&n) = es.get(index) else { continue };
+        if is_break(Some(n)) {
+            return;
+        }
+        if kind(n) != NodeKind::Text {
+            continue;
+        }
+        let b = text(n).as_bytes();
+        for brace in (0..b.len().saturating_sub(1)).rev() {
+            if b.get(brace) == Some(&b'{')
+                && b.get(brace + 1).is_some_and(|x| b"*/-=".contains(x))
+                && escape_at(w, c, n, brace)
+            {
+                return;
+            }
+        }
+    }
+}
+
+pub(super) fn set_anchor(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) {
+    if at.vi != 0 || at.aj != 0 {
+        return;
+    }
+    if is_break(es.get(at.i).copied()) {
+        at.anchor = None;
+    } else if let Some((start, _)) = as_.get(at.j).and_then(span) {
+        at.anchor = Some(at.i);
+        at.anchor_byte = start;
+    }
+}
+
+pub(super) fn resync<'t>(
+    w: &mut Writer<'t>,
+    c: &Check<'t>,
+    es: &[N<'t>],
+    as_: Arr<'_>,
+    at: &mut Cursor,
+) -> bool {
+    let (Some(anchor), Some((_, failed_end))) = (at.anchor, as_.get(at.j).and_then(span)) else {
+        return false;
+    };
+    let mut offset = at.anchor_byte;
+    let mut j = at.j;
+    let mut k = anchor;
+    while let Some(&e) = es.get(k) {
+        if is_break(Some(e)) {
+            break;
+        }
+        while as_
+            .get(j)
+            .is_some_and(|a| span(a).is_none_or(|p| p.0 < offset))
+        {
+            j += 1;
+        }
+        if k > at.i
+            && offset >= failed_end
+            && as_.get(j).and_then(span).map(|p| p.0) == Some(offset)
+        {
+            at.i = k;
+            at.j = j;
+            at.vi = 0;
+            at.aj = 0;
+            return true;
+        }
+        // The node alone, not as a list of one (C2-W-088, C2-W-090).
+        offset += super::super::inline::write_inline(w, e, c.flags).len();
+        k += 1;
+    }
+    false
+}
+
+/// A paragraph can drop leading indentation of one supplied text while its
+/// surviving suffix joins the next node. Resume behind the surviving suffix.
+pub(super) fn step_over_lost_text(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) -> bool {
+    let (Some(&expected), Some(actual)) = (es.get(at.i), as_.get(at.j)) else {
+        return false;
+    };
+    if kind(expected) != NodeKind::Text || kind(actual) != NodeKind::Text || at.vi != 0 {
+        return false;
+    }
+    let value = text(expected);
+    let kept = value.trim_start_matches([' ', '\t']);
+    if kept.len() == value.len()
+        || !text(actual)
+            .get(at.aj..)
+            .is_some_and(|rest| rest.starts_with(kept))
+    {
+        return false;
+    }
+    at.i += 1;
+    at.aj += kept.len();
+    if at.aj == text(actual).len() {
+        at.j += 1;
+        at.aj = 0;
+    }
+    true
+}
+
+/// A failed comparison on one line cannot hide constructs on a later line of
+/// the same paragraph. Resume only at breaks whose source lines still align.
+pub(super) fn resync_next_line<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    as_: Arr<'_>,
+    at: &mut Cursor,
+) -> bool {
+    let mut i = at.i + 1;
+    while i < es.len() && !is_break(es.get(i).copied()) {
+        i += 1;
+    }
+    let mut j = at.j;
+    // Text values may contain line endings that the reader turns into breaks.
+    // Those breaks precede the expected sibling break used as the anchor.
+    let embedded_breaks: usize = es
+        .get(at.i..i.min(es.len()))
+        .unwrap_or_default()
+        .iter()
+        .filter(|node| kind(**node) == NodeKind::Text)
+        .map(|node| text(*node).bytes().filter(|byte| *byte == b'\n').count())
+        .sum();
+    for skipped in 0..=embedded_breaks {
+        while j < as_.len() && !is_break(as_.get(j)) {
+            j += 1;
+        }
+        if j == as_.len() {
+            return false;
+        }
+        if skipped < embedded_breaks {
+            j += 1;
+        }
+    }
+    let (Some(&expected), Some(actual)) = (es.get(i), as_.get(j)) else {
+        return false;
+    };
+    // The lines count within the run, not by `pos`: the source of the tree and the written group put the
+    // paragraph on different lines, and a supplied tree has no positions.
+    if !same_type(expected, actual)
+        || at.expected_lines.before(i, |k| es.get(k).copied())
+            != at.actual_lines.before(j, |k| as_.get(k))
+    {
+        return false;
+    }
+    if c.changes() == 0 {
+        let mut actual_at = at.j;
+        for &node in es.get(at.i..i).unwrap_or_default() {
+            if let Some(found) = (actual_at..j).find(|&candidate| {
+                as_.get(candidate)
+                    .is_some_and(|a| super::super::writer_equal(w, node, a))
+            }) {
+                actual_at = found + 1;
+            } else {
+                c.losses.push((node, None));
+            }
+        }
+    }
+    // The aligned break can still have fields that the source lost.
+    at.i = i;
+    at.j = j;
+    at.vi = 0;
+    at.aj = 0;
+    true
+}
+
+pub(super) fn compare_inlines<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    written: &[N<'t>],
+    as_: Arr<'_>,
+    owner: N<'t>,
+) {
+    let outer_parsed_text_only = c.inline_context.parsed_text_only;
+    let outer_text_note_in_list = c.inline_context.text_note_in_list;
+    c.inline_context.parsed_text_only = as_.iter().all(|node| kind(node) == NodeKind::Text);
+    c.inline_context.text_note_in_list = written.iter().any(|node| {
+        (kind(*node) == NodeKind::Text && text(*node).contains("^["))
+            || (matches!(kind(*node), NodeKind::Link | NodeKind::Span)
+                && children(*node).first().is_some_and(|first| {
+                    kind(first) == NodeKind::Text && text(first).starts_with('^')
+                }))
+    });
+    if !written.iter().any(|&n| has_no_spelling(w, n)) {
+        compare_written(w, c, written, as_, owner);
+        c.inline_context.parsed_text_only = outer_parsed_text_only;
+        c.inline_context.text_note_in_list = outer_text_note_in_list;
+        return;
+    }
+    let es = with_lost_content(w, written);
+    let before = c.losses.len();
+    compare_written(w, c, &es, as_, owner);
+    // C2-A-175: the lost node is reported already; what its content reads as is no loss of its own.
+    let mut at = before;
+    while at < c.losses.len() {
+        if c.losses
+            .get(at)
+            .is_some_and(|(n, _)| w.lost_content.contains(&id(*n)))
+        {
+            c.losses.remove(at);
+        } else {
+            at += 1;
+        }
+    }
+    c.inline_context.parsed_text_only = outer_parsed_text_only;
+    c.inline_context.text_note_in_list = outer_text_note_in_list;
+}

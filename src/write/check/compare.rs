@@ -1,0 +1,470 @@
+//! Comparing written and read-back inlines and blocks.
+
+use super::super::inline::IN_CELL;
+use super::super::node::{N, caption, children, has, id, is_inline_parent, same_type, text, title};
+use super::super::state::Writer;
+use super::{
+    Check, Cursor, RepairProcedure, change_form, compare_blocks, compare_inlines, content_flags,
+    differing_field, ends_line_with_cr, escape_at, escape_line_start, has_other_form, is_blank,
+    lone_brackets, lose_value, match_node, match_text, past_blanks, refs, report_unheld, resync,
+    resync_next_line, scan_lone_brackets, set_anchor, stage_b_table, step_over_lost_text,
+};
+use crate::ast::NodeKind;
+use crate::view::{Arr, V};
+use crate::write::node::kind;
+
+/// C2-A-175: a lost ruby or small caps, which the writer writes as its content.
+pub fn has_no_spelling(w: &Writer<'_>, node: V<'_>) -> bool {
+    matches!(kind(node), NodeKind::Ruby | NodeKind::SmallCaps) && w.sp.lost.contains(&id(node))
+}
+
+/// `es` with each lost ruby or small caps replaced by its content in written order, nested ones too.
+pub(super) fn with_lost_content<'t>(w: &mut Writer<'t>, es: &[N<'t>]) -> Vec<N<'t>> {
+    let mut out = Vec::new();
+    for &node in es {
+        if !has_no_spelling(w, node) {
+            out.push(node);
+            continue;
+        }
+        let content = lost_content(w, node);
+        out.extend(with_lost_content(w, &content));
+    }
+    out
+}
+
+pub(super) fn lost_content<'t>(w: &mut Writer<'t>, node: N<'t>) -> Vec<N<'t>> {
+    if kind(node) != NodeKind::Ruby {
+        return refs(children(node));
+    }
+    let mut out = Vec::new();
+    for pair in super::super::node::list(node, "pairs").unwrap_or_else(Arr::empty) {
+        out.extend(
+            super::super::node::list(pair, "base")
+                .unwrap_or_else(Arr::empty)
+                .iter(),
+        );
+        out.push(pair_mark(w, pair, "("));
+        out.extend(
+            super::super::node::list(pair, "annotation")
+                .unwrap_or_else(Arr::empty)
+                .iter(),
+        );
+        out.push(pair_mark(w, pair, ")"));
+    }
+    out
+}
+
+/// C2-A-175: `tree` with each lost ruby or small caps replaced by what its spelling reads as, or `None` where it
+/// holds none. Such a node never reads back as itself, so a trial is judged on the tree it can give.
+pub(super) fn pair_mark<'t>(w: &mut Writer<'t>, pair: N<'t>, mark: &str) -> N<'t> {
+    let node = w.stand_in(pair, "ruby", mark);
+    w.lost_content.insert(id(node));
+    node
+}
+
+/// Where the comparison of `es` starts: the parse holds no text for a task box and the blanks behind it.
+pub(super) fn behind_box(c: &Check<'_>, es: &[N<'_>]) -> Cursor {
+    let mut at = Cursor::default();
+    if c.boxed.is_none() || es.first().map(|n| id(*n)) != c.boxed {
+        return at;
+    }
+    let mut left = "[x]".len();
+    while let Some(node) = es.get(at.i).filter(|n| kind(**n) == NodeKind::Text) {
+        let value = text(*node).as_bytes();
+        let mut end = left.min(value.len());
+        left -= end;
+        while left == 0 && is_blank(value.get(end)) {
+            end += 1;
+        }
+        if end < value.len() {
+            at.vi = end;
+            break;
+        }
+        at.i += 1;
+    }
+    at
+}
+
+pub(super) fn compare_written<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    as_: Arr<'_>,
+    owner: N<'t>,
+) {
+    let outer = c.owner.replace(owner);
+    c.note_scan = None;
+    let mut at = behind_box(c, es);
+    let mut done = false;
+    while at.i < es.len() {
+        set_anchor(es, as_, &mut at);
+        let Some(&e) = es.get(at.i) else { break };
+        let more = if kind(e) == NodeKind::Text {
+            match_text(w, c, e, es, as_, &mut at, owner)
+        } else {
+            match_node(w, c, e, es, as_, &mut at, owner)
+        };
+        if !more
+            && !resync(w, c, es, as_, &mut at)
+            && !step_over_lost_text(es, as_, &mut at)
+            && !resync_next_line(w, c, es, as_, &mut at)
+        {
+            if c.stop_node.is_none() {
+                c.stop_node = Some(e);
+            }
+            done = true;
+            break;
+        }
+    }
+    if !done && at.j < as_.len() {
+        // C2-W-005: the content read on past its end, as its closer paired later. The kind rounds leave it unread;
+        // the rounds of the reported openers take the braced form rather than lose the node.
+        if !w.kind_escapes
+            && matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong)
+            && has_other_form(w, c, owner)
+        {
+            change_form(c, owner);
+        } else {
+            c.losses.push((owner, None));
+        }
+    }
+    c.owner = outer;
+}
+
+pub(super) fn compare_raw<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+    let mut probe = Check {
+        flags: c.flags,
+        identity_v1: c.identity_v1,
+        ..Check::default()
+    };
+    compare_fields(w, &mut probe, e, a);
+    if has(e, "children") {
+        compare_inlines(w, &mut probe, &refs(children(e)), children(a), e);
+    }
+    let differs = probe.changes() + probe.losses.len() > 0;
+    if differs && c.changes() == 0 {
+        change_form(c, e);
+    } else if differs {
+        c.misaligned = true;
+    }
+}
+
+pub(super) fn compare_fields<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+    if let Some(field) = differing_field(w, c, e, a) {
+        c.losses.push((e, Some(field)));
+    }
+}
+
+pub(super) fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+    if super::super::extension::source_core_equivalent(w, e, Some(a)) {
+        return;
+    }
+    if has(e, "key") && has_other_form(w, c, e) {
+        compare_raw(w, c, e, a);
+        return;
+    }
+    compare_fields(w, c, e, a);
+    if !has(e, "children") {
+        return;
+    }
+    if takes_lone_brackets(w, c, e, a) {
+        let lone = lone_brackets(w, c, e);
+        if !lone.is_empty() {
+            // C2-W-125: a lone `[` that opened a bracket construct in the parse still reports its kind (C2-W-088).
+            let opened =
+                c.procedure == RepairProcedure::StageB && stage_b_table::opens_first_bracket(e, a);
+            for (n, at, nested) in lone {
+                if opened && at == 0 && children(e).first().is_some_and(|f| id(f) == id(n)) {
+                    c.constructs.push((n, at));
+                    c.lone_kinds.insert((id(n), at));
+                    continue;
+                }
+                c.closers.insert((id(n), at));
+                // A `]` inside a mark ended the note inside that mark: a closer, it gives no kind (C2-W-088).
+                if nested && text(n).as_bytes().get(at) == Some(&b']') {
+                    c.trials.push((n, at));
+                }
+            }
+            return;
+        }
+    }
+    let outer = c.flags;
+    c.flags = content_flags(c, e);
+    compare_inlines(w, c, &refs(children(e)), children(a), e);
+    c.flags = outer;
+}
+
+/// A bracketed node whose content does not read back repairs its lone brackets before its content is compared.
+pub(super) fn takes_lone_brackets(w: &Writer<'_>, c: &Check<'_>, e: N<'_>, a: V<'_>) -> bool {
+    matches!(
+        kind(e),
+        NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
+    ) && !super::super::node::trees_equal(e, a)
+        && !reads_extra_bracket_construct(w, c, e, a)
+}
+
+/// C2-W-088: the parsed note content holds a bracket construct the tree's lacks, and every lone bracket is a `[` in
+/// the note's own text: the content comparison reports that opener, not a kindless C2-W-125 closer (carve#7539).
+pub(super) fn reads_extra_bracket_construct(
+    w: &Writer<'_>,
+    c: &Check<'_>,
+    e: N<'_>,
+    a: V<'_>,
+) -> bool {
+    fn count(node: V<'_>) -> usize {
+        let mut pending: Vec<V<'_>> = children(node).iter().collect();
+        let mut total = 0;
+        while let Some(n) = pending.pop() {
+            if matches!(
+                kind(n),
+                NodeKind::FootnoteRef
+                    | NodeKind::InlineFootnote
+                    | NodeKind::Link
+                    | NodeKind::Span
+                    | NodeKind::Image
+                    | NodeKind::InlineExtension
+            ) {
+                total += 1;
+            }
+            pending.extend(children(n).iter());
+        }
+        total
+    }
+    kind(e) == NodeKind::InlineFootnote
+        && count(a) > count(e)
+        && scan_lone_brackets(w, c, e)
+            .iter()
+            .all(|&(n, at, nested)| !nested && text(n).as_bytes().get(at) == Some(&b'['))
+}
+
+pub(super) fn block_mismatch<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) {
+    c.misaligned = true;
+    if matches!(kind(e), NodeKind::Paragraph | NodeKind::Line) && !children(e).is_empty() {
+        escape_line_start(w, c, &refs(children(e)), 0, e);
+    } else {
+        c.losses.push((e, None));
+    }
+}
+
+pub(super) fn missing_block<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) {
+    let first = if matches!(kind(e), NodeKind::Paragraph | NodeKind::Line) {
+        children(e).first()
+    } else {
+        None
+    };
+    if let Some(f) = first.filter(|f| kind(f) == NodeKind::Text && ends_line_with_cr(text(f), 0)) {
+        lose_value(c, f, past_blanks(text(f), 0));
+        return;
+    }
+    if matches!(kind(e), NodeKind::Paragraph | NodeKind::Line) && !children(e).is_empty() {
+        escape_line_start(w, c, &refs(children(e)), 0, e);
+    } else if has_other_form(w, c, e) {
+        change_form(c, e);
+    } else {
+        c.losses.push((e, None));
+    }
+}
+
+pub(super) fn has_span_marks(table: V<'_>) -> bool {
+    children(table).iter().any(|g| {
+        kind(g) != NodeKind::Comment
+            && children(g).iter().any(|r| {
+                kind(r) == NodeKind::TableRow && children(r).iter().any(|cell| has(cell, "span"))
+            })
+    })
+}
+
+pub(super) fn table_rows(table: V<'_>) -> impl Iterator<Item = V<'_>> {
+    children(table)
+        .iter()
+        .filter(|g| kind(*g) != NodeKind::Comment)
+        .flat_map(|g| children(g).iter())
+        .filter(|r| kind(*r) == NodeKind::TableRow)
+}
+
+pub(super) fn same_groups(e: V<'_>, a: V<'_>) -> bool {
+    let (es, as_) = (children(e), children(a));
+    es.len() == as_.len()
+        && es
+            .iter()
+            .zip(as_)
+            .all(|(g, o)| same_type(g, o) && children(g).len() == children(o).len())
+}
+
+/// C2-B-169, C2-B-178: a text backtick can split a header row at a pipe of a code span, which takes the row out of
+/// the head. Its cells then ask for the escape. False, with nothing asked for, where they ask for none.
+pub(super) fn compare_regrouped<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    a: V<'_>,
+) -> bool {
+    if same_groups(e, a) {
+        return false;
+    }
+    let (changes, losses, misaligned) = (c.changes(), c.losses.len(), c.misaligned);
+    for (row, parsed) in table_rows(e).zip(table_rows(a)) {
+        compare_block(w, c, row, parsed);
+    }
+    if c.changes() > changes {
+        return true;
+    }
+    c.losses.truncate(losses);
+    c.misaligned = misaligned;
+    false
+}
+
+pub(super) fn compare_slots<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+    match (title(e), title(a)) {
+        (Some(t), parsed) => compare_inlines(w, c, &refs(t), parsed.unwrap_or_else(Arr::empty), e),
+        (None, Some(_)) => c.losses.push((e, Some("title".into()))),
+        (None, None) => {}
+    }
+    match (caption(e), caption(a)) {
+        (Some(x), Some(y)) => {
+            compare_block(w, c, x, y);
+        }
+        (Some(x), None) => c.losses.push((x, None)),
+        (None, Some(_)) => c.losses.push((e, Some("caption".into()))),
+        (None, None) => {}
+    }
+}
+
+/// C2-W-088: an attribute line consumed by the next paragraph is a reported block opener.
+/// Reporting its line kind lets the round escape every brace line of this leaf block.
+pub(super) fn attribute_line(value: &str) -> bool {
+    let mut end = 0;
+    while let Some((block, next)) = crate::attr::parse_block(value, end) {
+        if block.empty {
+            break;
+        }
+        end = next;
+    }
+    end != 0 && end == value.len()
+}
+
+pub(super) fn report_consumed_attribute_line<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    a: V<'_>,
+) -> usize {
+    if kind(e) != NodeKind::Paragraph
+        || kind(a) != NodeKind::Paragraph
+        || has(e, "attrs")
+        || !has(a, "attrs")
+    {
+        return 0;
+    }
+    let content = children(e);
+    let (Some(first), Some(second)) = (content.get(0), content.get(1)) else {
+        return 0;
+    };
+    if kind(first) != NodeKind::Text || kind(second) != NodeKind::SoftBreak {
+        return 0;
+    }
+    if !attribute_line(text(first)) {
+        return 0;
+    }
+    escape_line_start(w, c, &refs(content), 0, e);
+    // The parse took these text and break nodes as block attributes. Compare only the
+    // surviving paragraph text so an attribute key is not mistaken for an inline opener.
+    let mut from = 2;
+    while let (Some(first), Some(second)) = (content.get(from), content.get(from + 1)) {
+        if kind(first) != NodeKind::Text
+            || kind(second) != NodeKind::SoftBreak
+            || !attribute_line(text(first))
+        {
+            break;
+        }
+        from += 2;
+    }
+    from
+}
+
+/// C2-B-046: the parse read a task box at the start of the item `e`, which has none. The opening bracket of its text
+/// takes the backslash and gives the kind `[` (C2-W-088), and the comparison of that text starts behind the box.
+/// False where there is no such box.
+pub(super) fn escape_task_box<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
+    if kind(e) != NodeKind::ListItem || has(e, "task") || !has(a, "task") {
+        return false;
+    }
+    let lead = children(e)
+        .first()
+        .and_then(|block| children(block).first())
+        .filter(|t| kind(*t) == NodeKind::Text && text(*t).starts_with('['));
+    let Some(lead) = lead.filter(|t| escape_at(w, c, *t, 0)) else {
+        return false;
+    };
+    c.boxed = Some(id(lead));
+    c.misaligned = true;
+    true
+}
+
+pub(super) fn compare_children<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+    // C2-N-081: the children of an include are a result of its expansion, which the source does not hold.
+    if kind(e) == NodeKind::Include || (kind(e) == NodeKind::Table && compare_regrouped(w, c, e, a))
+    {
+        return;
+    }
+    compare_blocks(w, c, children(e), children(a), e);
+}
+
+pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> bool {
+    if w.is_lost(e) || super::super::extension::source_core_equivalent(w, e, Some(a)) {
+        return true;
+    }
+    if !same_type(e, a) {
+        block_mismatch(w, c, e);
+        return false;
+    }
+    let marks = c.span_marks;
+    let flags = c.flags;
+    if kind(e) == NodeKind::Table {
+        c.span_marks = has_span_marks(e) || has_span_marks(a);
+    }
+    if kind(e) == NodeKind::TableCell {
+        c.flags |= IN_CELL;
+    }
+    let consumed = report_consumed_attribute_line(w, c, e, a);
+    if !escape_task_box(w, c, e, a) {
+        compare_fields(w, c, e, a);
+    }
+    // A content that ended early in another block keeps nothing of this one from being compared.
+    c.cut = false;
+    if is_inline_parent(e) {
+        let outer_node = c.stop_node.take();
+        let expected = refs(children(e));
+        compare_inlines(
+            w,
+            c,
+            expected.get(consumed..).unwrap_or_default(),
+            children(a),
+            e,
+        );
+        // The rounds of the reported escapes only (C2-W-088) keep to the comparison's own reports.
+        if w.report_behind && w.kind_escapes && is_leaf_block(e) {
+            report_unheld(w, c, e, a);
+        }
+        c.stop_node = outer_node.or(c.stop_node);
+    } else {
+        compare_children(w, c, e, a);
+    }
+    compare_slots(w, c, e, a);
+    c.span_marks = marks;
+    c.flags = flags;
+    true
+}
+
+/// C2-W-088: a block that directly holds inline content, the unit of a kind round.
+pub(super) fn is_leaf_block(e: N<'_>) -> bool {
+    matches!(
+        kind(e),
+        NodeKind::Paragraph
+            | NodeKind::CellParagraph
+            | NodeKind::Heading
+            | NodeKind::DefinitionTerm
+            | NodeKind::Line
+            | NodeKind::CitationDefinition
+    )
+}
