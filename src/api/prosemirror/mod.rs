@@ -42,8 +42,9 @@ pub enum ProseMirrorError {
     /// mapping callback returns to refuse its node.
     #[non_exhaustive]
     Document {
-        /// The JSON pointer of the refused node or mark in the converted
-        /// document; empty for the document itself.
+        /// The JSON pointer of the refused node or mark in the saved
+        /// ProseMirror document; empty for the document itself and for a
+        /// refusal while loading a tree.
         pointer: String,
         /// Why it was refused.
         reason: String,
@@ -63,8 +64,8 @@ pub enum ProseMirrorError {
 
 impl ProseMirrorError {
     /// A [`ProseMirrorError::Document`] refusal. A mapping callback returns
-    /// one with an empty pointer; the bridge fills in the pointer of the
-    /// node or mark the callback was given.
+    /// one with an empty pointer; saving, the bridge fills in the pointer
+    /// of the node or mark the callback was given.
     #[must_use]
     pub fn document(pointer: impl Into<String>, reason: impl Into<String>) -> Self {
         Self::Document {
