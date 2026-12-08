@@ -11,7 +11,7 @@ fn host(names: &[&str], renderer: bool) -> Carve {
         carve
             .enable_standard(
                 name,
-                &carve::api::StandardOptions::new().with_renderer(renderer),
+                carve::api::StandardOptions::new().with_renderer(renderer),
             )
             .unwrap();
     }

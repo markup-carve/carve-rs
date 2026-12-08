@@ -600,7 +600,7 @@ let writer = ExportWriter::new(Target::Plain);
 | `extension::InsertTransform`, `SetValueTransform`, `SetLevelTransform` | gone from the library; the JSON `host.documentTransforms` form stays |
 | `Matcher` public fields, `Claimer` hidden methods | `Matcher::new(.., claimer)` with `extension()`, `form()`, `name()`; `Claimer::claim` only |
 | `HostFields::semantic_keys: Option<&'static [..]>` | `Option<SemanticKeys>`, built with `SemanticKeys::new` |
-| `Carve::enable_standard(name, bool)` | `Carve::enable_standard(name, &StandardOptions)` |
+| `Carve::enable_standard(name, bool)` | `Carve::enable_standard(name, StandardOptions)`, or `true` / `false` for the renderer flag alone |
 | `Carve::enable_standard_tabs_renderer("aria")` | `StandardOptions::new().with_renderer(true).with_tabs_mode(TabsMode::Aria)` |
 | `Carve::enable_standard_cite_renderer("author-date")` | `StandardOptions::new().with_renderer(true).with_citation_mode(CitationMode::AuthorDate)` |
 

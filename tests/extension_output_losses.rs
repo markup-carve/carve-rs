@@ -24,7 +24,7 @@ impl Renderer for Wrap {
     }
 }
 
-fn rendered(node: serde_json::Value) -> api::Rendered {
+fn rendered(node: &serde_json::Value) -> api::Rendered {
     let mut host = Carve::new();
     host.register_extension(
         Extension::new(ExtensionDeclaration::new("ex.wrap", "1"))
@@ -52,7 +52,7 @@ fn denied(r: &api::Rendered) -> usize {
 #[test]
 fn an_authored_denied_attribute_reports_once() {
     let r = rendered(
-        json!({"type": "block_extension", "name": "ex.wrap", "version": "1",
+        &json!({"type": "block_extension", "name": "ex.wrap", "version": "1",
         "attrs": {"keyValues": [["href", "javascript:x"]]}, "children": [],
         "fallback": [{"type": "paragraph", "children": [{"type": "text", "value": "f"}]}]}),
     );
@@ -63,7 +63,7 @@ fn an_authored_denied_attribute_reports_once() {
 #[test]
 fn a_denied_link_inside_content_reports() {
     let r = rendered(
-        json!({"type": "block_extension", "name": "ex.wrap", "version": "1",
+        &json!({"type": "block_extension", "name": "ex.wrap", "version": "1",
         "children": [],
         "fallback": [{"type": "paragraph", "children": [{"type": "link", "href": "javascript:x",
             "children": [{"type": "text", "value": "go"}]}]}]}),
@@ -151,7 +151,7 @@ fn a_text_attribute_of_the_output_is_not_tested() {
 #[test]
 fn repeated_classes_are_written_once() {
     let r = rendered(
-        json!({"type": "block_extension", "name": "ex.wrap", "version": "1",
+        &json!({"type": "block_extension", "name": "ex.wrap", "version": "1",
         "attrs": {"classes": ["a", "b", "a"]}, "children": [], "fallback": []}),
     );
     assert_eq!(r.html, "<div class=\"a b\"></div>");
@@ -159,10 +159,6 @@ fn repeated_classes_are_written_once() {
 
 #[test]
 fn content_indented_past_the_output_bound_fails_the_check() {
-    let output = Output::from_value(&json!({"type": "content", "block": true,
-        "depth": 18_446_744_073_709_551_615_u64,
-        "nodes": [{"type": "paragraph", "children": [{"type": "text", "value": "x"}]}]}))
-    .unwrap();
     struct Deep(Output);
     impl Renderer for Deep {
         fn render(
@@ -173,6 +169,11 @@ fn content_indented_past_the_output_bound_fails_the_check() {
             Ok(self.0.clone())
         }
     }
+
+    let output = Output::from_value(&json!({"type": "content", "block": true,
+        "depth": 18_446_744_073_709_551_615_u64,
+        "nodes": [{"type": "paragraph", "children": [{"type": "text", "value": "x"}]}]}))
+    .unwrap();
     let mut host = Carve::new();
     host.register_extension(
         Extension::new(ExtensionDeclaration::new("ex.wrap", "1"))

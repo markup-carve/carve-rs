@@ -33,11 +33,11 @@ fn host(render: bool) -> Carve {
     ] {
         host.enable_standard(
             name,
-            &carve::api::StandardOptions::new().with_renderer(render),
+            carve::api::StandardOptions::new().with_renderer(render),
         )
         .unwrap();
     }
-    host.enable_standard("carve.cite", &carve::api::StandardOptions::new())
+    host.enable_standard("carve.cite", carve::api::StandardOptions::new())
         .unwrap();
     host.register({
         let mut value = Bundle::default();

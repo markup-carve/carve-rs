@@ -91,7 +91,7 @@ fn standard_cite_and_references_share_the_registered_claim() {
     for cite_first in [true, false] {
         let mut host = Carve::new();
         if cite_first {
-            host.enable_standard("carve.cite", &carve::api::StandardOptions::new())
+            host.enable_standard("carve.cite", carve::api::StandardOptions::new())
                 .unwrap();
         }
         host.register(extensions::citations(
@@ -99,7 +99,7 @@ fn standard_cite_and_references_share_the_registered_claim() {
         ))
         .unwrap();
         if !cite_first {
-            host.enable_standard("carve.cite", &carve::api::StandardOptions::new())
+            host.enable_standard("carve.cite", carve::api::StandardOptions::new())
                 .unwrap();
         }
         let result = host
@@ -214,7 +214,7 @@ fn standard_cite_renderer_takes_the_host_mode() {
         let mode = carve::api::extensions::CitationMode::from_name(mode).unwrap();
         host.enable_standard(
             "carve.cite",
-            &carve::api::StandardOptions::new()
+            carve::api::StandardOptions::new()
                 .with_renderer(true)
                 .with_citation_mode(mode),
         )
@@ -234,7 +234,7 @@ fn standard_cite_renderer_takes_the_host_mode() {
     let mut host = Carve::new();
     host.enable_standard(
         "carve.cite",
-        &carve::api::StandardOptions::new().with_renderer(true),
+        carve::api::StandardOptions::new().with_renderer(true),
     )
     .unwrap();
     assert_eq!(
@@ -309,11 +309,8 @@ fn bundle_member_beside_its_bundle_registers_once() {
         for order in [names, [names[1], names[0]]] {
             let mut host = Carve::new();
             for name in order {
-                host.enable_standard(
-                    name,
-                    &carve::api::StandardOptions::new().with_renderer(true),
-                )
-                .unwrap();
+                host.enable_standard(name, carve::api::StandardOptions::new().with_renderer(true))
+                    .unwrap();
             }
             let out = host.render(source, &Options::default()).unwrap();
             assert!(out.contains(piece), "{order:?}: {out}");
@@ -325,12 +322,12 @@ fn bundle_member_beside_its_bundle_registers_once() {
 fn a_member_keeps_the_renderer_its_own_name_asks_for() {
     let source = "See :term[API].\n\n::: glossary\n:: API\n: An interface.\n:::\n";
     let mut host = Carve::new();
-    host.enable_standard("carve.glossary", &carve::api::StandardOptions::new())
+    host.enable_standard("carve.glossary", carve::api::StandardOptions::new())
         .unwrap();
     let plain = host.render(source, &Options::default()).unwrap();
     host.enable_standard(
         "carve.term",
-        &carve::api::StandardOptions::new().with_renderer(true),
+        carve::api::StandardOptions::new().with_renderer(true),
     )
     .unwrap();
     let out = host.render(source, &Options::default()).unwrap();
@@ -347,14 +344,14 @@ fn only_a_member_another_standard_name_brought_is_shared() {
     twice
         .enable_standard(
             "carve.term",
-            &carve::api::StandardOptions::new().with_renderer(true),
+            carve::api::StandardOptions::new().with_renderer(true),
         )
         .unwrap();
     assert!(
         twice
             .enable_standard(
                 "carve.term",
-                &carve::api::StandardOptions::new().with_renderer(true)
+                carve::api::StandardOptions::new().with_renderer(true)
             )
             .is_err()
     );
@@ -366,20 +363,20 @@ fn only_a_member_another_standard_name_brought_is_shared() {
         shared
             .enable_standard(
                 bundle,
-                &carve::api::StandardOptions::new().with_renderer(true),
+                carve::api::StandardOptions::new().with_renderer(true),
             )
             .unwrap();
         shared
             .enable_standard(
                 member,
-                &carve::api::StandardOptions::new().with_renderer(true),
+                carve::api::StandardOptions::new().with_renderer(true),
             )
             .unwrap();
         assert!(
             shared
                 .enable_standard(
                     member,
-                    &carve::api::StandardOptions::new().with_renderer(true)
+                    carve::api::StandardOptions::new().with_renderer(true)
                 )
                 .is_err(),
             "{member}"
@@ -391,7 +388,7 @@ fn only_a_member_another_standard_name_brought_is_shared() {
         custom
             .enable_standard(
                 "carve.term",
-                &carve::api::StandardOptions::new().with_renderer(true)
+                carve::api::StandardOptions::new().with_renderer(true)
             )
             .is_err()
     );

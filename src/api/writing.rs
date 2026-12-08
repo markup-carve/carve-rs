@@ -169,7 +169,7 @@ impl Carve {
         let mut host = self.clone();
         for name in &opts.extensions {
             if !format_has_extension(&host, name) {
-                host.enable_standard(name, &super::StandardOptions::new())?;
+                host.enable_standard(name, super::StandardOptions::new())?;
             }
         }
         if self.standard.tabs && !opts.extensions.iter().any(|name| name == "carve.tabs") {

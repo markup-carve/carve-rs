@@ -48,14 +48,14 @@ fn hosts() -> Vec<Carve> {
     for name in all {
         let _ = every.enable_standard(
             name,
-            &crate::api::StandardOptions::new().with_renderer(name != "carve.cite"),
+            crate::api::StandardOptions::new().with_renderer(name != "carve.cite"),
         );
     }
     hosts.push(every);
     for name in all {
         let mut one = Carve::new();
         if one
-            .enable_standard(name, &crate::api::StandardOptions::new())
+            .enable_standard(name, crate::api::StandardOptions::new())
             .is_ok()
         {
             hosts.push(one);

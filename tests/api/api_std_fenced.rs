@@ -226,7 +226,11 @@ fn an_empty_language_is_refused() {
 #[test]
 fn presets_register_every_fence_word() {
     let all = extensions::presets(PresetBuilders::default());
-    let words: Vec<&str> = all.matchers.iter().map(|m| m.name()).collect();
+    let words: Vec<&str> = all
+        .matchers
+        .iter()
+        .map(carve::api::extensions::Matcher::name)
+        .collect();
     assert_eq!(
         words,
         [

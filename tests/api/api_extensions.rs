@@ -94,7 +94,7 @@ fn standard_tabs_claim_inside_an_include() {
     let mut host = Carve::new();
     host.enable_standard(
         "carve.tabs",
-        &carve::api::StandardOptions::new().with_renderer(true),
+        carve::api::StandardOptions::new().with_renderer(true),
     )
     .unwrap();
     let tree = host.parse("{{ tabs.crv }}\n", &opts).unwrap();
@@ -155,7 +155,7 @@ impl DocumentTransform for Insert {
             .filter(|list| index < list.len())
             .ok_or(Error::option("insert", "the test renderer refuses it"))?
             .insert(index + 1, self.node.clone());
-        Ok(api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())?)
+        api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())
     }
 }
 

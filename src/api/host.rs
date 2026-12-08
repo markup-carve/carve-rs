@@ -18,6 +18,14 @@ pub struct StandardOptions {
     pub citation_mode: extensions::CitationMode,
 }
 
+/// `true` registers the standard renderers with default modes, `false` the
+/// matcher only.
+impl From<bool> for StandardOptions {
+    fn from(renderer: bool) -> Self {
+        Self::new().with_renderer(renderer)
+    }
+}
+
 impl StandardOptions {
     /// The matcher only: no renderer, default modes.
     #[must_use]
@@ -88,18 +96,22 @@ impl Carve {
 
     /// Enables a standard extension of `data/extensions.json` by its
     /// qualified name: its matcher claims in [`Carve::parse`] and the render
-    /// calls, and with [`StandardOptions::with_renderer`] its standard
+    /// calls, and with [`StandardOptions::with_renderer`] (or `true`) its standard
     /// renderers render it in both channels (C2-X-043, C2-X-052).
     ///
     /// # Errors
     ///
     /// [`Error::Option`] for a name this engine has no standard extension for.
-    pub fn enable_standard(&mut self, name: &str, options: &StandardOptions) -> Result<(), Error> {
-        let &StandardOptions {
+    pub fn enable_standard(
+        &mut self,
+        name: &str,
+        options: impl Into<StandardOptions>,
+    ) -> Result<(), Error> {
+        let StandardOptions {
             renderer,
             tabs_mode,
             citation_mode,
-        } = options;
+        } = options.into();
         // C2-X-057: with its renderer, `carve.wiki` is the wikilinks bundle.
         if name == "carve.wiki" && renderer {
             return self.register(extensions::wikilinks(

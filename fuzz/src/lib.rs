@@ -93,7 +93,7 @@ pub fn extension_host(renderers: bool) -> carve::api::Carve {
     for name in STANDARD {
         let _ = carve.enable_standard(
             name,
-            &carve::api::StandardOptions::new().with_renderer(renderers),
+            carve::api::StandardOptions::new().with_renderer(renderers),
         );
     }
     for bundle in [
