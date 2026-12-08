@@ -8,7 +8,12 @@ use serde_json::{Value, json};
 fn host(names: &[&str], renderer: bool) -> Carve {
     let mut carve = Carve::new();
     for name in names {
-        carve.enable_standard(name, renderer).unwrap();
+        carve
+            .enable_standard(
+                name,
+                carve::api::StandardOptions::new().with_renderer(renderer),
+            )
+            .unwrap();
     }
     carve
 }

@@ -172,8 +172,18 @@ fn smart_quotes_list_the_supported_locales() {
 #[test]
 fn both_select_by_name_on_a_host() {
     let mut carve = Carve::new();
-    carve.enable_standard("carve.semanticSpan", true).unwrap();
-    carve.enable_standard("carve.smartQuotes", true).unwrap();
+    carve
+        .enable_standard(
+            "carve.semanticSpan",
+            carve::api::StandardOptions::new().with_renderer(true),
+        )
+        .unwrap();
+    carve
+        .enable_standard(
+            "carve.smartQuotes",
+            carve::api::StandardOptions::new().with_renderer(true),
+        )
+        .unwrap();
     assert_eq!(
         carve.render("[x]{var} \"y\"", &smart()).unwrap(),
         "<p><var>x</var> “y”</p>"

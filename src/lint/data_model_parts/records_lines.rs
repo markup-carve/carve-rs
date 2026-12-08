@@ -609,7 +609,7 @@ fn footnote_marker(source: &Source<'_>, start: usize, end: usize, line: usize) -
 fn attribute_fact(
     part: &super::data_attrs::Part,
     name: F,
-    semantic: crate::api::extensions::SemanticKeys,
+    semantic: crate::api::extensions::KeyList,
 ) -> Val<'static> {
     let key = part.kind == "key";
     let entry = || {

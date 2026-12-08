@@ -10,7 +10,7 @@
 //! true) for `parse` and `parseWithDiagnostics`; `target` for `write`
 //! (`carve`, `html`, or the exports `markdown`, `plain` and `ansi`, which
 //! also read `smartTypography`, `strictLosses` and `urlPolicy`);
-//! and, PROVISIONAL, `host` with `documentTransforms` for the render calls.
+//! and `host` with the conformance harness's `documentTransforms` for the render calls.
 //!
 //! The response is `{"ok": RESULT}` or `{"error": {"name", "category",
 //! "status", "message"}}`, the error row of C2-T-040.
@@ -355,7 +355,6 @@ fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
         ));
     }
     let mut enabled = host.clone();
-    enabled.standard.tabs_aria = opts.tabs_aria;
     for ext in &opts.extensions {
         if ext == "carve.tab" {
             // A member of tabs, not a separately registered bundle.
@@ -377,7 +376,12 @@ fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
                 },
             ))?;
         } else {
-            enabled.enable_standard(ext, opts.renderers.contains(ext))?;
+            let mut standard =
+                super::StandardOptions::new().with_renderer(opts.renderers.contains(ext));
+            if opts.tabs_aria {
+                standard = standard.with_tabs_mode(super::extensions::TabsMode::Aria);
+            }
+            enabled.enable_standard(ext, standard)?;
         }
     }
     Ok(enabled)
@@ -510,7 +514,7 @@ fn limits(req: &Value) -> Result<crate::snippet::expand::Limits, Error> {
     Ok(out)
 }
 
-/// PROVISIONAL: `host.documentTransforms`, a list of `{name, after, insert}` or `{name, after, setLevel}`
+/// The conformance harness's `host.documentTransforms`, a list of `{name, after, insert}` or `{name, after, setLevel}`
 /// that inserts the node `insert` after the node at the pointer `after`, in
 /// order (C2-X-053). `name` is the qualified name of the inserted extension.
 fn host(req: &Value) -> Result<Carve, Error> {
@@ -573,16 +577,10 @@ fn host(req: &Value) -> Result<Carve, Error> {
                     level: set_level.unwrap_or(1),
                 })
             };
-            host.register_extension(super::Extension {
-                declaration: super::ExtensionDeclaration {
-                    name: text("name")?,
-                    version,
-                    required: false,
-                    slots: Vec::new(),
-                },
-                renderers: Vec::new(),
-                transform: Some(transform),
-            })?;
+            let mut extension =
+                super::Extension::new(super::ExtensionDeclaration::new(text("name")?, version));
+            extension.transform = Some(super::extension::TransformSlot::Host(transform));
+            host.register_extension(extension)?;
         }
     }
     Ok(host)

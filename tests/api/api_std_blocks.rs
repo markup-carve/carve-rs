@@ -561,13 +561,15 @@ fn a_host_renderer_replaces_a_bundled_one() {
             &self,
             _: &api::ast::ArenaNode<'_>,
             _: &api::RenderContext<'_>,
-        ) -> Result<String, api::Error> {
-            Ok("<x>".into())
+        ) -> Result<api::Output, api::Error> {
+            Ok(api::Element::new("x").into())
         }
     }
     let mut bundle = extensions::details();
-    bundle.extensions[0].renderers = vec![(api::Channel::Interactive, Box::new(X))];
-    assert_eq!(html("::: details\nx\n:::\n", bundle), "<x>");
+    let declaration = bundle.extensions[0].declaration().clone();
+    bundle.extensions[0] =
+        api::Extension::new(declaration).with_renderer(api::Channel::Interactive, X);
+    assert_eq!(html("::: details\nx\n:::\n", bundle), "<x></x>");
 }
 
 #[test]

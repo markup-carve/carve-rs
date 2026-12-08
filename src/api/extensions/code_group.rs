@@ -461,6 +461,7 @@ pub fn code_group(options: CodeGroupOptions) -> Bundle {
     });
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration(NAME, &["panels"]),
             renderers: vec![
                 (Channel::Interactive, Box::new(Interactive(look.clone()))),
@@ -473,7 +474,10 @@ pub fn code_group(options: CodeGroupOptions) -> Bundle {
             extension: NAME.into(),
             form: Form::Div,
             name: "code-group".into(),
-            claimer: Box::new(super::TypedEngine(claim, super::Typed(claim_typed))),
+            claimer: super::ClaimerSlot::Typed(super::TypedEngine(
+                claim,
+                super::Typed(claim_typed),
+            )),
         }],
     }
 }

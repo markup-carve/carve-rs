@@ -1,7 +1,9 @@
-//! The provisional glossary bundle of the 0.2 reference.
+//! The glossary bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
+use crate::api::extension::EngineTransform;
 use crate::api::extension::JsonRenderer;
+use crate::api::extension::engine_transform;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
@@ -149,6 +151,8 @@ impl DocumentTransform for Transform {
     }
 }
 
+impl EngineTransform for Transform {}
+
 struct Term;
 impl JsonRenderer for Term {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
@@ -170,6 +174,7 @@ impl JsonRenderer for Term {
 
 fn term_extension() -> Extension {
     Extension {
+        trusted_raw: true,
         declaration: declaration(TERM, &["text"]),
         renderers: vec![
             (Channel::Interactive, Box::new(Term)),
@@ -184,7 +189,7 @@ fn term_matcher() -> Matcher {
         extension: TERM.into(),
         form: Form::Inline,
         name: "term".into(),
-        claimer: Box::new(Engine(claim_term)),
+        claimer: super::ClaimerSlot::Engine(Engine(claim_term)),
     }
 }
 
@@ -205,12 +210,13 @@ pub fn glossary() -> Bundle {
         extensions: vec![
             term_extension(),
             Extension {
+                trusted_raw: true,
                 declaration: declaration(GLOSSARY, &["body"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Body)),
                     (Channel::BuildTime, Box::new(Body)),
                 ],
-                transform: Some(Box::new(Transform)),
+                transform: engine_transform(Box::new(Transform)),
             },
         ],
         matchers: vec![term_matcher()],

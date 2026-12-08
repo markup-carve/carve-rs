@@ -1099,7 +1099,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
             .hook
             .and_then(|hook| hook.render(&inner, true, depth, true))
         {
-            Some(Ok(html)) => self.line(depth, &html),
+            Some(Ok(hooked)) => {
+                let html = self.hooked_html(n, &hooked);
+                self.line(depth, &html);
+            }
             failed => {
                 if failed.is_none() {
                     self.losses.push("extension-fallback-rendered");

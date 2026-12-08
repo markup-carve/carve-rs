@@ -171,8 +171,28 @@ fn register_standard_extensions(
                     bundle.without_renderers()
                 })
             }
-            ("carve.tabs", Some(mode)) if render => host.enable_standard_tabs_renderer(mode),
-            ("carve.cite", Some(mode)) if render => host.enable_standard_cite_renderer(mode),
+            ("carve.tabs", Some(mode)) if render => {
+                let Some(mode) = api::extensions::TabsMode::from_name(mode) else {
+                    return Err(usage(format!(
+                        "{name}: option mode: tabs renderer mode must be css or aria"
+                    )));
+                };
+                let standard = api::StandardOptions::new()
+                    .with_renderer(true)
+                    .with_tabs_mode(mode);
+                host.enable_standard(name, standard)
+            }
+            ("carve.cite", Some(mode)) if render => {
+                let Some(mode) = api::extensions::CitationMode::from_name(mode) else {
+                    return Err(usage(format!(
+                        "{name}: option mode: citations mode must be numbered or author-date"
+                    )));
+                };
+                let standard = api::StandardOptions::new()
+                    .with_renderer(true)
+                    .with_citation_mode(mode);
+                host.enable_standard(name, standard)
+            }
             ("carve.smartQuotes", _) => {
                 let mut quote_options = api::extensions::SmartQuotesOptions::default();
                 quote_options.locale = setting("locale")
@@ -182,9 +202,9 @@ fn register_standard_extensions(
             }
             // An extension with no standard renderer (C2-X-058) keeps its fallback.
             _ if render => host
-                .enable_standard(name, true)
-                .or_else(|_| host.enable_standard(name, false)),
-            _ => host.enable_standard(name, false),
+                .enable_standard(name, api::StandardOptions::new().with_renderer(true))
+                .or_else(|_| host.enable_standard(name, api::StandardOptions::new())),
+            _ => host.enable_standard(name, api::StandardOptions::new()),
         };
         enabled.map_err(|e| usage(format!("{name}: {e}")))?;
     }

@@ -476,6 +476,7 @@ pub fn color_swatch(options: ColorSwatchOptions) -> Bundle {
     let swatch = || Box::new(Swatch(options)) as Box<dyn Renderer>;
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration("carve.colorSwatch", &["value"]),
             renderers: vec![
                 (Channel::Interactive, swatch()),
@@ -488,7 +489,7 @@ pub fn color_swatch(options: ColorSwatchOptions) -> Bundle {
             extension: "carve.colorSwatch".into(),
             form: Form::Inline,
             name: "color".into(),
-            claimer: Box::new(Engine(claim)),
+            claimer: super::ClaimerSlot::Engine(Engine(claim)),
         }],
     }
 }

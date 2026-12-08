@@ -2,6 +2,8 @@
 //! `tabNormalize` and `inlineFootnotesToParentheses`.
 
 use super::{Bundle, declaration};
+use crate::api::extension::EngineTransform;
+use crate::api::extension::engine_transform;
 use crate::api::{DocumentTransform, Error, Extension, Tree};
 use serde_json::{Map, Value, json};
 
@@ -39,12 +41,13 @@ fn walk(view: &Tree, edit: &dyn Fn(&mut Vec<Value>)) -> Result<Tree, Error> {
     Tree::trusted_view(doc, view.top.clone())
 }
 
-fn bundle(name: &str, transform: Box<dyn DocumentTransform>) -> Bundle {
+fn bundle(name: &str, transform: Box<dyn EngineTransform>) -> Bundle {
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration(name, &[]),
             renderers: Vec::new(),
-            transform: Some(transform),
+            transform: engine_transform(transform),
         }],
         host: super::HostFields::default(),
         matchers: Vec::new(),
@@ -116,6 +119,8 @@ impl DocumentTransform for Defaults {
     }
 }
 
+impl EngineTransform for Defaults {}
+
 /// Default attributes per node type, merged under the authored ones in the
 /// render view.
 #[must_use]
@@ -142,6 +147,8 @@ impl DocumentTransform for Tabs {
         })
     }
 }
+
+impl EngineTransform for Tabs {}
 
 /// Replaces each tab in code blocks and code spans with `width` spaces in
 /// the render view.
@@ -189,6 +196,8 @@ impl DocumentTransform for Parentheses {
         })
     }
 }
+
+impl EngineTransform for Parentheses {}
 
 /// Writes each inline footnote as its content in parentheses after a
 /// space, for targets without notes.

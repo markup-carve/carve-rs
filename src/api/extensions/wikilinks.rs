@@ -196,6 +196,7 @@ pub fn wikilinks(options: WikilinksOptions) -> Bundle {
     };
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration("carve.wiki", &[]),
             renderers: vec![(Channel::Interactive, link()), (Channel::BuildTime, link())],
             transform: None,
@@ -205,7 +206,7 @@ pub fn wikilinks(options: WikilinksOptions) -> Bundle {
             extension: "carve.wiki".into(),
             form: Form::Inline,
             name: "wiki".into(),
-            claimer: Box::new(Engine(claim)),
+            claimer: super::ClaimerSlot::Engine(Engine(claim)),
         }],
     }
 }

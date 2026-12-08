@@ -3,7 +3,9 @@
 use super::{
     Bundle, Parts, classes, declaration, key_values, payload_text, typed, typed_payload, with_attrs,
 };
+use crate::api::extension::EngineTransform;
 use crate::api::extension::JsonRenderer;
+use crate::api::extension::engine_transform;
 use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
 use crate::ast::owned::{self, Node};
 use serde_json::{Value, json};
@@ -236,7 +238,9 @@ impl DocumentTransform for Transform {
         self.transform_owned(&mut doc);
         Tree::from_owned(doc, top)
     }
+}
 
+impl EngineTransform for Transform {
     fn supports_owned(&self) -> bool {
         true
     }
@@ -536,14 +540,16 @@ pub fn code_callouts() -> Bundle {
     Bundle {
         extensions: vec![
             Extension {
+                trusted_raw: true,
                 declaration: declaration(CODE, &[]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Code)),
                     (Channel::BuildTime, Box::new(Code)),
                 ],
-                transform: Some(Box::new(Transform)),
+                transform: engine_transform(Box::new(Transform)),
             },
             Extension {
+                trusted_raw: true,
                 declaration: declaration(LIST, &["lines"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(List)),

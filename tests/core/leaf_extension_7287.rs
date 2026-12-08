@@ -265,27 +265,16 @@ fn leaf_bundle() -> carve::api::extensions::Bundle {
     {
         let mut value = Bundle::default();
         value.extensions = vec![{
-            let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", ""));
-            value.declaration = {
+            Extension::new({
                 let mut value = ExtensionDeclaration::new("", "");
                 value.name = "test.leaf".into();
                 value.version = "1".into();
                 value.required = false;
                 value.slots = Vec::new();
                 value
-            };
-            value.renderers = Vec::new();
-            value.transform = None;
-            value
+            })
         }];
-        value.matchers = vec![{
-            let mut value = Matcher::new("", Form::Div, "", Box::new(|_: &Claim<'_>| None));
-            value.extension = "test.leaf".into();
-            value.form = Form::Leaf;
-            value.name = "a".into();
-            value.claimer = Box::new(claimer);
-            value
-        }];
+        value.matchers = vec![Matcher::new("test.leaf", Form::Leaf, "a", claimer)];
         value.host = HostFields::default();
         value
     }

@@ -11,9 +11,7 @@ const FIRST: &str = "<li><a href=\"#Heading-number-0-with-length\">";
 fn host(renderers: bool) -> Carve {
     let mut bundle = extensions::toc_placement();
     if !renderers {
-        for extension in &mut bundle.extensions {
-            extension.renderers.clear();
-        }
+        bundle = bundle.without_renderers();
     }
     let mut host = Carve::new();
     host.register(bundle).unwrap();

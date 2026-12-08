@@ -566,6 +566,7 @@ impl JsonRenderer for ListTable {
 pub fn list_table() -> Bundle {
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration("carve.listTable", &["rows", "caption"]),
             renderers: vec![
                 (Channel::Interactive, Box::new(ListTable)),
@@ -578,7 +579,7 @@ pub fn list_table() -> Bundle {
             extension: "carve.listTable".into(),
             form: Form::Div,
             name: "list-table".into(),
-            claimer: Box::new(Engine(claim)),
+            claimer: super::ClaimerSlot::Engine(Engine(claim)),
         }],
     }
 }

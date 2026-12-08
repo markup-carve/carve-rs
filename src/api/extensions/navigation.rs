@@ -1,7 +1,9 @@
 //! Opt-in navigation and link transforms carried forward from the 0.1 host.
 
 use super::{Bundle, declaration};
+use crate::api::extension::EngineTransform;
 use crate::api::extension::JsonRenderer;
+use crate::api::extension::engine_transform;
 use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
 use references::{Reference, frozen_xref, marked_data};
 use serde_json::{Map, Value, json};
@@ -11,12 +13,13 @@ use std::fmt::Write as _;
 mod references;
 mod tree;
 
-fn bundle(name: &str, transform: impl DocumentTransform + 'static) -> Bundle {
+fn bundle(name: &str, transform: impl EngineTransform + 'static) -> Bundle {
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration(name, &[]),
             renderers: Vec::new(),
-            transform: Some(Box::new(transform)),
+            transform: engine_transform(Box::new(transform)),
         }],
         ..Bundle::default()
     }
@@ -281,6 +284,8 @@ impl DocumentTransform for ExternalLinks {
         })
     }
 }
+
+impl EngineTransform for ExternalLinks {}
 /// Creates the `external_links` extension bundle.
 #[must_use]
 pub fn external_links(options: ExternalLinksOptions) -> Bundle {
@@ -413,6 +418,8 @@ impl DocumentTransform for HeadingPermalinks {
         })
     }
 }
+
+impl EngineTransform for HeadingPermalinks {}
 /// Creates the `heading_permalinks` extension bundle.
 #[must_use]
 pub fn heading_permalinks(options: HeadingPermalinksOptions) -> Bundle {
@@ -557,7 +564,9 @@ impl DocumentTransform for HeadingNumbers {
         self.transform_owned(&mut doc);
         Ok(Tree::lazy_view(doc, top))
     }
+}
 
+impl EngineTransform for HeadingNumbers {
     fn supports_owned(&self) -> bool {
         true
     }
@@ -792,6 +801,8 @@ impl DocumentTransform for TableOfContents {
         })
     }
 }
+
+impl EngineTransform for TableOfContents {}
 /// Creates the `table_of_contents` extension bundle.
 #[must_use]
 pub fn table_of_contents(options: TableOfContentsOptions) -> Bundle {
@@ -806,7 +817,9 @@ impl DocumentTransform for TocPlacement {
         self.transform_owned(&mut doc);
         Ok(Tree::lazy_view(doc, top))
     }
+}
 
+impl EngineTransform for TocPlacement {
     fn supports_owned(&self) -> bool {
         true
     }
@@ -983,9 +996,10 @@ impl TocRenderer {
     }
 }
 
-fn toc_bundle(name: &str, transform: impl DocumentTransform + 'static, placed: bool) -> Bundle {
+fn toc_bundle(name: &str, transform: impl EngineTransform + 'static, placed: bool) -> Bundle {
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             // C2-X-053: a placed table also has the directive's title and body.
             declaration: declaration(
                 name,
@@ -999,7 +1013,7 @@ fn toc_bundle(name: &str, transform: impl DocumentTransform + 'static, placed: b
                 (Channel::Interactive, Box::new(TocRenderer { placed })),
                 (Channel::BuildTime, Box::new(TocRenderer { placed })),
             ],
-            transform: Some(Box::new(transform)),
+            transform: engine_transform(Box::new(transform)),
         }],
         ..Bundle::default()
     }
@@ -1038,6 +1052,8 @@ impl DocumentTransform for HeadingReference {
         Ok(Tree::lazy_view(doc, top))
     }
 }
+
+impl EngineTransform for HeadingReference {}
 impl HeadingReference {
     fn slot(&self, node: &mut Map<String, Value>) {
         let Some(classes) = attrs(node).and_then(|a| {
@@ -1153,6 +1169,8 @@ impl DocumentTransform for Autolink {
         })
     }
 }
+
+impl EngineTransform for Autolink {}
 /// Creates the `autolink` extension bundle.
 #[must_use]
 pub fn autolink(options: AutolinkOptions) -> Bundle {
@@ -1383,6 +1401,8 @@ impl DocumentTransform for LinkPolicy {
         })
     }
 }
+
+impl EngineTransform for LinkPolicy {}
 /// Creates the `link_policy` extension bundle.
 #[must_use]
 pub fn link_policy(options: LinkPolicyOptions) -> Bundle {

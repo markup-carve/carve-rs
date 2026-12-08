@@ -1,4 +1,4 @@
-//! PROVISIONAL: the standard extensions of `data/extensions.json`, the
+//! The standard extensions of `data/extensions.json`, the
 //! `carve.tabs` and `carve.tab` pair (C2-X-039 to C2-X-048, C2-X-056). The
 //! claim runs as a separate pass over the parsed tree (C2-X-005).
 

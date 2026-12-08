@@ -1,4 +1,4 @@
-//! PROVISIONAL: host matchers (C2-X-005 to C2-X-031) and the standard
+//! Host matchers (C2-X-005 to C2-X-031) and the standard
 //! extensions built on them, ported from the carve-js reference. A factory
 //! returns a [`Bundle`]; [`super::Carve::register`] adds it to a host, and
 //! [`super::Carve::enable_standard`] selects one by qualified name with its
@@ -30,11 +30,13 @@ mod navigation;
 mod semantic_span;
 mod smart_quotes;
 mod svg_sanitize;
+mod tabs_mode;
 mod transforms;
 mod wikilinks;
 
 pub use callouts::code_callouts;
 pub use citations::{CitationMode, CitationsOptions, citations};
+pub(crate) use claim::ClaimerSlot;
 pub use claim::{Claim, ClaimSource, Claimed, Claimer};
 pub(crate) use claim::{Engine, TypedEngine};
 pub use code_group::{CodeGroupMode, CodeGroupOptions, Highlighter, code_group};
@@ -62,6 +64,7 @@ pub use smart_quotes::{
     smart_quote_locales, smart_quotes,
 };
 pub use svg_sanitize::{SanitizeResult, SanitizeSvgOptions, sanitize_svg};
+pub use tabs_mode::TabsMode;
 pub use transforms::{
     DefaultAttributes, default_attributes, inline_footnotes_to_parentheses, tab_normalize,
 };
@@ -101,15 +104,13 @@ impl Form {
 /// (carve-rs#4366): given the source name, the candidate and the arena, it
 /// builds the parts of the extension node and moves the core node into its
 /// fallback, or declines and leaves the candidate as it was.
-#[doc(hidden)]
-pub struct Typed(
+pub(crate) struct Typed(
     pub(crate) for<'a> fn(&str, &mut crate::ast::Node<'a>, &'a crate::Arena) -> Option<Made<'a>>,
 );
 
 /// What a [`Typed`] claimer makes; the engine attaches name, version,
 /// source, attributes and position.
-#[doc(hidden)]
-pub struct Made<'a> {
+pub(crate) struct Made<'a> {
     pub(crate) props: Option<Value>,
     pub(crate) payload: Option<Value>,
     pub(crate) slots: Option<Value>,
@@ -137,14 +138,10 @@ pub(crate) fn moved_fallback<'a>(
 /// claims produce.
 #[non_exhaustive]
 pub struct Matcher {
-    /// The qualified name of the extension the claim produces.
-    pub extension: String,
-    /// The source form this matcher claims.
-    pub form: Form,
-    /// The extension or matcher name.
-    pub name: String,
-    /// The source-form claimer for this matcher.
-    pub claimer: Box<dyn Claimer>,
+    pub(crate) extension: String,
+    pub(crate) form: Form,
+    pub(crate) name: String,
+    pub(crate) claimer: ClaimerSlot,
 }
 
 impl Matcher {
@@ -154,14 +151,32 @@ impl Matcher {
         extension: impl Into<String>,
         form: Form,
         name: impl Into<String>,
-        claimer: Box<dyn Claimer>,
+        claimer: impl Claimer + 'static,
     ) -> Self {
         Self {
             extension: extension.into(),
             form,
             name: name.into(),
-            claimer,
+            claimer: ClaimerSlot::Host(Box::new(claimer)),
         }
+    }
+
+    /// The qualified name of the extension the claim produces.
+    #[must_use]
+    pub fn extension(&self) -> &str {
+        &self.extension
+    }
+
+    /// The source form this matcher claims.
+    #[must_use]
+    pub const fn form(&self) -> Form {
+        self.form
+    }
+
+    /// The source name this matcher claims.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
     }
 }
 
@@ -188,7 +203,26 @@ pub struct Bundle {
 }
 
 /// Span keys from inside out, each with the attribute its value fills.
-pub type SemanticKeys = &'static [(&'static str, Option<&'static str>)];
+pub(crate) type KeyList = &'static [(&'static str, Option<&'static str>)];
+
+/// The C2-H-075 span keys of a host, from inside out, each with the
+/// attribute its value fills.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticKeys(KeyList);
+
+impl SemanticKeys {
+    /// Keys from a static table.
+    #[must_use]
+    pub const fn new(keys: &'static [(&'static str, Option<&'static str>)]) -> Self {
+        Self(keys)
+    }
+
+    /// The keys, from inside out, with the attribute each value fills.
+    #[must_use]
+    pub const fn keys(&self) -> &'static [(&'static str, Option<&'static str>)] {
+        self.0
+    }
+}
 
 /// What a bundle sets on the host beside its registrations; the last
 /// registration that sets a field wins.

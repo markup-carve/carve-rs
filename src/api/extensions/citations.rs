@@ -1,7 +1,9 @@
-//! The provisional citations bundle of the 0.2 reference.
+//! The citations bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
+use crate::api::extension::EngineTransform;
 use crate::api::extension::JsonRenderer;
+use crate::api::extension::engine_transform;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
@@ -22,6 +24,18 @@ pub enum CitationMode {
     Numbered,
     /// Selects the `AuthorDate` form.
     AuthorDate,
+}
+
+impl CitationMode {
+    /// The mode of its option spelling, `numbered` or `author-date`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "numbered" => Some(Self::Numbered),
+            "author-date" => Some(Self::AuthorDate),
+            _ => None,
+        }
+    }
 }
 
 /// Optional CSL-JSON entries and the citation label style.
@@ -427,6 +441,8 @@ impl DocumentTransform for Transform {
     }
 }
 
+impl EngineTransform for Transform {}
+
 /// Places the reference lists: in each directive, the last one with the
 /// cited entries no directive defines (carve#6759: they are numbered after
 /// every directive entry), or else at the end of the document.
@@ -564,6 +580,7 @@ pub fn citations(options: CitationsOptions) -> Bundle {
     Bundle {
         extensions: vec![
             Extension {
+                trusted_raw: true,
                 declaration: declaration(CITE, &[]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Cite { mode: options.mode })),
@@ -572,19 +589,20 @@ pub fn citations(options: CitationsOptions) -> Bundle {
                 transform: None,
             },
             Extension {
+                trusted_raw: true,
                 declaration: declaration(REFERENCES, &["body"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Body)),
                     (Channel::BuildTime, Box::new(Body)),
                 ],
-                transform: Some(Box::new(Transform { options })),
+                transform: engine_transform(Box::new(Transform { options })),
             },
         ],
         matchers: vec![Matcher {
             extension: CITE.into(),
             form: Form::Inline,
             name: "cite".into(),
-            claimer: Box::new(Engine(claim_cite)),
+            claimer: super::ClaimerSlot::Engine(Engine(claim_cite)),
         }],
         host: super::HostFields::default(),
     }

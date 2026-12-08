@@ -485,7 +485,8 @@ fn format_source_patch_fingerprints_the_enabled_extension_tree() {
     };
     let formatted = api::apply_source_patch(source, &patch).unwrap();
     let mut host = api::Carve::default();
-    host.enable_standard("carve.tabs", false).unwrap();
+    host.enable_standard("carve.tabs", carve::api::StandardOptions::new())
+        .unwrap();
     let tree = host.parse(formatted.as_str(), &Options::default()).unwrap();
     assert_eq!(patch.target_tree_fingerprint, api::tree_fingerprint(&tree));
 }

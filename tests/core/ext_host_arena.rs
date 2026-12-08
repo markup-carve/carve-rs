@@ -12,7 +12,8 @@ fn hosts() -> Vec<Carve> {
     .into_iter()
     .map(|name| {
         let mut host = Carve::new();
-        host.enable_standard(name, true).unwrap();
+        host.enable_standard(name, carve::api::StandardOptions::new().with_renderer(true))
+            .unwrap();
         host
     })
     .chain(std::iter::once({
@@ -71,18 +72,26 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
             &self,
             node: &carve::api::ast::ArenaNode<'_>,
             cx: &carve::api::RenderContext<'_>,
-        ) -> Result<String, carve::api::Error> {
-            let Some(title) = cx.slot(node, "title")? else {
-                return Err(carve::api::Error::option("summary title", "no title slot"));
+        ) -> Result<carve::api::Output, carve::api::Error> {
+            let carve::api::ast::ArenaNode::BlockExtension(ext) = node else {
+                return Err(carve::api::Error::option("summary", "the test renderer refuses it"));
             };
-            Ok(cx.render_inlines(title.as_slice()))
+            let Some(title) = ext.slots.and_then(|slots| slots.get("title")) else {
+                return Err(carve::api::Error::option("summary title", "the test renderer refuses it"));
+            };
+            let title: Vec<carve::api::ast::Node> = serde_json::from_value(title.clone())
+                .map_err(|_| carve::api::Error::option("title slot", "the test renderer refuses it"))?;
+            Ok(cx.inlines(title.as_slice()))
         }
     }
-    let mut bundle = extensions::details();
-    bundle.extensions[0].declaration.name = "test.idProbe".into();
-    bundle.extensions[0].renderers = vec![(carve::api::Channel::Interactive, Box::new(Summary))];
-    bundle.matchers[0].extension = "test.idProbe".into();
-    bundle.matchers[0].claimer = Box::new(|claim: &extensions::Claim<'_>| {
+    let mut declaration = carve::api::ExtensionDeclaration::new("test.idProbe", "1");
+    declaration.slots = vec!["title".into(), "body".into()];
+    let mut bundle = extensions::Bundle::default();
+    bundle.extensions.push(
+        carve::api::Extension::new(declaration)
+            .with_renderer(carve::api::Channel::Interactive, Summary),
+    );
+    let claimer = |claim: &extensions::Claim<'_>| {
         let first = match claim.node {
             carve::api::ast::Node::Div(div) => div.children.first(),
             _ => None,
@@ -101,7 +110,13 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
         }))
         .ok()
         .map(extensions::Claimed::Block)
-    });
+    };
+    bundle.matchers.push(extensions::Matcher::new(
+        "test.idProbe",
+        extensions::Form::Div,
+        "details",
+        claimer,
+    ));
     let mut host = Carve::new();
     host.register(bundle).unwrap();
     let opts = Options::default();

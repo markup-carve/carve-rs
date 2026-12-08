@@ -369,18 +369,14 @@ fn the_html_writer_reports_strict_render_losses_as_errors() {
 #[test]
 fn extension_registration_refuses_a_bad_declaration() {
     let ext = |name: &str, version: &str| {
-        let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", ""));
-        value.declaration = {
+        Extension::new({
             let mut value = ExtensionDeclaration::new("", "");
             value.name = name.into();
             value.version = version.into();
             value.required = false;
             value.slots = Vec::new();
             value
-        };
-        value.renderers = Vec::new();
-        value.transform = None;
-        value
+        })
     };
     let mut carve = Carve::new();
     carve.register_extension(ext("ex.box", "1")).unwrap();

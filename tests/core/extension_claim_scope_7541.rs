@@ -31,33 +31,27 @@ fn host(render: bool) -> Carve {
         "carve.tabs",
         "carve.fencedRender.mermaid",
     ] {
-        host.enable_standard(name, render).unwrap();
+        host.enable_standard(
+            name,
+            carve::api::StandardOptions::new().with_renderer(render),
+        )
+        .unwrap();
     }
-    host.enable_standard("carve.cite", false).unwrap();
+    host.enable_standard("carve.cite", carve::api::StandardOptions::new())
+        .unwrap();
     host.register({
         let mut value = Bundle::default();
         value.extensions = vec![{
-            let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", ""));
-            value.declaration = {
+            Extension::new({
                 let mut value = ExtensionDeclaration::new("", "");
                 value.name = "test.leaf".into();
                 value.version = "1".into();
                 value.required = false;
                 value.slots = Vec::new();
                 value
-            };
-            value.renderers = Vec::new();
-            value.transform = None;
-            value
+            })
         }];
-        value.matchers = vec![{
-            let mut value = Matcher::new("", Form::Div, "", Box::new(|_: &Claim<'_>| None));
-            value.extension = "test.leaf".into();
-            value.form = Form::Leaf;
-            value.name = "lf".into();
-            value.claimer = Box::new(leaf_claim);
-            value
-        }];
+        value.matchers = vec![Matcher::new("test.leaf", Form::Leaf, "lf", leaf_claim)];
         value
     })
     .unwrap();

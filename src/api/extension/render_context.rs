@@ -2,9 +2,11 @@
 
 use std::borrow::Cow;
 
-use super::{Error, Host, Options, Value};
+use std::collections::BTreeMap;
+
+use super::{Attribute, Content, Error, Host, Options, Output, Value};
 use crate::api::ast::{ArenaNode, Node};
-use crate::options::Mode;
+use crate::options::{Mode, Profile, UrlPolicy};
 
 mod sealed {
     pub trait Sealed {}
@@ -31,105 +33,36 @@ impl RenderNodes for [Node] {
     }
 }
 
-/// What a renderer receives beside the node (C2-X-033).
+/// What a renderer receives beside the node: the render host of C2-X-033,
+/// with these members and no others.
 pub struct RenderContext<'a> {
     pub(super) host: &'a Host<'a>,
-    /// Whether the node is a block extension.
-    pub block: bool,
+    pub(crate) block: bool,
     pub(super) depth: usize,
-    /// The core figure of a claimed fence already surrounds this renderer.
-    pub captioned: bool,
+    pub(crate) captioned: bool,
 }
 
 impl RenderContext<'_> {
-    /// The render options of the call, `mode`, `profile` and `urlPolicy`
-    /// among them.
+    /// The blocks, as the core writes them: content output (C2-X-083).
     #[must_use]
-    pub fn options(&self) -> &Options {
-        self.host.opts
+    pub fn blocks<N: RenderNodes + ?Sized>(&self, nodes: &N) -> Output {
+        Output::Content(Content::blocks(nodes.owned_nodes().into_owned(), None))
     }
 
-    /// The indentation level of the node's block, in two-space units
-    /// (C2-H-042): a renderer that writes several lines indents the lines
-    /// after the first by it.
+    /// The blocks as the body of a container at `depth` (C2-H-042): every
+    /// line as the core writes it there.
     #[must_use]
-    pub fn block_depth(&self) -> usize {
-        self.depth
+    pub fn blocks_at<N: RenderNodes + ?Sized>(&self, nodes: &N, depth: usize) -> Output {
+        Output::Content(Content::blocks(
+            nodes.owned_nodes().into_owned(),
+            Some(depth),
+        ))
     }
 
-    /// The render mode (C2-H-122).
+    /// The inlines, as the core writes them: content output (C2-X-083).
     #[must_use]
-    pub fn mode(&self) -> Mode {
-        self.host.opts.mode
-    }
-
-    /// Escapes text for an element body.
-    #[must_use]
-    pub fn escape(&self, text: &str) -> String {
-        crate::html::esc::text_str(text)
-    }
-
-    /// Escapes text for a double-quoted attribute value.
-    #[must_use]
-    pub fn escape_attribute(&self, text: &str) -> String {
-        let mut out = String::new();
-        crate::html::esc::attr(text, &mut out);
-        out
-    }
-
-    /// Escape an emitted attribute after the C2-H-223 identifier mapping.
-    #[must_use]
-    pub fn attribute(&self, name: &str, value: &str, element: Option<&str>) -> String {
-        crate::html::attrs::escaped(&self.host.opts.id_prefix, name, value, element)
-    }
-
-    /// The HTML of a list of block nodes, such as a block slot, written with
-    /// the options and renderers of the call.
-    #[must_use]
-    pub fn render_blocks<N: RenderNodes + ?Sized>(&self, nodes: &N) -> String {
-        self.host.render_nodes(&nodes.owned_nodes())
-    }
-
-    /// The nodes of slot `name` of an extension node, `None` when the node
-    /// is no extension or has no such slot.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Option`] for a slot value that holds no list of nodes.
-    pub fn slot(&self, node: &ArenaNode<'_>, name: &str) -> Result<Option<Vec<Node>>, Error> {
-        let slots = match node {
-            ArenaNode::BlockExtension(extension) => extension.slots,
-            ArenaNode::InlineExtension(extension) => extension.slots,
-            _ => None,
-        };
-        slots
-            .and_then(|slots| slots.get(name))
-            .map(|value| {
-                serde::Deserialize::deserialize(value)
-                    .map_err(|e: serde_json::Error| Error::option("slots", e.to_string()))
-            })
-            .transpose()
-    }
-
-    /// The standard renderers' form of [`RenderContext::render_blocks`] over
-    /// interchange values.
-    pub(crate) fn render_blocks_json(&self, nodes: &Value) -> Result<String, Error> {
-        self.host.render_list(nodes)
-    }
-
-    /// [`RenderContext::render_blocks_json`] as the body of a container at
-    /// `depth`: every line indented by it, no top-level sections.
-    pub(crate) fn render_blocks_at(&self, nodes: &Value, depth: usize) -> Result<String, Error> {
-        let children: Vec<crate::ast::owned::Node> = serde::Deserialize::deserialize(nodes)
-            .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
-        Ok(self.host.render_nodes_at(&children, Some(depth)))
-    }
-
-    /// [`RenderContext::render_blocks_json`] of one block node.
-    pub(crate) fn render_block(&self, node: &Value) -> Result<String, Error> {
-        let node: crate::ast::owned::Node = serde::Deserialize::deserialize(node)
-            .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
-        Ok(self.host.render_nodes(&[node]))
+    pub fn inlines<N: RenderNodes + ?Sized>(&self, nodes: &N) -> Output {
+        Output::Content(Content::inlines(nodes.owned_nodes().into_owned()))
     }
 
     /// The plain text of inline nodes, as an accessible name reads it.
@@ -140,37 +73,148 @@ impl RenderContext<'_> {
         out
     }
 
-    /// The `labels` render option (C2-H-125).
+    /// C2-X-033: the attributes of an element for `node` (its `attrs` and,
+    /// for a block under `sourceLines`, its source line), in core writer
+    /// order, as pairs to put on an [`Element`](super::Element). The host
+    /// filters and maps them when it writes the output (C2-X-085).
     #[must_use]
-    pub fn label(&self, key: &str) -> Option<&str> {
-        self.host.opts.labels.get(key).map(String::as_str)
+    pub fn attributes(&self, node: &ArenaNode<'_>) -> Vec<Attribute> {
+        use crate::html::{attrs::RESERVED, url};
+        let mut pairs: Vec<Attribute> = Vec::new();
+        let source_line = (self.block && self.host.opts.source_lines)
+            .then(|| node.pos().map(|pos| pos.start_line))
+            .flatten();
+        if let Some(attrs) = node.attrs() {
+            if let Some(id) = attrs.id {
+                pairs.push(Attribute::new("id", id));
+            }
+            let classes: Vec<&str> = attrs
+                .classes
+                .iter()
+                .copied()
+                .filter(|c| !url::value_fails(c))
+                .collect();
+            if !classes.is_empty() {
+                pairs.push(Attribute::new("class", classes.join(" ")));
+            }
+            // C2-H-161: the authored filter of every core element.
+            let policy = Some(&self.host.opts.url_policy);
+            for (key, value) in attrs.key_values {
+                let skipped = url::dropped_name(key)
+                    || RESERVED.iter().any(|r| r.eq_ignore_ascii_case(key))
+                    || (source_line.is_some() && key.eq_ignore_ascii_case("data-source-line"))
+                    || pairs.iter().any(|p| p.name.eq_ignore_ascii_case(key));
+                if !skipped {
+                    pairs.push(Attribute::new(
+                        *key,
+                        url::filter_value_in(key, value, policy),
+                    ));
+                }
+            }
+        }
+        if let Some(line) = source_line {
+            pairs.push(Attribute::new("data-source-line", line.to_string()));
+        }
+        pairs
     }
 
     /// A control id of the form `{prefix}-{n}` that no authored id, generated
-    /// heading id or earlier control id of the render takes (C2-X-048).
+    /// heading id or earlier control id of the render takes (C2-X-048). The
+    /// host maps `idPrefix` when it writes the id.
     #[must_use]
     pub fn next_id(&self, prefix: &str) -> String {
         self.host.next_id(prefix)
     }
 
-    /// C2-X-033: the attribute list of the element of `node` (its `attrs`
-    /// and, for a block under `sourceLines`, its source line), written as
-    /// every core element writes it: ` id="..." class="..." ...`.
+    /// The `labels` render option (C2-H-125).
     #[must_use]
-    pub fn attributes(&self, node: &ArenaNode<'_>) -> String {
-        use crate::html::attrs::{El, Filter};
-        let mut element = El::new(node.attrs(), None);
-        if self.block && self.host.opts.source_lines {
-            element.source_line = node.pos().map(|pos| pos.start_line);
-        }
-        element.write(Filter {
-            roundtrip: self.host.opts.roundtrip,
-            policy: Some(&self.host.opts.url_policy),
-            id_prefix: &self.host.opts.id_prefix,
-        })
+    pub fn labels(&self) -> &BTreeMap<String, String> {
+        &self.host.opts.labels
     }
 
-    /// [`RenderContext::attributes`] of an interchange value.
+    /// The render profile (C2-H-140).
+    #[must_use]
+    pub fn profile(&self) -> Profile {
+        self.host.opts.profile
+    }
+
+    /// The URL policy of the render (C2-H-160).
+    #[must_use]
+    pub fn url_policy(&self) -> &UrlPolicy {
+        &self.host.opts.url_policy
+    }
+
+    /// The render mode (C2-H-122).
+    #[must_use]
+    pub fn mode(&self) -> Mode {
+        self.host.opts.mode
+    }
+
+    /// Whether blocks carry their source line (C2-H-016).
+    #[must_use]
+    pub fn source_lines(&self) -> bool {
+        self.host.opts.source_lines
+    }
+
+    /// The indentation level of the node's block, in two-space units
+    /// (C2-H-042).
+    #[must_use]
+    pub const fn block_depth(&self) -> usize {
+        self.depth
+    }
+
+    /// C2-X-082: the host writes the output inside the `<figure>` of the
+    /// caption of the claimed fence.
+    #[must_use]
+    pub const fn captioned(&self) -> bool {
+        self.captioned
+    }
+
+    /// The render options of the call.
+    pub(crate) fn options(&self) -> &Options {
+        self.host.opts
+    }
+
+    pub(crate) fn escape(&self, text: &str) -> String {
+        crate::html::esc::text_str(text)
+    }
+
+    pub(crate) fn escape_attribute(&self, text: &str) -> String {
+        let mut out = String::new();
+        crate::html::esc::attr(text, &mut out);
+        out
+    }
+
+    /// An escaped attribute after the C2-H-223 identifier mapping.
+    pub(crate) fn attribute(&self, name: &str, value: &str, element: Option<&str>) -> String {
+        crate::html::attrs::escaped(&self.host.opts.id_prefix, name, value, element)
+    }
+
+    pub(crate) fn label(&self, key: &str) -> Option<&str> {
+        self.host.opts.labels.get(key).map(String::as_str)
+    }
+
+    /// The standard renderers' block HTML of interchange values.
+    pub(crate) fn render_blocks_json(&self, nodes: &Value) -> Result<String, Error> {
+        self.host.render_list(nodes)
+    }
+
+    /// The standard renderers' block HTML as the body of a container at
+    /// `depth`: every line indented by it, no top-level sections.
+    pub(crate) fn render_blocks_at(&self, nodes: &Value, depth: usize) -> Result<String, Error> {
+        let children: Vec<crate::ast::owned::Node> = serde::Deserialize::deserialize(nodes)
+            .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
+        Ok(self.host.render_nodes_at(&children, Some(depth)))
+    }
+
+    /// The standard renderers' block HTML of one block node.
+    pub(crate) fn render_block(&self, node: &Value) -> Result<String, Error> {
+        let node: crate::ast::owned::Node = serde::Deserialize::deserialize(node)
+            .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
+        Ok(self.host.render_nodes(&[node]))
+    }
+
+    /// The written attribute list of an interchange value.
     pub(crate) fn attributes_json(&self, node: &Value) -> String {
         self.attributes_styled_on(node, Vec::new(), None)
     }
@@ -180,7 +224,7 @@ impl RenderContext<'_> {
         self.attributes_styled_on(node, Vec::new(), Some(element))
     }
 
-    /// [`RenderContext::attributes`] with `style_after` declarations that
+    /// The written attribute list with `style_after` declarations that
     /// follow an authored `style` in its value (C2-H-057).
     pub(crate) fn attributes_styled(&self, node: &Value, style_after: Vec<String>) -> String {
         self.attributes_styled_on(node, style_after, None)
@@ -226,7 +270,7 @@ impl RenderContext<'_> {
         })
     }
 
-    /// [`RenderContext::attributes`] of typed attribute parts and the
+    /// The written attribute list of typed attribute parts and the
     /// position of the node.
     pub(crate) fn write_parts(
         &self,
@@ -250,20 +294,7 @@ impl RenderContext<'_> {
         })
     }
 
-    /// The HTML of a list of inline nodes, such as an inline slot.
-    #[must_use]
-    pub fn render_inlines<N: RenderNodes + ?Sized>(&self, nodes: &N) -> String {
-        let paragraph = Node::Paragraph(Box::new(crate::ast::owned::Paragraph {
-            children: nodes.owned_nodes().iter().cloned().collect(),
-            ..Default::default()
-        }));
-        let html = self.host.render_nodes(&[paragraph]);
-        html.strip_prefix("<p>")
-            .and_then(|h| h.strip_suffix("</p>"))
-            .map_or(html.clone(), str::to_string)
-    }
-
-    /// [`RenderContext::render_inlines`] over interchange values.
+    /// The standard renderers' inline HTML of interchange values.
     pub(crate) fn render_inlines_json(&self, nodes: &Value) -> Result<String, Error> {
         let paragraph = Value::Array(vec![serde_json::json!({
             "type": "paragraph",

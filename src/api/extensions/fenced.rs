@@ -344,6 +344,7 @@ pub fn fenced_render(options: FencedRenderOptions) -> Result<Bundle, Error> {
             ));
         }
         bundle.extensions.push(Extension {
+            trusted_raw: true,
             declaration: declaration(&name, &[]),
             renderers,
             transform: None,
@@ -352,7 +353,7 @@ pub fn fenced_render(options: FencedRenderOptions) -> Result<Bundle, Error> {
             extension: name,
             form: Form::Fence,
             name: word.clone(),
-            claimer: Box::new(super::TypedEngine(
+            claimer: super::ClaimerSlot::Typed(super::TypedEngine(
                 claim_fence,
                 super::Typed(claim_fence_typed),
             )),

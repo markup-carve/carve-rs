@@ -7,6 +7,7 @@ pub mod attrs;
 mod block;
 mod code_block_callback;
 pub mod esc;
+mod ext_output;
 mod inline;
 mod notes;
 mod profile;
@@ -112,16 +113,35 @@ pub(crate) fn render_body_parts<'a>(
 
 /// A host's extension renderers (C2-X-033, C2-X-052), asked before the
 /// fallback of a qualified extension node is written.
+/// A renderer's checked output; `raw_as_text` writes its raw nodes as text
+/// (C2-H-222).
+pub(crate) struct Hooked {
+    pub output: crate::api::Output,
+    pub raw_as_text: bool,
+}
+
+impl Hooked {
+    /// Output written as given, raw nodes included.
+    pub(crate) const fn unescaped(output: crate::api::Output) -> Self {
+        Self {
+            output,
+            raw_as_text: false,
+        }
+    }
+}
+
 pub(crate) trait ExtensionHook {
-    /// The HTML of the node, given as its JSON value; `None` when no renderer
-    /// of the selected channel takes it, `Some(Err)` when the renderer failed.
+    /// The checked output of the node, given as its JSON value, and whether
+    /// its raw nodes are written as text (C2-H-222); `None` when no renderer
+    /// of the selected channel takes it, `Some(Err)` when the renderer or the
+    /// check failed (C2-X-050, C2-X-084).
     fn render(
         &self,
         node: &serde_json::Value,
         block: bool,
         depth: usize,
         captioned: bool,
-    ) -> Option<Result<String, ()>>;
+    ) -> Option<Result<Hooked, ()>>;
 
     /// [`ExtensionHook::render`] of the typed node; `None` when its renderer
     /// reads the JSON value, `Some(None)` when no renderer takes it.
@@ -131,12 +151,15 @@ pub(crate) trait ExtensionHook {
         _block: bool,
         _depth: usize,
         _captioned: bool,
-    ) -> Option<Option<Result<String, ()>>> {
+    ) -> Option<Option<Result<Hooked, ()>>> {
         None
     }
 
+    /// The core HTML of the nodes of a content output node (C2-X-083).
+    fn content_html(&self, content: &crate::api::Content) -> String;
+
     /// The span keys of a registered `semanticSpan` (C2-H-075).
-    fn semantic_keys(&self) -> Option<crate::api::extensions::SemanticKeys> {
+    fn semantic_keys(&self) -> Option<crate::api::extensions::KeyList> {
         None
     }
 
@@ -512,16 +535,45 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Some(rendered) => rendered?,
             None => hook.render(&serde_json::to_value(n).ok()?, block, depth, captioned)?,
         };
-        match rendered {
-            Ok(html) => {
-                match out {
-                    Some(out) => out.push_str(&html),
-                    None => self.line(depth, &html),
-                }
-                Some(true)
-            }
-            Err(()) => Some(false),
+        let Ok(hooked) = rendered else {
+            return Some(false);
+        };
+        let html = self.hooked_html(n, &hooked);
+        match out {
+            Some(out) => out.push_str(&html),
+            None => self.line(depth, &html),
         }
+        Some(true)
+    }
+
+    /// C2-X-085: the HTML of a renderer's checked output; a URL value the
+    /// policy blanks is a `destination-denied` loss on `n`.
+    fn hooked_html(&mut self, n: &Node<'_>, hooked: &Hooked) -> String {
+        let Some(hook) = self.hook else {
+            return String::new();
+        };
+        let mut sink = ext_output::Sink {
+            hook,
+            raw_as_text: hooked.raw_as_text,
+            policy: &self.opts.url_policy,
+            id_prefix: &self.opts.id_prefix,
+            denied: Vec::new(),
+        };
+        let mut html = String::new();
+        sink.write(&hooked.output, &mut html);
+        for value in sink.denied {
+            self.losses.push("destination-denied");
+            self.destination_losses.push(DestinationLoss {
+                image: false,
+                attribute: true,
+                pos: n.pos().copied(),
+                value,
+                file: self.file_of(n.pos()),
+                site: None,
+                path: None,
+            });
+        }
+        html
     }
 
     /// The source of the file `n` stands in, when the renderer holds it.

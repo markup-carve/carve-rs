@@ -1,7 +1,9 @@
-//! The provisional index bundle of the 0.2 reference.
+//! The index bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
+use crate::api::extension::EngineTransform;
 use crate::api::extension::JsonRenderer;
+use crate::api::extension::engine_transform;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
@@ -152,6 +154,8 @@ impl DocumentTransform for Transform {
     }
 }
 
+impl EngineTransform for Transform {}
+
 struct Marker;
 impl JsonRenderer for Marker {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
@@ -172,6 +176,7 @@ impl JsonRenderer for Marker {
 
 fn marker_extension() -> Extension {
     Extension {
+        trusted_raw: true,
         declaration: declaration(MARKER, &["term"]),
         renderers: vec![
             (Channel::Interactive, Box::new(Marker)),
@@ -186,7 +191,7 @@ fn marker_matcher() -> Matcher {
         extension: MARKER.into(),
         form: Form::Inline,
         name: "index".into(),
-        claimer: Box::new(Engine(claim_marker)),
+        claimer: super::ClaimerSlot::Engine(Engine(claim_marker)),
     }
 }
 
@@ -208,12 +213,13 @@ pub fn index(options: IndexOptions) -> Bundle {
         extensions: vec![
             marker_extension(),
             Extension {
+                trusted_raw: true,
                 declaration: declaration(INDEX, &["body"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Body)),
                     (Channel::BuildTime, Box::new(Body)),
                 ],
-                transform: Some(Box::new(Transform {
+                transform: engine_transform(Box::new(Transform {
                     backref_label: label,
                 })),
             },

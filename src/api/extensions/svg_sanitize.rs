@@ -1,4 +1,4 @@
-//! PROVISIONAL: a standalone SVG sanitizer, the port of carve-php
+//! A standalone SVG sanitizer, the port of carve-php
 //! `SvgSanitizer` (itself the port of carve-js `sanitizeSvg`).
 //!
 //! A tokenizer, not a regex scrub: an element off the allowlist is dropped

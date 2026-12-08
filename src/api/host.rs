@@ -6,6 +6,47 @@ use super::extension::Extension;
 use super::writer::{Writer, Writers};
 use super::{Carve, extensions};
 
+/// How [`Carve::enable_standard`] enables a standard extension.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StandardOptions {
+    /// Registers the standard renderers too.
+    pub renderer: bool,
+    /// The host mode of the `carve.tabs` renderer (C2-X-043, C2-X-056).
+    pub tabs_mode: extensions::TabsMode,
+    /// The host mode of the `carve.cite` renderer (C2-X-058, C2-X-068).
+    pub citation_mode: extensions::CitationMode,
+}
+
+impl StandardOptions {
+    /// The matcher only: no renderer, default modes.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets whether the standard renderers are registered.
+    #[must_use]
+    pub const fn with_renderer(mut self, renderer: bool) -> Self {
+        self.renderer = renderer;
+        self
+    }
+
+    /// Sets the tabs renderer mode.
+    #[must_use]
+    pub const fn with_tabs_mode(mut self, mode: extensions::TabsMode) -> Self {
+        self.tabs_mode = mode;
+        self
+    }
+
+    /// Sets the citations renderer mode.
+    #[must_use]
+    pub const fn with_citation_mode(mut self, mode: extensions::CitationMode) -> Self {
+        self.citation_mode = mode;
+        self
+    }
+}
+
 impl Carve {
     /// A host with the built-in writers.
     #[must_use]
@@ -34,8 +75,8 @@ impl Carve {
         self.writers.register(writer)
     }
 
-    /// PROVISIONAL (C2-X-033, C2-X-052, C2-X-053): registers an extension. Its
-    /// renderers and transform take part in the render calls of this host.
+    /// Registers an extension (C2-X-033, C2-X-052, C2-X-053). Its renderers
+    /// and transform take part in the render calls of this host.
     ///
     /// # Errors
     ///
@@ -45,15 +86,16 @@ impl Carve {
         self.extensions.register(extension)
     }
 
-    /// PROVISIONAL: enables a standard extension of `data/extensions.json`.
-    /// This engine has `carve.tabs` (C2-X-039): its matcher claims `tabs`
-    /// divs in [`Carve::parse`] and the render calls, and with `renderer` its
-    /// standard renderers render it in both channels (C2-X-043, C2-X-052).
+    /// Enables a standard extension of `data/extensions.json` by its
+    /// qualified name: its matcher claims in [`Carve::parse`] and the render
+    /// calls, and with [`StandardOptions::with_renderer`] its standard
+    /// renderers render it in both channels (C2-X-043, C2-X-052).
     ///
     /// # Errors
     ///
     /// [`Error::Option`] for a name this engine has no standard extension for.
-    pub fn enable_standard(&mut self, name: &str, renderer: bool) -> Result<(), Error> {
+    pub fn enable_standard(&mut self, name: &str, options: StandardOptions) -> Result<(), Error> {
+        let renderer = options.renderer;
         // C2-X-057: with its renderer, `carve.wiki` is the wikilinks bundle.
         if name == "carve.wiki" && renderer {
             return self.register(extensions::wikilinks(
@@ -62,10 +104,18 @@ impl Carve {
         }
         // C2-X-058: with its renderer, `carve.cite` is the citations bundle.
         if name == "carve.cite" && renderer {
-            return self.register(extensions::citations(
-                extensions::CitationsOptions::default(),
-            ));
+            let mut citations = extensions::CitationsOptions::default();
+            citations.mode = options.citation_mode;
+            return self.register(extensions::citations(citations));
         }
+        if name == "carve.tabs" {
+            // C2-X-048, C2-X-056: the host mode of the tabs renderer.
+            self.standard.tabs_aria = options.tabs_mode == extensions::TabsMode::Aria;
+        }
+        self.enable_standard_bundle(name, renderer)
+    }
+
+    fn enable_standard_bundle(&mut self, name: &str, renderer: bool) -> Result<(), Error> {
         if let Some(mut bundle) = extensions::standard(name) {
             if !renderer {
                 bundle = bundle.without_renderers();
@@ -109,52 +159,7 @@ impl Carve {
         self.standard.enable(name, renderer)
     }
 
-    /// Registers the standard tabs renderer with its host mode, `css` or `aria`
-    /// (C2-X-043, C2-X-048, C2-X-056).
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Option`] for a mode other than `css` or `aria`.
-    pub fn enable_standard_tabs_renderer(&mut self, mode: &str) -> Result<(), Error> {
-        let aria = match mode {
-            "css" => false,
-            "aria" => true,
-            _ => {
-                return Err(Error::option(
-                    "mode",
-                    "tabs renderer mode must be css or aria",
-                ));
-            }
-        };
-        self.enable_standard("carve.tabs", true)?;
-        self.standard.tabs_aria = aria;
-        Ok(())
-    }
-
-    /// Registers the standard `carve.cite` renderer, the citations bundle, with
-    /// its host mode, `numbered` or `author-date` (C2-X-058, C2-X-068).
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Option`] for a mode other than `numbered` or `author-date`.
-    pub fn enable_standard_cite_renderer(&mut self, mode: &str) -> Result<(), Error> {
-        let mode = match mode {
-            "numbered" => extensions::CitationMode::Numbered,
-            "author-date" => extensions::CitationMode::AuthorDate,
-            _ => {
-                return Err(Error::option(
-                    "mode",
-                    "citations mode must be numbered or author-date",
-                ));
-            }
-        };
-        self.register(extensions::citations(extensions::CitationsOptions {
-            mode,
-            ..extensions::CitationsOptions::default()
-        }))
-    }
-
-    /// PROVISIONAL: registers a bundle of [`extensions`]: its extensions as
+    /// Registers a bundle of [`extensions`]: its extensions as
     /// [`Carve::register_extension`] does, and its matchers, which claim in
     /// [`Carve::parse`] and the render calls (C2-X-005).
     ///
@@ -185,7 +190,7 @@ impl Carve {
                 extension: String::new(),
                 form: m.form,
                 name: m.name.clone(),
-                claimer: Box::new(|_: &extensions::Claim<'_>| None),
+                claimer: extensions::ClaimerSlot::Host(Box::new(|_: &extensions::Claim<'_>| None)),
             });
         }
         for e in bundle.extensions {
