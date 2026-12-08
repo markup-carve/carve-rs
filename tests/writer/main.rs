@@ -89,6 +89,7 @@ mod writer_quoted_footnote_6427;
 mod writer_reference_href_7218;
 mod writer_reference_rounds_6802;
 mod writer_repair_budget;
+mod writer_reported_openers_5529;
 mod writer_reported_rounds_6852;
 mod writer_row_shaped_line_6466;
 mod writer_ruby_owner_readback_7176;

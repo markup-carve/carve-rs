@@ -26,6 +26,26 @@ fn check_paths(source: &str, expected: &str, plain: &str) {
     );
 }
 
+/// fmt keeps `source`; writing its tree without the sidecar gives `plain` and one loss at `path`.
+fn check_loss(source: &str, plain: &str, path: &str) {
+    let carve = Carve::new();
+    let written = carve
+        .format(source, &carve::api::FormatOptions::default())
+        .unwrap();
+    assert_eq!(written, source);
+    let tree = carve.parse(source, &Options::default()).unwrap();
+    let w = carve
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap();
+    assert_eq!(w.output, plain, "{source:?}");
+    let paths: Vec<_> = w
+        .diagnostics
+        .iter()
+        .map(|d| d.path.as_deref().unwrap_or(""))
+        .collect();
+    assert_eq!(paths, [path], "{source:?}");
+}
+
 #[test]
 fn nothing_behind_a_content_that_ended_early_asks_for_an_escape() {
     check("{*}\\*}*}|\n", "{*}\\*}*}|\n");
@@ -35,7 +55,13 @@ fn nothing_behind_a_content_that_ended_early_asks_for_an_escape() {
 
 #[test]
 fn a_closer_repair_gives_no_kind_in_the_group_rounds() {
-    check("- \\{^{^^{^^}^^}^}\n", "- \\{^{^^{^^}^^}^}\n");
+    // The reported-opener candidate also escapes the opener the bulk parse reported (C2-W-088, carve-rs#5529), so
+    // from the tree alone the superscript text is lost, as carve-js reports; fmt keeps the authored block.
+    check_loss(
+        "- \\{^{^^{^^}^^}^}\n",
+        "- \\{^{^^{^\\^}^^}^}\n",
+        "/children/0/children/0/children/0/children/1/children/0",
+    );
     // Stage B keeps the first readback-safe candidate (C2-W-088).
     check(
         "{^{^^}{,^{^[,}^}{^]\\{}[^}^}\n",
