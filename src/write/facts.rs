@@ -184,7 +184,13 @@ pub fn from_source(doc: V<'_>, src: &str) -> Vec<Entry> {
 }
 
 /// `path` is the pointer of `node`, one buffer extended and cut back per step.
-fn walk(node: V<'_>, src: &str, path: &mut String, chain: &mut Chain, out: &mut Vec<Entry>) {
+fn walk<'t>(
+    node: V<'t>,
+    src: &str,
+    path: &mut String,
+    chain: &mut Chain<'t>,
+    out: &mut Vec<Entry>,
+) {
     let mut prefixed = kind(node) == NodeKind::BlockQuote;
     if let Some(facts) = node_facts(node, src, path, chain, out) {
         prefixed &= facts.fenced != Some(true);
@@ -193,7 +199,7 @@ fn walk(node: V<'_>, src: &str, path: &mut String, chain: &mut Chain, out: &mut 
             facts,
         });
     }
-    let entered = chain.enter(node, src, prefixed);
+    let entered = chain.enter(node, prefixed);
     let include = kind(node) == NodeKind::Include;
     super::node::for_each_slot(node, true, &mut |nodes, step, single| {
         if include && step == "children" {
@@ -692,6 +698,7 @@ fn raw_ref(node: V<'_>, src: &str, chain: &Chain) -> Option<String> {
         return Some(raw.to_string());
     }
     // C2-B-010: the CR of a CRLF break is not part of the line.
+    let columns = chain.columns(src);
     let lines: Vec<String> = raw
         .split('\n')
         .enumerate()
@@ -700,7 +707,7 @@ fn raw_ref(node: V<'_>, src: &str, chain: &Chain) -> Option<String> {
             if i == 0 {
                 return l.to_string();
             }
-            chain.later_line_text(l).to_string()
+            columns.later_line_text(l).to_string()
         })
         .collect();
     Some(lines.join("\n"))
