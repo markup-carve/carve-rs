@@ -17,6 +17,9 @@ mod dialect;
 pub(crate) use dialect::Reading;
 mod djot_frontmatter;
 mod djot_heading_refs;
+pub(super) mod djot_line_ends;
+mod djot_note_attrs;
+mod djot_note_slots;
 pub(super) mod djot_notes;
 mod djot_space;
 mod djot_unresolved;
@@ -99,6 +102,10 @@ pub(crate) struct Sink {
     pub(super) djot_notes: djot_notes::Notes,
     pub(super) djot_whitespace_losses: Vec<super::Entry>,
     pub(super) djot_unresolved_losses: Vec<super::Entry>,
+    /// The marker of a Djot note placeholder (carve#7576).
+    djot_note_marker: String,
+    /// The CRLFs of the Djot input, read as LF.
+    pub(super) djot_line_ends: djot_line_ends::LineEnds,
     djot_numbers: HashMap<String, usize>,
     djot_break: Option<String>,
     /// The marker of a space after a Djot comment (carve#7040).
@@ -118,6 +125,8 @@ pub(crate) struct Sink {
     /// The attributes Carve read from each `{...}` list of the input.
     attribute_cache: dialect::attrs::AttributeCache,
     djot_heading_refs: Option<djot_heading_refs::Refs>,
+    /// carve#7573: the authored attributes of the Djot note calls.
+    djot_note_attrs: Option<djot_note_attrs::NoteAttrs>,
     /// The Djot HTML holds authored markup the importer could read as note markup (carve#7561).
     pub(super) djot_note_like: bool,
 }
@@ -215,6 +224,9 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
         ImportFormat::Djot => {
             sink.is_djot = input.contains("[^");
             sink.djot_placed = sink.is_djot && !single_terminal_djot_note(input);
+            if sink.djot_placed {
+                sink.djot_note_marker = djot_note_slots::marker(input, &sink.marker);
+            }
             sink.djot_space = djot_space::marker(input);
             let body = if let Some((masked, value)) = djot_frontmatter::extract(input) {
                 sink.frontmatter = Some(("yaml".into(), value));
@@ -222,7 +234,9 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
             } else {
                 std::borrow::Cow::Borrowed(input)
             };
-            Ok(djot_html(&body, sink))
+            let (read, line_ends) = djot_line_ends::LineEnds::read(&body);
+            sink.djot_line_ends = line_ends;
+            Ok(djot_html(&read, sink))
         }
     }
 }
@@ -1877,24 +1891,7 @@ fn next_djot_event<'s>(
     };
     record_terminal_note_attribute(notes, parser, &event, &span, source);
     notes.see(&event, &span, source);
-    let refused_indent = match &event {
-        Event::Str(text) if text.starts_with('>') => rejected_crlf_indent(source, span.start),
-        _ => None,
-    };
-    if let Event::Str(text) = &mut event
-        && text.starts_with('>')
-        && let Some(prefix) = refused_indent
-    {
-        *text = format!("{prefix}{text}").into();
-    }
-    djot_space::mark_text(
-        &mut event,
-        source,
-        span.start,
-        space_marker,
-        comment_ends,
-        refused_indent.is_some(),
-    );
+    djot_space::mark_text(&mut event, source, span.start, space_marker, comment_ends);
     if matches!(event, Event::Start(Container::Verbatim, _))
         && matches!(parser.peek(), Some((Event::End(Container::Verbatim), _)))
     {
@@ -1902,38 +1899,6 @@ fn next_djot_event<'s>(
         return Some(Event::Str(source[span].into()));
     }
     Some(event)
-}
-
-/// Djot keeps the authored indentation of a refused attribute's quoted CRLF
-/// continuation as text. The block reader has already removed that prefix.
-fn rejected_crlf_indent(source: &str, at: usize) -> Option<&str> {
-    let head = source.get(..at)?;
-    let lines = head.trim_end_matches([' ', '\t']);
-    let prefix = head.get(lines.len()..)?;
-    let before = lines.strip_suffix("\r\n")?;
-    if prefix.is_empty() {
-        return None;
-    }
-    let previous = before.rsplit('\n').next()?;
-    rejected_list_comment(previous).then_some(prefix)
-}
-
-fn rejected_list_comment(previous: &str) -> bool {
-    let mut line = previous.trim_start();
-    while let Some(rest) = line.strip_prefix('>') {
-        line = rest.trim_start();
-    }
-    let Some(marker_end) = line.find(char::is_whitespace) else {
-        return false;
-    };
-    let (marker, body) = line.split_at(marker_end);
-    let bullet = matches!(marker, "-" | "+" | "*");
-    let ordered = marker
-        .strip_suffix('.')
-        .or_else(|| marker.strip_suffix(')'))
-        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
-    let body = body.trim_start();
-    (bullet || ordered) && body.starts_with("{%") && !body.contains("%}")
 }
 
 /// The jotdown events with offsets: word attributes on the 0.1.17 word (carve#7055),
@@ -2150,6 +2115,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     record_djot_whitespace_losses(input, &events, &raw_image_text_indices, sink);
     events = mark_trailing_breaks(events, input, sink);
     sink.djot_heading_refs = djot_heading_refs::mark(&mut events, input);
+    sink.djot_note_attrs = djot_note_attrs::capture(input, &events);
     encode_djot_destinations(&mut events);
     let marker = crate::jotdown::html::nested_link_marker(input);
     let html = render_djot_events(events, sink, has_section_carrier, has_image, &marker);
@@ -2661,6 +2627,11 @@ fn render_djot_events(
             record_djot_note_positions(events.iter(), sink);
         }
     }
+    let events = if sink.djot_positions.is_empty() {
+        events
+    } else {
+        djot_note_slots::mark(events, &sink.djot_note_marker)
+    };
     let (html, note_like) =
         crate::jotdown::html::render_to_string_for_import(events.into_iter(), marker);
     sink.djot_note_like = note_like;
@@ -2906,6 +2877,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::Entry
             );
         }
     }
+    if let Some(notes) = &sink.djot_note_attrs {
+        notes.restore(&mut tree);
+    }
     if let Some(refs) = &sink.djot_heading_refs {
         djot_heading_refs::restore(&mut tree, refs);
     }
@@ -3135,6 +3109,7 @@ fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
         comment_empty_djot_notes(children);
         return;
     }
+    let authored = djot_note_slots::take(children, &sink.djot_note_marker);
     let mut flow = Vec::new();
     let mut notes = Vec::new();
     for node in std::mem::take(children) {
@@ -3169,7 +3144,14 @@ fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
         if let Some(note) = notes
             .get_mut(by_key.unwrap_or_else(|| ordinal.saturating_sub(1)))
             .and_then(Option::take)
-            && let Some(slot) = slots.get_mut((*before).min(flow_len))
+            && let Some(slot) = slots.get_mut(
+                authored
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(*before)
+                    .min(flow_len),
+            )
         {
             slot.push(note);
         }

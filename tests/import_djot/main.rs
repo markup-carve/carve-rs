@@ -72,6 +72,7 @@ mod djot_nested_list_tight_5156;
 mod djot_nested_marker_5150;
 mod djot_nested_task_div_5159;
 mod djot_note_attributes_7238;
+mod djot_note_call_attrs_7573;
 mod djot_note_order_5331;
 mod djot_ordered_delimiter_7214;
 mod djot_quoted_destination_paren_5390;

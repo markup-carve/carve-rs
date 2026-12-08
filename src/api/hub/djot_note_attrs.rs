@@ -1,0 +1,279 @@
+//! carve#7573: the Djot HTML bridge writes the generated `href` and `role` of a note
+//! call before its authored attributes, so the HTML importer keeps the generated ones.
+//! The authored attributes are read from the Djot events and put back on the
+//! imported note references, per label in source order.
+
+use crate::import::value::{Map, Value};
+use crate::jotdown::{Attributes, Container, Event};
+use std::collections::HashMap;
+
+/// The keys the generated note markup owns; the importer drops them from the HTML.
+const GENERATED_KEYS: [&str; 3] = ["role", "href", "data-footnote-ref"];
+
+#[derive(Default)]
+struct Authored {
+    id: Option<String>,
+    pairs: Vec<(String, String)>,
+}
+
+#[derive(Default)]
+pub(crate) struct NoteAttrs {
+    by_label: HashMap<String, Vec<Authored>>,
+    /// Each label once, in the order of its first call.
+    labels: Vec<String>,
+}
+
+impl Authored {
+    fn is_empty(&self) -> bool {
+        self.id.is_none() && self.pairs.is_empty()
+    }
+
+    fn read(attrs: &Attributes<'_>) -> Self {
+        let mut authored = Self::default();
+        for (key, value) in attrs.unique_pairs() {
+            match key {
+                "id" => authored.id = Some(value.to_string()),
+                "class" => {}
+                _ => authored.pairs.push((key.to_owned(), value.to_string())),
+            }
+        }
+        authored
+    }
+}
+
+/// One note call: its folded label, its attributes, and the definition body holding it.
+struct Call {
+    label: String,
+    authored: Authored,
+    body: Option<usize>,
+}
+
+/// The note calls of the Djot events, in source order.
+#[derive(Default)]
+struct Calls {
+    entries: Vec<Call>,
+    /// The label of each definition body, in source order.
+    bodies: Vec<String>,
+    /// The body of each label that the renderer keeps: a later definition replaces an earlier one.
+    kept: HashMap<String, usize>,
+}
+
+impl Calls {
+    fn read(events: &[Event<'_>]) -> Self {
+        let mut calls = Self::default();
+        let mut image_depth = 0usize;
+        let mut open: Vec<usize> = Vec::new();
+        for event in events {
+            match event {
+                Event::Start(Container::Image(..), _) => image_depth += 1,
+                Event::End(Container::Image(..)) => image_depth = image_depth.saturating_sub(1),
+                Event::Start(Container::Footnote { label }, _) => {
+                    let label = crate::chars::fold_label(label);
+                    calls.kept.insert(label.clone(), calls.bodies.len());
+                    open.push(calls.bodies.len());
+                    calls.bodies.push(label);
+                }
+                Event::End(Container::Footnote { .. }) => {
+                    open.pop();
+                }
+                Event::FootnoteReference(label, attrs) if image_depth == 0 => {
+                    calls.entries.push(Call {
+                        label: crate::chars::fold_label(label),
+                        authored: Authored::read(attrs),
+                        body: open.last().copied(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        calls
+    }
+
+    fn is_kept(&self, call: &Call) -> bool {
+        call.body.is_none_or(|body| {
+            self.bodies
+                .get(body)
+                .is_some_and(|label| self.kept.get(label) == Some(&body))
+        })
+    }
+}
+
+/// The authored attributes of each note call outside image descriptions, whose
+/// calls become text, and outside definitions a later one replaced.
+pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
+    if !input.contains("[^") || !input.contains('{') {
+        return None;
+    }
+    let calls = Calls::read(events);
+    if calls.entries.iter().all(|call| call.authored.is_empty()) {
+        return None;
+    }
+    let mut notes = NoteAttrs::default();
+    let kept: Vec<bool> = calls
+        .entries
+        .iter()
+        .map(|call| calls.is_kept(call))
+        .collect();
+    for (call, kept) in calls.entries.into_iter().zip(kept) {
+        if kept {
+            if !notes.by_label.contains_key(&call.label) {
+                notes.labels.push(call.label.clone());
+            }
+            notes
+                .by_label
+                .entry(call.label)
+                .or_default()
+                .push(call.authored);
+        }
+    }
+    if notes.by_label.is_empty() {
+        return None;
+    }
+    Some(notes)
+}
+
+impl NoteAttrs {
+    pub(super) fn restore(&self, tree: &mut Value) {
+        let mut keys = Vec::new();
+        note_keys(tree, &mut keys);
+        Restore {
+            notes: self,
+            respelled: self.respelled(&keys),
+            used: HashMap::new(),
+        }
+        .visit(tree);
+    }
+
+    /// A key no label spells is a respelled label: the unmatched keys and labels pair
+    /// up in the order of their first call.
+    fn respelled(&self, keys: &[String]) -> HashMap<String, String> {
+        let mut seen = std::collections::HashSet::new();
+        let unmatched_keys = keys.iter().filter(|key| {
+            seen.insert(key.as_str()) && !self.by_label.contains_key(&crate::chars::fold_label(key))
+        });
+        let spelled: std::collections::HashSet<String> = keys
+            .iter()
+            .map(|key| crate::chars::fold_label(key))
+            .collect();
+        let unmatched_labels = self.labels.iter().filter(|label| !spelled.contains(*label));
+        unmatched_keys
+            .cloned()
+            .zip(unmatched_labels.cloned())
+            .collect()
+    }
+}
+
+fn note_keys(value: &Value, keys: &mut Vec<String>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| note_keys(item, keys)),
+        Value::Object(node) => {
+            if node.get("type").and_then(Value::as_str) == Some("footnote_ref")
+                && let Some(key) = node.get("key").and_then(Value::as_str)
+            {
+                keys.push(key.to_owned());
+            }
+            node.values().for_each(|child| note_keys(child, keys));
+        }
+        _ => {}
+    }
+}
+
+/// Hands out the authored attributes of each label in call order.
+struct Restore<'n> {
+    notes: &'n NoteAttrs,
+    respelled: HashMap<String, String>,
+    used: HashMap<String, usize>,
+}
+
+impl Restore<'_> {
+    fn visit(&mut self, value: &mut Value) {
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(|item| self.visit(item)),
+            Value::Object(node) => {
+                if node.get("type").and_then(Value::as_str) == Some("footnote_ref") {
+                    self.restore_note(node);
+                }
+                node.values_mut().for_each(|child| self.visit(child));
+            }
+            _ => {}
+        }
+    }
+
+    fn next_authored(&mut self, key: &str) -> Option<&Authored> {
+        let folded = crate::chars::fold_label(key);
+        let label = if self.notes.by_label.contains_key(&folded) {
+            &folded
+        } else {
+            self.respelled.get(key)?
+        };
+        let calls = self.notes.by_label.get(label)?;
+        let used = self.used.entry(label.to_owned()).or_default();
+        let authored = calls.get(*used)?;
+        *used += 1;
+        Some(authored)
+    }
+
+    fn restore_note(&mut self, node: &mut Map) {
+        let Some(key) = node.get("key").and_then(Value::as_str).map(str::to_owned) else {
+            return;
+        };
+        let Some(authored) = self.next_authored(&key) else {
+            return;
+        };
+        let attrs = node.get("attrs").and_then(Value::as_object);
+        let has_id = attrs.is_some_and(|attrs| attrs.get("id").is_some());
+        let existing = existing_pairs(attrs);
+        let pairs = ordered_pairs(authored, existing);
+        let id = authored.id.clone().filter(|_| !has_id);
+        if pairs.is_empty() && id.is_none() {
+            return;
+        }
+        let Some(Value::Object(attrs)) =
+            node.entry_or_insert_with("attrs".into(), || Value::Object(Map::new()))
+        else {
+            return;
+        };
+        if let Some(id) = id {
+            attrs.insert("id".into(), id.into());
+        }
+        if !pairs.is_empty() {
+            let pairs = pairs
+                .into_iter()
+                .map(|(key, value)| Value::Array(vec![key.into(), value.into()]))
+                .collect();
+            attrs.insert("keyValues".into(), Value::Array(pairs));
+        }
+    }
+}
+
+fn existing_pairs(attrs: Option<&Map>) -> Vec<(String, String)> {
+    let Some(Value::Array(pairs)) = attrs.and_then(|attrs| attrs.get("keyValues")) else {
+        return Vec::new();
+    };
+    pairs
+        .iter()
+        .filter_map(|pair| match pair.as_array().map(Vec::as_slice) {
+            Some([Value::String(key), Value::String(value)]) => Some((key.clone(), value.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The authored order: generated-owned keys take the authored value, other authored
+/// keys keep the imported value, and imported keys the call did not author follow.
+fn ordered_pairs(authored: &Authored, existing: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for (key, value) in &authored.pairs {
+        if GENERATED_KEYS.contains(&key.as_str()) {
+            pairs.push((key.clone(), value.clone()));
+        } else if let Some((_, kept)) = existing.iter().find(|(name, _)| name == key) {
+            pairs.push((key.clone(), kept.clone()));
+        }
+    }
+    for (key, value) in existing {
+        if !authored.pairs.iter().any(|(name, _)| *name == key) {
+            pairs.push((key, value));
+        }
+    }
+    pairs
+}

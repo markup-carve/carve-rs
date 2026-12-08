@@ -336,3 +336,65 @@ fn block_inside_inline_reports_structure_loss() {
         Err(Error::Render { .. })
     ));
 }
+
+/// carve#7706, C2-T-077: an unclosed known opener stays literal with the tags it holds.
+#[test]
+fn unclosed_structure_keeps_nested_delimiters_literal() {
+    for (input, source) in [
+        ("[list][*]a", "\\[list]\\[*]a\n"),
+        (
+            "[table][tr][td]x[/td][/tr]",
+            "\\[table]\\[tr]\\[td]x\\[/td]\\[/tr]\n",
+        ),
+        ("x[tr]y[/tr]", "x[tr]y[/tr]\n"),
+        ("[b][color=red]x[/color]", "\\[b]\\[color=red]x\\[/color]\n"),
+    ] {
+        let imported = import(input);
+        assert_eq!(imported.source, source, "{input}");
+        assert!(
+            imported.diagnostics.is_empty(),
+            "{input}: {:?}",
+            imported.diagnostics
+        );
+    }
+}
+
+/// carve#7706: a closed child keeps its loss when its unmatched parent becomes literal.
+#[test]
+fn closed_child_loss_survives_a_literal_parent() {
+    let imported = import("[quote][i][spoiler=secret]x[/spoiler][/quote]");
+    assert!(
+        imported.source.contains("::: spoiler"),
+        "{}",
+        imported.source
+    );
+    let codes: Vec<_> = imported
+        .diagnostics
+        .iter()
+        .map(|entry| entry.code.as_str())
+        .collect();
+    assert!(codes.contains(&"import-attribute-dropped"), "{codes:?}");
+}
+
+/// carve#7705: a start the writer cannot spell keeps the list ordered and reports the opener.
+#[test]
+fn out_of_range_list_start_stays_ordered() {
+    for input in [
+        "[list=1000000000][*]a[/list]",
+        "[list=999999999999][*]a[/list]",
+    ] {
+        let imported = import(input);
+        assert_eq!(imported.source, ". a\n", "{input}");
+        let opener = input.find(']').expect("an opener") + 1;
+        assert!(
+            imported.diagnostics.iter().any(|entry| {
+                entry.code == "import-attribute-dropped"
+                    && entry
+                        .range
+                        .is_some_and(|range| range.start_offset == 0 && range.end_offset == opener)
+            }),
+            "{input}: {:?}",
+            imported.diagnostics
+        );
+    }
+}
