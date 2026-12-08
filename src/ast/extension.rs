@@ -192,14 +192,22 @@ pub mod owned {
     use super::ExtensionForm;
     use crate::ast::owned::{Children, Str};
 
-    /// One named slot of an owned extension node.
+    /// One named slot of an owned extension node. Its name is read-only:
+    /// [`ExtensionSlots`] keeps its slots sorted by name.
     #[derive(Debug, Clone, Default, PartialEq)]
     #[non_exhaustive]
     pub struct ExtensionSlot {
-        /// The slot name.
-        pub name: Str,
+        pub(crate) name: Str,
         /// The nodes of the slot.
         pub nodes: Children,
+    }
+
+    impl ExtensionSlot {
+        /// The slot name.
+        #[must_use]
+        pub fn name(&self) -> &str {
+            &self.name
+        }
     }
 
     /// The `slots` of an extension node: named node lists, sorted by name,
@@ -263,7 +271,7 @@ pub mod owned {
             self.0.iter()
         }
 
-        /// The slots in order, mutable. A slot's name stays as it is.
+        /// The slots in order, mutable; only their nodes can change.
         pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut ExtensionSlot> {
             self.0.iter_mut()
         }
