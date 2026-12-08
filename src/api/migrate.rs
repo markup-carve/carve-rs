@@ -1309,6 +1309,10 @@ fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, E
     }
 }
 
+fn entry_path(entry: &Value) -> &str {
+    entry["path"].as_str().unwrap_or_default()
+}
+
 fn migration_layout(
     source: Option<&str>,
     mut entries: Vec<Value>,
@@ -1318,10 +1322,7 @@ fn migration_layout(
             .map(|parsed| parsed.layout);
     }
     // The walk visits slots in schema order; the record lists entries in document order (C2-L-011).
-    fn path(entry: &Value) -> &str {
-        entry["path"].as_str().unwrap_or_default()
-    }
-    entries.sort_by(|a, b| super::layout::document_order(path(a), path(b)));
+    entries.sort_by(|a, b| super::layout::document_order(entry_path(a), entry_path(b)));
     super::validate_layout(json!({
         "version": 2, "encoding": "utf-8", "source": "", "lineEndings": "none",
         "bom": false, "nodes": entries,
