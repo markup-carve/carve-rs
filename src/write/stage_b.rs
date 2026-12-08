@@ -109,12 +109,13 @@ impl<'t> StageB<'_, 't, '_> {
         compare_group(self.w, self.doc, self.group, self.first, &mut self.round)
     }
 
-    fn bare(&mut self) -> Option<Check<'t>> {
+    /// C2-W-088: the one bare comparison; its forms and kinds go into the same candidate.
+    fn bare(&mut self) -> Check<'t> {
         let bare = self.compare();
         if !self.round.equal {
             self.authored_pair_shortcut();
         }
-        Some(bare)
+        bare
     }
 
     fn authored_pair_shortcut(&mut self) -> bool {
@@ -156,9 +157,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.w.lines.is_empty() || !self.may_parse() {
             return;
         }
-        let Some(mut bare) = self.bare() else {
-            return;
-        };
+        let mut bare = self.bare();
         if self.round.equal {
             return;
         }

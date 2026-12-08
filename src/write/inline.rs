@@ -264,7 +264,11 @@ fn parent_mark_at_edge(node: V<'_>, flags: u32, mark: char) -> bool {
     let edge = |n: Option<V<'_>>, at_end: bool| {
         n.is_some_and(|n| {
             kind(n) == NodeKind::Text
-                && if at_end { text(n).ends_with(parent) } else { text(n).starts_with(parent) }
+                && if at_end {
+                    text(n).ends_with(parent)
+                } else {
+                    text(n).starts_with(parent)
+                }
         })
     };
     edge(c.first(), false) && edge(c.last(), true)

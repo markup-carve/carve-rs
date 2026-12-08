@@ -93,7 +93,11 @@ fn quote_before_value_brace(value: &str, brace: usize) -> Option<(usize, bool)> 
     if !super::super::attrs::is_key(value.get(key_start..key_end)?) {
         return None;
     }
-    let blanks = |from: usize| from + b.get(from..).map_or(0, |r| r.iter().take_while(|c| matches!(c, b' ' | b'\t')).count());
+    let blanks = |from: usize| {
+        from + b.get(from..).map_or(0, |r| {
+            r.iter().take_while(|c| matches!(c, b' ' | b'\t')).count()
+        })
+    };
     let at = blanks(key_end);
     if b.get(at) != Some(&b'=') {
         return None;
@@ -102,7 +106,12 @@ fn quote_before_value_brace(value: &str, brace: usize) -> Option<(usize, bool)> 
     if b.get(quote) != Some(&b'"') {
         return None;
     }
-    let end = quote + 1 + b.get(quote + 1..)?.iter().take_while(|c| !matches!(c, b'"' | b'{')).count();
+    let end = quote
+        + 1
+        + b.get(quote + 1..)?
+            .iter()
+            .take_while(|c| !matches!(c, b'"' | b'{'))
+            .count();
     Some((quote, b.get(end) == Some(&b'{')))
 }
 

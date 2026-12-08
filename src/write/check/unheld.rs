@@ -526,7 +526,11 @@ fn nested_opener(value: &str, at: usize) -> usize {
     if b.get(at..at + 2) == Some(b"--") {
         return at + 1;
     }
-    at + b.get(at..).map_or(0, |rest| rest.iter().take_while(|c| c.is_ascii_alphanumeric()).count())
+    at + b.get(at..).map_or(0, |rest| {
+        rest.iter()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .count()
+    })
 }
 
 /// The line visit of one paragraph written at a place of the group.
@@ -552,7 +556,11 @@ impl OpenerLines<'_> {
             .map_or("", String::as_str);
         let value = text(node);
         // The text stands behind the prefix of its line, which can hold the same characters, as the markers of `- - -`.
-        let from = if self.line == self.first_line { self.first_column } else { 0 };
+        let from = if self.line == self.first_line {
+            self.first_column
+        } else {
+            0
+        };
         let Some(start) = written
             .get(from..)
             .and_then(|rest| rest.find(value))
@@ -583,7 +591,10 @@ impl OpenerLines<'_> {
                 continue;
             }
             self.line += 1;
-            let later_div_fence = self.starts.first_div_line.is_some_and(|first| self.line >= first)
+            let later_div_fence = self
+                .starts
+                .first_div_line
+                .is_some_and(|first| self.line >= first)
                 && nodes
                     .get(at + 1)
                     .is_some_and(|n| kind(*n) == NodeKind::Text && text(*n).starts_with(":::"));
