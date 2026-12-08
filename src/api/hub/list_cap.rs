@@ -66,26 +66,35 @@ fn deeper_than<'a>(
     false
 }
 
-/// Reads the first line of a paragraph comrak left at its chain cap again.
+/// Reads a paragraph comrak left at its chain cap again: the rest of its first
+/// line, and each later line without the indentation of the containers around it.
 fn rest_deeper<'a>(
     paragraph: &'a AstNode<'a>,
     input: &str,
     reading: Reading<'_, '_>,
     budget: usize,
 ) -> bool {
-    let start = paragraph.data.borrow().sourcepos.start;
-    let Some(line) = input.split('\n').nth(start.line.saturating_sub(1)) else {
+    let pos = paragraph.data.borrow().sourcepos;
+    let indent = pos.start.column.saturating_sub(1);
+    let mut lines = input
+        .split('\n')
+        .skip(pos.start.line.saturating_sub(1))
+        .take(pos.end.line.saturating_sub(pos.start.line) + 1);
+    let Some(first) = lines.next() else {
         return false;
     };
-    let Some(rest) = line.get(start.column.saturating_sub(1)..) else {
+    let Some(rest) = first.get(indent..).filter(|rest| rest.len() < first.len()) else {
         return false;
     };
-    if rest.len() == line.len() {
-        return false;
+    let mut text = rest.to_owned();
+    for line in lines {
+        let spaces = line.bytes().take_while(|&b| b == b' ').count().min(indent);
+        text.push('\n');
+        text.push_str(line.get(spaces..).unwrap_or_default());
     }
     let arena = comrak::Arena::new();
-    let tree = comrak::parse_document(&arena, rest, reading.options);
-    deeper_than(tree, rest, reading, budget)
+    let tree = comrak::parse_document(&arena, &text, reading.options);
+    deeper_than(tree, &text, reading, budget)
 }
 
 fn levels(value: &NodeValue) -> usize {

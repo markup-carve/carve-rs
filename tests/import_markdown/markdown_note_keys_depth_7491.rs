@@ -37,3 +37,32 @@ fn a_gfm_quote_past_the_limit_stays_text() {
     let refused = import(&input, ImportFormat::Markdown).unwrap_err();
     assert_eq!(refused.category(), "import-input-invalid");
 }
+
+#[test]
+fn list_nesting_continued_on_a_later_line_counts_too() {
+    for (first, second) in [(49, 52), (50, 51), (60, 41)] {
+        let deep = format!(
+            "{}a\n{}{}b\n",
+            "- ".repeat(first),
+            "  ".repeat(first),
+            "- ".repeat(second)
+        );
+        let refused = import(&deep, ImportFormat::Gfm).unwrap_err();
+        assert_eq!(
+            refused.category(),
+            "import-input-invalid",
+            "{first}+{second}"
+        );
+        let fits = format!(
+            "{}a\n{}{}b\n",
+            "- ".repeat(first),
+            "  ".repeat(first),
+            "- ".repeat(100 - first)
+        );
+        assert!(
+            import(&fits, ImportFormat::Gfm).is_ok(),
+            "{first}+{}",
+            100 - first
+        );
+    }
+}
