@@ -93,7 +93,7 @@ fn invalid_change(message: &str) -> Error {
 /// The tree passed through its JSON form; the engine's own trees always
 /// make the trip.
 fn tree_json(error: &serde_json::Error) -> Error {
-    Error::Tree(TreeError::Json(error.to_string()))
+    Error::Tree(TreeError::json(error.to_string()))
 }
 
 fn full_parse(source: &str) -> Result<(Document, super::SourceLayout), Error> {

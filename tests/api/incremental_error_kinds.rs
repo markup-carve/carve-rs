@@ -26,7 +26,7 @@ fn each_invalid_change_names_the_changes_argument() {
     for (changes, expected) in cases {
         let error = reparse(&first.snapshot, &changes).unwrap_err();
         assert!(
-            matches!(&error, Error::Option { option, message } if option == "changes" && message == expected),
+            matches!(&error, Error::Option { option, message, .. } if option == "changes" && message == expected),
             "{error:?}"
         );
         assert_eq!(error.spec_name(), "CarveOptionError");
