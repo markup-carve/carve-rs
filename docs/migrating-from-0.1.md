@@ -591,6 +591,7 @@ These outputs of carve-lang 0.2.0 change on purpose in the 0.2 patch series.
 - `carve --version` and `-V` write `carve-rs 0.2.1` instead of `carve 0.2.1` (C2-T-081). A script that needs only the version takes the text after the first space.
 - The flags and their short forms come from `data/cli.json`: the shared rows plus the `engine_flags` rows that name carve-rs (`--to`, `--color`, `--quote-locale` on `render`, `--math` and `--directory` on `import`). `-h` and `-V` work on every command (C2-T-008). `--no-math` and `--no-color` follow the usual `--no-name` form.
 - `carve fix` refuses `--fix` and `--no-fix` with `usage`; `fix --no-fix` used to run a plain lint.
+- `--include-root` is checked before any document is read (C2-T-018, carve#7871): an empty value, a file or a missing path is `usage` also with `--no-includes`, and a file root reads `the include root is not a directory: PATH` instead of `Unreadable`.
 
 ### A column-0 plus attaches a block
 

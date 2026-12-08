@@ -243,7 +243,23 @@ fn validate_args(parsed: &Args) -> Result<(), String> {
     validate_input(parsed)?;
     validate_directory(parsed)?;
     validate_report_pair(parsed)?;
+    validate_include_root(parsed)?;
     Ok(())
+}
+
+/// C2-T-018: a named include root is checked before any document is read, whether or not it has an include.
+fn validate_include_root(parsed: &Args) -> Result<(), String> {
+    let Some(root) = str_value(parsed, "include-root") else {
+        return Ok(());
+    };
+    if root.is_empty() {
+        return Err("the include root is empty".into());
+    }
+    match std::fs::metadata(root) {
+        Ok(meta) if meta.is_dir() => Ok(()),
+        Ok(_) => Err(format!("the include root is not a directory: {root}")),
+        Err(e) => Err(format!("the include root cannot be read: {e}")),
+    }
 }
 
 fn yes(parsed: &Args, name: &str) -> bool {
@@ -452,7 +468,12 @@ fn includes(path: &str, args: &Args, options: &mut Options) -> Result<(), i32> {
     };
     let root = std::fs::canonicalize(&root)
         .map_err(|e| usage(format!("the include root cannot be read: {e}")))?;
-    let resolver = crate::include::fs::resolver(&root).map_err(|e| usage(format!("{e:?}")))?;
+    let resolver = crate::include::fs::resolver(&root).map_err(|_| {
+        usage(format!(
+            "the include root is not a directory: {}",
+            root.display()
+        ))
+    })?;
     let mut inc = crate::include::Includes::new(resolver);
     if path != "-" {
         inc.file = std::fs::canonicalize(path).ok().and_then(|p| {
