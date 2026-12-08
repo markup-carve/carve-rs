@@ -14,10 +14,6 @@ use serde_json::Value;
 /// `(entry id, reason)` of the `write` and `format` clause cases.
 const HELD: Holds = &[
     (
-        "CC-3438",
-        "carve#7876 (repeat the repairs after the kind rescue), lane 0rs-7876",
-    ),
-    (
         "CC-3439",
         "carve#7876 (repeat the repairs after the kind rescue), lane 0rs-7876",
     ),

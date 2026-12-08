@@ -10,7 +10,7 @@ use super::{
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
-use rescues::{KindsReported, depth_rescue, kind_rescue_now_or_later, quote_rescue};
+use rescues::{RescueSeed, depth_rescue, kind_rescue_now_or_later, quote_rescue};
 use std::collections::{HashMap, HashSet};
 
 pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
@@ -300,9 +300,11 @@ impl<'t> StageB<'_, 't, '_> {
         ) {
             return;
         }
-        let kinds = KindsReported::new([bare, verified, &fallback], &choices.reported);
+        let collapsed = collapsed_reference_texts(self.group);
+        let repairs = self.verified_repairs(verified, &collapsed);
+        let seed = RescueSeed::new([bare, verified, &fallback], &choices.reported, repairs);
         let at = (self.doc, self.group, self.first);
-        if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, kinds) {
+        if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
             return;
         }
         report_losses(
