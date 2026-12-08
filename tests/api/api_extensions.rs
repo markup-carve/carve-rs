@@ -155,7 +155,7 @@ impl DocumentTransform for Insert {
             .filter(|list| index < list.len())
             .ok_or(Error::option("insert", "the test renderer refuses it"))?
             .insert(index + 1, self.node.clone());
-        Ok(api::decode_tree(&value.to_string())?)
+        Ok(api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())?)
     }
 }
 

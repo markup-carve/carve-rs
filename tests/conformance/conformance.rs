@@ -76,9 +76,12 @@ const REFUSALS_HELD: &[(&str, &str)] = &[];
 const TREES_HELD: &[(&str, &str)] = &[];
 
 /// A case with extensions or a host runs through the JSON boundary in
-/// `api_standard.rs`, not through the core calls of this gate.
+/// `api_standard.rs`, and a case with fixed renderer output (C2-X-083) through
+/// `renderer_output_7839.rs`, not through the core calls of this gate.
 fn through_host(c: &Value) -> bool {
-    c.get("host").is_some() || c["options"].get("extensions").is_some()
+    c.get("host").is_some()
+        || c["options"].get("extensions").is_some()
+        || crate::renderer_output_7839::has_fixed_output(c)
 }
 
 /// C2-T-005: operations outside this core gate.

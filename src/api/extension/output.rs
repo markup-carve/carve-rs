@@ -3,7 +3,7 @@
 
 use super::Error;
 use crate::api::ast::Node;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// C2-X-084: output nested deeper than this fails the check; the nodes of a
 /// [`Content`] do not count.
@@ -219,31 +219,41 @@ fn read(value: &Value, depth: usize) -> Result<Output, String> {
         return Err(format!("output nested deeper than {MAX_OUTPUT_DEPTH}"));
     }
     let object = value.as_object().ok_or("a value is not an output node")?;
-    let string = |key: &str| {
-        object
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| format!("an output node has no string {key}"))
-    };
-    let children = |key: &str, optional: bool| -> Result<Vec<Output>, String> {
-        match object.get(key) {
-            None if optional => Ok(Vec::new()),
-            Some(Value::Array(items)) => items.iter().map(|v| read(v, depth + 1)).collect(),
-            _ => Err("children are not a list".to_string()),
-        }
-    };
     match object.get("type").and_then(Value::as_str) {
         Some("element") => Ok(Output::Element(Element {
-            name: string("name")?,
+            name: read_string(object, "name")?,
             attributes: read_attributes(object.get("attributes"))?,
-            children: children("children", true)?,
+            children: read_children(object.get("children"), true, depth)?,
         })),
-        Some("text") => Ok(Output::Text(string("value")?)),
-        Some("fragment") => Ok(Output::Fragment(children("children", false)?)),
-        Some("raw") => Ok(Output::Raw(string("html")?)),
+        Some("text") => Ok(Output::Text(read_string(object, "value")?)),
+        Some("fragment") => Ok(Output::Fragment(read_children(
+            object.get("children"),
+            false,
+            depth,
+        )?)),
+        Some("raw") => Ok(Output::Raw(read_string(object, "html")?)),
         Some("content") => read_content(object),
         other => Err(format!("no output node type {}", other.unwrap_or(""))),
+    }
+}
+
+fn read_string(object: &Map<String, Value>, key: &str) -> Result<String, String> {
+    object
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| format!("an output node has no string {key}"))
+}
+
+fn read_children(
+    value: Option<&Value>,
+    optional: bool,
+    depth: usize,
+) -> Result<Vec<Output>, String> {
+    match value {
+        None if optional => Ok(Vec::new()),
+        Some(Value::Array(items)) => items.iter().map(|v| read(v, depth + 1)).collect(),
+        _ => Err("children are not a list".to_string()),
     }
 }
 
@@ -267,7 +277,7 @@ fn read_attributes(value: Option<&Value>) -> Result<Vec<Attribute>, String> {
         .collect()
 }
 
-fn read_content(object: &serde_json::Map<String, Value>) -> Result<Output, String> {
+fn read_content(object: &Map<String, Value>) -> Result<Output, String> {
     let block = object
         .get("block")
         .and_then(Value::as_bool)
