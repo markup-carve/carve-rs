@@ -250,6 +250,7 @@ pub(in crate::write) fn deferred_kind_rescue<'t>(
         try_authored: false,
         source: None,
         equal: false,
+        rescue: false,
     };
     kind_rescue(
         w,
@@ -290,7 +291,9 @@ fn kind_rescue<'t>(
         if !may_parse(w, group, first) {
             return KindRescue::Refused;
         }
+        round.rescue = true;
         let failed = compare_group(w, doc, group, first, round);
+        round.rescue = false;
         if round.equal {
             return KindRescue::Kept;
         }

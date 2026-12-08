@@ -32,6 +32,7 @@ impl GroupReads<'_> {
             try_authored: false,
             source: None,
             equal: false,
+            rescue: false,
         };
         round.read(w, text, |w, _, parsed| then(w, parsed))
     }
@@ -98,6 +99,8 @@ pub(super) struct Round<'s> {
     pub(super) source: Option<&'s str>,
     /// The last read-back parse was already proved equal to the group.
     pub(super) equal: bool,
+    /// C2-W-088: the rounds of the kind rescue, whose comparison goes on where the parse realigns (carve#7899).
+    pub(super) rescue: bool,
 }
 
 impl<'s> Round<'s> {
@@ -171,6 +174,11 @@ pub(super) fn compare_group<'t>(
         procedure: check::RepairProcedure::StageB,
         source: Some(source.to_string()),
         identity_v1: w.identity_v1.then_some(()),
+        round: if round.rescue {
+            check::RoundKind::KindRescue
+        } else {
+            check::RoundKind::Ordinary
+        },
         ..Check::default()
     };
     let actual = children(parsed);

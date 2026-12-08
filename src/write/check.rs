@@ -62,8 +62,8 @@ use respell::{
     has_lone_bracket, respell, scan_lone_brackets, texts_below, written_texts_below,
 };
 use resync::{
-    compare_inlines, repair_comment_closer, resync, resync_next_line, set_anchor,
-    step_over_lost_text,
+    compare_inlines, repair_comment_closer, resync, resync_next_line, resync_rescue_line,
+    set_anchor, step_over_lost_text,
 };
 pub use unheld::{compare_blocks, escape_openers};
 use unheld::{
@@ -207,6 +207,8 @@ pub struct Check<'t> {
     pub boxed: Option<usize>,
     /// C2-W-125: a closer inside the content under comparison took a backslash because it ended the content early.
     pub cut: bool,
+    /// C2-W-088: a round of the kind rescue asks again behind a cut where the parse realigns (carve#7899).
+    pub round: RoundKind,
     /// C2-W-088: the lone `[` of bracketed content that reported its kind; the repairs beside it stay in the candidate.
     pub lone_kinds: HashSet<(usize, usize)>,
     /// C2-I-118: the `[` openers this round escaped where the parse read a construct over text, each with its
@@ -231,6 +233,14 @@ pub struct Check<'t> {
 pub(super) struct InlineContext {
     pub(super) parsed_text_only: bool,
     pub(super) text_note_in_list: bool,
+}
+
+/// Which comparison a check makes: an ordinary round, or a round of the C2-W-088 kind rescue.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum RoundKind {
+    #[default]
+    Ordinary,
+    KindRescue,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

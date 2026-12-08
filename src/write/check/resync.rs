@@ -177,6 +177,39 @@ pub(super) fn step_over_lost_text(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) -
     true
 }
 
+/// C2-W-088, a round of the kind rescue: the comparison goes on behind the first break of the run at whose line the
+/// parse holds a break of the run too, so that both start the same line again (carve#7899).
+pub(super) fn resync_rescue_line(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) -> bool {
+    let next_expected = |from: usize| {
+        (from..es.len())
+            .find(|&k| is_break(es.get(k).copied()))
+            .unwrap_or(es.len())
+    };
+    let next_actual = |from: usize| {
+        (from..as_.len())
+            .find(|&k| is_break(as_.get(k)))
+            .unwrap_or(as_.len())
+    };
+    let (mut i, mut j) = (next_expected(at.i), next_actual(at.j));
+    while let (Some(&expected), Some(actual)) = (es.get(i), as_.get(j)) {
+        let written = at.expected_lines.before(i, |k| es.get(k).copied());
+        let parsed = at.actual_lines.before(j, |k| as_.get(k));
+        if written == parsed && same_type(expected, actual) {
+            at.i = i + 1;
+            at.j = j + 1;
+            at.vi = 0;
+            at.aj = 0;
+            return true;
+        }
+        if written < parsed {
+            i = next_expected(i + 1);
+        } else {
+            j = next_actual(j + 1);
+        }
+    }
+    false
+}
+
 /// A failed comparison on one line cannot hide constructs on a later line of
 /// the same paragraph. Resume only at breaks whose source lines still align.
 pub(super) fn resync_next_line<'t>(

@@ -67,6 +67,7 @@ fn repair_group_stage_b<'t>(
         try_authored: false,
         source: None,
         equal: false,
+        rescue: false,
     };
     StageB {
         w,
