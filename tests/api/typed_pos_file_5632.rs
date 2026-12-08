@@ -73,7 +73,7 @@ fn an_arena_round_trip_keeps_the_included_file() {
 #[test]
 fn decode_tree_reads_pos_file_into_the_typed_tree() {
     let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","pos":{"startLine":1,"endLine":1,"startColumn":1,"endColumn":3,"startOffset":0,"endOffset":2,"file":"a.crv"},"children":[{"type":"text","value":"Hi"}]}]}"#;
-    let tree = api::decode_tree(json).expect("tree");
+    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
     let Some(Node::Paragraph(p)) = tree.document().children.first() else {
         panic!("paragraph");
     };

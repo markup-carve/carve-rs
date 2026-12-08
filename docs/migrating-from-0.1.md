@@ -237,7 +237,7 @@ The owned node types under `api::ast` are a plain Rust model of the tree. Their 
 | 0.2.0 | 0.2.1 |
 |---|---|
 | `serde_json::to_string(tree.document())`, `serde_json::to_value(&node)` | `api::encode_tree(&tree)` (or `encode_tree_with` to drop positions); the owned nodes, `Children`, `Attrs`, `Marker` and `Task` no longer implement `Serialize` |
-| `serde_json::from_str::<Document>(json)`, `serde_json::from_value::<Node>(v)` | `api::decode_tree(json)?.document()`; the owned types no longer implement `Deserialize`, which skipped the reader checks (C2-A-188) |
+| `serde_json::from_str::<Document>(json)`, `serde_json::from_value::<Node>(v)` | `api::decode_tree(json, &TreeReadOptions::default())?.document()`; the owned types no longer implement `Deserialize`, which skipped the reader checks (C2-A-188) |
 | `api::ast::Pos` (`Copy`, no `file`) | `api::ast::Pos` with `file: Option<Str>`, the included file of the node (C2-A-142); it is `Clone`, not `Copy`, so read it by reference (`node.pos.as_ref()`) or clone it |
 | `Pos` in the borrowed nodes of an extension renderer | `api::ast::arena::Pos`, still `Copy`, without `file` |
 | `api::ast::dedupe_keys`, `dedupe_keys_semantic`, `merge_keys_ordered` | removed from the public API; `Attrs::merge` and `Attrs::get` stay |
@@ -251,7 +251,7 @@ let start = doc.children[0].pos().map(|p| p.start_offset);
 
 // After
 let json = api::encode_tree(&tree);
-let again = api::decode_tree(&json)?;
+let again = api::decode_tree(&json, &api::TreeReadOptions::default())?;
 let start = again.document().children[0].pos().map(|p| p.start_offset);
 let file = again.document().children[0].pos().and_then(|p| p.file.as_deref());
 ```
