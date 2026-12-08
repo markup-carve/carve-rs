@@ -1,0 +1,350 @@
+//! Reading a written group back and comparing it with the blocks it was written
+//! from.
+
+#[cfg(test)]
+use super::REPAIR_PARSES;
+use super::check::{Check, Chunk, compare_blocks, escape_at, escape_openers};
+use super::node::{N, children, id, text};
+use super::state::Writer;
+use super::{blocks, check, counter, extension, group_source, kinds, node};
+use crate::hash::AddrMap;
+use crate::view::{Arr, V};
+use std::collections::HashSet;
+
+#[derive(Clone, Copy)]
+pub(super) struct GroupReads<'s> {
+    pub(super) kept: &'s typed_arena::Arena<Chunk>,
+    pub(super) reads: &'s Reads<'s>,
+}
+
+impl GroupReads<'_> {
+    /// `then` of the parse of `text`, read through the kept parses and counted as a parse.
+    pub(super) fn read<R>(
+        self,
+        w: &mut Writer<'_>,
+        text: String,
+        then: impl FnOnce(&mut Writer<'_>, V<'_>) -> R,
+    ) -> R {
+        let round = Round {
+            chunks: self.kept,
+            reads: self.reads,
+            last: None,
+            try_authored: false,
+            source: None,
+            equal: false,
+        };
+        round.read(w, text, |w, _, parsed| then(w, parsed))
+    }
+}
+
+/// The parses of the rounds by their text: a write the rounds try again reads as before.
+#[derive(Default)]
+pub(super) struct Reads<'k> {
+    /// Searched in order while short; the map holds them all once it is not.
+    list: std::cell::RefCell<Vec<(&'k str, V<'k>)>>,
+    parsed: std::cell::RefCell<std::collections::HashMap<&'k str, V<'k>>>,
+    /// The characters of the chunks held by the arena these parses live in.
+    pub(super) chars: std::cell::Cell<usize>,
+    /// `chars` when the current group started.
+    pub(super) base: std::cell::Cell<usize>,
+    /// Whether a parse reads back as the group, by the parse's source, the group's first node and length, and
+    /// whether span marks are compared.
+    equal: std::cell::RefCell<AddrMap<(usize, usize, usize, bool), bool>>,
+}
+
+pub(super) const LISTED_READS: usize = 8;
+
+impl<'k> Reads<'k> {
+    /// The characters the current group added.
+    fn added(&self) -> usize {
+        self.chars.get() - self.base.get()
+    }
+
+    fn get(&self, text: &str) -> Option<(&'k str, V<'k>)> {
+        let list = self.list.borrow();
+        if list.len() <= LISTED_READS {
+            return list.iter().find(|(source, _)| *source == text).copied();
+        }
+        let (&source, &parsed) = self.parsed.borrow().get_key_value(text)?;
+        Some((source, parsed))
+    }
+
+    fn insert(&self, source: &'k str, parsed: V<'k>) {
+        let mut list = self.list.borrow_mut();
+        list.push((source, parsed));
+        if list.len() > LISTED_READS {
+            let mut map = self.parsed.borrow_mut();
+            if map.is_empty() {
+                map.extend(list.iter().copied());
+            } else {
+                map.insert(source, parsed);
+            }
+        }
+    }
+}
+
+/// The characters of parses the rounds of one group add to those kept to read again; the rounds past it keep
+/// theirs for one round only.
+pub(super) const MAX_KEPT_READ_CHARS: usize = 1 << 18;
+
+/// The parses of one repair round: the last one is read by the loss report and the prune.
+pub(super) struct Round<'s> {
+    pub(super) chunks: &'s typed_arena::Arena<Chunk>,
+    pub(super) reads: &'s Reads<'s>,
+    pub(super) last: Option<V<'s>>,
+    /// The first parse of this round can settle an authored paragraph.
+    pub(super) try_authored: bool,
+    /// The source `last` was parsed from.
+    pub(super) source: Option<&'s str>,
+    /// The last read-back parse was already proved equal to the group.
+    pub(super) equal: bool,
+}
+
+impl<'s> Round<'s> {
+    fn known(&self, w: &mut Writer<'_>, text: &str) -> Option<(&'s str, V<'s>)> {
+        let (source, parsed) = self.reads.get(text)?;
+        count_read(w, source);
+        Some((source, parsed))
+    }
+
+    fn keeps(&self, text: &str) -> bool {
+        self.reads.added().saturating_add(text.len()) <= MAX_KEPT_READ_CHARS
+    }
+
+    fn alloc(&self, text: String) -> &'s Chunk {
+        self.reads
+            .chars
+            .set(self.reads.chars.get().saturating_add(text.len()));
+        self.chunks.alloc(Chunk::new(text))
+    }
+
+    /// The parse of `text`, counted toward the repair limit whether or not it was read before.
+    fn parse(&self, w: &mut Writer<'_>, text: String) -> (&'s str, V<'s>) {
+        if let Some(read) = self.known(w, &text) {
+            return read;
+        }
+        let chunk = self.alloc(text);
+        let parsed = chunk.parse(w);
+        self.reads.insert(chunk.text(), parsed);
+        (chunk.text(), parsed)
+    }
+
+    /// `then` of the parse of `text`; past the kept characters the parse is dropped behind it.
+    fn read<R>(
+        &self,
+        w: &mut Writer<'_>,
+        text: String,
+        then: impl FnOnce(&mut Writer<'_>, &str, V<'_>) -> R,
+    ) -> R {
+        if let Some((source, parsed)) = self.known(w, &text) {
+            return then(w, source, parsed);
+        }
+        if self.keeps(&text) {
+            let (source, parsed) = self.parse(w, text);
+            return then(w, source, parsed);
+        }
+        let chunk = Chunk::new(text);
+        let parsed = chunk.parse(w);
+        then(w, chunk.text(), parsed)
+    }
+}
+
+/// A parse taken again, counted as the parse was.
+pub(super) fn count_read(w: &mut Writer<'_>, text: &str) {
+    w.parses += 1;
+    w.work_chars = w.work_chars.saturating_add(text.len());
+}
+
+pub(super) fn compare_group<'t>(
+    w: &mut Writer<'t>,
+    doc: N<'t>,
+    group: Arr<'t>,
+    first: bool,
+    round: &mut Round<'_>,
+) -> Check<'t> {
+    #[cfg(test)]
+    REPAIR_PARSES.with(|count| count.set(count.get() + 1));
+    let (source, parsed) = round.parse(w, group_source(w, first));
+    round.last = Some(parsed);
+    round.source = Some(source);
+    let mut c = Check {
+        procedure: check::RepairProcedure::StageB,
+        source: Some(source.to_string()),
+        identity_v1: w.identity_v1.then_some(()),
+        ..Check::default()
+    };
+    let actual = children(parsed);
+    let asked = (
+        source.as_ptr() as usize,
+        group.first().map_or(0, id),
+        group.len(),
+        w.unmarked,
+    );
+    let known = round.reads.equal.borrow().get(&asked).copied();
+    round.equal = known.unwrap_or_else(|| {
+        let equal = group.len() == actual.len()
+            && group.iter().zip(actual).all(|(expected, read_back)| {
+                if w.unmarked {
+                    node::unmarked_trees_equal(expected, read_back)
+                } else {
+                    node::trees_equal(expected, read_back)
+                }
+            });
+        round.reads.equal.borrow_mut().insert(asked, equal);
+        equal
+    });
+    if !round.equal {
+        check::count_open_above(w, group);
+        compare_blocks(w, &mut c, group, actual, doc);
+    }
+    // With no reported construct or escape, the first spelling offers no
+    // missing opener for the authored shortcut to recover.
+    if !round.equal
+        && round.try_authored
+        && c.constructs.len() <= 1
+        && (!c.constructs.is_empty() || !c.escapes.is_empty())
+    {
+        round.try_authored = false;
+        if let Some(lines) = counter::authored_capped_paragraph(
+            w,
+            doc,
+            group,
+            parsed,
+            first,
+            GroupReads {
+                kept: round.chunks,
+                reads: round.reads,
+            },
+        ) {
+            w.lines = lines;
+            w.authored_counter_settled = true;
+            round.equal = true;
+            return Check::default();
+        }
+    }
+    escape_openers(w, &mut c, parsed, if first { 1 } else { 2 });
+    c
+}
+
+pub(super) fn written_text<'t>(w: &mut Writer<'t>, group: Arr<'t>, first: bool) -> String {
+    w.lines.clear();
+    w.lead = None;
+    w.lead_skip = 0;
+    w.clear_starts();
+    blocks::write_blocks(w, group, "", 0, false);
+    group_source(w, first)
+}
+
+/// Whether the parse `doc` holds the blocks of `group`.
+pub(super) fn reads_as(w: &Writer<'_>, group: Arr<'_>, doc: V<'_>) -> bool {
+    let parsed = children(doc);
+    parsed.len() == group.len() && group.iter().zip(parsed).all(|(e, a)| writer_equal(w, e, a))
+}
+
+pub(super) fn escape_kinds<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, group: Arr<'t>) {
+    let trials: HashSet<(usize, usize)> = c.trials.iter().map(|(n, at)| (id(n), *at)).collect();
+    // CC-1568: a backslash of a C2-W-125 closer repair gives no kind.
+    let reported: Vec<(N<'t>, usize)> = c
+        .escapes
+        .iter()
+        .filter(|(n, at)| {
+            let key = (id(n), *at);
+            (!trials.contains(&key) || text(*n).as_bytes().get(*at) == Some(&b'`'))
+                && !c.own_escapes.contains(&key)
+                && (!c.closers.contains(&key) || {
+                    w.closer_kinds_asked.set(true);
+                    w.closer_kinds
+                })
+        })
+        .copied()
+        .collect();
+    if reported.is_empty() {
+        return;
+    }
+    let blocks = kinds::KindBlocks::new(w, group);
+    // A comment closer may be reported while the same round repairs its
+    // opener. Once the opening brace is escaped, the closer is ordinary text;
+    // it does not report an independent `#` or `%` kind (C2-W-088).
+    let comment_openers = reported_comment_openers(&blocks, &reported);
+    let mut done = HashSet::new();
+    let mut bracket_reported = false;
+    for (node, at) in reported {
+        let Some(block) = blocks.block_of(node) else {
+            continue;
+        };
+        if reported_comment_closer(&comment_openers, block, node, at) {
+            c.drop_escapes(id(node), at);
+            continue;
+        }
+        let line = c.line_escapes.contains(&(id(node), at)) || blocks.starts_line_brace(node, at);
+        let Some(key) = blocks.key(node, at, line) else {
+            continue;
+        };
+        if !done.insert((block, key.clone())) {
+            continue;
+        }
+        bracket_reported |= key == "[";
+        let star = key == "*" && !blocks.has_reference(block);
+        for (n, offset) in blocks.openers(block, &key) {
+            w.reported_openers.insert((id(n), offset));
+            if star {
+                w.reported_stars.insert((id(n), offset));
+            }
+            escape_at(w, c, n, offset);
+        }
+    }
+    w.bracket_kind_reported |= bracket_reported;
+}
+
+pub(super) fn reported_comment_openers<'t>(
+    blocks: &kinds::KindBlocks<'t>,
+    reported: &[(N<'t>, usize)],
+) -> HashSet<(usize, u8)> {
+    reported
+        .iter()
+        .filter_map(|(node, at)| {
+            let mark = match blocks.key(*node, *at, false)?.as_str() {
+                "{#" => b'#',
+                "{%" => b'%',
+                _ => return None,
+            };
+            Some((blocks.block_of(*node)?, mark))
+        })
+        .collect()
+}
+
+pub(super) fn reported_comment_closer(
+    openers: &HashSet<(usize, u8)>,
+    block: usize,
+    node: N<'_>,
+    at: usize,
+) -> bool {
+    let value = text(node).as_bytes();
+    value.get(at).is_some_and(|&mark| {
+        matches!(mark, b'#' | b'%')
+            && value.get(at + 1) == Some(&b'}')
+            && openers.contains(&(block, mark))
+    })
+}
+
+pub(super) fn writer_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
+    if node::trees_equal(expected, actual)
+        || extension::source_core_equivalent(w, expected, Some(actual))
+    {
+        return true;
+    }
+    // C2-I-036, C2-W-117: the writer leaves the attributes of a no-host atom out and reports them.
+    if node::holds_atom_attributes(expected) {
+        let bare = node::without_atom_attributes(expected);
+        return writer_equal(w, (&bare).into(), actual);
+    }
+    if !node::holds_standard_data(expected, w.identity_v1) {
+        return cores_equal(w, expected, actual);
+    }
+    let plain = node::without_standard_data(expected, w.identity_v1);
+    node::trees_equal(&plain, actual) || cores_equal(w, (&plain).into(), actual)
+}
+
+pub(super) fn cores_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
+    extension::with_core_sources(w, expected).is_some_and(|e| node::trees_equal(&e, actual))
+}

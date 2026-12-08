@@ -1,0 +1,393 @@
+//! Matching the written characters against the read-back text: the cursor and
+//! its character steps.
+
+use super::super::node::{N, children, id, is_break, text, written_inlines};
+use super::super::state::Writer;
+use super::{
+    Check, change_form, closing_mark, ends_line_with_cr, escape_at, escape_end, escape_in_content,
+    escape_line_start, has_lone_bracket, has_other_form, holds_spelling, joins_next, last_text,
+    lose_value, past_blanks, refs, respell, step_over, texts_below,
+};
+use crate::ast::NodeKind;
+use crate::view::{Arr, V};
+use crate::write::node::kind;
+
+#[derive(Default)]
+pub(super) struct Cursor {
+    pub(super) i: usize,
+    pub(super) vi: usize,
+    pub(super) j: usize,
+    pub(super) aj: usize,
+    pub(super) anchor: Option<usize>,
+    pub(super) anchor_byte: usize,
+    pub(super) expected_lines: LineCount,
+    pub(super) actual_lines: LineCount,
+}
+
+/// The line endings spelled before child `upto` of a run, counted forward so a paragraph is walked once.
+#[derive(Default)]
+pub(super) struct LineCount {
+    upto: usize,
+    lines: usize,
+}
+
+impl LineCount {
+    pub(super) fn before<'v>(&mut self, at: usize, node: impl Fn(usize) -> Option<V<'v>>) -> usize {
+        if at < self.upto {
+            *self = Self::default();
+        }
+        while self.upto < at {
+            self.lines += node(self.upto).map_or(0, super::super::node::newlines);
+            self.upto += 1;
+        }
+        self.lines
+    }
+}
+
+/// C2-A-175: ruby pair text takes the escapes of a bracket, not those of a paired mark.
+pub(super) fn mark_content(node: V<'_>, m: u8) -> Vec<V<'_>> {
+    if m == b'[' || m == b']' {
+        written_inlines(node)
+    } else {
+        refs(children(node))
+    }
+}
+
+pub(super) fn escape_mark<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    nodes: &[N<'t>],
+    start: usize,
+    from: usize,
+    m: u8,
+) -> bool {
+    for (at, &node) in nodes.iter().enumerate().skip(start) {
+        if kind(node) != NodeKind::Text {
+            if escape_mark(w, c, &mark_content(node, m), 0, 0, m) {
+                return true;
+            }
+            continue;
+        }
+        let b = text(node).as_bytes();
+        let begin = if at == start { from } else { 0 };
+        for (k, &x) in b.iter().enumerate().skip(begin) {
+            if x == m && escape_at(w, c, node, k) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `escape_mark` for the closing mark of a node that ended early; the escape is kept in `c.closers`.
+pub(super) fn escape_closer<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    nodes: &[N<'t>],
+    start: usize,
+    from: usize,
+    m: u8,
+) -> bool {
+    if !escape_mark(w, c, nodes, start, from, m) {
+        return false;
+    }
+    if let Some(&(n, at)) = c.escapes.last() {
+        c.closers.insert((id(n), at));
+    }
+    true
+}
+
+pub(super) fn closed_early<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    i: usize,
+    vi: usize,
+    owner: N<'t>,
+) {
+    let m = closing_mark(kind(owner));
+    if matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong) && has_other_form(w, c, owner) {
+        change_form(c, owner);
+    } else if m.is_some_and(|m| escape_closer(w, c, es, i, vi, m)) {
+        c.cut = true;
+    } else {
+        // The wrapper has already read back. If a prior child changed and a
+        // later construct is missing, name that construct rather than the
+        // wrapper that still surrounds it (C2-W-124).
+        let lost_child = es
+            .get(i)
+            .copied()
+            .filter(|n| kind(*n) != NodeKind::Text && !c.losses.is_empty());
+        c.losses.push((lost_child.unwrap_or(owner), None));
+    }
+}
+
+pub(super) fn is_brace_line(node: Option<V<'_>>) -> bool {
+    node.is_some_and(|n| {
+        kind(n) == NodeKind::Text && text(n).starts_with('{') && text(n).ends_with('}')
+    })
+}
+
+pub(super) fn opener_line(es: &[N<'_>], from: usize) -> usize {
+    let mut at = from;
+    while at + 2 < es.len()
+        && is_brace_line(es.get(at).copied())
+        && is_break(es.get(at + 1).copied())
+    {
+        at += 2;
+    }
+    at
+}
+
+pub(super) fn ended_early<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    i: usize,
+    owner: N<'t>,
+) {
+    let line = if is_break(es.get(i).copied()) {
+        es.get(i + 1).copied()
+    } else {
+        None
+    };
+    if let Some(l) = line.filter(|l| kind(l) == NodeKind::Text && ends_line_with_cr(text(l), 0)) {
+        lose_value(c, l, past_blanks(text(l), 0));
+        return;
+    }
+    let prev = i.checked_sub(1).and_then(|p| es.get(p)).copied();
+    if i > 0 && !is_break(es.get(i).copied()) && escape_end(w, c, last_text(prev), false) {
+        return;
+    }
+    if i > 0 && is_break(prev) {
+        escape_line_start(w, c, es, opener_line(es, i), owner);
+    } else if closing_mark(kind(owner)).is_some() {
+        closed_early(w, c, es, i, 0, owner);
+    } else if is_break(es.get(i).copied()) && i + 1 < es.len() {
+        escape_line_start(w, c, es, opener_line(es, i + 1), owner);
+    } else {
+        c.losses.push((es.get(i).copied().unwrap_or(owner), None));
+    }
+}
+
+pub(super) fn match_characters<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    a: V<'_>,
+    at: &mut Cursor,
+    es: &[N<'t>],
+    owner: N<'t>,
+) -> bool {
+    let value = text(e).as_bytes();
+    let other = text(a).as_bytes();
+    let length = value
+        .len()
+        .saturating_sub(at.vi)
+        .min(other.len().saturating_sub(at.aj));
+    for k in 0..length {
+        if value.get(at.vi + k) == other.get(at.aj + k) {
+            continue;
+        }
+        // C2-W-125: behind a content that ended early the parse holds the rest of that content as text, which opens nothing.
+        if c.cut {
+            return false;
+        }
+        // C2-W-124, C2-W-091: the parse drops the blanks that start a line. They are the loss of the text, and the
+        // comparison goes on behind them, so that a construct there is reported in the same round.
+        if is_blank(value.get(at.vi + k)) && at_line_start(e, es, at.i, at.vi + k, owner) {
+            lose_value(c, e, at.vi + k);
+            at.vi += k;
+            at.aj += k;
+            while is_blank(value.get(at.vi)) {
+                at.vi += 1;
+            }
+            return match_characters(w, c, e, a, at, es, owner);
+        }
+        if !escape_at(w, c, e, at.vi + k) {
+            lose_value(c, e, at.vi + k);
+        } else if at.vi + k == 0
+            && at
+                .i
+                .checked_sub(1)
+                .and_then(|i| es.get(i))
+                .is_some_and(|prior| closing_mark(kind(*prior)) == value.first().copied())
+        {
+            c.behind.insert((id(e), 0));
+        }
+        return false;
+    }
+    at.vi += length;
+    at.aj += length;
+    if at.aj == other.len() {
+        at.j += 1;
+        at.aj = 0;
+    }
+    true
+}
+
+pub(super) fn is_blank(b: Option<&u8>) -> bool {
+    matches!(b, Some(b' ' | b'\t'))
+}
+
+/// Whether the offset `at` of `e`, the node `es[i]` of `owner`, starts a line of the written content.
+pub(super) fn at_line_start(e: V<'_>, es: &[N<'_>], i: usize, at: usize, owner: V<'_>) -> bool {
+    if at > 0 {
+        return text(e).as_bytes().get(at - 1) == Some(&b'\n');
+    }
+    if i > 0 {
+        return is_break(es.get(i - 1).copied());
+    }
+    kind(owner) == NodeKind::Paragraph
+}
+
+/// Where the construct `a` starts in `e`: past the blanks that start a line, which the parse drops (a lost value,
+/// C2-W-124), except for a comment, whose source holds them (C2-I-023).
+pub(super) fn construct_start(
+    e: V<'_>,
+    es: &[N<'_>],
+    at: &Cursor,
+    a: V<'_>,
+    owner: V<'_>,
+) -> usize {
+    let b = text(e).as_bytes();
+    if kind(a) == NodeKind::Comment || !at_line_start(e, es, at.i, at.vi, owner) {
+        return at.vi;
+    }
+    let mut start = at.vi;
+    while is_blank(b.get(start)) {
+        start += 1;
+    }
+    start
+}
+
+pub(super) fn starts_with_closer(node: V<'_>, next: Option<V<'_>>) -> bool {
+    closing_mark(kind(node)).is_some_and(|m| {
+        next.is_some_and(|n| kind(n) == NodeKind::Text && text(n).as_bytes().first() == Some(&m))
+    })
+}
+
+pub(super) fn parse_ends_in_text<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    at: &Cursor,
+    owner: N<'t>,
+) -> bool {
+    // C2-W-125: the node before read on into this text; once its repair closes it in place, the text reads as written.
+    if c.cut {
+        return false;
+    }
+    let cur = es.get(at.i).copied();
+    if let Some(t) = cur.filter(|t| kind(t) == NodeKind::Text && ends_line_with_cr(text(t), at.vi))
+    {
+        lose_value(c, t, past_blanks(text(t), at.vi));
+        return false;
+    }
+    let prev = at.i.checked_sub(1).and_then(|p| es.get(p)).copied();
+    if at.vi == 0
+        && let (Some(p), Some(t)) = (prev, cur)
+    {
+        if starts_with_closer(p, Some(t)) && repairs_inside(c, p) {
+            // The node read on into this text; its own repair ends it.
+            return false;
+        }
+        if starts_with_closer(p, Some(t)) && escape_at(w, c, t, 0) {
+            c.behind.insert((id(t), 0));
+            return false;
+        }
+    }
+    if at.vi == 0 && at.i > 0 && is_break(prev) {
+        escape_line_start(w, c, es, opener_line(es, at.i), owner);
+    } else if closing_mark(kind(owner)).is_some() {
+        closed_early(w, c, es, at.i, at.vi, owner);
+    } else {
+        c.losses.push((owner, None));
+    }
+    false
+}
+
+/// Whether this round escapes in the content of `node`: a bracket of C2-W-125, or the opener of a
+/// construct the parse holds there, which already keeps `node` from reading on (C2-W-088).
+pub(super) fn repairs_inside(c: &Check<'_>, node: V<'_>) -> bool {
+    texts_below(node).into_iter().any(|t| c.escapes_in(id(t)))
+}
+
+pub(super) fn after_text_node<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    as_: Arr<'_>,
+    at: &mut Cursor,
+    owner: N<'t>,
+) -> bool {
+    at.i += 1;
+    at.vi = 0;
+    if at.aj == 0 || es.get(at.i).is_some_and(|n| kind(n) == NodeKind::Text) {
+        return true;
+    }
+    if es.get(at.i).is_none() {
+        if !escape_reading_brace(w, c, owner)
+            && !escape_in_content(w, c, owner)
+            && !escape_end(w, c, last_text(Some(owner)), true)
+        {
+            c.losses.push((owner, None));
+        }
+    } else if at.j + 1 >= as_.len()
+        && matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong)
+        && !joins_next(es, at.i)
+        && !es.get(at.i).is_some_and(|&n| {
+            reads_as_text(w, c, n) || holds_spelling(w, c, n, as_.get(at.j), at.aj)
+        })
+    {
+        closed_early(w, c, es, at.i, 0, owner);
+    } else {
+        if es.get(at.i).is_some_and(|&n| w.is_lost(n)) {
+            return step_over(w, c, es, as_, at);
+        }
+        let losses = c.losses.len();
+        if respell(w, c, es, at.i) {
+            return step_over(w, c, es, as_, at);
+        }
+        return c.losses.len() > losses && step_over(w, c, es, as_, at);
+    }
+    false
+}
+
+/// C2-W-125 case one, tried before the closer of case five: the last bare `{` of the content of
+/// `owner` glued before a mark opens a braced construct that reads on past the end of `owner`.
+pub(super) fn escape_reading_brace<'t>(w: &Writer<'t>, c: &mut Check<'t>, owner: N<'t>) -> bool {
+    let Some(t) = last_text(Some(owner)) else {
+        return false;
+    };
+    let b = text(t).as_bytes();
+    let brace = b.iter().rposition(|&x| x == b'{');
+    let Some(at) = brace.filter(|&at| b.get(at + 1).is_some_and(|m| b"*/_~=^,+-".contains(m)))
+    else {
+        return false;
+    };
+    if !escape_at(w, c, t, at) {
+        return false;
+    }
+    // A backslash of C2-W-125 gives no kind, and the parse behind the read-on content is not compared.
+    c.closers.insert((id(t), at));
+    c.cut = true;
+    true
+}
+
+/// C2-W-125 case one, C2-W-088: the brace ending the content of `owner` reads with its closing mark as a braced
+/// opener, so `owner` reads on. That repairs the tree's own node and gives no kind.
+pub(super) fn reads_into_closer(owner: V<'_>, n: V<'_>, at: usize) -> bool {
+    text(n).as_bytes().get(at) == Some(&b'{')
+        && at + 1 == text(n).len()
+        && last_text(Some(owner)).is_some_and(|t| id(t) == id(n))
+        && closing_mark(kind(owner)).is_some_and(|m| m != b']')
+}
+
+/// A note or extension that a lone bracket of its content keeps from forming reads as text.
+pub(super) fn reads_as_text(w: &Writer<'_>, c: &Check<'_>, node: V<'_>) -> bool {
+    matches!(
+        kind(node),
+        NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
+    ) && has_lone_bracket(w, c, node)
+}

@@ -1,0 +1,306 @@
+//! Facts the writer reads once from a JSON tree, and the attribute-line rewrite
+//! of written source.
+
+use super::Value;
+use super::{flatten, is_plain_imp_text, is_plain_text, loss_entry, markers, node, pairs};
+use crate::api::Entry;
+use crate::ast::NodeKind;
+use crate::shared_value::Value as Imp;
+use crate::view::{Arr, V};
+
+/// The whole-tree checks the writer makes on a supplied JSON tree, read in one walk: each tree
+/// walk of a large import misses the cache throughout.
+#[allow(clippy::struct_excessive_bools)] // one flag per check
+#[derive(Clone, Copy)]
+pub(crate) struct JsonFacts {
+    /// [`has_attribute_lines`]
+    pub(super) attribute_lines: bool,
+    /// [`has_adjacent_plain_text`]
+    pub(super) adjacent_plain_text: bool,
+    /// A text value ends in a space or tab, as in `trim::has_spaced_text`.
+    pub(super) spaced_text: bool,
+    /// [`pairs::json_has_mark_text`]
+    pub(super) mark_text: bool,
+    /// A table cell spans more than one row or column, as in `spans::json_has_counts`.
+    pub(super) counts: bool,
+    /// A link's first child is a text starting with a caret: a superset of [`check::holds_caret_link`].
+    pub(super) caret_link: bool,
+    /// A table cell has a `span` field.
+    pub(super) span_marks: bool,
+    /// A caption or a table cell holds blocks that source cannot hold ([`flatten::is_block_slot`]).
+    pub(super) block_slots: bool,
+    /// A node [`markers::report`] reads: a caption, a definition term or description.
+    pub(super) marker_nodes: bool,
+    /// [`json_estimate`]
+    pub(super) estimate: usize,
+    /// The count of each [`COUNTED`] node type, for the GFM import assessments (carve#7059).
+    nodes: [u32; COUNTED.len()],
+}
+
+/// The node types whose count the GFM import assessments compare.
+pub(super) const COUNTED: [NodeKind; 21] = [
+    NodeKind::Admonition,
+    NodeKind::BlockQuote,
+    NodeKind::Code,
+    NodeKind::CodeBlock,
+    NodeKind::Delete,
+    NodeKind::Div,
+    NodeKind::Emphasis,
+    NodeKind::Footnote,
+    NodeKind::FootnoteRef,
+    NodeKind::Frontmatter,
+    NodeKind::HardBreak,
+    NodeKind::Heading,
+    NodeKind::Image,
+    NodeKind::Link,
+    NodeKind::List,
+    NodeKind::Math,
+    NodeKind::RawBlock,
+    NodeKind::RawInline,
+    NodeKind::Strong,
+    NodeKind::Table,
+    NodeKind::ThematicBreak,
+];
+
+/// The index of `kind` in [`COUNTED`].
+pub(super) fn counted_at(kind: NodeKind) -> Option<usize> {
+    COUNTED.iter().position(|&counted| counted == kind)
+}
+
+impl JsonFacts {
+    pub(super) fn of(doc: &Value) -> Self {
+        let mut facts = Self::of_parts();
+        facts.estimate = facts.visit(doc);
+        facts
+    }
+
+    fn visit(&mut self, value: &Value) -> usize {
+        match value {
+            Value::String(s) => s.len().saturating_mul(2).saturating_add(2),
+            Value::Array(items) => {
+                if !self.adjacent_plain_text {
+                    self.adjacent_plain_text =
+                        items.windows(2).any(|pair| pair.iter().all(is_plain_text));
+                }
+                items
+                    .iter()
+                    .fold(2, |sum: usize, item| sum.saturating_add(self.visit(item)))
+            }
+            Value::Object(map) => {
+                self.read(V::Json(value));
+                map.values()
+                    .fold(2, |sum: usize, item| sum.saturating_add(self.visit(item)))
+            }
+            _ => 2,
+        }
+    }
+
+    /// [`JsonFacts::of`] in one pass without recursion, `None` where a path of `doc` holds more than `limit`
+    /// nodes of the kinds `nests` counts as nesting blocks or inlines.
+    pub(crate) fn checked(
+        doc: &Imp,
+        limit: usize,
+        nests: impl Fn(&str) -> (bool, bool),
+    ) -> Option<Self> {
+        let mut facts = Self::of_parts();
+        let mut pending = vec![(doc, 0usize, 0usize)];
+        while let Some((value, blocks, inlines)) = pending.pop() {
+            facts.estimate = facts.estimate.saturating_add(match value {
+                Imp::String(s) => s.len().saturating_mul(2).saturating_add(2),
+                _ => 2,
+            });
+            match value {
+                Imp::Array(items) => {
+                    if !facts.adjacent_plain_text {
+                        facts.adjacent_plain_text = items
+                            .windows(2)
+                            .any(|pair| pair.iter().all(is_plain_imp_text));
+                    }
+                    pending.extend(items.iter().rev().map(|v| (v, blocks, inlines)));
+                }
+                Imp::Object(map) => {
+                    let (block, inline) = nests(facts.read(V::Imp(value)));
+                    let blocks = blocks + usize::from(block);
+                    let inlines = inlines + usize::from(inline);
+                    if blocks > limit || inlines > limit {
+                        return None;
+                    }
+                    pending.extend(map.values().rev().map(|v| (v, blocks, inlines)));
+                }
+                _ => {}
+            }
+        }
+        Some(facts)
+    }
+
+    pub(super) const fn of_parts() -> Self {
+        Self {
+            attribute_lines: false,
+            adjacent_plain_text: false,
+            spaced_text: false,
+            mark_text: false,
+            counts: false,
+            caret_link: false,
+            span_marks: false,
+            block_slots: false,
+            marker_nodes: false,
+            estimate: 0,
+            nodes: [0; COUNTED.len()],
+        }
+    }
+
+    /// The facts of the importer's own tree `doc` as the writer reads them.
+    pub(crate) fn of_imported(doc: &Imp) -> Self {
+        Self::checked(doc, usize::MAX, |_| (false, false)).unwrap_or_else(Self::of_parts)
+    }
+
+    /// The number of `kind` nodes in the tree, where `kind` is one of [`COUNTED`].
+    pub(crate) fn nodes(&self, kind: &str) -> Option<usize> {
+        let at = counted_at(NodeKind::from_name(kind))?;
+        self.nodes.get(at).map(|&n| n as usize)
+    }
+
+    /// The checks on one object, its type returned. Only the keys its type needs are looked up: each key
+    /// compared is a read of its own allocation.
+    pub(super) fn read<'v>(&mut self, node: V<'v>) -> &'v str {
+        let field = |key: &str| node.get(key);
+        let kind = node.ty().as_str().unwrap_or("");
+        let attrs = if self.attribute_lines {
+            None
+        } else {
+            field("attrs")
+        };
+        if !self.attribute_lines {
+            self.attribute_lines = attrs
+                .and_then(|a| a.get("keyValues"))
+                .and_then(V::as_array)
+                .is_some_and(|pairs| {
+                    pairs
+                        .iter()
+                        .any(|pair| pair.item(1).as_str().is_some_and(|v| v.contains('\n')))
+                });
+        }
+        let nk = match node {
+            V::Node(n) => n.kind(),
+            _ => NodeKind::from_name(kind),
+        };
+        if let Some(n) = counted_at(nk).and_then(|at| self.nodes.get_mut(at)) {
+            *n = n.saturating_add(1);
+        }
+        self.block_slots = self.block_slots || flatten::is_block_slot(node, nk);
+        self.marker_nodes |= markers::is_marker(nk);
+        match nk {
+            NodeKind::Text => {
+                if let Some(text) = field("value").and_then(V::as_str) {
+                    self.spaced_text |= text.ends_with([' ', '\t']);
+                    self.mark_text |= text.bytes().any(pairs::is_asked_byte);
+                }
+            }
+            NodeKind::TableCell => {
+                let counted = |v: Option<V<'_>>| v.and_then(V::as_i64).unwrap_or(1) > 1;
+                self.counts |= counted(field("colspan")) || counted(field("rowspan"));
+                self.span_marks |= field("span").is_some();
+            }
+            NodeKind::Link => {
+                self.caret_link |= field("children")
+                    .and_then(V::as_array)
+                    .and_then(Arr::first)
+                    .and_then(|t| t.get("value"))
+                    .and_then(V::as_str)
+                    .is_some_and(|t| t.starts_with('^'));
+            }
+            _ => {}
+        }
+        kind
+    }
+}
+
+/// C2-W-050: a key value cannot carry a line feed in its one-line brace block.
+#[cfg(test)]
+pub(super) fn has_attribute_lines(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            if map
+                .get("attrs")
+                .and_then(|a| a.get("keyValues"))
+                .and_then(Value::as_array)
+                .is_some_and(|pairs| {
+                    pairs.iter().any(|pair| {
+                        pair.get(1)
+                            .and_then(Value::as_str)
+                            .is_some_and(|v| v.contains('\n'))
+                    })
+                })
+            {
+                return true;
+            }
+            map.values().any(has_attribute_lines)
+        }
+        Value::Array(items) => items.iter().any(has_attribute_lines),
+        _ => false,
+    }
+}
+
+pub(super) fn replace_attribute_lines(value: &mut Value, path: &str, losses: &mut Vec<Entry>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(pairs) = map
+                .get_mut("attrs")
+                .and_then(|a| a.get_mut("keyValues"))
+                .and_then(Value::as_array_mut)
+            {
+                for (index, pair) in pairs.iter_mut().enumerate() {
+                    if let Some(Value::String(text)) = pair.get_mut(1)
+                        && text.contains('\n')
+                    {
+                        *text = text.replace('\n', " ");
+                        losses.push(loss_entry(
+                            "field-unspellable",
+                            "Carve source cannot spell a line feed in an attribute value".into(),
+                            format!("{path}/attrs/keyValues/{index}/1"),
+                            None,
+                        ));
+                    }
+                }
+            }
+            // C2-W-158: the fields of a node, then its slots in C2-L-011 order, so the losses stand in document order.
+            let slots: Vec<&str> = map
+                .get("type")
+                .and_then(Value::as_str)
+                .map(|t| {
+                    let mut names = vec!["title", "children", "caption"];
+                    for p in node::slot_paths(NodeKind::from_name(t)) {
+                        if let Some(first) = p.first()
+                            && !names.contains(&first.as_str())
+                        {
+                            names.push(first.as_str());
+                        }
+                    }
+                    names
+                })
+                .unwrap_or_default();
+            let mut order: Vec<(usize, &str, &mut Value)> = map
+                .iter_mut()
+                .filter(|(key, _)| key.as_str() != "attrs")
+                .map(|(key, child)| {
+                    let at = slots.iter().position(|s| s == key).map_or(0, |i| i + 1);
+                    (at, key.as_str(), child)
+                })
+                .collect();
+            order.sort_by_key(|(at, _, _)| *at);
+            for (_, key, child) in order {
+                replace_attribute_lines(
+                    child,
+                    &format!("{path}/{}", key.replace('~', "~0").replace('/', "~1")),
+                    losses,
+                );
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter_mut().enumerate() {
+                replace_attribute_lines(item, &format!("{path}/{index}"), losses);
+            }
+        }
+        _ => {}
+    }
+}

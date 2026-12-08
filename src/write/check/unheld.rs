@@ -1,0 +1,615 @@
+//! The written text map, unheld openers and the line visits that escape them.
+
+use super::super::node::{N, caption, children, has, id, is_break, is_inline_parent, span, text};
+use super::super::state::{PLACE_COLUMNS, Writer};
+use super::{
+    Check, Chunk, closing_mark, compare_block, escape_at, escape_line_start, exhausted,
+    missing_block, opener_offsets, opener_shift, reads_into_closer, refs, run_offset, text_at,
+};
+use crate::ast::NodeKind;
+use crate::hash::AddrSet;
+use crate::view::{Arr, V};
+use crate::write::node::kind;
+use std::collections::{HashMap, HashSet};
+
+/// A text of the tree as written in a paragraph: its node, the node holding it, and the byte range of its spelling
+/// in the paragraph's content.
+pub(super) struct WrittenText<'t> {
+    node: N<'t>,
+    owner: N<'t>,
+    start: usize,
+    end: usize,
+}
+
+/// Where the tree's inline nodes stand in the written content of a paragraph.
+#[derive(Default)]
+pub(super) struct WrittenMap<'t> {
+    texts: Vec<WrittenText<'t>>,
+    /// The type and content offset of each other inline node.
+    held: HashSet<(NodeKind, usize)>,
+    /// The content span of each mapped node, by id.
+    spans: HashMap<usize, (usize, usize)>,
+}
+
+/// Nesting past this depth is not mapped: each level writes its subtree again.
+pub(super) const MAP_DEPTH: usize = 64;
+
+pub(super) fn map_written<'t>(
+    w: &mut Writer<'t>,
+    owner: N<'t>,
+    nodes: &[N<'t>],
+    content: &str,
+    (from, to): (usize, usize),
+    (flags, depth): (u32, usize),
+    out: &mut WrittenMap<'t>,
+) {
+    let mut at = from;
+    for &n in nodes {
+        let spelled = super::super::inline::write_inline(w, n, flags);
+        if spelled.is_empty() {
+            continue;
+        }
+        let Some(start) = content
+            .get(at..to)
+            .and_then(|rest| rest.find(spelled.as_str()))
+            .map(|p| p + at)
+        else {
+            return;
+        };
+        let end = start + spelled.len();
+        at = end;
+        out.spans.insert(id(n), (start, end));
+        match kind(n) {
+            NodeKind::Text => out.texts.push(WrittenText {
+                node: n,
+                owner,
+                start,
+                end,
+            }),
+            NodeKind::SoftBreak | NodeKind::HardBreak => {}
+            t => {
+                out.held.insert((t, start));
+                if depth < MAP_DEPTH && is_inline_parent(n) {
+                    let kids = refs(children(n));
+                    map_written(w, n, &kids, content, (start, end), (flags, depth + 1), out);
+                }
+            }
+        }
+    }
+}
+
+/// The byte of the value of `t` that its spelling holds at content offset `at`, where it is one; a backslash the
+/// writer added is none.
+pub(super) fn value_offset(content: &str, t: &WrittenText<'_>, at: usize) -> Option<usize> {
+    let value = text(t.node).as_bytes();
+    let spelled = content.as_bytes().get(t.start..t.end)?;
+    let (mut vi, mut si) = (0, 0);
+    while si < spelled.len() && vi < value.len() {
+        if spelled.get(si) == value.get(vi) {
+            if t.start + si == at {
+                return Some(vi);
+            }
+            vi += 1;
+        }
+        si += 1;
+    }
+    None
+}
+
+/// Reports the openers `unheld` of an earlier comparison of the same round in `c`.
+pub(super) fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+    let (Some(source), Some((start, _))) = (c.source.clone(), span(a)) else {
+        return;
+    };
+    let content = super::super::inline::write_content(w, &refs(children(e)), c.flags);
+    let Some(lines) = content_lines(&source, start, &content) else {
+        return;
+    };
+    let mut map = WrittenMap::default();
+    let kids = refs(children(e));
+    map_written(
+        w,
+        e,
+        &kids,
+        &content,
+        (0, content.len()),
+        (c.flags, 0),
+        &mut map,
+    );
+    let mut pending: Vec<V<'_>> = children(a).iter().collect();
+    pending.reverse();
+    while let Some(node) = pending.pop() {
+        pending.extend(children(node).iter().collect::<Vec<_>>().into_iter().rev());
+        if let Some((x, offset)) = unheld_opener(&map, &lines, &content, node, 0)
+            && !reads_into_closer(x.owner, x.node, offset)
+            && escape_at(w, c, x.node, offset)
+        {
+            c.constructs.push((x.node, offset));
+            c.unheld.push((x.node, offset));
+        }
+    }
+}
+
+/// Each line of the written `content` of a paragraph behind the prefix its line of `source` holds, from the
+/// paragraph's `start`: (content offset, source offset). `None` where a line is not there.
+pub(super) fn content_lines(
+    source: &str,
+    start: usize,
+    content: &str,
+) -> Option<Vec<(usize, usize)>> {
+    let mut lines = Vec::new();
+    let mut line_start = source
+        .get(..start)
+        .and_then(|b| b.rfind('\n'))
+        .map_or(0, |p| p + 1);
+    let mut content_at = 0;
+    for part in content.split('\n') {
+        let line_end = source
+            .get(line_start..)
+            .and_then(|r| r.find('\n'))
+            .map_or(source.len(), |p| p + line_start);
+        let line = source.get(line_start..line_end)?;
+        let part_start = if line.ends_with(part) {
+            line_end - part.len()
+        } else {
+            // A table cell's content stops before the rest of its row.
+            let from = line_start.max(start);
+            if content_at != 0 || from > line_end {
+                return None;
+            }
+            from + source.get(from..line_end)?.find(part)?
+        };
+        lines.push((content_at, part_start));
+        content_at += part.len() + 1;
+        line_start = line_end + 1;
+    }
+    Some(lines)
+}
+
+/// The content offset of source offset `at`, where a line of [`content_lines`] holds it.
+pub(super) fn to_content(lines: &[(usize, usize)], content: &str, at: usize) -> Option<usize> {
+    let k = lines.partition_point(|&(_, s)| s <= at).checked_sub(1)?;
+    let &(c_at, s_at) = lines.get(k)?;
+    let next = lines
+        .get(k + 1)
+        .map_or(content.len(), |&(n, _)| n.saturating_sub(1));
+    let off = c_at + (at - s_at);
+    (off < next.max(c_at + 1)).then_some(off)
+}
+
+/// The tree text and value offset of the opener of the parse node `node`, where it opens at or behind `behind` on a
+/// text the round wrote and the tree holds no node of its type there.
+pub(super) fn unheld_opener<'m, 't>(
+    map: &'m WrittenMap<'t>,
+    lines: &[(usize, usize)],
+    content: &str,
+    node: V<'_>,
+    behind: usize,
+) -> Option<(&'m WrittenText<'t>, usize)> {
+    let t = kind(node);
+    if matches!(t, NodeKind::Text | NodeKind::SoftBreak) {
+        return None;
+    }
+    let at = span(node)
+        .and_then(|(s, _)| to_content(lines, content, s))
+        .filter(|&at| at >= behind && !map.held.contains(&(t, at)))?;
+    let owner_of = |at: usize| {
+        let k = map
+            .texts
+            .partition_point(|x| x.start <= at)
+            .checked_sub(1)?;
+        let x = map.texts.get(k).filter(|x| at < x.end)?;
+        Some((x, value_offset(content, x, at)?))
+    };
+    let shift = opener_shift(node);
+    owner_of(at + shift).or_else(|| (shift > 0).then(|| owner_of(at)).flatten())
+}
+
+pub(super) fn read_starts(
+    node: V<'_>,
+    offset: i64,
+    paragraphs: &mut AddrSet<usize>,
+    lines: &mut AddrSet<i64>,
+    first_div_line: &mut Option<i64>,
+) {
+    for block in children(node) {
+        if let (Some(line), Some(col)) = (
+            super::super::node::pos_field(block, "startLine"),
+            super::super::node::pos_field(block, "startColumn"),
+        ) {
+            // A paragraph created under a div can begin at an attachment marker
+            // after earlier fence repairs. That marker still needs its own
+            // line escape when the surrounding div is rewritten (CC-1565).
+            let attached_paragraph = kind(block) == NodeKind::Paragraph
+                && first_div_line.is_some()
+                && children(block).first().is_some_and(|n| {
+                    kind(n) == NodeKind::Text && text(n).trim_end_matches([' ', '\t']) == "+"
+                });
+            if kind(block) != NodeKind::Paragraph || attached_paragraph {
+                lines.insert(line - offset);
+            }
+            if kind(block) == NodeKind::Div {
+                *first_div_line =
+                    Some(first_div_line.map_or(line - offset, |first| first.min(line - offset)));
+            }
+            if kind(block) == NodeKind::Paragraph
+                && let (Ok(l), Ok(cc)) = (usize::try_from(line - offset), usize::try_from(col - 1))
+            {
+                paragraphs.insert(l * PLACE_COLUMNS + cc);
+            }
+        }
+        if !is_inline_parent(block) {
+            read_starts(block, offset, paragraphs, lines, first_div_line);
+        }
+        if let Some(cap) = caption(block) {
+            read_starts(cap, offset, paragraphs, lines, first_div_line);
+        }
+    }
+}
+
+/// The text of the run of text nodes starting at `nodes[from]`: one source line may be split over several.
+pub(super) fn run_text<'a>(nodes: &[V<'a>], from: usize) -> std::borrow::Cow<'a, str> {
+    let Some(first) = text_at(nodes, from) else {
+        return "".into();
+    };
+    if text_at(nodes, from + 1).is_none() {
+        return text(first).into();
+    }
+    let mut k = from;
+    let mut joined = String::new();
+    while let Some(n) = text_at(nodes, k) {
+        joined.push_str(text(n));
+        k += 1;
+    }
+    joined.into()
+}
+
+/// Escapes the block opener of the text run at `nodes[from]`, best offset first (C2-W-090, C2-W-092).
+pub(super) fn escape_run_opener<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    nodes: &[N<'t>],
+    from: usize,
+) -> bool {
+    escape_run_opener_at(w, c, nodes, from).is_some()
+}
+
+/// [`escape_run_opener`], giving the offset in the run that took the backslash.
+pub(super) fn escape_run_opener_at<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    nodes: &[N<'t>],
+    from: usize,
+) -> Option<usize> {
+    opener_offsets(&run_text(nodes, from))
+        .into_iter()
+        .find(|&at| run_offset(nodes, from, at).is_some_and(|(n, k)| escape_at(w, c, n, k)))
+}
+
+/// C2-W-088: "A block opener behind the marker of another block on the same line ... take[s] its own escape and
+/// give[s] no kind." Each block the parse of the line starts behind `mark` takes a backslash at the character
+/// C2-W-090 escapes: the delimiter of an alphanumeric marker, the second hyphen of a hyphen run.
+pub(super) fn escape_nested_openers<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    nodes: &[N<'t>],
+    from: usize,
+    mark: usize,
+) {
+    if exhausted(w) {
+        return;
+    }
+    let run = run_text(nodes, from);
+    let line = run.split('\n').next().unwrap_or("");
+    if line.len() <= mark + 1 {
+        return;
+    }
+    let mut source = line.to_string();
+    if line.len() == run.len() {
+        let mut k = from;
+        while text_at(nodes, k).is_some() {
+            k += 1;
+        }
+        rest_of_line(nodes.get(k..).unwrap_or(&[]), &mut source);
+    }
+    source.push('\n');
+    // A description marker opens its block only behind a term, as in the document the bare parse read.
+    let context = if line.as_bytes().get(mark) == Some(&b':') {
+        ":: x\n"
+    } else {
+        ""
+    };
+    let chunk = Chunk::new(format!("{context}{source}"));
+    let mut starts = Vec::new();
+    block_starts(chunk.read(w, None), context.len() + line.len(), &mut starts);
+    let b = line.as_bytes();
+    for start in starts {
+        let Some(start) = start.checked_sub(context.len()) else {
+            continue;
+        };
+        if start <= mark {
+            continue;
+        }
+        let mut at = start;
+        if b.get(at).is_some_and(u8::is_ascii_alphanumeric) {
+            while b.get(at).is_some_and(|x| !x.is_ascii_punctuation()) {
+                at += 1;
+            }
+        } else if line.get(at..).is_some_and(|r| r.starts_with("--")) {
+            at += 1;
+        }
+        if let Some((n, k)) = run_offset(nodes, from, at)
+            && escape_at(w, c, n, k)
+        {
+            c.own_escapes.insert((id(n), k));
+        }
+    }
+}
+
+/// The rest of a line behind its first text run, as far as the line test needs it (C2-B-118, C2-B-166): a verbatim
+/// node by its spelling, a paired span by its mark and text, another node by a letter. A node it cannot tell ends the
+/// rest with a letter.
+pub(super) fn rest_of_line(nodes: &[N<'_>], out: &mut String) {
+    for &n in nodes {
+        if is_break(Some(n)) {
+            return;
+        }
+        if kind(n) == NodeKind::Text {
+            match text(n).split_once('\n') {
+                Some((head, _)) => return out.push_str(head),
+                None => out.push_str(text(n)),
+            }
+            continue;
+        }
+        if !spell_on_line(n, out) {
+            out.push('x');
+            return;
+        }
+    }
+}
+
+/// Attributes follow a node, so they cannot make a fence behind it valid; they are left out.
+pub(super) fn spell_on_line(n: N<'_>, out: &mut String) -> bool {
+    let code = || {
+        n.get("value")
+            .and_then(V::as_str)
+            .map(super::super::inline::code_span)
+    };
+    match kind(n) {
+        NodeKind::Code => code().is_some_and(|c| {
+            out.push_str(&c);
+            true
+        }),
+        NodeKind::Math => code().is_some_and(|c| {
+            out.push_str(if super::super::node::flag(n, "display") {
+                "$$"
+            } else {
+                "$"
+            });
+            out.push_str(&c);
+            true
+        }),
+        NodeKind::LiteralInline => code().is_some_and(|c| {
+            out.push('!');
+            out.push_str(&c);
+            true
+        }),
+        t if t != NodeKind::Link
+            && t != NodeKind::Span
+            && closing_mark(t).is_some_and(|m| m != b']') =>
+        {
+            let Some(m) = closing_mark(t) else {
+                return false;
+            };
+            out.push(char::from(m));
+            let start = out.len();
+            if !span_text(n, out) {
+                out.truncate(start);
+                return false;
+            }
+            if let Some(head) = out.get(start..).and_then(|inner| inner.find('\n')) {
+                out.truncate(start + head);
+                return true;
+            }
+            out.push('x');
+            true
+        }
+        _ => {
+            !holds_tick(n) && {
+                out.push('x');
+                true
+            }
+        }
+    }
+}
+
+/// The text a paired span holds, a break as a line feed and other markup as `x`; false where a verbatim node or a
+/// node holding a backtick stands in it.
+pub(super) fn span_text(n: N<'_>, out: &mut String) -> bool {
+    for &child in &refs(children(n)) {
+        match kind(child) {
+            NodeKind::Text => out.push_str(text(child)),
+            NodeKind::SoftBreak | NodeKind::HardBreak => out.push('\n'),
+            NodeKind::Code | NodeKind::Math | NodeKind::LiteralInline | NodeKind::RawInline => {
+                return false;
+            }
+            _ if has(child, "children") => {
+                if !span_text(child, out) {
+                    return false;
+                }
+            }
+            _ if holds_tick(child) => return false,
+            _ => out.push('x'),
+        }
+    }
+    true
+}
+
+pub(super) fn holds_tick(n: N<'_>) -> bool {
+    let mut tick = false;
+    n.each(&mut |_, v| {
+        tick = tick || v.as_str().is_some_and(|s| s.contains('`'));
+    });
+    tick || refs(children(n)).iter().any(|&c| holds_tick(c))
+}
+
+/// The offsets below `len` where a block of `node` other than a paragraph starts.
+pub(super) fn block_starts(node: V<'_>, len: usize, starts: &mut Vec<usize>) {
+    for block in children(node) {
+        let Some((start, _)) = span(block).filter(|&(start, _)| start < len) else {
+            continue;
+        };
+        if kind(block) != NodeKind::Paragraph {
+            starts.push(start);
+        }
+        // C2-W-088: a row has the line kind `|`; its cells open no block of their own.
+        if !is_inline_parent(block) && kind(block) != NodeKind::Table {
+            block_starts(block, len, starts);
+        }
+    }
+}
+
+pub(super) fn has_opener_shape(nodes: &[V<'_>], from: usize) -> bool {
+    let Some(n) = nodes.get(from) else {
+        return false;
+    };
+    if kind(n) != NodeKind::Text {
+        return true;
+    }
+    let v = run_text(nodes, from);
+    let v = v.as_ref();
+    match v.as_bytes().first() {
+        None => false,
+        Some(b) => !b.is_ascii_alphanumeric() || opener_offsets(v).len() > 1,
+    }
+}
+
+/// Whether an escape was already asked in the text run at `nodes[from]`.
+pub(super) fn is_pending(c: &Check<'_>, nodes: &[V<'_>], from: usize) -> bool {
+    let mut k = from;
+    while let Some(n) = text_at(nodes, k) {
+        if c.marks.contains_key(&id(n)) {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+pub(super) fn visit_lines<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    nodes: &[N<'t>],
+    line: &mut i64,
+    lines: &AddrSet<i64>,
+    first_div_line: Option<i64>,
+    owner: N<'t>,
+) {
+    for (at, &node) in nodes.iter().enumerate() {
+        if has(node, "children") {
+            visit_lines(
+                w,
+                c,
+                &refs(children(node)),
+                line,
+                lines,
+                first_div_line,
+                owner,
+            );
+        }
+        if !is_break(Some(node)) {
+            continue;
+        }
+        *line += 1;
+        let later_div_fence = first_div_line.is_some_and(|first| *line >= first)
+            && nodes
+                .get(at + 1)
+                .is_some_and(|n| kind(*n) == NodeKind::Text && text(*n).starts_with(":::"));
+        if (lines.contains(line) || later_div_fence)
+            && has_opener_shape(nodes, at + 1)
+            && !is_pending(c, nodes, at + 1)
+        {
+            escape_line_start(w, c, nodes, at + 1, owner);
+        }
+    }
+}
+
+pub(super) fn escape_opener_lines<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    place: usize,
+    paragraphs: &AddrSet<usize>,
+    lines: &AddrSet<i64>,
+    first_div_line: Option<i64>,
+) {
+    let top = refs(children(e));
+    if !paragraphs.contains(&place) && has_opener_shape(&top, 0) && !is_pending(c, &top, 0) {
+        escape_line_start(w, c, &top, 0, e);
+    }
+    let mut line = i64::try_from(place / PLACE_COLUMNS).unwrap_or(0);
+    visit_lines(w, c, &top, &mut line, lines, first_div_line, e);
+}
+
+/// After a block read back as another block, finds the other lines of the group that opened a block (C2-W-092).
+pub fn escape_openers<'t>(w: &Writer<'t>, c: &mut Check<'t>, parsed: V<'_>, offset: i64) {
+    if !c.misaligned {
+        return;
+    }
+    let mut paragraphs = AddrSet::default();
+    let mut lines = AddrSet::default();
+    let mut first_div_line = None;
+    read_starts(
+        parsed,
+        offset,
+        &mut paragraphs,
+        &mut lines,
+        &mut first_div_line,
+    );
+    for &(node, place) in &w.starts.clone() {
+        if !has(node, "attrs") && !has(node, "lang") {
+            escape_opener_lines(w, c, node, place, &paragraphs, &lines, first_div_line);
+        }
+    }
+}
+
+/// Whether `e` was reported lost, or its inlines hold a lost soft break whose blank line split it (C2-W-124).
+/// No spelling repairs either, and the loss is already reported at the node.
+pub(super) fn lost_or_split(w: &Writer<'_>, e: V<'_>) -> bool {
+    w.is_lost(e) || holds_lost_break(w, e)
+}
+
+pub(super) fn holds_lost_break(w: &Writer<'_>, e: V<'_>) -> bool {
+    super::super::node::is_inline_parent(e)
+        && children(e)
+            .iter()
+            .any(|n| (kind(n) == NodeKind::SoftBreak && w.is_lost(n)) || holds_lost_break(w, n))
+}
+
+/// Compares the blocks `es` of `owner`, as they were written, with their parse `as_`.
+pub fn compare_blocks<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: Arr<'t>,
+    as_: Arr<'_>,
+    owner: N<'t>,
+) {
+    let before = c.changes();
+    for (e, a) in es.iter().zip(as_) {
+        if !compare_block(w, c, e, a) {
+            return;
+        }
+    }
+    if es.len() == as_.len() || c.changes() > before || es.iter().any(|e| lost_or_split(w, e)) {
+        return;
+    }
+    c.misaligned = true;
+    let missing = es.get(as_.len());
+    if let (true, Some(m)) = (kind(owner) == NodeKind::LineBlock, missing) {
+        escape_line_start(w, c, &refs(children(m)), 0, m);
+    } else if let (true, Some(m)) = (es.len() > as_.len(), missing) {
+        missing_block(w, c, m);
+    } else {
+        c.losses.push((owner, None));
+    }
+}

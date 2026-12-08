@@ -1,0 +1,363 @@
+//! Matching read-back text and nodes against the written ones.
+
+use super::super::inline::{spelled_end, write_inlines};
+use super::super::node::{N, has, id, result_fields, s, same_type, span, text};
+use super::super::state::Writer;
+use super::{
+    Check, Cursor, SPAN_TYPES, after_text_node, compare_inline, construct_start, differing_field,
+    ended_early, escape_at, escape_opener, is_compared, is_escaped, is_extension_name_char, mark,
+    match_characters, opener_shift, parse_ends_in_text, reads_into_closer, repair_comment_closer,
+    repairs_inside, respell, same_value, text_at,
+};
+use crate::ast::NodeKind;
+use crate::view::{Arr, V};
+use crate::write::node::kind;
+
+/// Whether the text `a` holds the spelling of `e` from `offset` on: `e` did not form, and the content around it did
+/// not end there.
+pub(super) fn holds_spelling<'t>(
+    w: &mut Writer<'t>,
+    c: &Check<'t>,
+    e: N<'t>,
+    a: Option<V<'_>>,
+    offset: usize,
+) -> bool {
+    let Some(a) = a.filter(|a| kind(*a) == NodeKind::Text) else {
+        return false;
+    };
+    let written = write_inlines(w, &[e], c.flags);
+    let mut spelled = String::with_capacity(written.len());
+    let mut chars = written.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => spelled.push(chars.next().unwrap_or('\\')),
+            _ => spelled.push(ch),
+        }
+    }
+    text(a)
+        .get(offset..)
+        .is_some_and(|rest| rest.starts_with(spelled.as_str()))
+}
+
+pub(super) fn match_text<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    es: &[N<'t>],
+    as_: Arr<'_>,
+    at: &mut Cursor,
+    owner: N<'t>,
+) -> bool {
+    let Some(a) = as_.get(at.j) else {
+        return parse_ends_in_text(w, c, es, at, owner);
+    };
+    // A repair inside the preceding bracketed node can change the parse of
+    // this follower, including whether it appears to open a construct.
+    if at.vi == 0
+        && at.aj == 0
+        && at
+            .i
+            .checked_sub(1)
+            .and_then(|i| es.get(i))
+            .is_some_and(|prev| {
+                matches!(
+                    kind(*prev),
+                    NodeKind::InlineFootnote
+                        | NodeKind::InlineExtension
+                        | NodeKind::Span
+                        | NodeKind::Link
+                ) && repairs_inside(c, *prev)
+            })
+    {
+        return false;
+    }
+    if kind(a) != NodeKind::Text {
+        return skip_construct(w, c, e, es, a, at, owner);
+    }
+    // A prior lost node does not license a later field to disappear silently.
+    if !c.losses.is_empty() {
+        for name in ["lang", "dir", "metadata", "attrs", "data"] {
+            if is_compared(c, e, result_fields(e), name)
+                && e.get(name).is_some()
+                && a.get(name).is_none()
+            {
+                c.losses.push((e, Some(String::new())));
+                break;
+            }
+        }
+    }
+    if !match_characters(w, c, e, a, at, es, owner) {
+        return false;
+    }
+    at.vi < text(e).len() || after_text_node(w, c, es, as_, at, owner)
+}
+
+pub(super) fn step_over<'t>(
+    w: &mut Writer<'t>,
+    c: &Check<'t>,
+    es: &[N<'t>],
+    as_: Arr<'_>,
+    at: &mut Cursor,
+) -> bool {
+    let Some(&e) = es.get(at.i) else { return false };
+    let spelled = write_inlines(w, &[e], c.flags);
+    let Some(a) = as_.get(at.j).filter(|a| kind(a) == NodeKind::Text) else {
+        return false;
+    };
+    if spelled.contains('\\')
+        || !text(a)
+            .get(at.aj..)
+            .is_some_and(|r| r.starts_with(spelled.as_str()))
+    {
+        return false;
+    }
+    at.aj += spelled.len();
+    if at.aj == text(a).len() {
+        at.j += 1;
+        at.aj = 0;
+    }
+    at.i += 1;
+    true
+}
+
+pub(super) fn comparison_behind_quote(
+    prior: Option<V<'_>>,
+    before: Option<V<'_>>,
+    t: V<'_>,
+    at: usize,
+    parsed: V<'_>,
+) -> bool {
+    let neighbor = prior
+        .filter(|p| kind(p) == NodeKind::Text)
+        .and_then(|p| text(p).as_bytes().last().copied());
+    let b = text(t).as_bytes();
+    before.is_some_and(|x| {
+        kind(x) == NodeKind::SmartPunctuation
+            && matches!(
+                s(x, "kind"),
+                Some("right_single_quote" | "right_double_quote")
+            )
+    }) && matches!(neighbor, Some(b'/' | b'-'))
+        && kind(parsed) == NodeKind::SmartPunctuation
+        && matches!(
+            s(parsed, "kind"),
+            Some("not_equal" | "less_than_or_equal" | "greater_than_or_equal")
+        )
+        && b.get(at).is_some_and(|x| b"!<>".contains(x))
+        && b.get(at + 1) == Some(&b'=')
+}
+
+pub(super) fn skip_construct<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    es: &[N<'t>],
+    a: V<'_>,
+    at: &mut Cursor,
+    owner: N<'t>,
+) -> bool {
+    // C2-W-125: behind a content that ended early, the parse can open a construct on the markup of the tree.
+    if c.cut {
+        return false;
+    }
+    let prior = at.i.checked_sub(2).and_then(|p| es.get(p)).copied();
+    let before = at.i.checked_sub(1).and_then(|p| es.get(p)).copied();
+    let quoted = comparison_behind_quote(prior, before, e, at.vi, a);
+    let placed = c.escapes.len();
+    if quoted {
+        escape_at(w, c, e, at.vi + 1);
+    } else {
+        escape_opener(w, c, e, es, at.i, at.vi, a);
+        let read_on: Vec<(usize, usize)> = c
+            .escapes
+            .get(placed..)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|&&(n, k)| reads_into_closer(owner, n, k))
+            .map(|&(n, k)| (id(n), k))
+            .collect();
+        // As in `escape_reading_brace`, the parse behind the read-on content is not compared.
+        c.cut |= !read_on.is_empty();
+        c.closers.extend(read_on.iter().copied());
+        c.read_on.extend(read_on);
+    }
+    let placed = c.escapes.get(placed..).unwrap_or(&[]).to_vec();
+    c.constructs.extend(placed);
+    let Some((start, end)) = span(a) else {
+        return false;
+    };
+    let from = construct_start(e, es, at, a, owner);
+    let spelled = spelled_end(w, e, from, end - start, c.flags);
+    if !quoted {
+        record_capped(c, e, at.vi, spelled, opener_shift(a));
+    }
+    let Some(stop) = spelled else {
+        return false;
+    };
+    at.vi = stop;
+    at.j += 1;
+    if at.vi == text(e).len() {
+        at.i += 1;
+        at.vi = 0;
+    }
+    true
+}
+
+/// C2-I-118: a `[` construct the parse read over text, recorded with the end of the construct in the text
+/// (the end of the text where it runs past it) for [`escape_capped_run`].
+pub(super) fn record_capped<'t>(
+    c: &mut Check<'t>,
+    e: N<'t>,
+    from: usize,
+    end: Option<usize>,
+    shift: usize,
+) {
+    let b = text(e).as_bytes();
+    let mut at = from;
+    while matches!(b.get(at), Some(b' ' | b'\t')) {
+        at += 1;
+    }
+    at += shift;
+    let marked = c.marks.get(&id(e)).and_then(|m| m.get(&at)) == Some(&true);
+    if b.get(at) == Some(&b'[') && marked {
+        c.capped.push((e, at, end.unwrap_or(b.len())));
+    }
+}
+
+/// C2-I-118: past the depth cap the reader pushes no more openers and reads the brackets behind them as text, so
+/// a construct opens on the last bracket it pushed. Its escape frees one entry and the next round reads the same
+/// construct one bracket later. Where the escape of such an opener is all a round asks, the escapes of every bare
+/// `[` of the text up to the end of the construct are placed at once, returned in the order the rounds would place
+/// them; the rounds' end trims them back (`trim_capped_runs`).
+pub(super) fn reads_on(node: V<'_>, next: V<'_>) -> bool {
+    if has(node, "attrs") {
+        return false;
+    }
+    if matches!(kind(node), NodeKind::Link | NodeKind::Image) {
+        return s(node, "refForm") == Some("shortcut") && text(next).starts_with(['(', '[']);
+    }
+    matches!(kind(node), NodeKind::Mention | NodeKind::Tag)
+        || (SPAN_TYPES.contains(&kind(node)) && text(next).starts_with('`'))
+}
+
+pub(super) fn move_sigil_escape<'t>(w: &Writer<'t>, c: &mut Check<'t>, next: N<'t>) -> bool {
+    let b = text(next).as_bytes();
+    if b.first() != Some(&b':') || !is_escaped(w, c, next, 0) {
+        return false;
+    }
+    let mut bracket = 1;
+    while b.get(bracket).is_some_and(|&x| is_extension_name_char(x)) {
+        bracket += 1;
+    }
+    if bracket == 1 || b.get(bracket) != Some(&b'[') || is_escaped(w, c, next, bracket) {
+        return false;
+    }
+    c.retracted.push((next, 0));
+    mark(c, next, 0, false);
+    escape_at(w, c, next, bracket)
+}
+
+pub(super) fn escape_comparison<'t>(w: &Writer<'t>, c: &mut Check<'t>, next: N<'t>) -> bool {
+    let b = text(next).as_bytes();
+    b.len() >= 2
+        && b.first().is_some_and(|x| b"!<>".contains(x))
+        && b.get(1) == Some(&b'=')
+        && escape_at(w, c, next, 1)
+}
+
+pub(super) fn reads_neighbor<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    es: &[N<'t>],
+    i: usize,
+    a: V<'_>,
+) -> bool {
+    let next = text_at(es, i + 1);
+    if let Some(n) = next {
+        let differ = match e.get("attrs") {
+            Some(v) => !same_value(v, a.get("attrs")),
+            None => a.get("attrs").is_some(),
+        };
+        if differ && text(n).starts_with('{') {
+            return escape_at(w, c, n, 0);
+        }
+        if reads_on(e, n) && differing_field(w, c, e, a).is_some() {
+            return escape_lengthener(w, c, n);
+        }
+    }
+    if kind(e) != NodeKind::SmartPunctuation
+        || kind(a) != NodeKind::SmartPunctuation
+        || (s(e, "kind") == s(a, "kind") && s(e, "source") == s(a, "source"))
+    {
+        return false;
+    }
+    if let Some(n) = next
+        && (move_sigil_escape(w, c, n) || escape_comparison(w, c, n) || escape_at(w, c, n, 0))
+    {
+        return true;
+    }
+    let before = i.checked_sub(1).and_then(|p| text_at(es, p));
+    before.is_some_and(|b| escape_at(w, c, b, text(b).len().saturating_sub(1)))
+}
+
+/// C2-W-125 case six: the backslash of a character that lengthens the node before it gives no kind (C2-W-088).
+pub(super) fn escape_lengthener<'t>(w: &Writer<'t>, c: &mut Check<'t>, n: N<'t>) -> bool {
+    let placed = escape_at(w, c, n, 0);
+    if placed {
+        c.own_escapes.insert((id(n), 0));
+    }
+    placed
+}
+
+pub(super) fn is_lost_code(w: &Writer<'_>, node: Option<V<'_>>) -> bool {
+    node.is_some_and(|n| kind(n) == NodeKind::Code && w.is_lost(n))
+}
+
+pub(super) fn match_node<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    es: &[N<'t>],
+    as_: Arr<'_>,
+    at: &mut Cursor,
+    owner: N<'t>,
+) -> bool {
+    let Some(a) = as_.get(at.j) else {
+        ended_early(w, c, es, at.i, owner);
+        return false;
+    };
+    if !same_type(a, e) || at.aj > 0 {
+        // C2-W-125: behind a content that ended early the parse reads its neighbors otherwise, which no respelling repairs.
+        if c.cut {
+            return false;
+        }
+        if w.is_lost(e) {
+            return step_over(w, c, es, as_, at);
+        }
+        let losses = c.losses.len();
+        if respell(w, c, es, at.i) {
+            return step_over(w, c, es, as_, at);
+        }
+        // A confirmed loss may still be followed by another node in the same parsed text.
+        return c.losses.len() > losses && step_over(w, c, es, as_, at);
+    }
+    if is_lost_code(w, es.get(at.i + 1).copied()) {
+        at.i += 1;
+        while is_lost_code(w, es.get(at.i).copied()) {
+            at.i += 1;
+        }
+        at.j += 1;
+        return true;
+    }
+    if reads_neighbor(w, c, e, es, at.i, a) {
+        return false;
+    }
+    repair_comment_closer(w, c, es, at.i, e, a);
+    let outer = std::mem::take(&mut c.cut);
+    compare_inline(w, c, e, a);
+    c.cut |= outer;
+    at.i += 1;
+    at.j += 1;
+    true
+}
