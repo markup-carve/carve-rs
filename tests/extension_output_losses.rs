@@ -156,3 +156,45 @@ fn repeated_classes_are_written_once() {
     );
     assert_eq!(r.html, "<div class=\"a b\"></div>");
 }
+
+#[test]
+fn content_indented_past_the_output_bound_fails_the_check() {
+    let output = Output::from_value(&json!({"type": "content", "block": true,
+        "depth": 18_446_744_073_709_551_615_u64,
+        "nodes": [{"type": "paragraph", "children": [{"type": "text", "value": "x"}]}]}))
+    .unwrap();
+    struct Deep(Output);
+    impl Renderer for Deep {
+        fn render(
+            &self,
+            _: &api::ast::ArenaNode<'_>,
+            _: &RenderContext<'_>,
+        ) -> Result<Output, Error> {
+            Ok(self.0.clone())
+        }
+    }
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.wrap", "1"))
+            .with_renderer(Channel::Interactive, Deep(output)),
+    )
+    .unwrap();
+    let tree = api::decode_tree(
+        &json!({"type": "document", "astVersion": "3.0",
+            "extensions": [{"name": "ex.wrap", "version": "1", "required": false, "slots": []}],
+            "children": [{"type": "block_extension", "name": "ex.wrap", "version": "1",
+                "children": [], "fallback": [{"type": "paragraph",
+                    "children": [{"type": "text", "value": "f"}]}]}]})
+        .to_string(),
+    )
+    .unwrap();
+    let r = host
+        .render_tree_with_diagnostics(&tree, &Options::default())
+        .unwrap();
+    assert_eq!(r.html, "<p>f</p>");
+    assert!(
+        r.diagnostics
+            .iter()
+            .any(|d| d.code == "extension-renderer-failed")
+    );
+}

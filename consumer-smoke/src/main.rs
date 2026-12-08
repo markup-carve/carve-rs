@@ -84,7 +84,7 @@ fn main() -> Result<(), Error> {
         );
     }
     let mut tabs = Carve::new();
-    tabs.enable_standard("carve.tabs", true)?;
+    tabs.enable_standard("carve.tabs", &api::StandardOptions::new().with_renderer(true))?;
     assert!(
         tabs.render(":::: tabs\n::: tab \"A\"\nx\n:::\n::::\n", &o)?
             .starts_with("<div class=\"tabs\"")

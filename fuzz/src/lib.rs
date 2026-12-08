@@ -91,7 +91,10 @@ pub fn extension_host(renderers: bool) -> carve::api::Carve {
     use carve::api::extensions;
     let mut carve = carve::api::Carve::new();
     for name in STANDARD {
-        let _ = carve.enable_standard(name, renderers);
+        let _ = carve.enable_standard(
+            name,
+            &carve::api::StandardOptions::new().with_renderer(renderers),
+        );
     }
     for bundle in [
         extensions::glossary(),

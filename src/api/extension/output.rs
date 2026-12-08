@@ -402,6 +402,10 @@ fn check_element(element: &Element, depth: usize, trusted_raw: bool) -> Result<(
 }
 
 fn check_content(content: &Content) -> Result<(), String> {
+    // Each level indents every line by two spaces; past the output bound it is no layout.
+    if content.depth.is_some_and(|depth| depth > MAX_OUTPUT_DEPTH) {
+        return Err(format!("content indented deeper than {MAX_OUTPUT_DEPTH}"));
+    }
     let role = if content.block {
         crate::api::info::BLOCK_TYPES
     } else {
