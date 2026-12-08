@@ -1,0 +1,411 @@
+//! Markdown and GFM to HTML through comrak, with the source recovery and node
+//! rewrites the import needs.
+
+use super::super::Error;
+use super::{
+    Destinations, Math, Sink, abbreviations, alert, alert_eligible, assess, caret_images,
+    control_url, dialect, drop_repeated_notes, enclosing, escape, flatten_nested_links,
+    gfm_directives, keep_image_notes, label_fold, lazy_html, lf_endings, list_cap, mapped_shields,
+    mark_tight, markdown_body_options, node_id, note_definition_labels, numeric_refs,
+    orphan_thematic, paired_abbreviation_tags, placeholder, read_document, recovery,
+    reference_tasks, rewrite_math, scope_task, semantic_tags, split_frontmatter, tabbed_break,
+    title_positions, www_hosts,
+};
+
+/// `CommonMark` has no notes, so only a definition, an autolink or an empty title
+/// changes what the reference scan restores there.
+pub(super) fn wants_reference_scan(read: &str, gfm: bool) -> bool {
+    let scan = if gfm {
+        read.contains('[')
+    } else {
+        read.contains("]:") || read.contains("\"\"") || read.contains("''") || read.contains("()")
+    };
+    scan || read.contains('<') || super::super::gfm::misread_escapes(read)
+}
+
+pub(in crate::api) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'static> {
+    let mut o = comrak::Options::default();
+    // comrak skips a leading U+FEFF before its frontmatter scan (carve#6447).
+    let start = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let toml = start.starts_with("+++\n") || start.starts_with("+++\r\n");
+    o.extension.front_matter_delimiter = Some(if toml { "+++" } else { "---" }.into());
+    o.render.r#unsafe = true;
+    o.extension.block_directive = gfm_directives::has_named_opener(input);
+    if gfm {
+        o.extension.table = true;
+        o.extension.strikethrough = true;
+        o.extension.tasklist = true;
+        o.extension.footnotes = true;
+        o.extension.autolink = true;
+    }
+    o
+}
+
+/// The Markdown body after its frontmatter, which goes to `sink`, and the options to read it.
+pub(super) fn markdown_body<'i>(
+    input: &'i str,
+    gfm: bool,
+    sink: &mut Sink,
+) -> (&'i str, comrak::Options<'static>) {
+    let Some((format, value, rest)) = split_frontmatter(input) else {
+        return (input, markdown_body_options(input, gfm));
+    };
+    sink.frontmatter = Some((format, value));
+    sink.body_line = input
+        .get(..input.len() - rest.len())
+        .map_or(0, |head| head.matches('\n').count());
+    let mut options = markdown_options(rest, gfm);
+    options.extension.front_matter_delimiter = None;
+    (rest, options)
+}
+
+/// Markdown (`CommonMark`) or GFM to HTML with comrak, the cmark-gfm port.
+pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Error> {
+    let whole = input;
+    let (input, mut options) = markdown_body(input, gfm, sink);
+    options.extension.math_dollars = sink.math == Math::On;
+    options.extension.math_code = sink.math == Math::On;
+    // The lines the frontmatter took, for the source lines of the assessments.
+    let base = whole
+        .get(..whole.len() - input.len())
+        .map_or(0, |head| lf_endings(head).matches('\n').count());
+    let input = lf_endings(input);
+    let (input, mut fences) = dialect::mask_fences(input, &mut options, sink);
+    let repair = numeric_refs::Repair::new(&input);
+    let input = repair.as_ref().map_or(input, |repair| {
+        std::borrow::Cow::Owned(repair.source().to_owned())
+    });
+    let arena = comrak::Arena::new();
+    let (mut text, mut shields) = recovered_source(&input, &options, gfm);
+    let mut reread = read_document(&arena, &text, &options, &sink.marker, gfm);
+    let lazy = lazy_html::rewrite(reread.root, &input, &options);
+    if let Some(lazy) = &lazy {
+        (text, shields) = recovered_source(lazy, &options, gfm);
+        reread = read_document(&arena, &text, &options, &sink.marker, gfm);
+    }
+    let input = text.as_ref();
+    let root = reread.root;
+    let read = reread.text.as_deref().unwrap_or(input);
+    if list_cap::too_deep(root, read, &options, gfm) {
+        return Err(Error::ImportInput {
+            message: "Foreign input exceeds the nesting limit of 200 levels".into(),
+        });
+    }
+    control_url::recover_gfm(&arena, root, read, gfm);
+    if gfm {
+        www_hosts::link(&arena, root, read);
+    }
+    let shields = mapped_shields(input, read, &shields);
+    title_positions::restore(root, read);
+    caret_images::restore(root, read);
+    flatten_nested_links(&arena, root, read);
+    drop_repeated_notes(root);
+    keep_image_notes(&arena, root, read);
+    reference_tasks(root, read, gfm);
+    if sink.abbreviations_on() && read.contains("*[") {
+        sink.abbreviations = abbreviations::evidence(root, read);
+        if reread.text.is_some() {
+            for evidence in &mut sink.abbreviations {
+                evidence.read_back(|text| reread.read_back(text));
+            }
+        }
+    }
+    let noted = if gfm {
+        uncalled_notes(&arena, root, read, &options)
+    } else {
+        None
+    };
+    if wants_reference_scan(read, gfm) {
+        sink.references = super::super::gfm::collect(root, noted, read, &shields, gfm);
+        if reread.text.is_some() {
+            sink.references.read_back(|text| reread.read_back(text));
+        }
+    }
+    if gfm {
+        let lines = assess::Lines {
+            text: read,
+            starts: std::iter::once(0)
+                .chain(read.match_indices('\n').map(|(at, _)| at + 1))
+                .collect(),
+            base,
+            math_fence: usize::MAX,
+        };
+        // The Markdown extension reports a typed --- opener as a YAML token
+        // even when its captured format is toml or json (carve#7197).
+        let frontmatter = sink.frontmatter.as_ref().map(|_| {
+            if whole
+                .strip_prefix('\u{feff}')
+                .unwrap_or(whole)
+                .starts_with("+++")
+            {
+                "toml"
+            } else {
+                "yaml"
+            }
+        });
+        sink.assessments = assess::collect(
+            noted.unwrap_or(root),
+            &lines,
+            &sink.references.assessed,
+            frontmatter,
+        );
+    }
+    let destinations = Destinations::new(&sink.marker).held(root, read);
+    let tight = transform_markdown_nodes(&arena, root, read, gfm, sink);
+    restore_numeric_evidence(sink, repair.as_ref());
+    if sink.math == Math::On {
+        rewrite_math(&arena, root, read, &options);
+    }
+    dialect::read(&arena, root, read, sink, fences.as_mut());
+    keep_alt_breaks(root);
+    gfm_directives::restore(&arena, root, read);
+    let mut out = String::new();
+    comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
+        message: e.to_string(),
+    })?;
+    let out = destinations.restore(&out);
+    let out = repair
+        .as_ref()
+        .and_then(|r| r.restore_text(&out))
+        .unwrap_or(out);
+    Ok(mark_tight(&out, &tight))
+}
+
+/// The text comrak reads and the escapes in it that shield an angle destination.
+pub(super) fn recovered_source<'t>(
+    input: &'t str,
+    options: &comrak::Options<'_>,
+    gfm: bool,
+) -> (std::borrow::Cow<'t, str>, Vec<usize>) {
+    match gfm
+        .then(|| recovery::recover_destinations(input, options))
+        .flatten()
+    {
+        Some(recovered) => (recovered.text.into(), recovered.shields),
+        None => (input.into(), Vec::new()),
+    }
+}
+
+pub(super) fn restore_numeric_evidence(sink: &mut Sink, repair: Option<&numeric_refs::Repair>) {
+    let Some(repair) = repair else { return };
+    sink.references.read_back(|text| repair.restore_text(text));
+    sink.references
+        .restore_decoded_hrefs(|text| repair.restore_text(text));
+    for evidence in &mut sink.abbreviations {
+        evidence.read_back(|text| repair.restore_text(text));
+    }
+    for (_, value) in &mut sink.raw {
+        if let Some(restored) = repair.restore_text(value) {
+            *value = restored;
+        }
+    }
+    for assessed in &mut sink.assessments {
+        assessed.read_back(|text| repair.restore_text(text));
+    }
+}
+
+/// The tree with every note definition in its place, when `root` misses one: comrak
+/// drops a note nobody calls, and with it the blocks that say where it ends.
+pub(super) fn uncalled_notes<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    read: &str,
+    options: &comrak::Options<'_>,
+) -> Option<comrak::nodes::Node<'a>> {
+    if !read.contains("[^") || !read.contains("]:") {
+        return None;
+    }
+    let present: std::collections::HashSet<String> = root
+        .descendants()
+        .filter_map(|node| match &node.data.borrow().value {
+            comrak::nodes::NodeValue::FootnoteDefinition(note) => Some(label_fold(&note.name)),
+            _ => None,
+        })
+        .collect();
+    note_definition_labels(read, root)
+        .into_iter()
+        .any(|(start, end)| !present.contains(&label_fold(&read[start..end])))
+        .then(|| {
+            let mut options = options.clone();
+            options.parse.leave_footnote_definitions = true;
+            let noted = comrak::parse_document(arena, read, &options);
+            title_positions::restore(noted, read);
+            noted
+        })
+}
+
+pub(super) fn transform_markdown_nodes<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    input: &str,
+    gfm: bool,
+    sink: &mut Sink,
+) -> Vec<bool> {
+    use comrak::nodes::NodeValue;
+    let mut tight = Vec::new();
+    let mut in_images = std::collections::HashSet::new();
+    let nodes: Vec<_> = enclosing(root, is_image)
+        .map(|(node, image)| {
+            if image.is_some() {
+                in_images.insert(node_id(node));
+            }
+            node
+        })
+        .collect();
+    let source_lines: Vec<_> = if gfm && (input.contains('[') || input.contains("\t ")) {
+        input.lines().collect()
+    } else {
+        Vec::new()
+    };
+    let mut semantic = if gfm && input.contains('<') {
+        semantic_tags::paired(&nodes, &source_lines)
+    } else {
+        std::collections::HashSet::new()
+    };
+    semantic.extend(paired_abbreviation_tags(&nodes, gfm));
+    for node in nodes {
+        let value = node.data.borrow().value.clone();
+        if matches!(value, NodeValue::HtmlInline(_)) && in_images.contains(&node_id(node)) {
+            // GFM: an image description is its plain string, without raw HTML (carve-js#5815).
+            node.detach();
+            continue;
+        }
+        if rewrite_source_node(arena, node, &value, sink, &semantic, &source_lines) {
+            continue;
+        }
+        match value {
+            NodeValue::List(list) => tight.push(list.tight),
+            _ if gfm => rewrite_gfm_node(arena, node, &value, &source_lines),
+            _ => {}
+        }
+    }
+    tight
+}
+
+/// The GFM extensions whose reach or reading differs from comrak's.
+pub(super) fn rewrite_gfm_node<'a>(
+    arena: &'a comrak::Arena<'a>,
+    node: comrak::nodes::Node<'a>,
+    value: &comrak::nodes::NodeValue,
+    source_lines: &[&str],
+) {
+    use comrak::nodes::NodeValue;
+    match value {
+        NodeValue::BlockQuote if alert_eligible(node, source_lines) => alert(arena, node),
+        NodeValue::TaskItem(task) => scope_task(arena, node, task, source_lines),
+        NodeValue::LineBreak => tabbed_break(arena, node, source_lines),
+        NodeValue::Paragraph if follows_tight_paragraph(node) => {
+            node.prepend(arena.alloc(NodeValue::HtmlInline("<p>".into()).into()));
+            node.append(arena.alloc(NodeValue::HtmlInline("</p>".into()).into()));
+        }
+        _ => {}
+    }
+}
+
+/// A footnote definition stood between this paragraph of a tight item and an earlier
+/// one; comrak moves it away and writes both without tags (carve#7486).
+pub(super) fn follows_tight_paragraph(node: comrak::nodes::Node<'_>) -> bool {
+    use comrak::nodes::NodeValue;
+    let is_paragraph =
+        |n: comrak::nodes::Node<'_>| matches!(n.data.borrow().value, NodeValue::Paragraph);
+    node.previous_sibling().is_some_and(is_paragraph)
+        && node
+            .parent()
+            .and_then(comrak::arena_tree::Node::parent)
+            .is_some_and(
+                |list| matches!(&list.data.borrow().value, NodeValue::List(list) if list.tight),
+            )
+}
+
+pub(super) fn rewrite_source_node<'a>(
+    arena: &'a comrak::Arena<'a>,
+    node: comrak::nodes::Node<'a>,
+    value: &comrak::nodes::NodeValue,
+    sink: &mut Sink,
+    semantic: &std::collections::HashSet<usize>,
+    source_lines: &[&str],
+) -> bool {
+    use comrak::nodes::{NodeThematicBreak, NodeValue};
+    let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
+    match value {
+        NodeValue::Paragraph if sink.gfm && orphan_thematic(node, source_lines) => {
+            for child in node.children().collect::<Vec<_>>() {
+                child.detach();
+            }
+            node.data.borrow_mut().value = NodeValue::ThematicBreak(NodeThematicBreak::default());
+        }
+        NodeValue::HtmlBlock(block) => {
+            let literal = placeholder(sink, "html", &block.literal) + "\n";
+            let mut block = block.clone();
+            block.literal = literal;
+            node.data.borrow_mut().value = NodeValue::HtmlBlock(block);
+        }
+        NodeValue::HtmlInline(text) => {
+            if !semantic.contains(&node_id(node)) {
+                let line = node.data.borrow().sourcepos.start.line;
+                let text = trimmed_raw_span(sink, text, line);
+                let span = format!(r#"<span data-carve-raw="html">{}</span>"#, escape(&text));
+                node.insert_before(html(span));
+                node.detach();
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// comrak writes a break in an image description as a space; the alt text keeps its lines (carve#7516).
+pub(super) fn keep_alt_breaks(root: comrak::nodes::Node<'_>) {
+    use comrak::arena_tree::NodeEdge;
+    use comrak::nodes::NodeValue;
+    let mut images = 0usize;
+    for edge in root.traverse() {
+        match edge {
+            NodeEdge::Start(node) => {
+                let value = &mut node.data.borrow_mut().value;
+                match value {
+                    NodeValue::Image(_) => images += 1,
+                    NodeValue::SoftBreak | NodeValue::LineBreak if images > 0 => {
+                        *value = NodeValue::Text("\n".into());
+                    }
+                    _ => {}
+                }
+            }
+            NodeEdge::End(node) => {
+                if matches!(node.data.borrow().value, NodeValue::Image(_)) {
+                    images -= 1;
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn is_image(node: comrak::nodes::Node<'_>) -> bool {
+    matches!(node.data.borrow().value, comrak::nodes::NodeValue::Image(_))
+}
+
+/// A raw span cannot end a content line in whitespace (carve#2804): the span keeps
+/// its text without it, and the line is recorded as a degraded loss.
+pub(super) fn trimmed_raw_span<'t>(
+    sink: &mut Sink,
+    text: &'t str,
+    line: usize,
+) -> std::borrow::Cow<'t, str> {
+    if !text.contains(" \n") && !text.contains("\t\n") {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    for (at, part) in text.split_inclusive('\n').enumerate() {
+        let Some(content) = part.strip_suffix('\n') else {
+            out.push_str(part);
+            continue;
+        };
+        let kept = content.trim_end_matches([' ', '\t']);
+        if kept.len() < content.len() {
+            sink.trimmed_raw_lines.push(sink.body_line + line + at);
+        }
+        out.push_str(kept);
+        out.push('\n');
+    }
+    out.into()
+}
