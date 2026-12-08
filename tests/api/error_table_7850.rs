@@ -89,7 +89,12 @@ fn tree_errors_carry_a_code_beside_their_path() {
 fn patch_reasons_are_the_codes_of_c2_t_045() {
     let tree = api::parse("a\n", &Options::default()).unwrap();
     let refused = |patch: serde_json::Value| {
-        api::apply_patch(&tree, patch.as_array().unwrap(), None).unwrap_err()
+        api::apply_patch(
+            &tree,
+            &api::JsonPatch::from(patch.as_array().unwrap().clone()),
+            None,
+        )
+        .unwrap_err()
     };
     let err = refused(json!([{"op": "jump", "path": "/children"}]));
     assert!(matches!(
@@ -163,7 +168,7 @@ fn source_patch_reasons_follow_c2_t_068() {
 
 #[test]
 fn layout_reasons_are_the_codes_of_c2_l_058() {
-    let err = api::validate_layout(&json!({"version": 99})).unwrap_err();
+    let err = api::validate_layout(json!({"version": 99})).unwrap_err();
     assert!(matches!(err, Error::Layout { .. }), "{err:?}");
     assert!(err.reason().is_some());
     let reason = |e: &Error| match e {
