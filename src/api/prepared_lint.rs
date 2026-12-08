@@ -1,7 +1,8 @@
 //! Prepared lint documents and their retained records (C2-T-005).
 
 use super::{
-    Entry, Error, Input, LintOptions, Options, Tree, options, parse_with_diagnostics, record,
+    Entry, Error, Input, LintOptions, Options, Parsed, Tree, calls::check_length, options,
+    parse_with_diagnostics, record,
 };
 use crate::include::{Cause, Request, Resolver};
 use std::collections::HashMap;
@@ -110,7 +111,8 @@ fn stable_lint_options(opts: &LintOptions) -> LintOptions {
 
 /// Prepare a resolved document, parse record, and lint facts for later linting.
 /// Options are captured here; the options argument to [`super::lint`] is ignored
-/// for a prepared handle.
+/// for a prepared handle. The document and parse record come from the pass the
+/// lint itself parsed, so the source is parsed once.
 ///
 /// # Errors
 ///
@@ -128,8 +130,17 @@ pub fn prepare_lint<'a>(
         includes: stable.includes.clone(),
         ..Options::default()
     };
-    let parsed = parse_with_diagnostics(input, &parse_opts)?;
-    let (lint_record, suppressed_diagnostics) = lint_source_with_suppressed(input, &stable)?;
+    check_length(input.len(), &parse_opts)?;
+    // A byte source that is not UTF-8 parses at its original offsets, which the
+    // lint of its decoded text does not share.
+    let decoded = matches!(input, Input::Bytes(bytes) if std::str::from_utf8(bytes).is_err());
+    let mut kept = None;
+    let (lint_record, suppressed_diagnostics) =
+        lint_source_keeping(input, &stable, (!decoded).then_some(&mut kept));
+    let parsed = match kept {
+        Some(kept) => kept_parse(input, &parse_opts, kept),
+        None => parse_with_diagnostics(input, &parse_opts)?,
+    };
     Ok(PreparedLint {
         document: parsed.tree,
         parse_record: parsed.diagnostics,
@@ -139,12 +150,89 @@ pub fn prepare_lint<'a>(
     })
 }
 
+/// The [`parse_with_diagnostics`] result of the pass a lint kept.
+fn kept_parse(input: Input<'_>, opts: &Options, kept: crate::Kept) -> Parsed {
+    let top = opts.includes.as_ref().and_then(|i| i.file.clone());
+    let tree = Tree::parsed(
+        kept.document,
+        kept.json,
+        top,
+        kept.sources,
+        opts.heading_ids,
+    )
+    .with_positions(opts.positions);
+    let (mut diagnostics, suppressed_diagnostics) = record::cap_includes(&kept.diagnostics);
+    input.remap(&mut diagnostics);
+    Parsed {
+        tree,
+        diagnostics,
+        suppressed_diagnostics,
+    }
+}
+
 fn lint_source_with_suppressed(
     input: Input<'_>,
     opts: &LintOptions,
 ) -> Result<(Vec<Entry>, usize), Error> {
     options::check_lint(opts)?;
-    let (mut entries, suppressed) = record::cap_includes(&crate::lint::lint(&input.text(), opts));
+    Ok(lint_source_keeping(input, opts, None))
+}
+
+fn lint_source_keeping(
+    input: Input<'_>,
+    opts: &LintOptions,
+    kept: Option<&mut Option<crate::Kept>>,
+) -> (Vec<Entry>, usize) {
+    let found = crate::lint::lint_keeping(&input.text(), opts, kept);
+    let (mut entries, suppressed) = record::cap_includes(&found);
     input.remap(&mut entries);
-    Ok((entries, suppressed))
+    (entries, suppressed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LintOptions, prepare_lint};
+    use crate::include::{Cause, Includes};
+    use crate::options::HeadingIds;
+    use std::sync::Arc;
+
+    fn prepares(run: impl FnOnce()) -> usize {
+        crate::PREPARE_COUNT.with(|count| count.set(0));
+        run();
+        crate::PREPARE_COUNT.with(std::cell::Cell::get)
+    }
+
+    /// A prepared call parses no more often than the lint of the same source alone.
+    #[test]
+    fn prepared_lint_costs_no_parse_beyond_its_lint() {
+        let includes = Includes::new(Arc::new(|request| {
+            (request.path == "a.crv")
+                .then(|| (b"# Inner\n".to_vec(), "a.crv".to_string()))
+                .ok_or(Cause::NotFound)
+        }));
+        for (resolver, heading_ids) in [
+            (false, HeadingIds::KeepCase),
+            (false, HeadingIds::Lower),
+            (true, HeadingIds::KeepCase),
+            (true, HeadingIds::Lower),
+        ] {
+            let opts = LintOptions {
+                includes: resolver.then(|| includes.clone()),
+                heading_ids,
+                ..LintOptions::default()
+            };
+            for source in ["# Heading\n\n[broken][]\n", "{{ a.crv }}\n\n# Heading\n"] {
+                let alone = prepares(|| {
+                    let _ = crate::lint::lint(source, &opts);
+                });
+                let prepared = prepares(|| {
+                    assert!(prepare_lint(source, &opts).is_ok());
+                });
+                assert!(
+                    prepared <= alone,
+                    "{source:?} {resolver} {heading_ids:?}: prepared {prepared}, lint {alone}"
+                );
+            }
+        }
+    }
 }

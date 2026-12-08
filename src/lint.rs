@@ -153,6 +153,17 @@ fn declares_below_0_2(tree: V<'_>) -> bool {
 /// Runs enabled lint rules and returns catalog diagnostics in source order.
 #[must_use]
 pub fn lint(source: &str, opts: &LintOptions) -> Vec<Diagnostic> {
+    lint_keeping(source, opts, None)
+}
+
+/// [`lint`] that leaves in `kept` the parse product under the lint's parse
+/// options, from the pass that gave its parse findings, so a prepared lint
+/// parses once (carve-rs#5497).
+pub(crate) fn lint_keeping(
+    source: &str,
+    opts: &LintOptions,
+    kept: Option<&mut Option<crate::Kept>>,
+) -> Vec<Diagnostic> {
     let includes = opts.includes.is_some() && source.contains("{{");
     let parse = crate::Options {
         includes: opts.includes.clone().filter(|_| includes),
@@ -165,11 +176,14 @@ pub fn lint(source: &str, opts: &LintOptions) -> Vec<Diagnostic> {
     let walk = includes && opts.heading_ids == crate::options::HeadingIds::default();
     let same = !includes && opts.heading_ids == crate::options::HeadingIds::default();
     let declared = std::cell::OnceCell::new();
-    let (mut out, diagnostics) = crate::with_lint_tree(
+    let mut kept = kept;
+    let expanded = opts.includes.is_some() && !includes;
+    let (mut out, diagnostics) = crate::with_lint_tree_keeping(
         source,
         &crate::Options::default(),
         &parse,
         same || walk,
+        if walk { None } else { keep(&mut kept, expanded) },
         |tree, arena| {
             // The entry's declaration controls notices in the entry source.
             let opts = if !opts.upgrade && tree.is_some_and(declares_below_0_2) {
@@ -199,9 +213,10 @@ pub fn lint(source: &str, opts: &LintOptions) -> Vec<Diagnostic> {
                 includes: Some(config),
                 ..parse.clone()
             };
-            let (collected, diagnostics) = crate::with_expanded_tree(source, &expand, |tree| {
-                tree.map(|tree| includes::collect(tree, opts, &stored, &out))
-            });
+            let (collected, diagnostics) =
+                crate::with_expanded_tree_keeping(source, &expand, keep(&mut kept, expanded), |tree| {
+                    tree.map(|tree| includes::collect(tree, opts, &stored, &out))
+                });
             scanned = collected;
             diagnostics
         }
@@ -216,6 +231,14 @@ pub fn lint(source: &str, opts: &LintOptions) -> Vec<Diagnostic> {
         finish_includes(source, opts, &mut out, scanned, walk);
     }
     out
+}
+
+fn keep<'k>(
+    kept: &'k mut Option<&mut Option<crate::Kept>>,
+    expanded: bool,
+) -> Option<crate::Keep<'k>> {
+    kept.as_deref_mut()
+        .map(|kept| crate::Keep { kept, expanded })
 }
 
 fn finish_includes(
