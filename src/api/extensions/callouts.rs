@@ -84,11 +84,11 @@ fn code_node(block: &owned::CodeBlock) -> Node {
         version: "1".into(),
         attrs: block.attrs.clone(),
         pos: block.pos.clone(),
-        payload: Some(json!([{"format": "text/plain", "value": block.value}])),
-        props: block
-            .syntax
-            .as_ref()
-            .map(|language| json!({"language": language})),
+        payload: Some(vec![owned::ExtensionPayload::new(
+            "text/plain",
+            Value::from(&block.value),
+        )]),
+        props: block.syntax.as_ref().map(language_props),
         fallback: std::iter::once(Node::CodeBlock(Box::new(fallback))).collect(),
         ..Default::default()
     }))
@@ -102,7 +102,11 @@ fn list_node(paragraph: &owned::Paragraph) -> Node {
         version: "1".into(),
         attrs: paragraph.attrs.clone(),
         pos: paragraph.pos.clone(),
-        slots: Some(json!({"lines": crate::ast::owned::Ser(&paragraph.children)})),
+        slots: Some(
+            [("lines", paragraph.children.clone())]
+                .into_iter()
+                .collect(),
+        ),
         fallback: std::iter::once(Node::Paragraph(Box::new(fallback))).collect(),
         ..Default::default()
     }))
@@ -132,6 +136,11 @@ fn bind(nodes: &mut [Node]) {
 
 struct Transform;
 
+/// `props` of a callout code block.
+fn language_props(language: impl Into<Value>) -> serde_json::Map<String, Value> {
+    std::iter::once(("language".to_string(), language.into())).collect()
+}
+
 fn any_marker(nodes: &[Node], depth: usize) -> bool {
     if depth > crate::resolve::WALK_CAP {
         return false;
@@ -142,66 +151,18 @@ fn any_marker(nodes: &[Node], depth: usize) -> bool {
                 .children()
                 .is_some_and(|children| any_marker(children, depth + 1))
             || match node {
-                Node::BlockExtension(ext) => ext.slots.as_ref().is_some_and(slot_has_marker),
-                Node::InlineExtension(ext) => ext.slots.as_ref().is_some_and(slot_has_marker),
+                Node::BlockExtension(ext) => slots_have_marker(ext.slots.as_ref(), depth),
+                Node::InlineExtension(ext) => slots_have_marker(ext.slots.as_ref(), depth),
                 _ => false,
             }
     })
 }
 
-fn slot_has_marker(value: &Value) -> bool {
-    match value {
-        Value::Object(map) => {
-            (map.get("type").and_then(Value::as_str) == Some("code_block")
-                && map
-                    .get("value")
-                    .and_then(Value::as_str)
-                    .is_some_and(|text| text.split('\n').any(|line| marker(line).is_some())))
-                || map
-                    .iter()
-                    .any(|(key, child)| descends_slot(key) && slot_has_marker(child))
-        }
-        Value::Array(items) => items.iter().any(slot_has_marker),
-        _ => false,
-    }
-}
-
-fn bind_slot(value: &mut Value, depth: usize) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    match value {
-        Value::Array(items) if items.iter().any(|item| item.get("type").is_some()) => {
-            if let Ok(mut nodes) =
-                crate::ast::owned::from_value::<Vec<Node>>(Value::Array(items.clone()))
-            {
-                bind_tree(&mut nodes, depth + 1);
-                if let Ok(updated) = crate::ast::owned::to_value(&nodes) {
-                    *value = updated;
-                }
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                bind_slot(item, depth + 1);
-            }
-        }
-        Value::Object(map) => {
-            for (key, child) in map.iter_mut() {
-                if descends_slot(key) {
-                    bind_slot(child, depth + 1);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-fn descends_slot(key: &str) -> bool {
-    !matches!(
-        key,
-        "fallback" | "source" | "payload" | "props" | "pos" | "attrs" | "data"
-    )
+fn slots_have_marker(slots: Option<&owned::ExtensionSlots>, depth: usize) -> bool {
+    slots
+        .into_iter()
+        .flatten()
+        .any(|slot| any_marker(&slot.nodes, depth + 1))
 }
 
 fn bind_tree(nodes: &mut [Node], depth: usize) {
@@ -213,18 +174,13 @@ fn bind_tree(nodes: &mut [Node], depth: usize) {
         if let Some(children) = node.children_mut() {
             bind_tree(children, depth + 1);
         }
-        match node {
-            Node::BlockExtension(ext) => {
-                if let Some(slots) = &mut ext.slots {
-                    bind_slot(slots, depth + 1);
-                }
-            }
-            Node::InlineExtension(ext) => {
-                if let Some(slots) = &mut ext.slots {
-                    bind_slot(slots, depth + 1);
-                }
-            }
-            _ => {}
+        let slots = match node {
+            Node::BlockExtension(ext) => ext.slots.as_mut(),
+            Node::InlineExtension(ext) => ext.slots.as_mut(),
+            _ => None,
+        };
+        for slot in slots.into_iter().flat_map(owned::ExtensionSlots::iter_mut) {
+            bind_tree(&mut slot.nodes, depth + 1);
         }
     }
 }
@@ -285,9 +241,8 @@ fn declared(extensions: Option<&Value>) -> Option<Value> {
 /// The binding of the transform on a tree in an arena: a node it rewrites
 /// is built as the owned binding builds it and copied into the arena.
 mod arena {
-    use super::{item, marker, slot_has_marker};
-    use crate::ast::Node;
-    use serde_json::json;
+    use super::{item, marker};
+    use crate::ast::{ExtensionPayload, ExtensionSlot, Node};
 
     fn has_marker(node: &Node<'_>) -> bool {
         matches!(node, Node::CodeBlock(code) if code.value.split('\n').any(|line| marker(line).is_some()))
@@ -326,11 +281,18 @@ mod arena {
                     .children()
                     .is_some_and(|children| any_marker(children, depth + 1))
                 || match node {
-                    Node::BlockExtension(ext) => ext.slots.is_some_and(slot_has_marker),
-                    Node::InlineExtension(ext) => ext.slots.is_some_and(slot_has_marker),
+                    Node::BlockExtension(ext) => slots_have_marker(ext.slots.as_deref(), depth),
+                    Node::InlineExtension(ext) => slots_have_marker(ext.slots.as_deref(), depth),
                     _ => false,
                 }
         })
+    }
+
+    fn slots_have_marker(slots: Option<&[ExtensionSlot<'_>]>, depth: usize) -> bool {
+        slots
+            .into_iter()
+            .flatten()
+            .any(|slot| any_marker(slot.nodes, depth + 1))
     }
 
     /// [`super::code_node`] in the arena; the code block moves into the fallback.
@@ -343,10 +305,13 @@ mod arena {
             version: "1",
             attrs: code.attrs,
             pos: code.pos,
-            payload: Some(arena.json(json!([{"format": "text/plain", "value": code.value}]))),
+            payload: Some(arena.slice(std::iter::once(ExtensionPayload {
+                format: "text/plain",
+                value: arena.json(code.value.into()),
+            }))),
             props: code
                 .syntax
-                .map(|language| arena.json(json!({"language": language}))),
+                .map(|language| arena.map(&super::language_props(language))),
             ..Default::default()
         };
         let ext = arena.alloc(ext);
@@ -359,15 +324,16 @@ mod arena {
         let Node::Paragraph(paragraph) = node else {
             return;
         };
-        let Ok(lines) = serde_json::to_value(&*paragraph.children) else {
-            return;
-        };
+        let lines = crate::ast::owned_nodes(paragraph.children, &crate::owned_str::Texts::NONE);
         let ext = crate::ast::BlockExtension {
             name: super::LIST,
             version: "1",
             attrs: paragraph.attrs,
             pos: paragraph.pos,
-            slots: Some(arena.json(json!({"lines": lines}))),
+            slots: Some(arena.slice(std::iter::once(ExtensionSlot {
+                name: "lines",
+                nodes: arena.nodes_from(&lines),
+            }))),
             ..Default::default()
         };
         let ext = arena.alloc(ext);
@@ -481,9 +447,8 @@ impl JsonRenderer for Code {
 struct List;
 
 impl List {
-    fn items(slots: Option<&Value>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let slot = slots
-            .and_then(|s| s.get("lines"))
+    fn items(slot: Option<&Value>, cx: &RenderContext<'_>) -> Result<String, Error> {
+        let slot = slot
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
         let mut items = String::new();
@@ -505,7 +470,7 @@ impl List {
 
 impl JsonRenderer for List {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let items = Self::items(node.get("slots"), cx)?;
+        let items = Self::items(node.pointer("/slots/lines"), cx)?;
         let attrs = node.get("attrs");
         let mut cls = vec![Value::from("callouts")];
         cls.extend(classes(attrs));
@@ -521,7 +486,12 @@ impl JsonRenderer for List {
         cx: &RenderContext<'_>,
     ) -> Option<Result<String, Error>> {
         let node = typed(node)?;
-        Some(Self::items(node.slots, cx).map(|items| {
+        let lines = node
+            .slots
+            .as_deref()
+            .and_then(|s| crate::ast::extension::slot(s, "lines"))
+            .and_then(|nodes| serde_json::to_value(nodes).ok());
+        Some(Self::items(lines.as_ref(), cx).map(|items| {
             let parts = Parts::of(node.attrs).with_classes(&["callouts"]);
             format!(
                 "<ol{}>{items}</ol>",
@@ -574,23 +544,26 @@ mod tests {
     #[test]
     fn slot_transform_skips_fallback_and_metadata() {
         let code = json!({"type": "code_block", "value": "x <1>"});
-        let mut slots = json!({"body": [{
+        let outer = json!({
             "type": "block_extension", "name": "sample.outer", "version": "1",
             "children": [], "fallback": [code.clone()],
             "props": {"shadow": code.clone()},
             "slots": {"nested": [code]}
-        }]});
-        bind_slot(&mut slots, 0);
+        });
+        let mut nodes: Vec<Node> =
+            vec![owned::from_value(outer).unwrap_or_else(|_| Node::Div(Box::default()))];
+        bind_tree(&mut nodes, 0);
+        let slots = owned::to_value(&nodes).unwrap_or_default();
         assert_eq!(
-            slots.pointer("/body/0/fallback/0/type"),
+            slots.pointer("/0/fallback/0/type"),
             Some(&json!("code_block"))
         );
         assert_eq!(
-            slots.pointer("/body/0/props/shadow/type"),
+            slots.pointer("/0/props/shadow/type"),
             Some(&json!("code_block"))
         );
         assert_eq!(
-            slots.pointer("/body/0/slots/nested/0/type"),
+            slots.pointer("/0/slots/nested/0/type"),
             Some(&json!("block_extension"))
         );
     }

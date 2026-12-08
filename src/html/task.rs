@@ -129,11 +129,11 @@ impl TaskTextCollector<'_, '_> {
 
     fn visit_extension_slots(&mut self, node: &Node, depth: usize) {
         let (name, slots) = match node {
-            Node::BlockExtension(ext) => (ext.name, ext.slots),
-            Node::InlineExtension(ext) => (ext.name, ext.slots),
+            Node::BlockExtension(ext) => (ext.name, &ext.slots),
+            Node::InlineExtension(ext) => (ext.name, &ext.slots),
             _ => return,
         };
-        let Some(slots) = slots.and_then(|value| value.as_object()) else {
+        let Some(slots) = slots.as_deref() else {
             return;
         };
         let doc = self.doc;
@@ -151,14 +151,8 @@ impl TaskTextCollector<'_, '_> {
             .flatten()
             .filter_map(|item| item.as_str())
         {
-            let Some(nodes) = slots.get(key).and_then(|value| {
-                crate::ast::owned::from_value::<Vec<crate::ast::owned::Node>>(value.clone()).ok()
-            }) else {
-                continue;
-            };
-            let arena = crate::Arena::new();
-            for node in &nodes {
-                self.visit(&node.in_arena(&arena), depth);
+            for node in crate::ast::extension::slot(slots, key).unwrap_or_default() {
+                self.visit(node, depth);
             }
         }
     }

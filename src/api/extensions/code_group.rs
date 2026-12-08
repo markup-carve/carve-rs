@@ -212,10 +212,13 @@ enum Group<'n, 'a> {
 }
 
 impl Group<'_, '_> {
-    fn slots(&self) -> Option<&Value> {
+    fn slots(&self) -> Option<std::borrow::Cow<'_, Value>> {
         match self {
-            Self::Json(node) => node.get("slots"),
-            Self::Typed(node) => node.slots,
+            Self::Json(node) => node.get("slots").map(std::borrow::Cow::Borrowed),
+            Self::Typed(node) => node
+                .slots
+                .as_deref()
+                .map(|s| std::borrow::Cow::Owned(crate::ast::extension::slots_value(s))),
         }
     }
 }
@@ -290,7 +293,8 @@ impl Look {
     }
 
     fn css(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let panels = panels(node.slots());
+        let slots = node.slots();
+        let panels = panels(slots.as_deref());
         let group = cx.next_id(&self.prefix);
         let a = |v: &str| crate::api::extension::escape_attribute(v);
         let (mut controls, mut bodies) = (String::new(), String::new());
@@ -322,7 +326,8 @@ impl Look {
     }
 
     fn aria(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let panels = panels(node.slots());
+        let slots = node.slots();
+        let panels = panels(slots.as_deref());
         let group = cx.next_id(&self.prefix);
         let a = |v: &str| crate::api::extension::escape_attribute(v);
         let (mut controls, mut bodies) = (String::new(), String::new());
@@ -361,7 +366,8 @@ impl Look {
     fn build_time(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
         let a = |v: &str| crate::api::extension::escape_attribute(v);
         let mut sections = String::new();
-        for p in panels(node.slots()) {
+        let slots = node.slots();
+        for p in panels(slots.as_deref()) {
             let _ = write!(
                 sections,
                 r#"<section class="{}"><h3 class="{}">{}</h3>{}</section>"#,
@@ -464,15 +470,11 @@ fn claim_typed<'a>(
     if panels.is_empty() || !panels.iter().all(|n| matches!(n, Node::CodeBlock(_))) {
         return None;
     }
-    let panels = panels
-        .into_iter()
-        .map(serde_json::to_value)
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
+    let panels: crate::ast::owned::Children = panels.into_iter().map(Node::owned).collect();
     Some(Made {
         props: None,
         payload: None,
-        slots: Some(json!({"panels": panels})),
+        slots: Some(std::iter::once(("panels", panels)).collect()),
         fallback: std::mem::take(&mut div.children),
     })
 }

@@ -268,13 +268,7 @@ impl Renderer for Boxed {
         let api::ast::ArenaNode::BlockExtension(extension) = node else {
             return Err(Error::option("boxed", "the test renderer refuses it"));
         };
-        let body: Vec<api::ast::Node> = extension
-            .slots
-            .and_then(|slots| slots.get("body"))
-            .map(|body| carve::ast::owned::wire::from_value(body.clone()))
-            .transpose()
-            .map_err(|_| Error::option("body slot", "the test renderer refuses it"))?
-            .unwrap_or_default();
+        let body = extension.slot("body").unwrap_or_default();
         let tag = if cx.mode() == Mode::Static {
             "aside"
         } else {
@@ -282,7 +276,7 @@ impl Renderer for Boxed {
         };
         Ok(Element::new(tag)
             .with_attribute("class", "b&x")
-            .with_child(cx.blocks(body.as_slice()))
+            .with_child(cx.blocks(body))
             .into())
     }
 }

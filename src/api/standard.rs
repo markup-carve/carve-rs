@@ -680,12 +680,12 @@ impl UsedIds {
             }
             node.for_each_child(&mut |child| walk(child, used, depth + 1));
             let slots = match node {
-                crate::ast::Node::BlockExtension(ext) => ext.slots,
-                crate::ast::Node::InlineExtension(ext) => ext.slots,
+                crate::ast::Node::BlockExtension(ext) => ext.slots.as_deref(),
+                crate::ast::Node::InlineExtension(ext) => ext.slots.as_deref(),
                 _ => None,
             };
-            if let Some(slots) = slots {
-                used.scan_json(slots);
+            for child in slots.into_iter().flatten().flat_map(|slot| &*slot.nodes) {
+                walk(child, used, depth + 1);
             }
         }
         let mut used = Self::default();
@@ -696,31 +696,6 @@ impl UsedIds {
             walk(node, &mut used, 0);
         }
         used
-    }
-
-    fn scan_json(&mut self, root: &Value) {
-        let mut pending = vec![root];
-        while let Some(value) = pending.pop() {
-            match value {
-                Value::Object(map) => {
-                    if let Some(id) = map
-                        .get("attrs")
-                        .and_then(|attrs| attrs.get("id"))
-                        .and_then(Value::as_str)
-                    {
-                        self.ids.insert(id.to_string());
-                    }
-                    if map.get("type").is_some_and(|ty| ty == "heading")
-                        && let Some(id) = map.get("generatedId").and_then(Value::as_str)
-                    {
-                        self.ids.insert(id.to_string());
-                    }
-                    pending.extend(map.values());
-                }
-                Value::Array(items) => pending.extend(items),
-                _ => {}
-            }
-        }
     }
 
     pub(crate) fn next(&mut self, prefix: &str) -> String {

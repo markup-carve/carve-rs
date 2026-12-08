@@ -78,30 +78,9 @@ use crate::write::{Definition, SourceScope};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-/// The source form a matcher claims (C2-X-008 to C2-X-010).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Form {
-    /// A fenced code block of a language word.
-    Fence,
-    /// A div of a source name (the word after the colon run).
-    Div,
-    /// An unqualified inline extension `:name[...]`.
-    Inline,
-    /// A leaf extension line `::name[...]` (C2-B-238).
-    Leaf,
-}
-
-impl Form {
-    const fn word(self) -> &'static str {
-        match self {
-            Self::Fence => "fence",
-            Self::Div => "div",
-            Self::Inline => "inline",
-            Self::Leaf => "leaf",
-        }
-    }
-}
+/// The source form a matcher claims (C2-X-008 to C2-X-010), the `form` of
+/// an extension node's `source`.
+pub use crate::ast::ExtensionForm as Form;
 
 /// An engine claimer on the arena tree, with the result of the JSON one
 /// (carve-rs#4366): given the source name, the candidate and the arena, it
@@ -114,9 +93,9 @@ pub(crate) struct Typed(
 /// What a [`Typed`] claimer makes; the engine attaches name, version,
 /// source, attributes and position.
 pub(crate) struct Made<'a> {
-    pub(crate) props: Option<Value>,
-    pub(crate) payload: Option<Value>,
-    pub(crate) slots: Option<Value>,
+    pub(crate) props: Option<Map<String, Value>>,
+    pub(crate) payload: Option<Vec<crate::ast::owned::ExtensionPayload>>,
+    pub(crate) slots: Option<crate::ast::owned::ExtensionSlots>,
     pub(crate) fallback: &'a mut [crate::ast::Node<'a>],
 }
 
@@ -434,7 +413,7 @@ impl Matchers {
                 "extensions",
                 format!(
                     "duplicate claim of the {} name {} by {}",
-                    m.form.word(),
+                    m.form.as_str(),
                     m.name,
                     m.extension
                 ),
@@ -527,32 +506,6 @@ pub(crate) fn included_scope(node: &Map<String, Value>, scope: &SourceScope) -> 
     }
 }
 
-/// The claims inside the JSON slots of an extension node.
-fn slot(value: &mut Value, pass: &mut Pass<'_>, depth: usize) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                slot(item, pass, depth + 1);
-            }
-        }
-        Value::Object(map) => {
-            if let Some(next) = pass.claim(map) {
-                *map = next;
-            }
-            let extension = is_extension(map);
-            for (key, child) in map.iter_mut() {
-                if descends(key, extension) {
-                    slot(child, pass, depth + 1);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
 fn claim_candidate(node: &mut OwnedNode, pass: &mut Pass<'_>) -> Result<(), Error> {
     let fits = match node {
         OwnedNode::CodeBlock(code) => pass.names(Form::Fence, code.syntax.as_deref()),
@@ -605,17 +558,13 @@ fn owned_children(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Re
             for child in &mut ext.children {
                 owned_walk(child, pass, depth + 1)?;
             }
-            if let Some(slots) = &mut ext.slots {
-                slot(slots, pass, depth + 1);
-            }
+            walk_slots(ext.slots.as_mut(), pass, depth + 1)?;
         }
         OwnedNode::InlineExtension(ext) => {
             for child in &mut ext.children {
                 owned_walk(child, pass, depth + 1)?;
             }
-            if let Some(slots) = &mut ext.slots {
-                slot(slots, pass, depth + 1);
-            }
+            walk_slots(ext.slots.as_mut(), pass, depth + 1)?;
         }
         _ => {
             let mut failure = None;
@@ -627,6 +576,23 @@ fn owned_children(node: &mut OwnedNode, pass: &mut Pass<'_>, depth: usize) -> Re
             if let Some(error) = failure {
                 return Err(error);
             }
+        }
+    }
+    Ok(())
+}
+
+/// The claims inside the slots of an extension node.
+fn walk_slots(
+    slots: Option<&mut crate::ast::owned::ExtensionSlots>,
+    pass: &mut Pass<'_>,
+    depth: usize,
+) -> Result<(), Error> {
+    for slot in slots
+        .into_iter()
+        .flat_map(crate::ast::owned::ExtensionSlots::iter_mut)
+    {
+        for child in &mut slot.nodes {
+            owned_walk(child, pass, depth)?;
         }
     }
     Ok(())
@@ -760,17 +726,20 @@ impl Pass<'_> {
             return Ok(Some(false));
         };
         let mut slots = made.slots;
-        if let Some(slots) = &mut slots {
-            slot(slots, self, depth + 1);
-        }
+        walk_slots(slots.as_mut(), self, depth + 1)?;
+        let source: crate::ast::owned::ExtensionSource = crate::ast::owned::from_value(source)
+            .map_err(|e| Error::option("extensions", e.to_string()))?;
         let ext = crate::ast::BlockExtension {
             name: arena.str(&m.extension),
             version: arena.str(&decl.version),
-            props: made.props.map(|v| arena.json(v)),
-            payload: made.payload.map(|v| arena.json(v)),
-            slots: slots.map(|v| arena.json(v)),
+            props: made.props.as_ref().map(|v| arena.map(v)),
+            payload: made
+                .payload
+                .as_deref()
+                .map(|v| crate::ast::extension::payloads_in_arena(v, arena)),
+            slots: slots.as_ref().map(|v| v.in_arena(arena)),
             fallback: made.fallback,
-            source: Some(arena.json(source)),
+            source: Some(&*arena.alloc(source.in_arena(arena))),
             attrs,
             pos,
             ..Default::default()
@@ -1369,7 +1338,7 @@ pub(crate) fn typed<'n, 'a>(
 /// [`payload_text`] of a typed node.
 pub(crate) fn typed_payload<'a>(node: &crate::ast::BlockExtension<'a>) -> &'a str {
     node.payload
-        .and_then(|p| p.pointer("/0/value"))
-        .and_then(Value::as_str)
+        .and_then(<[_]>::first)
+        .and_then(|p| p.value.as_str())
         .unwrap_or("")
 }

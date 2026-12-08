@@ -130,6 +130,24 @@ impl Arena {
         self.values.alloc(v.clone())
     }
 
+    /// A copy of the JSON object `m` in the arena.
+    pub(crate) fn map(
+        &self,
+        m: &serde_json::Map<String, Value>,
+    ) -> &serde_json::Map<String, Value> {
+        static EMPTY: std::sync::LazyLock<serde_json::Map<String, Value>> =
+            std::sync::LazyLock::new(serde_json::Map::new);
+        match self.values.alloc(Value::Object(m.clone())) {
+            Value::Object(m) => m,
+            _ => &EMPTY,
+        }
+    }
+
+    /// The items of `it` in the arena.
+    pub(crate) fn slice<T, I: ExactSizeIterator<Item = T>>(&self, it: I) -> &mut [T] {
+        self.bump.alloc_slice_fill_iter(it)
+    }
+
     pub(crate) fn json(&self, v: Value) -> &Value {
         self.values.alloc(v)
     }

@@ -90,11 +90,11 @@ pub mod ast {
     pub use crate::ast::Node as ArenaNode;
     pub use crate::ast::owned::*;
     pub use crate::ast::{
-        AdmonitionKind, CitationMode, CommentForm, DirectiveKind, DirectiveTocTarget, ImageRefForm,
-        ImageTargetKind, LinkRefForm, LinkTargetKind, ListSpacing, ParagraphRole,
-        SmartPunctuationKind, SnippetUseMode, TableCellAlign, TableCellScope, TableCellSpan,
-        TableCellValign, TableColumnAlign, TableColumnResolvedAlign, TableColumnResolvedValign,
-        TableColumnValign, XrefDisplay, XrefNamespace,
+        AdmonitionKind, CitationMode, CommentForm, DirectiveKind, DirectiveTocTarget,
+        ExtensionForm, ImageRefForm, ImageTargetKind, LinkRefForm, LinkTargetKind, ListSpacing,
+        ParagraphRole, SmartPunctuationKind, SnippetUseMode, TableCellAlign, TableCellScope,
+        TableCellSpan, TableCellValign, TableColumnAlign, TableColumnResolvedAlign,
+        TableColumnResolvedValign, TableColumnValign, XrefDisplay, XrefNamespace,
     };
 
     /// The borrowed node types of [`ArenaNode`], which a typed extension
@@ -102,7 +102,9 @@ pub mod ast {
     /// slices borrow the arena of the render call.
     pub mod arena {
         pub use crate::ast::generated::*;
-        pub use crate::ast::{Attrs, Marker, Pos, SlotMut, Task};
+        pub use crate::ast::{
+            Attrs, ExtensionPayload, ExtensionSlot, ExtensionSource, Marker, Pos, SlotMut, Task,
+        };
     }
 }
 mod calls;

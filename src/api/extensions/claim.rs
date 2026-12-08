@@ -90,23 +90,11 @@ fn file_in(
 }
 
 /// The source record of a claim (C2-X-024): the form, the source name and
-/// the canonical spelling of the body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ClaimSource<'a> {
-    /// The source form.
-    pub form: Form,
-    /// The source name.
-    pub name: &'a str,
-    /// The body as the canonical writer spells it.
-    pub body: &'a str,
-    /// The plain text of the title of a div or fence.
-    pub title: Option<&'a str>,
-    /// The group label of a div or fence in a group.
-    pub group_label: Option<&'a str>,
-}
+/// the canonical spelling of the body. It is the `source` the claimed
+/// extension node carries.
+pub type ClaimSource<'a> = crate::ast::ExtensionSource<'a>;
 
-impl<'a> ClaimSource<'a> {
+impl<'a> crate::ast::ExtensionSource<'a> {
     pub(crate) const fn blank(form: Form) -> Self {
         Self {
             form,

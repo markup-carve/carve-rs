@@ -242,6 +242,10 @@ The owned node types under `api::ast` are a plain Rust model of the tree. Their 
 | `Pos` in the borrowed nodes of an extension renderer | `api::ast::arena::Pos`, still `Copy`, without `file` |
 | `api::ast::dedupe_keys`, `dedupe_keys_semantic`, `merge_keys_ordered` | removed from the public API; `Attrs::merge` and `Attrs::get` stay |
 | `in_arena(&Arena)` on owned nodes, `Attrs`, `Marker`, `Task` | removed from the public API; its argument type was never public |
+| `BlockExtension` and `InlineExtension` `slots: Option<serde_json::Value>` | `slots: Option<ExtensionSlots>`: named node lists sorted by name, read with `ext.slot("body")` (`Option<&Children>`), `get`, `iter` and `names`, set with `insert` and `remove`; in a renderer's borrowed node `slots: Option<&mut [arena::ExtensionSlot]>` and `ext.slot("body")` gives `Option<&[ArenaNode]>`, so a slot renders without a decode |
+| `source: Option<serde_json::Value>` on extension nodes | `source: Option<ExtensionSource>` with `form: ExtensionForm`, `name`, `body`, `title`, `group_label`; `extensions::Form` is the same enum and `extensions::ClaimSource` the borrowed `arena::ExtensionSource` |
+| `payload: Option<serde_json::Value>` on extension nodes | `payload: Option<Vec<ExtensionPayload>>`, each entry a `format` and its `value` (still JSON: a payload value is free data) |
+| `props: Option<serde_json::Value>` on extension nodes | `props: Option<serde_json::Map<String, Value>>`: the object itself, since prop values are free JSON |
 
 ```rust
 // Before
@@ -254,6 +258,20 @@ let json = api::encode_tree(&tree);
 let again = api::decode_tree(&json, &api::TreeReadOptions::default())?;
 let start = again.document().children[0].pos().map(|p| p.start_offset);
 let file = again.document().children[0].pos().and_then(|p| p.file.as_deref());
+```
+
+```rust
+// Before: a renderer decoded its slot from JSON
+let body: Vec<api::ast::Node> = ext
+    .slots
+    .and_then(|slots| slots.get("body"))
+    .map(|v| serde_json::from_value(v.clone()))
+    .transpose()?
+    .unwrap_or_default();
+Ok(cx.blocks(body.as_slice()))
+
+// After: the slot is a typed node list
+Ok(cx.blocks(ext.slot("body").unwrap_or_default()))
 ```
 
 ## Removed root items by area

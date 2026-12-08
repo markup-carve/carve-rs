@@ -163,7 +163,10 @@ fn claim_typed<'a>(
     let value = code.value;
     Some(Made {
         props: None,
-        payload: Some(json!([{"format": "application/x-tex", "value": value}])),
+        payload: Some(vec![crate::ast::owned::ExtensionPayload::new(
+            "application/x-tex",
+            value.into(),
+        )]),
         slots: None,
         fallback: moved_fallback(node, arena),
     })

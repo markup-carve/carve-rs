@@ -87,17 +87,11 @@ impl Renderer for Helpers {
         let api::ast::ArenaNode::BlockExtension(extension) = node else {
             return Err(Error::option("helpers", "not a block extension"));
         };
-        let title: Vec<api::ast::Node> = extension
-            .slots
-            .and_then(|slots| slots.get("title"))
-            .map(|value| carve::ast::owned::wire::from_value(value.clone()))
-            .transpose()
-            .map_err(|_| Error::option("title slot", "the test renderer refuses it"))?
-            .unwrap_or_default();
+        let title = extension.slot("title").unwrap_or_default();
         Ok(Element::new("section")
             .with_attributes(cx.attributes(node))
-            .with_attribute("aria-label", cx.plain_text(title.as_slice()))
-            .with_child(Element::new("h2").with_child(cx.inlines(title.as_slice())))
+            .with_attribute("aria-label", cx.plain_text(title))
+            .with_child(Element::new("h2").with_child(cx.inlines(title)))
             .with_child(cx.blocks(&*extension.fallback))
             .into())
     }

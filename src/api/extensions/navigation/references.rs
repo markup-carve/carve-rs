@@ -1,22 +1,15 @@
 //! The references that a heading resolved (C2-H-083), with each definition
 //! looked up as the resolver does: own file first, then outward (C2-N-054).
 
-use super::{heading_id, tree, visit, visit_read};
+use super::{Value, tree};
 use crate::ast::LinkRefForm;
 use crate::ast::owned::{self, Node};
 use crate::snippet::expand::{copy_files, has_copies};
-use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
 /// A reference link in the tree or in an extension slot.
 pub(super) enum Reference<'x> {
     Link(&'x mut owned::Link),
-    Slot(&'x mut Map<String, Value>),
-}
-
-enum At<'x> {
-    Node(&'x mut Node),
-    Slots(&'x mut Value),
 }
 
 /// A pre-order walk with the file of each node; file 0 is the document.
@@ -39,10 +32,10 @@ impl Files {
         }
     }
 
-    fn walk(&mut self, node: &mut Node, file: usize, f: &mut dyn FnMut(At<'_>, usize)) {
+    fn walk(&mut self, node: &mut Node, file: usize, f: &mut dyn FnMut(&mut Node, usize)) {
         let file = self.copies.get(&self.place).copied().unwrap_or(file);
         self.place += 1;
-        f(At::Node(node), file);
+        f(node, file);
         let inside = if matches!(node, Node::Include(_)) {
             self.outer.push(Some(file));
             self.outer.len() - 1
@@ -50,9 +43,15 @@ impl Files {
             file
         };
         tree::each_child(node, false, &mut |child| self.walk(child, inside, f));
-        if let Some(slots) = tree::slots(node) {
-            f(At::Slots(slots), file);
-        }
+        tree::each_slot_node(node, &mut |child| Self::walk_slot(child, file, f));
+    }
+
+    /// A slot node and what it holds, in the file of its extension; slot
+    /// nodes take no place of their own.
+    fn walk_slot(node: &mut Node, file: usize, f: &mut dyn FnMut(&mut Node, usize)) {
+        f(node, file);
+        tree::each_child(node, false, &mut |child| Self::walk_slot(child, file, f));
+        tree::each_slot_node(node, &mut |child| Self::walk_slot(child, file, f));
     }
 }
 
@@ -69,11 +68,10 @@ impl Targets {
         let mut targets = Self::default();
         let mut files = Files::new(HashMap::new());
         for node in &mut doc.children {
-            files.walk(node, 0, &mut |at, file| match at {
-                At::Node(Node::Heading(h)) => targets.ids.extend(tree::heading_id(h)),
-                At::Node(Node::LinkReferenceDefinition(d)) => targets.define(&d.key, file),
-                At::Node(_) => {}
-                At::Slots(slots) => visit_read(slots, &mut |node| targets.slot(node, file)),
+            files.walk(node, 0, &mut |node, file| match node {
+                Node::Heading(h) => targets.ids.extend(tree::heading_id(h)),
+                Node::LinkReferenceDefinition(d) => targets.define(&d.key, file),
+                _ => {}
             });
         }
         targets.outer = files.outer;
@@ -81,18 +79,6 @@ impl Targets {
             files.sort_unstable();
         }
         targets
-    }
-
-    fn slot(&mut self, node: &Map<String, Value>, file: usize) {
-        match node.get("type").and_then(Value::as_str) {
-            Some("heading") => self.ids.extend(heading_id(node)),
-            Some("link_reference_definition") => {
-                if let Some(key) = node.get("key").and_then(Value::as_str) {
-                    self.define(key, file);
-                }
-            }
-            _ => {}
-        }
     }
 
     fn define(&mut self, key: &str, file: usize) {
@@ -127,15 +113,12 @@ impl Targets {
         let mut found = false;
         let mut files = Files::new(HashMap::new());
         for node in &mut doc.children {
-            files.walk(node, 0, &mut |at, _| match at {
-                At::Node(Node::Link(link)) if link.pos.is_none() => {
+            files.walk(node, 0, &mut |node, _| {
+                if let Node::Link(link) = node
+                    && link.pos.is_none()
+                {
                     found |= open(link.key.as_deref(), link.href.as_deref());
                 }
-                At::Node(_) => {}
-                At::Slots(slots) => visit_read(slots, &mut |node| {
-                    let text = |name: &str| node.get(name).and_then(Value::as_str);
-                    found |= !node.contains_key("pos") && open(text("key"), text("href"));
-                }),
             });
         }
         found
@@ -173,30 +156,18 @@ pub(super) fn heading_references(doc: &mut owned::Document, f: &mut dyn FnMut(Re
     };
     let mut files = Files::new(copies);
     for node in &mut doc.children {
-        files.walk(node, 0, &mut |at, file| match at {
-            At::Node(Node::Link(link)) => {
-                let parts = (
-                    link.namespace.as_deref(),
-                    link.key.as_deref(),
-                    link.href.as_deref(),
-                );
-                if targets.heads(parts, link.data.as_deref(), file) {
-                    f(Reference::Link(link));
-                }
+        files.walk(node, 0, &mut |node, file| {
+            let Node::Link(link) = node else {
+                return;
+            };
+            let parts = (
+                link.namespace.as_deref(),
+                link.key.as_deref(),
+                link.href.as_deref(),
+            );
+            if targets.heads(parts, link.data.as_deref(), file) {
+                f(Reference::Link(link));
             }
-            At::Node(_) => {}
-            At::Slots(slots) => visit(slots, &mut |node| {
-                let text = |name: &str| node.get(name).and_then(Value::as_str);
-                if text("type") == Some("link")
-                    && targets.heads(
-                        (text("namespace"), text("key"), text("href")),
-                        node.get("data"),
-                        file,
-                    )
-                {
-                    f(Reference::Slot(node));
-                }
-            }),
         });
     }
 }
@@ -218,25 +189,7 @@ pub(super) fn freeze(doc: &mut owned::Document, owner: &str) {
             link.ref_form = None;
             link.data = Some(Box::new(Value::Object(data)));
         }
-        Reference::Slot(node) if node.contains_key("key") => {
-            let key = node.get("key").and_then(Value::as_str).unwrap_or_default();
-            let form = match node.get("refForm").and_then(Value::as_str) {
-                Some("collapsed") => Some(LinkRefForm::Collapsed),
-                Some("shortcut") => Some(LinkRefForm::Shortcut),
-                _ => Some(LinkRefForm::Full),
-            };
-            let marker = frozen_reference(key, form);
-            let mut data = node
-                .remove("data")
-                .and_then(|v| v.as_object().cloned())
-                .unwrap_or_default();
-            data.insert(owner.into(), marker.into());
-            node.remove("key");
-            node.remove("namespace");
-            node.remove("refForm");
-            node.insert("data".into(), Value::Object(data));
-        }
-        _ => {}
+        Reference::Link(_) => {}
     });
 }
 

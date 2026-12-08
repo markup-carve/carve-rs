@@ -185,8 +185,7 @@ impl Look {
         let write_role = !parts.authored("role") && (authored_name || !self.label.is_empty());
         let title = node
             .source
-            .and_then(|s| s.get("title"))
-            .and_then(Value::as_str)
+            .and_then(|s| s.title)
             .filter(|_| !parts.authored("title"));
         let mut parts = parts.with_classes(&[self.css_class.as_str()]);
         if title.is_some() {
@@ -333,8 +332,11 @@ fn claim_fence_typed<'a>(
     };
     let value = code.value;
     Some(Made {
-        props: Some(json!({"language": name})),
-        payload: Some(json!([{"format": "text/plain", "value": value}])),
+        props: Some(std::iter::once(("language".to_string(), name.into())).collect()),
+        payload: Some(vec![crate::ast::owned::ExtensionPayload::new(
+            "text/plain",
+            value.into(),
+        )]),
         slots: None,
         fallback: moved_fallback(node, arena),
     })
