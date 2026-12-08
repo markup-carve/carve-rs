@@ -10,10 +10,8 @@ use crate::shared_value::{Key, KeySeed, Value};
 use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, Visitor};
 use std::fmt;
 
-impl<'de> serde::Deserialize<'de> for Node {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(NodeVisitor)
-    }
+pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Node, D::Error> {
+    deserializer.deserialize_map(NodeVisitor)
 }
 
 struct NodeVisitor;
@@ -51,7 +49,7 @@ fn buffered<'de, A: MapAccess<'de>>(key: Key, mut map: A) -> Result<Node, A::Err
         1 => {}
         _ => return Err(de::Error::duplicate_field("type")),
     }
-    serde::Deserialize::deserialize(Value::Object(rest)).map_err(de::Error::custom)
+    deserialize(Value::Object(rest)).map_err(de::Error::custom)
 }
 
 enum First {
@@ -114,11 +112,12 @@ impl Visitor<'_> for Tag {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use crate::ast::owned::{Document, Node};
+    use crate::ast::owned::wire::De;
+    use crate::ast::owned::{Document, Node, from_value, to_value};
     use crate::shared_value::{Value, decode_document};
 
     fn node(json: &str) -> Result<Node, String> {
-        serde_json::from_str(json).map_err(|e| e.to_string())
+        serde_json::from_str::<De<Node>>(json).map(|d| d.0).map_err(|e| e.to_string())
     }
 
     const TREE: &str = r#"{"astVersion":"3.0","children":[
@@ -133,11 +132,11 @@ mod tests {
 
     #[test]
     fn every_route_decodes_the_same_tree() {
-        let text: Document = serde_json::from_str(TREE).unwrap();
+        let De(text): De<Document> = serde_json::from_str(TREE).unwrap();
         let buffered: Value = serde_json::from_str(TREE).unwrap();
         assert_eq!(decode_document(buffered).unwrap(), text);
-        let sorted = serde_json::to_value(&text).unwrap();
-        assert_eq!(serde_json::from_value::<Document>(sorted.clone()).unwrap(), text);
+        let sorted = to_value(&text).unwrap();
+        assert_eq!(from_value::<Document>(sorted.clone()).unwrap(), text);
         assert_eq!(decode_document(Value::from(sorted)).unwrap(), text);
     }
 

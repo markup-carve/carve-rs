@@ -90,7 +90,7 @@ impl Renderer for Helpers {
         let title: Vec<api::ast::Node> = extension
             .slots
             .and_then(|slots| slots.get("title"))
-            .map(|value| serde_json::from_value(value.clone()))
+            .map(|value| carve::ast::owned::wire::from_value(value.clone()))
             .transpose()
             .map_err(|_| Error::option("title slot", "the test renderer refuses it"))?
             .unwrap_or_default();

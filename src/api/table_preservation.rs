@@ -479,7 +479,7 @@ impl TableWalker {
             };
             let escaped = name.replace('~', "~0").replace('/', "~1");
             for (index, value) in nodes.iter().enumerate() {
-                if let Ok(node) = serde_json::from_value::<Node>(value.clone()) {
+                if let Ok(node) = crate::ast::owned::from_value::<Node>(value.clone()) {
                     self.visit(&node, &format!("{path}/slots/{escaped}/{index}"));
                 }
             }

@@ -490,7 +490,7 @@ fn read_tree_value_inner(
     check_reader(&value, extensions, has_core_ids)?;
     value.as_object_mut().map(|m| m.remove("type"));
     let mut document: owned::Document =
-        serde_json::from_value(value)
+        crate::ast::owned::from_value(value)
             .map_err(|e| TreeError::new("", TreeErrorReason::InvalidValue, e.to_string()))?;
     if let (Some(bytes), Some(source)) = (json_bytes, document.src_byte_length.as_mut()) {
         *source = (*source).min(i64::try_from(bytes).unwrap_or(i64::MAX));

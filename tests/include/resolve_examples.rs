@@ -31,14 +31,15 @@ fn c2_a_133_resolve_restores_the_oracle_results() {
         let expected = ex.spec_tree.as_ref().unwrap_or(&ex.oracle_tree);
         let mut stripped = expected.clone();
         common::strip_results(&mut stripped);
-        let Ok(Node::Document(doc)) = serde_json::from_value::<Node>(stripped) else {
+        let Ok(Node::Document(doc)) = carve::ast::owned::wire::from_value::<Node>(stripped) else {
             gate.check(&ex.id, false, || "no document".into());
             continue;
         };
         let arena = carve::Arena::new();
         let mut doc = doc.in_arena(&arena);
         carve::resolve::resolve(&mut doc, &options_of(&ex.opts), &arena);
-        let back = serde_json::to_value(Node::Document(Box::new(doc.owned()))).unwrap_or_default();
+        let back = carve::ast::owned::wire::to_value(&Node::Document(Box::new(doc.owned())))
+            .unwrap_or_default();
         gate.check(
             &ex.id,
             common::sorted(&back) == common::sorted(expected),

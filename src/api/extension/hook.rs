@@ -58,7 +58,7 @@ impl crate::html::ExtensionHook for Host<'_> {
         // node prepared by the HTML renderer. Convert that view once so host
         // callbacks still receive the same typed node as ordinary blocks.
         let (renderer, trusted_raw) = self.renderer(name, version)?;
-        let owned: crate::ast::owned::Node = serde_json::from_value(node.clone()).ok()?;
+        let owned: crate::ast::owned::Node = crate::ast::owned::from_value(node.clone()).ok()?;
         let arena = crate::Arena::new();
         let typed = owned.in_arena(&arena);
         let cx = self.context(block, depth, captioned);

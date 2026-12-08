@@ -18,8 +18,8 @@ pub struct RenderOrigin {
     /// The snippet name.
     pub name: String,
     /// The source position of the use, when available.
-    #[serde(rename = "use")]
-    pub use_position: Option<ast::Pos>,
+    #[serde(rename = "use", with = "crate::ast::owned::wire")]
+    pub use_position: Option<ast::owned::Pos>,
     /// The containing snippet-copy origin, if nested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<Box<Self>>,
@@ -92,7 +92,7 @@ impl RenderView {
 impl Serialize for RenderView {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::Error as _;
-        let mut value = serde_json::to_value(&self.document).map_err(S::Error::custom)?;
+        let mut value = crate::ast::owned::to_value(&self.document).map_err(S::Error::custom)?;
         let fields = value
             .as_object_mut()
             .ok_or_else(|| S::Error::custom("render-view document is not an object"))?;

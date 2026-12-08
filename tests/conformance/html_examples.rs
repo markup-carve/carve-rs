@@ -16,7 +16,7 @@ fn c2_h_001_oracle_trees_render_the_expected_html() {
     assert!(all.len() > 400, "corpus not read");
     let mut gate = Gate::new("html examples", HELD);
     for ex in &all {
-        let Ok(Node::Document(doc)) = serde_json::from_value::<Node>(
+        let Ok(Node::Document(doc)) = carve::ast::owned::wire::from_value::<Node>(
             ex.spec_tree
                 .clone()
                 .unwrap_or_else(|| ex.oracle_tree.clone()),

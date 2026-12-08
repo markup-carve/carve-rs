@@ -147,7 +147,7 @@ impl Claimed {
             Self::Block(ext) => Node::BlockExtension(Box::new(ext)),
             Self::Inline(ext) => Node::InlineExtension(Box::new(ext)),
         };
-        serde_json::to_value(node).map_err(|e| Error::option("extensions", e.to_string()))
+        crate::ast::owned::to_value(&node).map_err(|e| Error::option("extensions", e.to_string()))
     }
 }
 

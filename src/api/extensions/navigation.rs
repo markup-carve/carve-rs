@@ -149,7 +149,7 @@ fn freeze_xrefs(doc: &mut Value, owner: &str) {
         by_id
             .into_iter()
             .map(|(id, title)| {
-                let title = serde_json::from_value(Value::Array(title)).unwrap_or_default();
+                let title = crate::ast::owned::from_value(Value::Array(title)).unwrap_or_default();
                 (id, title)
             })
             .collect(),

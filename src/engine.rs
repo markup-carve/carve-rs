@@ -1584,7 +1584,7 @@ pub(crate) fn tree_parts_with_sources_bytes(
     if let Some(m) = v.as_object_mut() {
         m.remove("type");
     }
-    let owned = serde_json::from_value(v).ok()?;
+    let owned = crate::ast::owned::from_value(v).ok()?;
     Some((Some(json), owned, sources))
 }
 
@@ -1647,7 +1647,9 @@ pub(crate) fn owned_json(doc: &ast::owned::Document) -> String {
     #[serde(tag = "type")]
     enum Root<'r> {
         #[serde(rename = "document")]
-        Document(&'r ast::owned::Document),
+        Document(
+            #[serde(serialize_with = "crate::ast::owned::wire::serialize")] &'r ast::owned::Document,
+        ),
     }
     let root = Root::Document(doc);
     canonical_json::to_string(&root)

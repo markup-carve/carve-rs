@@ -85,7 +85,7 @@ fn text(value: String, data: Option<Value>) -> Node {
 fn to_json(nodes: &[Node]) -> Vec<Value> {
     nodes
         .iter()
-        .filter_map(|n| serde_json::to_value(n).ok())
+        .filter_map(|n| crate::ast::owned::to_value(n).ok())
         .collect()
 }
 
@@ -278,7 +278,7 @@ pub(super) fn heading_texts(doc: &mut owned::Document) -> Titles {
                 visit_read(slots, &mut |node| heading_title(node, &mut found));
                 for (id, title) in found {
                     by_id.entry(id).or_insert_with(|| {
-                        serde_json::from_value(Value::Array(title)).unwrap_or_default()
+                        crate::ast::owned::from_value(Value::Array(title)).unwrap_or_default()
                     });
                 }
             }
@@ -493,7 +493,8 @@ fn placement_budget(doc: &owned::Document, directives: usize) -> usize {
 }
 
 fn declared_view_length(doc: &owned::Document) -> usize {
-    let length = serde_json::to_vec(doc).map_or(usize::MAX, |json| json.len());
+    let length =
+        serde_json::to_vec(&crate::ast::owned::Ser(doc)).map_or(usize::MAX, |json| json.len());
     match &doc.extensions {
         None => length + r#","extensions":[]"#.len() + PLACEMENT_DECLARATION.len(),
         Some(Value::Array(list)) if list.is_empty() => length + PLACEMENT_DECLARATION.len(),
@@ -622,9 +623,9 @@ impl Placer<'_> {
             if count_json_tocs(item) == 0 {
                 continue;
             }
-            if let Ok(mut node) = serde_json::from_value::<Node>(item.clone()) {
+            if let Ok(mut node) = crate::ast::owned::from_value::<Node>(item.clone()) {
                 self.node(&mut node, ancestors);
-                if let Ok(value) = serde_json::to_value(&node) {
+                if let Ok(value) = crate::ast::owned::to_value(&node) {
                     *item = value;
                 }
             }
@@ -639,7 +640,9 @@ impl Placer<'_> {
                 .filter(|(level, _, _)| *level >= low && *level <= high)
                 .collect();
             let list = list(&selected);
-            let list_json = list.as_ref().and_then(|l| serde_json::to_value(l).ok());
+            let list_json = list
+                .as_ref()
+                .and_then(|l| crate::ast::owned::to_value(l).ok());
             let cost = match (&list_json, repeated) {
                 (Some(json), true) => simple_list_cost(&selected, low).unwrap_or_else(|| {
                     json_length(&strip_positions(json.clone())).saturating_mul(6) + 512
@@ -665,7 +668,12 @@ impl Placer<'_> {
         let authored = if d.attrs.is_none() && d.title.is_none() && d.group_label.is_none() {
             0
         } else {
-            json_length(&json!([d.attrs, d.title, d.group_label])).saturating_mul(6)
+            json_length(&json!([
+                crate::ast::owned::Ser(&d.attrs),
+                crate::ast::owned::Ser(&d.title),
+                d.group_label
+            ]))
+            .saturating_mul(6)
         };
         let mut attrs = d.attrs.take().map(|a| *a).unwrap_or_default();
         let (low, high) = window(&attrs);

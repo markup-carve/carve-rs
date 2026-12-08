@@ -4,11 +4,12 @@
 //! [`Arena`](crate::Arena) and the source, and the owned tree in [`owned`].
 //! This module adds the value types the schema defines inline.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-/// A source range (C2-A-140). The fields are `u32`, which halves the size
-/// of every position; a value past `u32::MAX` saturates (see [`Pos::at`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A source range of the arena tree (C2-A-140). The fields are `u32`, which
+/// halves the size of every position; a value past `u32::MAX` saturates (see
+/// [`Pos::at`]). The owned [`owned::Pos`] also carries `file`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct Pos {
@@ -43,6 +44,20 @@ impl Pos {
     #[must_use]
     pub fn end(&self) -> usize {
         usize::try_from(self.end_offset).unwrap_or(usize::MAX)
+    }
+
+    /// The range as an owned value, without a file.
+    #[must_use]
+    pub fn owned(&self) -> owned::Pos {
+        owned::Pos {
+            start_line: self.start_line,
+            end_line: self.end_line,
+            start_column: self.start_column,
+            end_column: self.end_column,
+            start_offset: self.start_offset,
+            end_offset: self.end_offset,
+            file: None,
+        }
     }
 }
 
@@ -166,15 +181,70 @@ pub(crate) fn owned_nodes(nodes: &[Node<'_>], t: &crate::owned_str::Texts<'_>) -
 /// The owned tree: the same types with owned strings, boxed nodes and child
 /// lists, for trees that are kept, cloned or deserialized.
 pub mod owned {
-    use serde::{Deserialize, Serialize};
     use std::ops::{Deref, DerefMut, RangeBounds};
 
     pub use crate::owned_str::Str;
 
+    // The engine's tests read and write owned trees through it too.
+    #[cfg(carve_internal)]
+    #[doc(hidden)]
+    pub mod wire;
+    #[cfg(not(carve_internal))]
+    pub(crate) mod wire;
+    pub(crate) use wire::{Ser, Wire, WireSer, from_value, to_value};
+
+    /// A source range (C2-A-140) with the file an included node came from
+    /// (C2-A-142, C2-N-019).
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    #[non_exhaustive]
+    pub struct Pos {
+        /// `startLine`.
+        pub start_line: u32,
+        /// `endLine`.
+        pub end_line: u32,
+        /// `startColumn`.
+        pub start_column: u32,
+        /// `endColumn`.
+        pub end_column: u32,
+        /// `startOffset`.
+        pub start_offset: u32,
+        /// `endOffset`.
+        pub end_offset: u32,
+        /// `file`: the included file the node was read from, absent for the
+        /// top-level source.
+        pub file: Option<Str>,
+    }
+
+    impl Pos {
+        /// The start offset as an index.
+        #[must_use]
+        pub fn start(&self) -> usize {
+            usize::try_from(self.start_offset).unwrap_or(usize::MAX)
+        }
+
+        /// The end offset as an index.
+        #[must_use]
+        pub fn end(&self) -> usize {
+            usize::try_from(self.end_offset).unwrap_or(usize::MAX)
+        }
+
+        /// The range without its file, as the arena tree keeps it.
+        #[must_use]
+        pub(crate) fn arena(&self) -> super::Pos {
+            super::Pos {
+                start_line: self.start_line,
+                end_line: self.end_line,
+                start_column: self.start_column,
+                end_column: self.end_column,
+                start_offset: self.start_offset,
+                end_offset: self.end_offset,
+            }
+        }
+    }
+
     /// An owned list of AST child nodes.
     ///
-    /// It behaves like a mutable slice, serializes as a JSON array, and can be
-    /// converted to or from a `Vec<Node>`. Its storage layout is private.
+    /// It behaves like a mutable slice and can be converted to or from a `Vec<Node>`. Its storage layout is private.
     ///
     /// ```
     /// use carve::api::ast::{Children, Node, Text};
@@ -184,8 +254,7 @@ pub mod owned {
     /// let nodes: Vec<Node> = children.into();
     /// assert_eq!(nodes.len(), 1);
     /// ```
-    #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-    #[serde(transparent)]
+    #[derive(Clone, Debug, Default, PartialEq)]
     pub struct Children(smallvec::SmallVec<[Node; 1]>);
 
     impl Children {
@@ -390,18 +459,14 @@ pub mod owned {
     }
 
     /// `attrs` of a node (C2-A-032): id, classes and the ordered key pairs.
-    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
     #[non_exhaustive]
     pub struct Attrs {
         /// The id.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         pub id: Option<String>,
         /// The classes in order.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub classes: Vec<String>,
         /// The key-value pairs in order.
-        #[serde(rename = "keyValues", default, skip_serializing_if = "Vec::is_empty")]
         pub key_values: Vec<(String, String)>,
     }
 
@@ -437,7 +502,7 @@ pub mod owned {
     /// spelling is kept again at the end, so a later fold for a non-span node
     /// still sees the last value written (C2-A-035). Spans fold with
     /// [`dedupe_keys_semantic`], everything else with [`dedupe_keys`].
-    pub fn merge_keys_ordered(kv: &mut Vec<(String, String)>) {
+    pub(crate) fn merge_keys_ordered(kv: &mut Vec<(String, String)>) {
         let collides = kv.iter().any(|(k, _)| {
             ["abbr", "time", "kbd"]
                 .iter()
@@ -478,7 +543,7 @@ pub mod owned {
     }
 
     /// A lower-case semantic span key is distinct from its ordinary upper-case spelling (C2-H-013).
-    pub fn dedupe_keys_semantic(kv: &mut Vec<(String, String)>) {
+    pub(crate) fn dedupe_keys_semantic(kv: &mut Vec<(String, String)>) {
         let mut out: Vec<(String, String)> = Vec::with_capacity(kv.len());
         if kv.len() <= 16 {
             for (key, value) in kv.drain(..) {
@@ -514,7 +579,7 @@ pub mod owned {
 
     /// Merges keys that are equal without ASCII case: the later value at the
     /// first key's place (C2-A-035). Linear: a long list goes through a map.
-    pub fn dedupe_keys(kv: &mut Vec<(String, String)>) {
+    pub(crate) fn dedupe_keys(kv: &mut Vec<(String, String)>) {
         let mut out: Vec<(String, String)> = Vec::with_capacity(kv.len());
         if kv.len() <= 16 {
             for (k, v) in kv.drain(..) {
@@ -541,29 +606,23 @@ pub mod owned {
     }
 
     /// `list.marker` (C2-A-054, C2-A-056).
-    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
     #[non_exhaustive]
     pub struct Marker {
         /// `kind`.
         pub kind: String,
         /// `char`.
-        #[serde(rename = "char", default, skip_serializing_if = "Option::is_none")]
         pub bullet: Option<String>,
         /// `style`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         pub style: Option<String>,
         /// `delimiter`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         pub delimiter: Option<String>,
         /// `start`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         pub start: Option<i64>,
     }
 
     /// `list_item.task` (C2-A-060).
-    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
     #[non_exhaustive]
     pub struct Task {
         /// `mark`.
@@ -573,7 +632,7 @@ pub mod owned {
     impl Attrs {
         /// The attributes copied into an arena.
         #[must_use]
-        pub fn in_arena<'a>(&self, a: &'a crate::Arena) -> super::Attrs<'a> {
+        pub(crate) fn in_arena<'a>(&self, a: &'a crate::Arena) -> super::Attrs<'a> {
             super::Attrs {
                 id: self.id.as_deref().map(|s| a.str(s)),
                 classes: a.strs(&self.classes),
@@ -585,7 +644,7 @@ pub mod owned {
     impl Marker {
         /// The marker copied into an arena.
         #[must_use]
-        pub fn in_arena<'a>(&self, a: &'a crate::Arena) -> super::Marker<'a> {
+        pub(crate) fn in_arena<'a>(&self, a: &'a crate::Arena) -> super::Marker<'a> {
             super::Marker {
                 kind: a.str(&self.kind),
                 bullet: self.bullet.as_deref().map(|s| a.str(s)),
@@ -599,7 +658,7 @@ pub mod owned {
     impl Task {
         /// The task copied into an arena.
         #[must_use]
-        pub fn in_arena<'a>(&self, a: &'a crate::Arena) -> super::Task<'a> {
+        pub(crate) fn in_arena<'a>(&self, a: &'a crate::Arena) -> super::Task<'a> {
             super::Task {
                 mark: a.str(&self.mark),
             }

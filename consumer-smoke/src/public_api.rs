@@ -67,6 +67,9 @@ pub fn check() {
         1
     );
     let _ = ast::XrefDisplay::default();
+    let pos = ast::Pos::default();
+    let _: Option<&ast::Str> = pos.file.as_ref();
+    let _: (usize, usize) = (pos.start(), pos.end());
     let _ = api::Entry::new("example", "info", "lint", "message");
     let _ = api::SourceRange::new(0, 1);
     let _ = api::Written::default();

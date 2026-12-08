@@ -554,7 +554,7 @@ fn slot(value: &mut Value, pass: &mut Pass<'_>, depth: usize) {
 fn claim_candidate(node: &mut OwnedNode, pass: &mut Pass<'_>) -> Result<(), Error> {
     let fits = match node {
         OwnedNode::CodeBlock(code) => pass.names(Form::Fence, code.syntax.as_deref()),
-        OwnedNode::Div(div) => pass.div_fits(div.pos.as_ref()),
+        OwnedNode::Div(div) => pass.div_fits(div.pos.as_ref().map(crate::ast::owned::Pos::start)),
         OwnedNode::InlineExtension(ext) => {
             ext.version.is_none() && pass.names(Form::Inline, Some(&ext.name))
         }
@@ -565,10 +565,10 @@ fn claim_candidate(node: &mut OwnedNode, pass: &mut Pass<'_>) -> Result<(), Erro
     if !fits {
         return Ok(());
     }
-    let value =
-        serde_json::to_value(&*node).map_err(|e| Error::option("extensions", e.to_string()))?;
+    let value = crate::ast::owned::to_value(&*node)
+        .map_err(|e| Error::option("extensions", e.to_string()))?;
     if let Some(next) = pass.claim_owned(&value, node) {
-        *node = serde_json::from_value(Value::Object(next))
+        *node = crate::ast::owned::from_value(Value::Object(next))
             .map_err(|e| Error::option("extensions", e.to_string()))?;
     }
     Ok(())
@@ -683,12 +683,11 @@ impl Pass<'_> {
         })
     }
 
-    /// Whether a div matcher claims the div opened at `pos` of the top file.
-    fn div_fits(&self, pos: Option<&crate::ast::Pos>) -> bool {
+    /// Whether a div matcher claims the div opened at byte `start` of the top file.
+    fn div_fits(&self, start: Option<usize>) -> bool {
         self.matchers.has_form(Form::Div)
-            && pos.is_some_and(|pos| {
-                self.names(Form::Div, (self.opener)(None, pos.start()).as_deref())
-            })
+            && start
+                .is_some_and(|start| self.names(Form::Div, (self.opener)(None, start).as_deref()))
     }
 
     /// [`claim_candidate`]'s test of an arena node.
@@ -696,7 +695,7 @@ impl Pass<'_> {
         use crate::ast::Node;
         match node {
             Node::CodeBlock(code) => self.names(Form::Fence, code.syntax),
-            Node::Div(div) => self.div_fits(div.pos.as_ref()),
+            Node::Div(div) => self.div_fits(div.pos.map(|pos| pos.start())),
             Node::InlineExtension(ext) => {
                 ext.version.is_none() && self.names(Form::Inline, Some(ext.name))
             }
@@ -831,7 +830,7 @@ impl Pass<'_> {
                 None if m.claimer.engine() => &PLACEHOLDER,
                 None => match decoded {
                     Some(ref decoded) => decoded,
-                    None => match serde_json::from_value(node.clone()) {
+                    None => match crate::ast::owned::from_value(node.clone()) {
                         Ok(owned) => decoded.insert(owned),
                         Err(e) => {
                             self.fail(

@@ -28,8 +28,8 @@ fn repaired_extension_followers_across_contexts() {
                             .unwrap();
                         let again = carve.parse(&written.output, &Options::default()).unwrap();
                         assert_eq!(
-                            serde_json::to_value(again.document()).unwrap(),
-                            serde_json::to_value(tree.document()).unwrap(),
+                            carve::ast::owned::wire::to_value(again.document()).unwrap(),
+                            carve::ast::owned::wire::to_value(tree.document()).unwrap(),
                             "{input:?} -> {:?}",
                             written.output
                         );

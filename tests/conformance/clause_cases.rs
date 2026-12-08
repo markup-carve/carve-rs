@@ -177,7 +177,8 @@ fn c2_h_181_supplied_abbreviation_line_break_is_spelled_as_space() {
     let mut tree: serde_json::Value = serde_json::from_str(&carve::to_json(&doc)).unwrap();
     for expansion in ["A\nB", "A\r\nB"] {
         tree["children"][0]["expansion"] = serde_json::Value::String(expansion.to_string());
-        let carve::ast::owned::Node::Document(doc) = serde_json::from_value(tree.clone()).unwrap()
+        let carve::ast::owned::Node::Document(doc) =
+            carve::ast::owned::wire::from_value(tree.clone()).unwrap()
         else {
             panic!("expected a document");
         };
@@ -214,7 +215,8 @@ fn c2_w_117_supplied_abbreviation_trailing_space_reports_loss() {
     let doc = carve::parse_resolved_in("*[A]: A", &opts, &arena).unwrap();
     let mut tree: serde_json::Value = serde_json::from_str(&carve::to_json(&doc)).unwrap();
     tree["children"][0]["expansion"] = serde_json::Value::String("A ".to_string());
-    let carve::ast::owned::Node::Document(doc) = serde_json::from_value(tree).unwrap() else {
+    let carve::ast::owned::Node::Document(doc) = carve::ast::owned::wire::from_value(tree).unwrap()
+    else {
         panic!("expected a document");
     };
     let (_, losses) = carve::html::render_with_losses(&doc.in_arena(&arena), &opts);

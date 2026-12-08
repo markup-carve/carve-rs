@@ -70,7 +70,15 @@ assert_eq!(api::render_tree(&again, &opts)?, api::render("# Title", &opts)?);
 
 Owned AST child and fallback fields use `ast::owned::Children`. It dereferences
 to `[Node]`, supports mutable list operations, and converts to or from
-`Vec<Node>` with `.into()`. Its serialized form is the same JSON array.
+`Vec<Node>` with `.into()`.
+
+The owned node types (`api::ast`) have no serde impls: `api::decode_tree` and
+`api::encode_tree` are the only JSON form of a tree, so every tree a host reads
+passes the reader checks (C2-A-188) and every tree it writes is the canonical
+JSON (C2-A-217). A position is `api::ast::Pos`; its `file` names the included
+file a node came from and is `None` for the top-level source (C2-A-142,
+C2-N-019). The borrowed nodes an extension renderer receives use
+`api::ast::arena::Pos`, which has the same range fields and no `file`.
 
 ## Editor sessions
 

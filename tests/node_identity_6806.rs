@@ -98,13 +98,13 @@ fn edited_text_does_not_keep_its_host_id() {
     prior["children"][0]["children"][0]["id"] = json!("text");
     let prior = api::decode_tree(&prior.to_string(), &api::TreeReadOptions::default()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
-    let kept = serde_json::to_value(first.tree()).unwrap();
+    let kept = carve::ast::owned::wire::to_value(first.tree()).unwrap();
     assert_eq!(
         kept.pointer("/children/0/children/0/id"),
         Some(&json!("text"))
     );
     let second = reparse(&first.snapshot, &[TextChange::new(1..2, "x")]).unwrap();
-    let tree = serde_json::to_value(second.tree()).unwrap();
+    let tree = carve::ast::owned::wire::to_value(second.tree()).unwrap();
     assert!(tree.pointer("/children/0/children/0/id").is_none());
 }
 
@@ -173,7 +173,7 @@ fn editor_carries_host_id_past_sibling_insertion() {
     let prior = api::decode_tree(&prior.to_string(), &api::TreeReadOptions::default()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(&first.snapshot, &[TextChange::new(8..8, "New.\n\n")]).unwrap();
-    let value = serde_json::to_value(second.tree()).unwrap();
+    let value = carve::ast::owned::wire::to_value(second.tree()).unwrap();
     assert_eq!(value["children"][2]["id"], "second");
     assert!(value["children"][1].get("id").is_none());
 }
@@ -188,7 +188,7 @@ fn deleting_a_paragraph_keeps_the_survivors_host_id() {
     let prior = api::decode_tree(&prior.to_string(), &api::TreeReadOptions::default()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(&first.snapshot, &[TextChange::new(0..8, "")]).unwrap();
-    let value = serde_json::to_value(second.tree()).unwrap();
+    let value = carve::ast::owned::wire::to_value(second.tree()).unwrap();
     assert_eq!(value["children"][0]["id"], "second");
 }
 
@@ -207,7 +207,7 @@ fn edited_identity(
     let prior = api::decode_tree(&prior.to_string(), &api::TreeReadOptions::default()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(&first.snapshot, &[TextChange::new(at..remove_to, insert)]).unwrap();
-    let value = serde_json::to_value(second.tree()).unwrap();
+    let value = carve::ast::owned::wire::to_value(second.tree()).unwrap();
     assert_eq!(value.pointer(&format!("{new_path}/id")), Some(&json!(id)));
     value
 }

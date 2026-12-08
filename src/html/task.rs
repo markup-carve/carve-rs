@@ -152,7 +152,7 @@ impl TaskTextCollector<'_, '_> {
             .filter_map(|item| item.as_str())
         {
             let Some(nodes) = slots.get(key).and_then(|value| {
-                serde_json::from_value::<Vec<crate::ast::owned::Node>>(value.clone()).ok()
+                crate::ast::owned::from_value::<Vec<crate::ast::owned::Node>>(value.clone()).ok()
             }) else {
                 continue;
             };

@@ -4,7 +4,6 @@
 use super::transform_list;
 use crate::api::extensions::QuoteCharacters;
 use crate::ast::owned::{Children, Node};
-use serde::Deserialize;
 use serde_json::{Map, Value};
 
 /// The metadata paths of every node.
@@ -105,18 +104,18 @@ fn metadata_value(field: &mut Value, quotes: &QuoteCharacters) {
 /// Rewrites a node or a node list held as JSON; a value that reads as neither stays as it is.
 fn visit_nodes(value: &mut Value, quotes: &QuoteCharacters) {
     if value.is_object() {
-        if let Ok(mut node) = Node::deserialize(&*value) {
+        if let Ok(mut node) = <Node as crate::ast::owned::Wire>::de(&*value) {
             transform_list(std::slice::from_mut(&mut node), quotes);
             write_back(value, &node);
         }
-    } else if let Ok(mut children) = Children::deserialize(&*value) {
+    } else if let Ok(mut children) = <Children as crate::ast::owned::Wire>::de(&*value) {
         transform_list(&mut children, quotes);
         write_back(value, &children);
     }
 }
 
-fn write_back(value: &mut Value, nodes: &impl serde::Serialize) {
-    if let Ok(written) = serde_json::to_value(nodes) {
+fn write_back(value: &mut Value, nodes: &(impl crate::ast::owned::WireSer + ?Sized)) {
+    if let Ok(written) = crate::ast::owned::to_value(nodes) {
         *value = written;
     }
 }

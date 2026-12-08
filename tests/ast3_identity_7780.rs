@@ -132,7 +132,8 @@ fn migration_preserves_required_extension_declarations() {
         api::migrate_tree(&input.to_string(), &MigrateOptions::default()).expect("migration");
     let wire: Value = serde_json::from_str(&api::encode_tree(&migrated.tree)).expect("wire");
     assert_eq!(wire["extensions"][0]["required"], true);
-    let typed = serde_json::to_value(migrated.tree.document()).expect("typed document");
+    let typed =
+        carve::ast::owned::wire::to_value(migrated.tree.document()).expect("typed document");
     assert_eq!(typed["extensions"][0]["required"], true);
     let envelope: Value =
         serde_json::from_str(migrated.envelope.as_ref().expect("envelope").json())

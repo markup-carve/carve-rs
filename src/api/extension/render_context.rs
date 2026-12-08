@@ -166,14 +166,14 @@ impl RenderContext<'_> {
     /// The standard renderers' block HTML as the body of a container at
     /// `depth`: every line indented by it, no top-level sections.
     pub(crate) fn render_blocks_at(&self, nodes: &Value, depth: usize) -> Result<String, Error> {
-        let children: Vec<crate::ast::owned::Node> = serde::Deserialize::deserialize(nodes)
+        let children: Vec<crate::ast::owned::Node> = crate::ast::owned::Wire::de(nodes)
             .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
         Ok(self.host.render_nodes_at(&children, Some(depth)))
     }
 
     /// The standard renderers' block HTML of one block node.
     pub(crate) fn render_block(&self, node: &Value) -> Result<String, Error> {
-        let node: crate::ast::owned::Node = serde::Deserialize::deserialize(node)
+        let node: crate::ast::owned::Node = crate::ast::owned::Wire::de(node)
             .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
         Ok(self.host.render_nodes(&[node]))
     }
@@ -203,7 +203,7 @@ impl RenderContext<'_> {
         use crate::html::attrs::{El, Filter};
         let attrs: Option<crate::ast::owned::Attrs> = node
             .get("attrs")
-            .and_then(|value| serde_json::from_value(value.clone()).ok());
+            .and_then(|value| crate::ast::owned::from_value(value.clone()).ok());
         let classes: Vec<&str> = attrs.as_ref().map_or(Vec::new(), |a| {
             a.classes.iter().map(String::as_str).collect()
         });

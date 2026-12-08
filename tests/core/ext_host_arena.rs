@@ -86,7 +86,7 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
                 ));
             };
             let title: Vec<carve::api::ast::Node> =
-                serde_json::from_value(title.clone()).map_err(|_| {
+                carve::ast::owned::wire::from_value(title.clone()).map_err(|_| {
                     carve::api::Error::option("title slot", "the test renderer refuses it")
                 })?;
             Ok(cx.inlines(title.as_slice()))
@@ -111,7 +111,7 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
         .unwrap_or("none")
         .to_owned();
         let title = serde_json::json!([{"type": "text", "value": format!("id {id}")}]);
-        serde_json::from_value(serde_json::json!({
+        carve::ast::owned::wire::from_value(serde_json::json!({
             "name": "test.idProbe", "version": "1",
             "children": [], "slots": {"title": title, "body": []},
             "fallback": [{"type": "paragraph", "children": title}],
