@@ -92,17 +92,19 @@ def generate(codes: list[str]) -> str:
         "    /// Looks up a built-in code; extension codes return `None`.",
         "    #[must_use]",
         "    pub fn from_catalog(code: &str) -> Option<Self> {",
-        "        const SORTED: &[DiagnosticCode] = &[",
-    ]
-    lines += [f"            DiagnosticCode::{variant(code)}," for code in sorted(codes)]
-    lines += [
-        "        ];",
         "        let index = SORTED",
         "            .binary_search_by_key(&code, |found| found.as_str())",
         "            .ok()?;",
         "        SORTED.get(index).copied()",
         "    }",
         "}",
+        "",
+        "/// The built-in codes in the order of their wire spelling.",
+        "const SORTED: &[DiagnosticCode] = &[",
+    ]
+    lines += [f"    DiagnosticCode::{variant(code)}," for code in sorted(codes)]
+    lines += [
+        "];",
         "",
     ]
     return "\n".join(lines)
