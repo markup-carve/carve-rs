@@ -16,67 +16,102 @@ pub(super) fn list_start(value: &str) -> Option<u32> {
         .filter(|start| *start <= MAX_LIST_START)
 }
 
-pub(super) fn list(tag: &Tag, out: &mut String) {
-    let value = tag.value.as_deref();
-    let start = value.and_then(list_start);
-    let ordered = start.is_some() || value.is_some_and(is_digits);
-    if let Some(start) = start {
-        out.push_str("<ol start=\"");
-        out.push_str(&start.to_string());
-        out.push_str("\">");
-    } else {
-        out.push_str(if ordered { "<ol>" } else { "<ul>" });
+fn is_tag(item: &Item, names: &[&str]) -> bool {
+    matches!(item, Item::Tag(tag) if names.contains(&tag.name.as_str()))
+}
+
+/// Content of a list or table outside its items, rows or cells, written before
+/// it so no text is lost (carve-js `outside`).
+fn outside(children: &[Item], kept: &[&str], out: &mut String) {
+    if children.iter().any(|item| !is_tag(item, kept)) {
+        block(children.iter().filter(|item| !is_tag(item, kept)), out);
     }
-    for item in &tag.children {
-        if let Item::Tag(child) = item
-            && child.name == "*"
-        {
-            out.push_str("<li>");
-            if child
-                .children
-                .iter()
-                .any(|item| matches!(item, Item::Tag(tag) if is_block(&tag.name)))
-            {
-                block(&child.children, out);
-            } else {
-                inline(&child.children, out);
+}
+
+/// The children of an item or a cell: blocks when one is a block, else inline text.
+fn content(children: &[Item], out: &mut String) {
+    if children
+        .iter()
+        .any(|item| matches!(item, Item::Tag(tag) if is_block(&tag.name)))
+    {
+        block(children, out);
+    } else {
+        inline(children, out);
+    }
+}
+
+/// `[list=X]` is ordered for any value: `a`, `A`, `i` and `I` name the type, a number the start.
+pub(super) fn list(tag: &Tag, out: &mut String) {
+    outside(&tag.children, &["*"], out);
+    let items: Vec<&Tag> = tag
+        .children
+        .iter()
+        .filter_map(|item| match item {
+            Item::Tag(child) if child.name == "*" => Some(child),
+            _ => None,
+        })
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    let value = tag.value.as_deref().filter(|value| !value.is_empty());
+    match value {
+        None => out.push_str("<ul>"),
+        Some(value) => {
+            out.push_str("<ol");
+            if matches!(value, "a" | "A" | "i" | "I") {
+                out.push_str(" type=\"");
+                out.push_str(value);
+                out.push('"');
             }
-            out.push_str("</li>");
+            if let Some(start) = list_start(value).filter(|&start| start != 1)
+                && is_digits(value)
+            {
+                out.push_str(" start=\"");
+                out.push_str(&start.to_string());
+                out.push('"');
+            }
+            out.push('>');
         }
     }
-    out.push_str(if ordered { "</ol>" } else { "</ul>" });
+    for item in items {
+        out.push_str("<li>");
+        content(&item.children, out);
+        out.push_str("</li>");
+    }
+    out.push_str(if value.is_some() { "</ol>" } else { "</ul>" });
 }
 
 pub(super) fn table(tag: &Tag, out: &mut String) {
+    outside(&tag.children, &["tr"], out);
+    let rows: Vec<&Tag> = tag
+        .children
+        .iter()
+        .filter_map(|item| match item {
+            Item::Tag(row) if row.name == "tr" => Some(row),
+            _ => None,
+        })
+        .collect();
+    for row in &rows {
+        outside(&row.children, &["td", "th"], out);
+    }
     out.push_str("<table>");
-    for row in &tag.children {
-        if let Item::Tag(row) = row
-            && row.name == "tr"
-        {
-            out.push_str("<tr>");
-            for cell in &row.children {
-                if let Item::Tag(cell) = cell
-                    && matches!(cell.name.as_str(), "th" | "td")
-                {
-                    out.push('<');
-                    out.push_str(&cell.name);
-                    out.push('>');
-                    if cell
-                        .children
-                        .iter()
-                        .any(|item| matches!(item, Item::Tag(tag) if is_block(&tag.name)))
-                    {
-                        block(&cell.children, out);
-                    } else {
-                        inline(&cell.children, out);
-                    }
-                    out.push_str("</");
-                    out.push_str(&cell.name);
-                    out.push('>');
-                }
+    for row in rows {
+        out.push_str("<tr>");
+        for cell in &row.children {
+            if let Item::Tag(cell) = cell
+                && matches!(cell.name.as_str(), "th" | "td")
+            {
+                out.push('<');
+                out.push_str(&cell.name);
+                out.push('>');
+                content(&cell.children, out);
+                out.push_str("</");
+                out.push_str(&cell.name);
+                out.push('>');
             }
-            out.push_str("</tr>");
         }
+        out.push_str("</tr>");
     }
     out.push_str("</table>");
 }
