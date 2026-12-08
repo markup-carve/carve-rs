@@ -53,6 +53,24 @@ fn an_included_node_carries_its_file_in_the_typed_tree() {
 }
 
 #[test]
+fn an_arena_round_trip_keeps_the_included_file() {
+    let tree = included("Top.\n\n{{ b.crv }}\n", "b.crv", "Inner *x*.\n");
+    let view = api::Carve::new()
+        .render_view_tree(&tree, &Options::default())
+        .expect("view");
+    let mut got = Vec::new();
+    files(&view.document().children, &mut got);
+    let mut direct = Vec::new();
+    files(&tree.document().children, &mut direct);
+    assert_eq!(got, direct);
+    assert!(
+        got.iter()
+            .any(|(kind, file)| kind == "strong" && file.as_deref() == Some("b.crv")),
+        "{got:?}"
+    );
+}
+
+#[test]
 fn decode_tree_reads_pos_file_into_the_typed_tree() {
     let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","pos":{"startLine":1,"endLine":1,"startColumn":1,"endColumn":3,"startOffset":0,"endOffset":2,"file":"a.crv"},"children":[{"type":"text","value":"Hi"}]}]}"#;
     let tree = api::decode_tree(json).expect("tree");

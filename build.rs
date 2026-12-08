@@ -1066,9 +1066,15 @@ fn write_node_conv(out: &mut String, nodes: &[NodeDef]) {
         "    pub(crate) fn owned_with(&self, t: &crate::owned_str::Texts<'_>) -> owned::Node {\n        match self {\n"
     ));
     for n in nodes {
+        // The arena keeps no `pos.file`; an include gives its children theirs back.
+        let stamp = if n.name == "include" {
+            "crate::include::stamped_include"
+        } else {
+            "Box::new"
+        };
         let _ = writeln!(
             out,
-            "            Node::{0}(n) => owned::Node::{0}(Box::new(n.owned_with(t))),",
+            "            Node::{0}(n) => owned::Node::{0}({stamp}(n.owned_with(t))),",
             n.ty
         );
     }

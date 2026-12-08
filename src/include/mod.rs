@@ -452,6 +452,35 @@ fn count(nodes: &[Node<'_>], out: &mut Vec<&'static str>) {
     }
 }
 
+/// C2-N-019 for an owned include built from the arena, which keeps no file:
+/// its expanded children carry its `file`. Converted bottom-up, so a nested
+/// include has already stamped its own file and only unset ones are filled.
+pub(crate) fn stamped_include(
+    mut include: crate::ast::owned::Include,
+) -> Box<crate::ast::owned::Include> {
+    if let (Some(file), Some(children)) = (&include.file, &mut include.children) {
+        for child in children.iter_mut() {
+            stamp_owned(child, file);
+        }
+    }
+    Box::new(include)
+}
+
+fn stamp_owned(node: &mut crate::ast::owned::Node, file: &crate::ast::owned::Str) {
+    if let Some(Some(pos)) = node.pos_slot()
+        && pos.file.is_none()
+    {
+        pos.file = Some(file.clone());
+    }
+    node.for_each_slot_mut(&mut |slot| match slot {
+        crate::ast::owned::SlotMut::List(nodes) => {
+            nodes.iter_mut().for_each(|n| stamp_owned(n, file));
+        }
+        crate::ast::owned::SlotMut::One(n) => stamp_owned(n, file),
+        _ => {}
+    });
+}
+
 /// C2-N-019: every positioned node an included file produced carries `pos.file`.
 pub(crate) fn stamp_files(v: &mut serde_json::Value, file: Option<&str>) {
     match v {
