@@ -279,6 +279,7 @@ pub fn is_inline_parent<'t>(n: impl Into<V<'t>>) -> bool {
         | NodeKind::CellParagraph
         | NodeKind::Line
         | NodeKind::CitationDefinition
+        | NodeKind::SnippetDefinition
         | NodeKind::Emphasis
         | NodeKind::Strong
         | NodeKind::Underline
@@ -334,7 +335,6 @@ pub fn is_inline_parent<'t>(n: impl Into<V<'t>>) -> bool {
         | NodeKind::RubyPair
         | NodeKind::Section
         | NodeKind::SmartPunctuation
-        | NodeKind::SnippetDefinition
         | NodeKind::SnippetUse
         | NodeKind::SoftBreak
         | NodeKind::Symbol

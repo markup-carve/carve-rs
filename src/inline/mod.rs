@@ -173,7 +173,7 @@ pub enum ContentKind {
     Cell,
     /// One line of a line block: leading spaces are content (C2-B-130), `%%` is text (C2-B-144).
     LineBlockLine,
-    /// The label of a leaf extension line (C2-B-238): leading spaces are content.
+    /// The label of a leaf extension line (C2-B-238) or a snippet value (C2-B-236): leading spaces are content.
     Label,
 }
 
