@@ -15,8 +15,12 @@ pub fn try_migrate_markdown_for_directory_with_destinations(
     let imported = try_migrate_markdown_for_directory(source)?;
     let mut destinations = std::collections::HashMap::new();
     let value: Value = serde_json::from_str(&super::super::super::encode_tree(&imported.tree))
-        .map_err(|e| Error::ImportInput {
-            message: e.to_string(),
+        .map_err(|e| {
+            Error::import_input(
+                crate::api::ImportFormat::Markdown,
+                crate::api::ImportInputReason::InvalidInput,
+                e.to_string(),
+            )
         })?;
     collect_destinations(&value, &mut destinations);
     for (decoded, authored) in markdown_destinations(source) {

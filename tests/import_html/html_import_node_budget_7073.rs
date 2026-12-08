@@ -2,7 +2,7 @@
 //! carve-js 0.1.17 `test/html-import.test.ts` and
 //! carve-php 0.1.18 `tests/HtmlImportSpanBoundTest.php`.
 
-use carve::api::{self, Error, ImportOptions};
+use carve::api::{self, Error, ImportLimitOption, ImportOptions};
 use serde_json::{Value, json};
 
 trait BoundedImport {
@@ -33,7 +33,13 @@ fn import(html: &str, max_nodes: usize) -> Result<api::Imported, Error> {
 
 #[test]
 fn html_node_budget_refuses_without_a_partial_tree() {
-    assert_eq!(import("<p>x</p>", 1).unwrap_err(), Error::ImportLimit);
+    assert!(matches!(
+        import("<p>x</p>", 1).unwrap_err(),
+        Error::ImportLimit {
+            option: ImportLimitOption::MaxNodes,
+            ..
+        }
+    ));
     let result = import("<p>x</p>", 2).unwrap();
     assert_eq!(result.source, "x\n");
     let call = json!({"call":"importDocument", "from":"html", "source":"<p>x</p>",
@@ -84,7 +90,13 @@ fn mixed_spans_charge_all_covered_slots_in_both_table_paths() {
             value
         };
         let got = api::Carve::default().bounded_import(html, &options, 17);
-        assert_eq!(got.unwrap_err(), Error::ImportLimit);
+        assert!(matches!(
+            got.unwrap_err(),
+            Error::ImportLimit {
+                option: ImportLimitOption::MaxNodes,
+                ..
+            }
+        ));
     }
 }
 
@@ -107,10 +119,13 @@ fn budget_counts_parsed_header_row_spans_before_head_split() {
     let options = ImportOptions::default();
     // The HTML parser inserts a tbody. Its eight parsed nodes plus the one
     // extra slot of the authored rowspan are charged before table reshaping.
-    assert_eq!(
+    assert!(matches!(
         host.bounded_import(html, &options, 8).unwrap_err(),
-        Error::ImportLimit
-    );
+        Error::ImportLimit {
+            option: ImportLimitOption::MaxNodes,
+            ..
+        }
+    ));
     assert!(host.bounded_import(html, &options, 9).is_ok());
 }
 
@@ -152,9 +167,14 @@ fn five_hundred_span_budget_variants_keep_the_same_tree() {
             }
         }
         assert!(low > 0);
-        assert_eq!(
-            host.bounded_import(&html, &opts, low - 1).unwrap_err(),
-            Error::ImportLimit,
+        assert!(
+            matches!(
+                host.bounded_import(&html, &opts, low - 1).unwrap_err(),
+                Error::ImportLimit {
+                    option: ImportLimitOption::MaxNodes,
+                    ..
+                }
+            ),
             "case {case}"
         );
         assert!(

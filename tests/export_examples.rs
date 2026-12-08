@@ -77,7 +77,7 @@ fn strict_losses_refuses_a_run_that_lost_something() {
     };
     let err = export::to_markdown(&tree("```=latex\n\\x\n```\n"), &strict).unwrap_err();
     assert!(
-        matches!(&err, Error::Export { diagnostics } if diagnostics[0].code == "raw-format-dropped")
+        matches!(&err, Error::Export { diagnostics, .. } if diagnostics[0].code == "raw-format-dropped")
     );
     assert_eq!(err.spec_name(), "CarveExportError");
     assert_eq!(err.category(), "render-loss");

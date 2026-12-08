@@ -61,6 +61,7 @@ mod options;
 mod patch;
 mod prepared_lint;
 pub mod prosemirror;
+mod reason;
 mod record;
 mod record_code;
 mod record_codes;
@@ -124,7 +125,7 @@ pub use crate::reader::TreeError;
 pub(crate) use calls::deep_json;
 use calls::{
     check_length, clear_node_positions, finish_render, limit, parse_collecting,
-    parse_with_diagnostics_full, parse_with_layout_for, refuse_losses, unsupported_as,
+    parse_with_diagnostics_full, parse_with_layout_for, refuse_losses,
 };
 pub use calls::{
     encode_envelope, encode_tree, encode_tree_with, include_dependencies, lint,
@@ -158,15 +159,22 @@ pub use patch::{
     JsonPatch, PatchOptions, apply_patch, diff_tree, source_fingerprint, tree_fingerprint,
 };
 pub use prepared_lint::{LintArgument, PreparedLint, prepare_lint};
+pub use reason::{
+    ErrorCategory, ImportInputReason, ImportLimitOption, LayoutErrorReason, MergeErrorReason,
+    OptionErrorReason, PatchErrorReason, ReversiblePatchReason, SourcePatchErrorReason,
+    TreeErrorReason,
+};
 pub use record::{Assessment, Entry, IncludedBy, Range};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
 pub use record_code::RecordCode;
 pub use record_codes::DiagnosticCode;
+pub(crate) use reversible_patch::read_reversible_patch;
 pub use reversible_patch::{
     PatchDirection, ReversibleTreePatch, TreeChange, TreeChangeKind, apply_reversible_tree_patch,
     create_reversible_tree_patch, summarize_tree_changes,
 };
 pub use source_layout::SourceLayout;
+pub(crate) use source_patch::read_source_patch;
 pub use source_patch::{
     SourceEdit, SourcePatch, SourcePatchDiagnostic, SourcePatchResult, SourceSnapshot,
     apply_source_patch, apply_source_patch_text, create_source_patch, format_source_patch,

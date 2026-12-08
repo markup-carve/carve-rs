@@ -73,9 +73,7 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
             cx: &carve::api::RenderContext<'_>,
         ) -> Result<String, carve::api::Error> {
             let Some(title) = cx.slot(node, "title")? else {
-                return Err(carve::api::Error::Unsupported {
-                    call: "summary title",
-                });
+                return Err(carve::api::Error::option("summary title", "no title slot"));
             };
             Ok(cx.render_inlines(title.as_slice()))
         }

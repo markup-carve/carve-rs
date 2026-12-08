@@ -34,7 +34,7 @@ use serde_json::{Map, Value};
 use super::{Carve, Error, Tree, UrlPolicy};
 
 /// Why the bridge refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum ProseMirrorError {
     /// A value of the converted document the bridge cannot convert: the
@@ -454,9 +454,11 @@ impl ProseMirrorOptions {
                 "mapping" => out.mapping = Mapping::from_json(field)?,
                 "urlPolicy" => {}
                 other => {
-                    return Err(
-                        Error::option(other, "not an option of the ProseMirror bridge").into(),
-                    );
+                    return Err(Error::unknown_option(
+                        other,
+                        "not an option of the ProseMirror bridge",
+                    )
+                    .into());
                 }
             }
         }

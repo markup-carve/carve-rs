@@ -21,7 +21,7 @@ fn fail(category: &str, message: impl std::fmt::Display) -> i32 {
     }
 }
 fn api_fail(error: api::Error) -> i32 {
-    fail(error.category(), error)
+    fail(error.category().as_str(), error)
 }
 fn usage(message: impl std::fmt::Display) -> i32 {
     fail("usage", message)

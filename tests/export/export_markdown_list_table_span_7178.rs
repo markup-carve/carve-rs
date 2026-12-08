@@ -50,9 +50,10 @@ fn strict_losses_counts_both_marks_past_the_record_cap() {
         value
     })
     .unwrap_err();
-    let Error::ExportCapped {
+    let Error::Export {
         diagnostics,
         suppressed_diagnostics,
+        ..
     } = error
     else {
         panic!("expected a capped export loss: {error:?}");

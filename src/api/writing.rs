@@ -3,7 +3,7 @@
 use super::{
     Arena, Carve, Entry, Error, FormatOptions, Input, Options, Tree, WriteOptions,
     WriteTargetOptions, Written, check_length, extensions, record, refuse_losses,
-    render_tree_with_diagnostics, unsupported_as, writer,
+    render_tree_with_diagnostics, writer,
 };
 
 impl Carve {
@@ -27,7 +27,6 @@ impl Carve {
         opts: &WriteOptions,
     ) -> Result<Written, Error> {
         self.write_to("carve", tree, opts)
-            .map_err(|e| unsupported_as(e, "write"))
     }
 
     /// Writes a tree with the writer of `target`: `html`, `carve`, the
@@ -77,7 +76,7 @@ impl Carve {
     ) -> Result<Written, Error> {
         let mut export = match opts {
             WriteTargetOptions::Tree(_) => {
-                return Err(Error::option(
+                return Err(Error::unread_option(
                     "options",
                     "export does not read tree writer settings",
                 ));
@@ -103,7 +102,7 @@ impl Carve {
     fn write_html(tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<Written, Error> {
         let render = match opts {
             WriteTargetOptions::Tree(_) => {
-                return Err(Error::option(
+                return Err(Error::unread_option(
                     "options",
                     "HTML does not read tree writer settings",
                 ));
@@ -159,7 +158,11 @@ impl Carve {
         opts: &FormatOptions,
     ) -> Result<Written, Error> {
         if self.writers.get("carve").is_none() {
-            return Err(Error::Unsupported { call: "format" });
+            return Err(Error::write(
+                "carve",
+                "no writer is registered for the target carve",
+                Vec::new(),
+            ));
         }
         let (host, opts) = self.prepare_format(opts.clone())?;
         let parse_opts = opts.parse_options();

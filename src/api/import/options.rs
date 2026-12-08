@@ -292,7 +292,7 @@ impl ImportOptions {
                     .and_then(ImportAdapter::from_name)
                     .ok_or_else(|| Error::option(name, format!("unknown value {value}")))?;
             }
-            _ => return Err(Error::option(name, "unknown option")),
+            _ => return Err(Error::unknown_option(name, "unknown option")),
         }
         Ok(())
     }

@@ -1,7 +1,7 @@
 //! C2-X-031, C2-X-038 and C2-X-046: the registered extension schema is
 //! checked in addition to the tree's own declaration of slot names.
 
-use super::{TreeError, definitions, reader};
+use super::{TreeError, TreeErrorReason, definitions, refuse};
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -44,9 +44,9 @@ pub(super) fn validate(root: &Value) -> Result<(), TreeError> {
                 ) && name.is_some_and(|name| name.contains('.'));
                 let depth = visit.depth + usize::from(qualified);
                 if depth > 32 {
-                    return Err(reader(
+                    return Err(refuse(
                         &visit.path,
-                        "qualified extension nesting exceeds 32 levels",
+                        TreeErrorReason::TooDeep, "qualified extension nesting exceeds 32 levels",
                     ));
                 }
                 if qualified {
@@ -110,9 +110,9 @@ fn check_node(
                 parent["slot"].as_str().unwrap_or(""),
             ))
     {
-        return Err(reader(
+        return Err(refuse(
             path,
-            "extension is outside its registered parent slot",
+            TreeErrorReason::InvalidExtension, "extension is outside its registered parent slot",
         ));
     }
     check_props(node, path, rule)?;
@@ -127,22 +127,22 @@ fn check_node(
             .and_then(|slots| slots.get(slot))
             .and_then(Value::as_array);
         if items.is_none() && spec["optional"] != true {
-            return Err(reader(path, "required extension slot is missing"));
+            return Err(refuse(path, TreeErrorReason::InvalidExtension, "required extension slot is missing"));
         }
         if let Some(items) = items {
             if items.len()
                 < usize::try_from(spec["minItems"].as_u64().unwrap_or(0)).unwrap_or(usize::MAX)
             {
-                return Err(reader(
+                return Err(refuse(
                     &format!("{path}/slots/{slot}"),
-                    "extension slot has too few items",
+                    TreeErrorReason::InvalidExtension, "extension slot has too few items",
                 ));
             }
             for (i, item) in items.iter().enumerate() {
                 if !slot_item_matches(item, spec) {
-                    return Err(reader(
+                    return Err(refuse(
                         &format!("{path}/slots/{slot}/{i}"),
-                        "extension slot item has the wrong kind",
+                        TreeErrorReason::InvalidExtension, "extension slot item has the wrong kind",
                     ));
                 }
             }
@@ -159,9 +159,9 @@ fn check_props(node: &Value, path: &str, rule: &Value) -> Result<(), TreeError> 
         .flat_map(|props| props.keys())
     {
         if rule["props"].get(key).is_none() && !standard_inline_prop(name, key) {
-            return Err(reader(
+            return Err(refuse(
                 &format!("{path}/props"),
-                "unregistered extension prop",
+                TreeErrorReason::InvalidExtension, "unregistered extension prop",
             ));
         }
     }
@@ -186,9 +186,9 @@ fn check_slot_names(node: &Value, path: &str, rule: &Value) -> Result<(), TreeEr
         .flat_map(|slots| slots.keys())
     {
         if rule["slots"].get(slot).is_none() {
-            return Err(reader(
+            return Err(refuse(
                 &format!("{path}/slots/{slot}"),
-                "unregistered extension slot",
+                TreeErrorReason::InvalidExtension, "unregistered extension slot",
             ));
         }
     }
@@ -235,8 +235,8 @@ mod tests {
         });
         assert!(matches!(
             check_node(&node, "/node", None),
-            Err(TreeError::Reader { path, reason })
-                if path == "/node/slots/extra" && reason == "unregistered extension slot"
+            Err(TreeError { path, message, .. })
+                if path == "/node/slots/extra" && message == "unregistered extension slot"
         ));
     }
 }

@@ -104,6 +104,18 @@ pub enum ImportFormat {
 }
 
 impl ImportFormat {
+    /// The `from` value as the import catalog spells it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Html => "html",
+            Self::Markdown => "markdown",
+            Self::Gfm => "gfm",
+            Self::Djot => "djot",
+            Self::Bbcode => "bbcode",
+        }
+    }
+
     /// Parses the `from` value of the JSON boundary.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {

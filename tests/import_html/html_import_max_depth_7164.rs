@@ -3,7 +3,7 @@
 //! `test/code-span-child-markup.test.ts:54,59,60`), restored under the ruling
 //! on carve-js#5846 and tracked in carve#7164.
 
-use carve::api::{self, Error, ImportOptions};
+use carve::api::{self, Error, ImportLimitOption, ImportOptions};
 use serde_json::{Value, json};
 
 fn import(html: &str, max_nodes: Option<usize>, max_depth: Option<usize>) -> Result<String, Error> {
@@ -27,8 +27,20 @@ fn call(source: &str, from: &str, options: &Value) -> Value {
 #[test]
 fn refuses_an_element_nested_past_max_depth() {
     let input = "<p><code><template><b>x</b></template>word</code></p>";
-    assert_eq!(import(input, None, Some(3)), Err(Error::ImportDepthLimit));
-    assert_eq!(import(input, Some(5), None), Err(Error::ImportLimit));
+    assert!(matches!(
+        import(input, None, Some(3)),
+        Err(Error::ImportLimit {
+            option: ImportLimitOption::MaxDepth,
+            ..
+        })
+    ));
+    assert!(matches!(
+        import(input, Some(5), None),
+        Err(Error::ImportLimit {
+            option: ImportLimitOption::MaxNodes,
+            ..
+        })
+    ));
     assert_eq!(import(input, Some(6), Some(4)).unwrap(), "`word`\n");
     assert_eq!(import(input, None, None).unwrap(), "`word`\n");
 }
@@ -36,12 +48,30 @@ fn refuses_an_element_nested_past_max_depth() {
 #[test]
 fn counts_elements_only_from_the_body_top_level() {
     let spans = format!("<pre><code>{}</code></pre>", "<span>x</span>".repeat(10));
-    assert_eq!(import(&spans, Some(10), None), Err(Error::ImportLimit));
-    assert_eq!(import(&spans, None, Some(2)), Err(Error::ImportDepthLimit));
+    assert!(matches!(
+        import(&spans, Some(10), None),
+        Err(Error::ImportLimit {
+            option: ImportLimitOption::MaxNodes,
+            ..
+        })
+    ));
+    assert!(matches!(
+        import(&spans, None, Some(2)),
+        Err(Error::ImportLimit {
+            option: ImportLimitOption::MaxDepth,
+            ..
+        })
+    ));
     assert_eq!(import(&spans, None, Some(3)), import(&spans, None, None));
     let full =
         "<!doctype html><html><head><title>t</title></head><body><p>a<b>b</b></p></body></html>";
-    assert_eq!(import(full, None, Some(1)), Err(Error::ImportDepthLimit));
+    assert!(matches!(
+        import(full, None, Some(1)),
+        Err(Error::ImportLimit {
+            option: ImportLimitOption::MaxDepth,
+            ..
+        })
+    ));
     assert_eq!(import(full, None, Some(2)), import(full, None, None));
     assert_eq!(import("text only", None, Some(0)).unwrap(), "text only\n");
 }
@@ -49,17 +79,32 @@ fn counts_elements_only_from_the_body_top_level() {
 #[test]
 fn caller_depth_runs_before_the_engine_depth_guard() {
     let deep = format!("{}x{}", "<div>".repeat(1000), "</div>".repeat(1000));
-    assert_eq!(import(&deep, None, Some(1)), Err(Error::ImportDepthLimit));
+    assert!(matches!(
+        import(&deep, None, Some(1)),
+        Err(Error::ImportLimit {
+            option: ImportLimitOption::MaxDepth,
+            ..
+        })
+    ));
 }
 
 #[test]
 fn the_first_budget_the_carve_js_walk_meets_wins() {
     let full = "<!doctype html><html><body><blockquote><code><b><blockquote>x";
-    assert_eq!(import(full, Some(4), Some(0)), Err(Error::ImportDepthLimit));
-    assert_eq!(
+    assert!(matches!(
+        import(full, Some(4), Some(0)),
+        Err(Error::ImportLimit {
+            option: ImportLimitOption::MaxDepth,
+            ..
+        })
+    ));
+    assert!(matches!(
         import("<p>a</p><p>b</p>", Some(1), Some(5)),
-        Err(Error::ImportLimit)
-    );
+        Err(Error::ImportLimit {
+            option: ImportLimitOption::MaxNodes,
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -67,13 +112,15 @@ fn json_boundary_names_the_limit() {
     let input = "<p><code><template><b>x</b></template>word</code></p>";
     let answer = call(input, "html", &json!({"maxDepth": 3}));
     assert_eq!(answer["error"]["name"], "ImportLimitError");
-    assert_eq!(answer["error"]["limit"], "depth");
+    assert_eq!(answer["error"]["option"], "maxDepth");
+    assert_eq!(answer["error"]["limit"], 3);
     assert_eq!(
         answer["error"]["message"],
         "HTML import depth limit exceeded"
     );
     let answer = call(input, "html", &json!({"maxNodes": 5}));
-    assert_eq!(answer["error"]["limit"], "nodes");
+    assert_eq!(answer["error"]["option"], "maxNodes");
+    assert_eq!(answer["error"]["limit"], 5);
     let answer = call(input, "html", &json!({"maxNodes": 6, "maxDepth": 4}));
     assert_eq!(answer["ok"]["source"], "`word`\n");
 }

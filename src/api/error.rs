@@ -1,121 +1,267 @@
-//! The typed errors of the library calls (C2-T-006, C2-T-040).
+//! The typed errors of the library calls (C2-T-006, C2-T-040), with the
+//! fields and reason codes of `data/errors.json` (C2-T-080).
 
+use super::reason::{
+    ErrorCategory, ImportInputReason, ImportLimitOption, LayoutErrorReason, MergeErrorReason,
+    OptionErrorReason, PatchErrorReason, ReversiblePatchReason, SourcePatchErrorReason,
+};
+use super::{Entry, ImportFormat, TablePreservationReport};
+use crate::options::Profile;
 use crate::reader::TreeError;
 
-/// Why a call refused. Each variant is one library error of C2-T-040, and
-/// [`Error::category`] and [`Error::status`] give the command line row.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Why a call refused. Each variant is one library error of C2-T-040 and
+/// carries the fields of its row of `data/errors.json`; prose is only in
+/// the [`Display`](std::fmt::Display) text.
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Error {
     /// `CarveOptionError`: an unknown option, a value the option refuses, or
     /// an option that no stage of the call reads (C2-H-137).
+    #[non_exhaustive]
     Option {
-        /// The option name the caller supplied.
+        /// The option or argument name as the catalog spells it.
         option: String,
+        /// RFC 6901 pointer into the options, `/` and the option name.
+        path: String,
         /// Why the option was refused.
+        reason: OptionErrorReason,
+        /// Engine prose.
         message: String,
     },
     /// `CarveInputError`: the source is longer than the `max_length` of its
     /// profile (C2-H-163), or than the positions of the tree can count.
+    #[non_exhaustive]
     Input {
         /// The profile whose input bound applies.
-        profile: String,
-        /// The maximum source length in bytes.
+        profile: Profile,
+        /// The maximum source length in UTF-8 bytes.
         limit: usize,
     },
-    /// `CarveRenderError`: a loss under `strictLosses` (C2-H-130), one code
-    /// per loss in document order.
+    /// `CarveRenderError`: a loss under `strictLosses` (C2-H-130).
+    #[non_exhaustive]
     Render {
-        /// Loss codes in document order.
-        codes: Vec<String>,
+        /// The losses that caused the refusal, in the order of the record.
+        diagnostics: Vec<Entry>,
     },
     /// `CarveTreeError`: a tree the reader refuses (C2-A-188).
     Tree(TreeError),
     /// `CarveLayoutError`: a source-layout sidecar the reader refuses.
+    #[non_exhaustive]
     Layout {
-        /// The path into the layout sidecar.
+        /// The pointer into the layout sidecar, empty for the whole record.
         path: String,
         /// Why the value at `path` was refused.
-        reason: String,
+        reason: LayoutErrorReason,
+        /// Engine prose.
+        message: String,
     },
     /// `CarveWriteError`: a writer loss (C2-W-134) or a failing writer.
+    #[non_exhaustive]
     Write {
         /// The writer target.
         target: String,
-        /// A human-readable refusal reason.
+        /// Engine prose.
         message: String,
         /// Writer losses returned with the refusal.
-        diagnostics: Vec<super::Entry>,
+        diagnostics: Vec<Entry>,
     },
-    /// `ImportInputError`: an HTML input the importer refuses (C2-M-006).
+    /// `ImportInputError`: input an importer refuses (C2-M-006).
+    #[non_exhaustive]
     ImportInput {
-        /// Why the import source was refused.
+        /// The import format.
+        from: ImportFormat,
+        /// Why the input was refused.
+        reason: ImportInputReason,
+        /// Engine prose.
         message: String,
     },
-    /// `ImportLimitError`: the caller's HTML node budget was exceeded.
-    ImportLimit,
-    /// `ImportLimitError` with limit `depth`: an HTML element nested deeper
-    /// than the caller's `maxDepth` (carve-js#5846).
-    ImportDepthLimit,
+    /// `ImportLimitError`: a caller budget of the import was exceeded (C2-M-114).
+    #[non_exhaustive]
+    ImportLimit {
+        /// The import format.
+        from: ImportFormat,
+        /// The option that set the budget.
+        option: ImportLimitOption,
+        /// The budget.
+        limit: usize,
+    },
     /// `CarvePatchError`: a patch that cannot be applied; `path` points into
-    /// the patch, or into the tree the patch gave (C2-A-167).
+    /// the patch, or into the tree the patch gave (C2-T-045).
+    #[non_exhaustive]
     Patch {
         /// The JSON pointer into the patch or tree.
         path: String,
         /// Why the patch could not be applied.
-        reason: String,
+        reason: PatchErrorReason,
+        /// Engine prose.
+        message: String,
     },
-    /// `CarveReversiblePatchError`: a refused endpoint-bound replay.
+    /// `CarveReversiblePatchError`: a refused endpoint-bound replay (C2-T-072).
+    #[non_exhaustive]
     ReversiblePatch {
         /// Pointer into the patch or replayed result.
         path: String,
-        /// Stable refusal reason.
-        reason: String,
+        /// Why the replay was refused.
+        reason: ReversiblePatchReason,
+        /// Engine prose.
+        message: String,
     },
-    /// `CarvePreservationError`: strict table degradation.
+    /// `CarvePreservationError`: strict table degradation (C2-T-074).
+    #[non_exhaustive]
     Preservation {
         /// The complete bounded report.
-        report: Box<super::TablePreservationReport>,
+        report: Box<TablePreservationReport>,
     },
-    /// `CarveSourcePatchError`: a stale source or malformed version 2 edit.
+    /// `CarveSourcePatchError`: a stale source or malformed version 2 edit (C2-T-068).
+    #[non_exhaustive]
     SourcePatch {
-        /// RFC 6901 pointer into the patch, empty for stale source.
+        /// RFC 6901 pointer into the patch, empty for a stale source.
         path: String,
-        /// Stable refusal reason.
-        reason: String,
+        /// Why the patch was refused.
+        reason: SourcePatchErrorReason,
+        /// Engine prose.
+        message: String,
     },
-    /// `CarveMergeError`: an internally inconsistent merge state.
+    /// `CarveMergeError`: an internally inconsistent merge state (C2-T-063).
+    #[non_exhaustive]
     Merge {
-        /// Why the operation could not complete.
-        reason: String,
+        /// Why the merge could not complete.
+        reason: MergeErrorReason,
+        /// Engine prose.
+        message: String,
     },
-    /// `CarveExportError`: an export lost something under `strict_losses`;
-    /// the losses with their positions.
+    /// `CarveExportError`: an export lost something under `strict_losses`.
+    #[non_exhaustive]
     Export {
-        /// Losses that made the export fail.
-        diagnostics: Vec<super::Entry>,
-    },
-    /// `CarveExportError` past `maxLosses` (carve-js#5834): the losses the
-    /// cap keeps, and the count of the others.
-    ExportCapped {
-        /// Export losses retained under the cap.
-        diagnostics: Vec<super::Entry>,
-        /// Number of losses omitted by the cap.
+        /// The losses that made the export fail, at most `max_losses`.
+        diagnostics: Vec<Entry>,
+        /// The number of further losses the cap left out.
         suppressed_diagnostics: usize,
-    },
-    /// The call is part of the 0.2 library but this engine does not offer
-    /// it yet. Not a row of C2-T-040; the command line reports it as `usage`.
-    Unsupported {
-        /// The unsupported library call.
-        call: &'static str,
     },
 }
 
+fn pointer_to(name: &str) -> String {
+    format!("/{}", name.replace('~', "~0").replace('/', "~1"))
+}
+
 impl Error {
-    pub(crate) fn option(option: &str, message: impl Into<String>) -> Self {
+    /// A `CarveOptionError` with `invalid-value`, for a value a host
+    /// callback (a renderer, a resolver) refuses.
+    #[must_use]
+    pub fn option(option: &str, message: impl Into<String>) -> Self {
+        Self::option_with(option, OptionErrorReason::InvalidValue, message)
+    }
+
+    /// A `CarveOptionError` with `unread-option`.
+    pub(crate) fn unread_option(option: &str, message: impl Into<String>) -> Self {
+        Self::option_with(option, OptionErrorReason::UnreadOption, message)
+    }
+
+    /// A `CarveOptionError` with `unknown-option`.
+    pub(crate) fn unknown_option(option: &str, message: impl Into<String>) -> Self {
+        Self::option_with(option, OptionErrorReason::UnknownOption, message)
+    }
+
+    /// A `CarveOptionError` with `unsupported-option`.
+    pub(crate) fn unsupported_option(option: &str, message: impl Into<String>) -> Self {
+        Self::option_with(option, OptionErrorReason::UnsupportedOption, message)
+    }
+
+    /// A `CarveOptionError` with the given reason.
+    #[must_use]
+    pub fn option_with(
+        option: &str,
+        reason: OptionErrorReason,
+        message: impl Into<String>,
+    ) -> Self {
         Self::Option {
             option: option.to_string(),
+            path: pointer_to(option),
+            reason,
             message: message.into(),
+        }
+    }
+
+    /// A `CarveOptionError` whose `path` points below the option, into a
+    /// nested value such as `/urlPolicy/deny`.
+    pub(crate) fn option_at(option: &str, below: &str, message: impl Into<String>) -> Self {
+        Self::Option {
+            option: option.to_string(),
+            path: format!("{}{below}", pointer_to(option)),
+            reason: OptionErrorReason::InvalidValue,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn layout(
+        path: impl Into<String>,
+        reason: LayoutErrorReason,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::Layout {
+            path: path.into(),
+            reason,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn import_input(
+        from: ImportFormat,
+        reason: ImportInputReason,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::ImportInput {
+            from,
+            reason,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn patch(
+        path: impl Into<String>,
+        reason: PatchErrorReason,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::Patch {
+            path: path.into(),
+            reason,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn reversible_patch(
+        path: impl Into<String>,
+        reason: ReversiblePatchReason,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::ReversiblePatch {
+            path: path.into(),
+            reason,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn source_patch(
+        path: impl Into<String>,
+        reason: SourcePatchErrorReason,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::SourcePatch {
+            path: path.into(),
+            reason,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn write(
+        target: impl Into<String>,
+        message: impl Into<String>,
+        diagnostics: Vec<Entry>,
+    ) -> Self {
+        Self::Write {
+            target: target.into(),
+            message: message.into(),
+            diagnostics,
         }
     }
 
@@ -123,128 +269,128 @@ impl Error {
     #[must_use]
     pub const fn spec_name(&self) -> &'static str {
         match self {
-            Self::Option { .. } | Self::Unsupported { .. } => "CarveOptionError",
+            Self::Option { .. } => "CarveOptionError",
             Self::Input { .. } => "CarveInputError",
             Self::Render { .. } => "CarveRenderError",
             Self::Tree(_) => "CarveTreeError",
             Self::Layout { .. } => "CarveLayoutError",
             Self::Write { .. } => "CarveWriteError",
             Self::ImportInput { .. } => "ImportInputError",
-            Self::ImportLimit | Self::ImportDepthLimit => "ImportLimitError",
+            Self::ImportLimit { .. } => "ImportLimitError",
             Self::Patch { .. } => "CarvePatchError",
             Self::ReversiblePatch { .. } => "CarveReversiblePatchError",
             Self::SourcePatch { .. } => "CarveSourcePatchError",
             Self::Preservation { .. } => "CarvePreservationError",
             Self::Merge { .. } => "CarveMergeError",
-            Self::Export { .. } | Self::ExportCapped { .. } => "CarveExportError",
+            Self::Export { .. } => "CarveExportError",
         }
     }
 
-    /// The failure category of the command line (C2-T-040).
+    /// The failure category of the command line (C2-T-040); its
+    /// [`status`](ErrorCategory::status) is the exit status.
     #[must_use]
-    pub const fn category(&self) -> &'static str {
+    pub const fn category(&self) -> ErrorCategory {
         match self {
-            Self::Option { .. } | Self::Unsupported { .. } => "usage",
-            Self::Input { .. } => "input-invalid",
-            Self::Render { .. }
-            | Self::Export { .. }
-            | Self::ExportCapped { .. }
-            | Self::Preservation { .. } => "render-loss",
+            Self::Option { .. } => ErrorCategory::Usage,
+            Self::Input { .. } => ErrorCategory::InputInvalid,
+            Self::Render { .. } | Self::Export { .. } | Self::Preservation { .. } => {
+                ErrorCategory::RenderLoss
+            }
             Self::Tree(_)
             | Self::Layout { .. }
             | Self::Patch { .. }
             | Self::ReversiblePatch { .. }
             | Self::SourcePatch { .. }
-            | Self::Merge { .. } => "ast-json-invalid",
-            Self::Write { .. } => "writer-refused",
-            Self::ImportInput { .. } | Self::ImportLimit | Self::ImportDepthLimit => {
-                "import-input-invalid"
+            | Self::Merge { .. } => ErrorCategory::AstJsonInvalid,
+            Self::Write { .. } => ErrorCategory::WriterRefused,
+            Self::ImportInput { .. } | Self::ImportLimit { .. } => {
+                ErrorCategory::ImportInputInvalid
             }
         }
     }
 
-    /// The budget an `ImportLimitError` names: `nodes` or `depth`.
+    /// The `path` field of the error's row: an RFC 6901 pointer into the
+    /// options, the tree, the patch or the sidecar the call was given (C2-A-167).
     #[must_use]
-    pub const fn import_limit(&self) -> Option<&'static str> {
+    pub fn path(&self) -> Option<&str> {
         match self {
-            Self::ImportLimit => Some("nodes"),
-            Self::ImportDepthLimit => Some("depth"),
-            _ => None,
-        }
-    }
-
-    /// The RFC 6901 pointer of what the error names, into the options or the
-    /// tree the call was given (C2-A-167): `/profile` for a refused option.
-    #[must_use]
-    pub fn path(&self) -> Option<String> {
-        match self {
-            Self::Option { option, .. } => {
-                Some(format!("/{}", option.replace('~', "~0").replace('/', "~1")))
-            }
-            Self::Tree(TreeError::Json(_)) => Some(String::new()),
-            Self::Patch { path, .. }
+            Self::Option { path, .. }
+            | Self::Patch { path, .. }
             | Self::ReversiblePatch { path, .. }
             | Self::SourcePatch { path, .. }
-            | Self::Layout { path, .. }
-            | Self::Tree(
-                TreeError::Schema { path, .. }
-                | TreeError::Reader { path, .. }
-                | TreeError::Decode { path, .. },
-            ) => Some(path.clone()),
+            | Self::Layout { path, .. } => Some(path),
+            Self::Tree(e) => Some(&e.path),
             _ => None,
         }
     }
 
-    /// The exit status of the category (C2-T-040).
+    /// The `reason` code of the error's row, for the errors that have one.
     #[must_use]
-    pub const fn status(&self) -> i32 {
-        match self {
-            Self::Render { .. }
-            | Self::Write { .. }
-            | Self::Export { .. }
-            | Self::ExportCapped { .. }
-            | Self::Preservation { .. } => 1,
-            _ => 2,
-        }
+    pub fn reason(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Option { reason, .. } => reason.as_str(),
+            Self::Tree(e) => e.reason.as_str(),
+            Self::Layout { reason, .. } => reason.as_str(),
+            Self::ImportInput { reason, .. } => reason.as_str(),
+            Self::Patch { reason, .. } => reason.as_str(),
+            Self::ReversiblePatch { reason, .. } => reason.as_str(),
+            Self::SourcePatch { reason, .. } => reason.as_str(),
+            Self::Merge { reason, .. } => reason.as_str(),
+            _ => return None,
+        })
     }
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Option { option, message } => write!(f, "option {option}: {message}"),
+            Self::Option {
+                option, message, ..
+            } => write!(f, "option {option}: {message}"),
             Self::Input { profile, limit } => write!(
                 f,
-                "the input is longer than the {limit} bytes the profile {profile} accepts"
+                "the input is longer than the {limit} bytes the profile {} accepts",
+                profile.name()
             ),
-            Self::Render { codes } => write!(f, "the render lost content: {}", codes.join(", ")),
+            Self::Render { diagnostics } => {
+                let codes: Vec<&str> = diagnostics.iter().map(|e| e.code.as_str()).collect();
+                write!(f, "the render lost content: {}", codes.join(", "))
+            }
             Self::Tree(e) => write!(f, "{e}"),
-            Self::Layout { path, reason }
-            | Self::Patch { path, reason }
-            | Self::ReversiblePatch { path, reason }
-            | Self::SourcePatch { path, reason } => {
-                write!(f, "{}: {reason}", if path.is_empty() { "/" } else { path })
+            Self::Layout { path, message, .. }
+            | Self::Patch { path, message, .. }
+            | Self::ReversiblePatch { path, message, .. }
+            | Self::SourcePatch { path, message, .. } => {
+                write!(f, "{}: {message}", if path.is_empty() { "/" } else { path })
             }
             Self::Write {
                 target, message, ..
             } => write!(f, "writer {target}: {message}"),
-            Self::ImportInput { message } => write!(f, "{message}"),
-            Self::ImportLimit => write!(f, "HTML import nodes limit exceeded"),
-            Self::ImportDepthLimit => write!(f, "HTML import depth limit exceeded"),
-            Self::Merge { reason } => write!(f, "merge: {reason}"),
+            Self::ImportInput { message, .. } => write!(f, "{message}"),
+            Self::ImportLimit { from, option, .. } => {
+                let budget = match option {
+                    ImportLimitOption::MaxDepth => "depth",
+                    _ => "nodes",
+                };
+                let format = match from {
+                    ImportFormat::Html => "HTML",
+                    ImportFormat::Markdown => "Markdown",
+                    ImportFormat::Gfm => "GFM",
+                    ImportFormat::Djot => "Djot",
+                    _ => "BBCode",
+                };
+                write!(f, "{format} import {budget} limit exceeded")
+            }
+            Self::Merge { message, .. } => write!(f, "merge: {message}"),
             Self::Preservation { report } => write!(
                 f,
                 "table preservation: {} degraded fields",
                 report.total_diagnostics
             ),
-            Self::Export { diagnostics } => export_lost(f, diagnostics, 0),
-            Self::ExportCapped {
+            Self::Export {
                 diagnostics,
                 suppressed_diagnostics,
             } => export_lost(f, diagnostics, *suppressed_diagnostics),
-            Self::Unsupported { call } => {
-                write!(f, "{call} is not available in this engine yet")
-            }
         }
     }
 }
@@ -268,20 +414,30 @@ impl From<crate::RenderError> for Error {
     fn from(e: crate::RenderError) -> Self {
         match e {
             crate::RenderError::TooLong { profile, limit } => Self::Input {
-                profile: profile.to_string(),
+                profile: Profile::from_name(profile).unwrap_or_default(),
                 limit,
             },
             crate::RenderError::Losses(codes) => Self::Render {
-                codes: codes.into_iter().map(str::to_string).collect(),
+                diagnostics: codes.into_iter().map(loss_entry).collect(),
             },
         }
     }
 }
 
+/// The entry of a loss the engine reported by its code alone.
+pub(crate) fn loss_entry(code: &str) -> Entry {
+    Entry::new(
+        code,
+        "error",
+        "render-loss",
+        format!("{code}: content was lost"),
+    )
+}
+
 /// The message of `CarveExportError`: the total of the losses and the codes it keeps.
 fn export_lost(
     f: &mut std::fmt::Formatter<'_>,
-    diagnostics: &[super::Entry],
+    diagnostics: &[Entry],
     suppressed: usize,
 ) -> std::fmt::Result {
     let n = diagnostics.len() + suppressed;

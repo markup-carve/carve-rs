@@ -23,7 +23,9 @@
 use super::{Carve, EncodeOptions, Entry, Error, Includes, Input, Tree, options::CallOptions};
 use serde_json::{Map, Value, json};
 
+mod error_reply;
 mod merge_source;
+mod reversible;
 
 /// Runs one request and returns the response JSON text.
 #[must_use]
@@ -58,36 +60,7 @@ fn call_in(request: &str, includes: Option<Includes>) -> String {
     match response {
         Ok(Reply::Value(result)) => crate::tree_number::to_string(&json!({ "ok": result })),
         Ok(Reply::Tree(fields, tree)) => with_tree(fields, &tree),
-        Err(e) => {
-            let mut error = json!({
-                "name": e.spec_name(),
-                "category": e.category(),
-                "status": e.status(),
-                "message": e.to_string(),
-            });
-            if let (Some(path), Some(m)) = (e.path(), error.as_object_mut()) {
-                m.insert("path".into(), path.into());
-            }
-            if let (Some(limit), Some(m)) = (e.import_limit(), error.as_object_mut()) {
-                m.insert("limit".into(), limit.into());
-            }
-            if let (
-                Error::Patch { reason, .. }
-                | Error::ReversiblePatch { reason, .. }
-                | Error::SourcePatch { reason, .. },
-                Some(m),
-            ) = (&e, error.as_object_mut())
-            {
-                m.insert("reason".into(), reason.as_str().into());
-            }
-            if let (Error::Write { diagnostics, .. }, Some(m)) = (&e, error.as_object_mut()) {
-                m.insert("diagnostics".into(), json!(diagnostics));
-            }
-            if let (Error::Preservation { report }, Some(m)) = (&e, error.as_object_mut()) {
-                m.insert("report".into(), json!(report));
-            }
-            json!({ "error": error }).to_string()
-        }
+        Err(e) => json!({ "error": error_reply::encode(&e) }).to_string(),
     }
 }
 
@@ -136,24 +109,16 @@ fn lost_tree_number(request: &str, req: Option<&Value>) -> Option<Error> {
     };
     let at = member(&path).unwrap_or("");
     let inner = path.get(at.len()..).unwrap_or("").to_string();
-    Some(
-        if at == "/patch"
-            && req.and_then(|r| r.get("call")).and_then(Value::as_str)
-                == Some("applyReversibleTreePatch")
-        {
-            Error::ReversiblePatch {
-                path: inner,
-                reason: "number does not keep its value as binary64".into(),
-            }
-        } else if at == "/patch" {
-            Error::Patch {
-                path: inner,
-                reason: "number does not keep its value as binary64".into(),
-            }
-        } else {
-            Error::Tree(crate::reader::lost_number(&inner))
-        },
-    )
+    let lost = "number does not keep its value as binary64";
+    Some(if at != "/patch" {
+        Error::Tree(crate::reader::lost_number(&inner))
+    } else if req.and_then(|r| r.get("call")).and_then(Value::as_str)
+        == Some("applyReversibleTreePatch")
+    {
+        Error::reversible_patch(inner, super::ReversiblePatchReason::InvalidPatch, lost)
+    } else {
+        Error::patch(inner, super::PatchErrorReason::InvalidOperation, lost)
+    })
 }
 
 /// The exit status of a response of [`call`]: 0 for `ok`, else the status
@@ -812,32 +777,8 @@ fn reversible_patch_call(name: &str, req: &Value) -> Result<Value, Error> {
             let (a, b) = pair()?;
             Ok(json!({"changes": super::summarize_tree_changes(&a, &b)?}))
         }
-        _ => apply_reversible_patch_call(req),
+        _ => reversible::apply(req),
     }
-}
-
-fn apply_reversible_patch_call(req: &Value) -> Result<Value, Error> {
-    let patch: super::ReversibleTreePatch = serde_json::from_value(
-        req.get("patch")
-            .cloned()
-            .ok_or_else(|| Error::option("patch", "required"))?,
-    )
-    .map_err(|_| Error::ReversiblePatch {
-        path: String::new(),
-        reason: "invalid-patch".into(),
-    })?;
-    let direction = match req.get("direction").and_then(Value::as_str) {
-        Some("forward") => super::PatchDirection::Forward,
-        Some("inverse") => super::PatchDirection::Inverse,
-        _ => return Err(Error::option("direction", "expected forward or inverse")),
-    };
-    let result = super::apply_reversible_tree_patch(
-        &tree(req)?,
-        &patch,
-        direction,
-        super::TreeReadOptions::default(),
-    )?;
-    Ok(json!({"tree": tree_value(&result)}))
 }
 
 fn apply_patch_call(req: &Value) -> Result<Value, Error> {
@@ -866,7 +807,10 @@ fn heading_id_call(req: &Value, opts: &CallOptions) -> Result<Value, Error> {
         .and_then(Value::as_object)
         .and_then(|m| m.keys().find(|k| *k != "headingIds"))
     {
-        return Err(Error::option(other, "the call headingId does not read it"));
+        return Err(Error::unread_option(
+            other,
+            "the call headingId does not read it",
+        ));
     }
     let text = req
         .get("text")

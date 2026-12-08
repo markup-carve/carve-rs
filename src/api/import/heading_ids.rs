@@ -1,7 +1,7 @@
 //! carve#7116: the published heading ids of a Markdown or GFM import, kept as
 //! authored ids (C2-H-022, C2-H-024), as the 0.1 `preserveHeadingIds` route did.
 
-use crate::api::{Error, Tree};
+use crate::api::{Error, ImportFormat, ImportInputReason, Tree};
 use crate::import::value::{Map, Value};
 
 /// Refuses a list with an empty id or one holding whitespace.
@@ -18,17 +18,19 @@ pub(super) fn check(ids: &[String]) -> Result<(), Error> {
 /// Gives the heading at each position its published id unless the renderer
 /// would write that id anyway. Headings count in tree order, a node's
 /// `children` before its other slots, as the generated visitor walks them.
-pub(super) fn apply(value: &mut Value, ids: &[String]) -> Result<(), Error> {
+pub(super) fn apply(value: &mut Value, ids: &[String], from: ImportFormat) -> Result<(), Error> {
     let mut headings = Vec::new();
     collect(value, &mut headings);
     if headings.len() != ids.len() {
-        return Err(Error::ImportInput {
-            message: format!(
+        return Err(Error::import_input(
+            from,
+            ImportInputReason::InvalidInput,
+            format!(
                 "preserveHeadingIds gives {} ids for {} headings",
                 ids.len(),
                 headings.len()
             ),
-        });
+        ));
     }
     if ids.is_empty() {
         return Ok(());
@@ -68,8 +70,12 @@ fn generated_ids(value: &Value, ids: &[String]) -> Result<Vec<Option<String>>, E
         }
         at += 1;
     });
-    let tree = Tree::trusted_imported_value(copy).map_err(|e| Error::ImportInput {
-        message: format!("the imported tree cannot be decoded: {e}"),
+    let tree = Tree::trusted_imported_value(copy).map_err(|e| {
+        Error::import_input(
+            ImportFormat::Markdown,
+            ImportInputReason::InvalidInput,
+            format!("the imported tree cannot be decoded: {e}"),
+        )
     })?;
     let arena = crate::Arena::new();
     let mut resolved = tree.document().in_arena(&arena);

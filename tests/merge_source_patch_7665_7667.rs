@@ -55,7 +55,7 @@ fn source_patch_is_bound_to_source_and_keeps_other_lines() {
         api::apply_source_patch(b"x\n\nb\n", &patch)
             .unwrap_err()
             .path(),
-        Some(String::new())
+        Some("")
     );
 }
 

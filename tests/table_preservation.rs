@@ -57,7 +57,7 @@ fn strict_loss_refuses_even_with_zero_detail_cap() {
     options.strict_preservation = true;
     let result = api::assess_table_preservation(&tree, PreservationTarget::Plain, options);
     match result {
-        Err(Error::Preservation { report }) => {
+        Err(Error::Preservation { report, .. }) => {
             assert!(report.total_diagnostics > 0);
             assert!(report.diagnostics.is_empty());
             assert!(report.truncated);

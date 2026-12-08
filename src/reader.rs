@@ -1,6 +1,8 @@
 //! The 2.0 tree gate (C2-A-188): schema checks followed by reader checks.
 
 use crate::ast::owned;
+use crate::api::TreeErrorReason;
+pub use error::TreeError;
 use serde::Deserialize as _;
 use serde_json::Value;
 
@@ -11,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 mod annotations;
+mod error;
 mod declarations;
 mod identity;
 mod registered;
@@ -18,47 +21,6 @@ mod schema;
 pub(crate) use annotations::check_annotations;
 use declarations::extension_names_with;
 
-/// A refused supplied tree, with its JSON path and the gate that refused it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum TreeError {
-    /// The bytes are not a JSON value.
-    Json(String),
-    /// The tree fails `data/ast-schema.json`.
-    Schema {
-        /// The JSON pointer of the refused value.
-        path: String,
-        /// Why it was refused.
-        reason: String,
-    },
-    /// The tree passes the schema but fails a reader check.
-    Reader {
-        /// The JSON pointer of the refused value.
-        path: String,
-        /// Why it was refused.
-        reason: String,
-    },
-    /// The validated JSON cannot be copied into owned AST types.
-    Decode {
-        /// The JSON pointer of the refused value.
-        path: String,
-        /// Why it was refused.
-        reason: String,
-    },
-}
-
-impl std::fmt::Display for TreeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Json(reason) => write!(f, "invalid JSON: {reason}"),
-            Self::Schema { path, reason } => write!(f, "schema at {path}: {reason}"),
-            Self::Reader { path, reason } => write!(f, "reader at {path}: {reason}"),
-            Self::Decode { path, reason } => write!(f, "decode at {path}: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for TreeError {}
 
 /// A validated tree with its owned AST and its wire fields, including `pos.file`.
 #[derive(Debug, Clone)]
@@ -86,18 +48,18 @@ impl ReadTree {
     }
 }
 
-fn reader(path: &str, reason: &str) -> TreeError {
-    TreeError::Reader {
-        path: path.to_string(),
-        reason: reason.to_string(),
-    }
+/// A reader check the schema does not express.
+fn reader(path: &str, message: &str) -> TreeError {
+    TreeError::new(path, TreeErrorReason::ReaderCheck, message)
 }
 
-fn schema(path: &str, reason: &str) -> TreeError {
-    TreeError::Schema {
-        path: path.to_string(),
-        reason: reason.to_string(),
-    }
+fn refuse(path: &str, reason: TreeErrorReason, message: &str) -> TreeError {
+    TreeError::new(path, reason, message)
+}
+
+/// A schema failure, its code read from the place it names.
+fn schema(path: &str, message: &str) -> TreeError {
+    TreeError::new(path, schema::reason_at(path, message), message)
 }
 
 fn definitions() -> Result<&'static Value, TreeError> {
@@ -111,21 +73,21 @@ fn definitions() -> Result<&'static Value, TreeError> {
 
 fn check_schema(root: &Value) -> Result<(), TreeError> {
     if root["type"] != "document" {
-        return Err(schema("/type", "root is not a document"));
+        return Err(refuse("/type", TreeErrorReason::NotATree, "root is not a document"));
     }
     if root.get("children").and_then(Value::as_array).is_none() {
-        return Err(schema("/children", "document children are required"));
+        return Err(refuse("/children", TreeErrorReason::NotATree, "document children are required"));
     }
     let version = root["astVersion"].as_str().unwrap_or("");
     let Some((major, minor)) = version.split_once('.') else {
-        return Err(schema("/astVersion", "invalid AST version"));
+        return Err(refuse("/astVersion", TreeErrorReason::UnsupportedVersion, "invalid AST version"));
     };
     if major != "3"
         || minor.is_empty()
         || minor.starts_with('0') && minor != "0"
         || !minor.bytes().all(|b| b.is_ascii_digit())
     {
-        return Err(schema("/astVersion", "invalid AST version"));
+        return Err(refuse("/astVersion", TreeErrorReason::UnsupportedVersion, "invalid AST version"));
     }
     let defs = definitions()?;
     schema::validate(root, defs)?;
@@ -164,7 +126,7 @@ fn check_schema_nodes(root: &Value, defs: &Value) -> Result<(), TreeError> {
 fn schema_node(value: &Value, path: &str, defs: &Value) -> Result<(), TreeError> {
     let kind = value["type"].as_str().unwrap_or("");
     let Some(def) = defs["$defs"].get(kind) else {
-        return Err(schema(&format!("{path}/type"), "unknown core node type"));
+        return Err(refuse(&format!("{path}/type"), TreeErrorReason::UnknownNodeType, "unknown core node type"));
     };
     for required in def["required"]
         .as_array()
@@ -181,13 +143,13 @@ fn schema_node(value: &Value, path: &str, defs: &Value) -> Result<(), TreeError>
     }
     for key in value.as_object().into_iter().flat_map(|m| m.keys()) {
         if def["properties"].get(key).is_none() {
-            return Err(schema(&format!("{path}/{key}"), "unknown core node field"));
+            return Err(refuse(&format!("{path}/{key}"), TreeErrorReason::UnknownField, "unknown core node field"));
         }
     }
     match kind {
-        "heading" if value["level"].as_i64().is_some_and(|n| n < 1) => Err(schema(
+        "heading" if value["level"].as_i64().is_some_and(|n| n < 1) => Err(refuse(
             &format!("{path}/level"),
-            "heading level is below one",
+            TreeErrorReason::InvalidValue, "heading level is below one",
         )),
         "paragraph" => schema_paragraph(value, path),
         "math" => schema_math(value, path),
@@ -215,9 +177,9 @@ fn schema_positions(value: &Value, path: &str) -> Result<(), TreeError> {
     if let Some(pos) = value.get("pos") {
         for key in ["startLine", "endLine", "startColumn", "endColumn"] {
             if pos[key].as_u64().is_none_or(|n| n < 1) {
-                return Err(schema(
+                return Err(refuse(
                     &format!("{path}/pos/{key}"),
-                    "position is below one",
+                    TreeErrorReason::InvalidValue, "position is below one",
                 ));
             }
         }
@@ -248,9 +210,9 @@ fn schema_extensions(value: &Value, path: &str) -> Result<(), TreeError> {
         let place = format!("{path}/extensions/{i}");
         fields_only(decl, &place, &["name", "required", "version", "slots"])?;
         if decl["version"].as_str().is_none_or(str::is_empty) {
-            return Err(schema(
+            return Err(refuse(
                 &format!("{place}/version"),
-                "extension declaration needs version",
+                TreeErrorReason::InvalidExtension, "extension declaration needs version",
             ));
         }
     }
@@ -260,15 +222,15 @@ fn schema_extensions(value: &Value, path: &str) -> Result<(), TreeError> {
 fn schema_extension(node: &Value, path: &str) -> Result<(), TreeError> {
     if node["name"].as_str().is_some_and(|name| name.contains('.')) {
         if node.get("fallback").is_none() {
-            return Err(schema(
+            return Err(refuse(
                 &format!("{path}/fallback"),
-                "qualified extension needs fallback",
+                TreeErrorReason::InvalidExtension, "qualified extension needs fallback",
             ));
         }
         if node["version"].as_str().is_none_or(str::is_empty) {
-            return Err(schema(
+            return Err(refuse(
                 &format!("{path}/version"),
-                "qualified extension needs version",
+                TreeErrorReason::InvalidExtension, "qualified extension needs version",
             ));
         }
     }
@@ -278,7 +240,7 @@ fn schema_extension(node: &Value, path: &str) -> Result<(), TreeError> {
 fn fields_only(value: &Value, path: &str, allowed: &[&str]) -> Result<(), TreeError> {
     for key in value.as_object().into_iter().flat_map(|m| m.keys()) {
         if !allowed.contains(&key.as_str()) {
-            return Err(schema(&format!("{path}/{key}"), "unknown field"));
+            return Err(refuse(&format!("{path}/{key}"), TreeErrorReason::UnknownField, "unknown field"));
         }
     }
     Ok(())
@@ -290,7 +252,7 @@ fn schema_attrs(attrs: &Value, path: &str) -> Result<(), TreeError> {
         || attrs["classes"].as_array().is_some_and(Vec::is_empty)
         || attrs["keyValues"].as_array().is_some_and(Vec::is_empty)
     {
-        return Err(schema(path, "default empty attributes have no encoding"));
+        return Err(refuse(path, TreeErrorReason::ReaderCheck, "default empty attributes have no encoding"));
     }
     for (i, pair) in attrs["keyValues"]
         .as_array()
@@ -321,15 +283,15 @@ fn schema_marker(marker: &Value, path: &str) -> Result<(), TreeError> {
         &["kind", "char", "style", "delimiter", "start"],
     )?;
     if marker["start"] == 1 {
-        return Err(schema(
+        return Err(refuse(
             &format!("{path}/start"),
-            "default marker start is omitted",
+            TreeErrorReason::ReaderCheck, "default marker start is omitted",
         ));
     }
     if marker["kind"] == "ordered"
         && (marker.get("style").is_none() || marker.get("delimiter").is_none())
     {
-        return Err(schema(path, "ordered marker needs style and delimiter"));
+        return Err(refuse(path, TreeErrorReason::ReaderCheck, "ordered marker needs style and delimiter"));
     }
     Ok(())
 }
@@ -337,9 +299,9 @@ fn schema_marker(marker: &Value, path: &str) -> Result<(), TreeError> {
 fn schema_paragraph(node: &Value, path: &str) -> Result<(), TreeError> {
     let role = node["role"].as_str();
     if node.get("caption").is_some() && !matches!(role, Some("image" | "math")) {
-        return Err(schema(
+        return Err(refuse(
             &format!("{path}/caption"),
-            "plain paragraph cannot carry a caption",
+            TreeErrorReason::ReaderCheck, "plain paragraph cannot carry a caption",
         ));
     }
     if let Some(role @ ("image" | "math")) = role {
@@ -359,9 +321,9 @@ fn schema_paragraph(node: &Value, path: &str) -> Result<(), TreeError> {
                     .and_then(|c| c.iter().find(|child| child["type"] == "math"))
                     .is_some_and(|child| child["display"] != true)
         {
-            return Err(schema(
+            return Err(refuse(
                 &format!("{path}/children"),
-                "paragraph role does not match its child",
+                TreeErrorReason::ReaderCheck, "paragraph role does not match its child",
             ));
         }
     }
@@ -373,17 +335,17 @@ fn schema_math(node: &Value, path: &str) -> Result<(), TreeError> {
         || node["display"] == false
             && (node.get("number").is_some() || node.get("numberPrefix").is_some())
     {
-        return Err(schema(path, "math numbering fields need a display prefix"));
+        return Err(refuse(path, TreeErrorReason::ReaderCheck, "math numbering fields need a display prefix"));
     }
     Ok(())
 }
 
 fn schema_include(node: &Value, path: &str) -> Result<(), TreeError> {
     if node.get("children").is_some() && node.get("file").is_none() {
-        return Err(schema(path, "expanded include needs a file id"));
+        return Err(refuse(path, TreeErrorReason::ReaderCheck, "expanded include needs a file id"));
     }
     if node.get("caption").is_some() && node["options"].get("code").is_none() {
-        return Err(schema(path, "include caption needs code mode"));
+        return Err(refuse(path, TreeErrorReason::ReaderCheck, "include caption needs code mode"));
     }
     if let Some(region) = field(node, "/options/region").as_str() {
         let valid = !region.is_empty()
@@ -422,9 +384,9 @@ pub(crate) fn read_tree_json_with(
         std::thread::Builder::new()
             .stack_size(128 * 1024 * 1024)
             .spawn_scoped(scope, || read_tree_json_inner(input, extensions))
-            .map_err(|e| TreeError::Json(e.to_string()))?
+            .map_err(|e| TreeError::new("", TreeErrorReason::InvalidValue, e.to_string()))?
             .join()
-            .map_err(|_| TreeError::Json("tree decoding failed".into()))?
+            .map_err(|_| TreeError::new("", TreeErrorReason::InvalidValue, "tree decoding failed"))?
     })
 }
 
@@ -434,16 +396,18 @@ fn read_tree_json_inner(
 ) -> Result<ReadTree, TreeError> {
     let mut parser = serde_json::Deserializer::from_str(input);
     parser.disable_recursion_limit();
-    let value = Value::deserialize(&mut parser).map_err(|e| TreeError::Json(e.to_string()))?;
-    parser.end().map_err(|e| TreeError::Json(e.to_string()))?;
+    let value = Value::deserialize(&mut parser).map_err(|e| TreeError::json(e.to_string()))?;
+    parser.end().map_err(|e| TreeError::json(e.to_string()))?;
     read_tree_value_inner(value, Some(input.len()), extensions)
 }
 
 pub(crate) fn check_json_depth(input: &str) -> Result<(), TreeError> {
     match crate::tree_number::scan(input, 32768, |_| true) {
         crate::tree_number::Scan::Clean => Ok(()),
-        crate::tree_number::Scan::Deep => Err(TreeError::Json(
-            "JSON nesting exceeds the reader bound".into(),
+        crate::tree_number::Scan::Deep => Err(TreeError::new(
+            "",
+            TreeErrorReason::TooDeep,
+            "JSON nesting exceeds the reader bound",
         )),
         crate::tree_number::Scan::Lost(path) => Err(lost_number(&path)),
     }
@@ -451,7 +415,11 @@ pub(crate) fn check_json_depth(input: &str) -> Result<(), TreeError> {
 
 /// C2-A-219: a number whose binary64 value is not the number of its text.
 pub(crate) fn lost_number(path: &str) -> TreeError {
-    reader(path, "number does not keep its value as binary64")
+    refuse(
+        path,
+        TreeErrorReason::JsonNumber,
+        "number does not keep its value as binary64",
+    )
 }
 
 /// Reads a JSON value after applying the tree gate. The value overload also
@@ -481,9 +449,9 @@ pub(crate) fn read_tree_value_with(
             .spawn_scoped(scope, move || {
                 read_tree_value_inner(value, json_bytes, extensions)
             })
-            .map_err(|e| TreeError::Json(e.to_string()))?
+            .map_err(|e| TreeError::new("", TreeErrorReason::InvalidValue, e.to_string()))?
             .join()
-            .map_err(|_| TreeError::Json("tree decoding failed".into()))?
+            .map_err(|_| TreeError::new("", TreeErrorReason::InvalidValue, "tree decoding failed"))?
     })
 }
 
@@ -503,8 +471,9 @@ fn read_tree_value_inner(
     if let Some(document) = value.get("document") {
         envelope(&value, extensions)?;
         if value.get("astVersion") != document.get("astVersion") {
-            return Err(reader(
+            return Err(refuse(
                 "/document/astVersion",
+                TreeErrorReason::InvalidEnvelope,
                 "envelope and document versions differ",
             ));
         }
@@ -516,10 +485,8 @@ fn read_tree_value_inner(
     check_reader(&value, extensions, has_core_ids)?;
     value.as_object_mut().map(|m| m.remove("type"));
     let mut document: owned::Document =
-        serde_json::from_value(value).map_err(|e| TreeError::Decode {
-            path: String::new(),
-            reason: e.to_string(),
-        })?;
+        serde_json::from_value(value)
+            .map_err(|e| TreeError::new("", TreeErrorReason::InvalidValue, e.to_string()))?;
     if let (Some(bytes), Some(source)) = (json_bytes, document.src_byte_length.as_mut()) {
         *source = (*source).min(i64::try_from(bytes).unwrap_or(i64::MAX));
     }
@@ -589,7 +556,7 @@ fn envelope(
         &["astVersion", "document", "vocabulary", "extensions"],
     )?;
     if !value["vocabulary"].is_null() && !value["vocabulary"].is_object() {
-        return Err(schema("/vocabulary", "vocabulary is not an object"));
+        return Err(refuse("/vocabulary", TreeErrorReason::InvalidEnvelope, "vocabulary is not an object"));
     }
     if let Some(external) = value["extensions"].as_array() {
         let internal = field(value, "/document/extensions").as_array();
@@ -603,9 +570,9 @@ fn envelope(
                 if let Some(other) = by_name.get(&declaration["name"])
                     && *other != declaration
                 {
-                    return Err(reader(
+                    return Err(refuse(
                         "/extensions",
-                        "envelope and document extension declarations differ",
+                        TreeErrorReason::InvalidExtension, "envelope and document extension declarations differ",
                     ));
                 }
             }
@@ -625,7 +592,7 @@ fn check_depth(root: &Value) -> Result<(), TreeError> {
     while let Some((value, blocks, inlines, json_depth)) = pending.pop() {
         let json_depth = json_depth + usize::from(value.is_object() || value.is_array());
         if json_depth > 32768 {
-            return Err(reader("", "JSON value nesting exceeds the reader bound"));
+            return Err(refuse("", TreeErrorReason::TooDeep, "JSON value nesting exceeds the reader bound"));
         }
         match value {
             Value::Array(items) => {
@@ -637,7 +604,7 @@ fn check_depth(root: &Value) -> Result<(), TreeError> {
                 let blocks = blocks + usize::from(block);
                 let inlines = inlines + usize::from(is_inline_container(kind));
                 if blocks > 200 || inlines > 200 {
-                    return Err(reader("", "tree nesting exceeds 200 levels"));
+                    return Err(refuse("", TreeErrorReason::TooDeep, "tree nesting exceeds 200 levels"));
                 }
                 pending.extend(map.iter().map(|(key, child)| {
                     let restart = kind == "include" && key == "children";
@@ -711,7 +678,7 @@ fn check_known_types(root: &Value) -> Result<bool, TreeError> {
                 if let Some(kind) = value["type"].as_str()
                     && defs["$defs"].get(kind).is_none()
                 {
-                    return Err(schema(&format!("{path}/type"), "unknown node type"));
+                    return Err(refuse(&format!("{path}/type"), TreeErrorReason::UnknownNodeType, "unknown node type"));
                 }
                 has_core_ids |= map.contains_key("type") && map.contains_key("id");
                 pending.extend(
@@ -786,7 +753,7 @@ fn check_supplied_bounds(
         check_payload_bytes(node, path)?;
     }
     if *resource_references > 4096 {
-        return Err(reader(path, "more than 4096 resource references"));
+        return Err(refuse(path, TreeErrorReason::InvalidValue, "more than 4096 resource references"));
     }
     Ok(())
 }
@@ -799,7 +766,7 @@ fn check_metadata_depth(node: &Value, path: &str) -> Result<(), TreeError> {
             .collect();
         while let Some((value, depth, at)) = pending.pop() {
             if depth > 64 {
-                return Err(reader(&at, "more than 64 nested metadata values"));
+                return Err(refuse(&at, TreeErrorReason::TooDeep, "more than 64 nested metadata values"));
             }
             match value["kind"].as_str() {
                 Some("list") => {
@@ -836,18 +803,18 @@ fn check_payload_bytes(node: &Value, path: &str) -> Result<(), TreeError> {
                 written: 0,
             };
             if serde_json::to_writer(&mut counter, value).is_err() {
-                return Err(reader(
+                return Err(refuse(
                     &format!("{path}/payload"),
-                    "decoded extension payload exceeds 8 MiB",
+                    TreeErrorReason::InvalidValue, "decoded extension payload exceeds 8 MiB",
                 ));
             }
             counter.written
         };
         bytes = bytes.saturating_add(next);
         if bytes > 8 * 1024 * 1024 {
-            return Err(reader(
+            return Err(refuse(
                 &format!("{path}/payload"),
-                "decoded extension payload exceeds 8 MiB",
+                TreeErrorReason::InvalidValue, "decoded extension payload exceeds 8 MiB",
             ));
         }
     }
@@ -977,9 +944,9 @@ fn check_unqualified_depth(root: &Value) -> Result<(), TreeError> {
                         .is_some_and(|name| !name.contains('.'));
                 let depth = depth + usize::from(here);
                 if depth > 32 {
-                    return Err(reader(
+                    return Err(refuse(
                         &path,
-                        "unqualified extension fallback exceeds 32 levels",
+                        TreeErrorReason::TooDeep, "unqualified extension fallback exceeds 32 levels",
                     ));
                 }
                 pending.extend(map.iter().filter(|(key, _)| key.as_str() != "data").map(
@@ -1016,9 +983,9 @@ fn check_annotation_ids(root: &Value) -> Result<(), TreeError> {
                 {
                     for id in ids.iter().filter_map(Value::as_str) {
                         if !seen.insert(id) {
-                            return Err(reader(
+                            return Err(refuse(
                                 &format!("{path}/data/carve.annotation"),
-                                "annotation id repeats",
+                                TreeErrorReason::InvalidAnnotations, "annotation id repeats",
                             ));
                         }
                     }
@@ -1307,20 +1274,20 @@ fn check_extension(
             .flat_map(|map| map.keys())
             .find(|key| !allowed.contains(&key.as_str()))
         {
-            return Err(reader(
+            return Err(refuse(
                 &format!("{path}/{key}"),
-                "unqualified extension has a noncore field",
+                TreeErrorReason::InvalidExtension, "unqualified extension has a noncore field",
             ));
         }
     } else if !declarations.contains_key(name) {
-        return Err(reader(path, "qualified extension is not declared"));
+        return Err(refuse(path, TreeErrorReason::InvalidExtension, "qualified extension is not declared"));
     }
     check_extension_source(node, path)?;
     if let Some(decl) = declarations.get(name) {
         if node["version"] != decl["version"] {
-            return Err(reader(
+            return Err(refuse(
                 &format!("{path}/version"),
-                "extension version differs from declaration",
+                TreeErrorReason::InvalidExtension, "extension version differs from declaration",
             ));
         }
         for slot in node["slots"].as_object().into_iter().flat_map(|m| m.keys()) {
@@ -1328,9 +1295,9 @@ fn check_extension(
                 .as_array()
                 .is_some_and(|items| items.iter().any(|item| item == slot))
             {
-                return Err(reader(
+                return Err(refuse(
                     &format!("{path}/slots/{slot}"),
-                    "extension slot is not declared",
+                    TreeErrorReason::InvalidExtension, "extension slot is not declared",
                 ));
             }
         }
@@ -1342,9 +1309,9 @@ fn check_extension(
                 value["type"].as_str(),
                 Some("inline_extension" | "block_extension")
             ) {
-                return Err(reader(
+                return Err(refuse(
                     &format!("{path}/fallback"),
-                    "qualified fallback holds an extension node",
+                    TreeErrorReason::InvalidExtension, "qualified fallback holds an extension node",
                 ));
             }
             match value {
@@ -1407,9 +1374,9 @@ fn check_extension_source(node: &Value, path: &str) -> Result<(), TreeError> {
     if valid {
         Ok(())
     } else {
-        Err(reader(
+        Err(refuse(
             &format!("{path}/source"),
-            "source name cannot claim this form",
+            TreeErrorReason::InvalidExtension, "source name cannot claim this form",
         ))
     }
 }

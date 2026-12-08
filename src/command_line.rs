@@ -126,7 +126,7 @@ fn write_to(target: &str, bytes: &[u8], opts: &crate::Options) -> String {
         Ok(w) => w.output.strip_suffix('\n').unwrap_or(&w.output).to_string(),
         Err(e) => {
             eprintln!("carve: {e}");
-            std::process::exit(e.status())
+            std::process::exit(e.category().status())
         }
     }
 }

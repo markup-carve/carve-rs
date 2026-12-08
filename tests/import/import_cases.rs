@@ -279,7 +279,9 @@ fn c2_m_082_strict_losses_is_a_render_error() {
         value
     };
     let err = api::import_document("<p onclick=\"x()\">a</p>", &strict).unwrap_err();
-    assert!(matches!(&err, Error::Render { codes } if codes == &["import-attribute-dropped"]));
+    assert!(
+        matches!(&err, Error::Render { diagnostics, .. } if diagnostics.iter().map(|e| e.code.as_str()).eq(["import-attribute-dropped"]))
+    );
     assert_eq!(err.category(), "render-loss");
     assert!(api::import_document("<p>a</p>", &strict).is_ok());
 }

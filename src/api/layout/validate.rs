@@ -2,14 +2,16 @@
 // Four-byte base64 groups are checked before indexing.
 #![allow(clippy::indexing_slicing)]
 
-use super::super::Error;
+use super::super::{Error, LayoutErrorReason as Why};
 use serde_json::{Map, Value};
 
-fn fail(path: impl Into<String>, reason: impl Into<String>) -> Error {
-    Error::Layout {
-        path: path.into(),
-        reason: reason.into(),
-    }
+/// A value of the wrong shape (`invalid-record`).
+fn fail(path: impl Into<String>, message: impl Into<String>) -> Error {
+    Error::layout(path, Why::InvalidRecord, message)
+}
+
+fn refuse(path: impl Into<String>, reason: Why, message: impl Into<String>) -> Error {
+    Error::layout(path, reason, message)
 }
 
 fn object<'a>(value: &'a Value, path: &str) -> Result<&'a Map<String, Value>, Error> {
@@ -59,8 +61,9 @@ fn one_of(value: Option<&Value>, path: &str, allowed: &[&str]) -> Result<(), Err
 fn base64_len(text: &str) -> Result<usize, Error> {
     let bytes = text.as_bytes();
     if bytes.len() % 4 != 0 {
-        return Err(fail(
+        return Err(refuse(
             "/source",
+            Why::InvalidEncoding,
             "is not base64: its length is not a multiple of 4",
         ));
     }
@@ -70,8 +73,9 @@ fn base64_len(text: &str) -> Result<usize, Error> {
         decode_group(group, last, &mut decoded)?;
     }
     if std::str::from_utf8(&decoded).is_ok() {
-        return Err(fail(
+        return Err(refuse(
             "/encoding",
+            Why::InvalidEncoding,
             "is base64 for bytes that are well-formed UTF-8",
         ));
     }
@@ -90,22 +94,26 @@ fn base64_digit(byte: u8) -> Option<u8> {
 }
 
 fn decode_group(group: &[u8], last: bool, decoded: &mut Vec<u8>) -> Result<(), Error> {
-    let a = base64_digit(group[0]).ok_or_else(|| fail("/source", "is not base64"))?;
-    let b = base64_digit(group[1]).ok_or_else(|| fail("/source", "is not base64"))?;
+    let a = base64_digit(group[0])
+        .ok_or_else(|| refuse("/source", Why::InvalidEncoding, "is not base64"))?;
+    let b = base64_digit(group[1])
+        .ok_or_else(|| refuse("/source", Why::InvalidEncoding, "is not base64"))?;
     let pad2 = group[2] == b'=';
     let pad3 = group[3] == b'=';
     if pad2 && !pad3 || pad3 && !last {
-        return Err(fail("/source", "is not base64"));
+        return Err(refuse("/source", Why::InvalidEncoding, "is not base64"));
     }
     let c = if pad2 {
         0
     } else {
-        base64_digit(group[2]).ok_or_else(|| fail("/source", "is not base64"))?
+        base64_digit(group[2])
+            .ok_or_else(|| refuse("/source", Why::InvalidEncoding, "is not base64"))?
     };
     let d = if pad3 {
         0
     } else {
-        base64_digit(group[3]).ok_or_else(|| fail("/source", "is not base64"))?
+        base64_digit(group[3])
+            .ok_or_else(|| refuse("/source", Why::InvalidEncoding, "is not base64"))?
     };
     decoded.push(a << 2 | b >> 4);
     if !pad2 {
@@ -155,14 +163,26 @@ fn wraps(value: &Value, path: &str, span: u64) -> Result<(), Error> {
         let at = format!("{path}/{index}");
         let (line, row, col) = wrap(item, &at, span)?;
         if line < previous.0 {
-            return Err(fail(format!("{at}/line"), "is not sorted by line"));
+            return Err(refuse(
+                format!("{at}/line"),
+                Why::InvalidWraps,
+                "is not sorted by line",
+            ));
         }
         // C2-L-048: those of one line by row, and those of one row by col.
         if line == previous.0 && row < previous.1 {
-            return Err(fail(format!("{at}/row"), "is not sorted by row"));
+            return Err(refuse(
+                format!("{at}/row"),
+                Why::InvalidWraps,
+                "is not sorted by row",
+            ));
         }
         if line == previous.0 && row == previous.1 && col < previous.2 {
-            return Err(fail(format!("{at}/col"), "is not sorted by col"));
+            return Err(refuse(
+                format!("{at}/col"),
+                Why::InvalidWraps,
+                "is not sorted by col",
+            ));
         }
         previous = (line, row, col);
     }
@@ -181,8 +201,9 @@ fn wrap(item: &Value, at: &str, span: u64) -> Result<(u64, u64, u64), Error> {
     pointer(wrap.get("path"), &format!("{at}/path"))?;
     let offset = count(wrap.get("offset"), &format!("{at}/offset"), 0)?;
     if span > 0 && offset > span {
-        return Err(fail(
+        return Err(refuse(
             format!("{at}/offset"),
+            Why::InvalidRange,
             "is past the source span of its cell",
         ));
     }
@@ -203,11 +224,16 @@ fn entry(value: &Value, path: &str, length: usize) -> Result<String, Error> {
     let start = count(entry.get("startByte"), &format!("{path}/startByte"), 0)?;
     let end = count(entry.get("endByte"), &format!("{path}/endByte"), 0)?;
     if start > end {
-        return Err(fail(format!("{path}/startByte"), "is behind endByte"));
+        return Err(refuse(
+            format!("{path}/startByte"),
+            Why::InvalidRange,
+            "is behind endByte",
+        ));
     }
     if end > length as u64 {
-        return Err(fail(
+        return Err(refuse(
             format!("{path}/endByte"),
+            Why::InvalidRange,
             "is past the end of the source",
         ));
     }
@@ -215,10 +241,18 @@ fn entry(value: &Value, path: &str, length: usize) -> Result<String, Error> {
         validate_fact(key, value, &format!("{path}/{key}"), end - start)?;
     }
     if entry.contains_key("openerRaw") != entry.contains_key("closerRaw") {
-        return Err(fail(path, "openerRaw and closerRaw come as a pair"));
+        return Err(refuse(
+            path,
+            Why::UnpairedRaw,
+            "openerRaw and closerRaw come as a pair",
+        ));
     }
     if entry.get("openerRaw").and_then(Value::as_str) == Some("") {
-        return Err(fail(format!("{path}/openerRaw"), "is empty"));
+        return Err(refuse(
+            format!("{path}/openerRaw"),
+            Why::UnpairedRaw,
+            "is empty",
+        ));
     }
     Ok(name)
 }
@@ -294,8 +328,9 @@ pub(crate) fn validate(value: &Value) -> Result<(), Error> {
         if let Some(previous) = previous.as_deref()
             && !document_order(previous, &name).is_lt()
         {
-            return Err(fail(
+            return Err(refuse(
                 format!("{path}/path"),
+                Why::EntryOrder,
                 if previous == name {
                     "is a duplicate path"
                 } else {
@@ -336,7 +371,11 @@ fn validate_header(root: &Map<String, Value>) -> Result<usize, Error> {
         }
     }
     if root.get("version") != Some(&Value::from(2)) {
-        return Err(fail("/version", "version is not implemented"));
+        return Err(refuse(
+            "/version",
+            Why::UnsupportedVersion,
+            "version is not implemented",
+        ));
     }
     one_of(root.get("encoding"), "/encoding", &["utf-8", "base64"])?;
     let source = string(root.get("source"), "/source")?;

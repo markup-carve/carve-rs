@@ -213,7 +213,7 @@ struct Failing;
 
 impl DocumentTransform for Failing {
     fn transform(&self, _view: Tree) -> Result<Tree, Error> {
-        Err(Error::Unsupported { call: "test" })
+        Err(Error::option("test", "the transform fails"))
     }
 }
 
@@ -268,7 +268,7 @@ impl Renderer for Broken {
         _node: &api::ast::ArenaNode<'_>,
         _cx: &RenderContext<'_>,
     ) -> Result<String, Error> {
-        Err(Error::Unsupported { call: "test" })
+        Err(Error::option("test", "the transform fails"))
     }
 }
 

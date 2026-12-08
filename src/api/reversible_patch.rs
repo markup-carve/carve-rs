@@ -2,11 +2,14 @@
 
 use super::Value;
 use super::{
-    Error, JsonPatch, PatchOptions, Tree, TreeReadOptions, apply_patch, diff_tree, tree_fingerprint,
+    Error, JsonPatch, PatchErrorReason, PatchOptions, ReversiblePatchReason as Why, Tree,
+    TreeReadOptions, apply_patch, diff_tree, tree_fingerprint,
 };
 use serde::{Deserialize, Serialize};
 
 mod summary;
+mod wire;
+pub(crate) use wire::read_reversible_patch;
 
 /// Two ordinary JSON Patches bound to exact encoded endpoint trees.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -73,11 +76,8 @@ pub enum TreeChangeKind {
     Changed,
 }
 
-fn refusal(path: &str, reason: &str) -> Error {
-    Error::ReversiblePatch {
-        path: path.into(),
-        reason: reason.into(),
-    }
+fn refusal(path: &str, reason: Why, message: &str) -> Error {
+    Error::reversible_patch(path, reason, message)
 }
 
 /// Creates a serialized, endpoint-bound undo patch. Both directions are
@@ -97,13 +97,17 @@ pub fn create_reversible_tree_patch(
         before_fingerprint: tree_fingerprint(before),
         after_fingerprint: tree_fingerprint(after),
     };
-    for (tree, direction, expected) in [
-        (before, PatchDirection::Forward, after),
-        (after, PatchDirection::Inverse, before),
+    for (tree, direction, expected, at) in [
+        (before, PatchDirection::Forward, after, "/afterFingerprint"),
+        (after, PatchDirection::Inverse, before, "/beforeFingerprint"),
     ] {
         let actual = apply_reversible_tree_patch(tree, &patch, direction, read)?;
         if super::encode_tree(&actual) != super::encode_tree(expected) {
-            return Err(refusal("", "patch-invariant"));
+            return Err(refusal(
+                at,
+                Why::ResultFingerprintMismatch,
+                "the replay does not give the endpoint",
+            ));
         }
     }
     Ok(patch)
@@ -137,7 +141,11 @@ pub fn apply_reversible_tree_patch(
         ),
     };
     if tree_fingerprint(tree) != *input {
-        return Err(refusal("", "stale-input"));
+        return Err(refusal(
+            "",
+            Why::StaleInput,
+            "the tree is not the start endpoint",
+        ));
     }
     let result = apply_patch(
         tree,
@@ -148,25 +156,38 @@ pub fn apply_reversible_tree_patch(
         },
     )
     .map_err(|error| match error {
-        Error::Patch { path, reason } => {
-            let at = if reason.starts_with("the result is no tree:") {
+        Error::Patch {
+            path,
+            reason,
+            message,
+            ..
+        } => {
+            let at = if reason == PatchErrorReason::ResultInvalid {
                 format!("/result{path}")
             } else {
                 format!("{prefix}{path}")
             };
-            refusal(&at, "replay-refused")
+            refusal(&at, Why::ReplayRefused, &message)
         }
         other => other,
     })?;
     if tree_fingerprint(&result) != *output {
-        return Err(refusal(output_path, "result-fingerprint-mismatch"));
+        return Err(refusal(
+            output_path,
+            Why::ResultFingerprintMismatch,
+            "the result is not the stored endpoint",
+        ));
     }
     Ok(result)
 }
 
 fn validate_patch_header(patch: &ReversibleTreePatch) -> Result<(), Error> {
     if patch.version != 2 {
-        return Err(refusal("/version", "unsupported-version"));
+        return Err(refusal(
+            "/version",
+            Why::UnsupportedVersion,
+            "unsupported version",
+        ));
     }
     for (path, fingerprint) in [
         ("/beforeFingerprint", &patch.before_fingerprint),
@@ -178,7 +199,7 @@ fn validate_patch_header(patch: &ReversibleTreePatch) -> Result<(), Error> {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         {
-            return Err(refusal(path, "invalid-patch"));
+            return Err(refusal(path, Why::InvalidPatch, "no sha256 fingerprint"));
         }
     }
     Ok(())
@@ -190,9 +211,16 @@ fn validate_patch_header(patch: &ReversibleTreePatch) -> Result<(), Error> {
 /// # Errors
 /// Refuses trees that cannot be encoded as 2.0 wire values.
 pub fn summarize_tree_changes(before: &Tree, after: &Tree) -> Result<Vec<TreeChange>, Error> {
-    let left: Value =
-        super::deep_json(&super::encode_tree(before)).map_err(|_| refusal("", "invalid-tree"))?;
-    let right: Value =
-        super::deep_json(&super::encode_tree(after)).map_err(|_| refusal("", "invalid-tree"))?;
+    let wire = |tree: &Tree| -> Result<Value, Error> {
+        super::deep_json(&super::encode_tree(tree)).map_err(|e| {
+            crate::reader::TreeError::new(
+                "",
+                super::TreeErrorReason::InvalidValue,
+                format!("the tree has no JSON form: {e}"),
+            )
+            .into()
+        })
+    };
+    let (left, right) = (wire(before)?, wire(after)?);
     Ok(summary::semantic_tree_changes(&left, &right, true))
 }

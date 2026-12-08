@@ -1,7 +1,7 @@
 //! `BBCode` reader feeding the shared HTML import and 0.2 writer pipeline.
 
 use super::{Built, ImportOptions, Imported, LossOptions, RunExtras, run};
-use crate::api::{Entry, Error};
+use crate::api::{Entry, Error, ImportFormat, ImportInputReason};
 use crate::import::Edges;
 use containers::{is_digits, list, list_start, table};
 
@@ -250,9 +250,11 @@ impl Reader {
             self.complete(tag);
         } else {
             if self.stack.len() >= MAX_NESTING {
-                return Err(Error::ImportInput {
-                    message: format!("BBCode nesting exceeds {MAX_NESTING}"),
-                });
+                return Err(Error::import_input(
+                    ImportFormat::Bbcode,
+                    ImportInputReason::TooDeep,
+                    format!("BBCode nesting exceeds {MAX_NESTING}"),
+                ));
             }
             self.stack.push(Open {
                 tag,
@@ -696,9 +698,11 @@ pub(super) fn import(
     limits: &LossOptions,
 ) -> Result<Imported, Error> {
     if input.len() > MAX_BYTES {
-        return Err(Error::ImportInput {
-            message: format!("BBCode exceeds {MAX_BYTES} bytes"),
-        });
+        return Err(Error::import_input(
+            ImportFormat::Bbcode,
+            ImportInputReason::InputTooLong,
+            format!("BBCode exceeds {MAX_BYTES} bytes"),
+        ));
     }
     check_options(opts, limits)?;
     let normalized = input
@@ -717,6 +721,7 @@ pub(super) fn import(
         super::ImportBudget::default(),
         Edges::Html,
         RunExtras {
+            from: ImportFormat::Bbcode,
             source: &normalized,
             labels: None,
             carrier: None,
@@ -748,6 +753,7 @@ pub(super) fn import(
     }
     host.finish_import(
         Built {
+            from: ImportFormat::Bbcode,
             diagnostics: all,
             facts: None,
             tree: imported.tree,

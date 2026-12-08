@@ -140,7 +140,7 @@ pub(crate) fn export_from_json(
     value: Option<&Value>,
 ) -> Result<CallOptions, Error> {
     if value.and_then(|v| v.get("idPrefix")).is_some() {
-        return Err(Error::option(
+        return Err(Error::unread_option(
             "idPrefix",
             format!("the {} export does not read it", target.name()),
         ));
@@ -148,7 +148,7 @@ pub(crate) fn export_from_json(
     if target != crate::export::Target::Markdown
         && value.and_then(|v| v.get("headingShift")).is_some()
     {
-        return Err(Error::option(
+        return Err(Error::unread_option(
             "headingShift",
             format!("the {} export does not read it", target.name()),
         ));
@@ -211,7 +211,7 @@ fn set_named_option(
     // option is accepted here until that snapshot advances with its other cases.
     if name == "xrefDisplay" {
         if !call_stages.contains(&"render") {
-            return Err(Error::option(
+            return Err(Error::unread_option(
                 name,
                 format!("the call {call} does not read it"),
             ));
@@ -221,7 +221,7 @@ fn set_named_option(
     }
     if name == "idPrefix" {
         if !call_stages.contains(&"render") {
-            return Err(Error::option(
+            return Err(Error::unread_option(
                 name,
                 format!("the call {call} does not read it"),
             ));
@@ -234,10 +234,10 @@ fn set_named_option(
         return Ok(());
     }
     let Some(row) = option_rows().iter().find(|r| r["name"] == name) else {
-        return Err(Error::option(name, "unknown option"));
+        return Err(Error::unknown_option(name, "unknown option"));
     };
     if !read_by(row).iter().any(|s| call_stages.contains(s)) {
-        return Err(Error::option(
+        return Err(Error::unread_option(
             name,
             format!("the call {call} does not read it"),
         ));
@@ -354,7 +354,12 @@ fn enumerated(o: &mut Options, name: &str, v: &Value) -> Result<(), Error> {
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or_else(|| Error::option(name, "the value is not a count"))?;
         }
-        _ => return Err(Error::option(name, "this engine does not read it")),
+        _ => {
+            return Err(Error::unsupported_option(
+                name,
+                "this engine does not read it",
+            ));
+        }
     }
     Ok(())
 }
@@ -542,15 +547,17 @@ fn social(v: &Value) -> Result<Social, Error> {
     for (k, item) in object("social", v)? {
         let template = item
             .as_str()
-            .ok_or_else(|| Error::option("social", format!("{k} is not a string")))?;
-        check_template(template)?;
+            .ok_or_else(|| Error::option_at("social", &format!("/{k}"), "not a string"))?;
+        check_template(template)
+            .map_err(|message| Error::option_at("social", &format!("/{k}"), message))?;
         match k.as_str() {
             "mentionUrl" => out.mention_url = Some(template.to_string()),
             "tagUrl" => out.tag_url = Some(template.to_string()),
             _ => {
-                return Err(Error::option(
+                return Err(Error::option_at(
                     "social",
-                    format!("{k} takes host code or is unknown"),
+                    &format!("/{k}"),
+                    "takes host code or is unknown",
                 ));
             }
         }
@@ -559,7 +566,7 @@ fn social(v: &Value) -> Result<Social, Error> {
 }
 
 /// A placeholder other than `{name}` is an option error.
-fn check_template(template: &str) -> Result<(), Error> {
+fn check_template(template: &str) -> Result<(), String> {
     let mut rest = template;
     while let Some(open) = rest.find('{') {
         let after = rest.get(open + 1..).unwrap_or("");
@@ -570,10 +577,7 @@ fn check_template(template: &str) -> Result<(), Error> {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_');
         if placeholder && inner != "name" {
-            return Err(Error::option(
-                "social",
-                format!("unknown placeholder {{{inner}}}"),
-            ));
+            return Err(format!("unknown placeholder {{{inner}}}"));
         }
         rest = after;
     }
@@ -583,13 +587,28 @@ fn check_template(template: &str) -> Result<(), Error> {
 pub(crate) fn url_policy(v: &Value) -> Result<UrlPolicy, Error> {
     let map = object("urlPolicy", v)?;
     match (map.get("deny"), map.get("allow"), map.len()) {
-        (Some(list), None, 1) => Ok(UrlPolicy::Deny(string_list("urlPolicy", list)?)),
-        (None, Some(list), 1) => Ok(UrlPolicy::Allow(string_list("urlPolicy", list)?)),
+        (Some(list), None, 1) => Ok(UrlPolicy::Deny(policy_list("/deny", list)?)),
+        (None, Some(list), 1) => Ok(UrlPolicy::Allow(policy_list("/allow", list)?)),
         _ => Err(Error::option(
             "urlPolicy",
             "the value is an object of exactly one of deny or allow",
         )),
     }
+}
+
+/// A scheme list of `urlPolicy`, refused at its member (`/urlPolicy/deny`).
+fn policy_list(at: &str, v: &Value) -> Result<Vec<String>, Error> {
+    let Some(items) = v.as_array() else {
+        return Err(Error::option_at("urlPolicy", at, "the value is not a list"));
+    };
+    items
+        .iter()
+        .map(|item| {
+            item.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| Error::option_at("urlPolicy", at, "an item is not a string"))
+        })
+        .collect()
 }
 
 /// `includes` in JSON: `null`, or `{"root": DIR}` with optional `file` (the
@@ -646,7 +665,7 @@ fn root_resolver(root: &str) -> Result<crate::include::Resolver, Error> {
 // Without `fs` the library opens no file, so a root on the JSON boundary is refused.
 #[cfg(not(feature = "fs"))]
 fn root_resolver(_root: &str) -> Result<crate::include::Resolver, Error> {
-    Err(Error::option(
+    Err(Error::unsupported_option(
         "includes",
         "this build reads no files (the fs feature is off)",
     ))

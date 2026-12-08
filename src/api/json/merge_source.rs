@@ -1,7 +1,7 @@
 //! JSON boundary adapters for typed merge and source patch operations.
 
 use super::{CallOptions, Carve, Error, Source, Tree, Value, input, source, tree_value};
-use crate::api::{self, MergeResult, SourcePatch, SourcePatchResult};
+use crate::api::{self, MergeResult, SourcePatchResult};
 use serde_json::json;
 
 pub(super) fn call(
@@ -73,15 +73,10 @@ fn create_source_patch(req: &Value, options: &CallOptions) -> Result<Value, Erro
 }
 
 fn apply_source_patch(req: &Value) -> Result<Value, Error> {
-    let wire = req.get("patch").ok_or_else(|| Error::SourcePatch {
-        path: String::new(),
-        reason: "missing-patch".into(),
-    })?;
-    let patch: SourcePatch =
-        serde_json::from_value(wire.clone()).map_err(|error| Error::SourcePatch {
-            path: String::new(),
-            reason: error.to_string(),
-        })?;
+    let wire = req
+        .get("patch")
+        .ok_or_else(|| Error::option("patch", "a source patch is required"))?;
+    let patch = api::read_source_patch(wire)?;
     match source(req)? {
         Source::Text(text) => Ok(json!({
             "source": api::apply_source_patch_text(&text, &patch)?

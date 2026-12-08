@@ -2,7 +2,7 @@
 //! addressed with RFC 6901 pointers as diagnostics are, and the fingerprints
 //! that bind a patch to the tree it was made against (carve-js#5075).
 
-use super::{Error, Tree, TreeReadOptions};
+use super::{Error, PatchErrorReason as Why, Tree, TreeReadOptions};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -116,7 +116,11 @@ impl<'de> Deserialize<'de> for JsonPatch {
 }
 
 fn not_a_list() -> Error {
-    refuse("", "the patch is not a list of operations")
+    refuse(
+        "",
+        Why::InvalidPatch,
+        "the patch is not a list of operations",
+    )
 }
 
 /// `diffTree`: the JSON Patch that turns the encoded tree `a` into the
@@ -128,7 +132,13 @@ fn not_a_list() -> Error {
 /// patch is ever reported for trees that were not compared.
 pub fn diff_tree(a: &Tree, b: &Tree) -> Result<JsonPatch, Error> {
     let encoded = |tree| {
-        wire(tree).map_err(|error| refuse("", format!("the tree cannot be encoded: {error}")))
+        wire(tree).map_err(|error| {
+            refuse(
+                "",
+                Why::ResultInvalid,
+                format!("the tree cannot be encoded: {error}"),
+            )
+        })
     };
     let mut out = Vec::new();
     diff_value(&encoded(a)?, &encoded(b)?, "", &mut out);
@@ -163,6 +173,7 @@ pub(crate) fn apply_operations(
         if actual != want {
             return Err(refuse(
                 "",
+                Why::StaleTree,
                 format!("the tree has the fingerprint {actual}, not {want}"),
             ));
         }
@@ -172,17 +183,11 @@ pub(crate) fn apply_operations(
         root = apply_operation(root, operation, index)?;
     }
     super::decode_tree_with(&root.to_string(), options.read).map_err(|e| match e {
-        Error::Tree(t) => {
-            let (at, why) = match &t {
-                crate::reader::TreeError::Json(r) => (String::new(), r.clone()),
-                crate::reader::TreeError::Schema { path, reason }
-                | crate::reader::TreeError::Reader { path, reason }
-                | crate::reader::TreeError::Decode { path, reason } => {
-                    (path.clone(), reason.clone())
-                }
-            };
-            refuse(&at, format!("the result is no tree: {why}"))
-        }
+        Error::Tree(t) => refuse(
+            &t.path,
+            Why::ResultInvalid,
+            format!("the result is no tree: {}", t.message),
+        ),
         other => other,
     })
 }
@@ -210,11 +215,8 @@ fn wire(tree: &Tree) -> Result<Value, Error> {
     super::writer::tree_value(&super::encode_tree(tree))
 }
 
-fn refuse(path: &str, reason: impl Into<String>) -> Error {
-    Error::Patch {
-        path: path.to_string(),
-        reason: reason.into(),
-    }
+fn refuse(path: &str, reason: Why, message: impl Into<String>) -> Error {
+    Error::patch(path, reason, message)
 }
 
 fn escape(key: &str) -> String {
@@ -283,20 +285,20 @@ fn diff_array(a: &[Value], b: &[Value], path: &str, out: &mut Vec<Value>) {
 
 fn pointer(value: Option<&Value>, at: &str) -> Result<Vec<String>, Error> {
     let Some(text) = value.and_then(Value::as_str) else {
-        return Err(refuse(at, "not a JSON pointer"));
+        return Err(refuse(at, Why::InvalidOperation, "not a JSON pointer"));
     };
     if text.is_empty() {
         return Ok(Vec::new());
     }
     let Some(rest) = text.strip_prefix('/') else {
-        return Err(refuse(at, "not a JSON pointer"));
+        return Err(refuse(at, Why::InvalidOperation, "not a JSON pointer"));
     };
     // RFC 6901: `~` only escapes `0` and `1`.
     if rest
         .match_indices('~')
         .any(|(i, _)| !matches!(rest.as_bytes().get(i + 1), Some(b'0' | b'1')))
     {
-        return Err(refuse(at, "not a JSON pointer"));
+        return Err(refuse(at, Why::InvalidOperation, "not a JSON pointer"));
     }
     Ok(rest
         .split('/')
@@ -314,10 +316,14 @@ fn index(key: &str, len: usize, at: &str, adding: bool) -> Result<usize, Error> 
         && key.bytes().all(|b| b.is_ascii_digit())
         && (key == "0" || !key.starts_with('0'));
     let Some(n) = digits.then(|| key.parse::<usize>().ok()).flatten() else {
-        return Err(refuse(at, format!("{key} is no index")));
+        return Err(refuse(at, Why::MissingMember, format!("{key} is no index")));
     };
     if n > len || (!adding && n == len) {
-        return Err(refuse(at, format!("index {key} is out of range")));
+        return Err(refuse(
+            at,
+            Why::MissingMember,
+            format!("index {key} is out of range"),
+        ));
     }
     Ok(n)
 }
@@ -328,12 +334,14 @@ fn walk<'v>(root: &'v Value, parts: &[String], at: &str) -> Result<&'v Value, Er
         value = match value {
             Value::Array(items) => {
                 let i = index(part, items.len(), at, false)?;
-                items.get(i).ok_or_else(|| refuse(at, "out of range"))?
+                items
+                    .get(i)
+                    .ok_or_else(|| refuse(at, Why::MissingMember, "out of range"))?
             }
             Value::Object(map) => map
                 .get(part)
-                .ok_or_else(|| refuse(at, format!("no member {part}")))?,
-            _ => return Err(refuse(at, "the target has no members")),
+                .ok_or_else(|| refuse(at, Why::MissingMember, format!("no member {part}")))?,
+            _ => return Err(refuse(at, Why::MissingMember, "the target has no members")),
         };
     }
     Ok(value)
@@ -345,12 +353,14 @@ fn walk_mut<'v>(root: &'v mut Value, parts: &[String], at: &str) -> Result<&'v m
         value = match value {
             Value::Array(items) => {
                 let i = index(part, items.len(), at, false)?;
-                items.get_mut(i).ok_or_else(|| refuse(at, "out of range"))?
+                items
+                    .get_mut(i)
+                    .ok_or_else(|| refuse(at, Why::MissingMember, "out of range"))?
             }
             Value::Object(map) => map
                 .get_mut(part)
-                .ok_or_else(|| refuse(at, format!("no member {part}")))?,
-            _ => return Err(refuse(at, "the target has no members")),
+                .ok_or_else(|| refuse(at, Why::MissingMember, format!("no member {part}")))?,
+            _ => return Err(refuse(at, Why::MissingMember, "the target has no members")),
         };
     }
     Ok(value)
@@ -379,18 +389,22 @@ fn insert(
         }
         Value::Object(map) => {
             if replace && !map.contains_key(last) {
-                return Err(refuse(at, format!("no member {last}")));
+                return Err(refuse(at, Why::MissingMember, format!("no member {last}")));
             }
             map.insert(last.clone(), value);
         }
-        _ => return Err(refuse(at, "the target has no members")),
+        _ => return Err(refuse(at, Why::MissingMember, "the target has no members")),
     }
     Ok(root)
 }
 
 fn remove(mut root: Value, parts: &[String], at: &str) -> Result<Value, Error> {
     let Some((last, parent)) = parts.split_last() else {
-        return Err(refuse(at, "the root cannot be removed"));
+        return Err(refuse(
+            at,
+            Why::InvalidOperation,
+            "the root cannot be removed",
+        ));
     };
     match walk_mut(&mut root, parent, at)? {
         Value::Array(items) => {
@@ -399,10 +413,10 @@ fn remove(mut root: Value, parts: &[String], at: &str) -> Result<Value, Error> {
         }
         Value::Object(map) => {
             if map.remove(last).is_none() {
-                return Err(refuse(at, format!("no member {last}")));
+                return Err(refuse(at, Why::MissingMember, format!("no member {last}")));
             }
         }
-        _ => return Err(refuse(at, "the target has no members")),
+        _ => return Err(refuse(at, Why::MissingMember, "the target has no members")),
     }
     Ok(root)
 }
@@ -416,7 +430,7 @@ fn same(a: &Value, b: &Value) -> bool {
 fn apply_operation(root: Value, operation: &Value, index_: usize) -> Result<Value, Error> {
     let at = format!("/{index_}");
     let Some(entry) = operation.as_object() else {
-        return Err(refuse(&at, "not an operation"));
+        return Err(refuse(&at, Why::InvalidOperation, "not an operation"));
     };
     let path_at = format!("{at}/path");
     let path = pointer(entry.get("path"), &path_at)?;
@@ -424,7 +438,7 @@ fn apply_operation(root: Value, operation: &Value, index_: usize) -> Result<Valu
         entry
             .get("value")
             .cloned()
-            .ok_or_else(|| refuse(&format!("{at}/value"), "missing"))
+            .ok_or_else(|| refuse(&format!("{at}/value"), Why::InvalidOperation, "missing"))
     };
     match entry.get("op").and_then(Value::as_str) {
         Some("add") => insert(root, &path, value()?, &path_at, false),
@@ -438,6 +452,7 @@ fn apply_operation(root: Value, operation: &Value, index_: usize) -> Result<Valu
         Some(kind @ ("move" | "copy")) => transfer(root, entry, &path, &at, kind == "move"),
         _ => Err(refuse(
             &format!("{at}/op"),
+            Why::InvalidOperation,
             format!(
                 "unknown operation {}",
                 entry
@@ -452,7 +467,11 @@ fn test(root: Value, path: &[String], value: &Value, at: &str) -> Result<Value, 
     if same(walk(&root, path, &format!("{at}/path"))?, value) {
         Ok(root)
     } else {
-        Err(refuse(&format!("{at}/value"), "the test failed"))
+        Err(refuse(
+            &format!("{at}/value"),
+            Why::TestFailed,
+            "the test failed",
+        ))
     }
 }
 
@@ -471,7 +490,11 @@ fn transfer(
     let mut root = root;
     if moving {
         if path.len() > from.len() && path.starts_with(&from) {
-            return Err(refuse(&path_at, "a value cannot move into itself"));
+            return Err(refuse(
+                &path_at,
+                Why::InvalidOperation,
+                "a value cannot move into itself",
+            ));
         }
         root = remove(root, &from, &from_at)?;
     }

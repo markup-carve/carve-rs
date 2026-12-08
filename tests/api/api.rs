@@ -33,7 +33,7 @@ fn render_refuses_an_input_over_the_profile_length() {
     assert!(matches!(err, Error::Input { limit: 10_000, .. }));
     assert_eq!(err.spec_name(), "CarveInputError");
     assert_eq!(err.category(), "input-invalid");
-    assert_eq!(err.status(), 2);
+    assert_eq!(err.category().status(), 2);
     assert!(api::parse(long.as_str(), &o).is_err());
     assert!(api::render_with_diagnostics(long.as_str(), &o).is_err());
 }
@@ -61,9 +61,9 @@ fn strict_losses_refuse_source_render_but_return_a_diagnostic_record() {
         value
     };
     let err = api::render("# Heading", &o).unwrap_err();
-    assert!(matches!(&err, Error::Render { codes } if !codes.is_empty()));
+    assert!(matches!(&err, Error::Render { diagnostics, .. } if !diagnostics.is_empty()));
     assert_eq!(err.category(), "render-loss");
-    assert_eq!(err.status(), 1);
+    assert_eq!(err.category().status(), 1);
     let diagnostic = api::render_with_diagnostics("# Heading", &o).unwrap();
     assert_eq!(diagnostic.html, "");
     assert_eq!(diagnostic.suppressed_diagnostics, 0);

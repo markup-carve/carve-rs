@@ -1,8 +1,14 @@
 //! Version 2 byte patches for a parsed Carve source (C2-T-066 to C2-T-069).
 
-use super::{Carve, Error, FormatOptions, Input, Options, ParsedLayout, Tree, WriteOptions};
+use super::{
+    Carve, Error, FormatOptions, Input, LayoutErrorReason, Options, ParsedLayout,
+    SourcePatchErrorReason as Why, Tree, WriteOptions,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+mod wire;
+pub(crate) use wire::read_source_patch;
 
 /// A half-open byte edit against the original source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,10 +120,11 @@ impl SourceSnapshot {
         if parsed.layout != fresh.parsed.layout
             || !super::merge::same_readback(&parsed.tree, &fresh.parsed.tree)?
         {
-            return Err(Error::Layout {
-                path: String::new(),
-                reason: "the layout does not describe this source and tree".into(),
-            });
+            return Err(Error::layout(
+                "",
+                LayoutErrorReason::TreeMismatch,
+                "the layout does not describe this source and tree",
+            ));
         }
         Ok(Self {
             source: fresh.source,
@@ -145,70 +152,114 @@ impl SourceSnapshot {
     }
 }
 
-fn patch_error(path: impl Into<String>, reason: &'static str) -> Error {
-    Error::SourcePatch {
-        path: path.into(),
-        reason: reason.into(),
-    }
+fn patch_error(path: impl Into<String>, reason: Why, message: &str) -> Error {
+    Error::source_patch(path, reason, message)
 }
 
-/// Applies a patch to raw bytes without parsing or normalization.
+/// Applies a patch to raw bytes without parsing or normalization. The
+/// checks run in the order of C2-T-068: version, byte count, fingerprints,
+/// then each edit's bounds, boundaries and order.
 ///
 /// # Errors
 ///
 /// Returns `CarveSourcePatchError` for a stale source or malformed edit.
 pub fn apply_source_patch(source: &[u8], patch: &SourcePatch) -> Result<Vec<u8>, Error> {
-    if patch.version != 2 {
-        return Err(patch_error("/version", "unsupported-version"));
-    }
-    if !valid_fingerprint(&patch.source_fingerprint) {
-        return Err(patch_error("/sourceFingerprint", "invalid-fingerprint"));
-    }
-    if !valid_fingerprint(&patch.target_tree_fingerprint) {
-        return Err(patch_error("/targetTreeFingerprint", "invalid-fingerprint"));
-    }
-    if source.len() != patch.source_bytes
-        || super::source_fingerprint(source) != patch.source_fingerprint
-    {
-        return Err(patch_error("", "stale-source"));
-    }
+    check_header(source, patch)?;
     let mut at = 0;
     let mut output = Vec::with_capacity(source.len());
-    let mut last_insert = None;
+    let mut insertion = false;
     let boundaries = byte_boundaries(source);
     for (index, edit) in patch.edits.iter().enumerate() {
-        let path = format!("/edits/{index}");
-        if edit.start_byte < at || last_insert == Some(edit.start_byte) {
-            return Err(patch_error(
-                format!("{path}/startByte"),
-                "out-of-order-or-overlap",
-            ));
-        }
-        if edit.end_byte < edit.start_byte || edit.end_byte > source.len() {
-            return Err(patch_error(format!("{path}/endByte"), "out-of-bounds"));
-        }
-        if !boundaries.get(edit.start_byte).copied().unwrap_or(false) {
-            return Err(patch_error(
-                format!("{path}/startByte"),
-                "invalid-utf8-boundary",
-            ));
-        }
-        if !boundaries.get(edit.end_byte).copied().unwrap_or(false) {
-            return Err(patch_error(
-                format!("{path}/endByte"),
-                "invalid-utf8-boundary",
-            ));
-        }
-        let unchanged = source
-            .get(at..edit.start_byte)
-            .ok_or_else(|| patch_error(&path, "out-of-bounds"))?;
+        check_edit(edit, index, at, insertion, &boundaries)?;
+        let unchanged = source.get(at..edit.start_byte).unwrap_or_default();
         output.extend_from_slice(unchanged);
         output.extend_from_slice(edit.replacement.as_bytes());
         at = edit.end_byte;
-        last_insert = (edit.start_byte == edit.end_byte).then_some(edit.start_byte);
+        insertion = edit.start_byte == edit.end_byte;
     }
     output.extend_from_slice(source.get(at..).unwrap_or_default());
     Ok(output)
+}
+
+fn check_header(source: &[u8], patch: &SourcePatch) -> Result<(), Error> {
+    if patch.version != 2 {
+        return Err(patch_error(
+            "/version",
+            Why::UnsupportedVersion,
+            "unsupported source patch version",
+        ));
+    }
+    if source.len() != patch.source_bytes {
+        return Err(patch_error("", Why::StaleSource, "stale source byte count"));
+    }
+    if !valid_fingerprint(&patch.source_fingerprint) {
+        return Err(patch_error(
+            "/sourceFingerprint",
+            Why::InvalidFingerprint,
+            "invalid fingerprint",
+        ));
+    }
+    if super::source_fingerprint(source) != patch.source_fingerprint {
+        return Err(patch_error(
+            "",
+            Why::StaleSource,
+            "stale source fingerprint",
+        ));
+    }
+    if !valid_fingerprint(&patch.target_tree_fingerprint) {
+        return Err(patch_error(
+            "/targetTreeFingerprint",
+            Why::InvalidFingerprint,
+            "invalid fingerprint",
+        ));
+    }
+    Ok(())
+}
+
+/// One edit against the source: within it, on UTF-8 boundaries, after the
+/// edit before it, and no second insertion at one offset.
+fn check_edit(
+    edit: &SourceEdit,
+    index: usize,
+    end: usize,
+    insertion: bool,
+    boundaries: &[bool],
+) -> Result<(), Error> {
+    let start_at = || format!("/edits/{index}/startByte");
+    let end_at = || format!("/edits/{index}/endByte");
+    if edit.end_byte < edit.start_byte || edit.end_byte >= boundaries.len() {
+        return Err(patch_error(end_at(), Why::OutOfBounds, "invalid end"));
+    }
+    let on_boundary = |at: usize| boundaries.get(at).copied().unwrap_or(false);
+    if !on_boundary(edit.start_byte) {
+        return Err(patch_error(
+            start_at(),
+            Why::InvalidUtf8Boundary,
+            "invalid UTF-8 boundary",
+        ));
+    }
+    if !on_boundary(edit.end_byte) {
+        return Err(patch_error(
+            end_at(),
+            Why::InvalidUtf8Boundary,
+            "invalid UTF-8 boundary",
+        ));
+    }
+    if edit.start_byte < end {
+        return Err(patch_error(
+            start_at(),
+            Why::OutOfOrderOrOverlap,
+            "edits overlap or are out of order",
+        ));
+    }
+    if insertion && edit.start_byte == end && edit.start_byte == edit.end_byte {
+        return Err(patch_error(
+            start_at(),
+            Why::AmbiguousInsertion,
+            "ambiguous insertion order",
+        ));
+    }
+    Ok(())
 }
 
 fn valid_fingerprint(value: &str) -> bool {
@@ -227,7 +278,7 @@ fn valid_fingerprint(value: &str) -> bool {
 /// Returns `CarveSourcePatchError` for a stale source or malformed edit.
 pub fn apply_source_patch_text(source: &str, patch: &SourcePatch) -> Result<String, Error> {
     String::from_utf8(apply_source_patch(source.as_bytes(), patch)?)
-        .map_err(|_| patch_error("", "invalid-text-output"))
+        .map_err(|_| patch_error("", Why::InvalidUtf8Boundary, "an edit splits a code point"))
 }
 
 fn utf8_boundary(source: &[u8], at: usize) -> bool {

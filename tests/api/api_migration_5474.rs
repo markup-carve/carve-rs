@@ -53,10 +53,13 @@ fn one_import_options_value_controls_losses_and_budgets() {
     assert!(imported.diagnostics.is_empty());
     assert_eq!(imported.suppressed_diagnostics, 0);
     options.max_nodes = Some(1);
-    assert_eq!(
+    assert!(matches!(
         api::import_document(html, &options).unwrap_err(),
-        api::Error::ImportLimit
-    );
+        api::Error::ImportLimit {
+            option: ImportLimitOption::MaxNodes,
+            ..
+        }
+    ));
 
     let reply: serde_json::Value = serde_json::from_str(&api::json::call(
         &json!({
@@ -98,13 +101,7 @@ fn explicit_non_html_import_refuses_html_only_budgets() {
         let error = host
             .import_document("x", &options)
             .expect_err("HTML-only option must be refused");
-        assert_eq!(
-            error,
-            api::Error::Option {
-                option: field.into(),
-                message: "HTML only".into(),
-            }
-        );
+        assert_eq!(error, api::Error::option(field, "HTML only"));
     }
 }
 

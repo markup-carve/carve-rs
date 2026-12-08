@@ -93,7 +93,7 @@ fn a_supplied_tree_value_is_checked_too() {
     tree["metadata"]["fields"]["n"]["value"] = json!(9_007_199_254_740_993_u64);
     let err = carve::reader::read_tree_value(tree.clone()).unwrap_err();
     assert!(
-        matches!(&err, carve::reader::TreeError::Reader { path, .. } if path == "/metadata/fields/n/value"),
+        matches!(&err, carve::reader::TreeError { path, .. } if path == "/metadata/fields/n/value"),
         "{err:?}"
     );
     tree["metadata"]["fields"]["n"]["value"] = json!(9_007_199_254_740_992_u64);
