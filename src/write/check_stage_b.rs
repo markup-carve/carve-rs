@@ -262,7 +262,7 @@ impl<'t> Repair<'_, 't> {
 }
 
 /// A backtick run of the text of a missing node's siblings, in written order.
-struct TickRun {
+struct TickRun<'t> {
     /// Its backticks.
     len: usize,
     /// The backticks the parse reads as the run: an escaped first one is not part of it.
@@ -271,12 +271,15 @@ struct TickRun {
     glued: bool,
     /// The sibling it is written in.
     sibling: usize,
+    /// The text node it is written in.
+    text: N<'t>,
 }
 
 /// Whether a bare backtick run in the content of the bracketed `es[i]` pairs with a run of the same length behind
-/// it, so the parse holds a code span across its closer that no C2-W-088 candidate escapes: the bulk candidate
-/// escapes only the first backtick of each run, and a longer run keeps a bare backtick that a later run closes.
-/// Reports `es[i]` lost where that holds.
+/// it, so the parse holds a code span that no C2-W-088 candidate escapes: the bulk candidate escapes only the first
+/// backtick of each run, and a longer run keeps a bare backtick that a later run closes. Where that code span
+/// stands in or across `es[i]`, `es[i]` is lost; where it stands wholly in other siblings, the text that holds the
+/// longer run does not read back (C2-W-124). Reports that node where it holds.
 pub(super) fn lose_code_across_closer<'t>(
     w: &Writer<'t>,
     c: &mut Check<'t>,
@@ -286,20 +289,26 @@ pub(super) fn lose_code_across_closer<'t>(
     let Some(&e) = es.get(i).filter(|&&e| closing_mark(kind(e)) == Some(b']')) else {
         return false;
     };
-    if !code_across_closer(w, c, es, i) {
+    let Some(lost) = code_across_closer(w, c, es, i) else {
         return false;
-    }
-    c.losses.push((e, None));
+    };
+    c.losses.push((lost.unwrap_or(e), None));
     true
 }
 
-fn code_across_closer<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>], i: usize) -> bool {
+/// `Some(None)` where the kept code span stands in or across `es[i]`, else `Some(Some(text))` with the text of its opener.
+fn code_across_closer<'t>(
+    w: &Writer<'t>,
+    c: &Check<'t>,
+    es: &[N<'t>],
+    i: usize,
+) -> Option<Option<N<'t>>> {
     let has_tick = |&t: &N<'t>| text(t).contains('`');
     if !es
         .get(i)
         .is_some_and(|&e| written_texts_below(e).iter().any(has_tick))
     {
-        return false;
+        return None;
     }
     let runs = tick_runs(w, c, es);
     let inside: HashSet<usize> = runs
@@ -311,17 +320,22 @@ fn code_across_closer<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>], i: usize)
         .iter()
         .any(|r| r.sibling > i && inside.contains(&r.bare))
     {
-        return false;
+        return None;
     }
-    let mut later = HashSet::new();
-    runs.iter().rev().any(|run| {
-        let kept = run.len >= 2 && !run.glued && later.contains(&(run.len - 1));
-        later.insert(run.len);
-        kept
+    runs.iter().enumerate().find_map(|(at, run)| {
+        if run.len < 2 || run.glued {
+            return None;
+        }
+        let close = runs
+            .get(at + 1..)
+            .unwrap_or_default()
+            .iter()
+            .find(|r| r.len == run.len - 1)?;
+        Some((run.sibling > i || close.sibling < i).then_some(run.text))
     })
 }
 
-fn tick_runs<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>]) -> Vec<TickRun> {
+fn tick_runs<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>]) -> Vec<TickRun<'t>> {
     let mut runs = Vec::new();
     for (sibling, &node) in es.iter().enumerate() {
         let texts = if kind(node) == NodeKind::Text {
@@ -349,6 +363,7 @@ fn tick_runs<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>]) -> Vec<TickRun> {
                     bare: at - start - usize::from(is_escaped(w, c, t, start)),
                     glued: before_code && kind(node) == NodeKind::Text && at == b.len(),
                     sibling,
+                    text: t,
                 });
             }
         }
