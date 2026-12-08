@@ -9,7 +9,8 @@ fn losses(values: &[&str]) -> Vec<String> {
         .map(|value| json!({"type":"text", "value":value}))
         .collect();
     let input = json!({"astVersion":"3.0", "type":"document", "children":[{"type":"paragraph", "children":children}]});
-    let tree = api::decode_tree(&input.to_string()).expect("tree");
+    let tree =
+        api::decode_tree(&input.to_string(), &api::TreeReadOptions::default()).expect("tree");
     Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .expect("write")
@@ -44,7 +45,8 @@ fn later_piece_precedes_a_loss_in_the_next_block() {
         {"type":"paragraph", "children":[{"type":"text", "value":"@line\nb"}, {"type":"text", "value":"@line\nb"}]},
         {"type":"paragraph", "children":[{"type":"text", "value":"@line\nb"}]}
     ]});
-    let tree = api::decode_tree(&input.to_string()).expect("tree");
+    let tree =
+        api::decode_tree(&input.to_string(), &api::TreeReadOptions::default()).expect("tree");
     let paths: Vec<_> = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .expect("write")

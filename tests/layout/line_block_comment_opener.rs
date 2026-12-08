@@ -120,7 +120,9 @@ fn unowned_lines_while_a_comment_block_is_open() {
 
 #[test]
 fn an_unclosed_line_block_names_its_width_and_kind() {
-    let entries = api::lint("::: |\na\n", &LintOptions::default()).unwrap();
+    let entries = api::lint("::: |\na\n", &LintOptions::default())
+        .unwrap()
+        .diagnostics;
     let entry = entries
         .iter()
         .find(|e| e.code == "unclosed-container-fence")

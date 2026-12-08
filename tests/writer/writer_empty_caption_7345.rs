@@ -4,7 +4,7 @@ use carve::api::{self, Carve, EncodeOptions, ImportOptions, Options, WriteOption
 use serde_json::{Value, json};
 
 fn written(tree: &Value) -> (String, Vec<String>) {
-    let tree = api::decode_tree(&tree.to_string()).unwrap();
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
     let result = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

@@ -74,7 +74,7 @@ fn column_width_and_short_caption_follow_target_matrix() {
     value["children"][0]["caption"] = serde_json::json!({"type":"caption",
         "children":[{"type":"paragraph","children":[{"type":"text","value":"Long"}]}],
         "short":[{"type":"text","value":"Short"}]});
-    let tree = api::decode_tree(&value.to_string()).unwrap();
+    let tree = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap();
     let html = api::assess_table_preservation(
         &tree,
         PreservationTarget::Html,
@@ -184,7 +184,7 @@ fn tables_inside_extension_slots_are_assessed() {
         "children": [{"type": "block_extension", "name": "ex.box", "version": "1",
             "children": [], "slots": {"body": [value["children"][0].clone()]}, "fallback": []}]
     });
-    let tree = api::decode_tree(&tree.to_string()).unwrap();
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
     let report = api::assess_table_preservation(
         &tree,
         PreservationTarget::Plain,
@@ -258,7 +258,7 @@ fn plain_and_ansi_report_inherited_alignment() {
     let parsed = api::parse("|= H |\n| x |\n", &Options::default()).unwrap();
     let mut value: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     value["children"][0]["columns"][0]["resolvedAlign"] = serde_json::json!("right");
-    let tree = api::decode_tree(&value.to_string()).unwrap();
+    let tree = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap();
     for target in [PreservationTarget::Plain, PreservationTarget::Ansi] {
         let report =
             api::assess_table_preservation(&tree, target, TablePreservationOptions::default())
@@ -300,7 +300,7 @@ fn markdown_keeps_first_body_cell_alignment() {
         serde_json::json!(false);
     value["children"][0]["children"][0]["children"][0]["children"][0]["align"] =
         serde_json::json!("right");
-    let tree = api::decode_tree(&value.to_string()).unwrap();
+    let tree = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap();
     let report = api::assess_table_preservation(
         &tree,
         PreservationTarget::Markdown,
@@ -348,7 +348,7 @@ fn spanned_table(
             ],
         }],
     });
-    api::decode_tree(&tree.to_string()).unwrap()
+    api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap()
 }
 
 fn alignment_paths(tree: &api::Tree, target: PreservationTarget) -> Vec<String> {

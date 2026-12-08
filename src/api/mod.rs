@@ -33,7 +33,7 @@
 //! | `diffTree`, `applyPatch` | [`diff_tree`], [`apply_patch`] |
 //! | `createReversibleTreePatch`, `applyReversibleTreePatch`, `summarizeTreeChanges` | [`create_reversible_tree_patch`], [`apply_reversible_tree_patch`], [`summarize_tree_changes`] |
 //! | `assessTablePreservation`, `renderWithTablePreservation` | [`assess_table_preservation`], [`render_with_table_preservation`] |
-//! | `mergeTree` | [`merge_tree`], [`merge_tree_with`] |
+//! | `mergeTree` | [`merge_tree`] |
 //! | `createSourcePatch`, `applySourcePatch`, `formatSourcePatch` | [`create_source_patch`], [`apply_source_patch`], [`format_source_patch`] |
 //! | `renderDiff` | [`render_diff`], [`Carve::render_diff`] |
 //! | `sourceFingerprint`, `treeFingerprint` | [`source_fingerprint`], [`tree_fingerprint`] |
@@ -128,9 +128,9 @@ use calls::{
     parse_with_diagnostics_full, parse_with_layout_for, refuse_losses,
 };
 pub use calls::{
-    encode_envelope, encode_tree, encode_tree_with, include_dependencies, lint,
-    lint_with_suppressed, parse, parse_with_diagnostics, parse_with_layout, render, render_tree,
-    render_tree_with_diagnostics, render_with_diagnostics,
+    encode_envelope, encode_tree, encode_tree_with, include_dependencies, lint, parse,
+    parse_with_diagnostics, parse_with_layout, render, render_tree, render_tree_with_diagnostics,
+    render_with_diagnostics,
 };
 pub use error::Error;
 pub use extension::{
@@ -153,8 +153,8 @@ pub use import::{
 pub use info::{
     NODE_TYPES, NodeTypes, Position, SPEC_VERSION, SpecVersion, VERSION, heading_id, position_of,
 };
-pub use merge::{MergeConflict, MergeConflictReason, MergeResult, merge_tree, merge_tree_with};
-pub use migrate::{MigrateOptions, Migrated, migrate_tree};
+pub use merge::{MergeConflict, MergeConflictReason, MergeResult, merge_tree};
+pub use migrate::{MigrateOptions, Migrated, TreeEnvelope, migrate_tree};
 pub use patch::{
     JsonPatch, PatchOptions, apply_patch, diff_tree, source_fingerprint, tree_fingerprint,
 };
@@ -164,7 +164,7 @@ pub use reason::{
     OptionErrorReason, PatchErrorReason, ReversiblePatchReason, SourcePatchErrorReason,
     TreeErrorReason,
 };
-pub use record::{Assessment, Entry, IncludedBy, Range};
+pub use record::{Assessment, Entry, IncludedBy, SourceRange};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
 pub use record_code::RecordCode;
 pub use record_codes::DiagnosticCode;
@@ -176,19 +176,18 @@ pub use reversible_patch::{
 pub use source_layout::SourceLayout;
 pub(crate) use source_patch::read_source_patch;
 pub use source_patch::{
-    SourceEdit, SourcePatch, SourcePatchDiagnostic, SourcePatchResult, SourceSnapshot,
-    apply_source_patch, apply_source_patch_text, create_source_patch, format_source_patch,
+    SourceEdit, SourceMedium, SourcePatch, SourcePatchDiagnostic, SourcePatchResult,
+    SourceSnapshot, apply_source_patch, create_source_patch, format_source_patch,
 };
 pub use streaming::{StreamingSession, StreamingSnapshot};
 pub use table_preservation::{
-    PreservationTarget, TableDiagnosticCode, TableFeature, TablePreservationDiagnostic,
-    TablePreservationOptions, TablePreservationReport, TablePreservedOutput, TableReason,
-    TableSource, UncheckedFeature, assess_table_preservation, render_with_table_preservation,
+    PreservationTarget, TableAssessment, TableDiagnosticCode, TableFeature,
+    TablePreservationDiagnostic, TablePreservationOptions, TablePreservationReport,
+    TablePreservedOutput, TableReason, TableSource, UncheckedFeature, assess_table_preservation,
+    render_with_table_preservation,
 };
 pub use tree::{Tree, TreeSummary};
-pub use tree_read::{
-    TreeReadOptions, decode_tree, decode_tree_with, validate_tree, validate_tree_with,
-};
+pub use tree_read::{TreeReadOptions, decode_tree, validate_tree};
 pub use tree_typography::{TreeTypographyOptions, smart_typography_tree};
 pub use writer::{
     CarveWriter, FormatOptions, HtmlWriter, WriteOptions, WriteTargetOptions, Writer, Writers,
@@ -237,6 +236,12 @@ impl<'a> From<&'a [u8]> for Input<'a> {
 
 impl<'a> From<&'a Vec<u8>> for Input<'a> {
     fn from(b: &'a Vec<u8>) -> Self {
+        Self::Bytes(b)
+    }
+}
+
+impl<'a, const N: usize> From<&'a [u8; N]> for Input<'a> {
+    fn from(b: &'a [u8; N]) -> Self {
         Self::Bytes(b)
     }
 }
@@ -306,6 +311,16 @@ impl Default for EncodeOptions {
     fn default() -> Self {
         Self { positions: true }
     }
+}
+
+/// The record of a lint run (C2-W-103, C2-T-031).
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Linted {
+    /// The parse entries and lint findings.
+    pub diagnostics: Vec<Entry>,
+    /// The number of include failures held back by the cap (C2-T-024).
+    pub suppressed_diagnostics: usize,
 }
 
 /// A tree with the record of its parse (C2-A-172, C2-T-024).

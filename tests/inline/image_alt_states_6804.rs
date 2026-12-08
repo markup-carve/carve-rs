@@ -132,8 +132,11 @@ fn c2_h_080_render_import_render_keeps_each_state() {
         let tree = format!(
             r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{image}]}}]}}"#
         );
-        let rendered =
-            api::render_tree(&api::decode_tree(&tree).unwrap(), &Options::default()).unwrap();
+        let rendered = api::render_tree(
+            &api::decode_tree(&tree, &api::TreeReadOptions::default()).unwrap(),
+            &Options::default(),
+        )
+        .unwrap();
         assert_eq!(rendered.trim_end(), html, "{image}");
         assert_eq!(import(&rendered), node, "{image}");
     }

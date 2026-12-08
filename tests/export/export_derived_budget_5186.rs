@@ -74,7 +74,7 @@ fn a_decoded_tree_scales_the_budget_by_its_json_length_at_most() {
     let mut value: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     value["srcByteLength"] = Value::from(1_000_000_000_u64);
     let json = value.to_string();
-    let decoded = api::decode_tree(&json).unwrap();
+    let decoded = api::decode_tree(&json, &api::TreeReadOptions::default()).unwrap();
     let written = export::export_to(Target::Plain, &decoded, &ExportOptions::default()).unwrap();
     assert!(
         written.output.len() <= 8 * json.len() + source.len(),

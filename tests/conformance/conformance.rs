@@ -469,7 +469,7 @@ fn c2_t_005_tree_clause_cases() {
                 .get("json")
                 .and_then(Value::as_str)
                 .map_or_else(|| c["tree"].to_string(), str::to_string);
-            let result = carve::api::decode_tree_with(&input, {
+            let result = carve::api::decode_tree(&input, &{
                 let mut value = carve::api::TreeReadOptions::default();
                 value.annotations = Some(annotations);
                 value
@@ -516,12 +516,13 @@ fn c2_t_005_tree_clause_cases() {
             if let (Ok(read), Some(want)) = (&result, c["expected"].get("tree")) {
                 // C2-A-013: the tree of an envelope is what decodeTree returns.
                 let got = match c["json"].as_str() {
-                    Some(json) if parse_json(json).get("document").is_some() => {
-                        parse_json(&carve::api::decode_tree(json).map_or_else(
-                            |e| format!("{{\"refused\":{:?}}}", e.to_string()),
-                            |t| carve::api::encode_tree(&t),
-                        ))
-                    }
+                    Some(json) if parse_json(json).get("document").is_some() => parse_json(
+                        &carve::api::decode_tree(json, &carve::api::TreeReadOptions::default())
+                            .map_or_else(
+                                |e| format!("{{\"refused\":{:?}}}", e.to_string()),
+                                |t| carve::api::encode_tree(&t),
+                            ),
+                    ),
                     _ => parse_json(&carve::reader::write_tree_json(read)),
                 };
                 run.check(id, "tree", sorted(&got) == sorted(want), || {

@@ -5,7 +5,8 @@ use carve::api::{self, Carve, WriteOptions};
 use serde_json::{Value, json};
 
 fn losses(tree: &Value) -> Vec<String> {
-    let tree = api::decode_tree(&tree.to_string()).expect("a valid tree");
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default())
+        .expect("a valid tree");
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .expect("a write");

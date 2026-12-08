@@ -288,7 +288,8 @@ fn c2_x_022_c2_x_024_the_claim_carries_fallback_and_source() {
         doc["extensions"],
         serde_json::json!([{"name": "carve.fencedRender.d2", "version": "1", "required": false, "slots": []}])
     );
-    let again = api::decode_tree(&api::encode_tree(&tree)).unwrap();
+    let again =
+        api::decode_tree(&api::encode_tree(&tree), &api::TreeReadOptions::default()).unwrap();
     assert_eq!(api::encode_tree(&again), api::encode_tree(&tree));
 }
 

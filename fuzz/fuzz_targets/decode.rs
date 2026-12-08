@@ -11,7 +11,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(json) = std::str::from_utf8(data) else {
         return;
     };
-    let Ok(tree) = api::decode_tree(json) else {
+    let Ok(tree) = api::decode_tree(json, &api::TreeReadOptions::default()) else {
         return;
     };
     let _ = api::render_tree_with_diagnostics(&tree, &Options::default());

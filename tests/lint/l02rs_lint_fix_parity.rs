@@ -134,7 +134,8 @@ fn include_failures_cap_at_100_and_count_suppressed() {
         value
     };
     let source = "{{ a.crv }}\n".repeat(101);
-    let (entries, suppressed) = api::lint_with_suppressed(source.as_str(), &opts).unwrap();
+    let linted = api::lint(source.as_str(), &opts).unwrap();
+    let (entries, suppressed) = (linted.diagnostics, linted.suppressed_diagnostics);
     assert_eq!(
         entries
             .iter()

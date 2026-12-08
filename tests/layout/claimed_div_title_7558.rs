@@ -67,7 +67,7 @@ fn parse(source: &str) -> Value {
 
 /// What a writer without the extensions gives for `tree`, and the codes it reports.
 fn write(tree: &Value) -> (String, Vec<String>) {
-    let tree = decode_tree(&tree.to_string()).unwrap();
+    let tree = decode_tree(&tree.to_string(), &carve::api::TreeReadOptions::default()).unwrap();
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

@@ -2,7 +2,7 @@
 
 use super::{
     Carve, Error, FormatOptions, Input, LayoutErrorReason, Options, ParsedLayout,
-    SourcePatchErrorReason as Why, Tree, WriteOptions,
+    SourcePatchErrorReason as Why, Tree, TreeReadOptions, WriteOptions,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -157,14 +157,79 @@ fn patch_error(path: impl Into<String>, reason: Why, message: &str) -> Error {
     Error::source_patch(path, reason, message)
 }
 
-/// Applies a patch to raw bytes without parsing or normalization. The
-/// checks run in the order of C2-T-068: version, byte count, fingerprints,
-/// then each edit's bounds, boundaries and order.
+/// A source [`apply_source_patch`] takes: text gives text back and bytes give
+/// bytes back (C2-T-068). Sealed; implemented for `&str`, `&String`,
+/// `&[u8]`, `&[u8; N]` and `&Vec<u8>`.
+pub trait SourceMedium: medium::Sealed {
+    /// The patched source, in the medium of the input.
+    type Output;
+
+    #[doc(hidden)]
+    fn apply(self, patch: &SourcePatch) -> Result<Self::Output, Error>;
+}
+
+mod medium {
+    pub trait Sealed {}
+    impl Sealed for &str {}
+    impl Sealed for &String {}
+    impl Sealed for &[u8] {}
+    impl<const N: usize> Sealed for &[u8; N] {}
+    impl Sealed for &Vec<u8> {}
+}
+
+impl SourceMedium for &str {
+    type Output = String;
+    fn apply(self, patch: &SourcePatch) -> Result<String, Error> {
+        String::from_utf8(apply_bytes(self.as_bytes(), patch)?)
+            .map_err(|_| patch_error("", Why::InvalidUtf8Boundary, "an edit splits a code point"))
+    }
+}
+
+impl SourceMedium for &String {
+    type Output = String;
+    fn apply(self, patch: &SourcePatch) -> Result<String, Error> {
+        self.as_str().apply(patch)
+    }
+}
+
+impl SourceMedium for &[u8] {
+    type Output = Vec<u8>;
+    fn apply(self, patch: &SourcePatch) -> Result<Vec<u8>, Error> {
+        apply_bytes(self, patch)
+    }
+}
+
+impl<const N: usize> SourceMedium for &[u8; N] {
+    type Output = Vec<u8>;
+    fn apply(self, patch: &SourcePatch) -> Result<Vec<u8>, Error> {
+        apply_bytes(self, patch)
+    }
+}
+
+impl SourceMedium for &Vec<u8> {
+    type Output = Vec<u8>;
+    fn apply(self, patch: &SourcePatch) -> Result<Vec<u8>, Error> {
+        apply_bytes(self, patch)
+    }
+}
+
+/// `applySourcePatch`: applies a patch without parsing or normalization and
+/// returns text for text input, bytes for byte input (C2-T-068). The checks
+/// run in the order of C2-T-068: version, byte count, fingerprints, then each
+/// edit's bounds, boundaries and order.
 ///
 /// # Errors
 ///
-/// Returns `CarveSourcePatchError` for a stale source or malformed edit.
-pub fn apply_source_patch(source: &[u8], patch: &SourcePatch) -> Result<Vec<u8>, Error> {
+/// Returns `CarveSourcePatchError` for a stale source or malformed edit, and
+/// for an edit of text input that splits a code point.
+pub fn apply_source_patch<S: SourceMedium>(
+    source: S,
+    patch: &SourcePatch,
+) -> Result<S::Output, Error> {
+    source.apply(patch)
+}
+
+fn apply_bytes(source: &[u8], patch: &SourcePatch) -> Result<Vec<u8>, Error> {
     check_header(source, patch)?;
     let mut at = 0;
     let mut output = Vec::with_capacity(source.len());
@@ -272,16 +337,6 @@ fn valid_fingerprint(value: &str) -> bool {
     })
 }
 
-/// Applies a patch to text and returns text.
-///
-/// # Errors
-///
-/// Returns `CarveSourcePatchError` for a stale source or malformed edit.
-pub fn apply_source_patch_text(source: &str, patch: &SourcePatch) -> Result<String, Error> {
-    String::from_utf8(apply_source_patch(source.as_bytes(), patch)?)
-        .map_err(|_| patch_error("", Why::InvalidUtf8Boundary, "an edit splits a code point"))
-}
-
 fn utf8_boundary(source: &[u8], at: usize) -> bool {
     at == source.len() || source.get(at).is_some_and(|byte| byte & 0xc0 != 0x80)
 }
@@ -357,7 +412,8 @@ fn patch_with_edits(source: &[u8], target: &Tree, edits: Vec<SourceEdit>) -> Sou
     }
 }
 
-/// Plans a source edit and verifies its entire result by reparsing.
+/// `createSourcePatch`: plans a source edit and verifies its entire result by
+/// reparsing (C2-T-066). Both trees are checked with `read` first.
 ///
 /// # Errors
 ///
@@ -365,9 +421,10 @@ fn patch_with_edits(source: &[u8], target: &Tree, edits: Vec<SourceEdit>) -> Sou
 pub fn create_source_patch(
     snapshot: &SourceSnapshot,
     target: &Tree,
+    read: &TreeReadOptions<'_>,
 ) -> Result<SourcePatchResult, Error> {
-    super::validate_tree(&snapshot.parsed.tree)?;
-    super::validate_tree(target)?;
+    super::validate_tree(&snapshot.parsed.tree, read)?;
+    super::validate_tree(target, read)?;
     if super::merge::same_readback(&snapshot.parsed.tree, target)? {
         return Ok(SourcePatchResult::Ready {
             patch: make_patch(&snapshot.source, target, &snapshot.source),
@@ -430,7 +487,7 @@ fn verified_patch(
     edits: Vec<SourceEdit>,
 ) -> Result<Option<SourcePatch>, Error> {
     let patch = patch_with_edits(&snapshot.source, target, edits);
-    let Ok(candidate) = apply_source_patch(&snapshot.source, &patch) else {
+    let Ok(candidate) = apply_bytes(&snapshot.source, &patch) else {
         return Ok(None);
     };
     let parsed = super::parse(Input::Bytes(&candidate), &snapshot.options)?;
@@ -525,18 +582,24 @@ fn text_leaf_edit(
     true
 }
 
-/// A byte patch whose application equals the formatter output.
+/// `formatSourcePatch`: a byte patch whose application equals the formatter
+/// output for text or bytes (C2-T-069).
 ///
 /// # Errors
 ///
 /// Returns a parse or format error when input cannot be processed.
-pub fn format_source_patch(
-    source: &[u8],
+pub fn format_source_patch<'a>(
+    source: impl Into<Input<'a>>,
     options: &FormatOptions,
 ) -> Result<SourcePatchResult, Error> {
+    let input = source.into();
+    let source = match input {
+        Input::Text(text) => text.as_bytes(),
+        Input::Bytes(bytes) => bytes,
+    };
     let host = Carve::default();
     let (parse_host, prepared) = host.prepare_format(options.clone())?;
-    let written = host.format_with_diagnostics(Input::Bytes(source), options)?;
+    let written = host.format_with_diagnostics(input, options)?;
     let diagnostics = record_diagnostics(&written.diagnostics);
     if crate::write::has_loss(&written.diagnostics) {
         return Ok(SourcePatchResult::Unresolved { diagnostics });

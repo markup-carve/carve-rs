@@ -89,7 +89,8 @@ fn a_supplied_caption_that_is_written_as_nothing_is_left_out() {
             let mut tree: Value = serde_json::from_str(&api::encode_tree(&doc)).unwrap();
             tree["children"][0]["caption"] = json!({"type": "caption",
                 "children": [{"type": "paragraph", "children": children}]});
-            let tree = api::decode_tree(&tree.to_string()).unwrap();
+            let tree =
+                api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
             let written = Carve::new()
                 .write_with_diagnostics(&tree, &WriteOptions::default())
                 .unwrap();

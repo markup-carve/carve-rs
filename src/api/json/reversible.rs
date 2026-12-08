@@ -17,7 +17,7 @@ pub(super) fn apply(req: &Value) -> Result<Value, Error> {
         &tree(req)?,
         &patch,
         direction,
-        api::TreeReadOptions::default(),
+        &api::TreeReadOptions::default(),
     )?;
     Ok(json!({"tree": tree_value(&result)}))
 }

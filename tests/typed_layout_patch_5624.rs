@@ -49,7 +49,7 @@ fn a_patch_is_a_list_and_its_wire_form_is_unchanged() {
     let wire = serde_json::to_string(&patch).unwrap();
     assert_eq!(wire, patch.to_json());
     assert_eq!(JsonPatch::from_json(&wire).unwrap(), patch);
-    let patched = api::apply_patch(&a, &patch, None).unwrap();
+    let patched = api::apply_patch(&a, &patch, &api::PatchOptions::default()).unwrap();
     assert_eq!(api::encode_tree(&patched), api::encode_tree(&b));
 }
 
@@ -63,7 +63,7 @@ fn a_migrated_layout_passes_the_reader_without_refused_legacy_facts() {
             "type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"b"}]}]
         }]
     }]});
-    let migrated = api::migrate_tree(&old, &api::MigrateOptions::default()).unwrap();
+    let migrated = api::migrate_tree(&old.to_string(), &api::MigrateOptions::default()).unwrap();
     writes_with(&migrated.tree, migrated.layout.clone()).unwrap();
     assert_eq!(
         migrated.layout.as_value()["nodes"],
@@ -80,7 +80,7 @@ fn migrated_ruby_entries_follow_the_record_order() {
     let old = json!({"type":"document","astVersion":"1.2","children":[{"type":"paragraph","children":[{
         "type":"ruby","pairs":[{"type":"ruby_pair","base":[link("漢")],"annotation":[link("kan")]}]
     }]}]});
-    let migrated = api::migrate_tree(&old, &api::MigrateOptions::default()).unwrap();
+    let migrated = api::migrate_tree(&old.to_string(), &api::MigrateOptions::default()).unwrap();
     let paths: Vec<&str> = migrated.layout.as_value()["nodes"]
         .as_array()
         .unwrap()

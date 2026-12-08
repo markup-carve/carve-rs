@@ -257,7 +257,8 @@ fn no_host_atoms_leave_their_attributes_out() {
             let inlines = doc["children"][0]["children"].as_array_mut().unwrap();
             let at = inlines.iter().position(|c| c["type"] != "text").unwrap();
             inlines[at][*field] = value.clone();
-            let tree = api::decode_tree(&doc.to_string()).unwrap();
+            let tree =
+                api::decode_tree(&doc.to_string(), &api::TreeReadOptions::default()).unwrap();
             let out = Carve::new()
                 .write_with_diagnostics(&tree, &WriteOptions::default())
                 .unwrap();

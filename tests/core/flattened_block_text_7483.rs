@@ -22,7 +22,7 @@ fn cell(content: &str) -> String {
 
 fn written(blocks: &Value) -> (String, Vec<String>) {
     let tree = json!({ "type": "document", "astVersion": "3.0", "children": blocks });
-    let tree = api::decode_tree(&tree.to_string()).unwrap();
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
     let result = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

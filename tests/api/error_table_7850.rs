@@ -73,14 +73,15 @@ fn tree_errors_carry_a_code_beside_their_path() {
         ),
     ];
     for (tree, want) in cases {
-        let err = api::decode_tree(&tree.to_string()).unwrap_err();
+        let err =
+            api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap_err();
         let Error::Tree(tree_error) = &err else {
             panic!("{err:?}");
         };
         assert_eq!(tree_error.reason, want, "{tree}: {err}");
         assert_eq!(err.reason(), Some(want.as_str()));
     }
-    let err = api::decode_tree("[").unwrap_err();
+    let err = api::decode_tree("[", &api::TreeReadOptions::default()).unwrap_err();
     assert_eq!(err.reason(), Some("json-syntax"));
     assert_eq!(err.path(), Some(""));
 }
@@ -92,7 +93,7 @@ fn patch_reasons_are_the_codes_of_c2_t_045() {
         api::apply_patch(
             &tree,
             &api::JsonPatch::from(patch.as_array().unwrap().clone()),
-            None,
+            &api::PatchOptions::default(),
         )
         .unwrap_err()
     };

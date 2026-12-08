@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 
 fn same_write(input: &str) {
     let tree = api::parse(input, &Options::default()).unwrap();
-    let copied = api::decode_tree(&api::encode_tree(&tree)).unwrap();
+    let copied =
+        api::decode_tree(&api::encode_tree(&tree), &api::TreeReadOptions::default()).unwrap();
     let host = Carve::new();
     let options = WriteOptions::default();
     let typed = host.write_with_diagnostics(&tree, &options).unwrap();

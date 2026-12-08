@@ -67,12 +67,15 @@ fn joined_candidates_cannot_open_or_close() {
             assert!(
                 !carve::api::lint(opener.as_str(), &upgrade())
                     .unwrap()
+                    .diagnostics
                     .iter()
                     .any(|e| e.code.as_str().starts_with("deprecated-bare-")),
                 "{opener}"
             );
             let closer = format!("{mark}a{mark}{join}b{mark}\n");
-            let entries = carve::api::lint(closer.as_str(), &upgrade()).unwrap();
+            let entries = carve::api::lint(closer.as_str(), &upgrade())
+                .unwrap()
+                .diagnostics;
             assert!(
                 entries
                     .iter()
@@ -85,7 +88,9 @@ fn joined_candidates_cannot_open_or_close() {
 
 #[test]
 fn escaped_first_mark_does_not_consume_a_later_pair() {
-    let entries = carve::api::lint("\\~foo ~bar~", &upgrade()).unwrap();
+    let entries = carve::api::lint("\\~foo ~bar~", &upgrade())
+        .unwrap()
+        .diagnostics;
     let pair = entries
         .iter()
         .find(|e| e.code == "deprecated-bare-strike")
@@ -96,6 +101,6 @@ fn escaped_first_mark_does_not_consume_a_later_pair() {
 
 #[test]
 fn legacy_pair_cannot_start_inside_a_longer_run() {
-    let entries = carve::api::lint("~~a~", &upgrade()).unwrap();
+    let entries = carve::api::lint("~~a~", &upgrade()).unwrap().diagnostics;
     assert!(!entries.iter().any(|e| e.code == "deprecated-bare-strike"));
 }

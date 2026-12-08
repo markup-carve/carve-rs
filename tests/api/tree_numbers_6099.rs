@@ -49,7 +49,7 @@ fn c2_a_219_fingerprint_cases_of_json_text() {
                 "{}: {out}",
                 c["id"]
             );
-            let tree = api::decode_tree(text).unwrap();
+            let tree = api::decode_tree(text, &api::TreeReadOptions::default()).unwrap();
             assert_eq!(
                 Some(api::tree_fingerprint(&tree).as_str()),
                 c["expected"]["fingerprint"].as_str(),
@@ -77,7 +77,7 @@ fn refused_numbers_name_their_path_in_every_reader() {
     ] {
         let text = metadata(number);
         let path = "/metadata/fields/n/value";
-        let err = api::decode_tree(&text).unwrap_err();
+        let err = api::decode_tree(&text, &api::TreeReadOptions::default()).unwrap_err();
         assert_eq!(err.path(), Some(path), "{number}: {err:?}");
         let out: Value =
             serde_json::from_str(&call(&format!(r#"{{"call":"encodeTree","tree":{text}}}"#)))
@@ -115,13 +115,13 @@ fn accepted_numbers_are_written_as_rfc_8785_spells_them() {
         ("5e-324", "5e-324"),
         ("1152921504606847000", "1152921504606847000"),
     ] {
-        let tree = api::decode_tree(&metadata(number)).unwrap();
+        let tree = api::decode_tree(&metadata(number), &api::TreeReadOptions::default()).unwrap();
         let encoded = api::encode_tree(&tree);
         assert!(
             encoded.contains(&format!(r#""value":{written}}}"#)),
             "{number}: {encoded}"
         );
-        let reread = api::decode_tree(&encoded).unwrap();
+        let reread = api::decode_tree(&encoded, &api::TreeReadOptions::default()).unwrap();
         assert_eq!(api::encode_tree(&reread), encoded, "{number}");
     }
 }
@@ -129,7 +129,7 @@ fn accepted_numbers_are_written_as_rfc_8785_spells_them() {
 #[test]
 fn a_key_with_escapes_is_unescaped_in_the_path() {
     let text = r#"{"type":"document","astVersion":"3.0","children":[],"metadata":{"fields":{"a/b~\"c":{"kind":"number","value":1e400}}}}"#;
-    let err = api::decode_tree(text).unwrap_err();
+    let err = api::decode_tree(text, &api::TreeReadOptions::default()).unwrap_err();
     assert_eq!(err.path(), Some("/metadata/fields/a~1b~0\"c/value"));
 }
 

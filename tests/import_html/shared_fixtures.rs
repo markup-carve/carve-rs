@@ -201,10 +201,16 @@ fn tree_problem(expected: &RawValue, imported: &api::Imported) -> Option<String>
     if want_doc.data.is_none() {
         got_doc.data = None;
     }
-    let want_tree = api::decode_tree(&serde_json::to_string(&want_doc).expect("fixture JSON"))
-        .expect("fixture tree");
-    let got_tree = api::decode_tree(&serde_json::to_string(&got_doc).expect("imported JSON"))
-        .expect("imported tree");
+    let want_tree = api::decode_tree(
+        &serde_json::to_string(&want_doc).expect("fixture JSON"),
+        &api::TreeReadOptions::default(),
+    )
+    .expect("fixture tree");
+    let got_tree = api::decode_tree(
+        &serde_json::to_string(&got_doc).expect("imported JSON"),
+        &api::TreeReadOptions::default(),
+    )
+    .expect("imported tree");
     let want = api::encode_tree_with(&want_tree, positions_off);
     let got = api::encode_tree_with(&got_tree, positions_off);
     (got != want).then(|| format!("tree: expected {want}, got {got}"))

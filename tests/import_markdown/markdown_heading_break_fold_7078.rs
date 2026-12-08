@@ -13,7 +13,7 @@ fn md_with_text(level: usize, value: &str) -> String {
     .unwrap();
     let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     tree["children"][0]["children"][0]["value"] = json!(value);
-    let tree = api::decode_tree(&tree.to_string()).unwrap();
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output

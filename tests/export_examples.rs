@@ -233,7 +233,7 @@ fn markdown_keeps_text_from_reading_as_a_block() {
         {"type":"text","value":"a"},{"type":"soft_break"},{"type":"text","value":"- b"},{"type":"soft_break"},
         {"type":"text","value":"# c"},{"type":"soft_break"},{"type":"text","value":"1. d"},{"type":"soft_break"},
         {"type":"text","value":"***"}]}]}"##;
-    let t = api::decode_tree(json).unwrap();
+    let t = api::decode_tree(json, &api::TreeReadOptions::default()).unwrap();
     assert_eq!(
         export::to_markdown(&t, &ExportOptions::default())
             .unwrap()
@@ -312,7 +312,7 @@ fn ansi_marks_quote_lines_and_task_states() {
 fn ansi_drops_control_characters_of_the_author() {
     let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[
         {"type":"text","value":"a\u001b]0;x\u0007b"}]}]}"#;
-    let t = api::decode_tree(json).unwrap();
+    let t = api::decode_tree(json, &api::TreeReadOptions::default()).unwrap();
     assert_eq!(
         export::to_ansi(&t, &ExportOptions::default())
             .unwrap()
@@ -336,7 +336,11 @@ fn example_tree(id: &str) -> api::Tree {
         .iter()
         .find(|e| e["id"] == id)
         .unwrap();
-    api::decode_tree(&example["expected"]["tree"].to_string()).unwrap()
+    api::decode_tree(
+        &example["expected"]["tree"].to_string(),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -368,7 +372,7 @@ fn every_specification_example_tree_has_an_output_in_each_export() {
         written += 1;
         let id = example["id"].as_str().unwrap_or("");
         gate.case(id, || {
-            let t = api::decode_tree(&json.to_string()).unwrap();
+            let t = api::decode_tree(&json.to_string(), &api::TreeReadOptions::default()).unwrap();
             for &target in export::EXPORT_TARGETS {
                 let first = export::export_to(target, &t, &ExportOptions::default()).unwrap();
                 let again = export::export_to(target, &t, &ExportOptions::default()).unwrap();

@@ -125,7 +125,10 @@ impl Reader {
                 &tag.name,
                 "BBCode styling is not represented",
             );
-            entry.range = Some(crate::api::Range::new(tag.start, tag.start + tag.open_len));
+            entry.range = Some(crate::api::SourceRange::new(
+                tag.start,
+                tag.start + tag.open_len,
+            ));
             self.diagnostics.push(entry);
         }
         if tag.name == "quote"
@@ -137,7 +140,10 @@ impl Reader {
                     "quote",
                     &format!("Dropped unsupported quote field {field}"),
                 );
-                entry.range = Some(crate::api::Range::new(tag.start, tag.start + tag.open_len));
+                entry.range = Some(crate::api::SourceRange::new(
+                    tag.start,
+                    tag.start + tag.open_len,
+                ));
                 self.diagnostics.push(entry);
             }
         }
@@ -163,7 +169,10 @@ impl Reader {
 
     fn report_tag_loss(&mut self, tag: &Tag, code: &str, message: &str) {
         let mut entry = loss(code, &tag.name, message);
-        entry.range = Some(crate::api::Range::new(tag.start, tag.start + tag.open_len));
+        entry.range = Some(crate::api::SourceRange::new(
+            tag.start,
+            tag.start + tag.open_len,
+        ));
         self.diagnostics.push(entry);
     }
 

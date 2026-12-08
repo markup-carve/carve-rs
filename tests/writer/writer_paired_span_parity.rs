@@ -7,7 +7,7 @@ fn supplied(children: &serde_json::Value, expected: &str) {
         "astVersion": "3.0",
         "children": [{"type": "paragraph", "children": children}]
     });
-    let tree = api::decode_tree(&value.to_string()).unwrap();
+    let tree = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap();
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

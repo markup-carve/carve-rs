@@ -88,7 +88,7 @@ fn refusal(path: &str, reason: Why, message: &str) -> Error {
 pub fn create_reversible_tree_patch(
     before: &Tree,
     after: &Tree,
-    read: TreeReadOptions<'_>,
+    read: &TreeReadOptions<'_>,
 ) -> Result<ReversibleTreePatch, Error> {
     let patch = ReversibleTreePatch {
         version: 2,
@@ -121,7 +121,7 @@ pub fn apply_reversible_tree_patch(
     tree: &Tree,
     patch: &ReversibleTreePatch,
     direction: PatchDirection,
-    read: TreeReadOptions<'_>,
+    read: &TreeReadOptions<'_>,
 ) -> Result<Tree, Error> {
     validate_patch_header(patch)?;
     let (operations, input, output, prefix, output_path) = match direction {
@@ -150,9 +150,9 @@ pub fn apply_reversible_tree_patch(
     let result = apply_patch(
         tree,
         operations,
-        PatchOptions {
+        &PatchOptions {
             fingerprint: Some(input),
-            read,
+            read: *read,
         },
     )
     .map_err(|error| match error {
@@ -206,11 +206,24 @@ fn validate_patch_header(patch: &ReversibleTreePatch) -> Result<(), Error> {
 }
 
 /// Describes content and identity changes, omitting source-position-only edits.
-/// The result is independent of the operation grouping of `diff_tree`.
+/// The result is independent of the operation grouping of `diff_tree`. When
+/// `read` carries declarations or annotations, both trees are checked with it
+/// first (C2-T-073).
 ///
 /// # Errors
-/// Refuses trees that cannot be encoded as 2.0 wire values.
-pub fn summarize_tree_changes(before: &Tree, after: &Tree) -> Result<Vec<TreeChange>, Error> {
+/// [`Error::Tree`] for a tree the reader refuses with `read`, or one that
+/// cannot be encoded as a 2.0 wire value.
+pub fn summarize_tree_changes(
+    before: &Tree,
+    after: &Tree,
+    read: &TreeReadOptions<'_>,
+) -> Result<Vec<TreeChange>, Error> {
+    // A `Tree` is read once when it is built; a second full read only adds
+    // the checks of supplied declarations or annotations.
+    if !read.extensions.is_empty() || read.annotations.is_some() {
+        super::validate_tree(before, read)?;
+        super::validate_tree(after, read)?;
+    }
     let wire = |tree: &Tree| -> Result<Value, Error> {
         super::deep_json(&super::encode_tree(tree)).map_err(|e| {
             crate::reader::TreeError::new(

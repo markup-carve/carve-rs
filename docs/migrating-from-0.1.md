@@ -59,11 +59,11 @@ let patched = api::apply_patch(&tree, &patch, None)?;
 // After: register the same declarations for each read boundary.
 let mut read = api::TreeReadOptions::default();
 read.extensions = &declarations;
-let tree = api::decode_tree_with(&json, read)?;
-api::validate_tree_with(&tree, read)?;
+let tree = api::decode_tree(&json, &read)?;
+api::validate_tree(&tree, &read)?;
 let mut patch_options = api::PatchOptions::default();
 patch_options.read = read;
-let patched = api::apply_patch(&tree, &patch, patch_options)?;
+let patched = api::apply_patch(&tree, &patch, &patch_options)?;
 ```
 
 `migrate_tree` now returns the full `Migrated` result and takes `MigrateOptions`. For an input envelope, `envelope` is present; diagnostics and layout remain available.
@@ -74,7 +74,7 @@ let tree = api::migrate_tree(&old)?;
 let full = api::migrate_tree_with(&old, &MigrateOptions::default())?;
 
 // After
-let full = api::migrate_tree(&old, &MigrateOptions::default())?;
+let full = api::migrate_tree(&old_json, &MigrateOptions::default())?;
 let tree = &full.tree;
 ```
 
@@ -125,7 +125,7 @@ let nodes = &parsed.layout.as_value()["nodes"];
 options.layout = Some(api::validate_layout(record)?);
 let patch = api::diff_tree(&a, &b)?;
 let ops = api::JsonPatch::from(vec![json!({"op": "remove", "path": "/children/0"})]);
-let tree = api::apply_patch(&a, &ops, None)?;
+let tree = api::apply_patch(&a, &ops, &api::PatchOptions::default())?;
 ```
 
 ## The writer reads the layout sidecar (carve#7849)
@@ -314,6 +314,42 @@ let imported = Carve::new().import_from(input, ImportFormat::Gfm, &ImportOptions
 
 // After
 let imported = Carve::new().import_document(input, &ImportOptions::new(ImportFormat::Gfm))?;
+```
+
+## Tree calls in the 0.2 patch series
+
+Every tree call takes its reader settings as one trailing options reference, as carve-js takes a trailing options object (carve-rs#5631). The `_with` twins are gone, and so are the `Option<&str>` shorthand of `apply_patch` and the function `lint_with_suppressed`.
+
+| 0.2.0 | 0.2.1 |
+|---|---|
+| `decode_tree(json)`, `decode_tree_with(json, read)` | `decode_tree(json, &read)` |
+| `validate_tree(tree)`, `validate_tree_with(tree, read)` | `validate_tree(tree, &read)` |
+| `merge_tree(base, ours, theirs)`, `merge_tree_with(.., read)` | `merge_tree(base, ours, theirs, &read)` |
+| `apply_patch(tree, patch, None)` or `(.., Some(fingerprint))` or `(.., options)` | `apply_patch(tree, patch, &options)`; set `options.fingerprint` |
+| `create_reversible_tree_patch(.., read)`, `apply_reversible_tree_patch(.., read)` | the same calls with `&read` |
+| `summarize_tree_changes(before, after)` | `summarize_tree_changes(before, after, &read)`; when `read` carries declarations or annotations, both trees are checked with it first (C2-T-073) |
+| `create_source_patch(snapshot, target)` | `create_source_patch(snapshot, target, &read)` (C2-T-066) |
+| `format_source_patch(&[u8], &options)` | `format_source_patch(text_or_bytes, &options)` |
+| `apply_source_patch(&[u8], patch)`, `apply_source_patch_text(&str, patch)` | `apply_source_patch(source, patch)`: `String` for `&str`, `Vec<u8>` for `&[u8]` (C2-T-068) |
+| `migrate_tree(&Value, &options)` | `migrate_tree(&str, &options)`, the JSON text as `decode_tree` takes it |
+| `Migrated.envelope: Option<String>` | `Migrated.envelope: Option<TreeEnvelope>`; `TreeEnvelope::json()` gives the text |
+| `lint(..) -> Vec<Entry>`, `lint_with_suppressed(..) -> (Vec<Entry>, usize)` | `lint(..) -> Linted { diagnostics, suppressed_diagnostics }`, the fields of `Parsed` and `Rendered` |
+| `LintArgument::lint_with_suppressed` | `LintArgument::lint` |
+| `api::Range` | `api::SourceRange`; the wire member is still `range` |
+| `TablePreservationReport.assessment: &'static str` | `TableAssessment::TableStructureV2`; `name()` and the wire value are `table-structure-v2` |
+
+Use `TreeReadOptions::default()` where no declarations or annotations apply.
+
+```rust
+// Before
+let tree = api::decode_tree(&json)?;
+let entries = api::lint(source, &LintOptions::default())?;
+let text = api::apply_source_patch_text(source, &patch)?;
+
+// After
+let tree = api::decode_tree(&json, &api::TreeReadOptions::default())?;
+let entries = api::lint(source, &LintOptions::default())?.diagnostics;
+let text: String = api::apply_source_patch(source, &patch)?;
 ```
 
 ## Crate root and engine modules in the 0.2 patch series

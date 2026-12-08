@@ -26,7 +26,7 @@ pub struct TreeTypographyOptions<'a> {
 ///
 /// # Errors
 ///
-/// [`Error::Tree`] when the input tree is refused as [`super::validate_tree_with`] refuses it.
+/// [`Error::Tree`] when the input tree is refused as [`super::validate_tree`] refuses it.
 pub fn smart_typography_tree(
     tree: &Tree,
     options: TreeTypographyOptions<'_>,
@@ -35,7 +35,7 @@ pub fn smart_typography_tree(
         extensions: options.extensions,
         ..TreeReadOptions::default()
     };
-    super::validate_tree_with(tree, read)?;
+    super::validate_tree(tree, &read)?;
     let quotes = quote_glyphs_for_locale(options.locale.unwrap_or("en"));
     let mut root = Node::Document(Box::new(tree.document().clone()));
     transform_node(&mut root, quotes, &mut Context::default());

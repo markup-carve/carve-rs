@@ -186,15 +186,13 @@ fn import_file(
 
 fn migrate_file(path: &str, bytes: &[u8]) -> Result<i32, i32> {
     let source = strict_text(path, bytes)?;
-    let migrated = api::migrate_tree(
-        &Value::String(source.to_owned()),
-        &api::MigrateOptions::default(),
-    )
-    .map_err(api_fail)?;
+    let migrated =
+        api::migrate_tree(source, &api::MigrateOptions::default()).map_err(api_fail)?;
     lines(path, bytes, &migrated.diagnostics, true, None)?;
-    let encoded = migrated
-        .envelope
-        .unwrap_or_else(|| api::encode_tree(&migrated.tree));
+    let encoded = migrated.envelope.map_or_else(
+        || api::encode_tree(&migrated.tree),
+        |envelope| envelope.json().to_owned(),
+    );
     output(&format!("{encoded}\n"))?;
     Ok(0)
 }
@@ -501,7 +499,12 @@ fn run_merge(args: &Args) -> i32 {
         };
         trees.push(tree);
     }
-    let merged = match api::merge_tree(&trees[0], &trees[1], &trees[2]) {
+    let merged = match api::merge_tree(
+        &trees[0],
+        &trees[1],
+        &trees[2],
+        &api::TreeReadOptions::default(),
+    ) {
         Ok(result) => result,
         Err(error) => return api_fail(error),
     };

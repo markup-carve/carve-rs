@@ -2,10 +2,13 @@
 //! upgraded to contract 2.0 outside the reader, as carve-js does. The
 //! with source-layout facts kept beside the migrated tree.
 
+mod envelope;
 mod shapes;
 mod table;
 
 use super::TreeErrorReason;
+pub use envelope::TreeEnvelope;
+
 use super::{Entry, Error, Tree};
 use crate::reader::TreeError;
 use serde_json::{Map, Value, json};
@@ -25,8 +28,8 @@ pub struct MigrateOptions {
 pub struct Migrated {
     /// The resulting typed document tree.
     pub tree: Tree,
-    /// The JSON text of the 3.0 envelope, for an input envelope.
-    pub envelope: Option<String>,
+    /// The 3.0 envelope, for an input envelope.
+    pub envelope: Option<TreeEnvelope>,
     /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
     /// The version-2 sidecar; without source, only known migrated spelling is recorded.
@@ -1010,13 +1013,14 @@ fn migrate_document(
     Ok((document, wrapped))
 }
 
-/// `migrateTree` with its options.
+/// `migrateTree`: reads the JSON text of a stored tree or envelope of an
+/// earlier contract and upgrades it (C2-A-176 to C2-A-180).
 ///
 /// # Errors
 ///
-/// [`Error::Tree`] for a value that is no document, an unknown AST version,
+/// [`Error::Tree`] for text that is no JSON document, an unknown AST version,
 /// or a result the reader refuses.
-pub fn migrate_tree(json: &Value, opts: &MigrateOptions) -> Result<Migrated, Error> {
+pub fn migrate_tree(json: &str, opts: &MigrateOptions) -> Result<Migrated, Error> {
     // Reading JSON text up to the reader bound of 32768 levels recurses past the default stack.
     if cfg!(target_family = "wasm") {
         return migrate_tree_inner(json, opts);
@@ -1031,18 +1035,11 @@ pub fn migrate_tree(json: &Value, opts: &MigrateOptions) -> Result<Migrated, Err
     })
 }
 
-/// The input value, read from JSON text when it is a string. A tree at the nesting limits is deeper than
-/// `serde_json`'s default bound of 128 (C2-A-171).
-fn input_value(json: &Value) -> Result<std::borrow::Cow<'_, Value>, Error> {
-    match json {
-        Value::String(text) => {
-            crate::reader::check_json_depth(text).map_err(Error::Tree)?;
-            let value = super::deep_json(text)
-                .map_err(|e| refuse(TreeErrorReason::JsonSyntax, e.to_string()))?;
-            Ok(std::borrow::Cow::Owned(value))
-        }
-        other => Ok(std::borrow::Cow::Borrowed(other)),
-    }
+/// The input value. A tree at the nesting limits is deeper than `serde_json`'s
+/// default bound of 128 (C2-A-171).
+fn input_value(json: &str) -> Result<Value, Error> {
+    crate::reader::check_json_depth(json).map_err(Error::Tree)?;
+    super::deep_json(json).map_err(|e| refuse(TreeErrorReason::JsonSyntax, e.to_string()))
 }
 
 fn check_node_depth(document: &Fields) -> Result<(), Error> {
@@ -1190,7 +1187,7 @@ fn migrate_v3(
     let tree = read(&document, wrapped.as_ref())?;
     Ok(Migrated {
         tree,
-        envelope: wrapped.map(|e| e.to_string()),
+        envelope: wrapped.map(|json| TreeEnvelope::new(json.to_string())),
         diagnostics: Vec::new(),
         layout: migration_layout(opts.source.as_deref(), Vec::new())?,
     })
@@ -1232,7 +1229,7 @@ fn migrate_v2(
     let tree = read(document_ref, wrapped.as_ref())?;
     Ok(Migrated {
         tree,
-        envelope: wrapped.map(|v| v.to_string()),
+        envelope: wrapped.map(|json| TreeEnvelope::new(json.to_string())),
         diagnostics: state.diagnostics,
         layout: migration_layout(opts.source.as_deref(), Vec::new())?,
     })
@@ -1278,15 +1275,15 @@ fn migrate_legacy(
     let tree = read(document_ref, wrapped.as_ref())?;
     Ok(Migrated {
         tree,
-        envelope: wrapped.map(|w| w.to_string()),
+        envelope: wrapped.map(|json| TreeEnvelope::new(json.to_string())),
         diagnostics: state.diagnostics,
         layout: migration_layout(opts.source.as_deref(), entries)?,
     })
 }
 
-fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, Error> {
+fn migrate_tree_inner(json: &str, opts: &MigrateOptions) -> Result<Migrated, Error> {
     let input = input_value(json)?;
-    let input = input.as_ref();
+    let input = &input;
     let envelope = input.as_object().filter(|m| !m.contains_key("type"));
     let Some(old) = envelope
         .map_or(Some(input), |e| e.get("document"))

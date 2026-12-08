@@ -23,6 +23,7 @@ fn empty_body_rows_ends_the_head_above_the_foot() {
         assert!(!html.contains("<tbody>"), "{src:?}\n{html}");
         let codes: Vec<String> = api::lint(src, &LintOptions::default())
             .unwrap()
+            .diagnostics
             .into_iter()
             .map(|e| e.code.to_string())
             .collect();

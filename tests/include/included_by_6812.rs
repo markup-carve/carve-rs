@@ -32,6 +32,7 @@ fn chains(source: &str, files: &[(&str, &str)], top: Option<&str>) -> Vec<(Strin
     };
     api::lint(source, &options)
         .unwrap()
+        .diagnostics
         .iter()
         .filter(|e: &&Entry| e.file.is_some())
         .map(|e| {

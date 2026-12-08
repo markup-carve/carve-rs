@@ -60,6 +60,7 @@ fn invisible_inline_before_text_does_not_consume_line_lead() {
 fn adjacent_text_nodes_keep_the_existing_gfm_escapes() {
     let tree = api::decode_tree(
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"line_block","children":[{"type":"line","children":[{"type":"text","value":"&"},{"type":"text","value":"amp;"}]}]}]}"#,
+&api::TreeReadOptions::default(),
     )
     .unwrap();
     assert_eq!(
@@ -74,6 +75,7 @@ fn adjacent_text_nodes_keep_the_existing_gfm_escapes() {
 fn dropped_non_comment_inline_does_not_make_following_text_leading() {
     let tree = api::decode_tree(
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"line_block","children":[{"type":"line","children":[{"type":"raw_inline","format":"latex","value":"x"},{"type":"text","value":" x"}]}]}]}"#,
+&api::TreeReadOptions::default(),
     )
     .unwrap();
     assert_eq!(
@@ -88,6 +90,7 @@ fn dropped_non_comment_inline_does_not_make_following_text_leading() {
 fn empty_text_before_the_first_visible_text_keeps_its_lead() {
     let tree = api::decode_tree(
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"line_block","children":[{"type":"line","children":[{"type":"text","value":""},{"type":"text","value":" x"}]}]}]}"#,
+&api::TreeReadOptions::default(),
     )
     .unwrap();
     assert_eq!(

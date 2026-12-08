@@ -17,13 +17,13 @@ fn paragraph(id: &str, text: &str) -> Value {
 #[test]
 fn declared_host_ids_are_validated_in_structural_order() {
     let accepted = declared(&json!([paragraph("p-17", "First.")]));
-    api::decode_tree(&accepted.to_string()).unwrap();
+    api::decode_tree(&accepted.to_string(), &api::TreeReadOptions::default()).unwrap();
     let duplicate = declared(&json!([
         paragraph("p-17", "First."),
         paragraph("p-17", "Second.")
     ]));
     assert!(
-        api::decode_tree(&duplicate.to_string())
+        api::decode_tree(&duplicate.to_string(), &api::TreeReadOptions::default())
             .unwrap_err()
             .to_string()
             .contains("/children/1/id")
@@ -31,7 +31,7 @@ fn declared_host_ids_are_validated_in_structural_order() {
     let mut empty = accepted.clone();
     empty["children"][0]["id"] = json!("");
     assert!(
-        api::decode_tree(&empty.to_string())
+        api::decode_tree(&empty.to_string(), &api::TreeReadOptions::default())
             .unwrap_err()
             .to_string()
             .contains("/children/0/id")
@@ -40,7 +40,7 @@ fn declared_host_ids_are_validated_in_structural_order() {
     retired["extensions"] =
         json!([{"name":"carve.identity","version":"1","required":false,"slots":[]}]);
     assert!(
-        api::decode_tree(&retired.to_string())
+        api::decode_tree(&retired.to_string(), &api::TreeReadOptions::default())
             .unwrap_err()
             .to_string()
             .contains("/extensions")
@@ -53,7 +53,9 @@ fn duplicate_id_in_metadata_inline_value_is_refused() {
     tree["metadata"] = json!({"fields":{"extra":{"kind":"inlines","value":[
         {"type":"text","value":"Meta","id":"dup"}
     ]}}});
-    let error = api::decode_tree(&tree.to_string()).unwrap_err().to_string();
+    let error = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default())
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("/metadata/fields/extra/value/0/id"),
         "{error}"
@@ -66,7 +68,9 @@ fn duplicate_id_path_escapes_metadata_field_names() {
     tree["metadata"] = json!({"fields":{"a/b~c":{"kind":"inlines","value":[
         {"type":"text","value":"Meta","id":"dup"}
     ]}}});
-    let error = api::decode_tree(&tree.to_string()).unwrap_err().to_string();
+    let error = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default())
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("/metadata/fields/a~1b~0c/value/0/id"),
         "{error}"
@@ -79,7 +83,7 @@ fn retired_identity_declaration_is_refused_at_any_version() {
     value["extensions"] =
         json!([{"name":"carve.identity","version":"2","required":false,"slots":[]}]);
     assert!(
-        api::decode_tree(&value.to_string())
+        api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())
             .unwrap_err()
             .to_string()
             .contains("/extensions")
@@ -92,7 +96,7 @@ fn edited_text_does_not_keep_its_host_id() {
     let parsed = api::parse(source, &Options::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     prior["children"][0]["children"][0]["id"] = json!("text");
-    let prior = api::decode_tree(&prior.to_string()).unwrap();
+    let prior = api::decode_tree(&prior.to_string(), &api::TreeReadOptions::default()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let kept = serde_json::to_value(first.tree()).unwrap();
     assert_eq!(
@@ -112,6 +116,7 @@ fn patch_keeps_moved_ids_and_refuses_copied_ids() {
             paragraph("two", "Second.")
         ]))
         .to_string(),
+        &api::TreeReadOptions::default(),
     )
     .unwrap();
     let moved = api::apply_patch(
@@ -119,7 +124,7 @@ fn patch_keeps_moved_ids_and_refuses_copied_ids() {
         &api::JsonPatch::from(vec![
             json!({"op":"move","from":"/children/1","path":"/children/0"}),
         ]),
-        None,
+        &api::PatchOptions::default(),
     )
     .unwrap();
     let result: Value = serde_json::from_str(&api::encode_tree(&moved)).unwrap();
@@ -130,7 +135,7 @@ fn patch_keeps_moved_ids_and_refuses_copied_ids() {
             &api::JsonPatch::from(vec![
                 json!({"op":"copy","from":"/children/0","path":"/children/2"})
             ]),
-            None
+            &api::PatchOptions::default()
         )
         .is_err()
     );
@@ -138,8 +143,11 @@ fn patch_keeps_moved_ids_and_refuses_copied_ids() {
 
 #[test]
 fn host_id_has_no_html_or_writer_output_or_loss() {
-    let tree =
-        api::decode_tree(&declared(&json!([paragraph("p-17", "First.")])).to_string()).unwrap();
+    let tree = api::decode_tree(
+        &declared(&json!([paragraph("p-17", "First.")])).to_string(),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
     let plain = api::parse("First.", &Options::default()).unwrap();
     let carve = Carve::new();
     let tagged = carve
@@ -162,7 +170,7 @@ fn editor_carries_host_id_past_sibling_insertion() {
     let parsed = api::parse(source, &Options::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     prior["children"][1]["id"] = json!("second");
-    let prior = api::decode_tree(&prior.to_string()).unwrap();
+    let prior = api::decode_tree(&prior.to_string(), &api::TreeReadOptions::default()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(&first.snapshot, &[TextChange::new(8..8, "New.\n\n")]).unwrap();
     let value = serde_json::to_value(second.tree()).unwrap();
@@ -177,7 +185,7 @@ fn deleting_a_paragraph_keeps_the_survivors_host_id() {
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     prior["children"][0]["id"] = json!("first");
     prior["children"][1]["id"] = json!("second");
-    let prior = api::decode_tree(&prior.to_string()).unwrap();
+    let prior = api::decode_tree(&prior.to_string(), &api::TreeReadOptions::default()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(&first.snapshot, &[TextChange::new(0..8, "")]).unwrap();
     let value = serde_json::to_value(second.tree()).unwrap();
@@ -196,7 +204,7 @@ fn edited_identity(
     let parsed = api::parse(source, &Options::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     prior.pointer_mut(path).unwrap()["id"] = json!(id);
-    let prior = api::decode_tree(&prior.to_string()).unwrap();
+    let prior = api::decode_tree(&prior.to_string(), &api::TreeReadOptions::default()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
     let second = reparse(&first.snapshot, &[TextChange::new(at..remove_to, insert)]).unwrap();
     let value = serde_json::to_value(second.tree()).unwrap();

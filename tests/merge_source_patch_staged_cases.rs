@@ -74,7 +74,8 @@ fn staged_merge_cases_with_inputs() {
         let base = api::parse(input.base.as_str(), &Options::default()).unwrap();
         let ours = api::parse(input.ours.as_str(), &Options::default()).unwrap();
         let theirs = api::parse(input.theirs.as_str(), &Options::default()).unwrap();
-        let result = api::merge_tree(&base, &ours, &theirs).unwrap();
+        let result =
+            api::merge_tree(&base, &ours, &theirs, &api::TreeReadOptions::default()).unwrap();
         if let Some(expected) = &case.expected_conflict {
             let MergeResult::Conflicted(conflicts) = result else {
                 panic!("{} should conflict", case.draft_id)
@@ -116,7 +117,8 @@ fn staged_source_creation_cases_with_inputs() {
         };
         let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
         let target = api::parse(target_source.as_str(), &Options::default()).unwrap();
-        let result = api::create_source_patch(&snapshot, &target).unwrap();
+        let result =
+            api::create_source_patch(&snapshot, &target, &api::TreeReadOptions::default()).unwrap();
         let SourcePatchResult::Ready { patch, .. } = result else {
             panic!("{}: {result:?}", case.draft_id)
         };
@@ -143,7 +145,7 @@ fn staged_apply_cases_with_text_inputs() {
             target_tree_fingerprint: format!("sha256:{}", "0".repeat(64)),
             edits: case.edits.clone().unwrap(),
         };
-        let result = api::apply_source_patch_text(source, &patch);
+        let result = api::apply_source_patch(source, &patch);
         if let Some(error) = &case.expected_error {
             assert_eq!(
                 result.unwrap_err().path(),
@@ -176,7 +178,7 @@ fn staged_format_cases_with_inputs() {
         if let Some(count) = case.expected_edit_count {
             assert_eq!(patch.edits.len(), count, "{}", case.draft_id);
         }
-        let applied = api::apply_source_patch_text(source, &patch).unwrap();
+        let applied = api::apply_source_patch(source, &patch).unwrap();
         let expected = case.expected_source.clone().unwrap_or_else(|| {
             api::Carve::default()
                 .format(source.as_str(), &options)

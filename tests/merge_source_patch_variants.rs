@@ -22,7 +22,9 @@ fn independent_tree_edits_and_insertion_gaps_624_variants() {
         let b = api::parse(&document(&base, "\n"), &Options::default()).unwrap();
         let o = api::parse(&document(&ours, "\n"), &Options::default()).unwrap();
         let t = api::parse(&document(&theirs, "\n"), &Options::default()).unwrap();
-        let MergeResult::Merged(tree) = api::merge_tree(&b, &o, &t).unwrap() else {
+        let MergeResult::Merged(tree) =
+            api::merge_tree(&b, &o, &t, &api::TreeReadOptions::default()).unwrap()
+        else {
             panic!("independent edit {seed}")
         };
         let mut expected = base.clone();
@@ -41,7 +43,9 @@ fn independent_tree_edits_and_insertion_gaps_624_variants() {
         theirs.insert(gap, format!("theirs{seed}"));
         let o = api::parse(&document(&ours, "\n"), &Options::default()).unwrap();
         let t = api::parse(&document(&theirs, "\n"), &Options::default()).unwrap();
-        let MergeResult::Merged(tree) = api::merge_tree(&b, &o, &t).unwrap() else {
+        let MergeResult::Merged(tree) =
+            api::merge_tree(&b, &o, &t, &api::TreeReadOptions::default()).unwrap()
+        else {
             panic!("insertion gap {seed}")
         };
         let mut expected = base;
@@ -68,12 +72,13 @@ fn source_islands_400_variants() {
         let target = format!("{bom}{}", document(&blocks, ending));
         let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
         let tree = api::parse(target.as_str(), &Options::default()).unwrap();
-        let result = api::create_source_patch(&snapshot, &tree).unwrap();
+        let result =
+            api::create_source_patch(&snapshot, &tree, &api::TreeReadOptions::default()).unwrap();
         let SourcePatchResult::Ready { patch, .. } = result else {
             panic!("source island {seed}: {result:?}")
         };
         assert_eq!(
-            api::apply_source_patch_text(&source, &patch).unwrap(),
+            api::apply_source_patch(&source, &patch).unwrap(),
             target,
             "source island {seed}"
         );
@@ -99,9 +104,13 @@ fn independent_nested_and_container_edits_400_variants() {
             let base_tree = api::parse(base.as_str(), &Options::default()).unwrap();
             let ours_tree = api::parse(ours.as_str(), &Options::default()).unwrap();
             let theirs_tree = api::parse(theirs.as_str(), &Options::default()).unwrap();
-            let MergeResult::Merged(merged_tree) =
-                api::merge_tree(&base_tree, &ours_tree, &theirs_tree).unwrap()
-            else {
+            let MergeResult::Merged(merged_tree) = api::merge_tree(
+                &base_tree,
+                &ours_tree,
+                &theirs_tree,
+                &api::TreeReadOptions::default(),
+            )
+            .unwrap() else {
                 panic!("container {seed}: {base:?}")
             };
             let canonical = writer
@@ -142,6 +151,7 @@ fn merge_sources(base: &str, ours: &str, theirs: &str) -> MergeResult {
         &api::parse(base, &Options::default()).unwrap(),
         &api::parse(ours, &Options::default()).unwrap(),
         &api::parse(theirs, &Options::default()).unwrap(),
+        &api::TreeReadOptions::default(),
     )
     .unwrap()
 }

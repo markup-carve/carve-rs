@@ -117,6 +117,7 @@ fn declared_tree(names: &[&str], children: &Value) -> Tree {
     api::decode_tree(
         &json!({"type": "document", "astVersion": "3.0", "extensions": extensions, "children": children})
             .to_string(),
+&api::TreeReadOptions::default(),
     )
     .unwrap()
 }
@@ -278,7 +279,7 @@ fn boxed_tree() -> Tree {
     let tree = json!({"type": "document", "astVersion": "3.0",
         "extensions": [{"name": "ex.box", "version": "1", "required": false, "slots": ["body"]}],
         "children": [node]});
-    api::decode_tree(&tree.to_string()).unwrap()
+    api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap()
 }
 
 fn with_renderers(renderers: Vec<(Channel, Box<dyn Renderer>)>) -> Carve {
@@ -442,7 +443,8 @@ fn c2_x_053_a_transform_receives_the_resolved_view() {
         .as_object_mut()
         .unwrap()
         .remove("generatedId");
-    let supplied = api::decode_tree(&stripped.to_string()).unwrap();
+    let supplied =
+        api::decode_tree(&stripped.to_string(), &api::TreeReadOptions::default()).unwrap();
     carve.render_tree(&supplied, &Options::default()).unwrap();
     let view = seen.0.lock().unwrap().clone().unwrap();
     assert!(view.contains("\"generatedId\":\"Title\""), "{view}");

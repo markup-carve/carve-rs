@@ -15,7 +15,7 @@ fn sidecar(data: &Value) -> Value {
 }
 
 fn decode(tree: &Value, ranges: &Value) -> Result<(), String> {
-    api::decode_tree_with(&tree.to_string(), {
+    api::decode_tree(&tree.to_string(), &{
         let mut value = TreeReadOptions::default();
         value.annotations = Some(ranges);
         value
@@ -25,8 +25,9 @@ fn decode(tree: &Value, ranges: &Value) -> Result<(), String> {
 }
 
 fn validate(tree: &Value, ranges: &Value) -> Result<(), String> {
-    let decoded = api::decode_tree(&tree.to_string()).map_err(|e| e.to_string())?;
-    api::validate_tree_with(&decoded, {
+    let decoded = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default())
+        .map_err(|e| e.to_string())?;
+    api::validate_tree(&decoded, &{
         let mut value = TreeReadOptions::default();
         value.annotations = Some(ranges);
         value

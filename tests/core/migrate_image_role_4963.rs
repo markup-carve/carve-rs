@@ -8,7 +8,7 @@ fn old_image_promotion_with_a_leading_comment_migrates() {
     let old = json!({"type":"document","children":[{"type":"paragraph","blockImage":true,
         "children":[{"type":"comment","block":false,"delimited":true,"content":""},
                     {"type":"image","src":"x.png","alt":"alt"}]}]});
-    let migrated = api::migrate_tree(&old, &MigrateOptions::default()).unwrap();
+    let migrated = api::migrate_tree(&old.to_string(), &MigrateOptions::default()).unwrap();
     let got: Value = serde_json::from_str(&api::encode_tree(&migrated.tree)).unwrap();
     assert_eq!(got["children"][0]["role"], "image");
     assert_eq!(
@@ -41,7 +41,8 @@ fn role_shape_accepts_invisible_children_on_either_side() {
         let tree = json!({"type":"document","astVersion":"3.0","children":[
             {"type":"paragraph","role":kind,"children":children}
         ]});
-        api::decode_tree(&tree.to_string()).unwrap_or_else(|e| panic!("variant {i}: {e}"));
+        api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default())
+            .unwrap_or_else(|e| panic!("variant {i}: {e}"));
     }
 }
 
@@ -55,6 +56,6 @@ fn role_shape_rejects_multiple_images_and_unrelated_text() {
         let tree = json!({"type":"document","astVersion":"3.0","children":[
             {"type":"paragraph","role":"image","children":children}
         ]});
-        assert!(api::decode_tree(&tree.to_string()).is_err());
+        assert!(api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).is_err());
     }
 }

@@ -11,7 +11,8 @@ fn migrated_trees_choose_the_shared_canonical_spelling() {
     let mut differences = Vec::new();
     for row in rows {
         let id = row["id"].as_str().unwrap();
-        let tree = api::decode_tree(&row["tree"].to_string()).unwrap();
+        let tree =
+            api::decode_tree(&row["tree"].to_string(), &api::TreeReadOptions::default()).unwrap();
         let output = Carve::new()
             .write(&tree, &WriteOptions::default())
             .unwrap_or_else(|e| panic!("{id}: {e}"));
@@ -43,7 +44,8 @@ fn bracket_spelling_follows_a_paragraph_into_quotes_and_lists() {
         ),
     ] {
         let document = json!({"type":"document","astVersion":"3.0","children":[block]});
-        let tree = api::decode_tree(&document.to_string()).unwrap();
+        let tree =
+            api::decode_tree(&document.to_string(), &api::TreeReadOptions::default()).unwrap();
         let output = Carve::new().write(&tree, &WriteOptions::default()).unwrap();
         assert_eq!(output, format!("{prefix}{source}"));
     }
@@ -77,7 +79,8 @@ fn reported_star_kind_keeps_the_star_after_a_soft_break() {
         ),
     ] {
         let document = json!({"type":"document","astVersion":"3.0","children":blocks});
-        let tree = api::decode_tree(&document.to_string()).unwrap();
+        let tree =
+            api::decode_tree(&document.to_string(), &api::TreeReadOptions::default()).unwrap();
         let output = Carve::new().write(&tree, &WriteOptions::default()).unwrap();
         assert_eq!(output, expected);
     }

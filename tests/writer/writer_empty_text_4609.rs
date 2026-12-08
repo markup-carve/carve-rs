@@ -74,7 +74,7 @@ fn wrap_offset_moves_with_the_second_text_fragment() {
     children.insert(1, json!({"type":"text","value":" b"}));
     wrap["path"] = json!(format!("{parent}/1"));
     wrap["offset"] = json!(1);
-    let tree = api::decode_tree(&tree.to_string()).unwrap();
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
     let written = Carve::new()
         .write_with_diagnostics(&tree, &{
             let mut value = WriteOptions::default();

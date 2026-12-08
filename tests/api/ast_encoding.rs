@@ -83,6 +83,6 @@ fn a_decoded_tree_is_reencoded_in_canonical_order() {
     let tree = api::parse("a *b*\n", &Options::default()).unwrap();
     let encoded = api::encode_tree(&tree);
     let value: Value = serde_json::from_str(&encoded).unwrap();
-    let decoded = api::decode_tree(&reversed(&value)).unwrap();
+    let decoded = api::decode_tree(&reversed(&value), &api::TreeReadOptions::default()).unwrap();
     assert_eq!(api::encode_tree(&decoded), encoded);
 }

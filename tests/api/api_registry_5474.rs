@@ -23,32 +23,35 @@ fn required_custom_extension_uses_the_caller_registry() {
     let registered = declarations();
     let mut options = TreeReadOptions::default();
     options.extensions = &registered;
-    assert!(api::decode_tree(&source).is_err());
-    let tree = api::decode_tree_with(&source, options).expect("registered tree");
-    assert!(api::validate_tree(&tree).is_err());
-    api::validate_tree_with(&tree, options).expect("registered tree validates");
+    assert!(api::decode_tree(&source, &api::TreeReadOptions::default()).is_err());
+    let tree = api::decode_tree(&source, &options).expect("registered tree");
+    assert!(api::validate_tree(&tree, &api::TreeReadOptions::default()).is_err());
+    api::validate_tree(&tree, &options).expect("registered tree validates");
 
     let wrong = [ExtensionDeclaration::new("example.widget", "2")];
     let mut options = TreeReadOptions::default();
     options.extensions = &wrong;
-    assert!(api::decode_tree_with(&source, options).is_err());
+    assert!(api::decode_tree(&source, &options).is_err());
 }
 
 #[test]
 fn patch_reads_its_result_with_the_same_registry() {
-    let initial = api::decode_tree(r#"{"type":"document","astVersion":"3.0","children":[]}"#)
-        .expect("empty document");
+    let initial = api::decode_tree(
+        r#"{"type":"document","astVersion":"3.0","children":[]}"#,
+        &api::TreeReadOptions::default(),
+    )
+    .expect("empty document");
     let patch = api::JsonPatch::from(vec![json!({
         "op": "add", "path": "/extensions", "value": [{
             "name": "example.widget", "version": "1", "required": true,
             "slots": ["body"]
         }]
     })]);
-    assert!(api::apply_patch(&initial, &patch, None).is_err());
+    assert!(api::apply_patch(&initial, &patch, &api::PatchOptions::default()).is_err());
     let registered = declarations();
     let mut options = PatchOptions::default();
     options.read.extensions = &registered;
-    let result = api::apply_patch(&initial, &patch, options).expect("registered result");
+    let result = api::apply_patch(&initial, &patch, &options).expect("registered result");
     assert_eq!(
         api::encode_tree(&result),
         r#"{"astVersion":"3.0","children":[],"extensions":[{"name":"example.widget","required":true,"slots":["body"],"version":"1"}],"type":"document"}"#
@@ -81,14 +84,17 @@ fn registry_cases_cover_names_versions_and_slot_orders() {
         });
         let mut read = TreeReadOptions::default();
         read.extensions = &registered;
-        assert!(api::decode_tree(&tree.to_string()).is_err(), "case {index}");
-        api::decode_tree_with(&tree.to_string(), read).expect("registered declaration");
+        assert!(
+            api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).is_err(),
+            "case {index}"
+        );
+        api::decode_tree(&tree.to_string(), &read).expect("registered declaration");
         let patch = api::JsonPatch::from(vec![
             json!({"op":"add", "path":"/extensions", "value": [value]}),
         ]);
         let mut options = PatchOptions::default();
         options.read = read;
-        api::apply_patch(&initial, &patch, options).expect("registered patch");
+        api::apply_patch(&initial, &patch, &options).expect("registered patch");
     }
 }
 
@@ -106,9 +112,8 @@ fn registered_declarations_also_cover_annotation_sidecars() {
     let mut read = TreeReadOptions::default();
     read.extensions = &registered;
     read.annotations = Some(&annotations);
-    let tree =
-        api::decode_tree_with(&source.to_string(), read).expect("registered tree with sidecar");
-    api::validate_tree_with(&tree, read).expect("registered tree and sidecar validate");
+    let tree = api::decode_tree(&source.to_string(), &read).expect("registered tree with sidecar");
+    api::validate_tree(&tree, &read).expect("registered tree and sidecar validate");
 
     let initial = api::parse("", &api::Options::default()).expect("empty document");
     let patch = api::JsonPatch::from(vec![
@@ -116,5 +121,5 @@ fn registered_declarations_also_cover_annotation_sidecars() {
     ]);
     let mut options = PatchOptions::default();
     options.read = read;
-    api::apply_patch(&initial, &patch, options).expect("registered patched sidecar");
+    api::apply_patch(&initial, &patch, &options).expect("registered patched sidecar");
 }

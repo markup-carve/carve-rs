@@ -9,8 +9,12 @@ fn prepared_lint_retains_document_parse_record_and_findings() {
     let options = LintOptions::default();
     for source in ["Hello\n", "```\nopen\n", "# Heading\n\n[broken][]\n"] {
         let prepared = api::prepare_lint(source, &options).expect("prepare lint");
-        let direct = api::lint(source, &options).expect("lint source");
-        let retained = api::lint(&prepared, &options).expect("lint handle");
+        let direct = api::lint(source, &options)
+            .expect("lint source")
+            .diagnostics;
+        let retained = api::lint(&prepared, &options)
+            .expect("lint handle")
+            .diagnostics;
         assert_eq!(retained, direct, "{source:?}");
         assert_eq!(
             api::encode_tree(prepared.document()),
@@ -34,10 +38,14 @@ fn prepared_lint_uses_captured_options() {
     let source = "ü#1a\n";
     let prepared = api::prepare_lint(source, &options).expect("prepare lint");
     assert!(prepared.options().upgrade);
-    let direct = api::lint(source, &options).expect("lint source");
+    let direct = api::lint(source, &options)
+        .expect("lint source")
+        .diagnostics;
     assert!(!direct.is_empty());
     assert_eq!(
-        api::lint(&prepared, &LintOptions::default()).expect("lint handle"),
+        api::lint(&prepared, &LintOptions::default())
+            .expect("lint handle")
+            .diagnostics,
         direct
     );
 }
@@ -45,11 +53,15 @@ fn prepared_lint_uses_captured_options() {
 #[test]
 fn generic_source_callers_keep_their_lint_contract() {
     fn generic<'a>(input: impl Into<api::Input<'a>>) -> Vec<api::Entry> {
-        api::lint(input, &LintOptions::default()).expect("lint source")
+        api::lint(input, &LintOptions::default())
+            .expect("lint source")
+            .diagnostics
     }
     assert_eq!(
         generic("Hello\n"),
-        api::lint("Hello\n", &LintOptions::default()).expect("direct lint")
+        api::lint("Hello\n", &LintOptions::default())
+            .expect("direct lint")
+            .diagnostics
     );
 }
 
@@ -73,6 +85,7 @@ fn prepared_lint_reuses_a_volatile_include_resolution() {
     assert!(
         api::lint(&prepared, &options)
             .expect("lint handle")
+            .diagnostics
             .iter()
             .any(|entry| entry.code == "markdown-strong-double-star")
     );
@@ -121,8 +134,12 @@ fn prepared_lint_keeps_the_parse_of_every_lint_pass() {
                 );
                 assert_eq!(prepared.parse_record(), parsed.diagnostics, "{label}");
                 assert_eq!(
-                    api::lint(&prepared, &options).expect("lint handle"),
-                    api::lint(source, &options).expect("lint source"),
+                    api::lint(&prepared, &options)
+                        .expect("lint handle")
+                        .diagnostics,
+                    api::lint(source, &options)
+                        .expect("lint source")
+                        .diagnostics,
                     "{label}"
                 );
             }
@@ -142,7 +159,11 @@ fn prepared_lint_of_undecodable_bytes_matches_its_parse() {
     );
     assert_eq!(prepared.parse_record(), parsed.diagnostics);
     assert_eq!(
-        api::lint(&prepared, &options).expect("lint handle"),
-        api::lint(source, &options).expect("lint source")
+        api::lint(&prepared, &options)
+            .expect("lint handle")
+            .diagnostics,
+        api::lint(source, &options)
+            .expect("lint source")
+            .diagnostics
     );
 }

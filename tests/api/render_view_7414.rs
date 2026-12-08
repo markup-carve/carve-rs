@@ -28,7 +28,7 @@ fn render_view_call_and_supplied_tree_agree() {
             .get("origin")
             .is_none()
     );
-    assert!(api::decode_tree(&from_source.to_string()).is_err());
+    assert!(api::decode_tree(&from_source.to_string(), &api::TreeReadOptions::default()).is_err());
     assert!(api::encode_tree(&parsed).contains("snippet_use"));
 }
 
@@ -47,7 +47,7 @@ fn supplied_tree_without_positions_keeps_null_origin_use() {
     let mut encode_options = api::EncodeOptions::default();
     encode_options.positions = false;
     let stripped = api::encode_tree_with(&parsed, encode_options);
-    let tree = api::decode_tree(&stripped).unwrap();
+    let tree = api::decode_tree(&stripped, &api::TreeReadOptions::default()).unwrap();
     let before = api::encode_tree(&tree);
     let view =
         serde_json::to_value(Carve::new().render_view_tree(&tree, &options).unwrap()).unwrap();
@@ -152,7 +152,7 @@ fn document_metadata_uses_follow_declared_slot_order_at_the_budget() {
         "subtitle": [{ "type": "snippet_use", "name": "v", "mode": "inline" }],
         "title": [{ "type": "snippet_use", "name": "v", "mode": "inline" }]
     });
-    let supplied = api::decode_tree(&tree.to_string()).unwrap();
+    let supplied = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
     let view = carve::snippet::with_limits(
         carve::snippet::Limits {
             nodes: Some(1),

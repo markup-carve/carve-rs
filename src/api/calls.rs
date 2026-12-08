@@ -7,8 +7,8 @@ use super::prepared_lint::LintArgument;
 use super::record::Entry;
 use super::writer::Written;
 use super::{
-    Carve, EncodeOptions, Input, Parsed, ParsedLayout, Rendered, SourceLayout, Tree, layout,
-    options, record,
+    Carve, EncodeOptions, Input, Linted, Parsed, ParsedLayout, Rendered, SourceLayout, Tree,
+    layout, options, record,
 };
 use crate::Arena;
 use crate::include::Dependency;
@@ -314,20 +314,8 @@ pub(super) fn limit(
 ///
 /// [`Error::Option`] for an unknown rule id, a setting other than `on` or
 /// `off`, or an unknown platform (C2-W-109).
-pub fn lint<'a>(input: impl LintArgument<'a>, opts: &LintOptions) -> Result<Vec<Entry>, Error> {
-    lint_with_suppressed(input, opts).map(|(entries, _)| entries)
-}
-
-/// Lint entries with the count of include failures held back by C2-T-024.
-///
-/// # Errors
-///
-/// The same option errors as [`lint`].
-pub fn lint_with_suppressed<'a>(
-    input: impl LintArgument<'a>,
-    opts: &LintOptions,
-) -> Result<(Vec<Entry>, usize), Error> {
-    input.lint_with_suppressed(opts)
+pub fn lint<'a>(input: impl LintArgument<'a>, opts: &LintOptions) -> Result<Linted, Error> {
+    input.lint(opts)
 }
 
 /// `includeDependencies`: the include nodes of an expanded tree in tree

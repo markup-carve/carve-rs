@@ -2,16 +2,8 @@
 
 use super::{Error, Tree, Value, deep_json, extension};
 
-/// `decodeTree`: reads the JSON text of a 2.0 tree or envelope (C2-A-188).
-///
-/// # Errors
-///
-/// [`Error::Tree`] for a tree the schema or the reader refuses.
-pub fn decode_tree(json: &str) -> Result<Tree, Error> {
-    decode_tree_with(json, TreeReadOptions::default())
-}
-
-/// Optional sidecar passed to a tree reader (C2-T-005, C2-A-203).
+/// The reader settings every tree call takes (C2-T-005, C2-A-203):
+/// declarations of host extensions and an optional annotation sidecar.
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct TreeReadOptions<'a> {
@@ -21,12 +13,13 @@ pub struct TreeReadOptions<'a> {
     pub extensions: &'a [extension::ExtensionDeclaration],
 }
 
-/// Reads a tree and optionally checks its annotation ranges.
+/// `decodeTree`: reads the JSON text of a tree or envelope (C2-A-188) and
+/// checks the annotation ranges of `options`.
 ///
 /// # Errors
 ///
-/// [`Error::Tree`] for a refused tree or sidecar.
-pub fn decode_tree_with(json: &str, options: TreeReadOptions<'_>) -> Result<Tree, Error> {
+/// [`Error::Tree`] for a tree, declaration or sidecar the reader refuses.
+pub fn decode_tree(json: &str, options: &TreeReadOptions<'_>) -> Result<Tree, Error> {
     let tree = Tree::read_with(json, None, options.extensions)?;
     if let Some(annotations) = options.annotations {
         let root: Value = deep_json(tree.json())
@@ -36,21 +29,13 @@ pub fn decode_tree_with(json: &str, options: TreeReadOptions<'_>) -> Result<Tree
     Ok(tree)
 }
 
-/// `validateTree`: runs the reader checks on a tree (C2-A-188).
+/// `validateTree`: runs the reader checks on a tree (C2-A-188) and checks the
+/// annotation ranges of `options`.
 ///
 /// # Errors
 ///
-/// [`Error::Tree`] for the refusal.
-pub fn validate_tree(tree: &Tree) -> Result<(), Error> {
-    validate_tree_with(tree, TreeReadOptions::default())
-}
-
-/// Validates a tree and optionally checks its annotation ranges.
-///
-/// # Errors
-///
-/// [`Error::Tree`] for a refused tree or sidecar.
-pub fn validate_tree_with(tree: &Tree, options: TreeReadOptions<'_>) -> Result<(), Error> {
+/// [`Error::Tree`] for a refused tree, declaration or sidecar.
+pub fn validate_tree(tree: &Tree, options: &TreeReadOptions<'_>) -> Result<(), Error> {
     crate::reader::read_tree_json_with(tree.json(), options.extensions)?;
     if let Some(annotations) = options.annotations {
         let root: Value = deep_json(tree.json())

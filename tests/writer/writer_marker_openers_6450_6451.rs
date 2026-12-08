@@ -36,7 +36,8 @@ fn bullet(children: &[Value]) -> Value {
 }
 
 fn write(tree: &Value) -> (String, Vec<String>) {
-    let tree = api::decode_tree(&tree.to_string()).expect("a valid tree");
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default())
+        .expect("a valid tree");
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .expect("a write");
@@ -51,7 +52,8 @@ fn write(tree: &Value) -> (String, Vec<String>) {
 fn reads_back(tree: &Value, source: &str) -> bool {
     let carve = Carve::new();
     let parsed = carve.parse(source, &Options::default()).expect("a parse");
-    let expected = api::decode_tree(&tree.to_string()).expect("a valid tree");
+    let expected = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default())
+        .expect("a valid tree");
     let plain = {
         let mut value = api::EncodeOptions::default();
         value.positions = false;

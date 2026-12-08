@@ -9,7 +9,11 @@ fn xref_display_readiness_cases() {
         serde_json::from_str(include_str!("data/xref_display_6807.json")).expect("cases");
     for case in cases {
         let id = case["id"].as_str().expect("case id");
-        let tree = decode_tree(&case["tree"].to_string()).expect(id);
+        let tree = decode_tree(
+            &case["tree"].to_string(),
+            &carve::api::TreeReadOptions::default(),
+        )
+        .expect(id);
         let mut opts = Options::default();
         opts.xref_display = true;
         if case["options"]["sections"] == false {
@@ -82,7 +86,8 @@ fn a_later_heading_mark_selects_the_number_and_title() {
         {"type":"paragraph","children":[
             {"type":"xref","namespace":"heading","key":"e1","display":"title"}]}
     ]});
-    let tree = decode_tree(&tree.to_string()).expect("tree");
+    let tree =
+        decode_tree(&tree.to_string(), &carve::api::TreeReadOptions::default()).expect("tree");
     let mut opts = Options::default();
     opts.xref_display = true;
     let html = render_tree(&tree, &opts).expect("HTML");
@@ -108,7 +113,8 @@ fn a_heading_first_mark_selects_number_and_title() {
         {"type":"paragraph","children":[
             {"type":"xref","namespace":"heading","key":"e1","display":"title"}]}
     ]});
-    let tree = decode_tree(&tree.to_string()).expect("tree");
+    let tree =
+        decode_tree(&tree.to_string(), &carve::api::TreeReadOptions::default()).expect("tree");
     let mut opts = Options::default();
     opts.xref_display = true;
     let html = render_tree(&tree, &opts).expect("HTML");

@@ -56,6 +56,7 @@ fn a_supplied_tree_takes_the_early_closer_escape() {
             {"type":"text","value":"^[ ]} "},
             {"type":"link","key":"^[b]\\]","namespace":"link","refForm":"collapsed",
              "children":[{"type":"text","value":"^[b]]"}]}]}]}"#,
+        &carve::api::TreeReadOptions::default(),
     )
     .expect("a tree");
     assert_eq!(
