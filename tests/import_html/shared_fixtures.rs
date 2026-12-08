@@ -283,17 +283,45 @@ fn shared_html_import_cases() {
         .expect("fixture run");
 }
 
+/// Holds of the pinned manifest that carve-rs passes ahead of the pin, with the carve PR that retires them. Once the
+/// pin carries that PR the id is no longer held, and the run asks to drop it here.
+const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
+    ("test-gfm-c8b3b96188", "carve#7846"),
+    ("test-gfm-dcf3b7ad5b", "carve#7846"),
+];
+
 fn run_shared_import_cases() {
     let manifest: Manifest = fixture("manifest.json");
-    for (name, entry) in manifest.formats {
-        let from_name = entry.from_name.as_deref().unwrap_or(&name);
+    let all_held: BTreeSet<&str> = manifest
+        .formats
+        .values()
+        .flat_map(|entry| entry.expected_fails.rs.iter().map(String::as_str))
+        .collect();
+    for (id, retired_by) in RETIRED_AHEAD_OF_PIN {
+        assert!(
+            all_held.contains(id),
+            "{id} is no longer held at the pin ({retired_by}); drop it from RETIRED_AHEAD_OF_PIN"
+        );
+    }
+    for (name, entry) in &manifest.formats {
+        let from_name = entry.from_name.as_deref().unwrap_or(name);
         let format = ImportFormat::from_name(from_name).expect("supported fixture format");
-        let held: Vec<&str> = entry.expected_fails.rs.iter().map(String::as_str).collect();
+        let held: Vec<&str> = entry
+            .expected_fails
+            .rs
+            .iter()
+            .map(String::as_str)
+            .filter(|id| {
+                !RETIRED_AHEAD_OF_PIN
+                    .iter()
+                    .any(|(retired, _)| retired == id)
+            })
+            .collect();
         let mut gate = Gate::by_id(&format!("shared {name} import"), &held);
         let mut seen = BTreeSet::new();
-        for file_name in entry.files {
-            let file: CaseFile = fixture(&file_name);
-            assert_eq!(file.format, name);
+        for file_name in &entry.files {
+            let file: CaseFile = fixture(file_name);
+            assert_eq!(&file.format, name);
             for case in file.cases {
                 assert!(
                     seen.insert(case.id.clone()),
