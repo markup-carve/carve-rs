@@ -3,7 +3,7 @@
 use crate::common;
 
 use carve::api::{self, Options};
-use carve::{TextChange, parse_snapshot, parse_snapshot_with_identity, reparse};
+use carve::{TextChange, parse_snapshot, reparse};
 use common::parse_json;
 use serde_json::Value;
 
@@ -34,13 +34,13 @@ fn assert_fresh_tree(state: &carve::IncrementalParse, label: &str) {
     let document = api::parse(state.snapshot.source(), &Options::default())
         .unwrap()
         .into_document();
-    assert_eq!(state.tree, document, "{label}: tree differs");
+    assert_eq!(state.tree(), &document, "{label}: tree differs");
 }
 
 /// Each step's tree and layout equal a fresh parse of the step's source.
 fn assert_fresh(state: &carve::IncrementalParse, label: &str) {
     let (document, layout) = fresh(state.snapshot.source());
-    assert_eq!(state.tree, document, "{label}: tree differs");
+    assert_eq!(state.tree(), &document, "{label}: tree differs");
     assert_eq!(state.layout.to_json(), layout, "{label}: layout differs");
 }
 
@@ -69,17 +69,17 @@ fn single_character_edits_at_every_offset_match_fresh_parses() {
         }
         for &at in &offsets {
             for inserted in ["x", "\n"] {
-                state = reparse(state.snapshot, &[edit(at..at, inserted)]).unwrap();
+                state = reparse(&state.snapshot, &[edit(at..at, inserted)]).unwrap();
                 assert_fresh_tree(&state, &format!("{input:?} insert {inserted:?} at {at}"));
-                state = reparse(state.snapshot, &[edit(at..at + inserted.len(), "")]).unwrap();
+                state = reparse(&state.snapshot, &[edit(at..at + inserted.len(), "")]).unwrap();
                 assert_fresh_tree(&state, &format!("{input:?} undo at {at}"));
                 checked += 2;
             }
             if let Some(ch) = input.get(at..).and_then(|rest| rest.chars().next()) {
                 let removed = at..at + ch.len_utf8();
-                state = reparse(state.snapshot, &[edit(removed.clone(), "")]).unwrap();
+                state = reparse(&state.snapshot, &[edit(removed.clone(), "")]).unwrap();
                 assert_fresh_tree(&state, &format!("{input:?} delete at {at}"));
-                state = reparse(state.snapshot, &[edit(at..at, &ch.to_string())]).unwrap();
+                state = reparse(&state.snapshot, &[edit(at..at, &ch.to_string())]).unwrap();
                 assert_fresh_tree(&state, &format!("{input:?} restore at {at}"));
                 checked += 2;
             }
@@ -95,10 +95,10 @@ fn paragraph_edit_reuses_other_blocks_and_preserves_positions() {
         ("first\n\nmiddle\n\nlast\n", "longer text"),
         ("één\n\nMitte\n\n終わり\n", "日本語"),
     ] {
-        let first = parse_snapshot_with_identity(source).unwrap();
+        let first = parse_snapshot(source).unwrap();
         let start = source.find("\n\n").unwrap() + 2;
         let end = start + source[start..].find('\n').unwrap();
-        let changed = reparse(first.snapshot, &[edit(start..end, replacement)]).unwrap();
+        let changed = reparse(&first.snapshot, &[edit(start..end, replacement)]).unwrap();
         assert_fresh(&changed, source);
         assert!(changed.reused_previous_tree);
         assert_eq!(changed.parsed_source_bytes, replacement.len());
@@ -109,21 +109,21 @@ fn paragraph_edit_reuses_other_blocks_and_preserves_positions() {
 fn complex_edits_fall_back_and_noop_reuses_everything() {
     for replacement in ["# Heading", "[ref]: /url", "first\n\nsecond", "1. item", ""] {
         let first = parse_snapshot("before\n\ntext\n\nafter").unwrap();
-        let changed = reparse(first.snapshot, &[edit(8..12, replacement)]).unwrap();
+        let changed = reparse(&first.snapshot, &[edit(8..12, replacement)]).unwrap();
         assert_fresh(&changed, replacement);
         assert!(!changed.reused_previous_tree, "{replacement:?}");
         assert!(changed.parsed_source_bytes >= changed.snapshot.source().len());
     }
     for source in ["plain text", "# Heading\n\n[link](/url)"] {
         let first = parse_snapshot(source).unwrap();
-        let changed = reparse(first.snapshot, &[]).unwrap();
+        let changed = reparse(&first.snapshot, &[]).unwrap();
         let plain = source == "plain text";
         assert_eq!(changed.reused_previous_tree, plain);
         assert_eq!(
             changed.parsed_source_bytes,
             if plain { 0 } else { source.len() }
         );
-        assert_eq!(changed.tree, first.tree);
+        assert_eq!(changed.tree(), first.tree());
     }
 }
 
@@ -133,7 +133,7 @@ fn repeated_local_edits_match_fresh_parses() {
     for index in 0..100 {
         let end = state.snapshot.source()[7..].find('\n').unwrap() + 7;
         state = reparse(
-            state.snapshot,
+            &state.snapshot,
             &[edit(7..end, &format!("paragraph {index} é"))],
         )
         .unwrap();
@@ -145,7 +145,7 @@ fn repeated_local_edits_match_fresh_parses() {
 #[test]
 fn a_snapshot_accepts_non_overlapping_utf8_byte_edits() {
     let first = parse_snapshot("# Title\n\nBody.\n").unwrap();
-    let second = reparse(first.snapshot, &[edit(9..13, "Text")]).unwrap();
+    let second = reparse(&first.snapshot, &[edit(9..13, "Text")]).unwrap();
     assert_eq!(second.snapshot.source(), "# Title\n\nText.\n");
     assert_eq!(second.changed_source, vec![9..13]);
     assert_fresh(&second, "title");
@@ -154,28 +154,20 @@ fn a_snapshot_accepts_non_overlapping_utf8_byte_edits() {
 #[test]
 fn overlapping_and_non_boundary_edits_are_rejected() {
     let snapshot = parse_snapshot("éx").unwrap().snapshot;
-    assert!(reparse(snapshot.clone(), &[edit(1..2, "")]).is_err());
-    assert!(reparse(snapshot.clone(), &[edit(0..1, ""), edit(0..2, "")]).is_err());
-    let error = reparse(snapshot, &[edit(1..2, ""), edit(9..10, "")]).unwrap_err();
-    assert_eq!(error.to_string(), "text change is out of bounds");
-}
-
-fn id_at(identity: &carve::api::NodeIdentity, path: &str) -> String {
-    identity
-        .nodes
-        .iter()
-        .find(|node| node.path == path)
-        .unwrap()
-        .id
-        .clone()
+    assert!(reparse(&snapshot, &[edit(1..2, "")]).is_err());
+    assert!(reparse(&snapshot, &[edit(0..1, ""), edit(0..2, "")]).is_err());
+    let error = reparse(&snapshot, &[edit(1..2, ""), edit(9..10, "")]).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "option changes: text change is out of bounds"
+    );
 }
 
 #[test]
-fn batch_edits_preserve_insertion_order_and_untouched_identity() {
-    let first = parse_snapshot_with_identity("one\n\ntwo\n\nthree\n\nfour").unwrap();
-    let middle = id_at(first.node_identity.as_ref().unwrap(), "/children/1");
+fn batch_edits_apply_in_insertion_order() {
+    let first = parse_snapshot("one\n\ntwo\n\nthree\n\nfour").unwrap();
     let second = reparse(
-        first.snapshot,
+        &first.snapshot,
         &[
             edit(0..0, "A"),
             edit(0..0, "B"),
@@ -185,62 +177,5 @@ fn batch_edits_preserve_insertion_order_and_untouched_identity() {
     )
     .unwrap();
     assert_eq!(second.snapshot.source(), "ABONE\n\ntwo\n\nthree\n\n4");
-    assert_eq!(
-        id_at(second.node_identity.as_ref().unwrap(), "/children/1"),
-        middle
-    );
-}
-
-#[test]
-fn unchanged_node_keeps_id_after_prior_insertion() {
-    let first = parse_snapshot_with_identity("alpha\n\nbeta").unwrap();
-    let old = first.node_identity.clone().unwrap();
-    let second = reparse(first.snapshot, &[edit(0..0, "new\n\n")]).unwrap();
-    let next = second.node_identity.unwrap();
-    assert_eq!(next.session, old.session);
-    assert_eq!(id_at(&next, "/children/2"), id_at(&old, "/children/1"));
-    assert_eq!(id_at(&next, ""), id_at(&old, ""));
-}
-
-#[test]
-fn edited_node_retires_its_id_within_session() {
-    let first = parse_snapshot_with_identity("alpha").unwrap();
-    let paragraph = id_at(first.node_identity.as_ref().unwrap(), "/children/0");
-    let second = reparse(first.snapshot, &[edit(0..5, "omega")]).unwrap();
-    assert!(
-        second
-            .node_identity
-            .as_ref()
-            .unwrap()
-            .nodes
-            .iter()
-            .all(|entry| entry.id != paragraph)
-    );
-    let third = reparse(second.snapshot, &[edit(0..5, "alpha")]).unwrap();
-    assert!(
-        third
-            .node_identity
-            .unwrap()
-            .nodes
-            .iter()
-            .all(|entry| entry.id != paragraph)
-    );
-}
-
-#[test]
-fn identity_paths_address_every_node_of_the_encoded_tree() {
-    let first = parse_snapshot_with_identity("# Title\n\n- *a*\n- b\n\n> q").unwrap();
-    let identity = first.node_identity.unwrap();
-    let tree: Value = serde_json::from_str(&api::encode_tree(
-        &api::parse("# Title\n\n- *a*\n- b\n\n> q", &Options::default()).unwrap(),
-    ))
-    .unwrap();
-    for entry in &identity.nodes {
-        let node = tree.pointer(&entry.path).unwrap();
-        assert!(node.get("type").is_some(), "{}", entry.path);
-    }
-    let mut ids = identity.nodes.iter().map(|n| &n.id).collect::<Vec<_>>();
-    ids.sort();
-    ids.dedup();
-    assert_eq!(ids.len(), identity.nodes.len());
+    assert_fresh(&second, "batch");
 }

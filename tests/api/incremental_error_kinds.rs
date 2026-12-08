@@ -1,47 +1,43 @@
-//! The incremental parse error keeps its category and source instead of a
-//! string (architecture review B3).
-
-use std::error::Error as _;
+//! A refused change list is a `CarveOptionError` naming `changes`, and the
+//! snapshot it was given stays usable (carve-rs#5630).
 
 use carve::api::{
-    self, IncrementalParseError, InvalidTextChange, TextChange, parse_snapshot, reparse,
+    Error,
+    incremental::{TextChange, parse_snapshot, reparse},
 };
 
-fn refusal(source: &str, changes: &[TextChange]) -> IncrementalParseError {
-    let snapshot = parse_snapshot(source).unwrap().snapshot;
-    reparse(snapshot, changes).unwrap_err()
-}
-
 #[test]
-fn each_invalid_change_has_its_own_variant() {
+fn each_invalid_change_names_the_changes_argument() {
     let cases = [
         (
             vec![TextChange::new(0..9, "")],
-            InvalidTextChange::OutOfBounds,
+            "text change is out of bounds",
         ),
         (
             vec![TextChange::new(1..2, "")],
-            InvalidTextChange::SplitsCodePoint,
+            "text change splits a UTF-8 code point",
         ),
         (
             vec![TextChange::new(0..3, ""), TextChange::new(2..4, "")],
-            InvalidTextChange::Overlap,
+            "text changes overlap",
         ),
     ];
+    let first = parse_snapshot("éxy").unwrap();
     for (changes, expected) in cases {
-        let error = refusal("éxy", &changes);
-        assert_eq!(error, IncrementalParseError::InvalidChange(expected));
-        assert_eq!(error.to_string(), expected.to_string());
-        assert!(error.source().is_none());
+        let error = reparse(&first.snapshot, &changes).unwrap_err();
+        assert!(
+            matches!(&error, Error::Option { option, message } if option == "changes" && message == expected),
+            "{error:?}"
+        );
+        assert_eq!(error.spec_name(), "CarveOptionError");
     }
 }
 
 #[test]
-fn a_library_refusal_stays_typed_and_is_the_source() {
-    let inner = api::Error::ImportLimit;
-    let error = IncrementalParseError::from(inner.clone());
-    assert_eq!(error, IncrementalParseError::Api(inner.clone()));
-    assert_eq!(error.to_string(), inner.to_string());
-    let source = error.source().unwrap();
-    assert_eq!(source.downcast_ref::<api::Error>(), Some(&inner));
+fn a_refused_edit_keeps_the_snapshot() {
+    let first = parse_snapshot("one\n\ntwo").unwrap();
+    assert!(reparse(&first.snapshot, &[TextChange::new(0..99, "")]).is_err());
+    let next = reparse(&first.snapshot, &[TextChange::new(0..3, "ONE")]).unwrap();
+    assert_eq!(next.snapshot.source(), "ONE\n\ntwo");
+    assert_eq!(first.snapshot.source(), "one\n\ntwo");
 }

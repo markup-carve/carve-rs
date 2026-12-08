@@ -45,10 +45,12 @@ mod error;
 pub mod extension;
 pub mod extensions;
 mod gfm;
+#[cfg(any(feature = "unstable-incremental", carve_internal))]
 mod host_identity;
 mod hub;
 mod img_fence;
 mod import;
+#[cfg(any(feature = "unstable-incremental", carve_internal))]
 pub mod incremental;
 mod info;
 pub mod json;
@@ -141,11 +143,6 @@ pub use import::{
     ImportAdapter, ImportBudget, ImportOptions, Imported, LossOptions, MarkdownDialect,
     import_document, try_migrate_markdown_for_directory,
     try_migrate_markdown_for_directory_with_destinations,
-};
-pub use incremental::{
-    IncrementalParse, IncrementalParseError, InvalidTextChange, NodeIdentity, NodeIdentityEntry,
-    ParserSnapshot, TextChange, parse_snapshot, parse_snapshot_with_identity,
-    parse_snapshot_with_prior_tree, reparse,
 };
 pub use info::{
     NODE_TYPES, NodeTypes, Position, SPEC_VERSION, SpecVersion, VERSION, heading_id, position_of,

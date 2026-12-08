@@ -74,16 +74,18 @@ to `[Node]`, supports mutable list operations, and converts to or from
 
 ## Editor sessions
 
-These keep the 0.1 names and are also exported at the crate root.
+`api::incremental` is unstable: it needs the `unstable-incremental` feature, no 0.2 clause specifies it, and any release may change it.
 
-- `api::parse_snapshot(source)`, `api::parse_snapshot_with_identity(source)` and `api::parse_snapshot_with_prior_tree(source, &tree)` return `Result<IncrementalParse, IncrementalParseError>`, where the error is `InvalidChange(InvalidTextChange)`, `Api(api::Error)` or `TreeEncoding { message }`, and the result contains `IncrementalParse { tree, layout, snapshot, changed_source, reused_previous_tree, parsed_source_bytes, node_identity }`. `api::reparse(snapshot, &[TextChange])` applies nonoverlapping UTF-8 byte-range edits in the previous snapshot's coordinates and returns the next `IncrementalParse`. The source-derived tree and layout equal a fresh `api::parse_with_layout` of the new source. The prior-tree form also carries host-supplied `carve.identity` data to uniquely matched nodes across reparses; a plain parse generates no host ids. An edit inside a document of one-line plain paragraphs parses only the edited paragraph. The session sidecar separately keeps an unchanged node's id outside edited ranges.
+- `parse_snapshot(source)` and `parse_snapshot_with_prior_tree(source, &tree)` return `Result<IncrementalParse, api::Error>`. `IncrementalParse` holds `layout` (a `SourceLayout`), `snapshot`, `changed_source`, `reused_previous_tree` and `parsed_source_bytes`; `tree()` is the parsed tree.
+- `reparse(&snapshot, &[TextChange])` applies nonoverlapping UTF-8 byte-range edits in the previous snapshot's coordinates and returns the next `IncrementalParse`. It borrows the snapshot, so a refused change list, an `Error::Option` naming `changes`, leaves it usable.
+- The tree and layout equal a fresh `api::parse_with_layout` of the new source. The prior-tree form carries the core `id` fields of the given tree (C2-A-227) to uniquely matched nodes across reparses; a plain parse has no ids. An edit inside a document of one-line plain paragraphs parses only the edited paragraph.
 
 ```rust
-use carve::api::{self, TextChange};
+use carve::api::incremental::{TextChange, parse_snapshot, reparse};
 
-let first = api::parse_snapshot("first\n\nsecond").expect("parses");
+let first = parse_snapshot("first\n\nsecond")?;
 let edit = TextChange::new(7..13, "revised");
-let next = api::reparse(first.snapshot, &[edit]).expect("valid edit");
+let next = reparse(&first.snapshot, &[edit])?;
 assert_eq!(next.snapshot.source(), "first\n\nrevised");
 assert!(next.reused_previous_tree);
 # Ok::<(), carve::api::Error>(())
@@ -471,7 +473,8 @@ The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1
 | `create_ast_patch`, `apply_ast_patch`, `ast_patch_to_json`, `ast_patch_from_json` | `api::diff_tree`, `api::apply_patch` (C2-T-043, C2-T-044): patches are JSON values in the 0.2 form, so a 0.1 patch is not read |
 | `create_reversible_ast_patch`, `apply_reversible_ast_patch` | `api::create_reversible_tree_patch`, `api::apply_reversible_tree_patch`: a new version 2 patch; 0.1 FNV patches are not accepted |
 | `merge_ast`, `merge_ast_with_resolver` | `api::merge_tree` returns a typed `MergeResult`; inspect conflicts and supply an edited tree for a second call instead of passing a resolver callback |
-| `parse_snapshot`, `parse_snapshot_with_identity`, `parse_snapshot_with_prior_tree`, `reparse` | same names in `api` and at the crate root: the snapshots hold 0.2 trees |
+| `parse_snapshot`, `parse_snapshot_with_prior_tree`, `reparse` | same names in `api::incremental`, behind the `unstable-incremental` feature: the snapshots hold 0.2 trees |
+| `parse_snapshot_with_identity` | gone: node identity is the core `id` of AST 3.0, carried by `parse_snapshot_with_prior_tree` |
 | `try_render_html_streaming`, `StreamOutcome` | gone: 0.2.0 defines no streaming renderer. Use `api::render`; for appended input use `api::StreamingSession` (C2-T-056) |
 | `to_prosemirror`, `from_prosemirror`, `from_prosemirror_with_report` | `api::prosemirror` (the kit's 0.2 schema; see the ProseMirror section) |
 | `decision_trace` | gone: a 0.1 debugging aid |
