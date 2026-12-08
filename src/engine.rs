@@ -3,11 +3,17 @@
 
 use crate::{
     ast, attr, block, canonical_json, diagnostic, export, fast_plain, heading_shift, html,
-    include, options, owned_str, resolve, snippet, source, tables, tree, tree_number, view,
+    include, options, owned_str, resolve, snippet, source, tables, tree, tree_number,
 };
 
 pub use crate::arena::Arena;
 use crate::tree_paths::{node_paths, node_paths_by};
+
+mod lint_pass;
+pub(crate) use lint_pass::{
+    Keep, Kept, with_expanded_tree, with_expanded_tree_keeping, with_lint_tree,
+    with_lint_tree_keeping,
+};
 
 // 0.1 root paths the engine's tests still name; `api` holds them.
 #[cfg(carve_internal)]
@@ -731,47 +737,6 @@ pub(crate) fn tree_value_and_diagnostics(
         diagnostics = parse_diagnostics(input, opts);
     }
     (value, diagnostics)
-}
-
-/// [`tree_value_and_diagnostics`] with the tree handed to `f` as a lint view of
-/// the parsed document instead of a `serde_json::Value` copy.
-pub(crate) fn with_lint_tree<R>(
-    input: &str,
-    tree_opts: &Options,
-    opts: &Options,
-    same: bool,
-    f: impl for<'t> FnOnce(Option<view::V<'t>>, &'t Arena) -> R,
-) -> (R, Vec<diagnostic::Diagnostic>) {
-    let arena = Arena::for_input(input);
-    let mut diagnostics = Vec::new();
-    let prepared = prepare(input, tree_opts, &arena, &mut diagnostics);
-    let result = match prepared {
-        Ok((doc, _, None)) => f(Some(view::V::Doc(arena.alloc(doc))), &arena),
-        Ok((doc, _, Some(_))) => {
-            let value = arena.json(stamped_value(&doc));
-            f(Some(view::V::Json(value)), &arena)
-        }
-        Err(_) => f(None, &arena),
-    };
-    if !same {
-        diagnostics = parse_diagnostics(input, opts);
-    }
-    (result, diagnostics)
-}
-
-/// [`parse_diagnostics`] under `opts`, with the expanded document handed to `f` as a view.
-pub(crate) fn with_expanded_tree<R>(
-    input: &str,
-    opts: &Options,
-    f: impl for<'t> FnOnce(Option<view::V<'t>>) -> R,
-) -> (R, Vec<diagnostic::Diagnostic>) {
-    let arena = Arena::for_input(input);
-    let mut diagnostics = Vec::new();
-    let result = match prepare(input, opts, &arena, &mut diagnostics) {
-        Ok((doc, _, _)) => f(Some(view::V::Doc(arena.alloc(doc)))),
-        Err(_) => f(None),
-    };
-    (result, diagnostics)
 }
 
 /// C2-B-083, C2-B-085: only the first definition of each label wins.
@@ -1584,26 +1549,8 @@ pub(crate) fn tree_parts_with_sources(
 )> {
     let arena = Arena::for_input(input);
     let (doc, _, files) = prepare(input, opts, &arena, diags).ok()?;
-    let sources = files
-        .as_ref()
-        .map_or_else(std::collections::HashMap::new, |f| {
-            f.sources()
-                .map(|(id, text)| (id.to_string(), text.to_string()))
-                .collect()
-        });
-    // Without an expanded include there is no file to stamp.
-    if files.is_none() {
-        return Some((None, doc.owned_with(&owned_str::Texts::of(input)), sources));
-    }
-    let mut v = stamped_value(&doc);
-    let json = tree_number::to_string(&v);
-    if let Some(m) = v.as_object_mut() {
-        m.remove("type");
-    }
-    // The JSON keeps file stamps for the claim pass; the owned tree keeps the
-    // resolved structure for rendering.
-    let owned = serde_json::from_value(v).ok()?;
-    Some((Some(json), owned, sources))
+    let kept = Kept::of(input, &doc, files.as_ref(), Vec::new())?;
+    Some((kept.json, kept.document, kept.sources))
 }
 
 /// The byte-source counterpart used when a resolver must also run for

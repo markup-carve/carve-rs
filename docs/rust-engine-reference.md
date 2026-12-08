@@ -114,8 +114,10 @@ assert_eq!(first.html, "<p>See [target][].</p>");
 
 `api::prepare_lint` retains a resolved document, the parse record, and lint
 findings. The handle owns its results and the options used to produce them, so
-the options passed to `api::lint` with a prepared handle are ignored. Inspect
-`document()` and `parse_record()` before or after linting it:
+the options passed to `api::lint` with a prepared handle are ignored. The
+document and parse record come from the parse the lint itself runs, so preparing
+costs one lint and no separate parse. Inspect `document()` and `parse_record()`
+before or after linting it:
 
 ```rust
 use carve::api::{self, LintOptions};
