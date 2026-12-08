@@ -102,6 +102,8 @@ pub(crate) struct Sink {
     pub(super) djot_notes: djot_notes::Notes,
     pub(super) djot_whitespace_losses: Vec<super::Entry>,
     pub(super) djot_unresolved_losses: Vec<super::Entry>,
+    /// The marker of a Djot note placeholder (carve#7576).
+    djot_note_marker: String,
     /// The CRLFs of the Djot input, read as LF.
     pub(super) djot_line_ends: djot_line_ends::LineEnds,
     djot_numbers: HashMap<String, usize>,
@@ -222,6 +224,9 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
         ImportFormat::Djot => {
             sink.is_djot = input.contains("[^");
             sink.djot_placed = sink.is_djot && !single_terminal_djot_note(input);
+            if sink.djot_placed {
+                sink.djot_note_marker = djot_note_slots::marker(input, &sink.marker);
+            }
             sink.djot_space = djot_space::marker(input);
             let body = if let Some((masked, value)) = djot_frontmatter::extract(input) {
                 sink.frontmatter = Some(("yaml".into(), value));
@@ -2625,7 +2630,7 @@ fn render_djot_events(
     let events = if sink.djot_positions.is_empty() {
         events
     } else {
-        djot_note_slots::mark(events, &sink.marker)
+        djot_note_slots::mark(events, &sink.djot_note_marker)
     };
     let (html, note_like) =
         crate::jotdown::html::render_to_string_for_import(events.into_iter(), marker);
@@ -3104,7 +3109,7 @@ fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
         comment_empty_djot_notes(children);
         return;
     }
-    let authored = djot_note_slots::take(children, &sink.marker);
+    let authored = djot_note_slots::take(children, &sink.djot_note_marker);
     let mut flow = Vec::new();
     let mut notes = Vec::new();
     for node in std::mem::take(children) {
