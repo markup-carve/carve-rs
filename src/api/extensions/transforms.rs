@@ -7,9 +7,89 @@ use crate::api::extension::engine_transform;
 use crate::api::{DocumentTransform, Error, Extension, Tree};
 use serde_json::{Map, Value, json};
 
-/// Node type to default attributes: `class` adds classes, `id` sets a
-/// missing id, any other key a missing pair.
-pub type DefaultAttributes = Vec<(String, Vec<(String, String)>)>;
+/// The options of [`default_attributes`]: per node type (its AST schema
+/// `type`), attributes merged under the authored ones. `class` adds classes,
+/// `id` sets a missing id, any other key a missing pair.
+///
+/// ```
+/// use carve::api::extensions::{DefaultAttributesOptions, default_attributes};
+///
+/// let bundle = default_attributes(
+///     DefaultAttributesOptions::default()
+///         .with_attribute("table", "class", "table striped")
+///         .with_attribute("image", "loading", "lazy"),
+/// );
+/// # let _ = bundle;
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DefaultAttributesOptions {
+    types: Vec<TypeDefaults>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TypeDefaults {
+    node_type: String,
+    attributes: Vec<(String, String)>,
+}
+
+impl DefaultAttributesOptions {
+    /// These options with one more default attribute for `node_type`; a
+    /// later value for the same type and name replaces the earlier one.
+    #[must_use]
+    pub fn with_attribute(
+        mut self,
+        node_type: impl Into<String>,
+        name: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Self {
+        let node_type = node_type.into();
+        let (name, value) = (name.into(), value.into());
+        if !self.types.iter().any(|t| t.node_type == node_type) {
+            self.types.push(TypeDefaults {
+                node_type: node_type.clone(),
+                attributes: Vec::new(),
+            });
+        }
+        if let Some(entry) = self.types.iter_mut().find(|t| t.node_type == node_type) {
+            match entry.attributes.iter_mut().find(|(n, _)| *n == name) {
+                Some(pair) => pair.1 = value,
+                None => entry.attributes.push((name, value)),
+            }
+        }
+        self
+    }
+
+    fn defaults_of(&self, node_type: &str) -> &[(String, String)] {
+        self.types
+            .iter()
+            .find(|t| t.node_type == node_type)
+            .map_or(&[], |t| t.attributes.as_slice())
+    }
+}
+
+/// The options of [`tab_normalize`].
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct TabNormalizeOptions {
+    /// The spaces each tab becomes, 0 to 16; default 2.
+    pub width: usize,
+}
+
+impl Default for TabNormalizeOptions {
+    fn default() -> Self {
+        Self { width: 2 }
+    }
+}
+
+impl TabNormalizeOptions {
+    /// These options with another width.
+    #[must_use]
+    pub const fn with_width(mut self, width: usize) -> Self {
+        self.width = width;
+        self
+    }
+}
 
 /// Runs `edit` on every node list of the view except fallbacks, each list
 /// before the nodes in it, and decodes the result.
@@ -101,7 +181,7 @@ fn apply_defaults(node: &mut Map<String, Value>, defaults: &[(String, String)]) 
     }
 }
 
-struct Defaults(DefaultAttributes);
+struct Defaults(DefaultAttributesOptions);
 
 impl DocumentTransform for Defaults {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
@@ -111,7 +191,8 @@ impl DocumentTransform for Defaults {
                     continue;
                 };
                 let ty = map.get("type").and_then(Value::as_str).unwrap_or("");
-                if let Some((_, defaults)) = self.0.iter().find(|(t, _)| t == ty) {
+                let defaults = self.0.defaults_of(ty);
+                if !defaults.is_empty() {
                     apply_defaults(map, defaults);
                 }
             }
@@ -124,14 +205,15 @@ impl EngineTransform for Defaults {}
 /// Default attributes per node type, merged under the authored ones in the
 /// render view.
 #[must_use]
-pub fn default_attributes(defaults: DefaultAttributes) -> Bundle {
-    bundle("carve.defaultAttributes", Box::new(Defaults(defaults)))
+pub fn default_attributes(options: DefaultAttributesOptions) -> Bundle {
+    bundle("carve.defaultAttributes", Box::new(Defaults(options)))
 }
 
-struct Tabs(String);
+struct Tabs(TabNormalizeOptions);
 
 impl DocumentTransform for Tabs {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
+        let spaces = " ".repeat(self.0.width);
         walk(&view, &|nodes| {
             for node in nodes.iter_mut() {
                 let code = matches!(
@@ -141,7 +223,7 @@ impl DocumentTransform for Tabs {
                 if let (true, Some(value)) = (code, node.get_mut("value"))
                     && let Some(text) = value.as_str()
                 {
-                    *value = text.replace('\t', &self.0).into();
+                    *value = text.replace('\t', &spaces).into();
                 }
             }
         })
@@ -156,17 +238,14 @@ impl EngineTransform for Tabs {}
 /// # Errors
 ///
 /// [`Error::Option`] for a width above 16.
-pub fn tab_normalize(width: usize) -> Result<Bundle, Error> {
-    if width > 16 {
+pub fn tab_normalize(options: TabNormalizeOptions) -> Result<Bundle, Error> {
+    if options.width > 16 {
         return Err(Error::option(
             "width",
             "tab width must be an integer from 0 to 16",
         ));
     }
-    Ok(bundle(
-        "carve.tabNormalize",
-        Box::new(Tabs(" ".repeat(width))),
-    ))
+    Ok(bundle("carve.tabNormalize", Box::new(Tabs(options))))
 }
 
 struct Parentheses;
@@ -199,9 +278,14 @@ impl DocumentTransform for Parentheses {
 
 impl EngineTransform for Parentheses {}
 
+/// The options of [`inline_footnotes_to_parentheses`]; it takes none yet.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct InlineFootnotesToParenthesesOptions {}
+
 /// Writes each inline footnote as its content in parentheses after a
 /// space, for targets without notes.
 #[must_use]
-pub fn inline_footnotes_to_parentheses() -> Bundle {
+pub fn inline_footnotes_to_parentheses(_options: InlineFootnotesToParenthesesOptions) -> Bundle {
     bundle("carve.inlineFootnotesToParentheses", Box::new(Parentheses))
 }

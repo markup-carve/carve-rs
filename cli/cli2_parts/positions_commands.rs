@@ -228,7 +228,7 @@ impl StandardExtensions {
         if let Some(locale) = str_value(args, "quote-locale").filter(|_| !listed) {
             let mut quote_options = api::extensions::SmartQuotesOptions::default();
             quote_options.locale = Some(locale.to_string());
-            let quotes = api::extensions::smart_quotes(&quote_options);
+            let quotes = api::extensions::smart_quotes(quote_options);
             standard
                 .host
                 .register(quotes)

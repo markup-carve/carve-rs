@@ -162,16 +162,21 @@ fn c2_t_061_quote_locales_match_the_spec_data() {
     .expect("locales");
     let data: Value = serde_json::from_str(&text).expect("json");
     let rows = data["locales"].as_array().expect("locales");
-    assert_eq!(rows.len(), api::extensions::SMART_QUOTE_LOCALES.len());
+    let locales = api::extensions::smart_quote_locales();
+    assert_eq!(rows.len(), locales.len());
     for row in rows {
         let locale = row["locale"].as_str().expect("locale");
-        let (_, glyphs) = api::extensions::SMART_QUOTE_LOCALES
-            .iter()
-            .find(|(name, _)| *name == locale)
-            .unwrap_or_else(|| panic!("{locale} is missing"));
+        assert!(locales.contains(&locale), "{locale} is missing");
+        let g = api::extensions::QuoteGlyphs::for_locale(locale);
+        let glyphs = [
+            g.open_double.as_str(),
+            g.close_double.as_str(),
+            g.open_single.as_str(),
+            g.close_single.as_str(),
+        ];
         let want = ["openDouble", "closeDouble", "openSingle", "closeSingle"]
             .map(|k| row[k].as_str().expect("glyph"));
-        assert_eq!(*glyphs, want, "{locale}");
+        assert_eq!(glyphs, want, "{locale}");
     }
 }
 

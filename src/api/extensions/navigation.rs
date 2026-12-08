@@ -221,8 +221,8 @@ fn heading_id(map: &Map<String, Value>) -> Option<String> {
 pub struct ExternalLinksOptions {
     /// The target of generated links.
     pub target: String,
-    /// Link relation tokens added to the output.
-    pub rel: String,
+    /// The `rel` tokens of each external link; default `noopener` and `noreferrer`.
+    pub rel: Vec<String>,
     /// Whether generated links carry `nofollow`.
     pub nofollow: bool,
 }
@@ -230,7 +230,7 @@ impl Default for ExternalLinksOptions {
     fn default() -> Self {
         Self {
             target: "_blank".into(),
-            rel: "noopener noreferrer".into(),
+            rel: vec!["noopener".into(), "noreferrer".into()],
             nofollow: false,
         }
     }
@@ -253,7 +253,7 @@ impl DocumentTransform for ExternalLinks {
                     return None;
                 }
                 let target = self.0.target.clone();
-                let mut rel = self.0.rel.clone();
+                let mut rel = self.0.rel.join(" ");
                 if self.0.nofollow && !rel.split_whitespace().any(|s| s == "nofollow") {
                     if !rel.is_empty() {
                         rel.push(' ');
@@ -830,9 +830,14 @@ impl EngineTransform for TocPlacement {
     }
 }
 
+/// The options of [`toc_placement`]; it takes none yet.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct TocPlacementOptions {}
+
 /// Creates the `toc_placement` extension bundle.
 #[must_use]
-pub fn toc_placement() -> Bundle {
+pub fn toc_placement(_options: TocPlacementOptions) -> Bundle {
     toc_bundle("carve.tocPlacement", TocPlacement, true)
 }
 

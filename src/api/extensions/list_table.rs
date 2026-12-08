@@ -564,9 +564,14 @@ impl JsonRenderer for ListTable {
     }
 }
 
+/// The options of [`list_table`]; it takes none yet.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct ListTableOptions {}
+
 /// `::: list-table` with its renderer, in both channels.
 #[must_use]
-pub fn list_table() -> Bundle {
+pub fn list_table(_options: ListTableOptions) -> Bundle {
     Bundle {
         extensions: vec![Extension {
             trusted_raw: true,

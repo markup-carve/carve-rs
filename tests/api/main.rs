@@ -16,6 +16,7 @@ mod ast_schema;
 #[path = "../support/common.rs"]
 mod common;
 mod error_table_7850;
+mod extension_factories_5626;
 #[path = "../support/holds.rs"]
 mod holds;
 mod import_entry_5629;

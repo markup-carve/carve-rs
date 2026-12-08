@@ -22,8 +22,42 @@ pub enum CodeGroupMode {
     Aria,
 }
 
-/// Replaces the core code block HTML of a panel: code and language in.
-pub type Highlighter = Arc<dyn Fn(&str, Option<&str>) -> String + Send + Sync>;
+/// What a [`Highlighter`] is called with.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct HighlightRequest<'a> {
+    /// The code of the panel, without its final line feeds.
+    pub code: &'a str,
+    /// The language word of the fence, when it has one.
+    pub language: Option<&'a str>,
+}
+
+/// Replaces the core code block HTML of a code group panel; `None` keeps
+/// the core code block.
+#[derive(Clone)]
+pub struct Highlighter(Arc<HighlightFn>);
+
+/// The host function of a [`Highlighter`].
+pub type HighlightFn = dyn Fn(&HighlightRequest<'_>) -> Option<String> + Send + Sync;
+
+impl Highlighter {
+    /// The highlighter of a host function.
+    pub fn new(
+        call: impl Fn(&HighlightRequest<'_>) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(call))
+    }
+
+    pub(crate) fn call(&self, request: &HighlightRequest<'_>) -> Option<String> {
+        (self.0)(request)
+    }
+}
+
+impl std::fmt::Debug for Highlighter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Highlighter(..)")
+    }
+}
 
 /// The options of [`code_group`].
 #[derive(Clone, Default)]
@@ -244,10 +278,13 @@ impl Look {
                 .get("value")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            return Ok(h(
-                value.trim_end_matches('\n'),
-                panel.block.get("syntax").and_then(Value::as_str),
-            ));
+            let request = HighlightRequest {
+                code: value.trim_end_matches('\n'),
+                language: panel.block.get("syntax").and_then(Value::as_str),
+            };
+            if let Some(html) = h.call(&request) {
+                return Ok(html);
+            }
         }
         cx.render_block(&without_selected(panel.node))
     }

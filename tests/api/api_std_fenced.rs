@@ -5,12 +5,11 @@
 #![allow(clippy::format_in_format_args)] // expected HTML is assembled from parts
 
 use carve::api::extensions::{
-    self, Bundle, CodeGroupMode, CodeGroupOptions, FencedRenderOptions, MathBlockOptions,
-    PresetBuilders, PresetOptions, Tag,
+    self, Bundle, CodeGroupMode, CodeGroupOptions, DiagramBuilder, FencedRenderOptions,
+    Highlighter, MathBlockOptions, MathBuilder, PresetBuilders, PresetOptions, Tag,
 };
 use carve::api::{self, Carve, Mode, Options, WriteOptions};
 use serde_json::Value;
-use std::sync::Arc;
 
 fn host(bundle: Bundle) -> Carve {
     let mut carve = Carve::new();
@@ -339,8 +338,8 @@ fn c2_x_052_static_mode_with_a_build_writes_its_output() {
     let built = || {
         extensions::mermaid({
             let mut value = preset();
-            value.build = Some(Arc::new(|s: &str| {
-                format!(r#"<svg data-n="{}"></svg>"#, s.len())
+            value.build = Some(DiagramBuilder::new(|r| {
+                Ok(format!(r#"<svg data-n="{}"></svg>"#, r.source.len()))
             }));
             value
         })
@@ -360,7 +359,7 @@ fn presets_pass_each_build_to_its_preset_only() {
     let bundle = || {
         extensions::presets({
             let mut value = PresetBuilders::default();
-            value.chart = Some(Arc::new(|_: &str| r#"<img alt="c">"#.to_string()));
+            value.chart = Some(DiagramBuilder::new(|_| Ok(r#"<img alt="c">"#.to_string())));
             value
         })
     };
@@ -424,11 +423,12 @@ fn math_block_keeps_the_author_attributes_after_its_classes() {
 fn math_block_static_mode() {
     let built = extensions::math_block({
         let mut value = MathBlockOptions::default();
-        value.build = Some(Arc::new(|tex: &str, display: bool| {
-            format!(
-                r#"<math display="{}">{tex}</math>"#,
-                if display { "block" } else { "inline" }
-            )
+        value.build = Some(MathBuilder::new(|r| {
+            Ok(format!(
+                r#"<math display="{}">{}</math>"#,
+                if r.display { "block" } else { "inline" },
+                r.tex
+            ))
         }));
         value
     });
@@ -567,9 +567,9 @@ fn code_group_numbers_groups_and_avoids_authored_ids() {
 fn code_group_highlighter() {
     let lit = {
         let mut value = CodeGroupOptions::default();
-        value.highlighter = Some(Arc::new(|code: &str, lang: Option<&str>| {
-            let l = lang.unwrap_or("none");
-            format!("<x-{l}>{code}</x-{l}>")
+        value.highlighter = Some(Highlighter::new(|r| {
+            let l = r.language.unwrap_or("none");
+            Some(format!("<x-{l}>{}</x-{l}>", r.code))
         }));
         value
     };
@@ -620,7 +620,10 @@ fn code_group_fallback_and_write_back() {
 const SAMPLE: &str = "```js\nlet a = 1 <1>\nlet b = 2 <2>\n```\n<1> First\n<2> Second *b*\n";
 
 fn callouts(source: &str) -> String {
-    html(source, extensions::code_callouts())
+    html(
+        source,
+        extensions::code_callouts(extensions::CodeCalloutsOptions::default()),
+    )
 }
 
 #[test]
@@ -679,7 +682,11 @@ fn callouts_work_inside_containers() {
 #[test]
 fn callouts_static_mode_equals_interactive() {
     assert_eq!(
-        html_in(SAMPLE, extensions::code_callouts(), Mode::Static),
+        html_in(
+            SAMPLE,
+            extensions::code_callouts(extensions::CodeCalloutsOptions::default()),
+            Mode::Static
+        ),
         callouts(SAMPLE)
     );
 }
@@ -688,7 +695,11 @@ fn callouts_static_mode_equals_interactive() {
 fn callouts_are_inert_unregistered_and_without_renderers() {
     assert!(core(SAMPLE).contains("<p>&lt;1&gt; First"));
     assert_eq!(
-        html(SAMPLE, extensions::code_callouts().without_renderers()),
+        html(
+            SAMPLE,
+            extensions::code_callouts(extensions::CodeCalloutsOptions::default())
+                .without_renderers()
+        ),
         core(SAMPLE)
     );
 }
@@ -699,7 +710,7 @@ fn the_group_composes() {
         extensions::presets(PresetBuilders::default()),
         math(),
         group(CodeGroupOptions::default()),
-        extensions::code_callouts(),
+        extensions::code_callouts(extensions::CodeCalloutsOptions::default()),
     ]);
     let src = format!("```mermaid\nA <1>\n```\n\n{GROUP}\n```math\nx\n```\n");
     let out = html(&src, all);
@@ -718,7 +729,7 @@ fn the_group_composes() {
 fn a_code_group_keeps_a_panel_with_callouts_and_its_selection() {
     let all = Bundle::merge([
         group(CodeGroupOptions::default()),
-        extensions::code_callouts(),
+        extensions::code_callouts(extensions::CodeCalloutsOptions::default()),
     ]);
     let out = html(
         "::: code-group\n```js\na\n```\n\n{selected}\n```sh\nb <1>\n```\n:::\n",
@@ -826,7 +837,7 @@ fn static_fallback_and_build_output_keep_the_quoted_title() {
     );
     let built = extensions::mermaid({
         let mut value = preset();
-        value.build = Some(Arc::new(|_: &str| "<svg></svg>".to_string()));
+        value.build = Some(DiagramBuilder::new(|_| Ok("<svg></svg>".to_string())));
         value
     });
     assert_eq!(

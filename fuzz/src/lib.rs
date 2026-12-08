@@ -97,10 +97,10 @@ pub fn extension_host(renderers: bool) -> carve::api::Carve {
         );
     }
     for bundle in [
-        extensions::glossary(),
-        extensions::list_table(),
-        extensions::code_callouts(),
-        extensions::semantic_span(),
+        extensions::glossary(extensions::GlossaryOptions::default()),
+        extensions::list_table(extensions::ListTableOptions::default()),
+        extensions::code_callouts(extensions::CodeCalloutsOptions::default()),
+        extensions::semantic_span(extensions::SemanticSpanOptions::default()),
     ] {
         let _ = carve.register(bundle);
     }

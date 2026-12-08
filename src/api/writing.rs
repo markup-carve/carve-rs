@@ -74,18 +74,11 @@ impl Carve {
         &self,
         opts: &'o crate::export::ExportOptions,
     ) -> std::borrow::Cow<'o, crate::export::ExportOptions> {
-        let quotes = opts.quote_glyphs.is_none() && self.host.quotes.is_some();
-        let apostrophe = opts.apostrophe.is_none() && self.host.apostrophe.is_some();
-        if !quotes && !apostrophe {
+        if opts.quote_glyphs.is_some() || self.host.quotes.is_none() {
             return std::borrow::Cow::Borrowed(opts);
         }
         let mut owned = opts.clone();
-        if quotes {
-            owned.quote_glyphs.clone_from(&self.host.quotes);
-        }
-        if apostrophe {
-            owned.apostrophe.clone_from(&self.host.apostrophe);
-        }
+        owned.quote_glyphs.clone_from(&self.host.quotes);
         std::borrow::Cow::Owned(owned)
     }
 

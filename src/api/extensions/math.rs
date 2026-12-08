@@ -9,9 +9,42 @@ use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// Server-side math for static mode: TeX and whether it is display math in,
-/// `MathML` or HTML out.
-pub type MathBuilder = Arc<dyn Fn(&str, bool) -> String + Send + Sync>;
+/// What a [`MathBuilder`] is called with.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct MathRequest<'a> {
+    /// The TeX source.
+    pub tex: &'a str,
+    /// Whether it is display math.
+    pub display: bool,
+}
+
+/// Server-side math for static mode: TeX in, `MathML` or HTML out. An error
+/// writes the fallback with `extension-renderer-failed` (C2-X-050).
+#[derive(Clone)]
+pub struct MathBuilder(Arc<MathFn>);
+
+/// The host function of a [`MathBuilder`].
+pub type MathFn = dyn Fn(&MathRequest<'_>) -> Result<String, Error> + Send + Sync;
+
+impl MathBuilder {
+    /// The builder of a host function.
+    pub fn new(
+        call: impl Fn(&MathRequest<'_>) -> Result<String, Error> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(call))
+    }
+
+    pub(crate) fn call(&self, request: &MathRequest<'_>) -> Result<String, Error> {
+        (self.0)(request)
+    }
+}
+
+impl std::fmt::Debug for MathBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MathBuilder(..)")
+    }
+}
 
 /// The options of [`math_block`].
 #[derive(Clone, Default)]
@@ -79,11 +112,11 @@ struct BuildTime(MathBuilder);
 
 impl JsonRenderer for BuildTime {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        Ok(format!(
-            "{}{}</div>",
-            open(node, cx),
-            (self.0)(fence_source(payload_text(node)), true)
-        ))
+        let built = self.0.call(&MathRequest {
+            tex: fence_source(payload_text(node)),
+            display: true,
+        })?;
+        Ok(format!("{}{built}</div>", open(node, cx)))
     }
 
     fn render_typed(
@@ -92,11 +125,11 @@ impl JsonRenderer for BuildTime {
         cx: &RenderContext<'_>,
     ) -> Option<Result<String, Error>> {
         let node = typed(node)?;
-        Some(Ok(format!(
-            "{}{}</div>",
-            typed_open(node, cx),
-            (self.0)(fence_source(typed_payload(node)), true)
-        )))
+        let built = self.0.call(&MathRequest {
+            tex: fence_source(typed_payload(node)),
+            display: true,
+        });
+        Some(built.map(|built| format!("{}{built}</div>", typed_open(node, cx))))
     }
 }
 

@@ -160,7 +160,7 @@ fn register_standard_extensions(
             ("carve.spoiler" | "carve.spoilerBlock", _) if spoiler_enabled => Ok(()),
             ("carve.spoiler" | "carve.spoilerBlock", _) => {
                 spoiler_enabled = true;
-                let bundle = api::extensions::spoiler();
+                let bundle = api::extensions::spoiler(api::extensions::SpoilerOptions::default());
                 host.register(if render {
                     bundle
                 } else {
@@ -175,7 +175,7 @@ fn register_standard_extensions(
                 quote_options.locale = setting("locale")
                     .or_else(|| str_value(args, "quote-locale"))
                     .map(str::to_string);
-                host.register(api::extensions::smart_quotes(&quote_options))
+                host.register(api::extensions::smart_quotes(quote_options))
             }
             // An extension with no standard renderer (C2-X-058) keeps its fallback.
             _ if render => host

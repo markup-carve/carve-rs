@@ -3,7 +3,8 @@ use carve::api::{Carve, Options, extensions};
 
 fn html(source: &str) -> String {
     let mut host = Carve::new();
-    host.register(extensions::details()).unwrap();
+    host.register(extensions::details(extensions::DetailsOptions::default()))
+        .unwrap();
     host.render(source, &Options::default()).unwrap()
 }
 

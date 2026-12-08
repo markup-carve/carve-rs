@@ -34,7 +34,28 @@ pub fn check() {
         extensions::SmartQuotesOptions,
         extensions::SanitizeSvgOptions,
         extensions::WikilinksOptions,
+        extensions::CodeCalloutsOptions,
+        extensions::DetailsOptions,
+        extensions::SpoilerOptions,
+        extensions::GlossaryOptions,
+        extensions::ListTableOptions,
+        extensions::TocPlacementOptions,
+        extensions::SemanticSpanOptions,
+        extensions::InlineFootnotesToParenthesesOptions,
+        extensions::TabNormalizeOptions,
+        extensions::DefaultAttributesOptions,
     );
+    let _ = extensions::QuoteGlyphs::new("\u{201c}", "\u{201d}", "\u{2018}", "\u{2019}")
+        .with_apostrophe("'");
+    let _ = extensions::default_attributes(
+        extensions::DefaultAttributesOptions::default().with_attribute("table", "class", "t"),
+    );
+    let _ = extensions::tab_normalize(extensions::TabNormalizeOptions::default().with_width(4));
+    let _ = extensions::Highlighter::new(|r| Some(r.code.to_string()));
+    let _ = extensions::DiagramBuilder::new(|r| Ok(r.source.to_string()));
+    let _ = extensions::MathBuilder::new(|r| Ok(r.tex.to_string()));
+    let _ = extensions::UrlGenerator::new(|r| Some(r.page.to_string()));
+    let _ = extensions::CslItem::new(serde_json::json!({"id": "x"}));
     let mut render = api::Options::default();
     render.heading_shift = 1;
     let write = api::WriteOptions::default();

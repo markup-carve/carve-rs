@@ -17,7 +17,7 @@ fn straight_quotes() -> SmartQuotesOptions {
 
 fn host() -> Carve {
     let mut host = Carve::new();
-    host.register(extensions::smart_quotes(&straight_quotes()))
+    host.register(extensions::smart_quotes(straight_quotes()))
         .unwrap();
     host
 }
@@ -45,7 +45,7 @@ fn custom_quote_glyph_reaches_each_text_export() {
     let expected = "He said \"hi\"… a–b\n";
     let options = {
         let mut value = ExportOptions::default();
-        value.quote_glyphs = Some(["\"".into(), "\"".into(), "'".into(), "'".into()]);
+        value.quote_glyphs = Some(extensions::QuoteGlyphs::new("\"", "\"", "'", "'"));
         value
     };
     for target in [
@@ -81,7 +81,7 @@ fn turning_smart_typography_off_keeps_cross_references_with_their_headings() {
     let options = {
         let mut value = ExportOptions::default();
         value.smart_typography = false;
-        value.quote_glyphs = Some(["\"".into(), "\"".into(), "'".into(), "'".into()]);
+        value.quote_glyphs = Some(extensions::QuoteGlyphs::new("\"", "\"", "'", "'"));
         value
     };
     let html = host()
@@ -115,7 +115,7 @@ fn custom_quotes_precede_owned_heading_transforms_on_both_render_paths() {
         ))
         .unwrap();
     renderer
-        .register(extensions::smart_quotes(&{
+        .register(extensions::smart_quotes({
             let mut value = SmartQuotesOptions::default();
             value.locale = Some("de".into());
             value
@@ -215,7 +215,7 @@ fn locale_quotes_reach_heading_ids_with_and_without_transforms() {
     let expected = "<section id=\"「Q」\">\n  <h1>「Q」</h1>\n  <p>&lt;/#Q&gt;</p>\n</section>";
     for with_index in [false, true] {
         let mut host = Carve::new();
-        host.register(extensions::smart_quotes(&{
+        host.register(extensions::smart_quotes({
             let mut value = SmartQuotesOptions::default();
             value.locale = Some("ja".into());
             value

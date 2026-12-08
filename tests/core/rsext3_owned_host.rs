@@ -7,7 +7,7 @@ fn host() -> Carve {
         extensions::presets(extensions::PresetBuilders::default()),
         extensions::math_block(extensions::MathBlockOptions::default()),
         extensions::code_group(extensions::CodeGroupOptions::default()),
-        extensions::code_callouts(),
+        extensions::code_callouts(extensions::CodeCalloutsOptions::default()),
     ]))
     .unwrap();
     host

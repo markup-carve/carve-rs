@@ -342,9 +342,36 @@ The same call enables the other standard extensions:
 - `carve.listTable`: a `list-table` div whose body is a list of row lists as a `<table>`; `header-rows`, `header-cols`, `footer-rows`, `aligns`, `valigns` and `widths` on the div, `header-row`, `header`, `align` and `valign` on a cell, `<` and `^` cells join the cell to their left or above.
 - `carve.colorSwatch`: `:color[value]` as a swatch beside the value when the value is a hex color, an `rgb`/`hsl` function or a named color; `{contrast}` writes the value on its color instead. `color_swatch` takes the chip position, shape, `tint` and `reveal`.
 - `sanitize_svg` is no extension but the standalone sanitizer the 0.1 crate exported: it takes SVG source and `SanitizeSvgOptions` (`allow_style`, `allow_links`, `allow_animation`, `allow_external_images`, `url_policy`) and returns the sanitized SVG with `ok` false when the input is not one well-formed `<svg>` root. Its output bytes equal carve-php `SvgSanitizer`.
-- `carve.tabNormalize` (tabs in code as two spaces; `tab_normalize(width)` for another width) and `carve.inlineFootnotesToParentheses`: document transforms of the render view. `default_attributes` adds attributes per node type under the authored ones and has no JSON form.
+- `carve.tabNormalize` (tabs in code as two spaces; `TabNormalizeOptions::with_width` for another width) and `carve.inlineFootnotesToParentheses`: document transforms of the render view. `default_attributes` adds attributes per node type under the authored ones and has no JSON form.
 
-These come from `api::extensions`, the matcher surface of C2-X-005 to C2-X-031 with the ported carve-js standard extensions. A factory returns a `Bundle` of extensions and matchers that `Carve::register` adds; the factories take the options the JSON form cannot carry, such as a build-time renderer for `static` mode (`build`), a highlighter or the `aria` mode of `code_group`. Without a build-time renderer, `static` mode writes the fallback code block (C2-X-052). Two matchers of one source name fail at registration (C2-X-014).
+These come from `api::extensions`, the matcher surface of C2-X-005 to C2-X-031 with the ported carve-js standard extensions. A factory returns a `Bundle` of extensions and matchers that `Carve::register` adds. Every factory takes one options struct by value (`code_callouts(CodeCalloutsOptions::default())`, `smart_quotes(SmartQuotesOptions::default())`), so an option added later is a new field, not a new function. The options carry what the JSON form cannot, such as a build-time renderer for `static` mode (`build`), a highlighter or the `aria` mode of `code_group`. Without a build-time renderer, `static` mode writes the fallback code block (C2-X-052). Two matchers of one source name fail at registration (C2-X-014).
+
+The host callbacks take one request struct. `Highlighter` and `UrlGenerator` return `Option<String>`, where `None` keeps the standard output; `DiagramBuilder` and `MathBuilder` return `Result<String, Error>`, where an error writes the fallback code block and reports `extension-renderer-failed` (C2-X-050).
+
+```rust
+use carve::api::extensions::{self, DiagramBuilder, MathBlockOptions, MathBuilder, PresetOptions};
+use carve::api::{Carve, Error, Mode, Options};
+
+let mut carve = Carve::new();
+carve.register(extensions::math_block({
+    let mut options = MathBlockOptions::default();
+    options.build = Some(MathBuilder::new(|r| Ok(format!("<math>{}</math>", r.tex))));
+    options
+}))?;
+carve.register(extensions::mermaid({
+    let mut options = PresetOptions::default();
+    options.build = Some(DiagramBuilder::new(|_| Err(Error::option("build", "no renderer"))));
+    options
+}))?;
+let mut options = Options::default();
+options.mode = Mode::Static;
+let out = carve.render_with_diagnostics("```math\nx\n```\n\n```mermaid\nA\n```\n", &options)?;
+assert!(out.html.starts_with(r#"<div class="math display" role="math"><math>x</math></div>"#));
+assert!(out.html.ends_with(r#"<pre><code class="language-mermaid">A
+</code></pre>"#));
+assert_eq!(out.diagnostics[0].code, "extension-renderer-failed");
+# Ok::<(), carve::api::Error>(())
+```
 
 ```rust
 use carve::api::{Carve, Options, extensions};

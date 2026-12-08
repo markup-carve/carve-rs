@@ -8,7 +8,11 @@ use std::fmt::Write as _;
 
 fn html(source: &str) -> String {
     let mut carve = Carve::new();
-    carve.register(extensions::list_table()).unwrap();
+    carve
+        .register(extensions::list_table(
+            extensions::ListTableOptions::default(),
+        ))
+        .unwrap();
     carve.render(source, &Options::default()).unwrap()
 }
 

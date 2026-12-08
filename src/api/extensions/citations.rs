@@ -44,8 +44,35 @@ impl CitationMode {
 pub struct CitationsOptions {
     /// The output mode selected by this extension.
     pub mode: CitationMode,
-    /// Bibliography entries used to resolve citations.
-    pub bibliography: Option<Vec<Value>>,
+    /// An external CSL-JSON pool: keys resolve against the document's
+    /// entries first, then this pool. When given, even empty, each use gets
+    /// an id and each listed entry links back to its uses.
+    pub bibliography: Option<Vec<CslItem>>,
+}
+
+/// One CSL-JSON entry of [`CitationsOptions::bibliography`]; the formatter
+/// reads `id`, `author`, `issued` and `title` and ignores other fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CslItem(Value);
+
+impl CslItem {
+    /// The entry of a CSL-JSON object.
+    #[must_use]
+    pub const fn new(value: Value) -> Self {
+        Self(value)
+    }
+
+    /// The CSL-JSON value.
+    #[must_use]
+    pub const fn value(&self) -> &Value {
+        &self.0
+    }
+}
+
+impl From<Value> for CslItem {
+    fn from(value: Value) -> Self {
+        Self(value)
+    }
 }
 
 struct Entry {
@@ -202,7 +229,10 @@ fn csl_entry(csl: &Value) -> Entry {
 
 /// C2-X-058: the entries, and the keys each directive lists, in walk order.
 /// A duplicate key resolves to its last definition and has one list item.
-fn collect_entries(doc: &mut Value, pool: &[Value]) -> (HashMap<String, Entry>, Vec<Vec<String>>) {
+fn collect_entries(
+    doc: &mut Value,
+    pool: &[CslItem],
+) -> (HashMap<String, Entry>, Vec<Vec<String>>) {
     let mut entries = HashMap::new();
     let mut directives = Vec::new();
     app::walk(doc, &mut |node| {
@@ -219,7 +249,7 @@ fn collect_entries(doc: &mut Value, pool: &[Value]) -> (HashMap<String, Entry>, 
         directives.push(keys);
         false
     });
-    for item in pool {
+    for item in pool.iter().map(CslItem::value) {
         if let Some(id) = item.get("id").and_then(Value::as_str) {
             entries
                 .entry(id.to_string())

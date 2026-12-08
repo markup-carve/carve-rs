@@ -6,7 +6,11 @@ use carve::export::{self, ExportOptions};
 
 fn markdown(source: &str) -> String {
     let mut carve = Carve::new();
-    carve.register(extensions::list_table()).unwrap();
+    carve
+        .register(extensions::list_table(
+            extensions::ListTableOptions::default(),
+        ))
+        .unwrap();
     let tree = carve.parse(source, &Options::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()

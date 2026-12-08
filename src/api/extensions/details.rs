@@ -146,9 +146,14 @@ impl JsonRenderer for Details {
     }
 }
 
+/// The options of [`details`]; it takes none yet.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct DetailsOptions {}
+
 /// `::: details "Title"` as a native disclosure; static mode writes it expanded.
 #[must_use]
-pub fn details() -> Bundle {
+pub fn details(_options: DetailsOptions) -> Bundle {
     Bundle {
         extensions: vec![Extension {
             trusted_raw: true,
@@ -213,10 +218,15 @@ impl JsonRenderer for SpoilerBlock {
     }
 }
 
+/// The options of [`spoiler`]; it takes none yet.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct SpoilerOptions {}
+
 /// `:spoiler[text]` and `::: spoiler "Title"`: hidden by the host
 /// stylesheet or a disclosure, revealed in static mode.
 #[must_use]
-pub fn spoiler() -> Bundle {
+pub fn spoiler(_options: SpoilerOptions) -> Bundle {
     Bundle {
         extensions: vec![
             Extension {
@@ -265,7 +275,7 @@ pub(super) fn spoiler_block() -> Bundle {
 }
 
 fn spoiler_part(name: &str) -> Bundle {
-    let mut bundle = spoiler();
+    let mut bundle = spoiler(SpoilerOptions::default());
     bundle.extensions.retain(|ext| ext.declaration.name == name);
     bundle.matchers.retain(|matcher| matcher.extension == name);
     bundle

@@ -9,7 +9,7 @@ const NAV: &str = "<nav class=\"toc\" aria-label=\"Table of contents\">";
 const FIRST: &str = "<li><a href=\"#Heading-number-0-with-length\">";
 
 fn host(renderers: bool) -> Carve {
-    let mut bundle = extensions::toc_placement();
+    let mut bundle = extensions::toc_placement(extensions::TocPlacementOptions::default());
     if !renderers {
         bundle = bundle.without_renderers();
     }

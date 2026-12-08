@@ -38,11 +38,9 @@ use std::collections::HashMap;
 pub struct ExportOptions {
     /// Writes the glyph of smart punctuation (the default), or the characters as typed when false.
     pub smart_typography: bool,
-    /// The quote glyphs of a registered `carve.smartQuotes`, when supplied:
-    /// open and close double, then open and close single quote.
-    pub quote_glyphs: Option<[String; 4]>,
-    /// The apostrophe glyph while `quote_glyphs` is set; `’` when not given (C2-I-105).
-    pub apostrophe: Option<String>,
+    /// The quote glyphs of smart punctuation; `None` takes those of the
+    /// host's `carve.smartQuotes`, else the glyph of the tree (C2-X-075).
+    pub quote_glyphs: Option<crate::api::extensions::QuoteGlyphs>,
     /// Refuses with [`Error::Export`] instead of returning a result that lost something.
     pub strict_losses: bool,
     /// The schemes a link or an image may use; a denied destination is written empty and reported.
@@ -74,7 +72,6 @@ impl Default for ExportOptions {
         Self {
             smart_typography: true,
             quote_glyphs: None,
-            apostrophe: None,
             strict_losses: false,
             url_policy: UrlPolicy::default(),
             heading_shift: None,
@@ -91,10 +88,9 @@ impl Default for ExportOptions {
 impl ExportOptions {
     /// The quote glyphs with the apostrophe resolved.
     pub(crate) fn glyphs(&self) -> Option<crate::resolve::plain::QuoteGlyphs> {
-        crate::resolve::plain::with_apostrophe(
-            self.quote_glyphs.as_ref(),
-            self.apostrophe.as_deref(),
-        )
+        self.quote_glyphs
+            .as_ref()
+            .map(crate::api::extensions::QuoteGlyphs::row)
     }
 
     /// The export options of the render options the command line and the
@@ -105,7 +101,6 @@ impl ExportOptions {
         Self {
             smart_typography: opts.smart_typography,
             quote_glyphs: None,
-            apostrophe: None,
             strict_losses: opts.strict_losses,
             url_policy: opts.url_policy.clone(),
             heading_shift: (opts.heading_shift != 0).then_some(opts.heading_shift),
