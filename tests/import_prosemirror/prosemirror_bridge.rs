@@ -8,10 +8,9 @@
 use std::sync::Arc;
 
 use carve::api::prosemirror::{
-    Mapping, MappingEntry, Position, ProseMirrorError, ProseMirrorOptions, carve_type_for,
-    from_prosemirror, from_prosemirror_value, from_prosemirror_with_report, prosemirror_names,
-    prosemirror_to_carve, prosemirror_to_carve_with, prosemirror_tree_value, to_prosemirror,
-    to_prosemirror_with,
+    Callback, Mapping, Position, ProseMirrorDoc, ProseMirrorError, ProseMirrorImport,
+    ProseMirrorInput, ProseMirrorOptions, carve_type_for, from_prosemirror,
+    from_prosemirror_unchecked, prosemirror_names, to_prosemirror,
 };
 use carve::api::{self, EncodeOptions, Options, UrlPolicy, WriteOptions};
 use serde_json::{Value, json};
@@ -81,8 +80,47 @@ fn parse(source: &str) -> api::Tree {
     api::parse(source, &Options::default()).expect("parse")
 }
 
+fn render(tree: &api::Tree) -> Result<ProseMirrorDoc, ProseMirrorError> {
+    to_prosemirror(&api::Carve::new(), tree, &ProseMirrorOptions::default())
+}
+
+fn render_with(
+    tree: &api::Tree,
+    options: &ProseMirrorOptions,
+) -> Result<ProseMirrorDoc, ProseMirrorError> {
+    to_prosemirror(&api::Carve::new(), tree, options)
+}
+
+fn save_report<'a>(
+    doc: impl Into<ProseMirrorInput<'a>>,
+    options: &ProseMirrorOptions,
+) -> Result<ProseMirrorImport, ProseMirrorError> {
+    from_prosemirror(&api::Carve::new(), doc, options)
+}
+
+fn save<'a>(doc: impl Into<ProseMirrorInput<'a>>) -> Result<api::Tree, ProseMirrorError> {
+    Ok(save_report(doc, &ProseMirrorOptions::default())?.tree)
+}
+
+fn save_value<'a>(
+    doc: impl Into<ProseMirrorInput<'a>>,
+    options: &ProseMirrorOptions,
+) -> Result<Value, ProseMirrorError> {
+    from_prosemirror_unchecked(&api::Carve::new(), doc, options)
+}
+
+/// The canonical source of a saved document.
+fn save_source<'a>(
+    doc: impl Into<ProseMirrorInput<'a>>,
+    options: &ProseMirrorOptions,
+) -> Result<String, ProseMirrorError> {
+    let carve = api::Carve::new();
+    let saved = from_prosemirror(&carve, doc, options)?;
+    Ok(carve.write(&saved.tree, &WriteOptions::default())?)
+}
+
 fn convert(doc: &Value) -> String {
-    prosemirror_to_carve(&doc.to_string(), &WriteOptions::default()).expect("convert")
+    save_source(doc, &ProseMirrorOptions::default()).expect("convert")
 }
 
 fn write(tree: &api::Tree) -> String {
@@ -95,15 +133,15 @@ fn write(tree: &api::Tree) -> String {
 /// writer gives for the parsed tree.
 fn assert_round_trip(id: &str, source: &str) {
     let tree = parse(source);
-    let doc = to_prosemirror(&tree).unwrap_or_else(|e| panic!("{id}: render: {e}"));
-    let back = from_prosemirror(&doc.json).unwrap_or_else(|e| panic!("{id}: save: {e}"));
+    let doc = render(&tree).unwrap_or_else(|e| panic!("{id}: render: {e}"));
+    let back = save(&doc.json()).unwrap_or_else(|e| panic!("{id}: save: {e}"));
     assert_eq!(
         without_positions(&back),
         without_positions(&tree),
         "{id}: tree\n{source}"
     );
     assert_eq!(
-        prosemirror_to_carve(&doc.json, &WriteOptions::default()).ok(),
+        save_source(&doc.json(), &ProseMirrorOptions::default()).ok(),
         api::Carve::new()
             .write(&tree, &WriteOptions::default())
             .ok(),
@@ -197,7 +235,7 @@ fn the_bridge_agrees_with_carve_php() {
     assert!(rows.len() > 150);
     for row in rows {
         let source = row["carve"].as_str().expect("carve");
-        let doc = to_prosemirror(&parse(source)).expect("render");
+        let doc = render(&parse(source)).expect("render");
         assert_eq!(doc.doc, row["pm"], "{source}");
         assert_eq!(json!(doc.blanked), row["blanked"], "{source}");
         assert_eq!(
@@ -214,7 +252,7 @@ fn a_tree_loads_as_the_kit_loads_it() {
         .as_array()
         .expect("loaded")
     {
-        let doc = to_prosemirror(&tree_of(&case["tree"])).expect("render");
+        let doc = render(&tree_of(&case["tree"])).expect("render");
         assert_eq!(doc.doc, case["pm"], "{}", case["id"]);
     }
 }
@@ -225,8 +263,7 @@ fn a_loaded_document_saves_as_the_kit_saves_it() {
         .as_array()
         .expect("loaded")
     {
-        let tree =
-            prosemirror_tree_value(&case["pm"], &ProseMirrorOptions::default()).expect("save");
+        let tree = save_value(&case["pm"], &ProseMirrorOptions::default()).expect("save");
         assert_eq!(tree, case["back"], "{}", case["id"]);
         assert_eq!(
             without_positions(&tree_of(&tree)),
@@ -241,8 +278,7 @@ fn an_editor_document_saves_as_the_kit_saves_it() {
         .as_array()
         .expect("edited")
     {
-        let tree =
-            prosemirror_tree_value(&case["pm"], &ProseMirrorOptions::default()).expect("save");
+        let tree = save_value(&case["pm"], &ProseMirrorOptions::default()).expect("save");
         assert_eq!(tree, case["tree"], "{}", case["name"]);
     }
 }
@@ -258,16 +294,16 @@ fn a_mapped_document_saves_and_loads_as_the_kit_does() {
             value.mapping = Mapping::from_json(&case["mapping"]).expect("mapping");
             value
         };
-        let saved = from_prosemirror_value(&case["doc"], &options).expect("save");
+        let saved = save_report(&case["doc"], &options).expect("save");
         assert_eq!(
-            prosemirror_tree_value(&case["doc"], &options).expect("save"),
+            save_value(&case["doc"], &options).expect("save"),
             case["saved"],
             "{}",
             case["name"]
         );
         assert_eq!(json!(saved.pointers), case["pointers"], "{}", case["name"]);
         if let Some(tree) = case.get("tree") {
-            let doc = to_prosemirror_with(&tree_of(tree), &options).expect("render");
+            let doc = render_with(&tree_of(tree), &options).expect("render");
             assert_eq!(doc.doc, case["pm"], "{}", case["name"]);
         }
     }
@@ -293,22 +329,23 @@ fn an_editor_document_gets_the_carve_defaults() {
 #[test]
 fn a_node_with_no_carve_node_is_an_error() {
     let doc = json!({"type": "doc", "content": [{"type": "mention", "attrs": {"id": "7"}}]});
-    let error = from_prosemirror(&doc.to_string()).expect_err("unmapped");
+    let error = save(&doc.to_string()).expect_err("unmapped");
     assert_eq!(
         error,
-        ProseMirrorError::Invalid(
-            "ProseMirrorToCarve: no Carve node for the ProseMirror node \"mention\"".into()
+        ProseMirrorError::document(
+            "/content/0",
+            "ProseMirrorToCarve: no Carve node for the ProseMirror node \"mention\""
         )
     );
     let mark = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
         {"type": "text", "text": "x", "marks": [{"type": "textStyle"}]}]}]});
     assert!(matches!(
-        from_prosemirror(&mark.to_string()),
-        Err(ProseMirrorError::Invalid(_))
+        save(&mark.to_string()),
+        Err(ProseMirrorError::Document { .. })
     ));
     assert!(matches!(
-        from_prosemirror("{\"type\":\"paragraph\"}"),
-        Err(ProseMirrorError::Invalid(_))
+        save("{\"type\":\"paragraph\"}"),
+        Err(ProseMirrorError::Document { .. })
     ));
 }
 
@@ -320,7 +357,7 @@ fn a_denied_destination_is_blanked_in_the_editor() {
         value
     };
     let tree = parse("[ok](https://a.example) [no](javascript:alert(1)) ![i](data:x)");
-    let doc = to_prosemirror_with(&tree, &options).expect("render");
+    let doc = render_with(&tree, &options).expect("render");
     assert_eq!(doc.blanked, ["javascript:alert(1)", "data:x"]);
     let content = &doc.doc["content"][0]["content"];
     let no = content
@@ -342,7 +379,7 @@ fn a_denied_destination_is_blanked_in_the_editor() {
         .expect("image");
     assert_eq!(image["attrs"]["src"], Value::Null);
     assert_eq!(image["attrs"]["carve"]["src"], "data:x");
-    let back = from_prosemirror(&doc.json).expect("save");
+    let back = save(&doc.json()).expect("save");
     assert_eq!(without_positions(&back), without_positions(&tree));
 }
 
@@ -385,13 +422,12 @@ fn a_mapping_entry_declares_a_host_node_and_mark() {
         {"type": "text", "text": "red", "marks": [{"type": "textStyle", "attrs": {"color": "#f00"}}]},
     ]);
     let doc = json!({"type": "doc", "content": [{"type": "paragraph", "content": content}]});
-    let source = prosemirror_to_carve_with(&doc.to_string(), &options, &WriteOptions::default())
-        .expect("convert");
+    let source = save_source(&doc, &options).expect("convert");
     assert_eq!(
         source,
         "Dear []{.placeholder name=first}, [red]{.text-style color=#f00}\n"
     );
-    let loaded = to_prosemirror_with(&parse(&source), &options).expect("render");
+    let loaded = render_with(&parse(&source), &options).expect("render");
     assert_eq!(loaded.doc["content"][0]["content"], content);
 }
 
@@ -427,14 +463,7 @@ fn callback_entries_convert_both_ways() {
         let mut value = ProseMirrorOptions::default();
         value.mapping = {
             let mut value = Mapping::default();
-            value.nodes = vec![(
-                "poll".into(),
-                MappingEntry::Callback {
-                    to_tree: Some(to_tree),
-                    from_tree: Some(from_tree),
-                    carve: false,
-                },
-            )];
+            value.nodes = vec![("poll".into(), Callback::new(to_tree, from_tree).into())];
             value.marks = Vec::new();
             value
         };
@@ -442,10 +471,9 @@ fn callback_entries_convert_both_ways() {
     };
     let doc = json!({"type": "doc", "content": [{"type": "poll", "content": [
         {"type": "paragraph", "content": [{"type": "text", "text": "Lunch?"}]}]}]});
-    let source = prosemirror_to_carve_with(&doc.to_string(), &options, &WriteOptions::default())
-        .expect("convert");
+    let source = save_source(&doc, &options).expect("convert");
     assert_eq!(source, "::: poll\nLunch?\n:::\n");
-    let loaded = to_prosemirror_with(&parse(&source), &options).expect("render");
+    let loaded = render_with(&parse(&source), &options).expect("render");
     assert_eq!(loaded.doc["content"][0]["type"], "poll");
     assert_eq!(
         loaded.doc["content"][0]["content"][0]["content"][0]["text"],
@@ -467,7 +495,7 @@ fn table(rows: &[Vec<Value>]) -> Value {
 
 /// The saved tree is the tree its own source parses to.
 fn saves_as_its_source_parses(doc: &Value) -> String {
-    let tree = from_prosemirror(&doc.to_string()).expect("save");
+    let tree = save(&doc.to_string()).expect("save");
     let source = write(&tree);
     let (mut p, t) = (without_positions(&parse(&source)), without_positions(&tree));
     // `stages` records the resolver's run on the parsed tree; an editor document has none.
@@ -510,8 +538,7 @@ fn stock_tiptap_cell_spans_save_as_counts_and_marks() {
         vec![cell("tableCell", "a", &json!({"colspan": 2, "rowspan": 2}))],
         vec![cell("tableCell", "b", &none), cell("tableCell", "c", &none)],
     ]);
-    let report = from_prosemirror_with_report(&doc.to_string(), &ProseMirrorOptions::default())
-        .expect("save");
+    let report = save_report(&doc.to_string(), &ProseMirrorOptions::default()).expect("save");
     assert_eq!(write(&report.tree), "| a | < |\n| b | c |\n");
     assert_eq!(report.ignored.len(), 1);
     assert_eq!(report.ignored[0].path, "/content/0/content/0/content/0");
@@ -584,7 +611,7 @@ fn a_leading_header_row_is_the_head() {
         vec![cell("tableHeader", "a", &none)],
         vec![cell("tableCell", "b", &none)],
     ]);
-    let tree = prosemirror_tree_value(&doc, &ProseMirrorOptions::default()).expect("save");
+    let tree = save_value(&doc, &ProseMirrorOptions::default()).expect("save");
     let sections: Vec<&Value> = tree["children"][0]["children"]
         .as_array()
         .expect("sections")
@@ -598,7 +625,7 @@ fn a_leading_header_row_is_the_head() {
 #[test]
 fn a_block_image_is_an_image_paragraph() {
     let image = json!({"type": "image", "attrs": {"src": "a.png", "alt": "A"}});
-    let tree = prosemirror_tree_value(
+    let tree = save_value(
         &json!({"type": "doc", "content": [image]}),
         &ProseMirrorOptions::default(),
     )
@@ -645,9 +672,9 @@ fn a_paragraph_with_an_image_saves_with_its_role() {
 
 #[test]
 fn an_edited_image_paragraph_loses_its_role() {
-    let mut doc = to_prosemirror(&parse("![a](a.png)\n")).expect("render").doc;
+    let mut doc = render(&parse("![a](a.png)\n")).expect("render").doc;
     doc["content"][0]["content"] = json!([{"type": "text", "text": "plain"}]);
-    let tree = from_prosemirror(&doc.to_string()).expect("save");
+    let tree = save(&doc.to_string()).expect("save");
     assert_eq!(write(&tree), "plain\n");
     assert!(
         without_positions(&tree)["children"][0]
@@ -669,8 +696,7 @@ fn attributes_the_save_does_not_read_are_reported() {
             {"type": "image", "attrs": {"src": "i.png", "alt": null, "title": null, "width": 120}},
         ],
     }]});
-    let report = from_prosemirror_with_report(&doc.to_string(), &ProseMirrorOptions::default())
-        .expect("save");
+    let report = save_report(&doc.to_string(), &ProseMirrorOptions::default()).expect("save");
     assert_eq!(write(&report.tree), "[{=x=}](https://a)![](i.png)\n");
     let ignored: Vec<(String, String, String, Value)> = report
         .ignored
@@ -678,7 +704,7 @@ fn attributes_the_save_does_not_read_are_reported() {
         .map(|i| {
             (
                 i.path.clone(),
-                i.type_.clone(),
+                i.node_type.clone(),
                 i.attribute.clone(),
                 i.value.clone(),
             )
@@ -713,10 +739,8 @@ fn attributes_the_save_does_not_read_are_reported() {
             ),
         ]
     );
-    let loaded =
-        to_prosemirror(&parse("|= a | b |\n| [x](https://a) | ![i](i.png) |\n")).expect("render");
-    let report =
-        from_prosemirror_with_report(&loaded.json, &ProseMirrorOptions::default()).expect("save");
+    let loaded = render(&parse("|= a | b |\n| [x](https://a) | ![i](i.png) |\n")).expect("render");
+    let report = save_report(&loaded.json(), &ProseMirrorOptions::default()).expect("save");
     assert!(report.ignored.is_empty(), "{:?}", report.ignored);
 }
 
@@ -727,8 +751,7 @@ fn findings_point_at_their_editor_nodes() {
         {"type": "paragraph", "content": [{"type": "text", "text": "a "}, {"type": "text", "text": "b", "marks": [{"type": "italic"}]}]},
         {"type": "heading", "attrs": {"level": 3}, "content": [{"type": "text", "text": "Too deep"}]},
     ]});
-    let report = from_prosemirror_with_report(&doc.to_string(), &ProseMirrorOptions::default())
-        .expect("save");
+    let report = save_report(&doc.to_string(), &ProseMirrorOptions::default()).expect("save");
     assert_eq!(report.pointer_for("/children/2"), Some("/content/2"));
     assert_eq!(
         report.pointer_for("/children/2/children/0"),
@@ -745,9 +768,8 @@ fn findings_point_at_their_editor_nodes() {
     assert_eq!(report.pointer_for(""), Some(""));
     assert_eq!(report.pointer_for("/children/9/children/0"), Some(""));
     assert_eq!(report.origins, [None, None, None]);
-    let loaded = to_prosemirror(&parse("# a\n\nb\n")).expect("render");
-    let saved =
-        from_prosemirror_with_report(&loaded.json, &ProseMirrorOptions::default()).expect("save");
+    let loaded = render(&parse("# a\n\nb\n")).expect("render");
+    let saved = save_report(&loaded.json(), &ProseMirrorOptions::default()).expect("save");
     assert_eq!(saved.origins, [Some(0), Some(1)]);
 }
 
@@ -760,16 +782,15 @@ fn code_blocks_keep_their_trailing_newlines() {
             json!([{"type": "text", "text": text}])
         };
         let doc = json!({"type": "doc", "content": [{"type": "codeBlock", "content": content}]});
-        let tree = prosemirror_tree_value(&doc, &ProseMirrorOptions::default()).expect("save");
+        let tree = save_value(&doc, &ProseMirrorOptions::default()).expect("save");
         assert_eq!(tree["children"][0]["value"], expected, "{text:?}");
     }
     for length in 1..=64usize {
         for newlines in 0..=3 {
             let value = "a".repeat(length) + &"\n".repeat(newlines);
             let tree = json!({"type": "document", "astVersion": "3.0", "children": [{"type": "code_block", "value": value}]});
-            let doc = to_prosemirror(&tree_of(&tree)).expect("render");
-            let back =
-                prosemirror_tree_value(&doc.doc, &ProseMirrorOptions::default()).expect("save");
+            let doc = render(&tree_of(&tree)).expect("render");
+            let back = save_value(&doc.doc, &ProseMirrorOptions::default()).expect("save");
             assert_eq!(
                 back["children"][0]["value"],
                 json!(value),

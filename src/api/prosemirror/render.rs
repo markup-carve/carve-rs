@@ -7,7 +7,10 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::kit::{self, array, carve_attr, carve_of, clean, fields, str_of, type_of, typed};
-use super::{Context, Mapping, MappingEntry, Position, ProseMirrorError, ProseMirrorOptions};
+use super::{
+    Callback, Context, Declared, Mapping, MappingEntry, Position, ProseMirrorError,
+    ProseMirrorOptions, sealed,
+};
 use crate::api::Tree;
 use crate::options::UrlPolicy;
 
@@ -20,7 +23,8 @@ pub(super) fn resolved_value(tree: &Tree) -> Result<Value> {
     let mut doc = tree.document().in_arena(&arena);
     crate::resolve_tree(&mut doc, &crate::Options::default(), &arena);
     let json = crate::owned_json(&doc.owned());
-    crate::api::deep_json(&json).map_err(|e| ProseMirrorError::Invalid(format!("tree JSON: {e}")))
+    crate::api::deep_json(&json)
+        .map_err(|e| ProseMirrorError::document("", format!("tree JSON: {e}")))
 }
 
 pub(super) struct Renderer {
@@ -42,8 +46,9 @@ impl Renderer {
 
     pub(super) fn render(mut self, tree: &Value) -> Result<(Value, Vec<String>)> {
         let Some(tree) = tree.as_object().filter(|t| type_of(t) == "document") else {
-            return Err(ProseMirrorError::Invalid(
-                "ProseMirrorRenderer expects a Carve document tree".into(),
+            return Err(ProseMirrorError::document(
+                "",
+                "ProseMirrorRenderer expects a Carve document tree",
             ));
         };
         let children = list(tree.get("children"));
@@ -139,7 +144,7 @@ impl Renderer {
         let mapping = Arc::clone(&self.mapping);
         for (name, entry) in &mapping.nodes {
             match entry {
-                MappingEntry::Callback { from_tree, .. } => {
+                MappingEntry::Callback(Callback { from_tree, .. }) => {
                     let Some(from_tree) = from_tree else { continue };
                     let mut ctx = Ctx {
                         renderer: self,
@@ -151,13 +156,8 @@ impl Renderer {
                         return Ok(Some(pm));
                     }
                 }
-                MappingEntry::Declared { content, .. } => {
-                    let want = if position == Position::Block {
-                        "div"
-                    } else {
-                        "span"
-                    };
-                    if !declared(entry, node, want, !content) {
+                MappingEntry::Declared(entry) => {
+                    if !declared(entry, node, position, !entry.content) {
                         continue;
                     }
                     let mut pm = typed(name);
@@ -186,7 +186,7 @@ impl Renderer {
         let mapping = Arc::clone(&self.mapping);
         for (name, entry) in &mapping.marks {
             match entry {
-                MappingEntry::Callback { from_tree, .. } => {
+                MappingEntry::Callback(Callback { from_tree, .. }) => {
                     let Some(from_tree) = from_tree else { continue };
                     let mut ctx = Ctx {
                         renderer: self,
@@ -198,8 +198,8 @@ impl Renderer {
                         return Ok(Some(mark));
                     }
                 }
-                MappingEntry::Declared { .. } => {
-                    if !declared(entry, node, "span", false) {
+                MappingEntry::Declared(entry) => {
+                    if !declared(entry, node, Position::Inline, false) {
                         continue;
                     }
                     let mut mark = typed(name);
@@ -740,6 +740,8 @@ struct Ctx<'r> {
     position: Position,
 }
 
+impl sealed::Sealed for Ctx<'_> {}
+
 impl Context for Ctx<'_> {
     fn position(&self) -> Position {
         self.position
@@ -889,15 +891,12 @@ fn bare_spans(node: &Node) -> bool {
 
 /// Whether `node` is exactly what a declared entry saves, so loading it as
 /// the host type loses nothing.
-pub(super) fn declared(entry: &MappingEntry, node: &Node, ty: &str, atom: bool) -> bool {
-    let MappingEntry::Declared {
+pub(super) fn declared(entry: &Declared, node: &Node, position: Position, atom: bool) -> bool {
+    let Declared {
         class, attributes, ..
-    } = entry
-    else {
-        return false;
-    };
-    if entry.declared_as() != Some(ty)
-        || node.get("type").and_then(Value::as_str) != Some(ty)
+    } = entry;
+    if entry.position != position
+        || node.get("type").and_then(Value::as_str) != Some(position.tree_type())
         || !fields(node, &["children", "attrs"]).is_empty()
     {
         return false;

@@ -61,11 +61,9 @@ pub fn check() {
     let _ = api::ImportFormat::Html;
     let _ = api::extension::Channel::Interactive;
     let _ = extensions::Form::Fence;
-    let _ = api::prosemirror::MappingEntry::Declared {
-        as_: "div".to_owned(),
-        class: "x".to_owned(),
-        attributes: Vec::new(),
-        content: true,
-        carve: false,
-    };
+    let mut declared =
+        api::prosemirror::Declared::new(api::prosemirror::Position::Block, "x");
+    declared.content = true;
+    let _ = api::prosemirror::MappingEntry::from(declared);
+    let _ = api::prosemirror::ProseMirrorError::document("/content/0", "refused");
 }

@@ -205,6 +205,39 @@ let region = api::include_region(source, "r", false)?;
 let (start, end, text) = (region.start, region.end, region.text);
 ```
 
+## ProseMirror bridge in the 0.2 patch series
+
+The `api::prosemirror` calls take the host and the bridge options, and read the document as JSON text or as a `serde_json::Value` (carve-rs#5628):
+
+| 0.2.0 | 0.2.1 |
+|---|---|
+| `to_prosemirror(&tree)`, `to_prosemirror_with(&tree, &options)` | `to_prosemirror(&carve, &tree, &options)` |
+| `from_prosemirror(json)`, `from_prosemirror_with_report(json, &options)`, `from_prosemirror_value(&value, &options)` | `from_prosemirror(&carve, doc, &options)`, which returns the `ProseMirrorImport` report; `.tree` is the tree |
+| `prosemirror_to_carve(json, &write)`, `prosemirror_to_carve_with(json, &options, &write)` | `carve.write(&from_prosemirror(&carve, doc, &options)?.tree, &write)` |
+| `prosemirror_tree_value(&value, &options)` | `from_prosemirror_unchecked(&carve, doc, &options)` |
+| `ProseMirrorDoc::json` field | `ProseMirrorDoc::json()` |
+| `ProseMirrorImport::origins: Vec<Option<i64>>` | `Vec<Option<usize>>` |
+| `IgnoredAttribute::type_` | `IgnoredAttribute::node_type` |
+| `ProseMirrorError::Invalid(String)` | `Document { pointer, reason }` for the converted document and callback refusals, `Mapping { pointer, reason }` for a malformed mapping; `Display` gives the same reason text |
+| `MappingEntry::Declared { as_, class, attributes, content, carve }` | `MappingEntry::Declared(Declared)`; `Declared::new(Position::Block, class)` for `as: "div"`, `Position::Inline` for `"span"` |
+| `MappingEntry::Callback { to_tree, from_tree, carve }` | `MappingEntry::Callback(Callback)`; `Callback::new(to_tree, from_tree)` |
+| `prosemirror_names() -> Vec<(&str, &str)>` | `prosemirror_names() -> &'static [KitName]`, each with `prosemirror` and `tree_type` |
+
+The `Context` trait a callback receives is sealed: only the bridge implements it.
+
+```rust
+// Before
+let doc = to_prosemirror(&tree)?;
+let source = prosemirror_to_carve(&doc.json, &WriteOptions::default())?;
+
+// After
+let carve = Carve::new();
+let options = ProseMirrorOptions::default();
+let doc = to_prosemirror(&carve, &tree, &options)?;
+let saved = from_prosemirror(&carve, &doc.json(), &options)?;
+let source = carve.write(&saved.tree, &WriteOptions::default())?;
+```
+
 ## Crate root and engine modules in the 0.2 patch series
 
 The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `block`, `chars`, `diagnostic`, `hash`, `html`, `include`, `inline`, `lint`, `options`, `reader`, `resolve`, `snippet`, `source`, `tables`, `tree`) and root calls such as `carve::render`, `carve::try_render`, `carve::tree_json`, `carve::parse_in` and `carve::Arena`, hidden from the documentation but importable. They are private now. The public crate is `api`, `export`, `profile` (with its feature) and `run_command_line` (with `fs`). Every documented item has a path under `api`:
