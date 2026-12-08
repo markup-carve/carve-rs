@@ -287,10 +287,10 @@ fn block_inside_table_cell_keeps_its_structure() {
 }
 
 #[test]
-fn implicit_link_destination_keeps_formatted_label() {
+fn implicit_link_destination_is_its_plain_label() {
+    // test-bbcode-123ccbc3c4
     let imported = import("[url][b]https://e.test[/b][/url]");
-    let tree = api::encode_tree(&imported.tree);
-    assert!(tree.contains("\"type\":\"strong\""), "{tree}");
+    assert_eq!(imported.source, "[https://e.test](https://e.test)\n");
 }
 
 #[test]

@@ -489,10 +489,11 @@ fn link(tag: &Tag, out: &mut String) {
     out.push_str("<a href=\"");
     escape(&href, out);
     out.push_str("\">");
-    if tag.name == "youtube" {
-        escape(&href, out);
-    } else {
-        inline(&tag.children, out);
+    // A tag without a value links its own text, written plain (carve-js `inlineHtml`).
+    match (tag.name.as_str(), &tag.value) {
+        ("youtube", _) => escape(&href, out),
+        (_, None) => escape(destination, out),
+        _ => inline(&tag.children, out),
     }
     out.push_str("</a>");
 }
