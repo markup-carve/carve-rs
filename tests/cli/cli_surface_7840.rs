@@ -189,7 +189,10 @@ fn help_and_version_have_no_negative_form() {
         for flag in ["--no-help", "--no-version"] {
             let (status, stdout, stderr) = run(&[command, flag], "a\n");
             assert_eq!((status, stdout.as_str()), (2, ""), "{command} {flag}");
-            assert!(stderr.starts_with("carve[usage]: "), "{command} {flag}: {stderr}");
+            assert!(
+                stderr.starts_with("carve[usage]: "),
+                "{command} {flag}: {stderr}"
+            );
         }
     }
 }
