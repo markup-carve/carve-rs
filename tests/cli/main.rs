@@ -18,6 +18,7 @@ mod cli_parity_4934_4937;
 mod cli_quote_locale;
 mod cli_render_to_carve;
 mod cli_standard_extensions;
+mod cli_surface_7840;
 mod cli_top_level_help_5101;
 #[path = "../support/common.rs"]
 mod common;

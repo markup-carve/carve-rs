@@ -26,15 +26,27 @@ fn api_fail(error: api::Error) -> i32 {
 fn usage(message: impl std::fmt::Display) -> i32 {
     fail("usage", message)
 }
+/// The flag rows of `data/cli.json` this engine accepts: every `flags` row
+/// and the `engine_flags` rows that name `carve-rs` (C2-T-003).
 fn flag_rows() -> Vec<Value> {
-    // Only the flags: the other sections of cli.json are skipped, not built.
     #[derive(serde::Deserialize)]
     struct Rows {
         flags: Vec<Value>,
+        engine_flags: Vec<Value>,
     }
-    serde_json::from_str::<Rows>(include_str!("../../spec-data/cli.json"))
-        .unwrap()
-        .flags
+    let rows = serde_json::from_str::<Rows>(include_str!("../../spec-data/cli.json")).unwrap();
+    let mut flags = rows.flags;
+    flags.extend(rows.engine_flags.into_iter().filter(|row| {
+        row["engines"]
+            .as_array()
+            .is_some_and(|engines| engines.iter().any(|engine| engine == "carve-rs"))
+    }));
+    flags
+}
+/// The command whose flag rows `command` takes (`flags_of`, as `fix` takes
+/// those of `lint`).
+fn flags_command(command: &str) -> &str {
+    if command == "fix" { "lint" } else { command }
 }
 fn flag_row<'a>(rows: &'a [Value], command: &str, name: &str) -> Option<&'a Value> {
     rows.iter().find(|r| {
@@ -76,11 +88,9 @@ fn parse(arguments: &[String]) -> Result<Args, String> {
             "--help" | "-h" => parsed.help = true,
             "--version" | "-V" => parsed.version = true,
             arg if arg == "-" || !arg.starts_with('-') => parsed.files.push(arg.into()),
-            arg => {
-                if !parse_special_flag(arg, arguments, &mut at, command, &mut parsed)? {
-                    let rows = rows.get_or_insert_with(flag_rows);
-                    at = read_flag(arguments, at, rows, &mut parsed)?;
-                }
+            _ => {
+                let rows = rows.get_or_insert_with(flag_rows);
+                at = read_flag(arguments, at, rows, &mut parsed)?;
             }
         }
         at += 1;
@@ -94,89 +104,6 @@ fn parse(arguments: &[String]) -> Result<Args, String> {
     Ok(parsed)
 }
 
-fn parse_special_flag(
-    arg: &str,
-    arguments: &[String],
-    at: &mut usize,
-    command: &str,
-    parsed: &mut Args,
-) -> Result<bool, String> {
-    if parse_color_flag(arg, command, parsed) {
-        return Ok(true);
-    }
-    match arg {
-        "--llms" | "--no-llms" if command == "lint" => {
-            parsed.values.insert("llms".into(), json!(arg == "--llms"));
-        }
-        "--json" if command == "merge" => {
-            parsed.values.insert("json".into(), json!(true));
-        }
-        "-o" if ["render", "fmt", "import", "flatten"].contains(&command) => {
-            *at += 1;
-            let path = arguments
-                .get(*at)
-                .ok_or_else(|| "missing value for -o".to_string())?;
-            parsed.values.insert("output".into(), json!(path));
-        }
-        "-w" if ["fmt", "lint", "fix"].contains(&command) => {
-            parsed.values.insert("write".into(), json!(true));
-        }
-        _ => return parse_context_flag(arg, arguments, at, command, parsed),
-    }
-    Ok(true)
-}
-
-fn parse_color_flag(arg: &str, command: &str, parsed: &mut Args) -> bool {
-    if command != "render" {
-        return false;
-    }
-    let enabled = match arg {
-        "--color" => true,
-        "--no-color" => false,
-        _ => return false,
-    };
-    parsed.values.insert("color".into(), json!(enabled));
-    true
-}
-
-fn parse_context_flag(
-    arg: &str,
-    arguments: &[String],
-    at: &mut usize,
-    command: &str,
-    parsed: &mut Args,
-) -> Result<bool, String> {
-    match arg {
-        // Engine flag (C2-T-003), the 0.1 spelling of the `locale` of
-        // `carve.smartQuotes` (carve-rs#4838).
-        "--quote-locale" if command == "render" => {
-            *at += 1;
-            let locale = arguments
-                .get(*at)
-                .ok_or("--quote-locale requires a locale")?;
-            parsed.values.insert("quote-locale".into(), json!(locale));
-        }
-        arg if command == "render" && arg.starts_with("--quote-locale=") => {
-            parsed
-                .values
-                .insert("quote-locale".into(), json!(&arg[15..]));
-        }
-        // Engine flag (C2-T-003): dollar math with the 0.1 rules (carve#7155).
-        "--math" if command == "import" => {
-            parsed.values.insert("math".into(), json!(true));
-        }
-        "--directory" if command == "import" => {
-            *at += 1;
-            let path = arguments.get(*at).ok_or("missing value for --directory")?;
-            parsed.values.insert("directory".into(), json!(path));
-        }
-        arg if command == "import" && arg.starts_with("--directory=") => {
-            parsed.values.insert("directory".into(), json!(&arg[12..]));
-        }
-        _ => return Ok(false),
-    }
-    Ok(true)
-}
 fn read_flag(
     arguments: &[String],
     at: usize,
@@ -187,18 +114,16 @@ fn read_flag(
     let (spelling, glued) = arg
         .split_once('=')
         .map_or((arg.as_str(), None), |(a, b)| (a, Some(b)));
-    let name = spelling
-        .strip_prefix("--")
-        .ok_or_else(|| format!("unknown flag {spelling}"))?;
+    let name = match spelling.strip_prefix("--") {
+        Some(name) => name,
+        None => short_flag(rows, &parsed.command, spelling)
+            .ok_or_else(|| format!("unknown flag {spelling}"))?,
+    };
     let (base, negative) = name
         .strip_prefix("no-")
         .map_or((name, false), |base| (base, true));
     let row = find_flag(rows, &parsed.command, name, base)?;
-    let kind = if name == "to" {
-        "enum"
-    } else {
-        row["kind"].as_str().unwrap_or("")
-    };
+    let kind = row["kind"].as_str().unwrap_or("");
     if kind == "switch" {
         if glued.is_some() {
             return Err(format!("--{name} takes no value"));
@@ -233,15 +158,32 @@ fn read_flag(
     }
     Ok(next)
 }
+/// The long name of a short flag such as `-o` (C2-T-008).
+fn short_flag<'a>(rows: &'a [Value], command: &str, spelling: &str) -> Option<&'a str> {
+    let command = flags_command(command);
+    rows.iter()
+        .find(|row| {
+            row["short"] == spelling
+                && row["commands"]
+                    .as_array()
+                    .is_some_and(|c| c.iter().any(|c| c == command))
+        })
+        .and_then(|row| row["name"].as_str())
+}
 fn find_flag<'a>(
     rows: &'a [Value],
     command: &str,
     name: &str,
     base: &str,
 ) -> Result<&'a Value, String> {
-    flag_row(rows, if command == "fix" { "lint" } else { command }, base)
-        .or_else(|| flag_row(rows, command, name))
-        .or_else(|| (command == "render" && name == "to").then_some(&Value::Null))
+    // `fix` is lint with fixes applied, so its own switch is not a flag of it.
+    let own_switch = command == "fix" && base == "fix";
+    (!own_switch)
+        .then(|| {
+            flag_row(rows, flags_command(command), base)
+                .or_else(|| flag_row(rows, flags_command(command), name))
+        })
+        .flatten()
         .ok_or_else(|| format!("unknown flag --{name} for {command}"))
 }
 fn read_flag_value(kind: &str, name: &str, input: &str, row: &Value) -> Result<Value, String> {
@@ -270,9 +212,7 @@ fn read_flag_value(kind: &str, name: &str, input: &str, row: &Value) -> Result<V
     }
 }
 fn enum_flag_value(name: &str, input: &str, row: &Value) -> bool {
-    if name == "to" {
-        ["html", "markdown", "plain", "ansi"].contains(&input)
-    } else if name == "from" {
+    if name == "from" {
         IMPORT_FROM_VALUES.contains(&input)
     } else {
         row["values"]

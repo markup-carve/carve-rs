@@ -279,8 +279,8 @@ fn shared_html_import_cases() {
 /// Holds of the pinned manifest that carve-rs passes ahead of the pin, with the carve PR that retires them. Once the
 /// pin carries that PR the id is no longer held, and the run asks to drop it here.
 const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
-    ("test-gfm-c8b3b96188", "carve#7846"),
-    ("test-gfm-dcf3b7ad5b", "carve#7846"),
+    ("test-bbcode-2d389a4957", "carve#7870"),
+    ("ticket-carve-7833-strict", "carve#7870"),
 ];
 
 fn run_shared_import_cases() {

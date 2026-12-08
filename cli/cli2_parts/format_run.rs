@@ -373,7 +373,7 @@ fn help(command: &str) -> String {
     } else {
         format!("Usage: carve {command} [FLAG...] [FILE...]\n")
     };
-    let command = if command == "fix" { "lint" } else { command };
+    let command = flags_command(command);
     let mut flags = Vec::new();
     for row in flag_rows() {
         if flag_row(
@@ -399,20 +399,9 @@ fn help(command: &str) -> String {
         };
         flags.push((row["name"].as_str().unwrap_or("").to_string(), kind));
     }
-    if command == "import" {
-        flags.push(("directory".into(), "path".into()));
-        flags.push(("math".into(), "switch".into()));
-        flags.sort_by(|a, b| a.0.cmp(&b.0));
-    }
-    let has_llms = flags.iter().any(|(name, _)| name == "llms");
+    flags.sort_by(|a, b| a.0.cmp(&b.0));
     for (name, kind) in flags {
         let _ = writeln!(out, "  --{name} {kind}");
-    }
-    if command == "lint" && !has_llms {
-        out.push_str("  --llms switch\n");
-    }
-    if command == "render" {
-        out.push_str("  --to html|markdown|plain|ansi\n  --quote-locale LOCALE\n  --no-color (ANSI output only)\n");
     }
     out
 }
@@ -452,7 +441,7 @@ pub fn run(arguments: &[String]) -> i32 {
         Err(e) => return usage(e),
     };
     if args.version {
-        println!("carve {}", api::VERSION);
+        println!("carve-rs {}", api::VERSION);
         return 0;
     }
     if args.help {

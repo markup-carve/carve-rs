@@ -507,6 +507,12 @@ The claim side of a host matcher is typed as well. `Claim::node` is the claimed 
 
 These outputs of carve-lang 0.2.0 change on purpose in the 0.2 patch series.
 
+### The command line surface (carve#7840)
+
+- `carve --version` and `-V` write `carve-rs 0.2.1` instead of `carve 0.2.1` (C2-T-081). A script that needs only the version takes the text after the first space.
+- The flags and their short forms come from `data/cli.json`: the shared rows plus the `engine_flags` rows that name carve-rs (`--to`, `--color`, `--quote-locale` on `render`, `--math` and `--directory` on `import`). `-h` and `-V` work on every command (C2-T-008). `--no-math` and `--no-color` follow the usual `--no-name` form.
+- `carve fix` refuses `--fix` and `--no-fix` with `usage`; `fix --no-fix` used to run a plain lint.
+
 ### A column-0 plus attaches a block
 
 A lone `+` at column 0 directly under a list item or quote, or a `- +` marker line, now attaches the next block to that host (C2-B-240 to C2-B-253). In 0.2.0 the `+` was text of the item. Descriptions and footnotes are not hosts, and an indented or quote-prefixed `+` does not attach.
