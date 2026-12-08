@@ -714,7 +714,8 @@ impl<'s> TreeParser<'s> {
         lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
             let src_t = src.trim_matches(is_space);
-            let whitespace = src_t.as_ptr() as usize - src.as_ptr() as usize;
+            // A blank line trims to an empty slice at its start, so measure from the left.
+            let whitespace = src.len() - src.trim_start_matches(is_space).len();
             let attribute_indent = wrapped_attribute_indent;
             if matches!(k, Kind::Definition { footnote: true, .. }) {
                 if nested_note_indent.is_some_and(|cap| whitespace <= cap)
@@ -733,7 +734,8 @@ impl<'s> TreeParser<'s> {
                     if literal.contains(&index) {
                         0
                     } else if src_t == ">" {
-                        whitespace + 1
+                        // The space after the marker is part of the prefix on a blank quote line too.
+                        whitespace + 1 + usize::from(src[whitespace + 1..].starts_with([' ', '\t']))
                     } else if src_t.starts_with('>')
                         && src_t[1..].starts_with(is_space)
                     {
