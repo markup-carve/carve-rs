@@ -835,22 +835,21 @@ impl<'s> TreeParser<'s> {
             let enter_term = enter_detail + 1;
             // djot.js 0.3.2 promotes the first child paragraph; blank lines are no children and the
             // paragraph's block attributes do not reach the term (carve-rs#5305).
-            let term_at = self.events[enter_term..]
-                .iter()
-                .position(|e| {
-                    !matches!(
-                        e.kind,
-                        EventKind::Atom(Blankline | Attributes | AttributesMore) | EventKind::Stale
-                    )
-                })
-                .map(|i| enter_term + i);
+            // Note and link definitions leave the item in djot.js, so they are no children either.
+            let term_at = term_candidate(&self.events, enter_term);
             if let Some(term_at) = term_at {
                 if let EventKind::Enter(Node::Leaf(l @ Paragraph)) = &mut self.events[term_at].kind {
                     // convert paragraph into description term
                     *l = DescriptionTerm;
+                    let mut depth = 0usize;
                     for e in &mut self.events[enter_term..term_at] {
-                        if matches!(e.kind, EventKind::Atom(Attributes | AttributesMore)) {
-                            e.kind = EventKind::Stale;
+                        match e.kind {
+                            EventKind::Enter(_) => depth += 1,
+                            EventKind::Exit(_) => depth = depth.saturating_sub(1),
+                            EventKind::Atom(Attributes | AttributesMore) if depth == 0 => {
+                                e.kind = EventKind::Stale;
+                            }
+                            _ => {}
                         }
                     }
                     let Some(inner) = self.events[term_at + 1..]
@@ -1996,4 +1995,22 @@ fn is_space(c: char) -> bool {
 
 fn is_space_byte(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\r' | b'\n')
+}
+
+/// The first child of a description item that can become its term.
+fn term_candidate(events: &[Event<'_>], from: usize) -> Option<usize> {
+    let mut skip = 0usize;
+    for (at, e) in events.iter().enumerate().skip(from) {
+        match e.kind {
+            EventKind::Enter(Node::Container(Container::Footnote { .. }) | Node::Leaf(LinkDefinition { .. })) => {
+                skip += 1;
+            }
+            EventKind::Enter(_) if skip > 0 => skip += 1,
+            EventKind::Exit(_) if skip > 0 => skip -= 1,
+            _ if skip > 0 => {}
+            EventKind::Atom(Blankline | Attributes | AttributesMore) | EventKind::Stale => {}
+            _ => return Some(at),
+        }
+    }
+    None
 }
