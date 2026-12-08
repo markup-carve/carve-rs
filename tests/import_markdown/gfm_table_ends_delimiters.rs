@@ -1,17 +1,12 @@
 //! GFM import table ends and delimiter rows, from carve-js reference cases.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn assert_cases(group: &str, cases: &[(&str, &str)]) {
     let host = Carve::new();
     for &(source, expected) in cases {
         let actual = host
-            .import_from(
-                source,
-                ImportFormat::Gfm,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
             .unwrap_or_else(|error| panic!("{group}: {source:?}: {error}"))
             .source;
         assert_eq!(actual, expected, "{group}: {source:?}");

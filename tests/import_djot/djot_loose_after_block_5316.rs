@@ -1,15 +1,10 @@
 //! A blank line after any block of a list item loosens the list, as in djot.js (carve-rs#5316).
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 
 fn imported(source: &str) -> String {
     let carve = Carve::new();
     let tree = carve
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .unwrap()
         .tree;
     carve

@@ -1,16 +1,11 @@
 //! Djot import of carve#6665: a `]` with no `(`, `[` or `{` behind it closes no bracket, as in djot.js.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 
 fn import(source: &str) -> String {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .expect("the import succeeds");
     assert!(
         imported

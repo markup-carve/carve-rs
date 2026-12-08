@@ -1,18 +1,13 @@
 //! Djot import finds the opener a closing token matches without walking the stack of unclosed
 //! openers: a paragraph of thousands of unclosed `[` or `{=` imports in linear time.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 use std::time::{Duration, Instant};
 
 fn import(source: &str) -> String {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())

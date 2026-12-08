@@ -1,16 +1,11 @@
 //! carve#7231: a Djot reference djot.js leaves unresolved stays literal when
 //! NUL replacement (C2-B-218) makes its key name a heading (C2-I-084).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn import(source: &str) -> String {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds")
         .source
 }

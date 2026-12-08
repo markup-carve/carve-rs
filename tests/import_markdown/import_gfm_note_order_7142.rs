@@ -2,7 +2,7 @@
 //! values are carve-js cffbe3f3 (`gfm-note-order-7142.test.ts`), which match
 //! carve-js 0.1.17 `markdownToCarve(input, 'gfm')`.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 const CASES: &[(&str, &str)] = &[
     (
@@ -39,12 +39,7 @@ const CASES: &[(&str, &str)] = &[
 fn gfm_note_definitions_keep_source_order() {
     for &(input, expected) in CASES {
         let imported = Carve::new()
-            .import_from(
-                input,
-                ImportFormat::Gfm,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
             .expect("GFM import");
         assert_eq!(imported.source, expected, "{input:?}");
     }

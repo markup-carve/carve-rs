@@ -1,15 +1,10 @@
 //! Attributes of a tight list item's paragraph survive the Djot import (carve-rs#5306).
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 
 fn check(source: &str, expected: &str) {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .unwrap();
     let written = carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())

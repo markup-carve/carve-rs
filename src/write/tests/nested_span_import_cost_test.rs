@@ -1,15 +1,10 @@
 use super::READ_CHARS;
-use crate::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use crate::api::{Carve, ImportFormat, ImportOptions};
 
 fn read_chars(depth: usize) -> Result<usize, Box<dyn std::error::Error>> {
     let html = format!("<p>{}</p>\n", "<span title=\"a\nb\">[ ".repeat(depth));
     let before = READ_CHARS.with(std::cell::Cell::get);
-    let result = Carve::new().import_from(
-        &html,
-        ImportFormat::Html,
-        &ImportOptions::default(),
-        &LossOptions::default(),
-    )?;
+    let result = Carve::new().import_document(&html, &ImportOptions::new(ImportFormat::Html))?;
     assert!(!result.source.is_empty());
     assert!(
         !result

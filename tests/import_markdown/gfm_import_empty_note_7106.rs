@@ -1,16 +1,11 @@
 //! GFM import of bare list markers in repeated notes (carve#7106, ruled
 //! 2026-11-30: follow cmark-gfm and carve-js main byte for byte).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn gfm(source: &str) -> String {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .unwrap_or_else(|e| panic!("{source:?}: {e}"))
         .source
 }

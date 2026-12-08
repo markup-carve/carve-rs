@@ -1,5 +1,5 @@
 //! carve-rs#5121: leading Djot YAML stays metadata through the HTML bridge.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 #[test]
 fn leading_yaml_survives_import() {
@@ -24,12 +24,7 @@ fn leading_yaml_survives_import() {
         ),
     ] {
         let result = host
-            .import_from(
-                input,
-                ImportFormat::Djot,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(input, &ImportOptions::new(ImportFormat::Djot))
             .unwrap();
         assert_eq!(result.source, expected, "{input:?}");
         assert_eq!(
@@ -42,11 +37,9 @@ fn leading_yaml_survives_import() {
 #[test]
 fn glued_yaml_name_is_ordinary_djot() {
     let result = Carve::new()
-        .import_from(
+        .import_document(
             "---yaml\nkey: x\n---\nText",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .unwrap();
     assert_eq!(result.source, "—yaml\nkey: x\n—\nText\n");
@@ -55,11 +48,9 @@ fn glued_yaml_name_is_ordinary_djot() {
 #[test]
 fn a_brace_collection_without_a_mapping_is_ordinary_djot() {
     let result = Carve::new()
-        .import_from(
+        .import_document(
             "---\n{foo}\n---\nText",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .unwrap();
     assert_eq!(result.source, "***\n\n\\{foo}\n—\nText\n");
@@ -68,11 +59,9 @@ fn a_brace_collection_without_a_mapping_is_ordinary_djot() {
 #[test]
 fn an_empty_mapping_key_is_ordinary_djot() {
     let result = Carve::new()
-        .import_from(
+        .import_document(
             "---\n: x\n---\nText",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .unwrap();
     assert_eq!(result.source, "***\n\n:: x\n: %%\n\n***\n\nText\n");

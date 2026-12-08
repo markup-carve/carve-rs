@@ -1,15 +1,10 @@
 //! carve-rs#5127: a code fence opened on a list item or note marker line nests
 //! in a Djot div, so the div's `:::` still closes it.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn source(input: &str) -> String {
     Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .unwrap()
         .source
 }

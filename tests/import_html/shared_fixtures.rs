@@ -1,6 +1,6 @@
 //! Shared 0.2 HTML import fixtures, with a stale-failure ratchet.
 use crate::holds::Gate;
-use carve::api::{self, Error, ImportAdapter, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{self, Abbreviations, Error, ImportAdapter, ImportFormat, ImportOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::borrow::Cow;
@@ -157,19 +157,17 @@ fn options(fixture: &FixtureOptions) -> ImportOptions {
     }
     options.max_nodes = fixture.max_nodes;
     options.math = fixture.math.unwrap_or(false);
-    let switches = [
-        ("highlight", fixture.highlight),
-        ("superscript", fixture.superscript),
-        ("fencedDivs", fixture.fenced_divs),
-        ("attributes", fixture.attributes),
-        ("inlineFootnotes", fixture.inline_footnotes),
-        ("abbreviations", fixture.abbreviations),
-    ];
-    for (name, on) in switches {
-        if let Some(on) = on {
-            options.dialect.set(name, on);
-        }
-    }
+    let dialect = &mut options.dialect;
+    dialect.highlight = fixture.highlight.unwrap_or(false);
+    dialect.superscript = fixture.superscript.unwrap_or(false);
+    dialect.fenced_divs = fixture.fenced_divs.unwrap_or(false);
+    dialect.attributes = fixture.attributes.unwrap_or(false);
+    dialect.inline_footnotes = fixture.inline_footnotes.unwrap_or(false);
+    dialect.abbreviations = match fixture.abbreviations {
+        None => Abbreviations::Auto,
+        Some(true) => Abbreviations::On,
+        Some(false) => Abbreviations::Off,
+    };
     if let Some(adapter) = &fixture.adapter {
         options.adapter = ImportAdapter::from_name(adapter).expect("known adapter");
     }
@@ -236,14 +234,9 @@ fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
     let mut opts = options(&case.options);
     opts.from = format;
     let source = case.source();
-    let result = if let Some(ids) = &case.options.preserve_heading_ids {
-        let mut limits = LossOptions::default();
-        limits.allow_losses.clone_from(&opts.allow_losses);
-        limits.max_losses = opts.max_losses;
-        api::Carve::default().import_from_with_heading_ids(&source, format, &opts, &limits, ids)
-    } else {
-        api::import_document(&source, &opts)
-    };
+    opts.preserve_heading_ids
+        .clone_from(&case.options.preserve_heading_ids);
+    let result = api::import_document(&source, &opts);
     if let Some(refusal) = &case.expected.refusal {
         return if result.as_ref().err().map(Error::category) == Some(refusal.as_str()) {
             Vec::new()

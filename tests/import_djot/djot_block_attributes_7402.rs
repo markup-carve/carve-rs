@@ -1,16 +1,11 @@
 //! carve#7402: a Djot block attribute group applies only to a block in its own
 //! container; a close, a blank line or the end drops it with one loss. Port of
 //! carve-js `import/test/djot-block-attributes-7402.test.ts`.
-use carve::api::{Carve, ImportFormat, ImportOptions, Imported, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, Imported};
 
 fn run(input: &str) -> Imported {
     Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .unwrap()
 }
 

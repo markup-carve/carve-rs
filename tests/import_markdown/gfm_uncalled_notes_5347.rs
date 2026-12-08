@@ -1,16 +1,11 @@
 //! carve-rs#5347, carve-rs#5350: GFM import of a note nobody calls. Expected values
 //! are carve-js main, carve-php main and carve-rs 0.1.14.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(source: &str) -> carve::api::Imported {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .unwrap_or_else(|error| panic!("{source:?}: {error}"))
 }
 

@@ -1,13 +1,11 @@
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 #[test]
 fn wrapped_attribute_after_task_code_block_attaches_to_following_paragraph() {
     let imported = Carve::new()
-        .import_from(
+        .import_document(
             "- [ ] ```\n  x\n  ```\n\n  {.a\n   k=v}\n  p\n",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .expect("Djot import succeeds");
     assert_eq!(

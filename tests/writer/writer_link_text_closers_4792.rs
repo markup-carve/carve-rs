@@ -1,6 +1,6 @@
 //! carve-rs#4792: link text holding escaped closing brackets after a lone `[` writes back as the source.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options, WriteOptions};
 
 #[test]
 fn link_text_closers_after_a_lone_bracket_format_unchanged() {
@@ -44,11 +44,9 @@ fn link_text_closers_after_a_lone_bracket_format_unchanged() {
 fn html_import_keeps_the_link() {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
+        .import_document(
             "<p>[a [<a href=\"x\">b]] c</a></p>\n",
-            ImportFormat::Html,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Html),
         )
         .expect("the import succeeds");
     let written = carve

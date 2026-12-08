@@ -3,16 +3,11 @@
 //! drops, at their source line (carve-js#5833, tracked in carve#7166). The
 //! cases follow carve-js `import/test/djot-note-attributes-5833.test.ts`.
 
-use carve::api::{self, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{self, ImportFormat, ImportOptions};
 
 fn import(input: &str) -> api::Imported {
     api::Carve::default()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .unwrap()
 }
 

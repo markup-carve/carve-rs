@@ -1,15 +1,10 @@
 //! A continued link title must not shift later inline assessment positions.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn constructs(input: &str) -> (String, Vec<(String, usize)>) {
     let imported = Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
         .expect("GFM import");
     let rows = imported
         .diagnostics

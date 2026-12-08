@@ -1,16 +1,11 @@
 //! carve-rs#5045: item text that starts with a task-shaped pair takes a backslash on the pair's opening bracket
 //! whatever text follows (C2-B-046), as carve-js main writes it.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(input: &str, from: ImportFormat) -> String {
     Carve::new()
-        .import_from(
-            input,
-            from,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(from))
         .expect("import")
         .source
 }

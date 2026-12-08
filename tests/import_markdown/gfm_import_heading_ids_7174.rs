@@ -2,18 +2,16 @@
 //! source written with the ids applied so far, as carve-js c65873e5
 //! (`import/test/published-heading-ids-7116.test.ts`).
 
-use carve::api::{self, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{self, ImportFormat, ImportOptions};
 
 fn gfm(input: &str, ids: &[&str]) -> String {
     let ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
     api::Carve::default()
-        .import_from_with_heading_ids(
-            input,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-            &ids,
-        )
+        .import_document(input, &{
+            let mut opts = ImportOptions::new(ImportFormat::Gfm);
+            opts.preserve_heading_ids = Some(ids);
+            opts
+        })
         .unwrap()
         .source
 }

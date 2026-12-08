@@ -1,17 +1,12 @@
 //! Port of carve-js 0.1.17 test/markdown-heading-fragments.test.ts
 //! and test/a-markdown-destination-keeps-non-ascii.test.ts for carve#7024.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 use serde_json::{Value, json};
 
 fn import(source: &str) -> (String, Vec<Value>) {
     let imported = Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .unwrap();
     let record = imported
         .diagnostics

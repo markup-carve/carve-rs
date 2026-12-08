@@ -1,7 +1,7 @@
 //! Markdown, GFM and Djot import through the HTML hub (carve-rs#4344,
 //! carve-js#5074). Expected sources are those carve-js `next2` writes.
 
-use carve::api::{self, ImportFormat, ImportOptions, LossOptions, json::call};
+use carve::api::{self, ImportFormat, ImportOptions, json::call};
 use serde_json::{Value, json};
 
 fn import(from: &str, source: &str) -> Value {
@@ -129,12 +129,7 @@ fn hub_findings_carry_no_range() {
 #[test]
 fn rust_and_json_errors() {
     let imported = api::Carve::default()
-        .import_from(
-            "*a*",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document("*a*", &ImportOptions::new(ImportFormat::Djot))
         .unwrap();
     assert_eq!(imported.source, "*a*\n");
     assert_eq!(

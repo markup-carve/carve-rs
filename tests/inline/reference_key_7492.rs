@@ -1,6 +1,6 @@
 //! C2-H-185: a `data-carve-ref` whose key no label can hold is ignored (carve#7492).
 
-use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, Options};
 
 const IGNORED: &str = "import-carrier-ignored";
 
@@ -212,12 +212,7 @@ fn an_unresolved_djot_reference_without_a_label_stays_text() {
         ),
     ] {
         let found = Carve::new()
-            .import_from(
-                input,
-                ImportFormat::Djot,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(input, &ImportOptions::new(ImportFormat::Djot))
             .expect("Djot import")
             .source;
         assert_eq!(found, source, "{input}");

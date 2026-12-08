@@ -1,17 +1,12 @@
 //! C2-M-023, C2-B-197: an image whose alt text wraps is no block image (carve#7516).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 const HINT: &str = "import-whitespace-normalized";
 
 fn check(from: ImportFormat, input: &str, source: &str, codes: &[&str]) {
     let result = Carve::default()
-        .import_from(
-            input,
-            from,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(from))
         .expect(input);
     let found: Vec<_> = result
         .diagnostics

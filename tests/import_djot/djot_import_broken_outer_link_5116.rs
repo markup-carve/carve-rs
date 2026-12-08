@@ -1,15 +1,13 @@
 //! carve-rs#5116: a broken outer link tail keeps a valid inner link.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 #[test]
 fn invalid_outer_tail_does_not_consume_inner_link() {
     let host = Carve::new();
     let result = host
-        .import_from(
+        .import_document(
             "[a](b [c](d~x~) e)\n",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .unwrap();
     assert_eq!(result.source, "[a](b [c](d~x~) e)\n");
@@ -31,12 +29,7 @@ fn balanced_quotes_can_contain_destination_brackets() {
         ("[a](b `[c](d)` e)\n", "[a](b%20%60[c](d)%60%20e)\n"),
     ] {
         let result = host
-            .import_from(
-                input,
-                ImportFormat::Djot,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(input, &ImportOptions::new(ImportFormat::Djot))
             .unwrap();
         assert_eq!(result.source, expected, "{input:?}");
     }

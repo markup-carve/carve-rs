@@ -1,17 +1,12 @@
 //! 0.1 port regressions in GFM and Djot import. Expected values are carve-js
 //! main `importDocument` output.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 
 fn import(source: &str, format: ImportFormat) -> String {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
-            source,
-            format,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(format))
         .expect("the import succeeds");
     carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())
@@ -106,12 +101,7 @@ fn class_assignment_resets_classes_within_its_group() {
 
 fn assessments(source: &str) -> Vec<String> {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .expect("the import succeeds")
         .diagnostics
         .iter()

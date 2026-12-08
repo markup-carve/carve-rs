@@ -2,20 +2,15 @@
 //! braced comment between them. Expected values are carve-js 9e3dce9e
 //! (`gfm-math-code-5935.test.ts`).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn import(input: &str, format: ImportFormat) -> carve::api::Imported {
     Carve::new()
-        .import_from(
-            input,
-            format,
-            &{
-                let mut value = ImportOptions::default();
-                value.math = true;
-                value
-            },
-            &LossOptions::default(),
-        )
+        .import_document(input, &{
+            let mut value = ImportOptions::new(format);
+            value.math = true;
+            value
+        })
         .expect("import")
 }
 

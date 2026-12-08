@@ -1,16 +1,16 @@
 //! 0.1 GFM importer assertions, batch 6. Each test names the 0.1 test it ports;
 //! the outputs match carve-js main (`import/test/gfm-batch6-port.test.ts`).
 
-use carve::api::{Carve, Entry, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, Entry, ImportFormat, ImportOptions};
 
 fn import(source: &str, strict: bool) -> Result<(String, Vec<Entry>), carve::api::Error> {
     let opts = {
-        let mut value = ImportOptions::default();
+        let mut value = ImportOptions::new(ImportFormat::Gfm);
         value.strict_losses = strict;
         value
     };
     Carve::new()
-        .import_from(source, ImportFormat::Gfm, &opts, &LossOptions::default())
+        .import_document(source, &opts)
         .map(|imported| (imported.source, imported.diagnostics))
 }
 

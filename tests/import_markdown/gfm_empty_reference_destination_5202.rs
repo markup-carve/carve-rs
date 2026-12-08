@@ -1,15 +1,10 @@
 //! carve-rs#5202: a GFM reference definition with an empty destination has no native spelling
 //! (C2-B-083, C2-W-056), so its references import as inline links.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(source: &str) -> String {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .expect("the import succeeds")
         .source
 }

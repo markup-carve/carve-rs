@@ -1,16 +1,11 @@
 //! carve#7258: `CommonMark` import keeps autolink and reference forms.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 use std::process::Command;
 
 fn import(input: &str, format: ImportFormat) -> (String, usize) {
     let imported = Carve::new()
-        .import_from(
-            input,
-            format,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(format))
         .unwrap();
     (imported.source, imported.diagnostics.len())
 }

@@ -56,8 +56,10 @@ mod notes;
 mod raw_blocks;
 mod reread;
 use crate::import::value::Value;
+pub(super) use destinations::authored_destination;
+#[cfg(carve_internal)]
+pub(super) use destinations::directory_markdown_options;
 use destinations::{Destinations, markdown_body_options};
-pub(super) use destinations::{authored_destination, directory_markdown_options};
 use djot::{alert, djot_events, djot_html};
 use djot_losses::{
     heading_section, mark_djot_list, record_djot_whitespace_losses, wrap_empty_heading,

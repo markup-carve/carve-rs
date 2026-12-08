@@ -1,6 +1,6 @@
 //! Port of carve-js `import/test/djot-footnote-attributes-7561.test.ts` (carve#7561).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 const MARKS: [&str; 12] = [
     "role=doc-noteref",
@@ -25,12 +25,7 @@ fn keeps(expected: &str, mark: &str) {
         expected.to_string()
     };
     let result = Carve::new()
-        .import_from(
-            &input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(&input, &ImportOptions::new(ImportFormat::Djot))
         .expect("the import succeeds");
     assert_eq!(result.source, expected);
     assert!(
@@ -109,11 +104,9 @@ fn a_note_reference_keeps_an_id_written_in_any_case_5541() {
         ("a[^1]{id=a ID=b}", "a[^1]{#a}"),
     ] {
         let result = Carve::new()
-            .import_from(
+            .import_document(
                 &format!("{input}\n\n[^1]: one\n"),
-                ImportFormat::Djot,
-                &ImportOptions::default(),
-                &LossOptions::default(),
+                &ImportOptions::new(ImportFormat::Djot),
             )
             .expect("the import succeeds");
         assert_eq!(

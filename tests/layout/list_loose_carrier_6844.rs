@@ -3,7 +3,7 @@
 //! ignores it.
 
 use carve::Options;
-use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{self, Carve, ImportFormat, ImportOptions};
 
 fn render(source: &str) -> String {
     let opts = {
@@ -16,12 +16,7 @@ fn render(source: &str) -> String {
 
 fn import(html: &str) -> api::Imported {
     Carve::new()
-        .import_from(
-            html,
-            ImportFormat::Html,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(html, &ImportOptions::new(ImportFormat::Html))
         .expect("the import succeeds")
 }
 

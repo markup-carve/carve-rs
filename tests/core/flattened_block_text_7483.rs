@@ -1,16 +1,11 @@
 //! carve#7483, carve#7484: the text of a block in a caption or a cell keeps its escapes and all of its parts.
 
-use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, WriteOptions};
 use serde_json::{Value, json};
 
 fn source(html: &str) -> String {
     Carve::new()
-        .import_from(
-            html,
-            ImportFormat::Html,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(html, &ImportOptions::new(ImportFormat::Html))
         .unwrap()
         .source
 }

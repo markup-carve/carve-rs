@@ -1,13 +1,8 @@
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options, render};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options, render};
 
 fn gfm(input: &str) -> String {
     Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
         .unwrap()
         .source
 }

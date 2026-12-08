@@ -4,20 +4,15 @@
 //! opens at its last two dollars. Expected sources are carve-js main, GFM
 //! then Markdown.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(input: &str, format: ImportFormat) -> String {
     Carve::new()
-        .import_from(
-            input,
-            format,
-            &{
-                let mut value = ImportOptions::default();
-                value.math = true;
-                value
-            },
-            &LossOptions::default(),
-        )
+        .import_document(input, &{
+            let mut value = ImportOptions::new(format);
+            value.math = true;
+            value
+        })
         .expect("import")
         .source
 }

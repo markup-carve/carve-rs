@@ -1,6 +1,6 @@
 //! C2-M-043 and carve#7547: report each replaced figure attribute once.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 use std::fmt::Write;
 
 #[test]
@@ -40,12 +40,7 @@ fn each_replaced_figure_attribute_has_its_own_loss() {
                         "{open}{before}<figure{outer}><blockquote{inner}><p>x</p></blockquote><figcaption>c</figcaption></figure>{after}{close}"
                     );
                     let imported = carve
-                        .import_from(
-                            &html,
-                            ImportFormat::Html,
-                            &ImportOptions::default(),
-                            &LossOptions::default(),
-                        )
+                        .import_document(&html, &ImportOptions::new(ImportFormat::Html))
                         .expect("figure imports");
                     let count = imported
                         .diagnostics
@@ -69,12 +64,7 @@ fn figure_loss_count_covers_table_and_image_blocks() {
     for block in blocks {
         let html = format!("<figure lang=fr title=a>{block}<figcaption>c</figcaption></figure>");
         let imported = carve
-            .import_from(
-                &html,
-                ImportFormat::Html,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(&html, &ImportOptions::new(ImportFormat::Html))
             .expect("figure imports");
         let count = imported
             .diagnostics
@@ -93,12 +83,7 @@ fn figure_without_caption_reports_each_replaced_attribute() {
             "<figure id=outer lang=fr class=wide><blockquote id=inner lang=de class=panel><p>x</p></blockquote>{caption}</figure>"
         );
         let imported = carve
-            .import_from(
-                &html,
-                ImportFormat::Html,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(&html, &ImportOptions::new(ImportFormat::Html))
             .expect("figure imports");
         let count = imported
             .diagnostics

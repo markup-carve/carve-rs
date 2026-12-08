@@ -1,17 +1,12 @@
 //! Djot import of carve#6695: `]` before a `{` that opens a delimiter closes the span (djot.js); a plain
 //! `{` makes the span only when its attribute block is valid (jgm/djot.js 00eb258, as carve-js).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 
 fn import(source: &str) -> String {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .expect("the import succeeds");
     assert!(
         imported

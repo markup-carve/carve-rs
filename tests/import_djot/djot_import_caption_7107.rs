@@ -2,17 +2,12 @@
 //! `a_djot_table_caption_and_an_empty_note_body_survive_import.rs` for
 //! markup-carve/carve#7107.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn imported(input: &str) -> (String, String) {
     let carve = Carve::new();
     let result = carve
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     let html = carve
         .render_tree(&result.tree, &Options::default())

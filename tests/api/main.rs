@@ -17,6 +17,7 @@ mod ast_schema;
 mod common;
 #[path = "../support/holds.rs"]
 mod holds;
+mod import_entry_5629;
 mod include_region_7844;
 mod incremental_error_kinds;
 mod node_decode_routes_5520;

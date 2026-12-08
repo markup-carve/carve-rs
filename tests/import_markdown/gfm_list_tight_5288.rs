@@ -2,16 +2,11 @@
 //! the document mixes bullet and ordered lists, nests them, and holds list
 //! tags in raw HTML and code.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(markdown: &str) -> String {
     Carve::new()
-        .import_from(
-            markdown,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(markdown, &ImportOptions::new(ImportFormat::Gfm))
         .expect("the import succeeds")
         .source
 }

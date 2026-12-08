@@ -3,7 +3,7 @@
 //! `tests/fixtures/markdown-native-destinations.json` and carve-js
 //! `test/write-cell-title-backtick-7051.test.ts`.
 
-use carve::api::{Carve, FormatOptions, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, FormatOptions, ImportFormat, ImportOptions, Options};
 
 fn fmt(input: &str) -> String {
     Carve::new()
@@ -48,11 +48,9 @@ fn writes_a_title_backtick_that_pairs_with_nothing_as_it_is() {
 #[test]
 fn gfm_import_keeps_both_header_cells() {
     let imported = Carve::new()
-        .import_from(
+        .import_document(
             "| [a](/x \"t`\") | `b` |\n|---|---|\n",
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Gfm),
         )
         .unwrap()
         .source;

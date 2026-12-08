@@ -1,17 +1,12 @@
 //! carve-rs#5360: GFM import of a definition that opens the body of a note. Expected
 //! values are carve-js main.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn check(format: ImportFormat, cases: &[(&str, &str)]) {
     for (source, expected) in cases {
         let imported = Carve::new()
-            .import_from(
-                source,
-                format,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(source, &ImportOptions::new(format))
             .unwrap_or_else(|error| panic!("{source:?}: {error}"));
         assert_eq!(imported.source, *expected, "{source:?}");
     }

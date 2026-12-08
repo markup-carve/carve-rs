@@ -1,15 +1,10 @@
 //! Port of carve-js `import/test/djot-whitespace-loss-7228.test.ts`.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn imported(input: &str) -> carve::api::Imported {
     Carve::default()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .unwrap()
 }
 

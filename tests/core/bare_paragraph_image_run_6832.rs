@@ -3,7 +3,7 @@
 //! and `data-carve-tight` stands over such a `<p>` (C2-H-186).
 
 use carve::Options;
-use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{self, Carve, ImportFormat, ImportOptions};
 
 fn render(source: &str, roundtrip: bool) -> String {
     let opts = {
@@ -16,12 +16,7 @@ fn render(source: &str, roundtrip: bool) -> String {
 
 fn import(html: &str) -> api::Imported {
     Carve::new()
-        .import_from(
-            html,
-            ImportFormat::Html,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(html, &ImportOptions::new(ImportFormat::Html))
         .expect("the import succeeds")
 }
 

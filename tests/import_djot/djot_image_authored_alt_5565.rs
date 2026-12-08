@@ -1,13 +1,8 @@
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn imported(input: &str) -> String {
     Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds")
         .source
 }
@@ -48,11 +43,9 @@ fn authored_attribute_named_like_the_bridge_carrier_is_preserved() {
 #[test]
 fn html_image_attribute_with_carrier_name_remains_authored() {
     let result = Carve::new()
-        .import_from(
+        .import_document(
             "<img src=\"u\" alt=\"visible\" data-carve-djot-alt-carrier=\"x\">",
-            ImportFormat::Html,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Html),
         )
         .expect("HTML import succeeds")
         .source;
@@ -63,11 +56,9 @@ fn html_image_attribute_with_carrier_name_remains_authored() {
 #[test]
 fn authored_alt_carrier_is_not_reported_as_dropped() {
     let result = Carve::new()
-        .import_from(
+        .import_document(
             "![x](u){alt=custom}",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .expect("Djot import succeeds");
     assert_eq!(result.source, "![x](u){alt=custom}\n");

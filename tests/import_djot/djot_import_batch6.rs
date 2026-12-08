@@ -1,14 +1,9 @@
 //! Djot import batch 6: parity with djot.js 0.3.2 and carve-js main.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn source(input: &str) -> String {
     Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .unwrap()
         .source
 }
@@ -107,11 +102,9 @@ fn quote_line_after_finished_attributes_continues_the_quote() {
 fn form_feed_alt_line_keeps_the_image() {
     let host = Carve::new();
     let result = host
-        .import_from(
+        .import_document(
             "![*a*\n\x0c\nb](/u)",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .unwrap();
     assert_eq!(

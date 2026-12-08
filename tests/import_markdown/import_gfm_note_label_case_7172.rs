@@ -1,7 +1,7 @@
 //! carve#7172: GFM import keeps a footnote label as its first definition writes
 //! it. Expected values are carve-js 142f131a (`gfm-note-label-case-7172.test.ts`).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 const CASES: &[(&str, &str)] = &[
     (
@@ -43,12 +43,7 @@ const CASES: &[(&str, &str)] = &[
 fn gfm_note_labels_keep_the_definition_spelling() {
     for &(input, expected) in CASES {
         let imported = Carve::new()
-            .import_from(
-                input,
-                ImportFormat::Gfm,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
             .expect("GFM import");
         assert_eq!(imported.source, expected, "{input:?}");
     }

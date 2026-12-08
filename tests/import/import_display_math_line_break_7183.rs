@@ -3,19 +3,17 @@
 use crate::common;
 
 use carve::Options;
-use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{self, Carve, ImportFormat, ImportOptions};
 use common::parse_json;
 use serde_json::{Value, json};
 
 fn import(input: &str, format: ImportFormat) -> api::Imported {
     let opts = {
-        let mut value = ImportOptions::default();
+        let mut value = ImportOptions::new(format);
         value.math = format != ImportFormat::Html;
         value
     };
-    Carve::new()
-        .import_from(input, format, &opts, &LossOptions::default())
-        .expect("import")
+    Carve::new().import_document(input, &opts).expect("import")
 }
 
 fn tree_json(tree: &api::Tree) -> Value {

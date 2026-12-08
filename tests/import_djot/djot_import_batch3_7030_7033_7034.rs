@@ -6,17 +6,12 @@
 //! `DjotReferenceLayoutTest.php`, `DjotImageReferenceKeysTest.php` and
 //! `ADjotListWithAnInvisibleLeadStaysOneListTest.php`.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn imported(input: &str) -> (String, String) {
     let carve = Carve::new();
     let result = carve
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     let html = carve
         .render_tree(&result.tree, &Options::default())

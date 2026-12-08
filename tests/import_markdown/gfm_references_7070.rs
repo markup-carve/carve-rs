@@ -2,16 +2,11 @@
 //! `a_markdown_reference_definition_does_not_loosen_its_list.rs` and
 //! JavaScript `a-reference-definition-in-a-footnote-body-is-the-documents.test.ts`.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn imported(source: &str) -> String {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .unwrap()
         .source
 }
@@ -238,11 +233,9 @@ fn definition_scan_follows_commonmark_definition_syntax() {
         "- [r]: /u \\\"t\n- m\\\"\n"
     );
     let multiline = Carve::new()
-        .import_from(
+        .import_document(
             "[y][r]\n\n[r]: /u \"t\nm\"\n",
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Gfm),
         )
         .unwrap();
     // C2-W-056: a definition title spans one line, so the reference stays inline,

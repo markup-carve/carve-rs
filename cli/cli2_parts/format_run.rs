@@ -141,10 +141,9 @@ fn import_file(
         .unwrap_or_default();
     settings.list_table = bool_value(args, "list-table", false);
     settings.math = bool_value(args, "math", false);
-    let mut every = LossOptions::default();
-    every.max_losses = usize::MAX;
+    settings.max_losses = usize::MAX;
     let imported = host
-        .import_from(input.as_ref(), format, &settings, &every)
+        .import_document(input.as_ref(), &settings)
         .map_err(api_fail)?;
     let (mut shown, losses): (Vec<Entry>, Vec<Entry>) = imported
         .diagnostics

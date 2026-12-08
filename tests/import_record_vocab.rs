@@ -1,6 +1,6 @@
 use carve::api::{
-    self, Carve, DiagnosticChannel, DiagnosticCode, ImportFormat, ImportOptions, LossOptions,
-    Options, RecordCode, Severity,
+    self, Carve, DiagnosticChannel, DiagnosticCode, ImportFormat, ImportOptions, Options,
+    RecordCode, Severity,
 };
 use carve::export::{self, EXPORT_LOSS_CODES, ExportOptions};
 use serde::Deserialize;
@@ -31,12 +31,8 @@ fn html_import_codes_have_typed_record_fields() -> Result<(), Box<dyn std::error
 
 #[test]
 fn gfm_assessments_and_export_losses_are_known_codes() -> Result<(), Box<dyn std::error::Error>> {
-    let imported = Carve::new().import_from(
-        "Hello\n",
-        ImportFormat::Gfm,
-        &ImportOptions::default(),
-        &LossOptions::default(),
-    )?;
+    let imported =
+        Carve::new().import_document("Hello\n", &ImportOptions::new(ImportFormat::Gfm))?;
     assert!(
         imported
             .diagnostics

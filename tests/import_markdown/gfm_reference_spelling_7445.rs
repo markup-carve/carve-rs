@@ -1,15 +1,10 @@
 //! carve#7445 and carve#7458: a GFM reference that Carve cannot spell as written does not refuse the import.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(source: &str, from: ImportFormat) -> String {
     Carve::new()
-        .import_from(
-            source,
-            from,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(from))
         .unwrap()
         .source
 }

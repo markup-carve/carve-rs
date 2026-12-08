@@ -1,14 +1,9 @@
 //! C2-M-091 note keys and the 200 level nesting refusal of Markdown import.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(input: &str, format: ImportFormat) -> Result<String, carve::api::Error> {
     Carve::new()
-        .import_from(
-            input,
-            format,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(format))
         .map(|imported| imported.source)
 }
 

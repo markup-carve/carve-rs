@@ -1,17 +1,12 @@
 //! The Djot hosted-description boundary is already preserved on Rust main.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 #[test]
 fn raw_block_then_paragraph_in_a_hosted_description() {
     let input = "- : ``` =html\n    <b>x</b>\n    ```\n\n    p\n";
     let carve = Carve::new();
     let result = carve
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     assert_eq!(
         result.source,

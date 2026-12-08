@@ -1,6 +1,6 @@
 //! C2-W-055, C2-W-056: the label of a definition keeps its key (carve#7496, CC-2872 to CC-2876).
 
-use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions, Options, WriteOptions};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, Options, WriteOptions};
 use serde_json::Value;
 
 fn written(source: &str) -> (Value, String) {
@@ -89,12 +89,7 @@ fn html_references_import_with_their_definition() {
         ),
     ] {
         let result = Carve::new()
-            .import_from(
-                html,
-                ImportFormat::Html,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(html, &ImportOptions::new(ImportFormat::Html))
             .unwrap();
         assert_eq!(result.source, expected);
         assert!(result.diagnostics.is_empty(), "{html}");

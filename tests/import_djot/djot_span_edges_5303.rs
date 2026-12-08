@@ -1,15 +1,10 @@
 //! carve-rs#5303, carve#7454: a span keeps its edge whitespace at a block edge; the
 //! carve#7363 trim applies only to a denied-image fallback span.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(input: &str, from: ImportFormat) -> (String, Vec<String>) {
     let result = Carve::new()
-        .import_from(
-            input,
-            from,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(from))
         .unwrap();
     let codes = result
         .diagnostics
