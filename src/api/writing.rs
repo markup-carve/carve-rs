@@ -10,7 +10,8 @@ impl Carve {
     ///
     /// # Errors
     ///
-    /// [`Error::Write`] for a writer loss (C2-W-134).
+    /// [`Error::Layout`] for a supplied layout record the reader refuses
+    /// (C2-W-001, C2-L-058); [`Error::Write`] for a writer loss (C2-W-134).
     pub fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<String, Error> {
         refuse_losses(self.write_with_diagnostics(tree, opts)?)
     }
