@@ -5,7 +5,7 @@
 use super::REPAIR_PARSES;
 use super::check::{Check, Chunk, compare_blocks, escape_at, escape_openers};
 use super::node::{N, children, id, text};
-use super::state::{Writer, lose};
+use super::state::Writer;
 use super::{blocks, check, counter, extension, group_source, kinds, node};
 use crate::hash::AddrMap;
 use crate::view::{Arr, V};
@@ -347,16 +347,4 @@ pub(super) fn writer_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bo
 
 pub(super) fn cores_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
     extension::with_core_sources(w, expected).is_some_and(|e| node::trees_equal(&e, actual))
-}
-
-/// C2-W-011: a block that the rounds let pass and that reads back as another tree is reported.
-/// `parsed` is the last read-back parse of the group.
-pub(super) fn report_unread(w: &mut Writer<'_>, group: Arr<'_>, parsed: Option<V<'_>>) {
-    let parsed: Arr<'_> = parsed.map_or_else(Arr::empty, children);
-    let unread = (0..group.len().max(parsed.len())).find(|&at| {
-        !matches!((parsed.get(at), group.get(at)), (Some(block), Some(e)) if writer_equal(w, e, block))
-    });
-    if let Some(n) = unread.and_then(|at| group.get(at.min(group.len().saturating_sub(1)))) {
-        lose(w, n, None);
-    }
 }

@@ -42,6 +42,8 @@ mod state;
 mod table;
 mod trim;
 mod typed;
+mod unread;
+use unread::report_unread;
 mod width_data;
 use authored::{read_abbreviations, take_authored_blocks, take_verbatim_references};
 #[cfg(test)]
@@ -49,7 +51,7 @@ use coalesce::has_adjacent_plain_text;
 use coalesce::{Coalesced, coalesce_plain_text, is_plain_imp_text, is_plain_text};
 use compare::{
     GroupReads, MAX_KEPT_READ_CHARS, Reads, Round, compare_group, escape_kinds, reads_as,
-    report_unread, writer_equal, written_text,
+    writer_equal, written_text,
 };
 pub use entry::write_value;
 use entry::{append_new_losses, write_trimmed};

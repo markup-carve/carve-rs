@@ -11,6 +11,10 @@ use crate::view::{Arr, V};
 use crate::write::node::kind;
 use std::collections::BTreeMap;
 
+#[path = "facts_prefix.rs"]
+mod prefix;
+use prefix::Chain;
+
 /// One node entry of a sidecar, as far as the writer reads it.
 #[derive(Debug, Clone, Default)]
 pub struct Entry {
@@ -169,21 +173,33 @@ pub fn read<'t>(w: &mut Writer<'t>, doc: N<'t>, entries: &[Entry]) {
 /// The facts the writer reads, read from `src` by the positions of its parse `doc`.
 pub fn from_source(doc: V<'_>, src: &str) -> Vec<Entry> {
     let mut out = Vec::new();
-    walk(doc, src, &mut String::new(), 0, &mut out);
+    walk(
+        doc,
+        src,
+        &mut String::new(),
+        &mut Chain::default(),
+        &mut out,
+    );
     out
 }
 
 /// `path` is the pointer of `node`, one buffer extended and cut back per step.
-fn walk(node: V<'_>, src: &str, path: &mut String, quote_depth: usize, out: &mut Vec<Entry>) {
+fn walk<'t>(
+    node: V<'t>,
+    src: &str,
+    path: &mut String,
+    chain: &mut Chain<'t>,
+    out: &mut Vec<Entry>,
+) {
     let mut prefixed = kind(node) == NodeKind::BlockQuote;
-    if let Some(facts) = node_facts(node, src, path, quote_depth, out) {
+    if let Some(facts) = node_facts(node, src, path, chain, out) {
         prefixed &= facts.fenced != Some(true);
         out.push(Entry {
             path: path.clone(),
             facts,
         });
     }
-    let inner = quote_depth + usize::from(prefixed);
+    let entered = chain.enter(node, prefixed);
     let include = kind(node) == NodeKind::Include;
     super::node::for_each_slot(node, true, &mut |nodes, step, single| {
         if include && step == "children" {
@@ -197,10 +213,13 @@ fn walk(node: V<'_>, src: &str, path: &mut String, quote_depth: usize, out: &mut
                 path.push('/');
                 push_index(path, i);
             }
-            walk(c, src, path, inner, out);
+            walk(c, src, path, chain, out);
             path.truncate(len);
         }
     });
+    if entered {
+        chain.leave();
+    }
 }
 
 fn push_index(path: &mut String, i: usize) {
@@ -227,9 +246,10 @@ fn node_facts(
     node: V<'_>,
     src: &str,
     path: &str,
-    quote_depth: usize,
+    chain: &Chain,
     out: &mut Vec<Entry>,
 ) -> Option<Facts> {
+    let quote_depth = chain.quotes();
     let mut facts = Facts::default();
     match kind(node) {
         NodeKind::List => {
@@ -249,7 +269,7 @@ fn node_facts(
         }
         NodeKind::Table => table_facts(node, src, path, quote_depth, out, &mut facts),
         NodeKind::Link | NodeKind::Image if s(node, "key").is_some() => {
-            facts.raw_ref = raw_ref(node, src, quote_depth);
+            facts.raw_ref = raw_ref(node, src, chain);
         }
         NodeKind::Include => facts.option_spelling = option_spelling(node, src, quote_depth),
         _ => return None,
@@ -660,7 +680,7 @@ fn alt_end(raw: &str, alt: &str) -> usize {
     source.peek().map_or(raw.len(), |&(at, _)| at)
 }
 
-fn raw_ref(node: V<'_>, src: &str, quote_depth: usize) -> Option<String> {
+fn raw_ref(node: V<'_>, src: &str, chain: &Chain) -> Option<String> {
     let (start, end) = span(node)?;
     let start = if kind(node) == NodeKind::Image {
         start + 1
@@ -678,6 +698,7 @@ fn raw_ref(node: V<'_>, src: &str, quote_depth: usize) -> Option<String> {
         return Some(raw.to_string());
     }
     // C2-B-010: the CR of a CRLF break is not part of the line.
+    let columns = chain.columns(src);
     let lines: Vec<String> = raw
         .split('\n')
         .enumerate()
@@ -686,18 +707,7 @@ fn raw_ref(node: V<'_>, src: &str, quote_depth: usize) -> Option<String> {
             if i == 0 {
                 return l.to_string();
             }
-            let mut t = l.trim_start_matches([' ', '\t']);
-            for _ in 0..quote_depth {
-                // A `>` before a non-blank is label text on a lazy line, not a quote marker.
-                let Some(rest) = t
-                    .strip_prefix('>')
-                    .filter(|r| r.is_empty() || r.starts_with([' ', '\t']))
-                else {
-                    break;
-                };
-                t = rest.trim_start_matches([' ', '\t']);
-            }
-            t.to_string()
+            columns.later_line_text(l).to_string()
         })
         .collect();
     Some(lines.join("\n"))

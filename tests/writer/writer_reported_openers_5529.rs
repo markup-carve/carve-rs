@@ -1,0 +1,31 @@
+use carve::api::{Carve, WriteOptions, decode_tree};
+
+fn write(inlines: &str) -> (String, Vec<String>) {
+    let tree = decode_tree(&format!(
+        r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":{inlines}}}]}}"#
+    ))
+    .unwrap();
+    let w = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap();
+    let losses = w
+        .diagnostics
+        .iter()
+        .map(|d| format!("{} {}", d.code, d.path.as_deref().unwrap_or("")))
+        .collect();
+    (w.output, losses)
+}
+
+// carve-rs#5529: the reported-opener candidate escapes the openers of both the bare and the failed bulk parse
+// (C2-W-088); the bare backtick the bulk candidate left in the second link is one of them, and that candidate fails.
+#[test]
+fn reported_opener_candidate_takes_the_opener_the_bulk_parse_reported() {
+    let (output, losses) = write(
+        r#"[{"type":"link","href":"","children":[{"type":"text","value":"`a"}]},{"type":"link","href":"","children":[{"type":"text","value":"``a"}]},{"type":"text","value":"a`"}]"#,
+    );
+    assert_eq!(output, "[\\`a]()[`\\`a]()a`\n");
+    assert_eq!(
+        losses,
+        ["structure-unspellable /children/0/children/1/children/0"]
+    );
+}

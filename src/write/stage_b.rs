@@ -326,7 +326,7 @@ impl<'t> StageB<'_, 't, '_> {
                 self.w.add_escape(*node, *at);
             }
         }
-        for (node, at) in self.verified_repairs(verified, choices, &collapsed) {
+        for (node, at) in self.verified_repairs(verified, &collapsed) {
             if offsets.insert((id(node), at)) {
                 self.w.add_escape(node, at);
             }
@@ -338,7 +338,6 @@ impl<'t> StageB<'_, 't, '_> {
     fn verified_repairs(
         &self,
         verified: &Check<'t>,
-        choices: &Choices<'t>,
         collapsed: &HashSet<usize>,
     ) -> Vec<(N<'t>, usize)> {
         let constructs: HashSet<_> = verified
@@ -350,21 +349,14 @@ impl<'t> StageB<'_, 't, '_> {
         let rowless = |key: &(usize, usize)| {
             self.w.authored.is_some() && verified.rowless_trials.contains(key)
         };
-        let behind_bulk_only = |node: usize, at: usize| {
-            self.w.reported_openers.iter().any(|&(n, p)| {
-                n == node && p < at && !choices.reported.iter().any(|(r, q)| id(*r) == n && *q == p)
-            })
-        };
         verified
             .escapes
             .iter()
             .copied()
             .filter(|&(node, at)| {
                 let key = (id(node), at);
-                let skipped = collapsed.contains(&key.0)
-                    || constructs.contains(&key)
-                    || rowless(&key)
-                    || (choices.direct.is_empty() && behind_bulk_only(key.0, at));
+                let skipped =
+                    collapsed.contains(&key.0) || constructs.contains(&key) || rowless(&key);
                 !skipped
             })
             .collect()
