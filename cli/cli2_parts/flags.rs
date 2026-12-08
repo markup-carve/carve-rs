@@ -13,7 +13,12 @@ fn fail(category: &str, message: impl std::fmt::Display) -> i32 {
     eprintln!("carve[{category}]: {message}");
     if matches!(
         category,
-        "render-loss" | "writer-refused" | "import-tree-invalid" | "merge-conflict"
+        "render-loss"
+            | "writer-refused"
+            | "import-tree-invalid"
+            | "merge-conflict"
+            | "include-unresolved"
+            | "flatten-changed"
     ) {
         1
     } else {

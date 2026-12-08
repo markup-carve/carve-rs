@@ -54,15 +54,13 @@ pub fn region_command(args: &[String]) -> i32 {
                 return 0;
             }
             flag if flag.starts_with('-') && flag != "-" => {
-                eprintln!("carve region: unknown option: {flag}");
-                return 2;
+                return usage(format!("unknown flag {flag} for region"));
             }
             _ => operands.push(arg.as_str()),
         }
     }
     if operands.is_empty() || operands.len() > 2 {
-        eprintln!("carve region: expected NAME [file]");
-        return 2;
+        return usage("region expects NAME [file]");
     }
     let name = operands[0];
     let file = operands.get(1).copied().unwrap_or("-");
@@ -71,12 +69,10 @@ pub fn region_command(args: &[String]) -> i32 {
         Err(code) => return code,
     };
     let source = String::from_utf8_lossy(&bytes);
-    if let Ok(region) = crate::include::include_region(&source, name, code) {
-        output(&format!("{}\n", json!({"start":region.start,"end":region.end})))
-            .map_or_else(|code| code, |()| 0)
-    } else {
-        eprintln!("carve region: include-region-invalid");
-        1
+    match crate::include::include_region(&source, name, code) {
+        Ok(region) => output(&format!("{}\n", json!({"start":region.start,"end":region.end})))
+            .map_or_else(|code| code, |()| 0),
+        Err(reason) => fail("include-unresolved", format!("{file}: region {name} {reason}")),
     }
 }
 

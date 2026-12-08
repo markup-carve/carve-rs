@@ -11,7 +11,7 @@ publish = false
 [workspace]
 
 [dependencies]
-carve = { package = "carve-lang", path = "..", features = ["profile"] }
+carve = { package = "carve-lang", path = "..", features = ["unstable-profile"] }
 carve_0_1 = { package = "carve-lang", version = "=0.1.14" }
 libc = "0.2"
 serde_json = "1"

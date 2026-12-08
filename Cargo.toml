@@ -23,8 +23,9 @@ include = ["/src/**/*", "/cli/**/*", "/build.rs", "/build/lint_codegen.rs", "/bu
 # `tests/the_library_opens_no_file_without_the_fs_feature.rs` keeps it true.
 default = ["fs"]
 fs = []
-# Stage hooks for the timing program in bench/; off in every normal build.
-profile = []
+# `carve::profile`, the stage hooks of the timing program in bench/: unstable
+# and outside semver, off in every normal build.
+unstable-profile = []
 # `api::incremental` (`parse_snapshot`, `reparse`): no 0.2 clause specifies
 # it, so it is unstable and outside semver; any release may change it.
 unstable-incremental = []

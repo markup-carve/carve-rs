@@ -403,7 +403,7 @@ The response is `{"ok": RESULT}` or an error with the row of C2-T-040:
 
 ## Command line
 
-`cargo install carve-lang` installs the `carve` command; with the `fs` feature the library runs the same command through `carve::run_command_line()`. A file argument of `-`, or none, reads standard input. `carve <command> --help` lists the flags of a command.
+`cargo install carve-lang` installs the `carve` command; with the `fs` feature the library runs the same command through `carve::run_command_line(arguments)`, which takes the arguments after the program name and returns the command's `ExitCode` without ending the process. A file argument of `-`, or none, reads standard input. `carve <command> --help` lists the flags of a command.
 
 | Command | Does |
 |---|---|
@@ -416,7 +416,7 @@ The response is `{"ok": RESULT}` or an error with the row of C2-T-040:
 | `carve import --from html\|markdown\|gfm\|djot` | converts a document to Carve; `--directory` converts a Markdown folder. A loss source cannot spell is reported and the nearest source is written with status 0; the file fails only under `--strict-losses` (`render-loss`) or when the writer gave up on a block group (`writer-refused`, C2-T-034) |
 | `carve migrate-ast` | reads a 0.1 tree and writes a 2.0 tree |
 | `carve flatten` | writes the source with includes expanded |
-| `carve region [--code] NAME [file]` | prints the lines of an include region as JSON |
+| `carve region [--code] NAME [file]` | prints the lines of an include region as JSON; a region the file does not open is `carve[include-unresolved]` with status 1 |
 | `carve call` | one request of the JSON boundary on standard input (see below) |
 
 `snippet-in-heading-id` warns when a snippet use contributes to a generated heading id. `carve fix` adds an id line above the heading and updates Carve links and cross-references when the new id is available and every reference can be rewritten.
@@ -452,7 +452,7 @@ echo '{"call":"render","source":"Hi"}' | wasmtime target/wasm32-wasip1/release/c
 
 ## Migrating from 0.1
 
-The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1 one. The table maps only the 0.1 calls that the bindings (carve-py, carve-rb, carve-wasm) use today, not the whole 0.1 crate root. [the migration guide](https://github.com/markup-carve/carve-rs/blob/main/docs/migrating-from-0.1.md) maps the remaining 0.1.15 root items, among them the 18 that kept their names under `carve::api`, and the 0.1 command-line flags that [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md) does not name. `carve::profile` names a different module in 0.2: the 0.1 profile filter is now `Options::profile`, and `carve::profile` holds the stage-timing hooks behind the `profile` Cargo feature, off by default. `gone` means 0.2 has no counterpart.
+The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1 one. The table maps only the 0.1 calls that the bindings (carve-py, carve-rb, carve-wasm) use today, not the whole 0.1 crate root. [the migration guide](https://github.com/markup-carve/carve-rs/blob/main/docs/migrating-from-0.1.md) maps the remaining 0.1.15 root items, among them the 18 that kept their names under `carve::api`, and the 0.1 command-line flags that [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md) does not name. `carve::profile` names a different module in 0.2: the 0.1 profile filter is now `Options::profile`, and `carve::profile` holds the stage-timing hooks behind the `unstable-profile` Cargo feature, off by default and outside semver. `gone` means 0.2 has no counterpart.
 
 | 0.1 call | 0.2 call |
 |---|---|
