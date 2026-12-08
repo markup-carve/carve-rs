@@ -97,8 +97,8 @@ impl Reader {
         {
             self.report_tag_loss(
                 &tag,
-                "import-element-dropped",
-                "Block structure inside inline BBCode is not represented",
+                "import-element-mapped",
+                "BBCode block tag inside an inline tag is flattened; its text is kept",
             );
         }
         self.push(Item::Tag(tag));
