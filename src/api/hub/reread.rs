@@ -28,9 +28,15 @@ impl Keys {
     }
 
     /// The input to read again, or `None` when the first reading stands.
-    pub(super) fn rewrite<'a>(&self, input: &str, root: &'a AstNode<'a>) -> Option<String> {
+    pub(super) fn rewrite<'a>(
+        &self,
+        input: &str,
+        root: &'a AstNode<'a>,
+        gfm: bool,
+    ) -> Option<String> {
         let email = input.contains("\\+") && input.contains('@');
-        let deep = quote_cap::may_reach(input);
+        // carve-js caps quotes in GFM only; CommonMark refuses the deeper tree.
+        let deep = gfm && quote_cap::may_reach(input);
         if !email && !deep {
             return None;
         }

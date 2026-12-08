@@ -181,29 +181,29 @@ fn rust_import_refuses_html_only_budgets() {
 }
 
 #[test]
-fn discarded_container_content_and_metadata_are_reported() {
+fn container_content_and_tag_values_follow_the_shared_cases() {
     let mut options = ImportOptions::default();
     options.from = ImportFormat::Bbcode;
     options.strict_losses = true;
+    assert!(matches!(
+        api::import_document("[spoiler=title]x[/spoiler]", &options),
+        Err(Error::Render { .. })
+    ));
+    // test-bbcode-76a2572b9c, -f63e32b55d, -dd4d177f7c, -512fcc7602
     for input in [
         "[list]before[*]a[/list]",
         "[table]caption[tr][td]x[/td][/tr][/table]",
-        "[spoiler=title]x[/spoiler]",
         "[youtube=playlist]abc[/youtube]",
         "[list=foo][*]a[/list]",
     ] {
-        assert!(
-            matches!(
-                api::import_document(input, &options),
-                Err(Error::Render { .. })
-            ),
-            "{input}"
-        );
+        assert!(api::import_document(input, &options).is_ok(), "{input}");
     }
     let youtube = import("[youtube=playlist]abc[/youtube]");
     assert!(youtube.source.contains("watch?v=abc"), "{}", youtube.source);
     let list = import("[list=foo][*]a[/list]");
-    assert!(list.source.starts_with("- a"), "{}", list.source);
+    assert!(list.source.starts_with(". a"), "{}", list.source);
+    let before = import("[list]before[*]a[/list]");
+    assert_eq!(before.source, "before\n\n- a\n");
 }
 
 #[test]
@@ -257,21 +257,14 @@ fn generated_html_losses_do_not_claim_bbcode_byte_ranges() {
 }
 
 #[test]
-fn ignored_tag_values_are_reported() {
+fn a_style_tag_value_imports_without_a_loss() {
+    // test-bbcode-7a74fdba7a, -a10bdaac72
     let imported = import("[b=foo]x[/b]");
     assert!(
-        imported
-            .diagnostics
-            .iter()
-            .any(|entry| entry.code == "import-attribute-dropped")
+        imported.diagnostics.is_empty(),
+        "{:?}",
+        imported.diagnostics
     );
-    let mut options = ImportOptions::default();
-    options.from = ImportFormat::Bbcode;
-    options.strict_losses = true;
-    assert!(matches!(
-        api::import_document("[b=foo]x[/b]", &options),
-        Err(Error::Render { .. })
-    ));
 }
 
 #[test]
@@ -294,28 +287,22 @@ fn block_inside_table_cell_keeps_its_structure() {
 }
 
 #[test]
-fn implicit_link_destination_keeps_formatted_label() {
+fn implicit_link_destination_is_its_plain_label() {
+    // test-bbcode-123ccbc3c4
     let imported = import("[url][b]https://e.test[/b][/url]");
-    let tree = api::encode_tree(&imported.tree);
-    assert!(tree.contains("\"type\":\"strong\""), "{tree}");
+    assert_eq!(imported.source, "[https://e.test](https://e.test)\n");
 }
 
 #[test]
-fn paragraph_edge_whitespace_reports_import_loss() {
+fn paragraph_edge_whitespace_imports_without_a_loss() {
+    // test-bbcode-0466127fc5 and the other harvested cases ending in a line feed
     let imported = import("  hi  ");
     assert!(
-        imported
-            .diagnostics
-            .iter()
-            .any(|entry| entry.code == "import-whitespace-normalized")
+        imported.diagnostics.is_empty(),
+        "{:?}",
+        imported.diagnostics
     );
-    let mut options = ImportOptions::default();
-    options.from = ImportFormat::Bbcode;
-    options.strict_losses = true;
-    assert!(matches!(
-        api::import_document("  hi  ", &options),
-        Err(Error::Render { .. })
-    ));
+    assert_eq!(imported.source, "hi\n");
 }
 
 #[test]

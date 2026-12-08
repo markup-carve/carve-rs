@@ -52,5 +52,6 @@ mod markdown_heading_break_fold_7078;
 mod markdown_heading_hash_whitespace_7078;
 mod markdown_lazy_html_7503;
 mod markdown_mark_runs_and_cells_7048;
+mod markdown_note_keys_depth_7491;
 mod markdown_panel_hash_7081;
 mod markdown_unicode_space_6438;

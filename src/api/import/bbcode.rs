@@ -6,6 +6,7 @@ use crate::import::Edges;
 use containers::{is_digits, list, list_start, table};
 
 mod containers;
+mod quote;
 
 const MAX_BYTES: usize = 262_144;
 const MAX_NESTING: usize = 128;
@@ -89,7 +90,6 @@ impl Reader {
 
     fn complete(&mut self, tag: Tag) {
         self.record_tag_metadata_losses(&tag);
-        self.record_container_content_loss(&tag);
         if is_block(&tag.name)
             && self.stack.last().is_some_and(|open| {
                 !is_block(&open.tag.name) && !matches!(open.tag.name.as_str(), "*" | "td" | "th")
@@ -112,11 +112,11 @@ impl Reader {
                 "Unknown BBCode tag; visible content is kept",
             );
         }
-        if tag.value.is_some() && ignores_value(&tag.name) {
+        if tag.name == "img" && tag.value.is_some() && image_alt(tag).is_none() {
             self.report_tag_loss(
                 tag,
                 "import-attribute-dropped",
-                "BBCode tag value is not represented",
+                "Dropped BBCode image dimensions",
             );
         }
         if matches!(tag.name.as_str(), "color" | "size" | "font") {
@@ -129,20 +129,19 @@ impl Reader {
             self.diagnostics.push(entry);
         }
         if tag.name == "quote"
-            && tag
-                .value
-                .as_deref()
-                .is_some_and(|value| value.contains(" post="))
+            && let Some(value) = tag.value.as_deref()
         {
-            let mut entry = loss(
-                "import-attribute-dropped",
-                "quote",
-                "Unsupported BBCode quote field",
-            );
-            entry.range = Some(crate::api::Range::new(tag.start, tag.start + tag.open_len));
-            self.diagnostics.push(entry);
+            for field in quote::read_attribution(value).dropped {
+                let mut entry = loss(
+                    "import-attribute-dropped",
+                    "quote",
+                    &format!("Dropped unsupported quote field {field}"),
+                );
+                entry.range = Some(crate::api::Range::new(tag.start, tag.start + tag.open_len));
+                self.diagnostics.push(entry);
+            }
         }
-        if tag.value.is_some() && matches!(tag.name.as_str(), "spoiler" | "youtube") {
+        if tag.value.is_some() && tag.name == "spoiler" {
             self.report_tag_loss(
                 tag,
                 "import-attribute-dropped",
@@ -151,40 +150,13 @@ impl Reader {
         }
         if tag.name == "list"
             && let Some(value) = tag.value.as_deref()
-        {
-            if is_digits(value) && list_start(value).is_none() {
-                self.report_tag_loss(
-                    tag,
-                    "import-attribute-dropped",
-                    "Ordered-list start outside the supported range is not represented",
-                );
-            } else if value.parse::<u32>().is_err() {
-                self.report_tag_loss(
-                    tag,
-                    "import-attribute-dropped",
-                    "Invalid ordered-list start is not represented",
-                );
-            }
-        }
-    }
-
-    fn record_container_content_loss(&mut self, tag: &Tag) {
-        let expected_child = match tag.name.as_str() {
-            "list" => Some("*"),
-            "table" => Some("tr"),
-            "tr" => Some("td|th"),
-            _ => None,
-        };
-        if let Some(expected_child) = expected_child
-            && tag.children.iter().any(|item| match item {
-                Item::Text(text) => !text.trim().is_empty(),
-                Item::Tag(child) => !expected_child.split('|').any(|name| name == child.name),
-            })
+            && is_digits(value)
+            && list_start(value).is_none()
         {
             self.report_tag_loss(
                 tag,
-                "import-element-dropped",
-                "Content outside BBCode container children is dropped",
+                "import-attribute-dropped",
+                "Ordered-list start outside the supported range is not represented",
             );
         }
     }
@@ -313,29 +285,6 @@ impl Reader {
         }
         self.text(&input[at..]);
         self.unwind_unclosed(input);
-        let leading = input.len() - input.trim_start_matches(char::is_whitespace).len();
-        let trailing = input.trim_end_matches(char::is_whitespace).len();
-        let has_content = !input.trim().is_empty();
-        if leading > 0 && has_content {
-            let mut entry = Entry::new(
-                "import-whitespace-normalized",
-                "hint",
-                "render-loss",
-                "Whitespace at the edge of a block removed",
-            );
-            entry.range = Some(crate::api::Range::new(0, leading));
-            self.diagnostics.push(entry);
-        }
-        if trailing < input.len() && trailing >= leading && has_content {
-            let mut entry = Entry::new(
-                "import-whitespace-normalized",
-                "hint",
-                "render-loss",
-                "Whitespace at the edge of a block removed",
-            );
-            entry.range = Some(crate::api::Range::new(trailing, input.len()));
-            self.diagnostics.push(entry);
-        }
         Ok((self.root, self.diagnostics))
     }
 }
@@ -354,9 +303,9 @@ fn parse_marker(spelling: &str) -> Option<Marker<'_>> {
     } else {
         (false, body)
     };
-    let (name, value) = body.split_once('=').map_or((body, None), |(name, value)| {
-        (name, Some(value.trim_matches('"').trim_matches('\'')))
-    });
+    let (name, value) = body
+        .split_once('=')
+        .map_or((body, None), |(name, value)| (name, Some(value)));
     if name.is_empty()
         || !name
             .bytes()
@@ -367,12 +316,27 @@ fn parse_marker(spelling: &str) -> Option<Marker<'_>> {
     if closing && value.is_some() {
         return None;
     }
+    let name = name.to_ascii_lowercase();
+    // A quote reads its quotes itself (`quote::read_attribution`).
+    let value = if name == "quote" {
+        value
+    } else {
+        value.map(unquote)
+    };
     Some(Marker {
         spelling,
-        name: name.to_ascii_lowercase(),
+        name,
         value,
         closing,
     })
+}
+
+/// `value` without one pair of matching quotes around it.
+fn unquote(value: &str) -> &str {
+    ['"', '\'']
+        .into_iter()
+        .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(value)
 }
 
 fn is_protected(name: &str) -> bool {
@@ -412,23 +376,6 @@ fn is_known(name: &str) -> bool {
             | "size"
             | "font"
     )
-}
-
-fn ignores_value(name: &str) -> bool {
-    is_known(name)
-        && !matches!(
-            name,
-            "code"
-                | "list"
-                | "quote"
-                | "url"
-                | "email"
-                | "color"
-                | "size"
-                | "font"
-                | "spoiler"
-                | "youtube"
-        )
 }
 
 fn loss(code: &str, tag: &str, message: &str) -> Entry {
@@ -501,10 +448,26 @@ fn inline_tag(tag: &Tag, out: &mut String) {
         "img" => {
             out.push_str("<img src=\"");
             escape(visible(&tag.children).trim(), out);
+            if let Some(alt) = image_alt(tag) {
+                out.push_str("\" alt=\"");
+                escape(alt, out);
+            }
             out.push_str("\">");
         }
         _ => inline(&tag.children, out),
     }
+}
+
+/// `[img=X]` names the alt text, unless `X` is a size such as `100x50`.
+fn image_alt(tag: &Tag) -> Option<&str> {
+    if tag.name != "img" {
+        return None;
+    }
+    let value = tag.value.as_deref()?;
+    let size = value.split_once(['x', 'X']).is_some_and(|(width, height)| {
+        !width.is_empty() && !height.is_empty() && is_digits(width) && is_digits(height)
+    });
+    (!size).then_some(value)
 }
 
 fn link(tag: &Tag, out: &mut String) {
@@ -526,10 +489,11 @@ fn link(tag: &Tag, out: &mut String) {
     out.push_str("<a href=\"");
     escape(&href, out);
     out.push_str("\">");
-    if tag.name == "youtube" {
-        escape(&href, out);
-    } else {
-        inline(&tag.children, out);
+    // A tag without a value links its own text, written plain (carve-js `inlineHtml`).
+    match (tag.name.as_str(), &tag.value) {
+        ("youtube", _) => escape(&href, out),
+        (_, None) => escape(destination, out),
+        _ => inline(&tag.children, out),
     }
     out.push_str("</a>");
 }
@@ -537,7 +501,13 @@ fn link(tag: &Tag, out: &mut String) {
 fn encode_query(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+        // The bytes `encodeURIComponent` keeps.
+        if byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'_' | b'.' | b'~' | b'!' | b'*' | b'\'' | b'(' | b')'
+            )
+        {
             encoded.push(char::from(byte));
         } else {
             encoded.push('%');
@@ -556,7 +526,7 @@ fn encode_query(value: &str) -> String {
     encoded
 }
 
-fn block(items: &[Item], out: &mut String) {
+fn block<'a>(items: impl IntoIterator<Item = &'a Item>, out: &mut String) {
     let mut run = Vec::new();
     for item in items {
         if let Item::Tag(tag) = item
@@ -573,22 +543,63 @@ fn block(items: &[Item], out: &mut String) {
 }
 
 fn paragraph(items: &[&Item], out: &mut String) {
-    if items.is_empty() {
-        return;
-    }
     let mut body = String::new();
     for item in items {
         match item {
-            Item::Text(text) => escape(text, &mut body),
+            Item::Text(text) => paragraphs_of(text, &mut body, out),
+            Item::Tag(tag) if tag.name == "noparse" && !single_line(tag) => {
+                paragraphs_of(&visible(&tag.children), &mut body, out);
+            }
             Item::Tag(tag) => inline_tag(tag, &mut body),
         }
     }
-    let body = body.trim();
-    if !body.is_empty() {
+    flush_paragraph(&mut body, out);
+}
+
+fn single_line(tag: &Tag) -> bool {
+    matches!(tag.children.as_slice(), [Item::Text(text)] if !text.contains('\n'))
+}
+
+/// `text` added to `body`, where each blank line ends a paragraph.
+fn paragraphs_of(text: &str, body: &mut String, out: &mut String) {
+    let mut rest = text;
+    while let Some((before, after)) = paragraph_break(rest) {
+        escape(before, body);
+        flush_paragraph(body, out);
+        rest = after;
+    }
+    escape(rest, body);
+}
+
+/// The text before the first blank line and the text after it and the
+/// whitespace that follows (carve-js `PARAGRAPH_BREAK`).
+fn paragraph_break(text: &str) -> Option<(&str, &str)> {
+    let at = blank_line(text)?;
+    let before = text.get(..at)?;
+    let after = text
+        .get(at + 1..)?
+        .trim_start_matches(|c: char| c != '\n' && c.is_whitespace());
+    let after = after.strip_prefix('\n')?;
+    Some((before, after.trim_start()))
+}
+
+/// Where a line feed starts a blank line: a line feed, spaces or tabs, a line feed.
+pub(super) fn blank_line(text: &str) -> Option<usize> {
+    text.match_indices('\n').map(|(at, _)| at).find(|&at| {
+        text.get(at + 1..)
+            .map(|tail| tail.trim_start_matches([' ', '\t']))
+            .is_some_and(|tail| tail.starts_with('\n'))
+    })
+}
+
+fn flush_paragraph(body: &mut String, out: &mut String) {
+    let text = body.trim();
+    if !text.is_empty() {
         out.push_str("<p>");
-        out.push_str(body);
+        out.push_str(text);
         out.push_str("</p>\n");
     }
+    body.clear();
 }
 
 fn is_block(name: &str) -> bool {
@@ -598,18 +609,26 @@ fn is_block(name: &str) -> bool {
     )
 }
 
+/// A leading `=` would make the fence a raw block (`[code= =html]`), so it is cut, as in 0.1.
+fn code_language(tag: &Tag) -> Option<String> {
+    let value = tag.value.as_deref()?.trim().to_lowercase();
+    let language = value.trim_start_matches('=').trim_start();
+    (!language.is_empty()).then(|| language.to_owned())
+}
+
 fn block_tag(tag: &Tag, out: &mut String) {
     match tag.name.as_str() {
         "hr" => out.push_str("<hr>"),
         "code" => {
             out.push_str("<pre><code");
-            if let Some(value) = &tag.value {
+            if let Some(language) = code_language(tag) {
                 out.push_str(" class=\"language-");
-                escape(value, out);
+                escape(&language, out);
                 out.push('"');
             }
             out.push('>');
-            escape(&visible(&tag.children), out);
+            let code = visible(&tag.children);
+            escape(code.strip_prefix('\n').unwrap_or(&code), out);
             out.push_str("</code></pre>");
         }
         "quote" => quote(tag, out),
@@ -632,14 +651,10 @@ fn block_tag(tag: &Tag, out: &mut String) {
 }
 
 fn quote(tag: &Tag, out: &mut String) {
-    let caption = tag
-        .value
-        .as_deref()
-        .unwrap_or("")
-        .split(" post=")
-        .next()
-        .unwrap_or("")
-        .trim();
+    let attribution = tag.value.as_deref().map(quote::read_attribution);
+    let caption = attribution
+        .as_ref()
+        .map_or("", |read| read.caption.as_str());
     if !caption.is_empty() {
         out.push_str("<figure>");
     }
@@ -756,6 +771,10 @@ fn strip_html_provenance(value: &mut crate::import::value::Value) -> bool {
         }
         Value::Object(object) => {
             let mut styled = false;
+            // BBCode has no loose list: 0.1 wrote every list tight (carve-js `finishBbcode`).
+            if object.get("type").and_then(Value::as_str) == Some("list") {
+                object.insert("spacing".into(), "tight".into());
+            }
             if let Some(data) = object.get_mut("data").and_then(Value::as_object_mut) {
                 data.remove("carve.source");
                 styled = data.contains_key("carve.style");

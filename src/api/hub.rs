@@ -29,8 +29,10 @@ mod dollar_math;
 mod enclosing;
 mod gfm_directives;
 mod lazy_html;
+mod list_cap;
 mod math_code;
 mod math_pairing;
+mod note_keys;
 mod numeric_refs;
 mod recovery;
 mod semantic_tags;
@@ -270,22 +272,28 @@ pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'stati
     o
 }
 
+/// The Markdown body after its frontmatter, which goes to `sink`, and the options to read it.
+fn markdown_body<'i>(
+    input: &'i str,
+    gfm: bool,
+    sink: &mut Sink,
+) -> (&'i str, comrak::Options<'static>) {
+    let Some((format, value, rest)) = split_frontmatter(input) else {
+        return (input, markdown_body_options(input, gfm));
+    };
+    sink.frontmatter = Some((format, value));
+    sink.body_line = input
+        .get(..input.len() - rest.len())
+        .map_or(0, |head| head.matches('\n').count());
+    let mut options = markdown_options(rest, gfm);
+    options.extension.front_matter_delimiter = None;
+    (rest, options)
+}
+
 /// Markdown (`CommonMark`) or GFM to HTML with comrak, the cmark-gfm port.
 fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Error> {
     let whole = input;
-    let (input, options) = match split_frontmatter(input) {
-        Some((format, value, rest)) => {
-            sink.frontmatter = Some((format, value));
-            sink.body_line = input
-                .get(..input.len() - rest.len())
-                .map_or(0, |head| head.matches('\n').count());
-            let mut options = markdown_options(rest, gfm);
-            options.extension.front_matter_delimiter = None;
-            (rest, options)
-        }
-        None => (input, markdown_body_options(input, gfm)),
-    };
-    let mut options = options;
+    let (input, mut options) = markdown_body(input, gfm, sink);
     options.extension.math_dollars = sink.math == Math::On;
     options.extension.math_code = sink.math == Math::On;
     // The lines the frontmatter took, for the source lines of the assessments.
@@ -309,6 +317,11 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let input = text.as_ref();
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
+    if list_cap::too_deep(root, read, &options, gfm) {
+        return Err(Error::ImportInput {
+            message: "Foreign input exceeds the nesting limit of 200 levels".into(),
+        });
+    }
     control_url::recover_gfm(&arena, root, read, gfm);
     if gfm {
         www_hosts::link(&arena, root, read);
@@ -999,7 +1012,7 @@ fn read_document<'a>(
     };
     let first = tilde.as_deref().unwrap_or(first);
     let keys = reread::Keys::new(marker);
-    let second = keys.rewrite(first, root);
+    let second = keys.rewrite(first, root, gfm);
     if let Some(text) = &second {
         root = comrak::parse_document(arena, text, options);
     }
@@ -2870,6 +2883,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::Entry
         if let Some(marker) = &sink.djot_space {
             djot_space::restore(children, marker, true);
         }
+        note_keys::respell(children);
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
                 0,
