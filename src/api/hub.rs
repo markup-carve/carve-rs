@@ -17,6 +17,7 @@ mod dialect;
 pub(crate) use dialect::Reading;
 mod djot_frontmatter;
 mod djot_heading_refs;
+mod djot_note_attrs;
 pub(super) mod djot_notes;
 mod djot_space;
 mod djot_unresolved;
@@ -118,6 +119,8 @@ pub(crate) struct Sink {
     /// The attributes Carve read from each `{...}` list of the input.
     attribute_cache: dialect::attrs::AttributeCache,
     djot_heading_refs: Option<djot_heading_refs::Refs>,
+    /// carve#7573: the authored attributes of the Djot note calls.
+    djot_note_attrs: Option<djot_note_attrs::NoteAttrs>,
     /// The Djot HTML holds authored markup the importer could read as note markup (carve#7561).
     pub(super) djot_note_like: bool,
 }
@@ -2150,6 +2153,7 @@ fn djot_html(input: &str, sink: &mut Sink) -> String {
     record_djot_whitespace_losses(input, &events, &raw_image_text_indices, sink);
     events = mark_trailing_breaks(events, input, sink);
     sink.djot_heading_refs = djot_heading_refs::mark(&mut events, input);
+    sink.djot_note_attrs = djot_note_attrs::capture(input, &events);
     encode_djot_destinations(&mut events);
     let marker = crate::jotdown::html::nested_link_marker(input);
     let html = render_djot_events(events, sink, has_section_carrier, has_image, &marker);
@@ -2905,6 +2909,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::Entry
                 obj! {"type" => "frontmatter", "format" => format, "value" => value},
             );
         }
+    }
+    if let Some(notes) = &sink.djot_note_attrs {
+        notes.restore(&mut tree);
     }
     if let Some(refs) = &sink.djot_heading_refs {
         djot_heading_refs::restore(&mut tree, refs);
