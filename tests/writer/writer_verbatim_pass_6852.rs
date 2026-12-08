@@ -8,14 +8,14 @@ fn cc_2323_kind_round_preserves_the_js_spelling() -> Result<(), Box<dyn std::err
     let source = "[a *[a][]*[x]: /u\n".repeat(455);
     let result = Carve::new().format_with_diagnostics(&source, &FormatOptions::default())?;
     let braces: Vec<(usize, char)> = result
-        .output
+        .source
         .char_indices()
         .filter(|&(_, ch)| matches!(ch, '{' | '}'))
         .collect();
     assert_eq!(braces, [(4815, '{'), (5861, '}'), (7607, '{'), (8167, '}')]);
     assert_eq!(
         result
-            .output
+            .source
             .chars()
             .filter(|&ch| !matches!(ch, '{' | '}'))
             .collect::<String>(),
@@ -35,7 +35,7 @@ fn nested_quote_pass_keeps_its_authored_spelling() -> Result<(), Box<dyn std::er
     for line in ["> > [a[**[a][]**[x]: /u\n", "> > [a}**[a][]**[x]: /u\n"] {
         let source = line.repeat(910);
         let result = Carve::new().format_with_diagnostics(&source, &FormatOptions::default())?;
-        assert_eq!(result.output, source);
+        assert_eq!(result.source, source);
     }
     Ok(())
 }
@@ -45,7 +45,7 @@ fn cc_2323_long_kind_pass_keeps_authored_spelling() -> Result<(), Box<dyn std::e
     for lines in [682, 1820] {
         let source = "[a *[a][]*[x]: /u\n".repeat(lines);
         let result = Carve::new().format_with_diagnostics(&source, &FormatOptions::default())?;
-        assert_eq!(result.output, source);
+        assert_eq!(result.source, source);
         assert!(
             result
                 .diagnostics

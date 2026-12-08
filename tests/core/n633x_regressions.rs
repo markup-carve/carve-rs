@@ -28,12 +28,12 @@ fn superscript_with_escaped_carets_and_braces_round_trips() {
         value.as_object_mut().unwrap().remove("srcByteLength");
         value
     };
-    assert_eq!(tree(&written.output), tree(source));
+    assert_eq!(tree(&written.source), tree(source));
     assert_eq!(
         carve
-            .format(&written.output, &carve::api::FormatOptions::default())
+            .format(&written.source, &carve::api::FormatOptions::default())
             .unwrap(),
-        written.output
+        written.source
     );
 }
 

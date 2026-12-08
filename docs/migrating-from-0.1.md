@@ -696,6 +696,26 @@ fn main() -> std::process::ExitCode {
 }
 ```
 
+## Prepared lint, write results and lint options in 0.2.1 (carve-rs#5636)
+
+0.2.1 gives three results and options the names of C2-T-005, carve-js and carve-php:
+
+| 0.2.0 | 0.2.1 |
+|---|---|
+| `PreparedLint::parse_record()` | `PreparedLint::diagnostics()`; `PreparedLint::suppressed_diagnostics()` is new and returns the include diagnostics the parse record cap left out |
+| `Carve::write_with_diagnostics` and `Carve::format_with_diagnostics` return `Written { output, diagnostics }` | They return `WriteResult { source, diagnostics }`. `Carve::write_to` and the `Writer` trait keep `Written { output, diagnostics }`, since their targets are not all Carve; `From` converts either way |
+| `LintOptions::raw_html` | Removed: `rawHtml` is read by import and render only (`data/options.json`). Lint reads the ids of the default render, which escapes raw HTML, so an `id` inside a raw HTML block is no fragment target, as before with the default `false` |
+
+```rust
+// Before
+let record = prepared.parse_record();
+let text = carve.format_with_diagnostics(source, &options)?.output;
+// After
+let record = prepared.diagnostics();
+let suppressed = prepared.suppressed_diagnostics();
+let text = carve.format_with_diagnostics(source, &options)?.source;
+```
+
 ## Results that change in the 0.2 patch series
 
 These outputs of carve-lang 0.2.0 change on purpose in the 0.2 patch series.

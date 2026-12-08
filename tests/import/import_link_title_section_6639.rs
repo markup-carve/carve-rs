@@ -18,7 +18,7 @@ fn import(source: &str, format: ImportFormat) -> (String, Vec<String>) {
     let source = carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())
         .expect("the imported tree writes")
-        .output;
+        .source;
     (source, codes)
 }
 

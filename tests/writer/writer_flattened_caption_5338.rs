@@ -23,7 +23,7 @@ fn written(blocks: &Value) -> (String, Vec<String>) {
             path.strip_prefix(at).unwrap_or(path).to_string()
         })
         .collect();
-    (result.output, losses)
+    (result.source, losses)
 }
 
 fn paragraph(text: &str) -> Value {

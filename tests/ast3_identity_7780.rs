@@ -46,8 +46,8 @@ fn strict_reader_and_distinct_authored_id() {
     let written = api::Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .expect("AST 3 case");
-    assert!(written.output.contains("#authored-id"));
-    assert!(!written.output.contains("host-id"));
+    assert!(written.source.contains("#authored-id"));
+    assert!(!written.source.contains("host-id"));
     assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
 }
 

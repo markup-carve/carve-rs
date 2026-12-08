@@ -8,7 +8,7 @@ fn repaired_extension_content_leaves_harmless_followers_bare() {
         let written = carve
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap();
-        assert_eq!(written.output, input, "{input:?}");
+        assert_eq!(written.source, input, "{input:?}");
     }
 }
 
@@ -26,12 +26,12 @@ fn repaired_extension_followers_across_contexts() {
                         let written = carve
                             .write_with_diagnostics(&tree, &WriteOptions::default())
                             .unwrap();
-                        let again = carve.parse(&written.output, &Options::default()).unwrap();
+                        let again = carve.parse(&written.source, &Options::default()).unwrap();
                         assert_eq!(
                             carve::ast::owned::wire::to_value(again.document()).unwrap(),
                             carve::ast::owned::wire::to_value(tree.document()).unwrap(),
                             "{input:?} -> {:?}",
-                            written.output
+                            written.source
                         );
                         checked += 1;
                     }

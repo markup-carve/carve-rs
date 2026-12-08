@@ -11,7 +11,7 @@ fn import(source: &str) -> String {
     carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())
         .expect("the imported tree writes")
-        .output
+        .source
 }
 
 #[test]

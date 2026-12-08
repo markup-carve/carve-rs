@@ -267,8 +267,8 @@ fn the_tabs_renderer_reads_a_supplied_tree() {
 
 const TABS: &str = ":::: tabs\n::: tab \"A\"\nSome *x*\n:::\n\n::: tab \"B\"\n- y\n:::\n::::\n";
 
-fn assert_clean(how: &str, written: &api::Written) {
-    assert_eq!(written.output, TABS, "{how}");
+fn assert_clean(how: &str, written: &api::WriteResult) {
+    assert_eq!(written.source, TABS, "{how}");
     assert!(
         written.diagnostics.is_empty(),
         "{how}: {:?}",

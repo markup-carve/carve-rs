@@ -14,10 +14,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[non_exhaustive]
 pub struct PreparedLint {
     document: Tree,
-    parse_record: Vec<Entry>,
+    diagnostics: Vec<Entry>,
+    suppressed_diagnostics: usize,
     options: LintOptions,
     lint_record: Vec<Entry>,
-    suppressed_diagnostics: usize,
+    lint_suppressed: usize,
 }
 
 impl PreparedLint {
@@ -27,10 +28,16 @@ impl PreparedLint {
         &self.document
     }
 
-    /// The parse channel record retained with the document.
+    /// The parse record retained with the document.
     #[must_use]
-    pub fn parse_record(&self) -> &[Entry] {
-        &self.parse_record
+    pub fn diagnostics(&self) -> &[Entry] {
+        &self.diagnostics
+    }
+
+    /// The include diagnostics left out of [`PreparedLint::diagnostics`] by the record cap.
+    #[must_use]
+    pub fn suppressed_diagnostics(&self) -> usize {
+        self.suppressed_diagnostics
     }
 
     /// The lint options captured at preparation.
@@ -66,7 +73,7 @@ impl<'a> LintArgument<'a> for &'a PreparedLint {
     fn lint(self, _opts: &LintOptions) -> Result<Linted, Error> {
         Ok(Linted {
             diagnostics: self.lint_record.clone(),
-            suppressed_diagnostics: self.suppressed_diagnostics,
+            suppressed_diagnostics: self.lint_suppressed,
         })
     }
 }
@@ -134,7 +141,6 @@ pub fn prepare_lint<'a>(
     let stable = stable_lint_options(opts);
     let parse_opts = Options {
         heading_ids: stable.heading_ids,
-        raw_html: stable.raw_html,
         includes: stable.includes.clone(),
         ..Options::default()
     };
@@ -143,7 +149,7 @@ pub fn prepare_lint<'a>(
     // lint of its decoded text does not share.
     let decoded = matches!(input, Input::Bytes(bytes) if std::str::from_utf8(bytes).is_err());
     let mut kept = None;
-    let (lint_record, suppressed_diagnostics) =
+    let (lint_record, lint_suppressed) =
         lint_source_keeping(input, &stable, (!decoded).then_some(&mut kept));
     let parsed = match kept {
         Some(kept) => kept_parse(input, &parse_opts, kept),
@@ -151,10 +157,11 @@ pub fn prepare_lint<'a>(
     };
     Ok(PreparedLint {
         document: parsed.tree,
-        parse_record: parsed.diagnostics,
+        diagnostics: parsed.diagnostics,
+        suppressed_diagnostics: parsed.suppressed_diagnostics,
         options: opts.clone(),
         lint_record,
-        suppressed_diagnostics,
+        lint_suppressed,
     })
 }
 

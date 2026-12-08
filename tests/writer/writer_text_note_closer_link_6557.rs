@@ -30,7 +30,7 @@ fn fmt(src: &str) -> (String, Vec<String>) {
         .expect("a format");
     let original = carve.parse(src, &Options::default()).expect("a parse");
     let read_back = carve
-        .parse(&written.output, &Options::default())
+        .parse(&written.source, &Options::default())
         .expect("a parse");
     assert_eq!(shape(&read_back), shape(&original), "{src:?}");
     let codes = written
@@ -38,7 +38,7 @@ fn fmt(src: &str) -> (String, Vec<String>) {
         .iter()
         .map(|e| e.code.to_string())
         .collect();
-    (written.output, codes)
+    (written.source, codes)
 }
 
 #[test]

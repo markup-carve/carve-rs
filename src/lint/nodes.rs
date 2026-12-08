@@ -120,7 +120,6 @@ pub(super) fn scan(
     }
     let opts = crate::Options {
         heading_ids: options.heading_ids,
-        raw_html: options.raw_html,
         ..crate::Options::default()
     };
     let (scanned, _) = crate::with_lint_tree(source, &opts, &opts, true, |alternate, arena| {

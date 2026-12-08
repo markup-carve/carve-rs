@@ -9,7 +9,7 @@ fn check(source: &str, expected: &str) {
     let written = carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())
         .unwrap()
-        .output;
+        .source;
     assert_eq!(written, expected, "{source:?}");
     assert!(imported.diagnostics.is_empty(), "{source:?}");
 }

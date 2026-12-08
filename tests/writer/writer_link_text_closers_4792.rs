@@ -17,7 +17,7 @@ fn link_text_closers_after_a_lone_bracket_format_unchanged() {
         let written = carve
             .format_with_diagnostics(source, &carve::api::FormatOptions::default())
             .unwrap();
-        assert_eq!(written.output, source);
+        assert_eq!(written.source, source);
         assert!(
             written.diagnostics.is_empty(),
             "{source:?}: {:?}",
@@ -30,12 +30,12 @@ fn link_text_closers_after_a_lone_bracket_format_unchanged() {
             "{source:?}: {:?}",
             supplied.diagnostics
         );
-        let again = carve.parse(&supplied.output, &Options::default()).unwrap();
+        let again = carve.parse(&supplied.source, &Options::default()).unwrap();
         assert_eq!(
             carve.render_tree(&again, &Options::default()).unwrap(),
             carve.render_tree(&tree, &Options::default()).unwrap(),
             "{source:?} wrote {:?}",
-            supplied.output
+            supplied.source
         );
     }
 }
@@ -52,6 +52,6 @@ fn html_import_keeps_the_link() {
     let written = carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())
         .expect("the imported tree writes");
-    assert_eq!(written.output, "\\[a \\[[b\\]\\] c](x)\n");
+    assert_eq!(written.source, "\\[a \\[[b\\]\\] c](x)\n");
     assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
 }

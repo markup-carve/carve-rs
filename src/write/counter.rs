@@ -205,7 +205,7 @@ mod tests {
         let shortcuts = SHORTCUTS.with(std::cell::Cell::get) - before;
         let parses = super::super::REPAIR_PARSES.with(std::cell::Cell::get) - parsed;
         Ok((
-            result.output,
+            result.source,
             result
                 .diagnostics
                 .iter()

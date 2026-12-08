@@ -233,7 +233,7 @@ mod tests {
         let expected = super::super::write_value(&value, &super::Settings::default());
         let written =
             api::Carve::new().write_with_diagnostics(&tree, &api::WriteOptions::default())?;
-        assert_eq!(written.output, expected.0, "{wire}");
+        assert_eq!(written.source, expected.0, "{wire}");
         assert_eq!(
             serde_json::to_value(&written.diagnostics)?,
             serde_json::to_value(&expected.1)?,

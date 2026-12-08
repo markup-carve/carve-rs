@@ -22,7 +22,7 @@ fn written(document: &Value) -> (String, Vec<(String, String)>, bool) {
         })
         .collect();
     let refused = writer.write(&tree, &WriteOptions::default()).is_err();
-    (result.output, diagnostics, refused)
+    (result.source, diagnostics, refused)
 }
 
 fn link(href: &str, key: &str, text: &str) -> Value {

@@ -156,7 +156,7 @@ fn host_id_has_no_html_or_writer_output_or_loss() {
     let ordinary = carve
         .write_with_diagnostics(&plain, &WriteOptions::default())
         .unwrap();
-    assert_eq!(tagged.output, ordinary.output);
+    assert_eq!(tagged.source, ordinary.source);
     assert!(tagged.diagnostics.is_empty(), "{:?}", tagged.diagnostics);
     assert_eq!(
         api::render_tree(&tree, &Options::default()).unwrap(),

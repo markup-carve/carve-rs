@@ -46,7 +46,7 @@ fn write(tree: &Value) -> (String, Vec<String>) {
         .iter()
         .map(|e| e.code.to_string())
         .collect();
-    (written.output, codes)
+    (written.source, codes)
 }
 
 fn reads_back(tree: &Value, source: &str) -> bool {

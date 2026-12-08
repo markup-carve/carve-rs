@@ -25,7 +25,7 @@ fn import(html: &str) -> (String, String, Vec<String>) {
         .collect();
     (
         tree["children"][0]["children"].to_string(),
-        written.output,
+        written.source,
         codes,
     )
 }
@@ -64,7 +64,7 @@ fn the_writer_writes_an_empty_destination_for_a_supplied_tree() {
     let written = api::Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
-    assert_eq!(written.output, "a ![A]( \"T\") b\n");
+    assert_eq!(written.source, "a ![A]( \"T\") b\n");
     let entries: Vec<(String, Option<String>)> = written
         .diagnostics
         .iter()

@@ -37,7 +37,7 @@ fn written(children: &[Value]) -> (String, Vec<String>) {
         .iter()
         .map(|e| format!("{} {}", e.code, e.path.clone().unwrap_or_default()))
         .collect();
-    (w.output, paths)
+    (w.source, paths)
 }
 
 #[test]

@@ -19,7 +19,7 @@ fn write(tree: &Value) -> (String, Vec<String>) {
         .iter()
         .map(|e| e.path.clone().unwrap_or_default())
         .collect();
-    (w.output, paths)
+    (w.source, paths)
 }
 
 const CASES: &[(&str, &str, &[&str])] = &[

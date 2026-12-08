@@ -82,7 +82,7 @@ fn wrap_offset_moves_with_the_second_text_fragment() {
             value
         })
         .unwrap();
-    assert_eq!(written.output, source);
+    assert_eq!(written.source, source);
     assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
 }
 

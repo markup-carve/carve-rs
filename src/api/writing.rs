@@ -1,7 +1,7 @@
 //! Stage-specific tree writing, source formatting, HTML rendering, and export.
 
 use super::{
-    Arena, Carve, Entry, Error, FormatOptions, Input, Options, Tree, WriteOptions,
+    Arena, Carve, Entry, Error, FormatOptions, Input, Options, Tree, WriteOptions, WriteResult,
     WriteTargetOptions, Written, check_length, extensions, record, refuse_losses, writer,
 };
 
@@ -25,8 +25,8 @@ impl Carve {
         &self,
         tree: &Tree,
         opts: &WriteOptions,
-    ) -> Result<Written, Error> {
-        self.write_to("carve", tree, opts)
+    ) -> Result<WriteResult, Error> {
+        self.write_to("carve", tree, opts).map(WriteResult::from)
     }
 
     /// Writes a tree with the writer of `target`: `html`, `carve`, the
@@ -123,7 +123,7 @@ impl Carve {
         &self,
         input: impl Into<Input<'a>>,
         opts: &FormatOptions,
-    ) -> Result<Written, Error> {
+    ) -> Result<WriteResult, Error> {
         if self.writers.get("carve").is_none() {
             return Err(Error::write(
                 "carve",
@@ -198,7 +198,7 @@ fn format_arena(
     opts: &FormatOptions,
     parse_opts: &Options,
     settings: &crate::write::Settings,
-) -> Result<Option<Written>, Error> {
+) -> Result<Option<WriteResult>, Error> {
     if parse_opts.includes.is_some()
         || !host.standard.is_empty()
         || !host.matchers.engine_only()
@@ -228,15 +228,15 @@ fn format_arena(
 }
 
 /// The result of `format`: the parse record, then the writer's.
-fn written_with(parsed: Vec<Entry>, output: String, written: Vec<Entry>) -> Written {
+fn written_with(parsed: Vec<Entry>, source: String, written: Vec<Entry>) -> WriteResult {
     // C2-N-005: a processor whose output is Carve source expands nothing.
     let mut diagnostics: Vec<Entry> = parsed
         .into_iter()
         .filter(|e| e.code != "include-no-resolver")
         .collect();
     diagnostics.extend(written);
-    Written {
-        output,
+    WriteResult {
+        source,
         diagnostics,
     }
 }

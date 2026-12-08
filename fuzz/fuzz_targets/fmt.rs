@@ -26,7 +26,7 @@ fuzz_target!(|data: &[u8]| {
     }) {
         return;
     }
-    let once = once.output;
+    let once = once.source;
     assert!(
         carve_fuzz::bare_tree(&once) == carve_fuzz::bare_tree(input),
         "C2-W-002: fmt output reads back as another tree\n--- input\n{input}\n--- fmt\n{once}"

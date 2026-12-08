@@ -401,7 +401,7 @@ fn unspellable_inline_drops_its_attributes_7083() {
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
-    assert_eq!(written.output, "nasa\n");
+    assert_eq!(written.source, "nasa\n");
     assert_eq!(written.diagnostics.len(), 1);
     assert_eq!(written.diagnostics[0].code, "structure-unspellable");
 }
@@ -415,7 +415,7 @@ fn nested_unspellable_inline_and_ruby_drop_only_their_own_attributes_7083() {
         Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap()
-            .output,
+            .source,
         "[word]{#outer}\n"
     );
 
@@ -425,7 +425,7 @@ fn nested_unspellable_inline_and_ruby_drop_only_their_own_attributes_7083() {
         Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap()
-            .output,
+            .source,
         "a(b)\n"
     );
 }
@@ -640,7 +640,7 @@ fn check_structure_variants(i: usize, word: &str, include_opts: &Options) {
         Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap()
-            .output,
+            .source,
         "nasa\n",
         "unspellable inline attributes {i}"
     );

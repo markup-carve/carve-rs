@@ -6,7 +6,7 @@
 use crate::holds;
 
 use carve::api::{
-    self, Carve, EncodeOptions, Entry, Error, FormatOptions, Options, WriteOptions, Written,
+    self, Carve, EncodeOptions, Entry, Error, FormatOptions, Options, WriteOptions, WriteResult,
 };
 use holds::{Gate, Holds};
 use serde_json::Value;
@@ -145,13 +145,13 @@ fn boundary_refusal(case: &Value, input: &str, out: &mut Vec<String>) {
     }
 }
 
-fn written(expected: &Value, result: &Result<Written, Error>, out: &mut Vec<String>) {
+fn written(expected: &Value, result: &Result<WriteResult, Error>, out: &mut Vec<String>) {
     match result {
         Ok(w) => {
             if let Some(carve) = expected["carve"].as_str()
-                && w.output != carve
+                && w.source != carve
             {
-                out.push(format!("--- expected\n{carve}--- got\n{}", w.output));
+                out.push(format!("--- expected\n{carve}--- got\n{}", w.source));
             }
             record(expected, &w.diagnostics, out);
         }
@@ -341,8 +341,8 @@ fn writer_trees() {
                 Err(e) => problems.push(format!("refused: {e}")),
                 // C2-W-002: with no loss the written source reads back as the tree.
                 Ok(w) if w.diagnostics.is_empty() => {
-                    if bare_tree(&w.output) != bare_tree(source) {
-                        problems.push(format!("write does not read back:\n{}", w.output));
+                    if bare_tree(&w.source) != bare_tree(source) {
+                        problems.push(format!("write does not read back:\n{}", w.source));
                     }
                 }
                 Ok(w) => problems.push(format!("losses {:?}", codes(&w.diagnostics))),
@@ -383,7 +383,7 @@ fn format_round_trips_render_examples() {
         match result {
             Ok(_) if lossy => refused += 1,
             Err(err) => problems.push(format!("error {err}")),
-            Ok(Written { output: once, .. }) => {
+            Ok(WriteResult { source: once, .. }) => {
                 if bare_tree(&once) != bare_tree(input) {
                     problems.push(format!(
                         "{input}\n--- formatted\n{once}--- reads back as another tree"

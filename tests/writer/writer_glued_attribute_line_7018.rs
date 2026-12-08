@@ -59,12 +59,12 @@ fn glued_attribute_line_escapes_each_brace_line_of_the_paragraph() {
                 "{source:?}: {:?}",
                 result.diagnostics
             );
-            assert_eq!(result.output, expected, "{source:?}");
-            assert_eq!(shape(&result.output), shape(source), "{source:?}");
+            assert_eq!(result.source, expected, "{source:?}");
+            assert_eq!(shape(&result.source), shape(source), "{source:?}");
             let again = Carve::new()
-                .format_with_diagnostics(&result.output, &options)
+                .format_with_diagnostics(&result.source, &options)
                 .unwrap();
-            assert_eq!(again.output, expected, "{source:?}");
+            assert_eq!(again.source, expected, "{source:?}");
         }
     }
 }

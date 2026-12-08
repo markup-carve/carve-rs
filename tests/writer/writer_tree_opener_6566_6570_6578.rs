@@ -31,17 +31,17 @@ fn check_writes(cases: &[(&str, &str)]) {
         let written = carve
             .format_with_diagnostics(source, &carve::api::FormatOptions::default())
             .unwrap();
-        assert_eq!(written.output, expected, "{source}");
+        assert_eq!(written.source, expected, "{source}");
         assert!(written.diagnostics.is_empty(), "{source}");
         let tree = carve.parse(source, &Options::default()).unwrap();
         let supplied = carve.write_with_diagnostics(&tree, &opts).unwrap();
-        assert_eq!(supplied.output, expected, "{source}");
+        assert_eq!(supplied.source, expected, "{source}");
         let back = carve.parse(expected, &Options::default()).unwrap();
         assert_eq!(semantic_tree(&back), semantic_tree(&tree), "{source}");
         let again = carve
             .format_with_diagnostics(expected, &carve::api::FormatOptions::default())
             .unwrap();
-        assert_eq!(again.output, expected, "{source}");
+        assert_eq!(again.source, expected, "{source}");
     }
 }
 

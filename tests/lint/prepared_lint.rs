@@ -23,7 +23,7 @@ fn prepared_lint_retains_document_parse_record_and_findings() {
         if source.starts_with("```") {
             assert!(
                 prepared
-                    .parse_record()
+                    .diagnostics()
                     .iter()
                     .any(|entry| entry.code == "unclosed-code-fence")
             );
@@ -94,7 +94,6 @@ fn prepared_lint_reuses_a_volatile_include_resolution() {
 fn parse_options(options: &LintOptions) -> api::Options {
     let mut parse = api::Options::default();
     parse.heading_ids = options.heading_ids;
-    parse.raw_html = options.raw_html;
     parse.includes.clone_from(&options.includes);
     parse
 }
@@ -132,7 +131,7 @@ fn prepared_lint_keeps_the_parse_of_every_lint_pass() {
                     api::encode_tree(&parsed.tree),
                     "{label}"
                 );
-                assert_eq!(prepared.parse_record(), parsed.diagnostics, "{label}");
+                assert_eq!(prepared.diagnostics(), parsed.diagnostics, "{label}");
                 assert_eq!(
                     api::lint(&prepared, &options)
                         .expect("lint handle")
@@ -157,7 +156,7 @@ fn prepared_lint_of_undecodable_bytes_matches_its_parse() {
         api::encode_tree(prepared.document()),
         api::encode_tree(&parsed.tree)
     );
-    assert_eq!(prepared.parse_record(), parsed.diagnostics);
+    assert_eq!(prepared.diagnostics(), parsed.diagnostics);
     assert_eq!(
         api::lint(&prepared, &options)
             .expect("lint handle")

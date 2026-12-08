@@ -19,7 +19,7 @@ fn writes_with(tree: &api::Tree, layout: SourceLayout) -> Result<String, api::Er
     opts.layout = Some(layout);
     api::Carve::new()
         .write_with_diagnostics(tree, &opts)
-        .map(|written| written.output)
+        .map(|written| written.source)
 }
 
 #[test]

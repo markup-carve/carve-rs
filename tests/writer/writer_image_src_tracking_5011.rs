@@ -18,10 +18,10 @@ fn missing_image_sources_survive_repeated_and_nested_writes() {
         .collect();
     assert_eq!(missing.len(), 4, "{:?}", written.diagnostics);
     assert_eq!(
-        written.output.matches("![A]()").count(),
+        written.source.matches("![A]()").count(),
         4,
         "{}",
-        written.output
+        written.source
     );
     assert!(missing.iter().all(|entry| entry.path.is_some()));
 }

@@ -14,7 +14,7 @@ fn format_tabs(src: &str) -> (String, Vec<String>) {
         .iter()
         .map(|d| d.code.to_string())
         .collect();
-    (written.output, codes)
+    (written.source, codes)
 }
 
 /// carve-rs#4565, C2-X-045: a tabs group inside a tab is claimed too and is

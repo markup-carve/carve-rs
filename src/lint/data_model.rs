@@ -651,36 +651,6 @@ pub(super) struct TreeFacts<'a> {
     document: Option<Box<dyn Fn() -> serde_json::Value + 'a>>,
 }
 
-fn add_raw_html_ids<'a>(
-    raw: &str,
-    owner: &'a str,
-    start: usize,
-    ids: &mut Vec<IdRec<'a>>,
-    seen: &mut HashMap<String, usize>,
-) {
-    let dom = crate::import::parse::fragment(raw);
-    for node in dom.nodes {
-        if let crate::import::dom::Kind::Element { name, attrs, .. } = node.kind {
-            for (key, value) in attrs {
-                if key == "id" || (&*name == "a" && key == "name") {
-                    push_id(
-                        ids,
-                        seen,
-                        IdRec {
-                            id: Cow::Owned(value),
-                            owner,
-                            start,
-                            heading_text: None,
-                            rendered: true,
-                            xref: false,
-                        },
-                    );
-                }
-            }
-        }
-    }
-}
-
 fn generated_admonition_ids(
     ranges: &[Range<'_>],
     values: &[crate::view::V<'_>],

@@ -12,7 +12,7 @@ fn written(caption: &Value) -> (String, Vec<String>) {
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
     (
-        written.output,
+        written.source,
         written
             .diagnostics
             .iter()

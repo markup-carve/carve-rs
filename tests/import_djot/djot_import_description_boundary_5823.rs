@@ -12,7 +12,7 @@ fn import(source: &str) -> (String, String) {
     let written = carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())
         .expect("the imported tree writes")
-        .output;
+        .source;
     let html = carve
         .render_tree(&imported.tree, &Options::default())
         .expect("the imported tree renders");

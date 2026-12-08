@@ -12,7 +12,7 @@ fn written(tree: &Value) -> (String, Vec<(String, Option<String>)>) {
         .into_iter()
         .map(|d| (d.code.to_string(), d.path))
         .collect();
-    (w.output, codes)
+    (w.source, codes)
 }
 
 fn parsed(source: &str) -> Value {
