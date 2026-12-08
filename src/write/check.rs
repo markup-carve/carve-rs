@@ -245,6 +245,21 @@ impl<'t> Check<'t> {
         self.escapes.len() + self.forms.len() + self.retracted.len()
     }
 
+    /// A Stage B check whose escapes are `escapes`, each once, as the reported openers of a kind pass.
+    pub(super) fn seeded(escapes: &[(N<'t>, usize)]) -> Self {
+        let mut check = Self {
+            procedure: RepairProcedure::StageB,
+            ..Self::default()
+        };
+        let mut seen = std::collections::HashSet::new();
+        for &(node, at) in escapes {
+            if seen.insert((id(node), at)) {
+                check.add_escape(node, at);
+            }
+        }
+        check
+    }
+
     fn add_escape(&mut self, node: N<'t>, at: usize) {
         self.escapes.push((node, at));
         *self.escaped.entry(id(node)).or_default() += 1;

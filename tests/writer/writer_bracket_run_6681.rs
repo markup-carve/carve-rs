@@ -61,7 +61,7 @@ fn bracket_runs_follow_reported_rounds() {
     let source = "\\[\\[\\[x\\](u)\n";
     let tree = carve.parse(source, &parse_options).unwrap();
     let written = carve.write_with_diagnostics(&tree, &write_options).unwrap();
-    assert_eq!(written.source, "[\\[\\[x](u)\n");
-    assert_eq!(written.diagnostics.len(), 1);
-    assert_eq!(written.diagnostics[0].code, "structure-unspellable");
+    // carve#7872 (ruling B): the kind rescue of C2-W-088 writes the run without loss.
+    assert_eq!(written.source, "\\[\\[\\[x](u)\n");
+    assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
 }

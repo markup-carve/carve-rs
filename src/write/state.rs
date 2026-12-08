@@ -263,6 +263,8 @@ pub struct Writer<'t> {
     pub authored_leaves: HashMap<usize, String>,
     /// A source-backed paragraph whose authored spelling passed the early readback.
     pub authored_counter_settled: bool,
+    /// C2-W-088: the kind rescue of the last group, waiting for its authored-block fallback (carve#7879).
+    pub(super) deferred_kind_rescue: Option<super::stage_b::DeferredKindRescue<'t>>,
     /// Whether a candidate content of a collapsed reference reads back as that reference, by node and candidate:
     /// every write of a group asks again, and the answer depends on neither.
     pub collapsed_reads: AddrMap<usize, Vec<(String, bool)>>,
@@ -387,6 +389,7 @@ impl<'t> Writer<'t> {
             authored: None,
             authored_leaves: HashMap::new(),
             authored_counter_settled: false,
+            deferred_kind_rescue: None,
             collapsed_reads: AddrMap::default(),
             collapsed_candidates: HashMap::new(),
             collapsed_candidate_chars: 0,

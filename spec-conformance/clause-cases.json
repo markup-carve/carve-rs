@@ -125567,6 +125567,624 @@
    "carve": "a\n"
   },
   "from": []
+ },
+ {
+  "id": "CC-3429",
+  "clauses": [
+   "C2-W-088"
+  ],
+  "why": "C2-W-088: If readback still fails, build one kind rescue candidate: take the bulk candidate and escape, in addition, every potential opener of every kind that the bare, the failed verify or the failed reported-openers-only fallback parse reported, in each leaf block where it was reported. ... Verify that complete candidate once; keep it if it reads back as the tree.",
+  "summary": "three `</#x>` texts: the fallback pairs the last two slashes, and the kind rescue escapes every slash and sigil, so the source-less tree reads back (carve#7872)",
+  "kind": "write",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "children": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "value": "</#a> </#b> </#c>"
+      }
+     ]
+    }
+   ]
+  },
+  "options": {},
+  "expected": {
+   "carve": "\\<\\/\\#a> \\<\\/\\#b> \\<\\/\\#c>\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3430",
+  "clauses": [
+   "C2-W-088"
+  ],
+  "why": "C2-W-088: If readback still fails, build one kind rescue candidate: take the bulk candidate and escape, in addition, every potential opener of every kind that the bare, the failed verify or the failed reported-openers-only fallback parse reported, in each leaf block where it was reported. ... Verify that complete candidate once; keep it if it reads back as the tree.",
+  "summary": "three `</#x>` texts between words take the kind rescue too (carve#7872)",
+  "kind": "write",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "children": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "value": "x </#a> y </#b> z </#c>"
+      }
+     ]
+    }
+   ]
+  },
+  "options": {},
+  "expected": {
+   "carve": "x \\<\\/\\#a> y \\<\\/\\#b> z \\<\\/\\#c>\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3431",
+  "clauses": [
+   "C2-W-088"
+  ],
+  "why": "C2-W-088: If readback still fails, build one kind rescue candidate: take the bulk candidate and escape, in addition, every potential opener of every kind that the bare, the failed verify or the failed reported-openers-only fallback parse reported, in each leaf block where it was reported. ... Verify that complete candidate once; keep it if it reads back as the tree.",
+  "summary": "three `</#x>` texts in a heading take the kind rescue in the heading (carve#7872)",
+  "kind": "write",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "children": [
+    {
+     "type": "heading",
+     "level": 2,
+     "children": [
+      {
+       "type": "text",
+       "value": "</#a> </#b> </#c>"
+      }
+     ]
+    }
+   ]
+  },
+  "options": {},
+  "expected": {
+   "carve": "== \\<\\/\\#a> \\<\\/\\#b> \\<\\/\\#c>\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3432",
+  "clauses": [
+   "C2-W-088"
+  ],
+  "why": "C2-W-088: Parse this complete fallback candidate once. Keep it if it reads back. ... It runs only where every earlier candidate fails, so a form that reads back without it keeps its bytes.",
+  "summary": "two `</#x>` texts read back after the reported-openers-only fallback, so the kind rescue does not run and the fallback bytes stay (carve#7872)",
+  "kind": "write",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "children": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "value": "</#a> </#b>"
+      }
+     ]
+    }
+   ]
+  },
+  "options": {},
+  "expected": {
+   "carve": "\\<\\/\\#a> \\</\\#b>\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3433",
+  "clauses": [
+   "C2-T-018"
+  ],
+  "why": "C2-T-018: A value of `--include-root` that is empty or names no existing directory is refused with the category `usage` before any document is read, whether or not the document has an include.",
+  "summary": "an empty include root is refused with usage on a document without includes",
+  "kind": "cli",
+  "files": {
+   "a.crv": {
+    "text": "a\n"
+   }
+  },
+  "args": [
+   "ast",
+   "--include-root=",
+   "a.crv"
+  ],
+  "options": {},
+  "expected": {
+   "status": 2,
+   "stderrCategory": "usage",
+   "stdout": ""
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3434",
+  "clauses": [
+   "C2-T-018"
+  ],
+  "why": "C2-T-018: A value of `--include-root` that is empty or names no existing directory is refused with the category `usage` before any document is read, whether or not the document has an include.",
+  "summary": "an include root that names a file is refused with usage on a document without includes",
+  "kind": "cli",
+  "files": {
+   "a.crv": {
+    "text": "a\n"
+   }
+  },
+  "args": [
+   "ast",
+   "--include-root",
+   "a.crv",
+   "a.crv"
+  ],
+  "options": {},
+  "expected": {
+   "status": 2,
+   "stderrCategory": "usage",
+   "stdout": ""
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3435",
+  "clauses": [
+   "C2-T-018"
+  ],
+  "why": "C2-T-018: A value of `--include-root` that is empty or names no existing directory is refused with the category `usage` before any document is read, whether or not the document has an include.",
+  "summary": "an include root that does not exist is refused with usage on a document without includes",
+  "kind": "cli",
+  "files": {
+   "a.crv": {
+    "text": "a\n"
+   }
+  },
+  "args": [
+   "render",
+   "--include-root",
+   "nodir",
+   "a.crv"
+  ],
+  "options": {},
+  "expected": {
+   "status": 2,
+   "stderrCategory": "usage",
+   "stdout": ""
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3436",
+  "clauses": [
+   "C2-T-018"
+  ],
+  "why": "C2-T-018: A value of `--include-root` that is empty or names no existing directory is refused with the category `usage` before any document is read, whether or not the document has an include.",
+  "summary": "an include root that names a file is refused with usage before standard input is read",
+  "kind": "cli",
+  "files": {
+   "a.crv": {
+    "text": "a\n"
+   }
+  },
+  "args": [
+   "lint",
+   "--include-root",
+   "a.crv"
+  ],
+  "stdin": "b\n",
+  "options": {},
+  "expected": {
+   "status": 2,
+   "stderrCategory": "usage",
+   "stdout": ""
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3437",
+  "clauses": [
+   "C2-T-018",
+   "C2-T-040"
+  ],
+  "why": "C2-T-018: A value of `--include-root` that is empty or names no existing directory is refused with the category `usage` before any document is read, whether or not the document has an include.",
+  "summary": "an empty include root is refused with usage before a missing entry file is read",
+  "kind": "cli",
+  "args": [
+   "render",
+   "--include-root=",
+   "missing.crv"
+  ],
+  "options": {},
+  "expected": {
+   "status": 2,
+   "stderrCategory": "usage",
+   "stdout": ""
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3438",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: Keep every escape the bulk candidate already placed, and add the C2-W-125 repairs and the braced forms (C2-W-069, C2-W-070) that the failed verify or the failed reported-openers-only fallback parse asks for. Verify that complete candidate once; keep it if it reads back as the tree.",
+  "summary": "two lines that each hold a strong around `a </#x*}> b`: the kind rescue takes the row-five backslash the fallback parse asks for on the second line, so both lines read back (carve#7876)",
+  "kind": "write",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "children": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "value": "a </#x*}> b"
+        }
+       ]
+      },
+      {
+       "type": "soft_break"
+      },
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "value": "a </#x*}> b"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "extensions": [
+    {
+     "name": "carve.source",
+     "version": "1",
+     "required": false,
+     "slots": []
+    },
+    {
+     "name": "carve.style",
+     "version": "1",
+     "required": false,
+     "slots": []
+    }
+   ],
+   "data": {
+    "carve.source": {
+     "format": "html",
+     "locator": {
+      "part": "input"
+     },
+     "importer": {
+      "name": "carve-import",
+      "version": "0.0.0"
+     }
+    }
+   }
+  },
+  "options": {},
+  "expected": {
+   "carve": "{*a \\</\\#x\\*}> b*}\n{*a \\</\\#x\\*}> b*}\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3439",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125",
+   "C2-W-069"
+  ],
+  "why": "C2-W-088: Otherwise compare its failed parse with the tree, add the C2-W-125 repairs and braced forms that this parse asks for, keep every escape and form already placed, and verify the complete candidate again. Repeat until the candidate reads back or a failed parse asks for no backslash or form that the candidate does not already hold; the remaining loss then stands.",
+  "summary": "an emphasis around a strong around `</#h>a`: the kind rescue takes the braced strong, its failed parse closes the emphasis at the slash of `</`, and the next round escapes that slash (carve#7876)",
+  "kind": "write",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "children": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "emphasis",
+       "children": [
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "value": "</#h>a"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "value": " b"
+      }
+     ]
+    }
+   ],
+   "extensions": [
+    {
+     "name": "carve.source",
+     "version": "1",
+     "required": false,
+     "slots": []
+    },
+    {
+     "name": "carve.style",
+     "version": "1",
+     "required": false,
+     "slots": []
+    }
+   ],
+   "data": {
+    "carve.source": {
+     "format": "html",
+     "locator": {
+      "part": "input"
+     },
+     "importer": {
+      "name": "carve-import",
+      "version": "0.0.0"
+     }
+    }
+   }
+  },
+  "options": {},
+  "expected": {
+   "carve": "/{*\\<\\/\\#h>a*}/ b\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3440",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: Otherwise compare its failed parse with the tree, add the C2-W-125 repairs and braced forms that this parse asks for, keep every escape and form already placed, and verify the complete candidate again. Repeat until the candidate reads back or a failed parse asks for no backslash or form that the candidate does not already hold; the remaining loss then stands.",
+  "summary": "a bare brace glued before a tag keeps the tag from forming; a repeated round takes the row-one backslash on the brace (carve#7876)",
+  "kind": "write",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "children": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "span",
+       "children": [
+        {
+         "type": "text",
+         "value": "x"
+        }
+       ],
+       "attrs": {
+        "keyValues": [
+         [
+          "kbd",
+          ""
+         ]
+        ]
+       }
+      },
+      {
+       "type": "soft_break"
+      },
+      {
+       "type": "text",
+       "value": "["
+      },
+      {
+       "type": "strong",
+       "children": [
+        {
+         "type": "text",
+         "value": "Ctrl"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "value": "+C]{"
+      },
+      {
+       "type": "tag",
+       "name": "copy"
+      },
+      {
+       "type": "text",
+       "value": " .shortcut kbd data-key=“copy” onclick=“alert(1)}"
+      }
+     ]
+    }
+   ],
+   "extensions": [
+    {
+     "name": "carve.source",
+     "version": "1",
+     "required": false,
+     "slots": []
+    },
+    {
+     "name": "carve.style",
+     "version": "1",
+     "required": false,
+     "slots": []
+    }
+   ],
+   "data": {
+    "carve.source": {
+     "format": "html",
+     "locator": {
+      "part": "input"
+     },
+     "importer": {
+      "name": "carve-import",
+      "version": "0.0.0"
+     }
+    }
+   }
+  },
+  "options": {},
+  "expected": {
+   "carve": "[x]{kbd}\n\\[*Ctrl*+C]\\{#copy .shortcut kbd data-key=“copy” onclick=“alert(1)}\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3441",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: Otherwise compare its failed parse with the tree, add the C2-W-125 repairs and braced forms that this parse asks for, keep every escape and form already placed, and verify the complete candidate again. Repeat until the candidate reads back or a failed parse asks for no backslash or form that the candidate does not already hold; the remaining loss then stands.",
+  "summary": "a bare brace inside an emphasis reads on past its closer; a repeated round escapes the last brace inside the construct (row one) (carve#7876)",
+  "kind": "write",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "children": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "emphasis",
+       "children": [
+        {
+         "type": "text",
+         "value": "_a_{t=“"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "value": "”{.c} b*{t=c/}"
+      },
+      {
+       "type": "soft_break"
+      },
+      {
+       "type": "emphasis",
+       "children": [
+        {
+         "type": "text",
+         "value": "_a_{t=“"
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "value": "”{.c} b*{t=c/}"
+      }
+     ]
+    }
+   ],
+   "extensions": [
+    {
+     "name": "carve.source",
+     "version": "1",
+     "required": false,
+     "slots": []
+    },
+    {
+     "name": "carve.style",
+     "version": "1",
+     "required": false,
+     "slots": []
+    }
+   ],
+   "data": {
+    "carve.source": {
+     "format": "html",
+     "locator": {
+      "part": "input"
+     },
+     "importer": {
+      "name": "carve-import",
+      "version": "0.0.0"
+     }
+    }
+   }
+  },
+  "options": {},
+  "expected": {
+   "carve": "{/\\_a_\\{t=“/}”{.c} b*{t=c/}\n{/\\_a_\\{t=“/}”{.c} b*{t=c/}\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3442",
+  "clauses": [
+   "C2-W-088"
+  ],
+  "why": "C2-W-088: The kind rescue comes last, so a form that reads back through its authored source keeps those bytes: it runs for a group that still does not read back after the authored-block fallback, or at once where no authored source is available, as for a supplied tree without a sidecar and every import.",
+  "summary": "a table cell whose escape candidates fail readback keeps its authored source; the kind rescue would escape every backtick (carve#7879)",
+  "kind": "format",
+  "input": "| ``a[\\`a]()a` |",
+  "options": {},
+  "expected": {
+   "carve": "| ``a[\\`a]()a` |\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3443",
+  "clauses": [
+   "C2-W-088"
+  ],
+  "why": "C2-W-088: The kind rescue comes last, so a form that reads back through its authored source keeps those bytes: it runs for a group that still does not read back after the authored-block fallback, or at once where no authored source is available, as for a supplied tree without a sidecar and every import.",
+  "summary": "a footnote body whose escape candidates fail readback keeps its authored source; the kind rescue would escape every backtick (carve#7879)",
+  "kind": "format",
+  "input": "[^n]\n\n[^n]: ``a[\\`a]()a`",
+  "options": {},
+  "expected": {
+   "carve": "[^n]\n\n[^n]: ``a[\\`a]()a`\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
  }
 ]
 }

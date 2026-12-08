@@ -10,12 +10,17 @@ use super::{
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
+use rescues::{KindsReported, depth_rescue, kind_rescue_now_or_later, quote_rescue};
 use std::collections::{HashMap, HashSet};
+
+pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
 
 #[path = "stage_b_brackets.rs"]
 mod brackets;
 #[path = "stage_b_forest.rs"]
 mod forest;
+#[path = "stage_b_rescues.rs"]
+mod rescues;
 #[path = "table_cert.rs"]
 mod table_cert;
 
@@ -52,6 +57,7 @@ fn repair_group_stage_b<'t>(
     w.kind_escapes = true;
     w.closer_kinds = false;
     w.report_behind = true;
+    w.deferred_kind_rescue = None;
     let end = group_end(w, children(doc), from);
     let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
     let round = Round {
@@ -289,9 +295,14 @@ impl<'t> StageB<'_, 't, '_> {
             self.group,
             self.first,
             &mut self.round,
-            bulk,
+            &bulk,
             bulk_losses,
         ) {
+            return;
+        }
+        let kinds = KindsReported::new([bare, verified, &fallback], &choices.reported);
+        let at = (self.doc, self.group, self.first);
+        if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, kinds) {
             return;
         }
         report_losses(
@@ -703,119 +714,4 @@ fn report_losses<'t>(
     if w.sp.losses.len() == before {
         report_unread(w, group, last);
     }
-}
-
-fn quote_rescue<'t>(
-    w: &mut Writer<'t>,
-    doc: N<'t>,
-    group: Arr<'t>,
-    first: bool,
-    round: &mut Round<'_>,
-    fallback: &Check<'t>,
-) -> bool {
-    if !w.lines.iter().any(|line| line.contains('"')) {
-        return false;
-    }
-    let quotes = quoted_openers(group);
-    if quotes.is_empty() && fallback.constructs.is_empty() {
-        return false;
-    }
-    let saved = SavedGroup::new(w, group);
-    for (node, at) in quotes.iter().chain(fallback.constructs.iter()) {
-        w.add_escape(*node, *at);
-    }
-    reset_lines(w);
-    blocks::write_blocks(w, group, "", 0, false);
-    if !may_parse(w, group, first) {
-        return true;
-    }
-    let _ = compare_group(w, doc, group, first, round);
-    if round.equal {
-        return true;
-    }
-    saved.restore(w, w.sp.losses.len(), group);
-    false
-}
-
-/// The quote after a key and equals sign is a repair position only when its
-/// apparent value contains a brace opener. Traverse slots, not JSON fields.
-fn quoted_openers(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
-    let mut out = Vec::new();
-    let mut pending: Vec<_> = group.iter().collect();
-    while let Some(node) = pending.pop() {
-        if kind(node) == NodeKind::Text {
-            let value = text(node).as_bytes();
-            for (at, &byte) in value.iter().enumerate() {
-                if byte != b'{' {
-                    continue;
-                }
-                let mut p = at + 1;
-                let key = p;
-                while value
-                    .get(p)
-                    .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                {
-                    p += 1;
-                }
-                if key == p {
-                    continue;
-                }
-                while matches!(value.get(p), Some(b' ' | b'\t')) {
-                    p += 1;
-                }
-                if value.get(p) != Some(&b'=') {
-                    continue;
-                }
-                p += 1;
-                while matches!(value.get(p), Some(b' ' | b'\t')) {
-                    p += 1;
-                }
-                if value.get(p) != Some(&b'"') {
-                    continue;
-                }
-                let quote = p;
-                p += 1;
-                while value.get(p).is_some_and(|b| *b != b'"' && *b != b'{') {
-                    p += 1;
-                }
-                if value.get(p) == Some(&b'{') {
-                    out.push((node, quote));
-                }
-            }
-            continue;
-        }
-        super::node::for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
-    }
-    out
-}
-
-fn depth_rescue<'t>(
-    w: &mut Writer<'t>,
-    doc: N<'t>,
-    group: Arr<'t>,
-    first: bool,
-    round: &mut Round<'_>,
-    bulk: SavedGroup<'t>,
-    losses: usize,
-) -> bool {
-    let runs = brackets::capped(group);
-    if runs.is_empty() {
-        return false;
-    }
-    let saved = SavedGroup::new(w, group);
-    bulk.restore(w, losses, group);
-    for (node, at) in runs {
-        w.add_escape(node, at);
-    }
-    reset_lines(w);
-    blocks::write_blocks(w, group, "", 0, false);
-    if !may_parse(w, group, first) {
-        return true;
-    }
-    let _ = compare_group(w, doc, group, first, round);
-    if round.equal {
-        return true;
-    }
-    saved.restore(w, losses, group);
-    false
 }

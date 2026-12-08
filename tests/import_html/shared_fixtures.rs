@@ -240,14 +240,47 @@ fn loss_problems(expected: &Expected, imported: api::Imported) -> Vec<String> {
     problems
 }
 
+/// Pinned fixtures whose expected bytes the ruling on carve#7872 (option B) moved: the kind rescue of C2-W-088 writes
+/// them without loss, as carve-js does. Each entry gives the bytes that replace the pinned `carve` and drops its
+/// losses; drop the entry once the fixture at the pin agrees.
+const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[
+    (
+        "test-gfm-c8b3b96188",
+        "\\| \\[t]\\[a\\|b] \\| c \\|\n\\|-\\--\\|\n\n[a|b]: /u\n",
+    ),
+    (
+        "test-gfm-dcf3b7ad5b",
+        "\\| \\[x]\\[a\\|b] \\|\n\n> \\|-\\--|\n\n[a|b]: /u\n",
+    ),
+];
+
 fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
+    if let Some((_, carve)) = CORRECTED_AHEAD_OF_PIN.iter().find(|(id, _)| *id == case.id) {
+        assert!(
+            case.expected.carve.as_deref() != Some(carve),
+            "{} agrees at the pin; drop it from CORRECTED_AHEAD_OF_PIN",
+            case.id
+        );
+        let corrected = Expected {
+            tree: case.expected.tree.clone(),
+            refusal: None,
+            carve: Some((*carve).to_owned()),
+            losses: Vec::new(),
+            losses_complete: true,
+        };
+        return check_expected(case, &corrected, format);
+    }
+    check_expected(case, &case.expected, format)
+}
+
+fn check_expected(case: &Case, expected: &Expected, format: ImportFormat) -> Vec<String> {
     let mut opts = options(&case.options);
     opts.from = format;
     let source = case.source();
     opts.preserve_heading_ids
         .clone_from(&case.options.preserve_heading_ids);
     let result = api::import_document(&source, &opts);
-    if let Some(refusal) = &case.expected.refusal {
+    if let Some(refusal) = &expected.refusal {
         return if result.as_ref().err().map(|e| e.category().as_str()) == Some(refusal.as_str()) {
             Vec::new()
         } else {
@@ -258,10 +291,10 @@ fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
         return vec![format!("unexpected refusal: {result:?}")];
     };
     let mut problems = Vec::new();
-    if let Some(expected_tree) = &case.expected.tree {
+    if let Some(expected_tree) = &expected.tree {
         problems.extend(tree_problem(expected_tree, &imported));
     }
-    if let Some(source) = &case.expected.carve
+    if let Some(source) = &expected.carve
         && &imported.source != source
     {
         problems.push(format!(
@@ -269,7 +302,7 @@ fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
             imported.source
         ));
     }
-    problems.extend(loss_problems(&case.expected, imported));
+    problems.extend(loss_problems(expected, imported));
     problems
 }
 
@@ -289,8 +322,6 @@ fn shared_html_import_cases() {
 /// Holds of the pinned manifest that carve-rs passes ahead of the pin, with the carve PR that retires them. Once the
 /// pin carries that PR the id is no longer held, and the run asks to drop it here.
 const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
-    ("test-bbcode-2d389a4957", "carve#7870"),
-    ("ticket-carve-7833-strict", "carve#7870"),
     ("test-bbcode-ad97b70dc2", "carve#7833"),
     ("ticket-carve-7833-hr-in-strong", "carve#7833"),
     ("ticket-carve-7833-inline-inside-flattened", "carve#7833"),
@@ -301,6 +332,11 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-7833-strict-allowed", "carve#7833"),
     ("ticket-carve-7833-style-host", "carve#7833"),
     ("ticket-carve-7833-two-inline-hosts", "carve#7833"),
+    ("ticket-carve-7872", "carve#7872 rs expected-fail entry"),
+    (
+        "ticket-carve-7872-words",
+        "carve#7872 rs expected-fail entry",
+    ),
 ];
 
 fn run_shared_import_cases() {
