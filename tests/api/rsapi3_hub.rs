@@ -255,11 +255,11 @@ fn frontmatter_shapes_comrak_misses() {
     for from in ["markdown", "gfm"] {
         for bom in ["", "\u{feff}"] {
             for nl in ["\n", "\r\n", "\r"] {
-                // carve#2799: neither empty nor scalar content has mapping
-                // shape, so both fences remain Markdown input.
+                // YAML keeps the mapping-shape rule; closed TOML fences are
+                // frontmatter even when their content is empty (carve-rs#5585).
                 for (open, empty, with_body) in [
                     ("---", "***\n\n***\n", "***\n\n***\n\nbody\n"),
-                    ("+++", "+++\n+++\n", "+++\n+++\nbody\n"),
+                    ("+++", "---toml\n---\n", "---toml\n---\n\nbody\n"),
                 ] {
                     for (body, want) in [("", empty), ("body", with_body)] {
                         let source = format!("{bom}{open}{nl}{open}{nl}{body}");

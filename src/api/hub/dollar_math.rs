@@ -24,8 +24,15 @@ pub(super) fn formula(
 ) -> Option<Formula> {
     let (start, end) = span(node, starts)?;
     let raw = text.get(start..end)?;
-    let source = without_prefixes(raw, block);
     let display = matches!(&node.data.borrow().value, NodeValue::Math(math) if math.display_math);
+    let prefix = text[..start].rsplit('\n').next().unwrap_or_default();
+    let opener = strip_line(prefix, &containers(block));
+    let indent = if display && opener.trim().is_empty() {
+        opener.len()
+    } else {
+        0
+    };
+    let source = without_prefixes(raw, block, indent);
     if closer(text.get(start..block_end(block, text, starts)?)?, display) != Some(end - start) {
         return Some(Formula::Text(source));
     }
@@ -207,7 +214,7 @@ fn containers(node: Node<'_>) -> Vec<Option<usize>> {
 }
 
 /// `raw` with the container prefixes of each line after the first removed.
-fn without_prefixes(raw: &str, block: Node<'_>) -> String {
+fn without_prefixes(raw: &str, block: Node<'_>, indent: usize) -> String {
     if !raw.contains('\n') {
         return raw.to_owned();
     }
@@ -216,9 +223,33 @@ fn without_prefixes(raw: &str, block: Node<'_>) -> String {
     let mut out = lines.next().unwrap_or_default().to_owned();
     for line in lines {
         out.push('\n');
-        out.push_str(strip_line(line, &containers));
+        let content = strip_line(line, &containers);
+        out.push_str(&strip_indent(content, indent, line.len() - content.len()));
     }
     out
+}
+
+fn strip_indent(line: &str, indent: usize, mut column: usize) -> String {
+    if indent == 0 {
+        return line.to_owned();
+    }
+    let mut leading = 0;
+    let mut cut = 0;
+    for (at, ch) in line.char_indices() {
+        let width = match ch {
+            ' ' => 1,
+            '\t' => 4 - column % 4,
+            _ => break,
+        };
+        leading += width;
+        column += width;
+        cut = at + ch.len_utf8();
+    }
+    format!(
+        "{}{}",
+        " ".repeat(leading.saturating_sub(indent)),
+        &line[cut..]
+    )
 }
 
 fn strip_line<'l>(mut line: &'l str, containers: &[Option<usize>]) -> &'l str {
@@ -234,7 +265,11 @@ fn strip_line<'l>(mut line: &'l str, containers: &[Option<usize>]) -> &'l str {
             }
             Some(width) => {
                 let indent = line.len() - line.trim_start_matches(' ').len();
-                line = &line[indent.min(*width)..];
+                if indent < *width {
+                    // A lazy line has no list prefix to remove.
+                    return line;
+                }
+                line = &line[*width..];
             }
         }
     }

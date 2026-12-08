@@ -6,31 +6,93 @@ pub(super) fn has_named_opener(input: &str) -> bool {
     if !input.contains(":::") {
         return false;
     }
-    input.lines().any(|line| {
-        let line = line.trim_start_matches([' ', '\t']);
-        let Some(tail) = line.strip_prefix(":::") else {
-            return false;
-        };
-        let name = tail.trim_start_matches(':').trim_start();
-        name.as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
-    })
+    let candidates: Vec<_> = input
+        .lines()
+        .enumerate()
+        .filter_map(|(line_number, line)| named_opener(line).then_some(line_number))
+        .collect();
+    if candidates.is_empty() {
+        return false;
+    }
+    if !input.lines().any(might_hold_code_block) {
+        return true;
+    }
+    let code = code_block_lines(input);
+    candidates
+        .into_iter()
+        .any(|line| code.get(line).is_some_and(|inside_code| !inside_code))
 }
 
-pub(super) fn restore<'a>(
-    arena: &'a comrak::Arena<'a>,
-    root: &'a AstNode<'a>,
-    read: &str,
-    gfm: bool,
-) {
-    if !gfm || !read.contains(":::") {
+fn might_hold_code_block(line: &str) -> bool {
+    let rest = line.trim_start_matches([' ', '\t']);
+    let content = content_line(line);
+    line.starts_with('\t')
+        || line.len() - rest.len() >= 4
+        || content.starts_with("```")
+        || content.starts_with("~~~")
+}
+
+fn named_opener(line: &str) -> bool {
+    let line = content_line(line);
+    let Some(tail) = line.strip_prefix(":::") else {
+        return false;
+    };
+    let info = tail.trim_start_matches(':').trim_end_matches([' ', '\t']);
+    let name = info
+        .split_once(['{', '['])
+        .map_or(info, |(name, _)| name)
+        .trim_end_matches([' ', '\t']);
+    valid_name(name) && opening_tag(info).is_some()
+}
+
+fn content_line(mut line: &str) -> &str {
+    loop {
+        line = line.trim_start_matches([' ', '\t']);
+        if let Some(after) = line.strip_prefix('>') {
+            line = after.strip_prefix(' ').unwrap_or(after);
+        } else if let Some(after) = crate::api::gfm::list_marker(line) {
+            line = after;
+        } else {
+            return line;
+        }
+    }
+}
+
+fn code_block_lines(input: &str) -> Vec<bool> {
+    let arena = comrak::Arena::new();
+    let root = comrak::parse_document(&arena, input, &comrak::Options::default());
+    let mut code = vec![false; input.lines().count()];
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        if matches!(&data.value, NodeValue::CodeBlock(_)) {
+            for line in data.sourcepos.start.line..=data.sourcepos.end.line {
+                if let Some(slot) = code.get_mut(line.saturating_sub(1)) {
+                    *slot = true;
+                }
+            }
+        }
+    }
+    code
+}
+
+fn valid_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+pub(super) fn restore<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read: &str) {
+    if !read.contains(":::") {
         return;
     }
     let directives: Vec<_> = root
         .descendants()
         .filter(|node| matches!(node.data.borrow().value, NodeValue::BlockDirective(_)))
         .collect();
+    let lines: Vec<_> = read.lines().collect();
     for node in directives {
         let open = {
             let data = node.data.borrow();
@@ -40,6 +102,19 @@ pub(super) fn restore<'a>(
             opening_tag(&directive.info)
         };
         let Some((open, close)) = open else {
+            if node.children().next().is_none()
+                && matches!(&node.data.borrow().value, NodeValue::BlockDirective(d) if d.info.is_empty())
+            {
+                let pos = node.data.borrow().sourcepos.start;
+                let width = lines
+                    .get(pos.line.saturating_sub(1))
+                    .and_then(|line| line.get(pos.column.saturating_sub(1)..))
+                    .map_or(3, |line| {
+                        line.bytes().take_while(|&b| b == b':').count().max(3)
+                    });
+                node.data.borrow_mut().value = NodeValue::Paragraph;
+                node.append(arena.alloc(NodeValue::Text(":".repeat(width).into()).into()));
+            }
             continue;
         };
         let block = |html| arena.alloc(NodeValue::HtmlBlock(NodeHtmlBlock::new(html)).into());
@@ -57,7 +132,11 @@ fn opening_tag(info: &str) -> Option<(String, &'static str)> {
         Some((name, attrs)) => (name.trim(), attrs.strip_suffix('}')?),
         None => (info.trim(), ""),
     };
-    if name.is_empty() || name.contains(char::is_whitespace) {
+    let (name, title) = match name.split_once('[') {
+        Some((name, title)) => (name, Some(title.strip_suffix(']')?)),
+        None => (name, None),
+    };
+    if !valid_name(name) {
         return None;
     }
     let admonition = matches!(
@@ -84,6 +163,15 @@ fn opening_tag(info: &str) -> Option<(String, &'static str)> {
         html.push('"');
     }
     html.push('>');
+    if let Some(title) = title {
+        html.push_str(if admonition {
+            "<p class=\"admonition-title\">"
+        } else {
+            "<p class=\"div-label\">"
+        });
+        html.push_str(&super::escape(title));
+        html.push_str("</p>");
+    }
     Some((html, if admonition { "</aside>" } else { "</div>" }))
 }
 
@@ -110,7 +198,7 @@ fn read_attributes(attrs: &str, classes: String) -> Option<Attributes<'_>> {
             continue;
         }
         let (key, value) = attr.split_once('=').unwrap_or((attr, ""));
-        if key.is_empty() {
+        if key.is_empty() || key.starts_with(':') {
             return None;
         }
         let value = value.trim_matches(['\'', '"']);
