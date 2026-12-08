@@ -1,4 +1,4 @@
-//! The quote attribution reading of the 0.1 BBCode importer (carve#3341): a
+//! The quote attribution reading of the 0.1 `BBCode` importer (carve#3341): a
 //! `name (date) #id` caption, and the fields it leaves out (carve-js
 //! `bbcode-quote.ts`).
 
@@ -25,7 +25,7 @@ struct Field<'a> {
 
 #[derive(Clone, Copy)]
 struct Text<'a> {
-    text: &'a str,
+    value: &'a str,
     quoted: bool,
     index: usize,
 }
@@ -118,21 +118,13 @@ fn part_at(text: &str, at: usize, index: usize) -> (Part<'_>, usize) {
     if let Some(len) = key_len(tail) {
         let key = tail.get(..len - 1).unwrap_or_default();
         let from = at + len;
-        return match quoted_end(text, from) {
-            Some(close) => (
-                Part::Field {
-                    key,
-                    value: text.get(from + 1..close).unwrap_or_default(),
-                    index,
-                },
-                close + 1,
-            ),
-            None => {
-                let to = run_end(text, from);
-                let value = text.get(from..to).unwrap_or_default();
-                (Part::Field { key, value, index }, to)
-            }
+        let (value, next) = if let Some(close) = quoted_end(text, from) {
+            (text.get(from + 1..close).unwrap_or_default(), close + 1)
+        } else {
+            let to = run_end(text, from);
+            (text.get(from..to).unwrap_or_default(), to)
         };
+        return (Part::Field { key, value, index }, next);
     }
     if let Some(close) = quoted_end(text, at) {
         let text = text.get(at + 1..close).unwrap_or_default();
@@ -189,7 +181,7 @@ fn collect(parts: Vec<Part<'_>>) -> Reading<'_> {
             } => {
                 if !text.is_empty() {
                     reading.texts.push(Text {
-                        text,
+                        value: text,
                         quoted,
                         index,
                     });
@@ -218,7 +210,7 @@ fn id_of(reading: &mut Reading<'_>) -> Option<String> {
     let leading = reading
         .texts
         .first()
-        .is_some_and(|lead| lead.quoted && lead.index == 0 && is_digits(lead.text));
+        .is_some_and(|lead| lead.quoted && lead.index == 0 && is_digits(lead.value));
     let leading_id = leading.then(|| reading.texts.remove(0));
     if let Some(lead) = leading_id
         && (reading.post_id.is_some() || reading.id.is_some())
@@ -234,7 +226,7 @@ fn id_of(reading: &mut Reading<'_>) -> Option<String> {
     reading
         .id
         .map(|id| id.value)
-        .or(leading_id.map(|lead| lead.text))
+        .or(leading_id.map(|lead| lead.value))
         .map(str::to_owned)
 }
 
@@ -249,9 +241,9 @@ fn drop_unnamed(reading: &mut Reading<'_>, vbulletin_id: Option<&str>) {
         match drops.last_mut() {
             Some((_, field)) if joins => {
                 field.push(' ');
-                field.push_str(part.text);
+                field.push_str(part.value);
             }
-            _ => drops.push((part.index, part.text.to_owned())),
+            _ => drops.push((part.index, part.value.to_owned())),
         }
         previous = Some(*part);
     }
@@ -312,7 +304,7 @@ pub(super) fn read_attribution(attribution: &str) -> Attribution {
     let joined = reading
         .texts
         .iter()
-        .map(|part| part.text)
+        .map(|part| part.value)
         .collect::<Vec<_>>()
         .join(" ");
     let mut text = joined.as_str();
