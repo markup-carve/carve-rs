@@ -37,12 +37,12 @@ fn nested_sections(levels: usize) -> String {
     format!(r#"{{"type":"document","children":[{tree}]}}"#)
 }
 
-fn migrate(text: String) -> Result<api::Migrated, api::Error> {
-    api::migrate_tree(&text, &MigrateOptions::default())
+fn migrate(text: &str) -> Result<api::Migrated, api::Error> {
+    api::migrate_tree(text, &MigrateOptions::default())
 }
 
 fn refusal(text: String) -> String {
-    let error = migrate(text).expect_err("refused");
+    let error = migrate(&text).expect_err("refused");
     assert_eq!(error.category(), "ast-json-invalid");
     error.to_string()
 }
@@ -50,14 +50,14 @@ fn refusal(text: String) -> String {
 #[test]
 fn trees_at_the_nesting_limits_migrate() {
     for text in [nested_notes(199), nested_notes(200), nested_spans(200)] {
-        let migrated = migrate(text).unwrap_or_else(|e| panic!("{e}"));
+        let migrated = migrate(&text).unwrap_or_else(|e| panic!("{e}"));
         assert!(api::encode_tree(&migrated.tree).contains(r#""value":"x""#));
     }
 }
 
 #[test]
 fn sections_do_not_consume_the_block_depth_budget() {
-    let result = migrate(nested_sections(617));
+    let result = migrate(&nested_sections(617));
     assert!(
         result.is_ok(),
         "sections within the reader bound must migrate: {result:?}"
