@@ -103,20 +103,23 @@ fn report_source_bytes(bytes: &[u8], decoded: &str) -> String {
     shown
 }
 
-/// A writer loss of C2-W-134, except the `lang` or `dir` of the document node,
-/// which is reported but never refuses an import (C2-T-034).
-fn is_refusing_loss(entry: &Entry) -> bool {
-    match entry.code.as_str() {
-        "writer-refused" | "structure-unspellable" => true,
-        "field-unspellable" => !matches!(entry.path.as_deref(), Some("/lang" | "/dir")),
-        _ => false,
+/// The failure category of an imported file, decided before `--max-render-losses`
+/// caps the reported entries.
+fn import_failure(strict: bool, losses: &[Entry]) -> Option<&'static str> {
+    if strict && !losses.is_empty() {
+        Some("render-loss")
+    } else if losses.iter().any(|e| e.code == "writer-refused") {
+        Some("writer-refused")
+    } else {
+        None
     }
 }
 
 /// C2-T-034: the CLI gates the file. Under `--strict-losses` any loss fails
-/// it with `render-loss`; without it a C2-W-134 writer loss fails it with
-/// `writer-refused`. An allowed code is no loss (C2-T-025, carve#6746) and
-/// fails neither. A failed file writes no source.
+/// it with `render-loss`; without it only a block group the writer gave up on
+/// (C2-W-133) fails it with `writer-refused`, and every other loss is reported
+/// beside the nearest source (C2-W-117). An allowed code is no loss (C2-T-025,
+/// carve#6746) and fails neither. A failed file writes no source.
 fn import_file(
     args: &Args,
     path: &str,
@@ -152,8 +155,7 @@ fn import_file(
                 && opts.allow_losses.iter().any(|code| code == e.code.as_str()))
         })
         .partition(|e| e.channel != "render-loss");
-    let writer_loss = losses.iter().any(is_refusing_loss);
-    let lost = !losses.is_empty();
+    let failure = import_failure(strict, &losses);
     let suppressed = losses.len().saturating_sub(opts.max_losses);
     let retained: Vec<Entry> = losses
         .into_iter()
@@ -168,13 +170,6 @@ fn import_file(
     if str_value(args, "report-losses").is_some() {
         loss_reports.push(loss_report(path, &retained, bytes, suppressed, None));
     }
-    let failure = if strict && lost {
-        Some("render-loss")
-    } else if writer_loss {
-        Some("writer-refused")
-    } else {
-        None
-    };
     if let Some(category) = failure {
         eprintln!(
             "carve[{category}]: {}: the import lost content",
@@ -561,3 +556,25 @@ fn read_run_input(
     }
 }
 
+#[cfg(test)]
+mod import_failure_tests {
+    use super::{Entry, import_failure};
+
+    fn loss(code: &str) -> Entry {
+        Entry::new(code, "warning", "render-loss", "lost")
+    }
+
+    /// C2-T-034 (carve#7524): only a block group the writer gave up on fails the file.
+    #[test]
+    fn only_writer_refused_fails_without_strict_losses() {
+        for code in ["field-unspellable", "structure-unspellable", "import-dropped"] {
+            assert_eq!(import_failure(false, &[loss(code)]), None, "{code}");
+            assert_eq!(import_failure(true, &[loss(code)]), Some("render-loss"));
+        }
+        let refused = [loss("field-unspellable"), loss("writer-refused")];
+        assert_eq!(import_failure(false, &refused), Some("writer-refused"));
+        assert_eq!(import_failure(true, &refused), Some("render-loss"));
+        assert_eq!(import_failure(false, &[]), None);
+        assert_eq!(import_failure(true, &[]), None);
+    }
+}

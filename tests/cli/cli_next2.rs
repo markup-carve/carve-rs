@@ -42,20 +42,17 @@ fn commands_use_the_same_file_and_error_contract() {
     assert!(stderr.starts_with("carve[usage]:"));
 }
 
-/// C2-T-034: a writer loss of C2-W-134 fails the file and writes no source;
-/// `--strict-losses` fails it with `render-loss`. An allowed code is no loss
-/// (C2-T-025, carve#6746).
+/// C2-T-034 (carve#7524): a `field-unspellable` loss is reported beside the
+/// nearest source and the file exits 0; `--strict-losses` fails it with
+/// `render-loss`. An allowed code is no loss (C2-T-025, carve#6746).
 #[test]
-fn import_fails_the_file_on_a_writer_loss() {
+fn import_writes_the_nearest_source_of_a_writer_loss() {
     let html = "<table><tr><td valign=\"baseline\">a</td></tr></table>";
     let line =
         "field-unspellable Carve source cannot spell field valign of a table_cell node here\n";
     let (status, stdout, stderr) = run(&["import", "--from", "html", "-"], html);
-    assert_eq!((status, stdout.as_str()), (1, ""));
-    assert_eq!(
-        stderr,
-        format!("carve[writer-refused]: <stdin>: the import lost content\n<stdin>: warning {line}")
-    );
+    assert_eq!((status, stdout.as_str()), (0, "| a |\n"));
+    assert_eq!(stderr, format!("<stdin>: warning {line}"));
     assert_eq!(
         run(
             &[
@@ -93,12 +90,12 @@ fn import_fails_the_file_on_a_writer_loss() {
         ],
         "",
     );
-    assert_eq!((status, stdout), (1, "ok\n".into()));
+    assert_eq!((status, stdout), (0, "| a |\nok\n".into()));
 }
 
-/// carve#6746: CC-2107, CC-2108 and the document `lang` of C2-M-004 fail the
-/// file without `--allow-loss` (carve#6737) and write the source with it, also
-/// under `--strict-losses` (C2-T-026).
+/// carve#6746: CC-2107, CC-2108 and the document `lang` of C2-M-004 write the
+/// source and report the loss without `--allow-loss` (C2-T-034, carve#7524),
+/// and write it with no report with it, also under `--strict-losses` (C2-T-026).
 #[test]
 fn import_writes_the_source_of_an_allowed_writer_loss() {
     let cases = [
@@ -125,8 +122,11 @@ fn import_writes_the_source_of_an_allowed_writer_loss() {
     ];
     for (html, source) in cases {
         let (status, stdout, stderr) = run(&["import", "--from", "html", "-"], html);
-        assert_eq!((status, stdout.as_str()), (1, ""), "{html}");
-        assert!(stderr.starts_with("carve[writer-refused]: <stdin>: the import lost content\n"));
+        assert_eq!((status, stdout.as_str()), (0, source), "{html}");
+        assert!(
+            stderr.starts_with("<stdin>: warning field-unspellable "),
+            "{stderr}"
+        );
         for strict in [false, true] {
             let mut args = vec![
                 "import",

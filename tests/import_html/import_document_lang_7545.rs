@@ -74,12 +74,19 @@ fn strict_losses_still_fail_the_file() {
     }
 }
 
+/// C2-T-034 (carve#7524): another writer loss is reported beside the source too.
 #[test]
-fn another_writer_loss_still_refuses_the_page() {
+fn another_writer_loss_writes_the_nearest_source() {
     let html = r#"<html lang="de"><body><table><tr><th>A</th><th scope="row">B</th></tr><tr><td>1</td><td>2</td></tr></table></body></html>"#;
     for args in [&[][..], &["--max-render-losses", "0"]] {
         let (status, stdout, stderr) = import(args, html);
-        assert_eq!((status, stdout.as_str()), (1, ""));
-        assert!(stderr.starts_with("carve[writer-refused]:"), "{stderr}");
+        assert_eq!(
+            (status, stdout.as_str()),
+            (
+                0,
+                "{body-rows=1 body-header-rows=1}\n| A | B |\n| 1 | 2 |\n"
+            )
+        );
+        assert!(!stderr.starts_with("carve["), "{stderr}");
     }
 }
