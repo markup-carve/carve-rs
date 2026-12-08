@@ -130,7 +130,7 @@ fn json_files(directory: &str) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(root)
         .unwrap()
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.ends_with(".json"))
+        .filter(|name| Path::new(name).extension().is_some_and(|ext| ext == "json"))
         .collect();
     names.sort();
     names
@@ -208,14 +208,14 @@ impl<'s> Harvest<'s> {
     fn take(&mut self, raw: &Value) {
         let tree = without_positions(raw);
         let mut checked = None;
-        self.visit(&tree, &tree, String::new(), &mut checked);
+        self.visit(&tree, &tree, "", &mut checked);
     }
 
-    fn visit(&mut self, tree: &Value, value: &Value, at: String, checked: &mut Option<bool>) {
+    fn visit(&mut self, tree: &Value, value: &Value, at: &str, checked: &mut Option<bool>) {
         match value {
             Value::Array(items) => {
                 for (index, item) in items.iter().enumerate() {
-                    self.visit(tree, item, format!("{at}/{index}"), checked);
+                    self.visit(tree, item, &format!("{at}/{index}"), checked);
                 }
             }
             Value::Object(map) => {
@@ -226,9 +226,10 @@ impl<'s> Harvest<'s> {
                 ) {
                     return;
                 }
-                self.sample_node(tree, value, &at, checked);
+                self.sample_node(tree, value, at, checked);
                 for (field, child) in map {
-                    self.visit(tree, child, format!("{at}/{field}"), checked);
+                    let step = field.replace('~', "~0").replace('/', "~1");
+                    self.visit(tree, child, &format!("{at}/{step}"), checked);
                 }
             }
             _ => {}
