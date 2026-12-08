@@ -71,8 +71,9 @@ pub fn region_command(args: &[String]) -> i32 {
         Err(code) => return code,
     };
     let source = String::from_utf8_lossy(&bytes);
-    if let Ok((start, end)) = crate::include::region_lines(&source, name, code) {
-        output(&format!("{}\n", json!({"start":start,"end":end}))).map_or_else(|code| code, |()| 0)
+    if let Ok(region) = crate::include::include_region(&source, name, code) {
+        output(&format!("{}\n", json!({"start":region.start,"end":region.end})))
+            .map_or_else(|code| code, |()| 0)
     } else {
         eprintln!("carve region: include-region-invalid");
         1

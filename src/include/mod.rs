@@ -13,40 +13,111 @@ mod shift;
 pub(crate) use expand::{expand, holds_blocks, no_resolver};
 pub(crate) use lines::is_carve_region_marker;
 
-/// The inclusive, one-based content lines of a named region. An empty region
+/// A region of an included file as `@region:name` selects it (C2-N-037 to
+/// C2-N-043): its text and its one-based first and last line. An empty region
 /// has an end one less than its start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Region {
+    /// The lines as they stand, or for a code include the payload: each line
+    /// without its ending, followed by one line feed.
+    pub text: String,
+    /// The first selected line.
+    pub start: usize,
+    /// The last selected line.
+    pub end: usize,
+}
+
+/// Why a region selects nothing (C2-N-041); `Display` gives the reason of
+/// `region_invalid`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RegionError {
+    /// A marker of the file is malformed or unmatched, or a name repeats.
+    Malformed,
+    /// No marker opens the region.
+    Missing,
+}
+
+impl RegionError {
+    /// The reason text, as carve-js `includeRegion` reports it.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::Malformed => "has a malformed or unmatched marker in the file",
+            Self::Missing => "is not opened in the file",
+        }
+    }
+}
+
+impl std::fmt::Display for RegionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.reason())
+    }
+}
+
+impl std::error::Error for RegionError {}
+
+/// C2-N-037 to C2-N-043: the region `name` of the file text `text` as an
+/// include directive selects it, `code` as `@code` does.
 ///
 /// # Errors
 ///
-/// The reason when the source has no such region or its markers do not pair.
-pub fn region_lines(source: &str, name: &str, code: bool) -> Result<(usize, usize), &'static str> {
-    let source = source.strip_prefix('\u{FEFF}').unwrap_or(source);
-    let mut markers = Vec::new();
-    let mut start = 0;
-    let mut line_number = 0;
-    for (at, byte) in source.bytes().enumerate() {
-        if byte == b'\n' {
-            let end = if source.as_bytes().get(at.wrapping_sub(1)) == Some(&b'\r') {
-                at - 1
-            } else {
-                at
-            };
-            let line = source.get(start..end).unwrap_or("");
-            if lines::possible_marker(line, code) {
-                markers.push((line_number, line));
-            }
-            start = at + 1;
-            line_number += 1;
-        }
+/// The reason the directive reports `region_invalid`.
+pub fn include_region(text: &str, name: &str, code: bool) -> Result<Region, RegionError> {
+    let source = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let range = lines::region_scan(marker_lines(source, code), name, code, |_| false)?;
+    let from = line_start(source, range.from);
+    let body = source.get(from..line_start(source, range.to)).unwrap_or("");
+    let text = if code {
+        payload(body)
+    } else {
+        body.to_owned()
+    };
+    Ok(Region {
+        text,
+        start: range.from + 1,
+        end: range.to,
+    })
+}
+
+/// The lines that may hold a marker, with their 0-based index and without
+/// their ending (C2-B-010).
+fn marker_lines(source: &str, code: bool) -> impl Iterator<Item = (usize, &str)> {
+    source
+        .split_inclusive('\n')
+        .map(|line| {
+            line.strip_suffix('\n')
+                .map_or(line, |l| l.strip_suffix('\r').unwrap_or(l))
+        })
+        .enumerate()
+        .filter(move |(_, line)| lines::possible_marker(line, code))
+}
+
+/// The byte offset where 0-based line `index` starts, or the end of `source`.
+fn line_start(source: &str, index: usize) -> usize {
+    if index == 0 {
+        return 0;
     }
-    if start < source.len() {
-        let line = source.get(start..).unwrap_or("");
-        if lines::possible_marker(line, code) {
-            markers.push((line_number, line));
-        }
+    source
+        .bytes()
+        .enumerate()
+        .filter(|&(_, b)| b == b'\n')
+        .nth(index - 1)
+        .map_or(source.len(), |(at, _)| at + 1)
+}
+
+/// C2-N-043: one line feed after each line; a lone CR stays content (C2-B-010).
+fn payload(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    for line in body.split_inclusive('\n') {
+        let line = line
+            .strip_suffix('\n')
+            .map_or(line, |l| l.strip_suffix('\r').unwrap_or(l));
+        out.push_str(line);
+        out.push('\n');
     }
-    let range = lines::region_scan(markers.into_iter(), name, code, |_| false)?;
-    Ok((range.from + 1, range.to))
+    out
 }
 
 /// C2-N-037, C2-N-046: the byte span of a region's content lines and the

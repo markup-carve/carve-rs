@@ -185,8 +185,10 @@ pub(super) fn is_marker_line(line: &str) -> bool {
     matches!(read_marker(line, true).0, Kind::Opener | Kind::Closer)
 }
 
-pub(super) const REGION_MALFORMED: &str = "has a malformed or unmatched marker in the file";
-pub(super) const REGION_MISSING: &str = "is not opened in the file";
+use super::RegionError;
+
+pub(super) const REGION_MALFORMED: RegionError = RegionError::Malformed;
+pub(super) const REGION_MISSING: RegionError = RegionError::Missing;
 
 /// C2-N-037, C2-N-041: the lines strictly between the markers of `name`.
 /// `skip` names the lines no marker is read on (inside a quoted field, C2-N-046).
@@ -196,7 +198,7 @@ pub(super) fn region_range(
     name: &str,
     code: bool,
     skip: &dyn Fn(usize) -> bool,
-) -> Result<LineRange, &'static str> {
+) -> Result<LineRange, RegionError> {
     region_scan(
         (0..lines.len()).map(|i| (i, lines.line(text, i))),
         name,
@@ -210,7 +212,7 @@ pub(super) fn region_scan<'a>(
     name: &str,
     code: bool,
     skip: impl Fn(usize) -> bool,
-) -> Result<LineRange, &'static str> {
+) -> Result<LineRange, RegionError> {
     let mut stack: Vec<(usize, &str)> = Vec::new();
     let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut range = None;
