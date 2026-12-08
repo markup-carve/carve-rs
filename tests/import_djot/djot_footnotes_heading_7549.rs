@@ -1,15 +1,10 @@
 //! Port of carve-js `import/test/djot-footnotes-heading-7549.test.ts` (carve#7549).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(input: &str, format: ImportFormat) -> (String, Vec<String>) {
     let result = Carve::new()
-        .import_from(
-            input,
-            format,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(format))
         .expect("the import succeeds");
     let messages = result.diagnostics.into_iter().map(|e| e.message).collect();
     (result.source, messages)

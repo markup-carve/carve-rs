@@ -11,8 +11,6 @@ pub fn check() {
         api::Options,
         api::WriteOptions,
         api::ImportOptions,
-        api::LossOptions,
-        api::ImportBudget,
         api::LintOptions,
         api::EncodeOptions,
         api::TreeReadOptions,

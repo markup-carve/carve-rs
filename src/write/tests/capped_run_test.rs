@@ -1,5 +1,5 @@
 use super::*;
-use crate::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use crate::api::{Carve, ImportFormat, ImportOptions};
 
 /// carve#6474: `n` brackets, a link and a pipe, a line break, `| x |` and `n` brackets more.
 fn brackets(n: usize) -> String {
@@ -12,12 +12,7 @@ fn import(
     format: ImportFormat,
 ) -> Result<(String, usize, usize), Box<dyn std::error::Error>> {
     let before = REPAIR_PARSES.with(std::cell::Cell::get);
-    let out = Carve::new().import_from(
-        src,
-        format,
-        &ImportOptions::default(),
-        &LossOptions::default(),
-    )?;
+    let out = Carve::new().import_document(src, &ImportOptions::new(format))?;
     let parses = REPAIR_PARSES.with(std::cell::Cell::get) - before;
     Ok((out.source, out.diagnostics.len(), parses))
 }

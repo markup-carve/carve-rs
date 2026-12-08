@@ -3,16 +3,11 @@
 //! `test/a-dropped-destination-is-modeled-as-what-the-import-writes.test.ts`
 //! as carve-js 0.2 settled it.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn imported(source: &str) -> String {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .unwrap()
         .source
 }

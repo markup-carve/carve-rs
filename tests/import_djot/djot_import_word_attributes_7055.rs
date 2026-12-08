@@ -1,17 +1,12 @@
 //! carve#7055 (carve#2848): a Djot word attribute takes the 0.1.17 word. Port of carve-js
 //! `djot-word-attributes.ts` (carve-js#5882, #5957, #5966, #5967); the expected sources are carve-js main.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 
 fn import(source: &str) -> String {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .expect("the import succeeds");
     carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())

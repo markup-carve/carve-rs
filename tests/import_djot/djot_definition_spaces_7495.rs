@@ -1,17 +1,12 @@
 //! carve#7495: spaces and tabs after the destination of a Djot link definition
 //! are dropped. Port of carve-js `import/test/djot-definition-spaces-7495.test.ts`.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 const TRAILING: [&str; 7] = ["", " ", "  ", "\t", " \t", "\t ", "         "];
 
 fn source(input: &str) -> String {
     Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .unwrap_or_else(|e| panic!("{input:?}: {e:?}"))
         .source
 }

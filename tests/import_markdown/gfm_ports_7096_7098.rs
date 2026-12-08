@@ -2,16 +2,11 @@
 //! `a-markdown-comment-that-ends-a-list-keeps-the-lists-apart.test.ts` and
 //! `a-markdown-import-uses-writer-spelling-for-inline-and-container-cases.test.ts`.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn imported(source: &str) -> String {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .unwrap()
         .source
 }

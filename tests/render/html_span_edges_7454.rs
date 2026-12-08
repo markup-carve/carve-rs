@@ -1,14 +1,9 @@
 //! carve#7454: an HTML span keeps its edge whitespace at a block edge.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn html(input: &str) -> (String, Vec<String>) {
     let result = Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Html,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Html))
         .unwrap();
     let codes = result
         .diagnostics

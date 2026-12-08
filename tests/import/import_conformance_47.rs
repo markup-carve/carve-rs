@@ -1,17 +1,12 @@
 //! Markdown and Djot import of the cases where carve-rs and carve-js disagreed in
 //! carve-conformance#47, at the readings djot.js, its test suite and C2-W-069 give.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 
 fn import(source: &str, format: ImportFormat) -> String {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
-            source,
-            format,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(format))
         .expect("the import succeeds");
     carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())

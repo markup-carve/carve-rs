@@ -1,18 +1,13 @@
 //! A lone CR is a Djot line break on import, as LF and CRLF are (carve#7278).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 /// The written source and each entry's code and byte range.
 type Imported = (String, Vec<(String, Option<(usize, usize)>)>);
 
 fn import(input: &str) -> Imported {
     let out = Carve::default()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .unwrap();
     let codes = out
         .diagnostics

@@ -1,6 +1,7 @@
 //! Import settings and caller budgets.
 
 use super::super::{Error, ImportFormat};
+#[cfg(carve_internal)]
 use super::Value;
 use std::collections::BTreeMap;
 
@@ -59,9 +60,33 @@ impl ImportAdapter {
 
     /// C2-M-102: `word` and `google-docs` run the note pass; the others read
     /// the input by the mapping alone.
-    #[must_use]
-    pub const fn runs_note_pass(self) -> bool {
+    pub(crate) const fn runs_note_pass(self) -> bool {
         matches!(self, Self::Word | Self::GoogleDocs)
+    }
+}
+
+/// Whether Markdown and GFM import read `*[ABBR]: expansion` as an abbreviation
+/// definition (JSON option `abbreviations`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Abbreviations {
+    /// The format's default: on for GFM, off for Markdown (the option left out).
+    #[default]
+    Auto,
+    /// Definitions are read (`abbreviations: true`).
+    On,
+    /// Definitions stay text (`abbreviations: false`).
+    Off,
+}
+
+impl Abbreviations {
+    /// Whether definitions are read in a GFM (`gfm`) or Markdown import.
+    #[must_use]
+    pub const fn reads(self, gfm: bool) -> bool {
+        match self {
+            Self::Auto => gfm,
+            Self::On => true,
+            Self::Off => false,
+        }
     }
 }
 
@@ -80,14 +105,13 @@ pub struct MarkdownDialect {
     pub attributes: bool,
     /// `^[body]` is an inline footnote (JSON option `inlineFootnotes`).
     pub inline_footnotes: bool,
-    /// `*[ABBR]: expansion` defines an abbreviation; unset means on for GFM and off for Markdown
-    /// (JSON option `abbreviations`).
-    pub abbreviations: Option<bool>,
+    /// `*[ABBR]: expansion` defines an abbreviation (JSON option `abbreviations`).
+    pub abbreviations: Abbreviations,
 }
 
 impl MarkdownDialect {
     /// The JSON option names, in the order carve-js checks them.
-    pub const NAMES: [&'static str; 6] = [
+    pub(crate) const NAMES: [&'static str; 6] = [
         "highlight",
         "superscript",
         "fencedDivs",
@@ -97,14 +121,20 @@ impl MarkdownDialect {
     ];
 
     /// Sets one switch by its JSON option name; `false` for a name that is not a switch.
-    pub fn set(&mut self, name: &str, on: bool) -> bool {
+    pub(crate) fn set(&mut self, name: &str, on: bool) -> bool {
         match name {
             "highlight" => self.highlight = on,
             "superscript" => self.superscript = on,
             "fencedDivs" => self.fenced_divs = on,
             "attributes" => self.attributes = on,
             "inlineFootnotes" => self.inline_footnotes = on,
-            "abbreviations" => self.abbreviations = Some(on),
+            "abbreviations" => {
+                self.abbreviations = if on {
+                    Abbreviations::On
+                } else {
+                    Abbreviations::Off
+                };
+            }
             _ => return false,
         }
         true
@@ -118,7 +148,7 @@ impl MarkdownDialect {
             self.fenced_divs,
             self.attributes,
             self.inline_footnotes,
-            self.abbreviations.is_some(),
+            self.abbreviations != Abbreviations::Auto,
         ];
         Self::NAMES
             .into_iter()
@@ -164,6 +194,10 @@ pub struct ImportOptions {
     pub max_depth: Option<usize>,
     /// The 0.1 Markdown dialect switches. Markdown and GFM only.
     pub dialect: MarkdownDialect,
+    /// The published id of each heading in document order (carve#7116); an id
+    /// the renderer would not generate becomes the heading's authored id.
+    /// Markdown and GFM only.
+    pub preserve_heading_ids: Option<Vec<String>>,
 }
 
 impl Default for ImportOptions {
@@ -181,20 +215,30 @@ impl Default for ImportOptions {
             max_nodes: None,
             max_depth: None,
             dialect: MarkdownDialect::default(),
+            preserve_heading_ids: None,
         }
     }
 }
 
 impl ImportOptions {
-    /// Reads the options object of the JSON boundary: `from` is required and
-    /// names a format of [`ImportFormat`]; `rawHtml` and
-    /// `strictLosses` are booleans; `labels` maps label keys to text.
-    /// `allowLosses` and the loss and HTML budgets use this same value.
+    /// The default options for an input in `from`.
+    #[must_use]
+    pub fn new(from: ImportFormat) -> Self {
+        Self {
+            from,
+            ..Self::default()
+        }
+    }
+
+    /// Reads an `importDocument` options object for the engine's own tests; not
+    /// public API. `from` is required and names a format of [`ImportFormat`].
     ///
     /// # Errors
     ///
     /// [`Error::Option`] for a missing or unknown `from`, an unknown option or
     /// a value of the wrong type.
+    #[cfg(carve_internal)]
+    #[doc(hidden)]
     pub fn from_json(value: Option<&Value>) -> Result<Self, Error> {
         let Some(value) = value else {
             return Err(Error::option("from", "required"));
@@ -220,6 +264,7 @@ impl ImportOptions {
         Ok(out)
     }
 
+    #[cfg(carve_internal)]
     fn read_json_field(&mut self, name: &str, value: &Value) -> Result<(), Error> {
         match name {
             "from" => {
@@ -252,6 +297,7 @@ impl ImportOptions {
         Ok(())
     }
 
+    #[cfg(carve_internal)]
     fn read_count(&mut self, name: &str, value: &Value) -> Result<(), Error> {
         let count = value
             .as_u64()
@@ -297,6 +343,7 @@ impl ImportOptions {
         }
     }
 
+    #[cfg(carve_internal)]
     fn switch(&mut self, name: &str) -> &mut bool {
         match name {
             "rawHtml" => &mut self.raw_html,
@@ -332,6 +379,7 @@ fn lone_cr_to_lf(input: &str) -> String {
     out
 }
 
+#[cfg(carve_internal)]
 fn labels_from_json(v: &Value) -> Result<BTreeMap<String, String>, Error> {
     let Some(map) = v.as_object() else {
         return Err(Error::option("labels", "not an object"));
@@ -349,13 +397,12 @@ fn labels_from_json(v: &Value) -> Result<BTreeMap<String, String>, Error> {
 /// `allowLosses` and `maxLosses` as the importer reads them (C2-H-204,
 /// C2-H-205).
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct LossOptions {
+pub(crate) struct LossOptions {
     /// Loss codes left out of the record; they count for neither
     /// `strict_losses` nor `max_losses`.
-    pub allow_losses: Vec<String>,
+    pub(crate) allow_losses: Vec<String>,
     /// The number of losses the record keeps, 100 by default.
-    pub max_losses: usize,
+    pub(crate) max_losses: usize,
 }
 
 impl Default for LossOptions {
@@ -372,10 +419,9 @@ impl Default for LossOptions {
 /// depth 1; `html`, `head` and `body` do not count, and text and comments are
 /// leaves.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct ImportBudget {
+pub(crate) struct ImportBudget {
     /// The maximum imported HTML node count.
-    pub max_nodes: Option<usize>,
+    pub(crate) max_nodes: Option<usize>,
     /// The maximum imported HTML nesting depth.
-    pub max_depth: Option<usize>,
+    pub(crate) max_depth: Option<usize>,
 }

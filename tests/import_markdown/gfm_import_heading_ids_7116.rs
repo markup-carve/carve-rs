@@ -3,19 +3,17 @@
 //! Markdown import keeps the anchors of a published page as authored heading
 //! ids (carve#7116), as carve-js `import/test/published-heading-ids-7116.test.ts`.
 
-use carve::api::{self, Error, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{self, Error, ImportFormat, ImportOptions};
 use serde_json::{Value, json};
 
 fn import(input: &str, ids: &[&str], format: ImportFormat) -> Result<String, Error> {
     let ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
     api::Carve::default()
-        .import_from_with_heading_ids(
-            input,
-            format,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-            &ids,
-        )
+        .import_document(input, &{
+            let mut opts = ImportOptions::new(format);
+            opts.preserve_heading_ids = Some(ids);
+            opts
+        })
         .map(|imported| imported.source)
 }
 

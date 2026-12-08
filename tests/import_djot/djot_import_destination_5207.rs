@@ -1,14 +1,9 @@
 //! carve-rs#5207: a `]` inside a link destination ends the link text again before `(`, `[` or `{`.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn source(input: &str) -> String {
     Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .unwrap()
         .source
 }

@@ -1,17 +1,12 @@
 //! Djot import of carve#6696: a single-letter `ivxlcdm` marker stays roman or alphabetic until a
 //! later item narrows it, and items are never compared by number, as in djot.js.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 
 fn import(source: &str) -> String {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .expect("the import succeeds");
     carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())

@@ -9,6 +9,7 @@ COMPLETE = {
     'src/api/merge.rs:MergeResult': 'fixed merged or conflicted contract',
     'src/api/source_patch.rs:SourceEdit': 'fixed version 2 wire edit, constructed by callers',
     'src/api/source_patch.rs:SourcePatch': 'fixed version 2 wire patch, constructed by callers',
+    'src/api/import/options.rs:Abbreviations': 'fixed tri-state: format default, on, off',
     'src/api/writer.rs:HtmlWriter': 'fixed unit writer',
     'src/api/writer.rs:CarveWriter': 'fixed unit writer',
     'src/api/tree.rs:Tree': 'private representation',

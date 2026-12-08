@@ -1,15 +1,13 @@
 //! carve-rs#5117: the image alt keeps authored punctuation.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 #[test]
 fn image_alt_keeps_dashes_and_ellipsis() {
     let host = Carve::new();
     let result = host
-        .import_from(
+        .import_document(
             "![a -- b...](x.png)\n",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .unwrap();
     assert_eq!(result.source, "![a -- b...](x.png)\n");

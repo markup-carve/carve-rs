@@ -1,14 +1,9 @@
 //! carve#7460: C2-W-012 and C2-M-014 keep the content of former blocks apart in inline content.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn source(html: &str) -> String {
     Carve::new()
-        .import_from(
-            html,
-            ImportFormat::Html,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(html, &ImportOptions::new(ImportFormat::Html))
         .unwrap()
         .source
 }

@@ -1,16 +1,11 @@
 use super::*;
-use crate::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use crate::api::{Carve, ImportFormat, ImportOptions};
 
 /// carve-rs#5047: a bracket run and `lines` reference-like lines, imported from Markdown.
 fn import(lines: usize) -> Result<(String, usize), Box<dyn std::error::Error>> {
     let src = format!("{}{}", "[".repeat(400), "[a *[a][]*[x]: /u\n".repeat(lines));
     let before = REPAIR_PARSES.with(std::cell::Cell::get);
-    let out = Carve::new().import_from(
-        &src,
-        ImportFormat::Markdown,
-        &ImportOptions::default(),
-        &LossOptions::default(),
-    )?;
+    let out = Carve::new().import_document(&src, &ImportOptions::new(ImportFormat::Markdown))?;
     assert!(out.diagnostics.is_empty());
     Ok((
         out.source,

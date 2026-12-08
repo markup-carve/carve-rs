@@ -1,6 +1,6 @@
 //! carve#7502: a caption that is written as nothing is left out; a bare `^` line would read back as text (C2-B-146).
 
-use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions, Options, WriteOptions};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, Options, WriteOptions};
 use serde_json::{Value, json};
 
 const HOSTS: [(&str, &str, &str); 4] = [
@@ -28,12 +28,7 @@ const HOSTS: [(&str, &str, &str); 4] = [
 
 fn imported(html: &str) -> (String, Vec<String>) {
     let written = Carve::new()
-        .import_from(
-            html,
-            ImportFormat::Html,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(html, &ImportOptions::new(ImportFormat::Html))
         .unwrap();
     let losses = written.diagnostics.into_iter();
     let losses = losses.filter(|entry| entry.code == "structure-unspellable");

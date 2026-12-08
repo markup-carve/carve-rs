@@ -1,6 +1,6 @@
 //! carve#7486, carve-js#6151: GFM import of the blocks around a footnote definition.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 #[test]
 fn blocks_around_a_note_stay_apart() {
@@ -52,12 +52,7 @@ fn blocks_around_a_note_stay_apart() {
         .iter()
         .filter_map(|(source, expected)| {
             let written = Carve::new()
-                .import_from(
-                    source,
-                    ImportFormat::Gfm,
-                    &ImportOptions::default(),
-                    &LossOptions::default(),
-                )
+                .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
                 .unwrap()
                 .source;
             (written != *expected).then_some((source, written))

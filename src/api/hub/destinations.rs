@@ -1,6 +1,6 @@
 //! Link destinations and autolinks as the source spelled them.
 
-use super::{angles, escape, markdown_options, split_frontmatter};
+use super::{angles, escape, markdown_options};
 
 /// The authored link and image destinations, held apart from comrak, whose
 /// HTML writer percent-encodes every URL. The importer keeps a destination as
@@ -190,9 +190,11 @@ pub(super) fn markdown_body_options(input: &str, gfm: bool) -> comrak::Options<'
 /// The directory link audit must parse the same body the hub imports. It uses
 /// Comrak's frontmatter option for accepted mappings and reads rejected fence
 /// candidates as Markdown, preserving their authored link destinations.
+#[cfg(carve_internal)]
 pub(in crate::api) fn directory_markdown_options(input: &str) -> comrak::Options<'static> {
     let start = input.strip_prefix('\u{feff}').unwrap_or(input);
-    if (start.starts_with("---") || start.starts_with("+++")) && split_frontmatter(input).is_none()
+    if (start.starts_with("---") || start.starts_with("+++"))
+        && super::split_frontmatter(input).is_none()
     {
         markdown_body_options(input, true)
     } else {

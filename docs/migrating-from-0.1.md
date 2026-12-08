@@ -176,7 +176,7 @@ No clause of the 0.2 tooling table specifies an incremental parse, so 0.2.1 move
 | `Options::lint_caption_looking_paragraph` | the catalog rule `caption-looking-paragraph`. It is on by default, where the 0.1 option was off; turn it off with `LintOptions::rules` (`"caption-looking-paragraph"` to `"off"`) |
 | `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `ImportOptions::default()` (HTML) or set `ImportOptions::from` to another `ImportFormat` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, set `ImportOptions::max_nodes`; the JSON option is `maxNodes`. Overflow is `Error::ImportLimit`. The old `max_depth` is `ImportOptions::max_depth` (JSON `maxDepth`); overflow is `Error::ImportDepthLimit` |
 | `HtmlImportAdapter` | `api::ImportAdapter` |
-| `markdown_import`, `markdown_to_ast`, `markdown_to_carve`, `try_markdown_to_carve`, `migrate_markdown`, `djot_migrate`, `SourceFormat` | `api::import_document` or `Carve::import_from` with `ImportFormat::Markdown`, `Gfm` or `Djot` |
+| `markdown_import`, `markdown_to_ast`, `markdown_to_carve`, `try_markdown_to_carve`, `migrate_markdown`, `djot_migrate`, `SourceFormat` | `api::import_document` with `ImportOptions::new(ImportFormat::Markdown)`, `Gfm` or `Djot` |
 | `migrate_case_only_references` | gone from this crate, which has no 0.1 engine to read 0.1 source. Run `carve upgrade --migrate` of the JavaScript engine (`npm install -g @markup-carve/carve`) on each stored 0.1 file: it respells a cross-reference or reference label that misses its only target by case, record `case-reference` (U-429 of [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md)). On 0.2 source, `api::lint` reports such references |
 | `migration_raw_heading_ids`, `fragment_fixup_diagnostic` | gone: the import decides these itself and reports them in `Imported::diagnostics` |
 | `MigrationReport`, `MigrationDiagnostic`, `MigrationConfidence`, `MigrationFidelity`, `ImportConfidence`, `ImportFidelity`, `conversion_diagnostics`, `ConversionDiagnostic`, `ConversionDiagnosticCode`, `ConversionDiagnostics`, `ConversionPos`, `to_conversion_diagnostics_json`, `DEFAULT_MAX_CONVERSION_DIAGNOSTICS` | `Imported::diagnostics` and `suppressed_diagnostics`; the directory run writes `migration-report.json` |
@@ -238,6 +238,29 @@ let saved = from_prosemirror(&carve, &doc.json(), &options)?;
 let source = carve.write(&saved.tree, &WriteOptions::default())?;
 ```
 
+## Import entry point in the 0.2 patch series
+
+`api::import_document(input, &ImportOptions)` (or `Carve::import_document`) is the one import call, as carve-js `importDocument(input, options)` (carve-rs#5629). `ImportOptions::from` names the format, and the options value holds the loss and HTML budgets:
+
+| 0.2.0 | Now |
+|---|---|
+| `Carve::import_from(input, format, &opts, &limits)` | `Carve::import_document(input, &opts)` with `opts.from = format` (or `ImportOptions::new(format)`), `limits` moved to `opts.allow_losses` and `opts.max_losses` |
+| `Carve::import_from_with_heading_ids(input, format, &opts, &limits, &ids)` | `import_document` with `opts.preserve_heading_ids = Some(ids)`; Markdown and GFM only, as before |
+| `LossOptions`, `ImportBudget` | the `ImportOptions` fields `allow_losses`, `max_losses`, `max_nodes`, `max_depth` |
+| `MarkdownDialect::abbreviations: Option<bool>` | `api::Abbreviations`: `None` is `Auto`, `Some(true)` is `On`, `Some(false)` is `Off` |
+| `ImportOptions::from_json`, `MarkdownDialect::set`, `MarkdownDialect::NAMES`, `ImportAdapter::runs_note_pass` | gone from the public API; JSON options go through `api::json::call` |
+| `try_migrate_markdown_for_directory`, `try_migrate_markdown_for_directory_with_destinations` | gone from the public API: use `carve import --from gfm --directory`, or `import_document` with `ImportOptions::new(ImportFormat::Gfm)` for one document |
+
+`import_document` now refuses an option the format does not read for HTML input too (`math` and the dialect switches with `Error::Option`), as the JSON boundary and carve-js do.
+
+```rust
+// Before
+let imported = Carve::new().import_from(input, ImportFormat::Gfm, &ImportOptions::default(), &LossOptions::default())?;
+
+// After
+let imported = Carve::new().import_document(input, &ImportOptions::new(ImportFormat::Gfm))?;
+```
+
 ## Crate root and engine modules in the 0.2 patch series
 
 The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `block`, `chars`, `diagnostic`, `hash`, `html`, `include`, `inline`, `lint`, `options`, `reader`, `resolve`, `snippet`, `source`, `tables`, `tree`) and root calls such as `carve::render`, `carve::try_render`, `carve::tree_json`, `carve::parse_in` and `carve::Arena`, hidden from the documentation but importable. They are private now. The public crate is `api`, `export`, `profile` (with its feature) and `run_command_line` (with `fs`). Every documented item has a path under `api`:
@@ -257,7 +280,7 @@ The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `bl
 | root `IncrementalParse`, `ParserSnapshot`, `TextChange`, `parse_snapshot`, `parse_snapshot_with_prior_tree`, `reparse` | the same names under `api::incremental`, behind the `unstable-incremental` feature; `IncrementalParseError` is `api::Error` and `parse_snapshot_with_identity` is gone |
 | root `StreamingSession`, `StreamingSnapshot` | the same names under `api` |
 | `StreamOutcome`, `try_render_html_streaming` | gone: 0.2.0 defines no streaming renderer. Use `api::render`; for appended input use `api::StreamingSession` (C2-T-056) |
-| root `try_migrate_markdown_for_directory*` | the same names under `api` |
+| root `try_migrate_markdown_for_directory*` | gone, see [Import entry point](#import-entry-point-in-the-02-patch-series) |
 | root `render`, `try_render`, `render_with_diagnostics`, `tree_json`, `to_json`, `parse`, `parse_in`, `parse_resolved*`, `render_tree*`, `Rendered`, `RenderError`, `Arena` | the calls of `api` (`api::render`, `api::render_with_diagnostics`, `api::parse`, `api::encode_tree`, `api::render_tree`); errors are `api::Error` |
 
 ```rust

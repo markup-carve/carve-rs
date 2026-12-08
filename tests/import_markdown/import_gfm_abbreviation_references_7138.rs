@@ -2,7 +2,7 @@
 //! against the document's definitions. Expected values are carve-js 837065a2
 //! (`gfm-abbreviation-references-7138.test.ts`), the carve-js 0.1.17 output.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 const DEFINITIONS: &str = "[x]: /url \"T\"\n[foo]: /f\n[y]: /i.png";
 const WRITTEN: &str = "[x]: /url \"T\"\n\n[foo]: /f\n\n[y]: /i.png\n";
@@ -29,12 +29,7 @@ const EXPANSIONS: &[(&str, &str)] = &[
 
 fn gfm(input: &str) -> String {
     Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
         .expect("GFM import")
         .source
 }

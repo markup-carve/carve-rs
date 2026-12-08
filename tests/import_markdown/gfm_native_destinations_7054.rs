@@ -3,7 +3,7 @@
 //! the 0.1 recovery of an unmatched `(` before a title: `[a](/x( "t")` links
 //! to `/x(` with title `t`.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use serde_json::{Value, json};
@@ -132,12 +132,7 @@ fn native_markdown_destinations_match_shared_controls() {
                 .unwrap()
         };
         let imported = carve
-            .import_from(
-                source,
-                ImportFormat::Gfm,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
             .map(|result| result.source);
         let actual = imported
             .as_deref()
@@ -151,12 +146,7 @@ fn native_markdown_destinations_match_shared_controls() {
 
 fn import(source: &str) -> carve::api::Imported {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .unwrap()
 }
 
@@ -228,16 +218,11 @@ fn leaves_frontmatter_and_math_alone() {
     assert!(imported("---\ntitle: [a](/x( \"t\")\n---\n").contains("title: [a](/x( \"t\")\n"));
     assert!(imported("---\ntitle: [a](<x\\\ny>)\n---\n").contains("title: [a](<x\\\ny>)\n"));
     let math = Carve::new()
-        .import_from(
-            "$[a](/x( \"t\")$",
-            ImportFormat::Gfm,
-            &{
-                let mut value = ImportOptions::default();
-                value.math = true;
-                value
-            },
-            &LossOptions::default(),
-        )
+        .import_document("$[a](/x( \"t\")$", &{
+            let mut value = ImportOptions::new(ImportFormat::Gfm);
+            value.math = true;
+            value
+        })
         .unwrap();
     assert!(math.source.contains("[a](/x( \"t\")"));
 }

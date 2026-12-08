@@ -1,15 +1,10 @@
 //! carve#7156: through the hub an empty Djot term keeps an empty line comment,
 //! so it is written `:: %%`; HTML input keeps C2-M-069.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn import(input: &str, from: ImportFormat) -> carve::api::Imported {
     Carve::new()
-        .import_from(
-            input,
-            from,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(from))
         .unwrap()
 }
 
@@ -39,11 +34,9 @@ fn an_empty_term_after_an_entry_and_inside_a_quote() {
 
 #[test]
 fn an_empty_html_term_is_still_dropped() {
-    let result = Carve::new().import_from(
+    let result = Carve::new().import_document(
         "<dl><dt></dt><dd>x</dd></dl>",
-        ImportFormat::Html,
-        &ImportOptions::default(),
-        &LossOptions::default(),
+        &ImportOptions::new(ImportFormat::Html),
     );
     assert!(result.is_err() || !result.unwrap().source.contains("%%"));
 }

@@ -2,16 +2,11 @@
 //! carve-php 0.1.18 `tests/MarkdownImportDestinationDivergencesTest.php`, provider A2,
 //! as carve-js `import/test/gfm-01-port.test.ts` states them.
 
-use carve::api::{Carve, Entry, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, Entry, ImportFormat, ImportOptions};
 
 fn diagnostics(input: &str) -> (String, Vec<Entry>) {
     let imported = Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
         .expect("import");
     (imported.source, imported.diagnostics)
 }
@@ -187,16 +182,11 @@ fn assesses_unused_footnote_definitions() {
 #[test]
 fn an_allowed_loss_still_degrades_its_construct() {
     let imported = Carve::new()
-        .import_from(
-            "````;\n````\n",
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &{
-                let mut value = LossOptions::default();
-                value.allow_losses = vec!["field-unspellable".into()];
-                value
-            },
-        )
+        .import_document("````;\n````\n", &{
+            let mut value = ImportOptions::new(ImportFormat::Gfm);
+            value.allow_losses = vec!["field-unspellable".into()];
+            value
+        })
         .expect("import");
     let found: Vec<_> = imported.diagnostics.iter().map(fields).collect();
     assert_eq!(
@@ -215,16 +205,11 @@ fn an_allowed_loss_still_degrades_its_construct() {
 #[test]
 fn assesses_a_math_block_as_text_math_in_a_paragraph() {
     let entries = Carve::new()
-        .import_from(
-            "$$\nx\n$$\n",
-            ImportFormat::Gfm,
-            &{
-                let mut value = ImportOptions::default();
-                value.math = true;
-                value
-            },
-            &LossOptions::default(),
-        )
+        .import_document("$$\nx\n$$\n", &{
+            let mut value = ImportOptions::new(ImportFormat::Gfm);
+            value.math = true;
+            value
+        })
         .expect("import")
         .diagnostics;
     let found: Vec<_> = entries.iter().map(fields).collect();

@@ -1,6 +1,4 @@
-use carve::api::{
-    self, Carve, ImportFormat, ImportOptions, Includes, LossOptions, MigrateOptions, Options,
-};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, Includes, MigrateOptions, Options};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -60,30 +58,30 @@ fn one_import_options_value_controls_losses_and_budgets() {
         api::Error::ImportLimit
     );
 
-    let parsed = ImportOptions::from_json(Some(&json!({
-        "from": "html",
-        "allowLosses": ["import-element-dropped"],
-        "maxLosses": 4,
-        "maxNodes": 12,
-        "maxDepth": 3
-    })))
+    let reply: serde_json::Value = serde_json::from_str(&api::json::call(
+        &json!({
+            "call": "importDocument",
+            "from": "html",
+            "source": html,
+            "options": {
+                "allowLosses": ["import-element-dropped"],
+                "maxLosses": 4,
+                "maxNodes": 12,
+                "maxDepth": 3
+            }
+        })
+        .to_string(),
+    ))
     .expect("valid API result");
-    assert_eq!(parsed.allow_losses, ["import-element-dropped"]);
-    assert_eq!(parsed.max_losses, 4);
-    assert_eq!(parsed.max_nodes, Some(12));
-    assert_eq!(parsed.max_depth, Some(3));
+    assert_eq!(reply["ok"]["source"], "abc\n", "{reply}");
+    assert_eq!(reply["ok"]["diagnostics"], json!([]), "{reply}");
 }
 
 #[test]
 fn explicit_html_import_uses_the_same_node_budget() {
     let mut options = ImportOptions::default();
     options.max_nodes = Some(1);
-    let result = Carve::default().import_from(
-        "<p>x</p>",
-        ImportFormat::Html,
-        &options,
-        &LossOptions::default(),
-    );
+    let result = Carve::default().import_document("<p>x</p>", &options);
     assert_eq!(result.unwrap_err(), api::Error::ImportLimit);
 }
 
@@ -91,19 +89,14 @@ fn explicit_html_import_uses_the_same_node_budget() {
 fn explicit_non_html_import_refuses_html_only_budgets() {
     let host = Carve::default();
     for (field, set_budget) in [("maxNodes", true), ("maxDepth", false)] {
-        let mut options = ImportOptions::default();
+        let mut options = ImportOptions::new(ImportFormat::Markdown);
         if set_budget {
             options.max_nodes = Some(0);
         } else {
             options.max_depth = Some(0);
         }
         let error = host
-            .import_from(
-                "x",
-                ImportFormat::Markdown,
-                &options,
-                &LossOptions::default(),
-            )
+            .import_document("x", &options)
             .expect_err("HTML-only option must be refused");
         assert_eq!(
             error,

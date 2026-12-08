@@ -1,16 +1,11 @@
 //! carve-rs#5162: `CommonMark` numeric references preserve every Unicode scalar.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 use std::collections::BTreeSet;
 
 fn gfm(input: &str) -> String {
     Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
         .unwrap()
         .source
 }
@@ -209,11 +204,9 @@ fn raw_html_reference_definitions_and_markdown_import() {
         " [http://\u{7}foo](http://%07foo)\n"
     );
     let reference = Carve::new()
-        .import_from(
+        .import_document(
             "[x][ref]\n\n[ref]: https://example.test/&#xE000;",
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Gfm),
         )
         .unwrap();
     assert_eq!(
@@ -229,12 +222,7 @@ fn raw_html_reference_definitions_and_markdown_import() {
         0
     );
     let markdown = Carve::new()
-        .import_from(
-            "&#xE000;",
-            ImportFormat::Markdown,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document("&#xE000;", &ImportOptions::new(ImportFormat::Markdown))
         .unwrap()
         .source;
     assert_eq!(markdown, "\n");

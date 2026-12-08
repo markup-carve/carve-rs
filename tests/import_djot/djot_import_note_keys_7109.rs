@@ -2,17 +2,12 @@
 //! `a_djot_table_caption_and_an_empty_note_body_survive_import.rs::a_non_empty_footnote_body_is_untouched`
 //! for markup-carve/carve#7109.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn imported(input: &str) -> (String, String) {
     let carve = Carve::new();
     let result = carve
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     let html = carve
         .render_tree(&result.tree, &Options::default())
@@ -43,16 +38,11 @@ fn named_notes_keep_keys_in_quotes_and_html_attributes() {
 fn djot_note_whitespace_folds_to_a_representable_key_without_loss() {
     for input in ["x[^a  b]\n\n[^a  b]: y\n", "x[^a\tb]\n\n[^a\tb]: y\n"] {
         let imported = Carve::new()
-            .import_from(
-                input,
-                ImportFormat::Djot,
-                &{
-                    let mut value = ImportOptions::default();
-                    value.strict_losses = true;
-                    value
-                },
-                &LossOptions::default(),
-            )
+            .import_document(input, &{
+                let mut value = ImportOptions::new(ImportFormat::Djot);
+                value.strict_losses = true;
+                value
+            })
             .expect("Djot key whitespace folds without loss");
         assert_eq!(imported.source, "x[^a b]\n\n[^a b]: y\n", "{input:?}");
     }

@@ -1,14 +1,9 @@
 //! A later bracket pair gives an inner GFM link precedence over its outer pair.
-use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, Options};
 
 fn imported(input: &str) -> String {
     Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
         .unwrap()
         .source
 }

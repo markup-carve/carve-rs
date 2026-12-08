@@ -1,13 +1,11 @@
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 #[test]
 fn collapsed_outer_key_loss_is_reported() {
     let result = Carve::new()
-        .import_from(
+        .import_document(
             "> [[b][k2] y][] and [z](u)",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .unwrap();
     assert!(result.diagnostics.iter().any(|e| {
@@ -18,12 +16,7 @@ fn collapsed_outer_key_loss_is_reported() {
 
 fn imported_key(input: &str) -> String {
     let result = Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .unwrap();
     let tree: serde_json::Value =
         serde_json::from_str(&carve::api::encode_tree(&result.tree)).unwrap();

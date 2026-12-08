@@ -1,6 +1,6 @@
 //! C2-M-009 and carve#7550: only heading ID carriers are accepted on a section.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 #[test]
 fn unsupported_section_carriers_report_across_heading_contexts() {
@@ -29,12 +29,7 @@ fn unsupported_section_carriers_report_across_heading_contexts() {
                             "{open}<section id=a class=b {carrier}><h{level}>T</h{level}>{sibling}</section>{after}{close}"
                         );
                         let imported = carve
-                            .import_from(
-                                &html,
-                                ImportFormat::Html,
-                                &ImportOptions::default(),
-                                &LossOptions::default(),
-                            )
+                            .import_document(&html, &ImportOptions::new(ImportFormat::Html))
                             .expect("section imports");
                         let ignored = imported
                             .diagnostics
@@ -60,12 +55,7 @@ fn section_heading_id_carriers_are_accepted() {
     for carrier in ["data-carve-generated-id", "data-carve-explicit-id"] {
         let html = format!("<section id=a {carrier}><h1>T</h1></section>");
         let imported = carve
-            .import_from(
-                &html,
-                ImportFormat::Html,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(&html, &ImportOptions::new(ImportFormat::Html))
             .expect("section imports");
         assert!(
             !imported
@@ -97,12 +87,7 @@ fn source_carrier_is_removed_without_loss_in_a_thousand_section_contexts() {
                         "{open}<section data-carve-src=\"{value}\" id=t><h{level}>T</h{level}>{sibling}</section>{close}"
                     );
                     let imported = carve
-                        .import_from(
-                            &html,
-                            ImportFormat::Html,
-                            &ImportOptions::default(),
-                            &LossOptions::default(),
-                        )
+                        .import_document(&html, &ImportOptions::new(ImportFormat::Html))
                         .expect("section imports");
                     assert!(
                         !imported

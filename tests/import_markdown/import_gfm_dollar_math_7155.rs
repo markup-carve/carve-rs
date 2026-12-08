@@ -1,20 +1,15 @@
 //! carve#7155: opt-in dollar math follows the 0.1 rules. Expected values are
 //! carve-js 857cead6 (`gfm-dollar-math-7155.test.ts`).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn source(input: &str, format: ImportFormat, math: bool) -> String {
     Carve::new()
-        .import_from(
-            input,
-            format,
-            &{
-                let mut value = ImportOptions::default();
-                value.math = math;
-                value
-            },
-            &LossOptions::default(),
-        )
+        .import_document(input, &{
+            let mut value = ImportOptions::new(format);
+            value.math = math;
+            value
+        })
         .expect("import")
         .source
 }
@@ -110,16 +105,11 @@ fn reads_display_math_in_a_paragraph_and_never_across_a_blank_line() {
 #[test]
 fn math_is_a_markdown_and_gfm_option() {
     for format in [ImportFormat::Html, ImportFormat::Djot] {
-        let refused = Carve::new().import_from(
-            "x",
-            format,
-            &{
-                let mut value = ImportOptions::default();
-                value.math = true;
-                value
-            },
-            &LossOptions::default(),
-        );
+        let refused = Carve::new().import_document("x", &{
+            let mut value = ImportOptions::new(format);
+            value.math = true;
+            value
+        });
         assert!(refused.is_err());
     }
 }

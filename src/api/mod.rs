@@ -140,9 +140,14 @@ use host_parse::early_slots_resolved;
 use host_render::{claim_opener, re_resolve_claimed};
 pub use hub::ImportFormat;
 pub use import::{
-    ImportAdapter, ImportBudget, ImportOptions, Imported, LossOptions, MarkdownDialect,
-    import_document, try_migrate_markdown_for_directory,
-    try_migrate_markdown_for_directory_with_destinations,
+    Abbreviations, ImportAdapter, ImportOptions, Imported, MarkdownDialect, import_document,
+};
+// The directory migration of the command line; the engine's tests reach it.
+#[cfg(all(not(carve_internal), feature = "fs"))]
+pub(crate) use import::try_migrate_markdown_for_directory;
+#[cfg(carve_internal)]
+pub use import::{
+    try_migrate_markdown_for_directory, try_migrate_markdown_for_directory_with_destinations,
 };
 pub use info::{
     NODE_TYPES, NodeTypes, Position, SPEC_VERSION, SpecVersion, VERSION, heading_id, position_of,

@@ -1,15 +1,10 @@
 //! carve#7352: empty Djot references in headings keep their literal form.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn imported(input: &str) -> (String, Vec<String>) {
     let result = Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     let losses = result
         .diagnostics

@@ -3,16 +3,11 @@
 //! `MarkdownImportFixedPointTest::testImportUsesWriterSpellings`.
 
 use crate::cli_stdin::WriteStdin;
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn gfm(source: &str) -> String {
     let imported = Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .expect("GFM import");
     assert!(
         imported

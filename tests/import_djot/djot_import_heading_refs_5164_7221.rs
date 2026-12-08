@@ -2,16 +2,11 @@
 //! (carve#7221, carve-rs#5164); empty code (carve-rs#5218) and an empty image
 //! destination (carve-rs#5221) follow carve-js.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn import(source: &str) -> (String, Vec<String>) {
     let imported = Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     let codes = imported
         .diagnostics
@@ -30,12 +25,7 @@ fn render(source: &str) -> String {
 #[test]
 fn empty_heading_has_no_generated_authored_id_5569() {
     let imported = Carve::new()
-        .import_from(
-            "#\n\n##\n",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document("#\n\n##\n", &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     let tree: serde_json::Value = serde_json::from_str(&carve::api::encode_tree_with(
         &imported.tree,

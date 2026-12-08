@@ -1,16 +1,11 @@
 //! A code span after an unmatched backtick run of another length stays a code
 //! span (carve-rs#5079). Outputs match carve-js main.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(source: &str, format: ImportFormat) -> String {
     Carve::new()
-        .import_from(
-            source,
-            format,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(format))
         .unwrap()
         .source
 }

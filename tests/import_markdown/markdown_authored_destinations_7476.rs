@@ -1,19 +1,14 @@
 //! carve#7461, carve#7476, carve#7477: Markdown and GFM import keep authored destinations.
 //! Port of `import/test/authored-destinations-7461.test.ts` in carve-js.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 const BOTH: [ImportFormat; 2] = [ImportFormat::Markdown, ImportFormat::Gfm];
 
 fn check(input: &str, expected: &str) {
     for from in BOTH {
         let imported = Carve::new()
-            .import_from(
-                input,
-                from,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(input, &ImportOptions::new(from))
             .unwrap_or_else(|error| panic!("{input:?}: {error}"));
         assert_eq!(imported.source, expected, "{input:?}");
         let losses: Vec<_> = imported
@@ -67,12 +62,7 @@ fn an_angle_autolink_carve_cannot_spell_is_a_link() {
         let href = format!("https://a.b/[x]ü{char}c");
         for from in BOTH {
             let source = Carve::new()
-                .import_from(
-                    &format!("<{href}>\n"),
-                    from,
-                    &ImportOptions::default(),
-                    &LossOptions::default(),
-                )
+                .import_document(&format!("<{href}>\n"), &ImportOptions::new(from))
                 .unwrap()
                 .source;
             let escaped = href.replace('"', "&quot;");

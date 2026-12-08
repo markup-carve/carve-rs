@@ -1,22 +1,17 @@
 //! GFM import time linear in the input where inline elements nest deeply: four
 //! times the input may take at most six and a half times as long.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 use std::time::{Duration, Instant};
 
 const LIMIT: f64 = 6.5;
 
 fn time_of(input: &str) -> Duration {
-    let opts = ImportOptions::default();
+    let opts = ImportOptions::new(ImportFormat::Gfm);
     (0..2)
         .map(|_| {
             let t = Instant::now();
-            let _ = std::hint::black_box(Carve::new().import_from(
-                input,
-                ImportFormat::Gfm,
-                &opts,
-                &LossOptions::default(),
-            ));
+            let _ = std::hint::black_box(Carve::new().import_document(input, &opts));
             t.elapsed()
         })
         .min()

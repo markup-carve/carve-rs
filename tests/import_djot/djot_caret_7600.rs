@@ -1,14 +1,9 @@
 //! A caret paragraph after a quote or heading starts outside that block (carve#7600).
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn source(input: &str) -> String {
     Carve::new()
-        .import_from(
-            input,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds")
         .source
 }

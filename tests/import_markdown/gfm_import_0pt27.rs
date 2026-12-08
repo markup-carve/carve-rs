@@ -1,16 +1,11 @@
 //! 0.1 GFM import behavior carried into the 0.2 hub (carve#7056, carve#7043,
 //! carve#7101, carve#7113, carve#7114, carve#7052, carve#7039).
 
-use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, Options};
 
 fn gfm(source: &str) -> String {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .unwrap_or_else(|e| panic!("{source:?}: {e}"))
         .source
 }
@@ -57,12 +52,7 @@ fn unsupported_typed_frontmatter_names_stay_markdown() {
         for opener in ["---1", "---a", "--- a", "---JSON", "---ini", "---yaml2"] {
             let source = format!("{opener}\n\n---\n");
             let imported = host
-                .import_from(
-                    &source,
-                    format,
-                    &ImportOptions::default(),
-                    &LossOptions::default(),
-                )
+                .import_document(&source, &ImportOptions::new(format))
                 .unwrap();
             if opener == "---1" {
                 assert_eq!(imported.source, "-\\--1\n\n***\n", "{format:?}");
@@ -71,12 +61,7 @@ fn unsupported_typed_frontmatter_names_stay_markdown() {
         }
         let source = "---neon\n- one\n---\n\nBody.\n";
         let imported = host
-            .import_from(
-                source,
-                format,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(source, &ImportOptions::new(format))
             .unwrap();
         assert_eq!(imported.source, "-\\--neon\n\n- one\n\n***\n\nBody.\n");
     }
@@ -88,12 +73,7 @@ fn supported_typed_frontmatter_names_use_the_markdown_extension_assessment() {
         for gap in ["", " "] {
             let source = format!("---{gap}{name}\nk: v\n---\n");
             let imported = Carve::new()
-                .import_from(
-                    &source,
-                    ImportFormat::Gfm,
-                    &ImportOptions::default(),
-                    &LossOptions::default(),
-                )
+                .import_document(&source, &ImportOptions::new(ImportFormat::Gfm))
                 .unwrap();
             assert_eq!(html(&imported.source), "", "{source:?}");
             assert!(

@@ -1,15 +1,10 @@
 //! carve#7479: `%%` after whitespace starts a comment inside a label too (C2-I-077), so its references stay inline.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(source: &str, from: ImportFormat) -> String {
     Carve::new()
-        .import_from(
-            source,
-            from,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(from))
         .unwrap()
         .source
 }

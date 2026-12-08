@@ -1,4 +1,4 @@
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 #[test]
 fn nested_and_sibling_span_forests_keep_their_brackets() {
@@ -14,12 +14,7 @@ fn nested_and_sibling_span_forests_keep_their_brackets() {
     ];
     for (html, expected) in cases {
         let imported = Carve::new()
-            .import_from(
-                html,
-                ImportFormat::Html,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(html, &ImportOptions::new(ImportFormat::Html))
             .expect("HTML import succeeds");
         assert_eq!(imported.source, expected);
         assert!(imported.diagnostics.is_empty());

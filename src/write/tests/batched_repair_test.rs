@@ -2,17 +2,12 @@ use super::*;
 
 #[test]
 fn djot_reference_lines_take_bounded_readbacks() -> Result<(), Box<dyn std::error::Error>> {
-    use crate::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+    use crate::api::{Carve, ImportFormat, ImportOptions};
 
     for lines in [400, 800] {
         let source = "[a [a][][x]: /u\n".repeat(lines);
         let before = REPAIR_PARSES.with(std::cell::Cell::get);
-        Carve::new().import_from(
-            &source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )?;
+        Carve::new().import_document(&source, &ImportOptions::new(ImportFormat::Djot))?;
         let parses = REPAIR_PARSES.with(std::cell::Cell::get) - before;
         assert!(parses < 80, "{lines} lines took {parses} readbacks");
     }

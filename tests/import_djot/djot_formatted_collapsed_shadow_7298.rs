@@ -1,16 +1,11 @@
 //! carve#7298: an unresolved collapsed Djot reference with a formatted label
 //! stays literal when the key the writer spells names a heading (C2-I-084).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn import(source: &str) -> carve::api::Imported {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds")
 }
 

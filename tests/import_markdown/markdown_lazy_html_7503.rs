@@ -1,15 +1,10 @@
 //! carve#7503: Markdown import of a lazy line with one complete tag.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(source: &str, format: ImportFormat) -> String {
     Carve::new()
-        .import_from(
-            source,
-            format,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(format))
         .unwrap()
         .source
 }

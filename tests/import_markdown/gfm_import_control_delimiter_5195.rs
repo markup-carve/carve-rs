@@ -1,14 +1,9 @@
 //! carve-rs#5195: U+000B and U+000C on a delimiter-shaped line are content, not table spaces (GFM, micromark).
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(source: &str) -> String {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Gfm))
         .expect("the import succeeds")
         .source
 }

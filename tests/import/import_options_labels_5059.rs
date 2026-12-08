@@ -1,7 +1,7 @@
 //! carve-rs#5059: `ImportOptions::labels`, the 0.1.14
 //! `HtmlImportOptions::labels` map, as carve-js `importDocument` reads it.
 
-use carve::api::{self, Carve, Error, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{self, Carve, Error, ImportOptions};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -84,11 +84,9 @@ fn an_unknown_key_is_ignored() {
 fn import_from_html_reads_the_map() {
     let opts = options(&[("tabsGroup", "Registerkarten")]);
     let imported = Carve::default()
-        .import_from(
+        .import_document(
             "<div class=\"tabs\" aria-label=\"Registerkarten\">x</div>",
-            ImportFormat::Html,
             &opts,
-            &LossOptions::default(),
         )
         .unwrap();
     assert_eq!(imported.source, "::: tabs\nx\n:::\n");

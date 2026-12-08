@@ -1,16 +1,11 @@
 //! carve-rs#5115: Djot shorthand ids can contain Unicode letters.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 #[test]
 fn unicode_word_id_survives_the_html_bridge() {
     let host = Carve::new();
     let result = host
-        .import_from(
-            "word{#über}\n",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document("word{#über}\n", &ImportOptions::new(ImportFormat::Djot))
         .unwrap();
     assert_eq!(result.source, "[word]{id=\"über\"}\n");
     assert_eq!(
@@ -29,12 +24,7 @@ fn unicode_whitespace_is_not_a_shorthand_id_character() {
         ("word{#a\u{85}b}\n", "[word]{id=\"a\u{85}b\"}\n"),
     ] {
         let result = Carve::new()
-            .import_from(
-                input,
-                ImportFormat::Djot,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(input, &ImportOptions::new(ImportFormat::Djot))
             .unwrap();
         assert_eq!(result.source, expected, "{input:?}");
     }

@@ -1,6 +1,6 @@
 //! C2-M-052: a line break in an imported attribute value or title is read as a space (carve#7519).
 
-use carve::api::{self, Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{self, Carve, ImportFormat, ImportOptions};
 
 const HINT: &str = "import-whitespace-normalized";
 
@@ -119,12 +119,7 @@ fn a_line_break_in_a_markdown_title_is_a_space() {
             for end in ["\n", "\r\n", "\r"] {
                 let input = input.replace('@', end);
                 let result = Carve::new()
-                    .import_from(
-                        &input,
-                        format,
-                        &ImportOptions::default(),
-                        &LossOptions::default(),
-                    )
+                    .import_document(&input, &ImportOptions::new(format))
                     .expect("import");
                 let codes: Vec<&str> = result
                     .diagnostics
@@ -150,11 +145,9 @@ fn a_djot_destination_wraps_at_any_line_end() {
     ] {
         for end in ["\n", "\r\n", "\r"] {
             let result = Carve::new()
-                .import_from(
+                .import_document(
                     &input.replace('@', end),
-                    ImportFormat::Djot,
-                    &ImportOptions::default(),
-                    &LossOptions::default(),
+                    &ImportOptions::new(ImportFormat::Djot),
                 )
                 .expect("import");
             assert_eq!(result.source, source, "{input:?} {end:?}");

@@ -1,15 +1,13 @@
 //! carve-rs#5118: attributes on a Djot autolink reach its link element.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 #[test]
 fn autolink_class_survives_the_html_bridge() {
     let host = Carve::new();
     let result = host
-        .import_from(
+        .import_document(
             "<http://x.y>{.c}\n",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .unwrap();
     assert_eq!(result.source, "[http://x.y](http://x.y){.c}\n");
@@ -22,11 +20,9 @@ fn autolink_class_survives_the_html_bridge() {
 #[test]
 fn multiline_autolink_attributes_resume_on_the_next_line() {
     let result = Carve::new()
-        .import_from(
+        .import_document(
             "<http://x.y>{.c\n#id}\n",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .unwrap();
     assert_eq!(result.source, "[http://x.y](http://x.y){#id .c}\n");

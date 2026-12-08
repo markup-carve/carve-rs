@@ -1,15 +1,13 @@
 //! carve-rs#5119: an unclosed code fence ends when its list item ends.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 #[test]
 fn code_fence_does_not_absorb_the_next_paragraph() {
     let host = Carve::new();
     let result = host
-        .import_from(
+        .import_document(
             "- ```\n  code\nafter\n\n::: a\nx `` q\n:::\n` z `\n",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .unwrap();
     assert_eq!(

@@ -1,17 +1,12 @@
 //! Markdown and Djot import of carve#6639 (a link title with line breaks), carve#6645 (a delimiter in a
 //! Djot link destination) and carve#6657 (the attributes of a Djot section), at carve-js `next2`.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 
 fn import(source: &str, format: ImportFormat) -> (String, Vec<String>) {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
-            source,
-            format,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(format))
         .expect("the import succeeds");
     let mut codes: Vec<String> = imported
         .diagnostics

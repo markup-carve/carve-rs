@@ -1,13 +1,11 @@
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 #[test]
 fn nested_duplicate_note_does_not_leak_its_body() {
     let imported = Carve::new()
-        .import_from(
+        .import_document(
             "[^n]: :\n\n    m\n\n  [^n]: ``` x\n    c\n    ```\n",
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
         )
         .expect("Djot import succeeds");
     assert_eq!(imported.source, "[^n]: :: %%\n      : %%\n\n      m\n");

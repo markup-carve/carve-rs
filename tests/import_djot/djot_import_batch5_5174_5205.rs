@@ -1,13 +1,8 @@
 //! carve-rs#5174, #5177, #5203, #5204, #5205, #5206: Djot import follows djot.js and carve-js.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options};
 
 fn import(input: &str) -> Result<carve::api::Imported, carve::api::Error> {
-    Carve::new().import_from(
-        input,
-        ImportFormat::Djot,
-        &ImportOptions::default(),
-        &LossOptions::default(),
-    )
+    Carve::new().import_document(input, &ImportOptions::new(ImportFormat::Djot))
 }
 
 fn source(input: &str) -> String {

@@ -2,7 +2,7 @@
 //! multiline or nested definitions (carve#7065). Expected values are the
 //! carve-js 7c4528ff outputs, from its port-abbreviation tests.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 const CASES: &[(&str, &str)] = &[
     ("*[A]: `foo\nbar`\n\nA\n", "*[A]: `foo bar`\n\nA\n"),
@@ -180,12 +180,7 @@ const CASES: &[(&str, &str)] = &[
 fn gfm_abbreviation_expansions_match_carve_js() {
     for &(input, expected) in CASES {
         let imported = Carve::new()
-            .import_from(
-                input,
-                ImportFormat::Gfm,
-                &ImportOptions::default(),
-                &LossOptions::default(),
-            )
+            .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
             .expect("GFM import");
         assert_eq!(imported.source, expected, "{input:?}");
     }
@@ -198,16 +193,11 @@ fn released_strike_and_emphasis_spellings_import_without_diagnostics() {
         ("*[A]: *italic*\n\nA\n", "*[A]: /italic/\n\nA\n"),
     ] {
         let imported = Carve::new()
-            .import_from(
-                input,
-                ImportFormat::Gfm,
-                &{
-                    let mut value = ImportOptions::default();
-                    value.strict_losses = true;
-                    value
-                },
-                &LossOptions::default(),
-            )
+            .import_document(input, &{
+                let mut value = ImportOptions::new(ImportFormat::Gfm);
+                value.strict_losses = true;
+                value
+            })
             .expect("GFM import");
         assert_eq!(imported.source, expected);
         // carve#7059: construct assessments are no loss.
@@ -244,11 +234,9 @@ fn raw_comments_and_raw_text_tags_keep_released_spellings() {
         ),
     ] {
         let imported = Carve::new()
-            .import_from(
+            .import_document(
                 &format!("*[A]: {input}\n\nA\n"),
-                ImportFormat::Gfm,
-                &ImportOptions::default(),
-                &LossOptions::default(),
+                &ImportOptions::new(ImportFormat::Gfm),
             )
             .expect("GFM import");
         assert_eq!(
@@ -262,12 +250,7 @@ fn raw_comments_and_raw_text_tags_keep_released_spellings() {
 #[test]
 fn quote_holding_only_a_definition_stays() {
     let imported = Carve::new()
-        .import_from(
-            "> *[A]: x\n\nA\n",
-            ImportFormat::Gfm,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document("> *[A]: x\n\nA\n", &ImportOptions::new(ImportFormat::Gfm))
         .expect("GFM import");
     assert_eq!(imported.source, ">\n\n*[A]: x\n\nA\n");
 }

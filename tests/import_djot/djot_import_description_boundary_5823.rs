@@ -2,17 +2,12 @@
 //! The blank before a later description paragraph survives import even when a tight list wraps
 //! the definition (carve-js#5823).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, Options, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, Options, WriteOptions};
 
 fn import(source: &str) -> (String, String) {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     let written = carve
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())

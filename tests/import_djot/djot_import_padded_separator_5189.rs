@@ -1,14 +1,9 @@
 //! carve-rs#5189: djot.js reads a separator row only when its first cell starts right after the `|`.
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(source: &str) -> String {
     Carve::new()
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .expect("the import succeeds")
         .source
 }

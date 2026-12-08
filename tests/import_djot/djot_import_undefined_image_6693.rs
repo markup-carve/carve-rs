@@ -1,17 +1,12 @@
 //! Djot import of carve#6693: an image whose reference is not defined. carve-js#5909 (carve-rs#5061)
 //! replaced the empty `![]()` reading: the image keeps its source as a reference with no definition.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, LossOptions, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, WriteOptions};
 
 fn import(source: &str) -> String {
     let carve = Carve::new();
     let imported = carve
-        .import_from(
-            source,
-            ImportFormat::Djot,
-            &ImportOptions::default(),
-            &LossOptions::default(),
-        )
+        .import_document(source, &ImportOptions::new(ImportFormat::Djot))
         .expect("the import succeeds");
     // C2-W-011: an image with neither alt nor src reports both codes; carve#7232: an
     // unresolved reference reports its lost element.

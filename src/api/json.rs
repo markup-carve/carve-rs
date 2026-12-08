@@ -664,16 +664,9 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         max_nodes: opts.max_nodes,
         max_depth: opts.max_depth,
         dialect: opts.dialect,
+        preserve_heading_ids: opts.preserve_heading_ids.clone(),
     };
-    let losses = super::LossOptions {
-        allow_losses: opts.options.allow_losses.clone(),
-        max_losses: opts.options.max_losses,
-    };
-    let imported = if let Some(ids) = &opts.preserve_heading_ids {
-        host.import_from_with_heading_ids(input, format, &settings, &losses, ids)
-    } else {
-        host.import_document(input, &settings)
-    }?;
+    let imported = host.import_document(input, &settings)?;
     Ok(json!({
         "tree": tree_value(&imported.tree),
         "source": imported.source,

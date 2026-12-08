@@ -27,7 +27,7 @@ impl Sink {
 
     /// `abbreviations` defaults to on for GFM and off for Markdown.
     pub(crate) fn abbreviations_on(&self) -> bool {
-        self.dialect.abbreviations.unwrap_or(self.gfm)
+        self.dialect.abbreviations.reads(self.gfm)
     }
 }
 

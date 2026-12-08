@@ -3,7 +3,7 @@
 
 use crate::holds;
 
-use carve::api::{self, ImportOptions, LossOptions, json::call};
+use carve::api::{self, ImportOptions, json::call};
 use holds::{Gate, Holds};
 use serde_json::{Value, json};
 
@@ -55,19 +55,14 @@ fn cc_1261_max_losses_caps_the_import_record() {
 
 #[test]
 fn loss_options_in_rust() {
-    let limits = {
-        let mut value = LossOptions::default();
-        value.max_losses = 0;
-        value
-    };
     let mut options = ImportOptions::default();
-    options.max_losses = limits.max_losses;
+    options.max_losses = 0;
     let imported = api::Carve::default()
         .import_document("<p>a<wbr>b</p>", &options)
         .unwrap();
     assert_eq!(imported.diagnostics.len(), 0);
     assert_eq!(imported.suppressed_diagnostics, 1);
-    assert_eq!(LossOptions::default().max_losses, 100);
+    assert_eq!(ImportOptions::default().max_losses, 100);
 }
 
 #[test]
@@ -158,24 +153,13 @@ fn typed_allow_losses_refuse_a_code_outside_the_render_loss_channel() {
             api::ImportFormat::Html,
             api::ImportFormat::Bbcode,
             api::ImportFormat::Gfm,
+            api::ImportFormat::Djot,
         ] {
             let mut import = ImportOptions::default();
             import.from = from;
             import.allow_losses = vec![code.into()];
             refused(api::import_document("<p>a<wbr>b</p>", &import).map(drop));
         }
-        let mut limits = LossOptions::default();
-        limits.allow_losses = vec![code.into()];
-        refused(
-            api::Carve::default()
-                .import_from(
-                    "a",
-                    api::ImportFormat::Djot,
-                    &ImportOptions::default(),
-                    &limits,
-                )
-                .map(drop),
-        );
     }
     let mut ok = ImportOptions::default();
     ok.allow_losses = vec!["import-element-dropped".into()];
