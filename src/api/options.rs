@@ -545,18 +545,18 @@ fn labels(o: &mut Options, v: &Value) -> Result<(), Error> {
 fn social(v: &Value) -> Result<Social, Error> {
     let mut out = Social::default();
     for (k, item) in object("social", v)? {
+        let at = format!("/{}", k.replace('~', "~0").replace('/', "~1"));
         let template = item
             .as_str()
-            .ok_or_else(|| Error::option_at("social", &format!("/{k}"), "not a string"))?;
-        check_template(template)
-            .map_err(|message| Error::option_at("social", &format!("/{k}"), message))?;
+            .ok_or_else(|| Error::option_at("social", &at, "not a string"))?;
+        check_template(template).map_err(|message| Error::option_at("social", &at, message))?;
         match k.as_str() {
             "mentionUrl" => out.mention_url = Some(template.to_string()),
             "tagUrl" => out.tag_url = Some(template.to_string()),
             _ => {
                 return Err(Error::option_at(
                     "social",
-                    &format!("/{k}"),
+                    &at,
                     "takes host code or is unknown",
                 ));
             }

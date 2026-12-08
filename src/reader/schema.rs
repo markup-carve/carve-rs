@@ -10,7 +10,11 @@ use std::sync::{Mutex, OnceLock};
 /// the root type, the version, an unknown field, a node type out of place, a
 /// field of an extension or the envelope; any other failure is `invalid-value`.
 pub(super) fn reason_at(path: &str, message: &str) -> TreeErrorReason {
-    if path == "/type" || path == "/children" || path.is_empty() && message.contains("root") {
+    if path == "/type"
+        || path == "/children"
+        || path == "/astVersion" && message.contains("missing")
+        || path.is_empty() && message.contains("root")
+    {
         TreeErrorReason::NotATree
     } else if path == "/astVersion" {
         TreeErrorReason::UnsupportedVersion

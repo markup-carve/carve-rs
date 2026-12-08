@@ -62,6 +62,15 @@ fn tree_errors_carry_a_code_beside_their_path() {
                 "children": [{"type": "paragraph", "children": [], "color": 1}]}),
             TreeErrorReason::UnknownField,
         ),
+        (
+            json!({"type": "document", "children": []}),
+            TreeErrorReason::NotATree,
+        ),
+        (
+            json!({"astVersion": "3.0", "extra": 1,
+                "document": {"type": "document", "astVersion": "3.0", "children": []}}),
+            TreeErrorReason::InvalidEnvelope,
+        ),
     ];
     for (tree, want) in cases {
         let err = api::decode_tree(&tree.to_string()).unwrap_err();
@@ -194,4 +203,14 @@ fn an_option_the_call_does_not_read_is_unread_option() {
     assert_eq!(answer["error"]["option"], "alignTables");
     assert_eq!(answer["error"]["path"], "/alignTables");
     assert_eq!(answer["error"]["reason"], "unread-option");
+}
+
+#[test]
+fn a_nested_option_path_escapes_its_key() {
+    let answer = api::json::call(
+        &json!({"call": "render", "source": "a", "options": {"social": {"x/y": "ok"}}}).to_string(),
+    );
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(answer["error"]["option"], "social");
+    assert_eq!(answer["error"]["path"], "/social/x~1y");
 }

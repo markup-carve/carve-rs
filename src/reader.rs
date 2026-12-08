@@ -78,6 +78,9 @@ fn check_schema(root: &Value) -> Result<(), TreeError> {
     if root.get("children").and_then(Value::as_array).is_none() {
         return Err(refuse("/children", TreeErrorReason::NotATree, "document children are required"));
     }
+    if root.get("astVersion").is_none() {
+        return Err(refuse("/astVersion", TreeErrorReason::NotATree, "astVersion is required"));
+    }
     let version = root["astVersion"].as_str().unwrap_or("");
     let Some((major, minor)) = version.split_once('.') else {
         return Err(refuse("/astVersion", TreeErrorReason::UnsupportedVersion, "invalid AST version"));
@@ -466,10 +469,12 @@ fn read_tree_value_inner(
         return Err(lost_number(&path));
     }
     let has_core_ids = check_known_types(&value)?;
+    if value.get("document").is_some() {
+        envelope(&value, extensions)?;
+    }
     schema::validate(&value, definitions()?)?;
     let wire = value.clone();
     if let Some(document) = value.get("document") {
-        envelope(&value, extensions)?;
         if value.get("astVersion") != document.get("astVersion") {
             return Err(refuse(
                 "/document/astVersion",
@@ -550,11 +555,14 @@ fn envelope(
     extensions: &[crate::api::extension::ExtensionDeclaration],
 ) -> Result<(), TreeError> {
     extension_names_with(value, extensions)?;
-    fields_only(
-        value,
-        "",
-        &["astVersion", "document", "vocabulary", "extensions"],
-    )?;
+    if let Some(key) = value.as_object().into_iter().flat_map(|m| m.keys()).find(|key| {
+        !matches!(key.as_str(), "astVersion" | "document" | "vocabulary" | "extensions")
+    }) {
+        return Err(refuse(&format!("/{key}"), TreeErrorReason::InvalidEnvelope, "not a field of the envelope"));
+    }
+    if value.get("astVersion").is_none() {
+        return Err(refuse("/astVersion", TreeErrorReason::InvalidEnvelope, "astVersion is required"));
+    }
     if !value["vocabulary"].is_null() && !value["vocabulary"].is_object() {
         return Err(refuse("/vocabulary", TreeErrorReason::InvalidEnvelope, "vocabulary is not an object"));
     }
