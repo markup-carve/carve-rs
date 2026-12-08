@@ -37,7 +37,8 @@ fn kinds(source: &str) -> Vec<String> {
 
 fn localized(source: &str, options: &SmartQuotesOptions) -> String {
     let mut host = Carve::new();
-    host.register(extensions::smart_quotes(options)).unwrap();
+    host.register(extensions::smart_quotes(options.clone()))
+        .unwrap();
     host.render(source, &smart()).unwrap()
 }
 
@@ -100,7 +101,7 @@ fn the_locale_reaches_heading_ids_plain_text_and_markdown() {
     let tree = api::parse("It's 'x'\n", &smart()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
-        value.quote_glyphs = Some(["„".into(), "“".into(), "‚".into(), "‘".into()]);
+        value.quote_glyphs = Some(extensions::QuoteGlyphs::new("„", "“", "‚", "‘"));
         value
     };
     for target in [export::Target::Markdown, export::Target::Plain] {

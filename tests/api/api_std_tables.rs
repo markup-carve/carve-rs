@@ -22,7 +22,10 @@ fn swatch(source: &str, options: ColorSwatchOptions) -> String {
 fn list_table_head_caption_and_body() {
     let src = "{header-rows=1}\n::: list-table \"Quarterly results\"\n- - Region\n  - Notes\n- - EMEA\n  - Strong quarter.\n:::\n";
     assert_eq!(
-        html(src, extensions::list_table()),
+        html(
+            src,
+            extensions::list_table(extensions::ListTableOptions::default())
+        ),
         "<table>\n  <caption>Quarterly results</caption>\n  <thead>\n    <tr><th scope=\"col\">Region</th><th scope=\"col\">Notes</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>EMEA</td><td>Strong quarter.</td></tr>\n  </tbody>\n</table>"
     );
     let static_mode = {
@@ -31,8 +34,15 @@ fn list_table_head_caption_and_body() {
         value
     };
     assert_eq!(
-        html_with(src, extensions::list_table(), &static_mode),
-        html(src, extensions::list_table())
+        html_with(
+            src,
+            extensions::list_table(extensions::ListTableOptions::default()),
+            &static_mode
+        ),
+        html(
+            src,
+            extensions::list_table(extensions::ListTableOptions::default())
+        )
     );
 }
 
@@ -41,14 +51,14 @@ fn list_table_spans_padding_and_footer() {
     assert_eq!(
         html(
             "{footer-rows=1}\n::: list-table\n- - A\n  - <\n- - ^\n  - B\n- - Z\n:::\n",
-            extensions::list_table()
+            extensions::list_table(extensions::ListTableOptions::default())
         ),
         "<table>\n  <tbody>\n    <tr><td colspan=\"2\">A</td></tr>\n    <tr><td>^</td><td>B</td></tr>\n  </tbody>\n  <tfoot>\n    <tr><td>Z</td><td></td></tr>\n  </tfoot>\n</table>"
     );
     assert!(
         html(
             "::: list-table\n- - A\n  - B\n- - ^\n  - C\n:::\n",
-            extensions::list_table()
+            extensions::list_table(extensions::ListTableOptions::default())
         )
         .contains("<td rowspan=\"2\">A</td>")
     );
@@ -58,7 +68,7 @@ fn list_table_spans_padding_and_footer() {
 fn list_table_alignment_widths_and_consumed_keys() {
     let out = html(
         "{aligns=\"left,right\" valigns=\"top,bottom\" widths=\"30,70\" .t}\n::: list-table\n- -{align=center valign=middle} A\n  - B\n:::\n",
-        extensions::list_table(),
+        extensions::list_table(extensions::ListTableOptions::default()),
     );
     assert!(out.starts_with("<table class=\"t\">\n  <colgroup>\n    <col style=\"width: 30%;\">"));
     assert!(out.contains("<td style=\"text-align: center; vertical-align: middle;\">A</td>"));
@@ -70,7 +80,10 @@ fn list_table_alignment_widths_and_consumed_keys() {
 fn list_table_that_is_not_a_table_stays_core() {
     let src = "::: list-table\nplain\n:::\n";
     assert_eq!(
-        html(src, extensions::list_table()),
+        html(
+            src,
+            extensions::list_table(extensions::ListTableOptions::default())
+        ),
         api::render(src, &Options::default()).unwrap()
     );
 }

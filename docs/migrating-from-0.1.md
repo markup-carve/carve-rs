@@ -18,10 +18,10 @@ These 0.1 root items keep their names in 0.2 and moved under `carve::api`:
 | `CitationMode` | `api::extensions`, read by `CitationsOptions` |
 | `CodeGroupOptions` | `api::extensions` |
 | `ContentMode`, `FencedRenderOptions` | `api::extensions` |
-| `QuoteCharacters`, `SMART_QUOTE_LOCALES` | `api::extensions` |
+| `QuoteCharacters`, `SMART_QUOTE_LOCALES` | `api::extensions::QuoteGlyphs::for_locale` and `smart_quote_locales` (0.2.1) |
 | `SanitizeResult` | `api::extensions`, returned by `sanitize_svg` |
 | `SwatchPosition`, `SwatchShape` | `api::extensions` |
-| `UrlGenerator`, `WikilinksOptions` | `api::extensions` |
+| `UrlGenerator`, `WikilinksOptions` | `api::extensions`; `UrlGenerator` takes a `WikilinkRequest` in 0.2.1 |
 | `ProseMirrorImport` | `api::prosemirror` |
 
 Each options type now goes to a factory in `api::extensions` (`autolink`, `external_links`, `heading_numbers`, `fenced_render`, `wikilinks` and the rest), which returns a `Bundle` for `Carve::register`.
@@ -298,7 +298,7 @@ let file = again.document().children[0].pos().and_then(|p| p.file.as_deref());
 | `Autolink`, `Citations`, `CodeCallouts`, `CodeGroup`, `ColorSwatch`, `ExternalLinks`, `FencedRender`, `Glossary`, `HeadingNumbers`, `HeadingPermalinks`, `HeadingReference`, `Index`, `ListTable`, `MathBlock`, `SmartQuotes`, `Spoiler`, `TableOfContents`, `TocPlacement`, `TabNormalize`, `Wikilinks` | the factories of `api::extensions`: `autolink`, `citations`, `code_callouts`, `code_group`, `color_swatch`, `external_links`, `fenced_render`, `glossary`, `heading_numbers`, `heading_permalinks`, `heading_reference`, `index`, `list_table`, `math_block`, `smart_quotes`, `spoiler`, `table_of_contents`, `toc_placement`, `tab_normalize`, `wikilinks` |
 | `Tabs`, `TabsMode`, `TabsOptions`, `ImgFence` | the standard extensions `carve.tabs` and `carve.imgFence.img`, enabled with `Carve::enable_standard`; `StandardOptions::with_tabs_mode` takes the tabs mode |
 | `HeadingLevelShift`, `HeadingLevelShiftOptions` | `Options::heading_shift` |
-| `CslEntry`, `CslName`, `CslDate` | `CitationsOptions::bibliography`, a list of CSL-JSON values |
+| `CslEntry`, `CslName`, `CslDate` | `CitationsOptions::bibliography`, a list of `CslItem` CSL-JSON values |
 | `SocialLinkKind`, `SocialLinkResolver`, `SocialLinkResolverInput` | `api::Social` and `Options::social_resolvers` (`SocialResolvers`, `SocialRequest`) |
 | `parse_experimental_event_blocks`, `parse_experimental_event_blocks_with_options` | gone, together with the experimental event parser and its two Cargo flags |
 | `Stamp`, `StampForm` | gone: version stamps belong to the 0.1 upgrade flow |
@@ -715,6 +715,31 @@ let record = prepared.diagnostics();
 let suppressed = prepared.suppressed_diagnostics();
 let text = carve.format_with_diagnostics(source, &options)?.source;
 ```
+
+## Standard extension factories in 0.2.1 (carve-rs#5626)
+
+0.2.1 gives every factory of `api::extensions` one calling convention: one options struct by value, `#[non_exhaustive]` with `Default`. Host callbacks take a request struct and have a decline or error path. The HTML for the same options is unchanged.
+
+| 0.2.0 | 0.2.1 |
+|---|---|
+| `code_callouts()`, `details()`, `spoiler()`, `glossary()`, `list_table()`, `toc_placement()`, `semantic_span()`, `inline_footnotes_to_parentheses()` | the same names with `CodeCalloutsOptions`, `DetailsOptions`, `SpoilerOptions`, `GlossaryOptions`, `ListTableOptions`, `TocPlacementOptions`, `SemanticSpanOptions`, `InlineFootnotesToParenthesesOptions` (`::default()`) |
+| `smart_quotes(&SmartQuotesOptions)` | `smart_quotes(SmartQuotesOptions)` |
+| `tab_normalize(4)` | `tab_normalize(TabNormalizeOptions::default().with_width(4))` |
+| `default_attributes(vec![("table".into(), vec![("class".into(), "t".into())])])` | `default_attributes(DefaultAttributesOptions::default().with_attribute("table", "class", "t"))` |
+| `DefaultAttributes` type alias | `DefaultAttributesOptions` |
+| `HostFields::quotes: Option<[String; 4]>` and `HostFields::apostrophe` | `HostFields::quotes: Option<QuoteGlyphs>` |
+| `ExportOptions::quote_glyphs: Option<[String; 4]>` and `ExportOptions::apostrophe` | `ExportOptions::quote_glyphs: Option<QuoteGlyphs>`: `QuoteGlyphs::new(od, cd, os, cs).with_apostrophe(a)` |
+| `QuoteCharacters`, `SMART_QUOTE_LOCALES` | `QuoteGlyphs::for_locale`, `smart_quote_locales`, `is_smart_quote_locale_supported` |
+| `Highlighter = Arc<dyn Fn(&str, Option<&str>) -> String>` | `Highlighter::new(\|r: &HighlightRequest\| -> Option<String>)`; `None` keeps the core code block |
+| `DiagramBuilder = Arc<dyn Fn(&str) -> String>` | `DiagramBuilder::new(\|r: &DiagramRequest\| -> Result<String, Error>)`; an error writes the fallback with `extension-renderer-failed` |
+| `MathBuilder = Arc<dyn Fn(&str, bool) -> String>` | `MathBuilder::new(\|r: &MathRequest\| -> Result<String, Error>)` (`r.tex`, `r.display`) |
+| `UrlGenerator = Arc<dyn Fn(&str) -> String>` | `UrlGenerator::new(\|r: &WikilinkRequest\| -> Option<String>)`; `None` keeps the default slug |
+| `ColorSwatchOptions: Copy` | `Clone` only |
+| `ExternalLinksOptions::rel: String` (`"noopener noreferrer"`) | `Vec<String>` (`["noopener", "noreferrer"]`), as `LinkPolicyOptions::rel` |
+| `CitationsOptions::bibliography: Option<Vec<Value>>` | `Option<Vec<CslItem>>`; `CslItem::new(value)` or `value.into()` |
+| `fenced_render_name` | gone from the public API; the name is `carve.fencedRender.<word>` |
+
+When `ExportOptions::quote_glyphs` is set, its apostrophe is used; the host's `carve.smartQuotes` apostrophe no longer fills in a missing one, because `QuoteGlyphs` always carries one.
 
 ## Results that change in the 0.2 patch series
 

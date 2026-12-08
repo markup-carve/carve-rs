@@ -32,7 +32,7 @@ pub enum SwatchShape {
 }
 
 /// The options of [`color_swatch`].
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct ColorSwatchOptions {
     /// Where the generated element is placed.
@@ -377,7 +377,7 @@ impl Swatch {
             shape,
             tint,
             reveal,
-        } = self.0;
+        } = self.0.clone();
         let reveal = reveal && position != SwatchPosition::None;
         let (chip_class, style) = match shape {
             SwatchShape::Square => ("swatch-chip", format!("background-color:{value}")),
@@ -473,7 +473,7 @@ impl JsonRenderer for Swatch {
 /// is not a hex color, a color function or a named color writes the fallback.
 #[must_use]
 pub fn color_swatch(options: ColorSwatchOptions) -> Bundle {
-    let swatch = || Box::new(Swatch(options)) as Box<dyn Renderer>;
+    let swatch = move || Box::new(Swatch(options.clone())) as Box<dyn Renderer>;
     Bundle {
         extensions: vec![Extension {
             trusted_raw: true,

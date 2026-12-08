@@ -20,7 +20,10 @@ fn html(input: &str, bundle: extensions::Bundle) -> String {
 #[test]
 fn glossary_links_terms_and_places_entries() {
     let source = "Use :term[HTTP] and :term[FTP].\n\n::: glossary\n:: HTTP\n: HyperText Transfer Protocol.\n:::\n";
-    let out = html(source, extensions::glossary());
+    let out = html(
+        source,
+        extensions::glossary(extensions::GlossaryOptions::default()),
+    );
     assert!(
         out.contains("<a href=\"#gloss-HTTP\" class=\"term\">HTTP</a>"),
         "{out}"
@@ -134,7 +137,8 @@ fn standard_cite_and_references_share_the_registered_claim() {
 fn all_three_bundles_share_a_document() {
     let source = "See :cite[doe]{locator=\"p. 4\"} and :term[HTTP]:index[HTTP].\n\n::: glossary\n:: HTTP\n: HyperText Transfer Protocol.\n:::\n\n::: references\n:: doe\n: Doe, J. (2020). /A book/.\n:::\n\n::: index\n:::\n";
     let mut host = Carve::new();
-    host.register(extensions::glossary()).unwrap();
+    host.register(extensions::glossary(extensions::GlossaryOptions::default()))
+        .unwrap();
     host.register(extensions::index(extensions::IndexOptions::default()))
         .unwrap();
     host.register(extensions::citations(
@@ -192,7 +196,7 @@ fn apparatus_options_and_backlinks_match_reference() {
         extensions::citations({
             let mut value = extensions::CitationsOptions::default();
             value.mode = extensions::CitationMode::Numbered;
-            value.bibliography = Some(vec![serde_json::json!({"id":"x", "title":"<b>"})]);
+            value.bibliography = Some(vec![serde_json::json!({"id":"x", "title":"<b>"}).into()]);
             value
         }),
     );
@@ -266,7 +270,7 @@ fn pool_only_entry_closes_the_last_directive() {
         extensions::citations({
             let mut value = extensions::CitationsOptions::default();
             value.mode = extensions::CitationMode::Numbered;
-            value.bibliography = Some(vec![serde_json::json!({"id":"c", "title":"Pool."})]);
+            value.bibliography = Some(vec![serde_json::json!({"id":"c", "title":"Pool."}).into()]);
             value
         }),
     );
@@ -383,7 +387,9 @@ fn only_a_member_another_standard_name_brought_is_shared() {
         );
     }
     let mut custom = Carve::new();
-    custom.register(extensions::glossary()).unwrap();
+    custom
+        .register(extensions::glossary(extensions::GlossaryOptions::default()))
+        .unwrap();
     assert!(
         custom
             .enable_standard(

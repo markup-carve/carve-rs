@@ -203,9 +203,14 @@ pub(crate) fn glossary_term() -> Bundle {
     }
 }
 
+/// The options of [`glossary`]; it takes none yet.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct GlossaryOptions {}
+
 /// Claims term uses, resolves the document's definition entries and places the glossary.
 #[must_use]
-pub fn glossary() -> Bundle {
+pub fn glossary(_options: GlossaryOptions) -> Bundle {
     Bundle {
         extensions: vec![
             term_extension(),

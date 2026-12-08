@@ -18,8 +18,12 @@ fn hosts() -> Vec<Carve> {
     })
     .chain(std::iter::once({
         let mut host = Carve::new();
-        host.register(extensions::details()).unwrap();
-        host.register(extensions::code_callouts()).unwrap();
+        host.register(extensions::details(extensions::DetailsOptions::default()))
+            .unwrap();
+        host.register(extensions::code_callouts(
+            extensions::CodeCalloutsOptions::default(),
+        ))
+        .unwrap();
         host
     }))
     .collect()
@@ -139,7 +143,9 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
 
 fn fenced_hosts() -> Vec<Carve> {
     let build = |kind: &'static str| -> extensions::DiagramBuilder {
-        std::sync::Arc::new(move |src: &str| format!("<svg>{kind}:{}</svg>", src.len()))
+        extensions::DiagramBuilder::new(move |r| {
+            Ok(format!("<svg>{kind}:{}</svg>", r.source.len()))
+        })
     };
     let mut all = Carve::new();
     all.register(extensions::mermaid(extensions::PresetOptions::default()))
@@ -152,7 +158,10 @@ fn fenced_hosts() -> Vec<Carve> {
         extensions::CodeGroupOptions::default(),
     ))
     .unwrap();
-    all.register(extensions::code_callouts()).unwrap();
+    all.register(extensions::code_callouts(
+        extensions::CodeCalloutsOptions::default(),
+    ))
+    .unwrap();
     let mut statics = Carve::new();
     statics
         .register(extensions::mermaid({
@@ -168,8 +177,8 @@ fn fenced_hosts() -> Vec<Carve> {
     statics
         .register(extensions::math_block({
             let mut value = extensions::MathBlockOptions::default();
-            value.build = Some(std::sync::Arc::new(|tex: &str, _| {
-                format!("<math>{tex}</math>")
+            value.build = Some(extensions::MathBuilder::new(|r| {
+                Ok(format!("<math>{}</math>", r.tex))
             }));
             value
         }))

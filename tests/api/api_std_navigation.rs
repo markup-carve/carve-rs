@@ -173,11 +173,17 @@ fn table_of_contents_renders_and_falls_back() {
 
 #[test]
 fn toc_placement_claims_the_directive() {
-    let out = html("= A\n\n::: toc\n:::\n", extensions::toc_placement());
+    let out = html(
+        "= A\n\n::: toc\n:::\n",
+        extensions::toc_placement(extensions::TocPlacementOptions::default()),
+    );
     assert!(out.contains("<nav class=\"toc\""), "{out}");
     assert!(out.contains("<li><a href=\"#A\">A</a></li>"), "{out}");
     let source = "= A\n\n== B\n\n{depth=1 .side}\n::: toc \"On this page\"\nIntro text.\n:::\n";
-    let out = html(source, extensions::toc_placement());
+    let out = html(
+        source,
+        extensions::toc_placement(extensions::TocPlacementOptions::default()),
+    );
     assert!(out.contains("class=\"toc side\""), "{out}");
     assert!(out.contains("aria-labelledby=\"toc-title-1\""), "{out}");
     assert!(
@@ -325,7 +331,7 @@ fn toc_placement_lists_only_top_level_headings() {
     // carve#6531: the placed table lists the headings a section wraps, as tableOfContents does.
     let out = html(
         "= Top\n\n::: note\n= Inside\n:::\n\n::: toc\n:::\n",
-        extensions::toc_placement(),
+        extensions::toc_placement(extensions::TocPlacementOptions::default()),
     );
     assert!(out.contains("<li><a href=\"#Top\">Top</a></li>"), "{out}");
     assert!(!out.contains("<a href=\"#Inside\">"), "{out}");
@@ -419,7 +425,10 @@ fn toc_placement_with_heading_numbers_places_a_toc_in_a_toc_body() {
         extensions::HeadingNumbersOptions::default(),
     ))
     .unwrap();
-    host.register(extensions::toc_placement()).unwrap();
+    host.register(extensions::toc_placement(
+        extensions::TocPlacementOptions::default(),
+    ))
+    .unwrap();
     let out = host
         .render(
             "{depth=1}\n::: toc \"Contents\"\n::: toc\n:::\n:::\n\n= A\n\n== B\n",

@@ -8,7 +8,11 @@ const SOURCE: &str = "::: list-table\n- - a\n  - b\n- - ^\n  - <\n:::\n";
 
 fn tree() -> api::Tree {
     let mut carve = Carve::new();
-    carve.register(extensions::list_table()).unwrap();
+    carve
+        .register(extensions::list_table(
+            extensions::ListTableOptions::default(),
+        ))
+        .unwrap();
     carve.parse(SOURCE, &Options::default()).unwrap()
 }
 

@@ -19,7 +19,7 @@ fn smart() -> Options {
 }
 
 fn quotes(source: &str, options: &SmartQuotesOptions) -> String {
-    html_with(source, extensions::smart_quotes(options), &smart())
+    html_with(source, extensions::smart_quotes(options.clone()), &smart())
 }
 
 fn locale(name: &str) -> SmartQuotesOptions {
@@ -46,7 +46,13 @@ fn lint_codes(source: &str, extensions: &[&str]) -> Vec<String> {
 
 #[test]
 fn semantic_span_renders_the_four_added_keys_in_the_0_1_nesting_order() {
-    let html = |s: &str| html_with(s, extensions::semantic_span(), &Options::default());
+    let html = |s: &str| {
+        html_with(
+            s,
+            extensions::semantic_span(extensions::SemanticSpanOptions::default()),
+            &Options::default(),
+        )
+    };
     assert_eq!(
         html("[x]{samp} [y]{var} [z]{cite} [w]{dfn=term}"),
         "<p><samp>x</samp> <var>y</var> <cite>z</cite> <dfn title=\"term\">w</dfn></p>"
@@ -60,7 +66,13 @@ fn semantic_span_renders_the_four_added_keys_in_the_0_1_nesting_order() {
 
 #[test]
 fn semantic_span_nests_with_the_core_keys_and_keeps_an_authored_title_outside() {
-    let html = |s: &str| html_with(s, extensions::semantic_span(), &Options::default());
+    let html = |s: &str| {
+        html_with(
+            s,
+            extensions::semantic_span(extensions::SemanticSpanOptions::default()),
+            &Options::default(),
+        )
+    };
     assert_eq!(
         html("[x]{abbr=A dfn=D title=T}"),
         "<p><dfn title=\"T\"><abbr title=\"A\">x</abbr></dfn></p>"
@@ -70,7 +82,13 @@ fn semantic_span_nests_with_the_core_keys_and_keeps_an_authored_title_outside() 
 
 #[test]
 fn semantic_quote_wraps_other_keys_and_uses_only_a_valued_cite_as_its_source() {
-    let html = |s: &str| html_with(s, extensions::semantic_span(), &Options::default());
+    let html = |s: &str| {
+        html_with(
+            s,
+            extensions::semantic_span(extensions::SemanticSpanOptions::default()),
+            &Options::default(),
+        )
+    };
     assert_eq!(html("[hello]{q}"), "<p><q>hello</q></p>");
     assert_eq!(
         html("[hello]{q cite=\"https://example.org/a\"}"),
@@ -143,7 +161,7 @@ fn smart_quotes_write_the_locale_quotes_and_apostrophes() {
         value.smart_typography = false;
         value
     };
-    let plain = html_with("\"Hi\"", extensions::smart_quotes(&locale("de")), &off);
+    let plain = html_with("\"Hi\"", extensions::smart_quotes(locale("de")), &off);
     assert_eq!(plain, "<p>\"Hi\"</p>");
 }
 
@@ -163,7 +181,12 @@ fn smart_quotes_use_the_exact_locale_then_its_language_then_english() {
 #[test]
 fn smart_quotes_list_the_supported_locales() {
     let locales = extensions::smart_quote_locales();
-    assert_eq!(locales.len(), extensions::SMART_QUOTE_LOCALES.len());
+    assert_eq!(locales.len(), 20);
+    assert!(
+        locales
+            .iter()
+            .all(|l| extensions::is_smart_quote_locale_supported(l))
+    );
     assert_eq!(locales[0], "en");
     assert!(extensions::is_smart_quote_locale_supported("de-AT"));
     assert!(!extensions::is_smart_quote_locale_supported("xx"));

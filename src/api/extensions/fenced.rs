@@ -39,8 +39,41 @@ impl Tag {
     }
 }
 
+/// What a [`DiagramBuilder`] is called with.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct DiagramRequest<'a> {
+    /// The diagram source, the fence body without its final line feed.
+    pub source: &'a str,
+}
+
 /// A host build-time renderer: diagram source in, self-contained HTML out.
-pub type DiagramBuilder = Arc<dyn Fn(&str) -> String + Send + Sync>;
+/// An error writes the fallback code block with `extension-renderer-failed`
+/// (C2-X-050).
+#[derive(Clone)]
+pub struct DiagramBuilder(Arc<DiagramFn>);
+
+/// The host function of a [`DiagramBuilder`].
+pub type DiagramFn = dyn Fn(&DiagramRequest<'_>) -> Result<String, Error> + Send + Sync;
+
+impl DiagramBuilder {
+    /// The builder of a host function.
+    pub fn new(
+        call: impl Fn(&DiagramRequest<'_>) -> Result<String, Error> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(call))
+    }
+
+    pub(crate) fn call(&self, request: &DiagramRequest<'_>) -> Result<String, Error> {
+        (self.0)(request)
+    }
+}
+
+impl std::fmt::Debug for DiagramBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DiagramBuilder(..)")
+    }
+}
 
 /// The options of [`fenced_render`].
 #[derive(Clone, Default)]
@@ -101,7 +134,7 @@ impl PresetOptions {
 
 /// The qualified name of the fence `word` of a [`fenced_render`] instance.
 #[must_use]
-pub fn fenced_render_name(word: &str) -> String {
+pub(crate) fn fenced_render_name(word: &str) -> String {
     format!("carve.fencedRender.{word}")
 }
 
@@ -241,7 +274,9 @@ struct BuildTime(Arc<Look>, DiagramBuilder);
 impl JsonRenderer for BuildTime {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let look = &self.0;
-        let built = (self.1)(fence_source(payload_text(node)));
+        let built = self.1.call(&DiagramRequest {
+            source: fence_source(payload_text(node)),
+        })?;
         Ok(look.figure(
             format!("<div{}>{built}</div>", look.attributes(node, cx)),
             cx,
@@ -255,7 +290,12 @@ impl JsonRenderer for BuildTime {
     ) -> Option<Result<String, Error>> {
         let node = typed(node)?;
         let look = &self.0;
-        let built = (self.1)(fence_source(typed_payload(node)));
+        let built = match self.1.call(&DiagramRequest {
+            source: fence_source(typed_payload(node)),
+        }) {
+            Ok(built) => built,
+            Err(e) => return Some(Err(e)),
+        };
         Some(Ok(look.figure(
             format!("<div{}>{built}</div>", look.typed_attributes(node, cx)),
             cx,

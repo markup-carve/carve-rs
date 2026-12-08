@@ -34,41 +34,44 @@ mod tabs_mode;
 mod transforms;
 mod wikilinks;
 
-pub use callouts::code_callouts;
-pub use citations::{CitationMode, CitationsOptions, citations};
+pub use callouts::{CodeCalloutsOptions, code_callouts};
+pub use citations::{CitationMode, CitationsOptions, CslItem, citations};
 pub(crate) use claim::ClaimerSlot;
 pub use claim::{Claim, ClaimSource, Claimed, Claimer, Matcher};
 pub(crate) use claim::{Engine, TypedEngine};
-pub use code_group::{CodeGroupMode, CodeGroupOptions, Highlighter, code_group};
-pub use color_swatch::{ColorSwatchOptions, SwatchPosition, SwatchShape, color_swatch};
-pub use details::{details, spoiler};
-pub use fenced::{
-    ContentMode, DiagramBuilder, FencedRenderOptions, PresetBuilders, PresetOptions, Tag, abc,
-    chart, d2, fenced_render, fenced_render_name, graphviz, mermaid, plantuml, presets, vega_lite,
-    wavedrom,
+pub use code_group::{
+    CodeGroupMode, CodeGroupOptions, HighlightFn, HighlightRequest, Highlighter, code_group,
 };
-pub use glossary::glossary;
+pub use color_swatch::{ColorSwatchOptions, SwatchPosition, SwatchShape, color_swatch};
+pub use details::{DetailsOptions, SpoilerOptions, details, spoiler};
+pub use fenced::{
+    ContentMode, DiagramBuilder, DiagramFn, DiagramRequest, FencedRenderOptions, PresetBuilders,
+    PresetOptions, Tag, abc, chart, d2, fenced_render, graphviz, mermaid, plantuml, presets,
+    vega_lite, wavedrom,
+};
+pub use glossary::{GlossaryOptions, glossary};
 pub use index_terms::{IndexOptions, index};
-pub use list_table::list_table;
-pub use math::{MathBlockOptions, MathBuilder, math_block};
+pub use list_table::{ListTableOptions, list_table};
+pub use math::{MathBlockOptions, MathBuilder, MathFn, MathRequest, math_block};
 pub use navigation::{
     AutolinkOptions, CrossrefStyle, ExternalLinksOptions, HeadingNumbersOptions,
     HeadingPermalinksOptions, HeadingReferenceOptions, LinkPolicyOptions, ListType, Position,
-    TableOfContentsOptions, autolink, external_links, heading_numbers, heading_permalinks,
-    heading_reference, link_policy, table_of_contents, toc_placement,
+    TableOfContentsOptions, TocPlacementOptions, autolink, external_links, heading_numbers,
+    heading_permalinks, heading_reference, link_policy, table_of_contents, toc_placement,
 };
-pub use semantic_span::{SEMANTIC_SPAN_KEYS, semantic_span};
-pub(crate) use smart_quotes::quote_glyphs_for_locale;
+pub use semantic_span::{SEMANTIC_SPAN_KEYS, SemanticSpanOptions, semantic_span};
+pub(crate) use smart_quotes::{QuoteCharacters, quote_glyphs_for_locale};
 pub use smart_quotes::{
-    QuoteCharacters, SMART_QUOTE_LOCALES, SmartQuotesOptions, is_smart_quote_locale_supported,
-    smart_quote_locales, smart_quotes,
+    QuoteGlyphs, SmartQuotesOptions, is_smart_quote_locale_supported, smart_quote_locales,
+    smart_quotes,
 };
 pub use svg_sanitize::{SanitizeResult, SanitizeSvgOptions, sanitize_svg};
 pub use tabs_mode::TabsMode;
 pub use transforms::{
-    DefaultAttributes, default_attributes, inline_footnotes_to_parentheses, tab_normalize,
+    DefaultAttributesOptions, InlineFootnotesToParenthesesOptions, TabNormalizeOptions,
+    default_attributes, inline_footnotes_to_parentheses, tab_normalize,
 };
-pub use wikilinks::{UrlGenerator, WikilinksOptions, wikilinks};
+pub use wikilinks::{UrlFn, UrlGenerator, WikilinkRequest, WikilinksOptions, wikilinks};
 
 use super::{Entry, Error, Extension, ExtensionDeclaration};
 use crate::write::{Definition, SourceScope};
@@ -175,10 +178,8 @@ impl SemanticKeys {
 pub struct HostFields {
     /// The C2-H-075 span keys, replacing `abbr`, `time` and `kbd`.
     pub semantic_keys: Option<SemanticKeys>,
-    /// Open and close double, then open and close single quote glyphs.
-    pub quotes: Option<[String; 4]>,
-    /// The apostrophe glyph while `quotes` is set; `’` when not given (C2-I-105).
-    pub apostrophe: Option<String>,
+    /// The quote glyphs of `carve.smartQuotes` (C2-X-075).
+    pub quotes: Option<QuoteGlyphs>,
 }
 
 impl HostFields {
@@ -192,13 +193,12 @@ impl HostFields {
         }
         if later.quotes.is_some() {
             self.quotes = later.quotes;
-            self.apostrophe = later.apostrophe;
         }
     }
 
     /// C2-X-075: the quote glyphs and the apostrophe the host writes.
     pub(crate) fn quote_glyphs(&self) -> Option<crate::resolve::plain::QuoteGlyphs> {
-        crate::resolve::plain::with_apostrophe(self.quotes.as_ref(), self.apostrophe.as_deref())
+        self.quotes.as_ref().map(QuoteGlyphs::row)
     }
 }
 
@@ -248,7 +248,7 @@ pub(crate) fn standard(name: &str) -> Option<Bundle> {
 
 fn apparatus_standard(name: &str) -> Option<Bundle> {
     match name {
-        "carve.glossary" => Some(glossary()),
+        "carve.glossary" => Some(glossary(GlossaryOptions::default())),
         "carve.index" => Some(index(IndexOptions::default())),
         // C2-X-072 registers one way: the marker alone brings no bundle.
         "carve.term" => Some(glossary::glossary_term()),
@@ -264,16 +264,18 @@ fn standard_other(name: &str) -> Option<Bundle> {
     match name {
         "carve.mathBlock" => Some(math_block(MathBlockOptions::default())),
         "carve.codeGroup" => Some(code_group(CodeGroupOptions::default())),
-        "carve.codeCallouts" => Some(code_callouts()),
-        "carve.details" => Some(details()),
+        "carve.codeCallouts" => Some(code_callouts(CodeCalloutsOptions::default())),
+        "carve.details" => Some(details(DetailsOptions::default())),
         "carve.spoiler" => Some(details::spoiler_inline()),
         "carve.spoilerBlock" => Some(details::spoiler_block()),
-        "carve.listTable" => Some(list_table()),
+        "carve.listTable" => Some(list_table(ListTableOptions::default())),
         "carve.colorSwatch" => Some(color_swatch(ColorSwatchOptions::default())),
-        "carve.tabNormalize" => tab_normalize(2).ok(),
-        "carve.inlineFootnotesToParentheses" => Some(inline_footnotes_to_parentheses()),
-        "carve.semanticSpan" => Some(semantic_span()),
-        "carve.smartQuotes" => Some(smart_quotes(&SmartQuotesOptions::default())),
+        "carve.tabNormalize" => tab_normalize(TabNormalizeOptions::default()).ok(),
+        "carve.inlineFootnotesToParentheses" => Some(inline_footnotes_to_parentheses(
+            InlineFootnotesToParenthesesOptions::default(),
+        )),
+        "carve.semanticSpan" => Some(semantic_span(SemanticSpanOptions::default())),
+        "carve.smartQuotes" => Some(smart_quotes(SmartQuotesOptions::default())),
         _ => None,
     }
 }
@@ -285,7 +287,7 @@ fn navigation_standard(name: &str) -> Option<Bundle> {
         "carve.headingNumbers" => Some(heading_numbers(HeadingNumbersOptions::default())),
         "carve.headingReference" => Some(heading_reference(HeadingReferenceOptions::default())),
         "carve.toc" => Some(table_of_contents(TableOfContentsOptions::default())),
-        "carve.tocPlacement" => Some(toc_placement()),
+        "carve.tocPlacement" => Some(toc_placement(TocPlacementOptions::default())),
         "carve.autolink" => Some(autolink(AutolinkOptions::default())),
         "carve.linkPolicy" => Some(link_policy(LinkPolicyOptions::default())),
         _ => None,

@@ -455,7 +455,7 @@ fn degraded_text_uses_the_custom_quote_glyphs() {
     let options = {
         let mut value = ExportOptions::default();
         value.profile = Profile::Minimal;
-        value.quote_glyphs = Some(["«".into(), "»".into(), "‹".into(), "›".into()]);
+        value.quote_glyphs = Some(carve::api::extensions::QuoteGlyphs::new("«", "»", "‹", "›"));
         value
     };
     assert_eq!(

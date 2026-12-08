@@ -367,7 +367,7 @@ fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
             continue;
         }
         if let (true, Some(quotes)) = (ext == "carve.smartQuotes", &opts.smart_quotes) {
-            enabled.register(super::extensions::smart_quotes(quotes))?;
+            enabled.register(super::extensions::smart_quotes(quotes.clone()))?;
         } else if ext == "carve.codeGroup" && opts.code_group_aria {
             enabled.register(super::extensions::code_group(
                 super::extensions::CodeGroupOptions {

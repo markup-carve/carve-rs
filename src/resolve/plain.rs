@@ -74,17 +74,6 @@ fn inline_text_styled(
 /// (C2-X-075, C2-I-105).
 pub type QuoteGlyphs = [String; 5];
 
-/// The four quote glyphs a host sets with its apostrophe, `’` when it gives
-/// none (C2-X-075, C2-I-105).
-#[must_use]
-pub fn with_apostrophe(
-    quotes: Option<&[String; 4]>,
-    apostrophe: Option<&str>,
-) -> Option<QuoteGlyphs> {
-    let [a, b, c, d] = quotes?.clone();
-    Some([a, b, c, d, apostrophe.unwrap_or("\u{2019}").to_string()])
-}
-
 /// The selected glyph of a smart quote or the apostrophe; other punctuation
 /// retains its glyph.
 pub fn quote_glyph<'a>(

@@ -209,7 +209,9 @@ fn c2_x_072_toc_placement_declares_the_slots_of_its_row() {
         .iter()
         .map(|s| s.as_str().unwrap().to_string())
         .collect();
-    let bundle = carve::api::extensions::toc_placement();
+    let bundle = carve::api::extensions::toc_placement(
+        carve::api::extensions::TocPlacementOptions::default(),
+    );
     assert_eq!(bundle.extensions[0].declaration().slots, want);
 }
 

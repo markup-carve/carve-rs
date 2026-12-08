@@ -531,11 +531,16 @@ impl JsonRenderer for List {
     }
 }
 
+/// The options of [`code_callouts`]; it takes none yet.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct CodeCalloutsOptions {}
+
 /// `<n>` markers that end a code line become callout bubbles, and a
 /// following `<n> text` paragraph their list. Both channels write the same
 /// self-contained HTML (C2-X-052).
 #[must_use]
-pub fn code_callouts() -> Bundle {
+pub fn code_callouts(_options: CodeCalloutsOptions) -> Bundle {
     Bundle {
         extensions: vec![
             Extension {

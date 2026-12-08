@@ -23,7 +23,10 @@ fn included_div_claims_use_the_included_file_opener() {
         value
     };
     let mut host = Carve::new();
-    host.register(api::extensions::details()).unwrap();
+    host.register(api::extensions::details(
+        api::extensions::DetailsOptions::default(),
+    ))
+    .unwrap();
     let expected = "<details>\n  <summary>Details</summary>\n  <p>Body</p>\n</details>";
     assert_eq!(host.render("{{ frag.crv }}\n", &opts).unwrap(), expected);
     assert_eq!(host.render("{{ nested.crv }}\n", &opts).unwrap(), expected);
@@ -53,7 +56,10 @@ fn included_div_claims_survive_one_thousand_source_offsets() {
         value
     };
     let mut host = Carve::new();
-    host.register(api::extensions::details()).unwrap();
+    host.register(api::extensions::details(
+        api::extensions::DetailsOptions::default(),
+    ))
+    .unwrap();
     for number in 0..1000 {
         let parent = match (number / 20) % 4 {
             0 => String::new(),

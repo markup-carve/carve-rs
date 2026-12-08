@@ -7,8 +7,40 @@ use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// Maps a page name to a URL; the anchor is appended afterwards.
-pub type UrlGenerator = Arc<dyn Fn(&str) -> String + Send + Sync>;
+/// What a [`UrlGenerator`] is called with.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct WikilinkRequest<'a> {
+    /// The page name, without its anchor.
+    pub page: &'a str,
+}
+
+/// Maps a wiki page name to a URL; the anchor is appended afterwards.
+/// `None` keeps the default slug.
+#[derive(Clone)]
+pub struct UrlGenerator(Arc<UrlFn>);
+
+/// The host function of a [`UrlGenerator`].
+pub type UrlFn = dyn Fn(&WikilinkRequest<'_>) -> Option<String> + Send + Sync;
+
+impl UrlGenerator {
+    /// The generator of a host function.
+    pub fn new(
+        call: impl Fn(&WikilinkRequest<'_>) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(call))
+    }
+
+    pub(crate) fn call(&self, request: &WikilinkRequest<'_>) -> Option<String> {
+        (self.0)(request)
+    }
+}
+
+impl std::fmt::Debug for UrlGenerator {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UrlGenerator(..)")
+    }
+}
 
 /// The options of [`wikilinks`].
 #[derive(Clone, Default)]
@@ -110,10 +142,12 @@ impl JsonRenderer for Link {
             .and_then(Value::as_str)
             .unwrap_or(&display);
         let (page, anchor) = target(source);
-        let href = match &self.generate {
-            Some(g) => g(&page),
-            None => slug(&page),
-        } + &anchor;
+        let href = self
+            .generate
+            .as_ref()
+            .and_then(|g| g.call(&WikilinkRequest { page: &page }))
+            .unwrap_or_else(|| slug(&page))
+            + &anchor;
         // C2-X-057: the target becomes a link only through the URL policy (C2-H-159).
         if (page.is_empty() && anchor.is_empty())
             || !crate::html::url::allowed(&href, &cx.options().url_policy)

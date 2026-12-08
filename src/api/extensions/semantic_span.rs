@@ -16,9 +16,14 @@ pub const SEMANTIC_SPAN_KEYS: SemanticKeys = SemanticKeys::new(&[
     ("q", None),
 ]);
 
+/// The options of [`semantic_span`]; it takes none yet.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct SemanticSpanOptions {}
+
 /// The `carve.semanticSpan` bundle.
 #[must_use]
-pub fn semantic_span() -> Bundle {
+pub fn semantic_span(_options: SemanticSpanOptions) -> Bundle {
     Bundle {
         extensions: vec![Extension {
             trusted_raw: true,
@@ -30,7 +35,6 @@ pub fn semantic_span() -> Bundle {
         host: HostFields {
             semantic_keys: Some(SEMANTIC_SPAN_KEYS),
             quotes: None,
-            apostrophe: None,
         },
     }
 }
