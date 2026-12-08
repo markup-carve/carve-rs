@@ -402,7 +402,8 @@ impl Cx {
         let mut entries = Vec::new();
         let tag = self.dom.tag_name(id);
         for (name, value) in list {
-            if is_carrier(&name) && !reads_carrier(&tag, &name, || self.heading_level(id).is_some()) {
+            if is_carrier(&name) && !reads_carrier(&tag, &name, || self.heading_level(id).is_some())
+            {
                 let why = if name == SOURCE_LEVEL || name.ends_with("-id") {
                     "the element is no heading"
                 } else {

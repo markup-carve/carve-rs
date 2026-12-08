@@ -11,7 +11,11 @@ const COMRAK_CHAIN: usize = 100;
 const LIMIT: usize = 200;
 
 /// Whether the Markdown nesting of `input`, read as `root`, passes the limit.
-pub(super) fn too_deep<'a>(root: &'a AstNode<'a>, input: &str, options: &comrak::Options<'_>) -> bool {
+pub(super) fn too_deep<'a>(
+    root: &'a AstNode<'a>,
+    input: &str,
+    options: &comrak::Options<'_>,
+) -> bool {
     may_reach(input) && deeper_than(root, input, options, LIMIT)
 }
 
