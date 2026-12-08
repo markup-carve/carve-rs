@@ -947,7 +947,6 @@
           "ticket-carve-7815-46a26e0355",
           "ticket-carve-7815-50b4547290",
           "ticket-carve-7815-b2606f0f5a",
-          "ticket-carve-7816",
           "ticket-carve-7827",
           "ticket-carve-php-6504",
           "ticket-carve-php-6606-note-heading"
@@ -1072,7 +1071,7 @@
           "fails": {
             "js": 0,
             "php": 2,
-            "rs": 2
+            "rs": 1
           }
         },
         {
