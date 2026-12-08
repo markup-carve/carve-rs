@@ -5,6 +5,14 @@
 use crate::import::value::Value;
 use crate::jotdown::{Attributes, Container, Event};
 
+/// A one-character marker `input` does not hold: the HTML tokenizer reads a
+/// short comment much faster than the long raw placeholder prefix.
+pub(super) fn marker(input: &str, fallback: &str) -> String {
+    ('\u{E100}'..='\u{F8FF}')
+        .find(|c| !input.contains(*c))
+        .map_or_else(|| format!("{fallback}n"), String::from)
+}
+
 /// Puts one placeholder per footnote definition, in definition order, into the
 /// flow: before a top-level definition, or after the top-level block or the
 /// note body that holds a nested one.
@@ -75,7 +83,7 @@ fn push_placeholder(events: &mut Vec<Event<'_>>, marker: &str, index: usize) {
         format: "html".into(),
     };
     events.push(Event::Start(raw(), Attributes::new()));
-    events.push(Event::Str(format!("<!--{marker}n{index}-->\n").into()));
+    events.push(Event::Str(format!("<!--{marker}{index}-->\n").into()));
     events.push(Event::End(raw()));
 }
 
@@ -109,7 +117,7 @@ fn indices(node: &Value, marker: &str) -> Option<Vec<usize>> {
         return None;
     }
     let value = node.get("value").and_then(Value::as_str)?;
-    let prefix = format!("<!--{marker}n");
+    let prefix = format!("<!--{marker}");
     let mut found = Vec::new();
     for part in value.split_whitespace() {
         let index = part
