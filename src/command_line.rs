@@ -114,8 +114,8 @@ fn write_to(target: &str, bytes: &[u8], opts: &crate::Options) -> String {
     let written = crate::api::parse(bytes, opts).and_then(|tree| {
         if target == "html" {
             host.write_to(target, &tree, opts)
-        } else if let Some(export_target) = crate::export::Target::from_name(target) {
-            let export = crate::export::ExportOptions::from_render(opts, export_target);
+        } else if crate::export::Target::from_name(target).is_some() {
+            let export = crate::export::ExportOptions::from_render(opts);
             host.write_to(target, &tree, &export)
         } else {
             host.write_to(target, &tree, &crate::api::WriteOptions::default())

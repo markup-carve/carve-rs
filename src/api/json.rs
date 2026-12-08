@@ -199,14 +199,12 @@ fn table_preservation_call(
         .options
         .includes
         .clone_from(&opts.options.includes);
-    let export = crate::export::Target::from_name(target.name()).map(|export_target| {
-        crate::export::ExportOptions::from_render(&configured.options, export_target)
-    });
+    let export = crate::export::ExportOptions::from_render(&configured.options);
     options.parse = Some(&configured.options);
     if target == super::PreservationTarget::Html {
         options.html = Some(&configured.options);
     } else {
-        options.export = export.as_ref();
+        options.export = Some(&export);
     }
     if name == "assessTablePreservation" {
         let tree = tree(req)?;
@@ -643,16 +641,14 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
 
 fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let tree = tree(req)?;
-    let target = req.get("target").and_then(Value::as_str);
-    let export_target = target.and_then(crate::export::Target::from_name);
-    let written = match (target, export_target) {
-        (Some(target), _) if target == "html" => host.write_to(target, &tree, &opts.options)?,
-        (Some(target), Some(export_target)) => {
-            let export = crate::export::ExportOptions::from_render(&opts.options, export_target);
+    let written = match req.get("target").and_then(Value::as_str) {
+        Some(target) if target == "html" => host.write_to(target, &tree, &opts.options)?,
+        Some(target) if crate::export::Target::from_name(target).is_some() => {
+            let export = crate::export::ExportOptions::from_render(&opts.options);
             host.write_to(target, &tree, &export)?
         }
-        (Some(target), None) => host.write_to(target, &tree, &opts.write)?,
-        (None, _) => host.write_with_diagnostics(&tree, &opts.write)?,
+        Some(target) => host.write_to(target, &tree, &opts.write)?,
+        None => host.write_with_diagnostics(&tree, &opts.write)?,
     };
     if req.get("call").and_then(Value::as_str) == Some("write") {
         super::refuse_losses(written.clone())?;

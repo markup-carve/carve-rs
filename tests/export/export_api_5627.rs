@@ -116,3 +116,38 @@ fn the_slices_list_every_target_and_loss_code() {
     assert_eq!(names, ["markdown", "plain", "ansi"]);
     assert!(export::EXPORT_LOSS_CODES.contains(&"markdown-container-flattened"));
 }
+
+#[test]
+fn json_write_refuses_a_markdown_only_option_on_another_export_target() {
+    let t = serde_json::json!({"type": "document", "astVersion": "3.0", "children": [
+        {"type": "paragraph", "children": [{"type": "text", "value": "a"}]},
+    ]});
+    let call = |target: &str| -> serde_json::Value {
+        let request = serde_json::json!({
+            "call": "write", "target": target, "tree": t,
+            "options": {"headingShift": 1},
+        });
+        serde_json::from_str(&api::json::call(&request.to_string())).unwrap()
+    };
+    assert!(call("markdown")["ok"].is_object());
+    for target in ["plain", "ansi"] {
+        let reply = call(target);
+        assert_eq!(
+            reply["error"]["name"], "CarveOptionError",
+            "{target}: {reply}"
+        );
+        assert_eq!(reply["error"]["option"], "headingShift", "{target}");
+    }
+}
+
+#[test]
+fn write_to_drops_the_markdown_round_trip_for_the_other_exports() {
+    let t = tree("a\n");
+    let host = Carve::new();
+    let mut options = ExportOptions::default();
+    options.roundtrip = Some(true);
+    for target in ["plain", "ansi"] {
+        assert!(host.write_to(target, &t, &options).is_ok(), "{target}");
+    }
+    assert!(export::to_plain_text(&t, &options).is_err());
+}

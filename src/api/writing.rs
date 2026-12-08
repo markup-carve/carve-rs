@@ -56,7 +56,12 @@ impl Carve {
                 writer.write_with(tree, WriteTargetOptions::Tree(&self.with_standard(options)))
             }
             WriteTargetOptions::Export(options) => {
-                writer.write_with(tree, WriteTargetOptions::Export(&self.with_quotes(options)))
+                let mut options = self.with_quotes(options);
+                // As in 0.2.0, the write call drops the Markdown-only round trip for the other exports.
+                if target != "markdown" && options.roundtrip.is_some() {
+                    options.to_mut().roundtrip = None;
+                }
+                writer.write_with(tree, WriteTargetOptions::Export(&options))
             }
             other => writer.write_with(tree, other),
         }

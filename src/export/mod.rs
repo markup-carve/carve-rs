@@ -97,24 +97,24 @@ impl ExportOptions {
         )
     }
 
-    /// The export options for `target` of the render options the command
-    /// line and the JSON calls receive. They keep every loss: the command
+    /// The export options of the render options the command line and the
+    /// JSON calls receive. A target-only setting stays given, so a target
+    /// that does not read it refuses it. They keep every loss: the command
     /// line caps them after its allow list.
-    pub(crate) fn from_render(opts: &crate::options::Options, target: Target) -> Self {
-        let markdown = target == Target::Markdown;
+    pub(crate) fn from_render(opts: &crate::options::Options) -> Self {
         Self {
             smart_typography: opts.smart_typography,
             quote_glyphs: None,
             apostrophe: None,
             strict_losses: opts.strict_losses,
             url_policy: opts.url_policy.clone(),
-            heading_shift: (markdown && opts.heading_shift != 0).then_some(opts.heading_shift),
+            heading_shift: (opts.heading_shift != 0).then_some(opts.heading_shift),
             profile: opts.profile,
             use_colors: None,
-            social: opts.social.clone().filter(|_| markdown),
-            social_resolvers: opts.social_resolvers.clone().filter(|_| markdown),
+            social: opts.social.clone(),
+            social_resolvers: opts.social_resolvers.clone(),
             max_losses: usize::MAX,
-            roundtrip: (markdown && opts.roundtrip).then_some(true),
+            roundtrip: opts.roundtrip.then_some(true),
         }
     }
 }
@@ -498,7 +498,7 @@ impl Writer for ExportWriter {
             ));
         }
         // The registry writers keep every loss, as the command line does.
-        let options = ExportOptions::from_render(&crate::options::Options::default(), self.target);
+        let options = ExportOptions::from_render(&crate::options::Options::default());
         self.write_with(tree, WriteTargetOptions::Export(&options))
     }
 
