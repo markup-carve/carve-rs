@@ -495,11 +495,18 @@ fn strip_layout(node: &mut Value, path: &str, entries: &mut Vec<Value>) {
         return;
     };
     if let Some(Value::Object(facts)) = map.remove("__layout") {
-        let mut entry = json!({"path":path,"startByte":0,"endByte":0});
+        let mut entry = Map::new();
+        entry.insert("path".into(), path.into());
+        entry.insert("startByte".into(), 0.into());
+        entry.insert("endByte".into(), 0.into());
+        // A legacy fact the record reader refuses is not carried (carve-rs#5624).
         for (key, value) in facts {
-            put(&mut entry, &key, value);
+            if super::layout::accepts_fact(&key, &value) {
+                entry.insert(key, value);
+            }
         }
-        entries.push(entry);
+        super::layout::pair_raw_spelling(&mut entry);
+        entries.push(Value::Object(entry));
     }
     for slot in [
         "title",
@@ -1307,8 +1314,8 @@ fn migration_layout(source: Option<&str>, entries: &[Value]) -> Result<super::So
         return super::parse_with_layout(source, &crate::Options::default())
             .map(|parsed| parsed.layout);
     }
-    Ok(super::SourceLayout::built(json!({
+    super::validate_layout(json!({
         "version": 2, "encoding": "utf-8", "source": "", "lineEndings": "none",
         "bom": false, "nodes": entries,
-    })))
+    }))
 }

@@ -222,6 +222,20 @@ fn entry(value: &Value, path: &str, length: usize) -> Result<String, Error> {
     Ok(name)
 }
 
+/// Whether the reader takes `value` as the fact `key` of an entry with an empty span.
+pub(crate) fn accepts_fact(key: &str, value: &Value) -> bool {
+    !matches!(key, "path" | "startByte" | "endByte") && validate_fact(key, value, "", 0).is_ok()
+}
+
+/// Drops an opener or closer spelling that has no valid partner (C2-L-009).
+pub(crate) fn pair_raw_spelling(entry: &mut Map<String, Value>) {
+    let opener = entry.get("openerRaw").and_then(Value::as_str);
+    if opener == Some("") || opener.is_some() != entry.contains_key("closerRaw") {
+        entry.remove("openerRaw");
+        entry.remove("closerRaw");
+    }
+}
+
 fn validate_fact(key: &str, value: &Value, path: &str, span: u64) -> Result<(), Error> {
     match key {
         "wraps" => wraps(value, path, span),

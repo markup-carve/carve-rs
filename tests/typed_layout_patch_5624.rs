@@ -42,3 +42,24 @@ fn a_patch_is_a_list_and_its_wire_form_is_unchanged() {
     let patched = api::apply_patch(&a, &patch, None).unwrap();
     assert_eq!(api::encode_tree(&patched), api::encode_tree(&b));
 }
+
+#[test]
+fn a_migrated_layout_passes_the_reader_without_refused_legacy_facts() {
+    let old = json!({"type":"document","astVersion":"1.2","children":[{
+        "type":"list","ordered":true,"bareMarker":"yes","tight":true,"items":[{
+            "type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"a"}]}]
+        }]
+    }, {"type":"list","ordered":true,"bareMarker":true,"tight":true,"items":[{
+            "type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"b"}]}]
+        }]
+    }]});
+    let migrated = api::migrate_tree(&old, &api::MigrateOptions::default()).unwrap();
+    api::validate_layout(migrated.layout.clone().into_value()).unwrap();
+    assert_eq!(
+        migrated.layout.as_value()["nodes"],
+        json!([
+            {"path":"/children/0","startByte":0,"endByte":0},
+            {"path":"/children/1","startByte":0,"endByte":0,"bare":true}
+        ])
+    );
+}
