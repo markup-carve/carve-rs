@@ -22,13 +22,13 @@ fn disclosure(name: &str, claim: &Claim<'_>) -> Option<Value> {
         return None;
     }
     let title = claim
-        .node
+        .json
         .get("title")
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
     let body = claim
-        .node
+        .json
         .get("children")
         .and_then(Value::as_array)
         .cloned()
@@ -56,7 +56,7 @@ fn claim_spoiler(claim: &Claim<'_>) -> Option<Value> {
         return None;
     }
     let children = claim
-        .node
+        .json
         .get("children")
         .cloned()
         .unwrap_or_else(|| json!([]));

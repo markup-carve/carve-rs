@@ -386,7 +386,7 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
     if claim.form != Form::Div {
         return None;
     }
-    let body = claim.node.get("children")?.as_array()?;
+    let body = claim.json.get("children")?.as_array()?;
     let panels: Vec<Value> = body
         .iter()
         .filter(|n| n.get("type").and_then(Value::as_str) != Some("comment"))

@@ -28,7 +28,7 @@ fn term_slug(text: &str) -> String {
 
 fn claim_term(claim: &Claim<'_>) -> Option<Value> {
     (claim.form == Form::Inline).then(|| {
-        let content = app::children(claim.node);
+        let content = app::children(claim.json);
         let mut node = json!({"type":"inline_extension", "name":TERM, "version":"1",
             "children":[], "fallback":app::core_nodes(content)});
         if !content.is_empty() {

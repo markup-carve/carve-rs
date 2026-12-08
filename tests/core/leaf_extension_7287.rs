@@ -246,14 +246,21 @@ fn html_import_reads_an_ext_div_with_inline_content_as_a_leaf() {
 }
 
 fn leaf_bundle() -> carve::api::extensions::Bundle {
-    use carve::api::extensions::{Bundle, Claim, Form, HostFields, Matcher};
+    use carve::api::ast::{BlockExtension, LeafExtension, Node};
+    use carve::api::extensions::{Bundle, Claim, Claimed, Form, HostFields, Matcher};
     use carve::api::{Extension, ExtensionDeclaration};
-    let claimer = |claim: &Claim<'_>| -> Option<Value> {
-        (claim.form == Form::Leaf).then(|| {
-            json!({"type": "block_extension", "name": "test.leaf", "version": "1", "children": [],
-                "fallback": [{"type": "leaf_extension", "name": claim.name,
-                    "children": claim.node["children"]}]})
-        })
+    let claimer = |claim: &Claim<'_>| -> Option<Claimed> {
+        let Node::LeafExtension(leaf) = claim.node else {
+            return None;
+        };
+        let mut core = LeafExtension::default();
+        core.name = claim.name.into();
+        core.children = leaf.children.clone();
+        let mut ext = BlockExtension::default();
+        ext.name = "test.leaf".into();
+        ext.version = "1".into();
+        ext.fallback = vec![Node::LeafExtension(Box::new(core))].into();
+        (claim.form == Form::Leaf).then_some(Claimed::Block(ext))
     };
     {
         let mut value = Bundle::default();

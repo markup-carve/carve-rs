@@ -64,7 +64,7 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
         return None;
     }
     let children: Vec<Value> = claim
-        .node
+        .json
         .get("children")
         .and_then(Value::as_array)
         .cloned()

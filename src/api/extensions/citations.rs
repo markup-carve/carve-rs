@@ -52,7 +52,7 @@ fn claim_cite(claim: &Claim<'_>) -> Option<Value> {
     if claim.form != Form::Inline {
         return None;
     }
-    let text = app::plain(app::children(claim.node));
+    let text = app::plain(app::children(claim.json));
     let keys = cite_keys(&text);
     (!keys.is_empty()).then(|| {
         json!({"type":"inline_extension", "name":CITE, "version":"1",

@@ -1,18 +1,25 @@
 //! carve#7541: a claimed node is written and read back with the terms and link keys its document defines.
 
-use carve::api::extensions::{Bundle, Claim, Form, Matcher};
+use carve::api::ast::{BlockExtension, LeafExtension, Node};
+use carve::api::extensions::{Bundle, Claim, Claimed, Form, Matcher};
 use carve::api::{Carve, Extension, ExtensionDeclaration, Options, WriteOptions};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 const DEFINITIONS: &str = "*[API]: exp\n\n*[SQL]: lang\n\n[r]: https://x.org\n\n";
 
-#[allow(clippy::unnecessary_wraps)] // the signature of a claimer
-fn leaf_claim(claim: &Claim<'_>) -> Option<Value> {
-    Some(
-        json!({"type": "block_extension", "name": "test.leaf", "version": "1", "children": [],
-        "fallback": [{"type": "leaf_extension", "name": claim.name, "children": claim.node["children"]}]}),
-    )
+fn leaf_claim(claim: &Claim<'_>) -> Option<Claimed> {
+    let Node::LeafExtension(leaf) = claim.node else {
+        return None;
+    };
+    let mut core = LeafExtension::default();
+    core.name = claim.name.into();
+    core.children = leaf.children.clone();
+    let mut ext = BlockExtension::default();
+    ext.name = "test.leaf".into();
+    ext.version = "1".into();
+    ext.fallback = vec![Node::LeafExtension(Box::new(core))].into();
+    Some(Claimed::Block(ext))
 }
 
 fn host(render: bool) -> Carve {

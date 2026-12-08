@@ -21,6 +21,7 @@ which the published crate does not carry.
 - `migrate_tree` takes `MigrateOptions` and returns `Migrated`, the `import_document_with*` variants fold into `ImportOptions`, and `IncrementalParseError` is an enum (#5480, #5492).
 - A lone `+` at column 0 under a list item or quote, or `- +`, now attaches the next block; write `\+` for a literal plus. `carve lint` reports `plus-attach` and `carve fix` writes the plus-free form (#5498).
 - `carve fmt` and tree writes follow the Stage B escape procedure, so escape placement changes for some inputs. Pin the exact version where CI runs `fmt --check` (#5488, #5519, #5530).
+- Extension claimers receive the claimed node typed (`api::ast::Node`) with the file it came from, a typed `ClaimSource`, and `Claim::source_name` over typed nodes; they return `Claimed` instead of `serde_json::Value` (#5500).
 - AST trees and envelopes use version 3.0, with host identity in each node's core `id` field; AST 2.x and retired identity declarations are refused (#5606).
 - `carve import` writes the nearest source and exits 0 when source cannot spell a field or node, reporting each loss; pass `--strict-losses` to keep failing the file (markup-carve/carve#7524).
 
