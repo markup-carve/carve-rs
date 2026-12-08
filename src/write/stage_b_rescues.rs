@@ -91,7 +91,7 @@ fn quoted_openers(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
             continue;
         }
         super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter())
+            pending.extend(slot.iter());
         });
     }
     out
