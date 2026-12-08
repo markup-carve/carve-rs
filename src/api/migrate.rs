@@ -1185,7 +1185,7 @@ fn migrate_v3(
         tree,
         envelope: wrapped.map(|e| e.to_string()),
         diagnostics: Vec::new(),
-        layout: migration_layout(opts.source.as_deref(), &[])?,
+        layout: migration_layout(opts.source.as_deref(), Vec::new())?,
     })
 }
 
@@ -1227,7 +1227,7 @@ fn migrate_v2(
         tree,
         envelope: wrapped.map(|v| v.to_string()),
         diagnostics: state.diagnostics,
-        layout: migration_layout(opts.source.as_deref(), &[])?,
+        layout: migration_layout(opts.source.as_deref(), Vec::new())?,
     })
 }
 
@@ -1273,7 +1273,7 @@ fn migrate_legacy(
         tree,
         envelope: wrapped.map(|w| w.to_string()),
         diagnostics: state.diagnostics,
-        layout: migration_layout(opts.source.as_deref(), &entries)?,
+        layout: migration_layout(opts.source.as_deref(), entries)?,
     })
 }
 
@@ -1309,11 +1309,19 @@ fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, E
     }
 }
 
-fn migration_layout(source: Option<&str>, entries: &[Value]) -> Result<super::SourceLayout, Error> {
+fn migration_layout(
+    source: Option<&str>,
+    mut entries: Vec<Value>,
+) -> Result<super::SourceLayout, Error> {
     if let Some(source) = source {
         return super::parse_with_layout(source, &crate::Options::default())
             .map(|parsed| parsed.layout);
     }
+    // The walk visits slots in schema order; the record lists entries in document order (C2-L-011).
+    fn path(entry: &Value) -> &str {
+        entry["path"].as_str().unwrap_or_default()
+    }
+    entries.sort_by(|a, b| super::layout::document_order(path(a), path(b)));
     super::validate_layout(json!({
         "version": 2, "encoding": "utf-8", "source": "", "lineEndings": "none",
         "bom": false, "nodes": entries,

@@ -127,7 +127,8 @@ fn segment_order(a: &str, b: &str) -> std::cmp::Ordering {
     rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
 }
 
-fn document_order(a: &str, b: &str) -> std::cmp::Ordering {
+/// The order of two entry paths in the record (C2-L-011).
+pub(crate) fn document_order(a: &str, b: &str) -> std::cmp::Ordering {
     let mut left = a.split('/');
     let mut right = b.split('/');
     loop {

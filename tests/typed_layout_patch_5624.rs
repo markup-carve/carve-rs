@@ -63,3 +63,20 @@ fn a_migrated_layout_passes_the_reader_without_refused_legacy_facts() {
         ])
     );
 }
+
+#[test]
+fn migrated_ruby_entries_follow_the_record_order() {
+    let link = |text: &str| json!({"type":"link","href":"/x","rawRef":"[x]","children":[{"type":"text","value":text}]});
+    let old = json!({"type":"document","astVersion":"1.2","children":[{"type":"paragraph","children":[{
+        "type":"ruby","pairs":[{"type":"ruby_pair","base":[link("漢")],"annotation":[link("kan")]}]
+    }]}]});
+    let migrated = api::migrate_tree(&old, &api::MigrateOptions::default()).unwrap();
+    let paths: Vec<&str> = migrated.layout.as_value()["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    api::validate_layout(migrated.layout.into_value()).unwrap();
+}
