@@ -27,9 +27,10 @@ fn rejected_comment_keeps_quoted_list_ownership() {
 
 #[test]
 fn rejected_comment_retains_crlf_continuation_indent() {
+    // carve#7761: a CRLF is one Djot line ending (ruling on carve-js#6190).
     assert_eq!(
         source("> - {% x\r\n  > y %}\r\n"),
-        "> - \\{% x\n>   {%%}  > y %}\n"
+        "> - \\{% x\n>   > y %}\n"
     );
 }
 
