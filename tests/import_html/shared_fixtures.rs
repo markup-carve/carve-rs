@@ -243,16 +243,7 @@ fn loss_problems(expected: &Expected, imported: api::Imported) -> Vec<String> {
 /// Pinned fixtures whose expected bytes the ruling on carve#7872 (option B) moved: the kind rescue of C2-W-088 writes
 /// them without loss, as carve-js does. Each entry gives the bytes that replace the pinned `carve` and drops its
 /// losses; drop the entry once the fixture at the pin agrees.
-const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[
-    (
-        "test-gfm-c8b3b96188",
-        "\\| \\[t]\\[a\\|b] \\| c \\|\n\\|-\\--\\|\n\n[a|b]: /u\n",
-    ),
-    (
-        "test-gfm-dcf3b7ad5b",
-        "\\| \\[x]\\[a\\|b] \\|\n\n> \\|-\\--|\n\n[a|b]: /u\n",
-    ),
-];
+const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[];
 
 fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
     if let Some((_, carve)) = CORRECTED_AHEAD_OF_PIN.iter().find(|(id, _)| *id == case.id) {
