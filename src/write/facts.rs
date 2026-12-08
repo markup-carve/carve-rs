@@ -11,6 +11,10 @@ use crate::view::{Arr, V};
 use crate::write::node::kind;
 use std::collections::BTreeMap;
 
+#[path = "facts_prefix.rs"]
+mod prefix;
+use prefix::Chain;
+
 /// One node entry of a sidecar, as far as the writer reads it.
 #[derive(Debug, Clone, Default)]
 pub struct Entry {
@@ -169,22 +173,18 @@ pub fn read<'t>(w: &mut Writer<'t>, doc: N<'t>, entries: &[Entry]) {
 /// The facts the writer reads, read from `src` by the positions of its parse `doc`.
 pub fn from_source(doc: V<'_>, src: &str) -> Vec<Entry> {
     let mut out = Vec::new();
-    walk(doc, src, &mut String::new(), &mut Vec::new(), &mut out);
+    walk(
+        doc,
+        src,
+        &mut String::new(),
+        &mut Chain::default(),
+        &mut out,
+    );
     out
 }
 
-/// A container that a later line of a paragraph must carry to stand inside it, outermost first.
-#[derive(Clone, Copy)]
-enum Prefix {
-    /// The column its content starts at on its opener line: behind its `>` and one blank.
-    Quote(usize),
-    /// C2-B-025: an item, description or footnote body owns a line indented past its marker
-    /// column, counted from the content column of the quote around it.
-    Marker(usize),
-}
-
 /// `path` is the pointer of `node`, one buffer extended and cut back per step.
-fn walk(node: V<'_>, src: &str, path: &mut String, chain: &mut Vec<Prefix>, out: &mut Vec<Entry>) {
+fn walk(node: V<'_>, src: &str, path: &mut String, chain: &mut Chain, out: &mut Vec<Entry>) {
     let mut prefixed = kind(node) == NodeKind::BlockQuote;
     if let Some(facts) = node_facts(node, src, path, chain, out) {
         prefixed &= facts.fenced != Some(true);
@@ -193,30 +193,7 @@ fn walk(node: V<'_>, src: &str, path: &mut String, chain: &mut Vec<Prefix>, out:
             facts,
         });
     }
-    let quotes = chain
-        .iter()
-        .filter(|p| matches!(p, Prefix::Quote(_)))
-        .count();
-    let pushed = if prefixed {
-        let at = opener_at(node, src, quotes);
-        Some(Prefix::Quote(at.map_or(0, |at| column_of(src, at) + 2)))
-    } else if matches!(
-        kind(node),
-        NodeKind::ListItem | NodeKind::DefinitionDescription | NodeKind::Footnote
-    ) {
-        let base = chain.iter().rev().find_map(|p| match *p {
-            Prefix::Quote(base) => Some(base),
-            Prefix::Marker(_) => None,
-        });
-        span(node).map(|(start, _)| {
-            Prefix::Marker(column_of(src, start).saturating_sub(base.unwrap_or(0)))
-        })
-    } else {
-        None
-    };
-    if let Some(p) = pushed {
-        chain.push(p);
-    }
+    let entered = chain.enter(node, src, prefixed);
     let include = kind(node) == NodeKind::Include;
     super::node::for_each_slot(node, true, &mut |nodes, step, single| {
         if include && step == "children" {
@@ -234,19 +211,9 @@ fn walk(node: V<'_>, src: &str, path: &mut String, chain: &mut Vec<Prefix>, out:
             path.truncate(len);
         }
     });
-    if pushed.is_some() {
-        chain.pop();
+    if entered {
+        chain.leave();
     }
-}
-
-/// C2-B-004: the column of byte `at` in its line, a tab advancing to the next multiple of 4.
-fn column_of(src: &str, at: usize) -> usize {
-    let head = src.get(..at).unwrap_or("");
-    let line = &head[head.rfind('\n').map_or(0, |i| i + 1)..];
-    line.bytes().fold(
-        0,
-        |col, b| if b == b'\t' { col / 4 * 4 + 4 } else { col + 1 },
-    )
 }
 
 fn push_index(path: &mut String, i: usize) {
@@ -273,13 +240,10 @@ fn node_facts(
     node: V<'_>,
     src: &str,
     path: &str,
-    chain: &[Prefix],
+    chain: &Chain,
     out: &mut Vec<Entry>,
 ) -> Option<Facts> {
-    let quote_depth = chain
-        .iter()
-        .filter(|p| matches!(p, Prefix::Quote(_)))
-        .count();
+    let quote_depth = chain.quotes();
     let mut facts = Facts::default();
     match kind(node) {
         NodeKind::List => {
@@ -710,7 +674,7 @@ fn alt_end(raw: &str, alt: &str) -> usize {
     source.peek().map_or(raw.len(), |&(at, _)| at)
 }
 
-fn raw_ref(node: V<'_>, src: &str, chain: &[Prefix]) -> Option<String> {
+fn raw_ref(node: V<'_>, src: &str, chain: &Chain) -> Option<String> {
     let (start, end) = span(node)?;
     let start = if kind(node) == NodeKind::Image {
         start + 1
@@ -736,48 +700,10 @@ fn raw_ref(node: V<'_>, src: &str, chain: &[Prefix]) -> Option<String> {
             if i == 0 {
                 return l.to_string();
             }
-            later_line_text(l, chain).to_string()
+            chain.later_line_text(l).to_string()
         })
         .collect();
     Some(lines.join("\n"))
-}
-
-/// The text of a later line of a paragraph: behind the prefixes of the containers that own it.
-/// The first container that does not own the line makes it a lazy line, and the containers
-/// inside that one strip nothing from it (C2-B-024, C2-B-026).
-fn later_line_text<'s>(line: &'s str, chain: &[Prefix]) -> &'s str {
-    line.get(owned_prefix(line, chain)..)
-        .unwrap_or("")
-        .trim_start_matches([' ', '\t'])
-}
-
-/// The end of the prefixes of the containers in `chain` that own `line`. An item counts its
-/// indent from the content of the innermost owning quote: its `>` and one blank after it.
-fn owned_prefix(line: &str, chain: &[Prefix]) -> usize {
-    let (mut at, mut base) = (0, 0);
-    for p in chain {
-        let t = line.get(at..).unwrap_or("").trim_start_matches([' ', '\t']);
-        let first = line.len() - t.len();
-        match *p {
-            Prefix::Quote(_) => {
-                // A `>` before a non-blank is label text on a lazy line, not a quote marker.
-                if !t
-                    .strip_prefix('>')
-                    .is_some_and(|r| r.is_empty() || r.starts_with([' ', '\t']))
-                {
-                    break;
-                }
-                at = first + 1;
-                base = column_of(line, at) + 1;
-            }
-            Prefix::Marker(col) => {
-                if t.is_empty() || column_of(line, first).saturating_sub(base) <= col {
-                    break;
-                }
-            }
-        }
-    }
-    at
 }
 
 fn option_spelling(node: V<'_>, src: &str, quotes: usize) -> Option<BTreeMap<String, String>> {
