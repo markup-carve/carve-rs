@@ -219,23 +219,29 @@ pub(super) struct Starts {
 
 impl Starts {
     pub(super) fn read(&mut self, node: V<'_>, offset: i64) {
+        self.read_below(node, offset, false);
+    }
+
+    /// `in_cell`: C2-W-088, a row has the line kind `|`; the blocks of its cells open nothing of their own.
+    fn read_below(&mut self, node: V<'_>, offset: i64, in_cell: bool) {
         for block in children(node) {
+            let in_cell = in_cell || kind(block) == NodeKind::TableCell;
             if let (Some(line), Some(col)) = (
                 super::super::node::pos_field(block, "startLine"),
                 super::super::node::pos_field(block, "startColumn"),
             ) {
-                self.read_block(block, line - offset, col);
+                self.read_block(block, line - offset, col, in_cell);
             }
             if !is_inline_parent(block) {
-                self.read(block, offset);
+                self.read_below(block, offset, in_cell);
             }
             if let Some(cap) = caption(block) {
-                self.read(cap, offset);
+                self.read_below(cap, offset, in_cell);
             }
         }
     }
 
-    fn read_block(&mut self, block: V<'_>, line: i64, col: i64) {
+    fn read_block(&mut self, block: V<'_>, line: i64, col: i64, in_cell: bool) {
         // A paragraph created under a div can begin at an attachment marker
         // after earlier fence repairs. That marker still needs its own
         // line escape when the surrounding div is rewritten (CC-1565).
@@ -247,8 +253,8 @@ impl Starts {
         if kind(block) != NodeKind::Paragraph || attached_paragraph {
             self.lines.insert(line);
         }
-        // C2-W-088: a row has the line kind `|`; its cells open nothing of their own.
-        if !matches!(kind(block), NodeKind::Paragraph | NodeKind::TableCell)
+        if !in_cell
+            && kind(block) != NodeKind::Paragraph
             && let Ok(column) = usize::try_from(col - 1)
         {
             self.columns.entry(line).or_default().push(column);

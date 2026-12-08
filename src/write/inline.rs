@@ -241,12 +241,33 @@ pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside:
         || lone_nested_mark(node, mark)
         || nested_combined_run(node, mark)
         || braced_by_content(node, mark)
+        || parent_mark_at_edge(node, flags, mark)
         || (kinds_below(w, node) != 0 && nested_pairing_mark(node, mark));
     if anyway {
         w.braced_anyway.insert(id(node));
         return true;
     }
     w.form(node) > 0
+}
+
+/// C2-W-069: content that starts and ends with the mark of the pair around it would join that pair's delimiters.
+fn parent_mark_at_edge(node: V<'_>, flags: u32, mark: char) -> bool {
+    let c = children(node);
+    if c.len() < 2 {
+        return false;
+    }
+    let parent = match mark {
+        '/' if flags & IN_STRONG != 0 => '*',
+        '*' if flags & IN_EMPHASIS != 0 => '/',
+        _ => return false,
+    };
+    let edge = |n: Option<V<'_>>, at_end: bool| {
+        n.is_some_and(|n| {
+            kind(n) == NodeKind::Text
+                && if at_end { text(n).ends_with(parent) } else { text(n).starts_with(parent) }
+        })
+    };
+    edge(c.first(), false) && edge(c.last(), true)
 }
 
 /// A nested child can expose a pairing mark to its parent's bare closer.
