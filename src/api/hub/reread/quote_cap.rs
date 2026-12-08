@@ -1,4 +1,4 @@
-//! A quote marker that would open container 201 is escaped, so the rest of
+//! In GFM a quote marker that would open container 201 is escaped, so the rest of
 //! its line stays text, as C2-B-190 reads it and as the 0.1 importer gave it;
 //! the importer refuses a deeper tree (C2-A-171). A list counts two levels,
 //! its own and its item's, as in carve-js.

@@ -29,6 +29,7 @@ mod dollar_math;
 mod enclosing;
 mod gfm_directives;
 mod lazy_html;
+mod list_cap;
 mod math_code;
 mod math_pairing;
 mod numeric_refs;
@@ -309,6 +310,11 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let input = text.as_ref();
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
+    if list_cap::too_deep(root, read, &options) {
+        return Err(Error::ImportInput {
+            message: "Foreign input exceeds the nesting limit of 200 levels".into(),
+        });
+    }
     control_url::recover_gfm(&arena, root, read, gfm);
     if gfm {
         www_hosts::link(&arena, root, read);
@@ -999,7 +1005,7 @@ fn read_document<'a>(
     };
     let first = tilde.as_deref().unwrap_or(first);
     let keys = reread::Keys::new(marker);
-    let second = keys.rewrite(first, root);
+    let second = keys.rewrite(first, root, gfm);
     if let Some(text) = &second {
         root = comrak::parse_document(arena, text, options);
     }
