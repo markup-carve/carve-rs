@@ -231,33 +231,9 @@ pub(super) fn djot_html(input: &str, sink: &mut Sink) -> String {
     ) {
         correct_djot_email(&mut event);
         if let Some((format, text)) = raw.as_mut() {
-            match event {
-                Event::Str(s) => text.push_str(&s.replace("\r\n", "\n")),
-                Event::End(Container::RawBlock { .. }) => {
-                    let html = placeholder(sink, format, text);
-                    events.push(Event::Start(
-                        Container::RawBlock {
-                            format: "html".into(),
-                        },
-                        Attributes::new(),
-                    ));
-                    events.push(Event::Str(format!("{html}\n").into()));
-                    events.push(Event::End(Container::RawBlock {
-                        format: "html".into(),
-                    }));
-                    raw = None;
-                }
-                Event::End(Container::RawInline { .. }) => {
-                    push_djot_raw_inline(
-                        &mut events,
-                        format,
-                        text,
-                        image_depth > 0,
-                        &mut raw_image_text_indices,
-                    );
-                    raw = None;
-                }
-                _ => {}
+            let raw_events = (&mut events, &mut raw_image_text_indices);
+            if raw_content(event, (format, text), raw_events, image_depth > 0, sink) {
+                raw = None;
             }
             continue;
         }
@@ -323,6 +299,52 @@ pub(super) fn djot_html(input: &str, sink: &mut Sink) -> String {
         .map(|&image| djot_unresolved::loss(image))
         .collect();
     record_djot_whitespace_losses(input, &events, &raw_image_text_indices, sink);
+    render_djot_html(events, input, sink, has_section_carrier, has_image)
+}
+
+/// One event inside raw content: text gathers, and the end of the raw block
+/// or inline writes it out. Returns whether the raw content ended.
+fn raw_content<'s>(
+    event: crate::jotdown::Event<'s>,
+    (format, text): (&str, &mut String),
+    (events, raw_image_text_indices): (&mut Vec<crate::jotdown::Event<'s>>, &mut Vec<usize>),
+    inside_image: bool,
+    sink: &mut Sink,
+) -> bool {
+    use crate::jotdown::{Attributes, Container, Event};
+    match event {
+        Event::Str(s) => text.push_str(&s.replace("\r\n", "\n")),
+        Event::End(Container::RawBlock { .. }) => {
+            let html = placeholder(sink, format, text);
+            events.push(Event::Start(
+                Container::RawBlock {
+                    format: "html".into(),
+                },
+                Attributes::new(),
+            ));
+            events.push(Event::Str(format!("{html}\n").into()));
+            events.push(Event::End(Container::RawBlock {
+                format: "html".into(),
+            }));
+            return true;
+        }
+        Event::End(Container::RawInline { .. }) => {
+            push_djot_raw_inline(events, format, text, inside_image, raw_image_text_indices);
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+/// The marks the Djot events carry for the later passes, and their HTML.
+fn render_djot_html(
+    mut events: Vec<crate::jotdown::Event<'_>>,
+    input: &str,
+    sink: &mut Sink,
+    has_section_carrier: bool,
+    has_image: bool,
+) -> String {
     events = mark_trailing_breaks(events, input, sink);
     sink.djot_heading_refs = djot_heading_refs::mark(&mut events, input);
     sink.djot_note_attrs = djot_note_attrs::capture(input, &events);

@@ -37,8 +37,6 @@
 #![allow(clippy::many_single_char_names)]
 // Generated schema literals use their source formatting.
 #![allow(clippy::unreadable_literal)]
-// Generated AST visitors and parser dispatch functions follow the schema shape.
-#![allow(clippy::too_many_lines)]
 // Three parser states require distinct nested option values.
 #![allow(clippy::option_option)]
 // Generated AST constructors preserve their current field grouping.

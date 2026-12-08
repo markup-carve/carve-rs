@@ -706,9 +706,7 @@ impl<'a> Parser<'a> {
         };
         *end = e;
         if shapes::frontmatter_closer(text) {
-            self.fence_closes = true;
-            self.close_leaf();
-            self.fence_closes = false;
+            self.close_at_fence();
         } else {
             value.push_str(text);
             value.push('\n');
@@ -841,9 +839,7 @@ impl<'a> Parser<'a> {
                 leaf.end = e;
                 flush_held(&mut leaf.leaf);
             }
-            self.fence_closes = true;
-            self.close_leaf();
-            self.fence_closes = false;
+            self.close_at_fence();
             return true;
         }
         if open.depth > walk.matched || walk.matched < self.stack.len() {
@@ -864,13 +860,7 @@ impl<'a> Parser<'a> {
             // C2-B-113 drops trailing blank lines of an unclosed body only.
             flush_held(leaf);
             let target = matches!(leaf, Leaf::Code { info, .. } if info.raw.is_none());
-            self.fence_closes = true;
-            self.close_leaf();
-            self.fence_closes = false;
-            self.closed = Some(Closed {
-                depth: self.stack.len(),
-                target,
-            });
+            self.close_fenced_block(target);
             return true;
         }
         opaque_push(leaf, walk);
@@ -914,45 +904,19 @@ impl<'a> Parser<'a> {
                 line_block_comment_line(comment, entries, (*len, walk, &k, e, owned), found);
             *end = e;
             if parent_closes {
-                self.fence_closes = true;
-                self.close_leaf();
-                self.fence_closes = false;
-                self.closed = Some(Closed {
-                    depth: self.stack.len(),
-                    target: false,
-                });
+                self.close_fenced_block(false);
             }
             return true;
         }
         if owned && shapes::bare_run(&k, b':') >= *len {
             *end = e;
-            entries.extend(held.drain(..).map(|(start, end)| LineBlockEntry::Line {
-                piece: Piece {
-                    start,
-                    end,
-                    join: Join::Line,
-                },
-                comments: Vec::new(),
-            }));
-            self.fence_closes = true;
-            self.close_leaf();
-            self.fence_closes = false;
-            self.closed = Some(Closed {
-                depth: self.stack.len(),
-                target: false,
-            });
+            flush_held_lines(entries, held);
+            self.close_fenced_block(false);
             return true;
         }
         let run = shapes::fence_run(&k, b'%');
         if owned && run >= 3 {
-            entries.extend(held.drain(..).map(|(start, end)| LineBlockEntry::Line {
-                piece: Piece {
-                    start,
-                    end,
-                    join: Join::Line,
-                },
-                comments: Vec::new(),
-            }));
+            flush_held_lines(entries, held);
             *comment = Some(LineCommentFence::open(&k, run, e, k.col - walk.qbase));
             *end = e;
             return true;
@@ -970,14 +934,7 @@ impl<'a> Parser<'a> {
                 return false;
             }
         }
-        entries.extend(held.drain(..).map(|(start, end)| LineBlockEntry::Line {
-            piece: Piece {
-                start,
-                end,
-                join: Join::Line,
-            },
-            comments: Vec::new(),
-        }));
+        flush_held_lines(entries, held);
         let body = walk.cur;
         entries.push(LineBlockEntry::Line {
             piece: Piece {
@@ -1166,6 +1123,22 @@ impl<'a> Parser<'a> {
             }
         }
         self.closed = None;
+    }
+
+    /// Closes the open leaf at its closing fence.
+    fn close_at_fence(&mut self) {
+        self.fence_closes = true;
+        self.close_leaf();
+        self.fence_closes = false;
+    }
+
+    /// Closes the open leaf at its closing fence and records the close.
+    fn close_fenced_block(&mut self, target: bool) {
+        self.close_at_fence();
+        self.closed = Some(Closed {
+            depth: self.stack.len(),
+            target,
+        });
     }
 
     /// Closes the open leaf and emits it (facts set at close, C2-B-191).
@@ -1550,6 +1523,18 @@ fn end_unowned_comment(
     blank_held
 }
 
+/// Moves the blank lines a line block held back into its entries (gap G-025).
+fn flush_held_lines(entries: &mut Vec<LineBlockEntry>, held: &mut Vec<(usize, usize)>) {
+    entries.extend(held.drain(..).map(|(start, end)| LineBlockEntry::Line {
+        piece: Piece {
+            start,
+            end,
+            join: Join::Line,
+        },
+        comments: Vec::new(),
+    }));
+}
+
 /// Moves the blank lines held back in a fence body into it.
 fn flush_held(leaf: &mut Leaf) {
     match leaf {
@@ -1560,14 +1545,7 @@ fn flush_held(leaf: &mut Leaf) {
             }
         }
         Leaf::LineBlock { entries, held, .. } => {
-            entries.extend(held.drain(..).map(|(start, end)| LineBlockEntry::Line {
-                piece: Piece {
-                    start,
-                    end,
-                    join: Join::Line,
-                },
-                comments: Vec::new(),
-            }));
+            flush_held_lines(entries, held);
         }
         Leaf::CommentBlock { lines, held, .. } => {
             lines.append(held);
@@ -1607,14 +1585,7 @@ fn opaque_push(leaf: &mut Leaf, walk: &Walk<'_>) {
             lines.push(k.rest().to_string());
         }
         Leaf::LineBlock { entries, held, .. } => {
-            entries.extend(held.drain(..).map(|(start, end)| LineBlockEntry::Line {
-                piece: Piece {
-                    start,
-                    end,
-                    join: Join::Line,
-                },
-                comments: Vec::new(),
-            }));
+            flush_held_lines(entries, held);
             let k = walk.cur;
             entries.push(LineBlockEntry::Line {
                 piece: Piece {

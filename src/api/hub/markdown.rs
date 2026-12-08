@@ -122,33 +122,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         }
     }
     if gfm {
-        let lines = assess::Lines {
-            text: read,
-            starts: std::iter::once(0)
-                .chain(read.match_indices('\n').map(|(at, _)| at + 1))
-                .collect(),
-            base,
-            math_fence: usize::MAX,
-        };
-        // The Markdown extension reports a typed --- opener as a YAML token
-        // even when its captured format is toml or json (carve#7197).
-        let frontmatter = sink.frontmatter.as_ref().map(|_| {
-            if whole
-                .strip_prefix('\u{feff}')
-                .unwrap_or(whole)
-                .starts_with("+++")
-            {
-                "toml"
-            } else {
-                "yaml"
-            }
-        });
-        sink.assessments = assess::collect(
-            noted.unwrap_or(root),
-            &lines,
-            &sink.references.assessed,
-            frontmatter,
-        );
+        sink.assessments = gfm_assessments(noted.unwrap_or(root), read, base, whole, sink);
     }
     let destinations = Destinations::new(&sink.marker).held(root, read);
     let tight = transform_markdown_nodes(&arena, root, read, gfm, sink);
@@ -169,6 +143,38 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         .and_then(|r| r.restore_text(&out))
         .unwrap_or(out);
     Ok(mark_tight(&out, &tight))
+}
+
+/// The assessments of a GFM read; `base` is the count of frontmatter lines before `read`.
+fn gfm_assessments(
+    root: comrak::nodes::Node<'_>,
+    read: &str,
+    base: usize,
+    whole: &str,
+    sink: &Sink,
+) -> Vec<assess::Assessed> {
+    let lines = assess::Lines {
+        text: read,
+        starts: std::iter::once(0)
+            .chain(read.match_indices('\n').map(|(at, _)| at + 1))
+            .collect(),
+        base,
+        math_fence: usize::MAX,
+    };
+    // The Markdown extension reports a typed --- opener as a YAML token
+    // even when its captured format is toml or json (carve#7197).
+    let frontmatter = sink.frontmatter.as_ref().map(|_| {
+        if whole
+            .strip_prefix('\u{feff}')
+            .unwrap_or(whole)
+            .starts_with("+++")
+        {
+            "toml"
+        } else {
+            "yaml"
+        }
+    });
+    assess::collect(root, &lines, &sink.references.assessed, frontmatter)
 }
 
 /// The text comrak reads and the escapes in it that shield an angle destination.
