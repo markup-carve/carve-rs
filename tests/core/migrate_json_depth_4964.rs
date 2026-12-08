@@ -41,8 +41,8 @@ fn migrate(text: &str) -> Result<api::Migrated, api::Error> {
     api::migrate_tree(text, &MigrateOptions::default())
 }
 
-fn refusal(text: String) -> String {
-    let error = migrate(&text).expect_err("refused");
+fn refusal(text: &str) -> String {
+    let error = migrate(text).expect_err("refused");
     assert_eq!(error.category(), "ast-json-invalid");
     error.to_string()
 }
@@ -67,17 +67,17 @@ fn sections_do_not_consume_the_block_depth_budget() {
 #[test]
 fn trees_one_level_past_the_limits_are_refused() {
     for text in [nested_notes(201), nested_spans(201)] {
-        assert!(refusal(text).ends_with("tree nesting exceeds 200 levels"));
+        assert!(refusal(&text).ends_with("tree nesting exceeds 200 levels"));
     }
 }
 
 #[test]
 fn a_deep_tree_within_the_json_bound_is_refused_before_it_migrates() {
-    assert!(refusal(nested_notes(16_000)).ends_with("tree nesting exceeds 200 levels"));
+    assert!(refusal(&nested_notes(16_000)).ends_with("tree nesting exceeds 200 levels"));
 }
 
 #[test]
 fn json_past_the_reader_bound_is_refused() {
     let text = nested(40_000, "[", "]", "");
-    assert!(refusal(text).ends_with("JSON nesting exceeds the reader bound"));
+    assert!(refusal(&text).ends_with("JSON nesting exceeds the reader bound"));
 }
