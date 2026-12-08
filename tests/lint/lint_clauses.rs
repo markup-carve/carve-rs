@@ -10,6 +10,10 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+fn rule_setting(state: &Value) -> carve::api::RuleSetting {
+    carve::api::RuleSetting::from_name(state.as_str().unwrap_or("")).expect("on or off")
+}
+
 fn options(case: &Value) -> LintOptions {
     let mut options = LintOptions::default();
     if let Some(heading_ids) = case["options"]["headingIds"]
@@ -20,9 +24,7 @@ fn options(case: &Value) -> LintOptions {
     }
     if let Some(rules) = case["options"]["rules"].as_object() {
         for (name, state) in rules {
-            options
-                .rules
-                .insert(name.clone(), state.as_str().unwrap_or("").to_string());
+            options.rules.insert(name.clone(), rule_setting(state));
         }
     }
     options.upgrade = case["options"]["upgrade"] == true;
@@ -30,7 +32,7 @@ fn options(case: &Value) -> LintOptions {
         options.platforms = platforms
             .iter()
             .filter_map(Value::as_str)
-            .map(str::to_string)
+            .map(|name| carve::api::Platform::from_name(name).expect("platform"))
             .collect();
     }
     if let Some(extensions) = case["options"]["extensions"].as_array() {

@@ -152,7 +152,7 @@ fn a_host_renderer_runs_once_when_a_snippet_has_a_loss() {
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
     let mut options = Options::default();
-    options.code_block_renderer = Some(carve::api::CodeBlockRenderer::new(move |_, _| {
+    options.code_block_renderer = Some(carve::api::CodeBlockRenderer::new(move |_| {
         seen.fetch_add(1, Ordering::SeqCst);
         None
     }));

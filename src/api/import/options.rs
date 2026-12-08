@@ -185,7 +185,7 @@ pub struct ImportOptions {
     /// authored name. Keys as for the render option (C2-H-125). HTML only.
     pub labels: BTreeMap<String, String>,
     /// Render-loss codes omitted from the import record (C2-H-204).
-    pub allow_losses: Vec<String>,
+    pub allow_losses: Vec<crate::api::DiagnosticCode>,
     /// Maximum loss entries retained in the import record (C2-H-205).
     pub max_losses: usize,
     /// Maximum imported HTML node count (C2-M-114).
@@ -400,7 +400,7 @@ fn labels_from_json(v: &Value) -> Result<BTreeMap<String, String>, Error> {
 pub(crate) struct LossOptions {
     /// Loss codes left out of the record; they count for neither
     /// `strict_losses` nor `max_losses`.
-    pub(crate) allow_losses: Vec<String>,
+    pub(crate) allow_losses: Vec<crate::api::DiagnosticCode>,
     /// The number of losses the record keeps, 100 by default.
     pub(crate) max_losses: usize,
 }

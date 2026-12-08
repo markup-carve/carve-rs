@@ -48,7 +48,9 @@ fn one_import_options_value_controls_losses_and_budgets() {
     let html = "<p>a<wbr>b<wbr>c</p>";
     let mut options = ImportOptions::default();
     options.strict_losses = true;
-    options.allow_losses.push("import-element-dropped".into());
+    options
+        .allow_losses
+        .push(carve::api::DiagnosticCode::ImportElementDropped);
     options.max_losses = 0;
     options.max_nodes = Some(8);
     let imported = api::import_document(html, &options).expect("valid API result");

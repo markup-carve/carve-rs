@@ -41,7 +41,7 @@ fn check(name: &str, unit: &str) {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let opts = {
         let mut value = LintOptions::default();
-        value.platforms = vec!["github".into()];
+        value.platforms = vec![carve::api::Platform::Github];
         value
     };
     // A loaded machine can slow one run down: a shape fails only when two

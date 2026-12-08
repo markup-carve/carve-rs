@@ -8,8 +8,9 @@ use serde_json::Value;
 use std::sync::Arc;
 
 fn highlight() -> CodeBlockRenderer {
-    CodeBlockRenderer::new(|node, default_html| {
-        (node.syntax == Some("ts")).then(|| format!("<div class=\"hl\">{default_html}</div>"))
+    CodeBlockRenderer::new(|request| {
+        (request.node.syntax == Some("ts"))
+            .then(|| format!("<div class=\"hl\">{}</div>", request.default_html))
     })
 }
 
@@ -74,7 +75,8 @@ fn the_function_receives_the_node_and_runs_on_a_supplied_tree() {
     let log = Arc::clone(&seen);
     let opts = {
         let mut value = Options::default();
-        value.code_block_renderer = Some(CodeBlockRenderer::new(move |node, _| {
+        value.code_block_renderer = Some(CodeBlockRenderer::new(move |request| {
+            let node = request.node;
             log.lock().unwrap().push((
                 node.syntax.map(str::to_string),
                 node.value.to_string(),
@@ -98,7 +100,8 @@ fn a_captioned_callback_receives_the_inner_typed_block() {
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = Arc::clone(&seen);
     let mut options = Options::default();
-    options.code_block_renderer = Some(CodeBlockRenderer::new(move |node, _| {
+    options.code_block_renderer = Some(CodeBlockRenderer::new(move |request| {
+        let node = request.node;
         log.lock().unwrap().push((
             node.caption.is_none(),
             node.attrs.and_then(|attrs| attrs.id).map(str::to_string),

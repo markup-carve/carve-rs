@@ -3,9 +3,10 @@ use carve::lint::{LintOptions, lint};
 #[test]
 fn djot_underscore_respects_both_word_boundaries() {
     let mut options = LintOptions::default();
-    options
-        .rules
-        .insert("djot-emphasis-underscore".into(), "on".into());
+    options.rules.insert(
+        "djot-emphasis-underscore".into(),
+        carve::api::RuleSetting::On,
+    );
     for source in ["x_a_\n", "3_a_\n", "__a_\n", "x_a_ x_a_\n"] {
         assert!(
             !lint(source, &options)
@@ -280,7 +281,7 @@ fn c2_w_156_migration_notice_needs_a_0_1_declaration_or_upgrade() {
         let mut value = LintOptions::default();
         value.rules = [(
             "deprecated-indented-line-under-heading".into(),
-            "off".into(),
+            carve::api::RuleSetting::Off,
         )]
         .into();
         value

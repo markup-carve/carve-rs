@@ -107,7 +107,11 @@ pub fn options(v: &Value, files: Option<&Value>) -> Options {
     if let Some(codes) = v["allowLosses"].as_array() {
         o.allow_losses = codes
             .iter()
-            .filter_map(|c| c.as_str().map(str::to_owned))
+            // A code outside the catalog has no typed form; its refusal cases run through JSON.
+            .filter_map(|c| {
+                c.as_str()
+                    .and_then(carve::api::DiagnosticCode::from_catalog)
+            })
             .collect();
     }
     if let Some(n) = v["maxLosses"].as_u64() {

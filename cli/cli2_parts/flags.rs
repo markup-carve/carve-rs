@@ -604,12 +604,13 @@ fn set_loss_options(args: &Args, options: &mut Options) -> Result<(), i32> {
                 .iter()
                 .any(|rule| rule["id"] == code && rule["channel"] == "render-loss");
             let export_loss = exporting && crate::export::EXPORT_LOSS_CODES.contains(&code);
-            if !render_loss && !export_loss {
+            let known = api::DiagnosticCode::from_catalog(code);
+            let Some(known) = known.filter(|_| render_loss || export_loss) else {
                 return Err(usage(format!(
                     "{code} is no code of the render-loss channel"
                 )));
-            }
-            options.allow_losses.push(code.into());
+            };
+            options.allow_losses.push(known);
         }
     }
     if let Some(limit) = value(args, "max-render-losses").and_then(Value::as_u64) {

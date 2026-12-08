@@ -81,7 +81,7 @@ fn strict_diagnostic_render_keeps_unallowed_losses_and_counts_capped_losses() {
     let o = {
         let mut value = opts();
         value.strict_losses = true;
-        value.allow_losses = vec!["destination-denied".into()];
+        value.allow_losses = vec![api::DiagnosticCode::DestinationDenied];
         value
     };
     let result = api::render_with_diagnostics(source, &o).unwrap();
@@ -262,18 +262,19 @@ fn lint_returns_the_record_and_validates_options() {
             .collect::<Vec<_>>()
     );
     let mut bad = LintOptions::default();
-    bad.rules.insert("no-such-rule".into(), "on".into());
+    bad.rules
+        .insert("no-such-rule".into(), api::RuleSetting::On);
     let err = api::lint("x", &bad).unwrap_err();
     assert!(matches!(&err, Error::Option { option, .. } if option == "rules"));
-    let mut bad = LintOptions::default();
-    bad.rules.insert("duplicate-id".into(), "maybe".into());
-    assert!(api::lint("x", &bad).is_err());
-    let bad = {
-        let mut value = LintOptions::default();
-        value.platforms = vec!["gitlab".into()];
-        value
-    };
-    assert!(matches!(api::lint("x", &bad), Err(Error::Option { .. })));
+    // carve-rs#5633: a setting or platform outside the option values has no
+    // typed form; the JSON boundary refuses it.
+    for options in [
+        json!({"rules": {"duplicate-id": "maybe"}}),
+        json!({"platforms": ["gitlab"]}),
+    ] {
+        let reply = call(&json!({"call": "lint", "source": "x", "options": options}));
+        assert!(reply.get("error").is_some(), "{reply}");
+    }
 }
 
 #[test]

@@ -39,7 +39,23 @@ pub fn check() {
     render.heading_shift = 1;
     let write = api::WriteOptions::default();
     let format = api::FormatOptions::default();
-    let _ = (render, write, format);
+    render.allow_losses = vec![api::DiagnosticCode::DestinationDenied];
+    render.code_block_renderer = Some(api::CodeBlockRenderer::new(|request| {
+        request
+            .node
+            .syntax
+            .map(|_| request.default_html.to_string())
+    }));
+    let mut lint = api::LintOptions::default();
+    lint.rules
+        .insert("bare-html-tag".into(), api::RuleSetting::Off);
+    lint.platforms.push(api::Platform::Github);
+    assert_eq!(
+        api::RuleSetting::from_name("on"),
+        Some(api::RuleSetting::On)
+    );
+    assert_eq!(api::Platform::Github.as_str(), "github");
+    let _ = (render, write, format, lint);
 
     let node = ast::Node::Text(Box::default());
     assert_eq!(

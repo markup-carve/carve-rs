@@ -4,7 +4,9 @@ use carve::lint::{LintOptions, lint};
 
 fn first_position(input: &str, code: &str) -> (u32, u32) {
     let mut options = LintOptions::default();
-    options.rules.insert(code.to_string(), "on".to_string());
+    options
+        .rules
+        .insert(code.to_string(), carve::api::RuleSetting::On);
     let diagnostics = lint(input, &options);
     let finding = diagnostics
         .iter()
@@ -247,7 +249,7 @@ fn frontmatter_quote_lint_respects_disabled_rule() {
     let mut options = LintOptions::default();
     options.rules.insert(
         "blockquote-marker-without-space".to_string(),
-        "off".to_string(),
+        carve::api::RuleSetting::Off,
     );
     assert!(
         lint("---\n>foo\n---\n", &options)
@@ -259,7 +261,7 @@ fn frontmatter_quote_lint_respects_disabled_rule() {
 #[test]
 fn platform_tokens_ignore_opaque_footnote_shaped_lines() {
     let mut options = LintOptions::default();
-    options.platforms.push("github".to_string());
+    options.platforms.push(carve::api::Platform::Github);
     let source = "```\n[^n]: #12\n```\n\n[^n]\n";
     assert!(
         lint(source, &options)

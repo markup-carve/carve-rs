@@ -25,8 +25,10 @@ fn marked_quote_followed_by_quote_fence_in_list_item() {
     );
     assert!(found[0].path.is_some());
     let mut off = LintOptions::default();
-    off.rules
-        .insert("quote-fence-ends-the-quote-above".into(), "off".into());
+    off.rules.insert(
+        "quote-fence-ends-the-quote-above".into(),
+        carve::api::RuleSetting::Off,
+    );
     assert!(
         !lint(source, &off)
             .iter()

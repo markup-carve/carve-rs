@@ -172,7 +172,7 @@ fn c2_h_208_strict_losses_refuses_a_level_above_6_unless_allowed() {
     assert!(api::render("====== A\n", &strict).is_err());
     let allowed = {
         let mut value = strict;
-        value.allow_losses = vec!["heading-shift-above-6".into()];
+        value.allow_losses = vec![carve::api::DiagnosticCode::HeadingShiftAbove6];
         value
     };
     let out = api::render_with_diagnostics("====== A\n", &allowed).unwrap();

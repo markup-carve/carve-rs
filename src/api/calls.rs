@@ -280,7 +280,7 @@ pub(super) fn limit(
     refuse_loss: bool,
 ) -> Result<(usize, bool), Error> {
     let loss = |e: &Entry| e.channel == "render-loss";
-    diagnostics.retain(|e| !(loss(e) && opts.allows(e.code.as_str())));
+    diagnostics.retain(|e| !(loss(e) && opts.allows_code(e.code.as_str())));
     let refusing = refuse_loss && opts.strict_losses;
     let mut lost: Vec<Entry> = Vec::new();
     let mut kept = 0usize;

@@ -335,7 +335,7 @@ impl super::Carve {
                 && limits
                     .allow_losses
                     .iter()
-                    .any(|code| code == e.code.as_str())
+                    .any(|code| code.as_str() == e.code.as_str())
         };
         let mut diagnostics = imported.diagnostics;
         diagnostics.extend(writer_diagnostics);

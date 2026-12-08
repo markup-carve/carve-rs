@@ -28,7 +28,7 @@ pub(crate) fn social_url(
                 context: resolvers.and_then(|r| r.context.as_ref()),
             };
             // A resolver that panics gives no URL; the panic stays inside the run.
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (resolver.0)(&request)))
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| resolver.call(&request)))
                 .ok()
                 .flatten()
         }

@@ -32,7 +32,7 @@ fn openers(source: &str) -> Vec<(u32, u32)> {
 
 fn github() -> LintOptions {
     let mut options = LintOptions::default();
-    options.platforms.push("github".to_string());
+    options.platforms.push(carve::api::Platform::Github);
     options
 }
 

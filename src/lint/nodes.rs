@@ -293,7 +293,7 @@ fn text_node(item: &Item<'_>, sink: &mut Sink<'_>) {
 /// C2-W-109: the platform rules read the source a host scans, so a token's boundaries and a bare URL
 /// around it are read there, across the edges of the nodes the parse split it into.
 fn platform_tokens(item: &Item<'_>, sink: &mut Sink<'_>) {
-    if !sink.options.platforms.iter().any(|p| p == "github") || unreferenced_footnote(item, sink) {
+    if !sink.options.platforms.contains(&super::Platform::Github) || unreferenced_footnote(item, sink) {
         return;
     }
     let Some((from, to)) = item.bounds else {
