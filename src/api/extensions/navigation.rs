@@ -1348,8 +1348,10 @@ mod tests {
             Some(&json!(frozen_xref("Foo")))
         );
 
-        let mut slot: crate::ast::owned::Xref =
-            crate::ast::owned::from_value(xref.clone()).unwrap_or_default();
+        let mut slot = match crate::ast::owned::from_value(xref.clone()) {
+            Ok(crate::ast::owned::Node::Xref(x)) => *x,
+            _ => crate::ast::owned::Xref::default(),
+        };
         let options = HeadingNumbersOptions {
             crossref: CrossrefStyle::Number,
             ..Default::default()

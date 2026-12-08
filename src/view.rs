@@ -228,12 +228,23 @@ impl<'a> V<'a> {
             Self::Strs(items) => items.as_ptr().addr(),
             Self::Segments(items) => items.as_ptr().addr(),
             Self::Pairs(items) => items.as_ptr().addr(),
+            Self::Slots(_)
+            | Self::Payload(_)
+            | Self::Source(_)
+            | Self::PayloadEntry(_)
+            | Self::Map(_) => self.extension_addr(),
+            Self::Null | Self::Str(_) | Self::Int(_) | Self::Num(_) | Self::Bool(_) => 0,
+        }
+    }
+
+    fn extension_addr(self) -> usize {
+        match self {
             Self::Slots(items) => items.as_ptr().addr(),
             Self::Payload(items) => items.as_ptr().addr(),
             Self::Source(source) => std::ptr::from_ref(source).addr(),
             Self::PayloadEntry(entry) => std::ptr::from_ref(entry).addr(),
             Self::Map(map) => std::ptr::from_ref(map).addr(),
-            Self::Null | Self::Str(_) | Self::Int(_) | Self::Num(_) | Self::Bool(_) => 0,
+            _ => 0,
         }
     }
 
@@ -260,14 +271,7 @@ impl<'a> V<'a> {
             Self::Slots(slots) => crate::ast::extension::slot(slots, key).map(Self::Nodes),
             Self::Map(map) => map.get(key).map(Self::Json),
             Self::Pos(pos) => pos_field(pos, key).map(|n| Self::Int(i64::from(n))),
-            Self::Attrs(attrs) => match key {
-                "classes" => (!attrs.classes.is_empty()).then_some(Self::Strs(attrs.classes)),
-                "id" => attrs.id.map(Self::Str),
-                "keyValues" => {
-                    (!attrs.key_values.is_empty()).then_some(Self::Pairs(attrs.key_values))
-                }
-                _ => None,
-            },
+            Self::Attrs(attrs) => attrs_field(attrs, key),
             _ => self
                 .value_fields()?
                 .into_iter()
@@ -575,6 +579,15 @@ impl<'a> V<'a> {
     }
 }
 
+fn attrs_field<'a>(attrs: &'a Attrs<'a>, key: &str) -> Option<V<'a>> {
+    match key {
+        "classes" => (!attrs.classes.is_empty()).then_some(V::Strs(attrs.classes)),
+        "id" => attrs.id.map(V::Str),
+        "keyValues" => (!attrs.key_values.is_empty()).then_some(V::Pairs(attrs.key_values)),
+        _ => None,
+    }
+}
+
 fn pos_field(pos: &Pos, key: &str) -> Option<u32> {
     Some(match key {
         "startLine" => pos.start_line,
@@ -673,10 +686,18 @@ impl<'a> Arr<'a> {
             Self::Strs(items) => Self::Strs(items.get(range)?),
             Self::Segments(items) => Self::Segments(items.get(range)?),
             Self::Pairs(items) => Self::Pairs(items.get(range)?),
+            Self::Pair(_) => (range == (0..2)).then_some(self)?,
+            _ => return self.slice_values(range),
+        })
+    }
+
+    /// [`Self::slice`] of the arrays that hold free JSON.
+    fn slice_values(self, range: std::ops::Range<usize>) -> Option<Self> {
+        Some(match self {
             Self::Payload(items) => Self::Payload(items.get(range)?),
             Self::Json(items) => Self::Json(items.get(range)?),
             Self::Imp(items) => Self::Imp(items.get(range)?),
-            Self::Pair(_) => (range == (0..2)).then_some(self)?,
+            _ => return None,
         })
     }
 

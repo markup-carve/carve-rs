@@ -78,30 +78,9 @@ use crate::write::{Definition, SourceScope};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-/// The source form a matcher claims (C2-X-008 to C2-X-010).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Form {
-    /// A fenced code block of a language word.
-    Fence,
-    /// A div of a source name (the word after the colon run).
-    Div,
-    /// An unqualified inline extension `:name[...]`.
-    Inline,
-    /// A leaf extension line `::name[...]` (C2-B-238).
-    Leaf,
-}
-
-impl Form {
-    const fn word(self) -> &'static str {
-        match self {
-            Self::Fence => "fence",
-            Self::Div => "div",
-            Self::Inline => "inline",
-            Self::Leaf => "leaf",
-        }
-    }
-}
+/// The source form a matcher claims (C2-X-008 to C2-X-010), the `form` of
+/// an extension node's `source`.
+pub use crate::ast::ExtensionForm as Form;
 
 /// An engine claimer on the arena tree, with the result of the JSON one
 /// (carve-rs#4366): given the source name, the candidate and the arena, it
@@ -434,7 +413,7 @@ impl Matchers {
                 "extensions",
                 format!(
                     "duplicate claim of the {} name {} by {}",
-                    m.form.word(),
+                    m.form.as_str(),
                     m.name,
                     m.extension
                 ),
@@ -608,7 +587,10 @@ fn walk_slots(
     pass: &mut Pass<'_>,
     depth: usize,
 ) -> Result<(), Error> {
-    for slot in slots.into_iter().flat_map(crate::ast::owned::ExtensionSlots::iter_mut) {
+    for slot in slots
+        .into_iter()
+        .flat_map(crate::ast::owned::ExtensionSlots::iter_mut)
+    {
         for child in &mut slot.nodes {
             owned_walk(child, pass, depth)?;
         }

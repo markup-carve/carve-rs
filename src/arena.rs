@@ -131,7 +131,10 @@ impl Arena {
     }
 
     /// A copy of the JSON object `m` in the arena.
-    pub(crate) fn map(&self, m: &serde_json::Map<String, Value>) -> &serde_json::Map<String, Value> {
+    pub(crate) fn map(
+        &self,
+        m: &serde_json::Map<String, Value>,
+    ) -> &serde_json::Map<String, Value> {
         static EMPTY: std::sync::LazyLock<serde_json::Map<String, Value>> =
             std::sync::LazyLock::new(serde_json::Map::new);
         match self.values.alloc(Value::Object(m.clone())) {

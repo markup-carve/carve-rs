@@ -11,14 +11,14 @@ use serde::ser::{SerializeMap, Serializer};
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum ExtensionForm {
-    /// A `:::` div.
-    Div,
-    /// A fenced code block.
+    /// A fenced code block of a language word.
     Fence,
-    /// A leaf directive.
-    Leaf,
-    /// An inline extension.
+    /// A div of a source name (the word after the colon run).
+    Div,
+    /// An unqualified inline extension `:name[...]`.
     Inline,
+    /// A leaf extension line `::name[...]` (C2-B-238).
+    Leaf,
 }
 
 impl ExtensionForm {

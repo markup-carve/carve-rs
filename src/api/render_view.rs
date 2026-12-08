@@ -303,11 +303,13 @@ fn walk_slot<E>(
     } else {
         let (head, tail) = row.split_once('.').unwrap_or((row, ""));
         if head == "*" {
-            if let V::Json(Value::Object(fields)) = value {
-                for child in fields.values() {
-                    walk_slot(V::Json(child), tail, next, visit)?;
+            let mut walked = Ok(());
+            value.each(&mut |_, child| {
+                if walked.is_ok() {
+                    walked = walk_slot(child, tail, next, visit);
                 }
-            }
+            });
+            walked?;
         } else if let Some(child) = value.get(head) {
             walk_slot(child, tail, next, visit)?;
         }

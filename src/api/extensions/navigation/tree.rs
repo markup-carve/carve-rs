@@ -28,7 +28,10 @@ fn walk_node(node: &mut Node, fallback: bool, f: &mut dyn FnMut(&mut Node) -> bo
 
 /// Calls `f` with every node of the extension slots of `node`.
 pub(super) fn each_slot_node(node: &mut Node, f: &mut dyn FnMut(&mut Node)) {
-    for slot in slots(node).into_iter().flat_map(owned::ExtensionSlots::iter_mut) {
+    for slot in slots(node)
+        .into_iter()
+        .flat_map(owned::ExtensionSlots::iter_mut)
+    {
         slot.nodes.iter_mut().for_each(&mut *f);
     }
 }

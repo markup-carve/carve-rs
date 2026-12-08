@@ -90,12 +90,11 @@ pub mod ast {
     pub use crate::ast::Node as ArenaNode;
     pub use crate::ast::owned::*;
     pub use crate::ast::{
-        AdmonitionKind, CitationMode, CommentForm, DirectiveKind, DirectiveTocTarget, ExtensionForm,
-        ImageRefForm,
-        ImageTargetKind, LinkRefForm, LinkTargetKind, ListSpacing, ParagraphRole,
-        SmartPunctuationKind, SnippetUseMode, TableCellAlign, TableCellScope, TableCellSpan,
-        TableCellValign, TableColumnAlign, TableColumnResolvedAlign, TableColumnResolvedValign,
-        TableColumnValign, XrefDisplay, XrefNamespace,
+        AdmonitionKind, CitationMode, CommentForm, DirectiveKind, DirectiveTocTarget,
+        ExtensionForm, ImageRefForm, ImageTargetKind, LinkRefForm, LinkTargetKind, ListSpacing,
+        ParagraphRole, SmartPunctuationKind, SnippetUseMode, TableCellAlign, TableCellScope,
+        TableCellSpan, TableCellValign, TableColumnAlign, TableColumnResolvedAlign,
+        TableColumnResolvedValign, TableColumnValign, XrefDisplay, XrefNamespace,
     };
 
     /// The borrowed node types of [`ArenaNode`], which a typed extension

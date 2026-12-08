@@ -102,7 +102,11 @@ fn list_node(paragraph: &owned::Paragraph) -> Node {
         version: "1".into(),
         attrs: paragraph.attrs.clone(),
         pos: paragraph.pos.clone(),
-        slots: Some([("lines", paragraph.children.clone())].into_iter().collect()),
+        slots: Some(
+            [("lines", paragraph.children.clone())]
+                .into_iter()
+                .collect(),
+        ),
         fallback: std::iter::once(Node::Paragraph(Box::new(fallback))).collect(),
         ..Default::default()
     }))
@@ -546,11 +550,18 @@ mod tests {
             "props": {"shadow": code.clone()},
             "slots": {"nested": [code]}
         });
-        let mut nodes: Vec<Node> = vec![owned::from_value(outer).unwrap_or_else(|_| Node::Div(Box::default()))];
+        let mut nodes: Vec<Node> =
+            vec![owned::from_value(outer).unwrap_or_else(|_| Node::Div(Box::default()))];
         bind_tree(&mut nodes, 0);
         let slots = owned::to_value(&nodes).unwrap_or_default();
-        assert_eq!(slots.pointer("/0/fallback/0/type"), Some(&json!("code_block")));
-        assert_eq!(slots.pointer("/0/props/shadow/type"), Some(&json!("code_block")));
+        assert_eq!(
+            slots.pointer("/0/fallback/0/type"),
+            Some(&json!("code_block"))
+        );
+        assert_eq!(
+            slots.pointer("/0/props/shadow/type"),
+            Some(&json!("code_block"))
+        );
         assert_eq!(
             slots.pointer("/0/slots/nested/0/type"),
             Some(&json!("block_extension"))

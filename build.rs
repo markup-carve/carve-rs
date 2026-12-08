@@ -451,10 +451,16 @@ fn view_expr(f: &Field) -> String {
         },
         FieldKind::Marker => "V::Marker(x)".into(),
         FieldKind::Task => "V::Task(x)".into(),
-        FieldKind::Ext(Ext::Slots) => "V::Slots(x)".into(),
-        FieldKind::Ext(Ext::Source) => "V::Source(x)".into(),
-        FieldKind::Ext(Ext::Payload) => "V::Payload(x)".into(),
-        FieldKind::Ext(Ext::Props) => "V::Map(x)".into(),
+        FieldKind::Ext(ext) => ext_view(*ext).into(),
+    }
+}
+
+const fn ext_view(ext: Ext) -> &'static str {
+    match ext {
+        Ext::Slots => "V::Slots(x)",
+        Ext::Source => "V::Source(x)",
+        Ext::Payload => "V::Payload(x)",
+        Ext::Props => "V::Map(x)",
     }
 }
 
@@ -963,6 +969,14 @@ fn write_node_tag_dispatch(out: &mut String, nodes: &[NodeDef]) {
 
 // ---------------------------------------------------------------- converters
 
+/// Whether an optional arena field is read through `as_ref`: it is not `Copy`.
+const fn by_ref(kind: &FieldKind) -> bool {
+    matches!(
+        kind,
+        FieldKind::Nodes | FieldKind::NodeBox | FieldKind::Ext(Ext::Slots)
+    )
+}
+
 fn copy_kind(f: &Field) -> bool {
     matches!(
         f.kind,
@@ -986,11 +1000,7 @@ fn to_arena_expr(f: &Field) -> String {
             FieldKind::Json if f.json == "attrs" => format!("a.attrs({r})"),
             FieldKind::Json if f.json == "segments" => format!("a.positions({r})"),
             FieldKind::Json => format!("a.value({r})"),
-            FieldKind::Ext(Ext::Source) => format!("&*a.alloc({m}.in_arena(a))"),
-            FieldKind::Ext(Ext::Payload) => {
-                format!("crate::ast::extension::payloads_in_arena({r}, a)")
-            }
-            FieldKind::Ext(Ext::Props) => format!("a.map({r})"),
+            FieldKind::Ext(ext) => ext_to_arena(*ext, r, m),
             _ => format!("{m}.in_arena(a)"),
         }
     };
@@ -1005,35 +1015,47 @@ fn to_arena_expr(f: &Field) -> String {
     }
 }
 
+fn ext_to_arena(ext: Ext, r: &str, m: &str) -> String {
+    match ext {
+        Ext::Slots => format!("{m}.in_arena(a)"),
+        Ext::Source => format!("&*a.alloc({m}.in_arena(a))"),
+        Ext::Payload => format!("crate::ast::extension::payloads_in_arena({r}, a)"),
+        Ext::Props => format!("a.map({r})"),
+    }
+}
+
+fn ext_to_owned(ext: Ext, v: &str) -> String {
+    match ext {
+        Ext::Props => format!("{v}.clone()"),
+        Ext::Slots => format!("crate::ast::extension::slots_owned({v}, t)"),
+        Ext::Source => format!("{v}.owned_with(t)"),
+        Ext::Payload => format!("crate::ast::extension::payloads_owned({v}, t)"),
+    }
+}
+
+/// The owned copy of the arena value `v` of field `f`.
+fn owned_value_expr(f: &Field, v: &str) -> String {
+    match &f.kind {
+        FieldKind::Nodes => format!("crate::ast::owned_nodes(&{v}[..], t)"),
+        FieldKind::NodeBox => format!("Box::new({v}.owned_with(t))"),
+        FieldKind::Str => format!("t.str({v})"),
+        FieldKind::Strings => format!("{v}.iter().map(|s| (*s).to_string()).collect()"),
+        FieldKind::Json if f.json == "segments" => {
+            format!("{v}.iter().map(crate::ast::Pos::owned).collect::<Box<[_]>>()")
+        }
+        FieldKind::Json if !matches!(f.json.as_str(), "attrs" | "pos") => format!("{v}.clone()"),
+        FieldKind::Ext(ext) => ext_to_owned(*ext, v),
+        _ => format!("{v}.owned()"),
+    }
+}
+
 /// The expression that copies a field of an arena node into an owned one.
 fn to_owned_expr(f: &Field) -> String {
     let x = format!("self.{}", f.rust);
     if copy_kind(f) {
         return x;
     }
-    let one = |v: &str| -> String {
-        match &f.kind {
-            FieldKind::Nodes => format!("crate::ast::owned_nodes(&{v}[..], t)"),
-            FieldKind::NodeBox => format!("Box::new({v}.owned_with(t))"),
-            FieldKind::Str => format!("t.str({v})"),
-            FieldKind::Strings => format!("{v}.iter().map(|s| (*s).to_string()).collect()"),
-            FieldKind::Json if f.json == "segments" => {
-                format!("{v}.iter().map(crate::ast::Pos::owned).collect::<Box<[_]>>()")
-            }
-            FieldKind::Json if !matches!(f.json.as_str(), "attrs" | "pos") => {
-                format!("{v}.clone()")
-            }
-            FieldKind::Ext(Ext::Props) => format!("{v}.clone()"),
-            FieldKind::Ext(Ext::Slots) => {
-                format!("crate::ast::extension::slots_owned({v}, t)")
-            }
-            FieldKind::Ext(Ext::Source) => format!("{v}.owned_with(t)"),
-            FieldKind::Ext(Ext::Payload) => {
-                format!("crate::ast::extension::payloads_owned({v}, t)")
-            }
-            _ => format!("{v}.owned()"),
-        }
-    };
+    let one = |v: &str| owned_value_expr(f, v);
     let wrap = |e: String| {
         if f.rare && f.json != "segments" {
             format!("Box::new({e})")
@@ -1044,14 +1066,7 @@ fn to_owned_expr(f: &Field) -> String {
     if f.required {
         wrap(one(&x))
     } else {
-        let get = if matches!(
-            f.kind,
-            FieldKind::Nodes | FieldKind::NodeBox | FieldKind::Ext(Ext::Slots)
-        ) {
-            ".as_ref()"
-        } else {
-            ""
-        };
+        let get = if by_ref(&f.kind) { ".as_ref()" } else { "" };
         let e = wrap(one("v"));
         match e.as_str() {
             "v.clone()" => format!("{x}.cloned()"),
@@ -1144,6 +1159,29 @@ fn write_node_conv(out: &mut String, nodes: &[NodeDef]) {
 
 // ---------------------------------------------------------------- slots
 
+/// The slot walk line of a field whose subpaths hold nodes: each typed
+/// extension slot as a list, or the JSON field with its key.
+fn sub_slot_walk(
+    root: &str,
+    props: &Map<String, Value>,
+    arena: bool,
+    slot: &str,
+) -> Option<String> {
+    let field = rust_ident(root);
+    Some(match field_kind(root, props.get(root)?) {
+        FieldKind::Ext(Ext::Slots) => format!(
+            "if let Some(ss) = &mut n.{field} {{ for s in ss.iter_mut() {{ f({slot}::List(&mut s.nodes)); }} }}"
+        ),
+        FieldKind::Json if arena => {
+            format!("if n.{field}.is_some() {{ f({slot}::Json(&mut n.{field}, \"{root}\")); }}")
+        }
+        FieldKind::Json => {
+            format!("if let Some(v) = &mut n.{field} {{ f({slot}::Json(v, \"{root}\")); }}")
+        }
+        _ => return None,
+    })
+}
+
 /// The walk over the node-bearing slots of one node type, shared and mutable.
 fn walk_bodies(
     order: &[String],
@@ -1173,30 +1211,9 @@ fn walk_bodies(
     let mut opaque = BTreeSet::new();
     for path in order {
         if let Some((root, _)) = path.split_once('.') {
-            let typed_slots = props
-                .get(root)
-                .is_some_and(|p| matches!(field_kind(root, p), FieldKind::Ext(Ext::Slots)));
-            if typed_slots && opaque.insert(root) {
-                let field = rust_ident(root);
-                let _ = writeln!(
-                    lists,
-                    "                if let Some(ss) = &mut n.{field} {{ for s in ss.iter_mut() {{ f({slot}::List(&mut s.nodes)); }} }}"
-                );
-                continue;
-            }
             if opaque.insert(root)
-                && props
-                    .get(root)
-                    .is_some_and(|p| matches!(field_kind(root, p), FieldKind::Json))
+                && let Some(line) = sub_slot_walk(root, props, arena, slot)
             {
-                let field = rust_ident(root);
-                let line = if arena {
-                    format!(
-                        "if n.{field}.is_some() {{ f({slot}::Json(&mut n.{field}, \"{root}\")); }}"
-                    )
-                } else {
-                    format!("if let Some(v) = &mut n.{field} {{ f({slot}::Json(v, \"{root}\")); }}")
-                };
                 let _ = writeln!(lists, "                {line}");
             }
             continue;
