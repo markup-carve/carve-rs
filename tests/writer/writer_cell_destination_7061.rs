@@ -64,13 +64,13 @@ fn table_destination_variants_read_back_without_loss() {
             "{source:?}: {:?}",
             written.diagnostics
         );
-        let back = carve.parse(&written.output, &Options::default()).unwrap();
+        let back = carve.parse(&written.source, &Options::default()).unwrap();
         assert_eq!(semantic_tree(&tree), semantic_tree(&back), "{source:?}");
         assert_eq!(
             carve
-                .format(&written.output, &carve::api::FormatOptions::default())
+                .format(&written.source, &carve::api::FormatOptions::default())
                 .unwrap(),
-            written.output
+            written.source
         );
     }
 }

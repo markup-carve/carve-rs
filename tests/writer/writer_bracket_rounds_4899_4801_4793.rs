@@ -33,7 +33,7 @@ fn check(source: &str, expected: &str) {
         "{source:?}: {:?}",
         written.diagnostics
     );
-    assert_eq!(written.output, expected, "{source:?}");
+    assert_eq!(written.source, expected, "{source:?}");
     let back = carve.parse(expected, &parse_options).unwrap();
     assert_eq!(semantic_tree(&tree), semantic_tree(&back), "{source:?}");
     assert_eq!(

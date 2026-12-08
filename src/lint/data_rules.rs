@@ -351,7 +351,6 @@ pub(super) fn run<'a, 't: 'a>(
             values,
             Some(tree),
             generated.as_ref(),
-            options.raw_html,
             source.len(),
         ),
         options.extensions.clone(),

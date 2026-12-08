@@ -27,7 +27,7 @@ fn written(blocks: &Value) -> (String, Vec<String>) {
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
     let paths = result.diagnostics.into_iter().filter_map(|e| e.path);
-    (result.output, paths.collect())
+    (result.source, paths.collect())
 }
 
 #[test]

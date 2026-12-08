@@ -14,7 +14,7 @@ fn lost_caption_paragraph_still_reports_its_text_line_feed() {
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
-    assert_eq!(written.output, "![x](i)\n^ l\n  m![y](j)\n");
+    assert_eq!(written.source, "![x](i)\n^ l\n  m![y](j)\n");
     let losses: Vec<_> = written
         .diagnostics
         .iter()

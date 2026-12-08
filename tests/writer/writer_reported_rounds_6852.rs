@@ -8,7 +8,7 @@ fn written(src: &str) -> (String, Vec<String>) {
         .format_with_diagnostics(src, &FormatOptions::default())
         .unwrap();
     let codes = out.diagnostics.iter().map(|d| d.code.to_string()).collect();
-    (out.output, codes)
+    (out.source, codes)
 }
 
 fn repeated(first: &str, rest: &str, line: &str, lines: usize) -> String {

@@ -604,9 +604,9 @@ pub fn format_source_patch<'a>(
     if crate::write::has_loss(&written.diagnostics) {
         return Ok(SourcePatchResult::Unresolved { diagnostics });
     }
-    let target = parse_host.parse(Input::Text(&written.output), &prepared.parse_options())?;
+    let target = parse_host.parse(Input::Text(&written.source), &prepared.parse_options())?;
     Ok(SourcePatchResult::Ready {
-        patch: make_patch(source, &target, written.output.as_bytes()),
+        patch: make_patch(source, &target, written.source.as_bytes()),
         diagnostics,
     })
 }

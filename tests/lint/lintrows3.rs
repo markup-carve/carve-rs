@@ -66,10 +66,7 @@ fn rendered_footnotes_and_raw_html_anchors_are_fragment_targets() {
     let options = LintOptions::default();
     let footnotes = "Text[^n].\n\n[^n]: note\n\n[x](#fn1) [y](#fnref1)\n";
     assert!(messages(footnotes, "broken-fragment-link", &options).is_empty());
-    let mut raw_options = options;
-    raw_options.raw_html = true;
     let raw = "```=html\n<a id=\"raw\">x</a>\n```\n\n[x](#raw)\n";
-    assert!(messages(raw, "broken-fragment-link", &raw_options).is_empty());
     assert_eq!(
         messages(raw, "broken-fragment-link", &LintOptions::default()).len(),
         1

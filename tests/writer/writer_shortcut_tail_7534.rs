@@ -12,7 +12,7 @@ fn written(source: &str) -> String {
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
     assert!(result.diagnostics.is_empty(), "{source:?}");
-    result.output
+    result.source
 }
 
 fn html(source: &str) -> String {

@@ -18,7 +18,7 @@ fn a_header_cell_keeps_the_escape() {
         let result = Carve::new()
             .format_with_diagnostics(source, &FormatOptions::default())
             .unwrap();
-        assert_eq!(result.output, source);
+        assert_eq!(result.source, source);
         assert!(result.diagnostics.is_empty(), "{source:?}");
     }
 }

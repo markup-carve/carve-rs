@@ -15,7 +15,7 @@ fn write(tree: &Value) -> (String, Vec<String>) {
         .iter()
         .map(|e| format!("{} {}", e.code, e.path.clone().unwrap_or_default()))
         .collect();
-    (written.output, losses)
+    (written.source, losses)
 }
 
 fn text(v: &str) -> Value {

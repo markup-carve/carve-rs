@@ -190,8 +190,8 @@ pub use tree::{Tree, TreeSummary};
 pub use tree_read::{TreeReadOptions, decode_tree, validate_tree};
 pub use tree_typography::{TreeTypographyOptions, smart_typography_tree};
 pub use writer::{
-    CarveWriter, FormatOptions, HtmlWriter, WriteOptions, WriteTargetOptions, Writer, Writers,
-    Written,
+    CarveWriter, FormatOptions, HtmlWriter, WriteOptions, WriteResult, WriteTargetOptions, Writer,
+    Writers, Written,
 };
 
 use crate::Arena;

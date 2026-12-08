@@ -31,8 +31,8 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `render` | `api::render(input, &Options)`, `api::render_tree(&Tree, &Options)` | available |
 | `renderView` | `api::render_view(input, &Options)`, `Carve::render_view` and `Carve::render_view_tree` return a typed `RenderView` document with typed snippet origins; `carve ast --view render` exposes its JSON form on the CLI | available |
 | `renderWithDiagnostics` | `api::render_with_diagnostics`, `api::render_tree_with_diagnostics` return `Rendered { html, diagnostics, suppressed_diagnostics }` | available |
-| `format`, `formatWithDiagnostics` | `Carve::format`, `Carve::format_with_diagnostics` | available |
-| `write`, `writeWithDiagnostics` | `Carve::write`, `Carve::write_with_diagnostics`, `Carve::write_to(target, ...)` | `html`, `carve`, `markdown`, `plain` and `ansi` built in |
+| `format`, `formatWithDiagnostics` | `Carve::format`, `Carve::format_with_diagnostics` (returns `WriteResult { source, diagnostics }`) | available |
+| `write`, `writeWithDiagnostics` | `Carve::write`, `Carve::write_with_diagnostics` (returns `WriteResult`), `Carve::write_to(target, ...)` (returns `Written { output, diagnostics }`) | `html`, `carve`, `markdown`, `plain` and `ansi` built in |
 | `lint` | `api::lint(input, &LintOptions) -> Result<Linted, Error>`; `Linted` carries `diagnostics` and `suppressed_diagnostics` (C2-T-024) | available |
 | `prepareLint` | `api::prepare_lint(input, &LintOptions) -> Result<PreparedLint, Error>`; pass `&PreparedLint` to `api::lint` | available |
 | `importDocument` | `api::import_document(input, &ImportOptions)`, `Carve::import_document` (format from `ImportOptions::from`, HTML by default) return `Imported { tree, source, diagnostics, suppressed_diagnostics }`; `ImportOptions::new(ImportFormat)` selects `Html`, `Markdown` (CommonMark), `Gfm`, `Djot` or `Bbcode`; `ImportOptions` carries `allow_losses`, `max_losses`, `max_nodes` and `max_depth`; `ImportOptions::preserve_heading_ids` (JSON `preserveHeadingIds`, Markdown and GFM only) keeps the anchors of a published page: one id per heading in document order, and each id the renderer would not generate becomes the heading's authored id (`{#legacy-hello}` above `= Hello World`). Another count is `Error::ImportInput` | available |
@@ -126,8 +126,9 @@ assert_eq!(first.html, "<p>See [target][].</p>");
 findings. The handle owns its results and the options used to produce them, so
 the options passed to `api::lint` with a prepared handle are ignored. The
 document and parse record come from the parse the lint itself runs, so preparing
-costs one lint and no separate parse. Inspect `document()` and `parse_record()`
-before or after linting it:
+costs one lint and no separate parse. Inspect `document()`, `diagnostics()` (the
+parse record) and `suppressed_diagnostics()` (the include diagnostics the record
+cap left out) before or after linting it:
 
 ```rust
 use carve::api::{self, LintOptions};

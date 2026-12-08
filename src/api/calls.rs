@@ -5,7 +5,7 @@ use super::Value;
 use super::error::Error;
 use super::prepared_lint::LintArgument;
 use super::record::Entry;
-use super::writer::Written;
+use super::writer::WriteResult;
 use super::{
     Carve, EncodeOptions, Input, Linted, Parsed, ParsedLayout, Rendered, SourceLayout, Tree,
     layout, options, record,
@@ -16,9 +16,9 @@ use crate::lint::LintOptions;
 use crate::options::Options;
 
 /// C2-W-134: a call that returns only source refuses a result with a writer loss.
-pub(super) fn refuse_losses(written: Written) -> Result<String, Error> {
+pub(super) fn refuse_losses(written: WriteResult) -> Result<String, Error> {
     if !crate::write::has_loss(&written.diagnostics) {
-        return Ok(written.output);
+        return Ok(written.source);
     }
     let found: Vec<String> = written
         .diagnostics

@@ -94,7 +94,7 @@ fn a_supplied_caption_that_is_written_as_nothing_is_left_out() {
             let written = Carve::new()
                 .write_with_diagnostics(&tree, &WriteOptions::default())
                 .unwrap();
-            assert_eq!(written.output, source, "{children}");
+            assert_eq!(written.source, source, "{children}");
             let caption = "/children/0/caption";
             let mut want = vec![caption.to_string()];
             want.extend(lost.iter().map(|p| format!("{caption}/children/0{p}")));

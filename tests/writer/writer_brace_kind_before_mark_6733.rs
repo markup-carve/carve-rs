@@ -36,12 +36,12 @@ fn a_text_brace_before_a_strong_or_emphasis_mark_keeps_the_bare_source() {
         ("> `c`\\{a} x{/y\n", "> `c`\\{a} x{/y\n"),
     ] {
         let written = carve.format_with_diagnostics(source, &opts).unwrap();
-        assert_eq!(written.output, expected, "{source:?}");
+        assert_eq!(written.source, expected, "{source:?}");
         assert!(written.diagnostics.is_empty(), "{source:?}");
         let tree = carve.parse(source, &Options::default()).unwrap();
         let back = carve.parse(expected, &Options::default()).unwrap();
         assert_eq!(semantic_tree(&back), semantic_tree(&tree), "{source:?}");
         let again = carve.format_with_diagnostics(expected, &opts).unwrap();
-        assert_eq!(again.output, expected, "{source:?}");
+        assert_eq!(again.source, expected, "{source:?}");
     }
 }

@@ -37,8 +37,6 @@ mod walk;
 pub struct LintOptions {
     /// Heading id policy used to resolve fragment targets.
     pub heading_ids: crate::options::HeadingIds,
-    /// Whether raw HTML blocks contribute rendered anchors.
-    pub raw_html: bool,
     /// A rule id mapped to its setting; a rule left out keeps its catalog default.
     pub rules: HashMap<String, RuleSetting>,
     /// The platforms whose rules run (C2-W-109).
@@ -228,11 +226,10 @@ pub(crate) fn lint_keeping(
     let parse = crate::Options {
         includes: opts.includes.clone().filter(|_| includes),
         heading_ids: opts.heading_ids,
-        raw_html: opts.raw_html,
         ..crate::Options::default()
     };
     // The include walk reads the tree of the expansion that reports the parse findings, when
-    // that is the tree a default render expands; `raw_html` does not change it.
+    // that is the tree a default render expands.
     let walk = includes && opts.heading_ids == crate::options::HeadingIds::default();
     let same = !includes && opts.heading_ids == crate::options::HeadingIds::default();
     let declared = std::cell::OnceCell::new();

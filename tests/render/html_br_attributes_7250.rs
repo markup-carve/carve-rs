@@ -262,7 +262,7 @@ fn no_host_atoms_leave_their_attributes_out() {
             let out = Carve::new()
                 .write_with_diagnostics(&tree, &WriteOptions::default())
                 .unwrap();
-            assert_eq!(out.output, written, "{source:?} {field}");
+            assert_eq!(out.source, written, "{source:?} {field}");
             let entries: Vec<_> = out
                 .diagnostics
                 .iter()

@@ -67,7 +67,7 @@ fn backtick_in_link_text_keeps_the_authored_source() {
         .map(|d| d.path.clone().unwrap_or_default())
         .collect();
     assert_eq!(losses, ["/children/0/children/1"]);
-    assert_eq!(written.output, "`\\`a[\\`a]()a`\n");
+    assert_eq!(written.source, "`\\`a[\\`a]()a`\n");
 }
 
 /// carve#7701: the same holds for a span or note, and mid-paragraph; with no later run to close the bare backtick,

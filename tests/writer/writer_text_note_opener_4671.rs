@@ -14,7 +14,7 @@ fn write(tree: &carve::api::Tree) -> (String, Vec<String>) {
         .iter()
         .map(|e| e.code.to_string())
         .collect();
-    (written.output, codes)
+    (written.source, codes)
 }
 
 fn fmt(src: &str) -> (String, Vec<String>) {

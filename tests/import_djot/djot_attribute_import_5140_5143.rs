@@ -9,7 +9,7 @@ fn imported(source: &str) -> String {
     carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap()
-        .output
+        .source
 }
 
 #[test]

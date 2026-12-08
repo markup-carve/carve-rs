@@ -60,7 +60,7 @@ fn writes_the_empty_body_rows_and_reads_it_back() {
         let written = carve
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap();
-        assert_eq!(written.output, src);
+        assert_eq!(written.source, src);
         assert!(
             written.diagnostics.is_empty(),
             "{src:?}: {:?}",

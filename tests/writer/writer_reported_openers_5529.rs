@@ -13,7 +13,7 @@ fn write(inlines: &str) -> (String, Vec<String>) {
         .iter()
         .map(|d| format!("{} {}", d.code, d.path.as_deref().unwrap_or("")))
         .collect();
-    (w.output, losses)
+    (w.source, losses)
 }
 
 // carve-rs#5529: the reported-opener candidate escapes the openers of both the bare and the failed bulk parse

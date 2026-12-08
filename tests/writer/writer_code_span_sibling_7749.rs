@@ -13,7 +13,7 @@ fn write(inlines: &str) -> (String, Vec<String>) {
         .iter()
         .map(|d| format!("{} {}", d.code, d.path.as_deref().unwrap_or("")))
         .collect();
-    (w.output, losses)
+    (w.source, losses)
 }
 
 // carve#7749: a code span the bulk candidate leaves wholly behind the link crosses none of its brackets, so the text

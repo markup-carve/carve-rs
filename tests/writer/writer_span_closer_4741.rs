@@ -11,7 +11,7 @@ fn container_span_closer_leaves_harmless_following_text_bare() {
         let written = Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap();
-        assert_eq!(written.output, input, "{input:?}");
+        assert_eq!(written.source, input, "{input:?}");
     }
 }
 
@@ -31,7 +31,7 @@ fn container_span_closer_variants() {
                     let written = carve
                         .write_with_diagnostics(&tree, &WriteOptions::default())
                         .unwrap();
-                    assert_eq!(written.output, input, "{input:?}");
+                    assert_eq!(written.source, input, "{input:?}");
                     checked += 1;
                 }
             }

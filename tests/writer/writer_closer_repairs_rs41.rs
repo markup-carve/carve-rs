@@ -37,7 +37,7 @@ fn check_loss(source: &str, plain: &str, path: &str) {
     let w = carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
-    assert_eq!(w.output, plain, "{source:?}");
+    assert_eq!(w.source, plain, "{source:?}");
     let paths: Vec<_> = w
         .diagnostics
         .iter()

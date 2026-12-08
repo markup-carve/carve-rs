@@ -398,7 +398,7 @@ fn format_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Res
     if name == "format" {
         super::refuse_losses(written.clone())?;
     }
-    Ok(json!({ "source": written.output, "diagnostics": entries(&written.diagnostics) }))
+    Ok(json!({ "source": written.source, "diagnostics": entries(&written.diagnostics) }))
 }
 
 fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
@@ -639,19 +639,19 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
 
 fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let tree = tree(req)?;
-    let written = match req.get("target").and_then(Value::as_str) {
-        Some(target) if target == "html" => host.write_to(target, &tree, &opts.options)?,
+    let written: super::WriteResult = match req.get("target").and_then(Value::as_str) {
+        Some(target) if target == "html" => host.write_to(target, &tree, &opts.options)?.into(),
         Some(target) if crate::export::Target::from_name(target).is_some() => {
             let export = crate::export::ExportOptions::from_render(&opts.options);
-            host.write_to(target, &tree, &export)?
+            host.write_to(target, &tree, &export)?.into()
         }
-        Some(target) => host.write_to(target, &tree, &opts.write)?,
+        Some(target) => host.write_to(target, &tree, &opts.write)?.into(),
         None => host.write_with_diagnostics(&tree, &opts.write)?,
     };
     if req.get("call").and_then(Value::as_str) == Some("write") {
         super::refuse_losses(written.clone())?;
     }
-    Ok(json!({ "output": written.output, "diagnostics": entries(&written.diagnostics) }))
+    Ok(json!({ "output": written.source, "diagnostics": entries(&written.diagnostics) }))
 }
 
 fn rendered(r: &super::Rendered) -> Value {

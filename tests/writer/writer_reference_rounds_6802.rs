@@ -26,7 +26,7 @@ fn format(source: &str) -> String {
         .format_with_diagnostics(source, &FormatOptions::default())
         .unwrap();
     assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
-    written.output
+    written.source
 }
 
 #[test]

@@ -80,7 +80,6 @@ fn append_tree_node_ids<'a, 'v: 'a>(
     range: &Range<'a>,
     value: crate::view::V<'v>,
     generated: Option<&HashMap<usize, String>>,
-    raw_html: bool,
     ids: &mut Vec<IdRec<'a>>,
     seen: &mut HashMap<String, usize>,
 ) {
@@ -106,8 +105,7 @@ fn append_tree_node_ids<'a, 'v: 'a>(
                 start: range.start,
                 heading_text: (range.kind == "heading").then(|| plain_children(value)),
                 rendered: range.kind != "frontmatter"
-                    && !(range.kind == "raw_block"
-                        && (raw_html || value.at("format").as_str() != Some("html"))),
+                    && !(range.kind == "raw_block" && value.at("format").as_str() != Some("html")),
                 xref: range.kind == "heading" || numbered_caption(value),
             },
         );
@@ -149,7 +147,6 @@ impl<'a> TreeFacts<'a> {
         values: &[crate::view::V<'v>],
         document: Option<crate::view::V<'v>>,
         generated: Option<&HashMap<usize, String>>,
-        raw_html: bool,
         source_len: usize,
     ) -> Self {
         let mut seen = HashMap::new();
@@ -165,7 +162,7 @@ impl<'a> TreeFacts<'a> {
             if matches!(range.kind, "link" | "image") && value.get("key").is_some() {
                 keyed.insert(at as u32);
             }
-            append_tree_node_ids(range, *value, generated, raw_html, &mut ids, &mut seen);
+            append_tree_node_ids(range, *value, generated, &mut ids, &mut seen);
             if let Some(id) = admonitions.get(&at) {
                 push_id(
                     &mut ids,
@@ -189,13 +186,6 @@ impl<'a> TreeFacts<'a> {
                 &mut ids,
                 &mut seen,
             );
-            if raw_html
-                && matches!(range.kind, "raw_block" | "raw_inline")
-                && value.at("format").as_str() == Some("html")
-                && let Some(raw) = value.at("value").as_str()
-            {
-                add_raw_html_ids(raw, range.kind, range.start, &mut ids, &mut seen);
-            }
             append_anchor_names(range, *value, &mut anchor_names);
         }
         // C2-H-022: the `name` of a rendered `a` is a target too, read after the tree ids as carve-js reads the HTML.

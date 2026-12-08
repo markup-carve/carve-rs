@@ -34,18 +34,18 @@ fn nested_link_labels_keep_text_brackets_that_read_back() {
     ] {
         let tree = carve.parse(&source, &Options::default()).unwrap();
         let supplied = carve.write_with_diagnostics(&tree, &opts).unwrap();
-        assert_eq!(supplied.output, source);
+        assert_eq!(supplied.source, source);
         assert!(supplied.diagnostics.is_empty());
         let written = carve
             .format_with_diagnostics(&source, &carve::api::FormatOptions::default())
             .unwrap();
-        assert_eq!(written.output, source);
+        assert_eq!(written.source, source);
         assert!(
             written.diagnostics.is_empty(),
             "{source:?}: {:?}",
             written.diagnostics
         );
-        let again = carve.parse(&written.output, &Options::default()).unwrap();
+        let again = carve.parse(&written.source, &Options::default()).unwrap();
         assert_eq!(
             carve.write(&again, &opts).unwrap(),
             carve.write(&tree, &opts).unwrap()
@@ -81,7 +81,7 @@ fn nested_link_bracket_family_reads_back_without_losses() {
                         "{source:?}: {:?}",
                         written.diagnostics
                     );
-                    let read_back = carve.parse(&written.output, &Options::default()).unwrap();
+                    let read_back = carve.parse(&written.source, &Options::default()).unwrap();
                     assert_eq!(
                         carve::api::encode_tree(&read_back),
                         carve::api::encode_tree(&original),
@@ -103,7 +103,7 @@ fn a_supplied_nested_link_does_not_claim_an_unread_pair() {
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
     if written.diagnostics.is_empty() {
-        let parsed = carve.parse(&written.output, &Options::default()).unwrap();
+        let parsed = carve.parse(&written.source, &Options::default()).unwrap();
         assert_eq!(semantic_tree(&parsed), semantic_tree(&tree));
     }
 }
@@ -125,6 +125,6 @@ fn unrelated_sibling_repair_does_not_escape_link_brackets() {
     let result = carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
-    assert_eq!(result.output, "[*[[*[x](u)]]](u)\\*x*\n");
+    assert_eq!(result.source, "[*[[*[x](u)]]](u)\\*x*\n");
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
 }

@@ -329,7 +329,7 @@ fn written(tree: &Tree) -> (String, Vec<Entry>) {
     let out = Carve::new()
         .write_with_diagnostics(tree, &WriteOptions::default())
         .unwrap();
-    (out.output, out.diagnostics)
+    (out.source, out.diagnostics)
 }
 
 fn paragraph_spelling() -> String {

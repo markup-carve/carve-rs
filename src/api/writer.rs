@@ -94,6 +94,26 @@ pub struct Written {
     pub diagnostics: Vec<Entry>,
 }
 
+/// The Carve source of `writeWithDiagnostics` and `formatWithDiagnostics`, and
+/// the record (C2-W-134).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WriteResult {
+    /// The written Carve source.
+    pub source: String,
+    /// Diagnostics emitted by this operation.
+    pub diagnostics: Vec<Entry>,
+}
+
+impl From<Written> for WriteResult {
+    fn from(written: Written) -> Self {
+        Self {
+            source: written.output,
+            diagnostics: written.diagnostics,
+        }
+    }
+}
+
 /// A writer of one target format. It refuses with [`Error::Write`] where
 /// C2-W-134 makes a loss an error.
 pub trait Writer: Send + Sync {

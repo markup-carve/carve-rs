@@ -6,7 +6,7 @@ fn preserves_long_escaped_bracket_content() -> Result<(), Box<dyn std::error::Er
         let result = crate::api::Carve::new()
             .format_with_diagnostics(&source, &crate::api::FormatOptions::default())?;
         assert_eq!(
-            result.output,
+            result.source,
             format!(
                 "{}{}",
                 line.repeat(count - 1),

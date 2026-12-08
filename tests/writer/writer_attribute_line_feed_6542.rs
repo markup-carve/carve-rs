@@ -6,7 +6,7 @@ fn supplied_attribute_line_feeds_keep_the_span_and_report_the_value() {
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
-    assert_eq!(written.output, "[t]{.c data-k=\"x  y\"}\n");
+    assert_eq!(written.source, "[t]{.c data-k=\"x  y\"}\n");
     assert_eq!(written.diagnostics.len(), 1);
     assert_eq!(written.diagnostics[0].code, "field-unspellable");
     assert_eq!(
@@ -29,7 +29,7 @@ fn imported_attribute_line_feeds_keep_span_and_paragraph_attributes() {
         let written = Carve::new()
             .write_with_diagnostics(&imported.tree, &WriteOptions::default())
             .unwrap();
-        assert_eq!(written.output, expected);
+        assert_eq!(written.source, expected);
         // carve#7519: the import reads the line break as a space.
         assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
         let codes: Vec<&str> = imported

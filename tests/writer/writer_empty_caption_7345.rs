@@ -13,7 +13,7 @@ fn written(tree: &Value) -> (String, Vec<String>) {
         .iter()
         .map(|entry| format!("{} {}", entry.code, entry.path.as_deref().unwrap_or("")))
         .collect();
-    (result.output, losses)
+    (result.source, losses)
 }
 
 fn host_at(value: &mut Value, kind: &str, path: &str) -> Option<String> {
@@ -67,7 +67,7 @@ fn imported_empty_figure_caption_loses_only_the_caption() {
     let result = Carve::new()
         .write_with_diagnostics(&imported.tree, &WriteOptions::default())
         .unwrap();
-    assert_eq!(result.output, "![](i.png)\n");
+    assert_eq!(result.source, "![](i.png)\n");
     let losses: Vec<_> = result
         .diagnostics
         .iter()

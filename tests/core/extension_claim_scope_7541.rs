@@ -73,7 +73,7 @@ fn round_trip(host: &Carve, source: &str) -> (String, Vec<String>) {
         .write_with_diagnostics(&parsed.tree, &WriteOptions::default())
         .unwrap();
     let codes = parsed.diagnostics.iter().chain(&written.diagnostics);
-    (written.output, codes.map(|e| e.code.to_string()).collect())
+    (written.source, codes.map(|e| e.code.to_string()).collect())
 }
 
 #[test]

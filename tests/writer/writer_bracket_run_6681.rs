@@ -48,7 +48,7 @@ fn bracket_runs_follow_reported_rounds() {
             "{source:?}: {:?}",
             written.diagnostics
         );
-        assert_eq!(written.output, expected, "{source:?}");
+        assert_eq!(written.source, expected, "{source:?}");
         let back = carve.parse(expected, &parse_options).unwrap();
         assert_eq!(semantic(&tree), semantic(&back), "{source:?}");
         assert_eq!(
@@ -61,7 +61,7 @@ fn bracket_runs_follow_reported_rounds() {
     let source = "\\[\\[\\[x\\](u)\n";
     let tree = carve.parse(source, &parse_options).unwrap();
     let written = carve.write_with_diagnostics(&tree, &write_options).unwrap();
-    assert_eq!(written.output, "[\\[\\[x](u)\n");
+    assert_eq!(written.source, "[\\[\\[x](u)\n");
     assert_eq!(written.diagnostics.len(), 1);
     assert_eq!(written.diagnostics[0].code, "structure-unspellable");
 }

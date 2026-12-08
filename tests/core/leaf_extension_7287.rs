@@ -299,7 +299,7 @@ fn c2_b_238_a_leaf_matcher_claims_and_keeps_the_source_form() {
         let written = Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap();
-        assert_eq!(written.output, source);
+        assert_eq!(written.source, source);
         assert!(written.diagnostics.is_empty(), "{source}");
     }
 }

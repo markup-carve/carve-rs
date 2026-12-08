@@ -77,7 +77,7 @@ fn write(tree: &Value) -> (String, Vec<String>) {
         .into_iter()
         .map(|e| e.code.to_string())
         .collect();
-    (written.output, codes)
+    (written.source, codes)
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn c2_x_027_keeps_each_title_with_and_without_the_extension() {
                 .format(&(DEFINITIONS.to_string() + &form), &options)
                 .unwrap();
             let formatted = host.format_with_diagnostics(&text, &options).unwrap();
-            assert_eq!(formatted.output, text);
+            assert_eq!(formatted.source, text);
             assert!(formatted.diagnostics.is_empty(), "{formatted:?}");
             assert_eq!(write(&parse(&text)), (text, Vec::new()));
         }

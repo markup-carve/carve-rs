@@ -10,7 +10,7 @@ fn written(source: &str) -> (Value, String) {
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
     assert!(result.diagnostics.is_empty(), "{source:?}");
-    (shape(&api::encode_tree(&tree)), result.output)
+    (shape(&api::encode_tree(&tree)), result.source)
 }
 
 /// The tree without its source positions.

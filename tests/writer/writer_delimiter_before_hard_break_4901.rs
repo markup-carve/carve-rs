@@ -42,7 +42,7 @@ fn write(carve: &Carve, input: &str) -> (String, Value) {
         .unwrap();
     let mut value = carve::ast::owned::wire::to_value(tree.document()).unwrap();
     strip(&mut value);
-    (written.output, value)
+    (written.source, value)
 }
 
 #[test]

@@ -23,7 +23,7 @@ fn plain(src: &str) -> String {
     Carve::new()
         .format_with_diagnostics(src, &FormatOptions::default())
         .unwrap()
-        .output
+        .source
 }
 
 #[test]

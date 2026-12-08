@@ -15,7 +15,7 @@ fn write(children: &[Value]) -> (String, Vec<String>) {
         .iter()
         .map(|e| format!("{} {}", e.code, e.path.as_deref().unwrap_or("")))
         .collect();
-    (result.output, losses)
+    (result.source, losses)
 }
 
 #[test]

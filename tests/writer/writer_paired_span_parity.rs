@@ -12,7 +12,7 @@ fn supplied(children: &serde_json::Value, expected: &str) {
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
     assert_eq!(written.diagnostics.len(), 0, "{:?}", written.diagnostics);
-    assert_eq!(written.output, expected);
+    assert_eq!(written.source, expected);
 }
 
 #[test]

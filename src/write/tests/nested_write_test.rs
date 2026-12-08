@@ -16,7 +16,7 @@ fn blocks_written(groups: usize) -> usize {
     let before = WRITTEN_BLOCKS.with(std::cell::Cell::get);
     let output = crate::api::Carve::new()
         .format_with_diagnostics(src.as_str(), &opts)
-        .map_or_else(|e| e.to_string(), |w| w.output);
+        .map_or_else(|e| e.to_string(), |w| w.source);
     assert_eq!(output, src);
     WRITTEN_BLOCKS.with(std::cell::Cell::get) - before
 }
