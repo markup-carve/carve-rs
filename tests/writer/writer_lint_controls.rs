@@ -198,7 +198,7 @@ fn a_comment_that_only_holds_the_keyword_later_is_no_control() {
 fn a_base64_layout_counts_as_no_source() {
     let bytes: &[u8] = b"x\n\n%% carve-lint-disable-next-line\n## H \xff\n";
     let parsed = api::parse_with_layout(bytes, &Options::default()).unwrap();
-    assert_eq!(parsed.layout["encoding"], "base64");
+    assert_eq!(parsed.layout.as_value()["encoding"], "base64");
     let opts = {
         let mut value = WriteOptions::default();
         value.layout = Some(parsed.layout.clone());

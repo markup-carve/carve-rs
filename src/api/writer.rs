@@ -16,9 +16,9 @@ pub struct WriteOptions {
     pub align_tables: bool,
     /// The standard extensions the Carve writer enables, by name (`carve.tabs`).
     pub extensions: Vec<String>,
-    /// The sidecar returned with the tree (C2-L-004), as its JSON value. The
-    /// Carve writer reads its spellings (C2-W-083).
-    pub layout: Option<serde_json::Value>,
+    /// The sidecar returned with the tree (C2-L-004). The Carve writer reads
+    /// its spellings (C2-W-083).
+    pub layout: Option<super::SourceLayout>,
 }
 
 impl WriteOptions {
@@ -157,7 +157,7 @@ impl Writer for CarveWriter {
             text_at: false,
             parsed_source: false,
         }
-        .with_layout(opts.layout.as_ref());
+        .with_layout(opts.layout.as_ref().map(super::SourceLayout::as_value));
         // A tree from this engine's parse is already normalized. Its typed
         // view needs no JSON wire copy or scan of normalization facts.
         if tree.resolved_heading_ids().is_some()

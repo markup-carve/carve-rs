@@ -479,7 +479,7 @@ fn parse_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Resu
             "suppressedDiagnostics".into(),
             parsed.suppressed_diagnostics.into(),
         );
-        out.insert("layout".into(), parsed.layout);
+        out.insert("layout".into(), parsed.layout.into_value());
         let encoded = super::encode_tree_with(&parsed.tree, EncodeOptions { positions: true });
         return Ok(Reply::Tree(out, encoded));
     }
@@ -782,7 +782,10 @@ fn patch_call(name: &str, req: &Value) -> Result<Value, Error> {
             .and_then(Tree::from_value)
     };
     Ok(match name {
-        "diffTree" => json!({ "patch": super::diff_tree(&tree_at("a")?, &tree_at("b")?) }),
+        "diffTree" => {
+            let patch = super::diff_tree(&tree_at("a")?, &tree_at("b")?)?;
+            Value::Object(std::iter::once(("patch".to_owned(), patch.into_value())).collect())
+        }
         "applyPatch" => apply_patch_call(req)?,
         "createReversibleTreePatch" | "applyReversibleTreePatch" | "summarizeTreeChanges" => {
             reversible_patch_call(name, req)?
@@ -852,7 +855,7 @@ fn apply_patch_call(req: &Value) -> Result<Value, Error> {
                 .ok_or_else(|| Error::option("fingerprint", "not text"))?,
         ),
     };
-    let patched = super::apply_patch(
+    let patched = super::patch::apply_operations(
         &tree(req)?,
         super::patch::operations(req.get("patch"))?,
         super::PatchOptions {
@@ -918,7 +921,7 @@ fn migrate_call(req: &Value) -> Result<Value, Error> {
     let mut out = json!({
         "tree": tree_value(&migrated.tree),
         "diagnostics": entries(&migrated.diagnostics),
-        "layout": migrated.layout,
+        "layout": migrated.layout.into_value(),
     });
     if let Some(envelope) = migrated.envelope
         && let Some(m) = out.as_object_mut()

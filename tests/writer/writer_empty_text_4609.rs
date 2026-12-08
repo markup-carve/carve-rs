@@ -59,7 +59,7 @@ fn wrap_offset_moves_with_the_second_text_fragment() {
     let source = "| a |\n+ b |\n";
     let parsed = api::parse_with_layout(source, &Options::default()).unwrap();
     let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed.tree)).unwrap();
-    let mut layout = parsed.layout;
+    let mut layout = parsed.layout.into_value();
     let wrap = layout["nodes"]
         .as_array_mut()
         .unwrap()
@@ -78,7 +78,7 @@ fn wrap_offset_moves_with_the_second_text_fragment() {
     let written = Carve::new()
         .write_with_diagnostics(&tree, &{
             let mut value = WriteOptions::default();
-            value.layout = Some(layout);
+            value.layout = Some(api::validate_layout(layout).expect("edited layout"));
             value
         })
         .unwrap();

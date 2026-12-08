@@ -12,6 +12,8 @@ COMPLETE = {
     'src/api/writer.rs:HtmlWriter': 'fixed unit writer',
     'src/api/writer.rs:CarveWriter': 'fixed unit writer',
     'src/api/tree.rs:Tree': 'private representation',
+    'src/api/source_layout.rs:SourceLayout': 'private validated record',
+    'src/api/patch.rs:JsonPatch': 'private operation list',
     'src/api/mod.rs:Carve': 'private host state',
     'src/api/extension/render_context.rs:RenderContext': 'private host and depth state',
     'src/api/incremental.rs:ParserSnapshot': 'private session state',

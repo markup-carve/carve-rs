@@ -9,7 +9,7 @@ const TEXT: &str = "/children/0/children/0/children/0/children/0/children/0/chil
 
 fn entries(src: &str) -> Vec<Value> {
     let parsed = api::parse_with_layout(src, &Options::default()).unwrap();
-    parsed.layout["nodes"]
+    parsed.layout.as_value()["nodes"]
         .as_array()
         .unwrap()
         .iter()

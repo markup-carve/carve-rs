@@ -7,7 +7,7 @@ use serde_json::Value;
 
 fn wraps(src: &str) -> Vec<Value> {
     let parsed = api::parse_with_layout(src, &Options::default()).unwrap();
-    parsed.layout["nodes"]
+    parsed.layout.as_value()["nodes"]
         .as_array()
         .unwrap()
         .iter()
@@ -96,7 +96,7 @@ fn writes_from_the_sidecar_as_from_the_source() {
 #[test]
 fn refuses_wraps_of_one_line_not_sorted_by_col() {
     let parsed = api::parse_with_layout("| a | < |\n+ b | c |\n", &Options::default()).unwrap();
-    let mut layout = parsed.layout;
+    let mut layout = parsed.layout.into_value();
     let node = layout["nodes"]
         .as_array_mut()
         .unwrap()
@@ -104,7 +104,7 @@ fn refuses_wraps_of_one_line_not_sorted_by_col() {
         .find(|n| n.get("wraps").is_some())
         .unwrap();
     node["wraps"].as_array_mut().unwrap().reverse();
-    let error = api::validate_layout(&layout).unwrap_err().to_string();
+    let error = api::validate_layout(layout).unwrap_err().to_string();
     assert!(error.contains("not sorted by col"), "{error}");
 }
 

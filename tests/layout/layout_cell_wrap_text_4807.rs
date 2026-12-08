@@ -10,7 +10,7 @@ const KIDS: &str = "/children/0/children/0/children/0/children/0/children/0/chil
 
 fn cell_entry(src: &str) -> Value {
     let parsed = api::parse_with_layout(src, &Options::default()).unwrap();
-    parsed.layout["nodes"]
+    parsed.layout.as_value()["nodes"]
         .as_array()
         .unwrap()
         .iter()

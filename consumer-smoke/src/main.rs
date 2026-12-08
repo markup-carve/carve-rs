@@ -37,9 +37,16 @@ fn main() -> Result<(), Error> {
         carve.write_to("html", &tree, &o)?.output,
         api::render("# T\n\nx", &o)?
     );
-    let layout = api::parse_with_layout("x", &o)?.layout;
+    let layout = api::parse_with_layout("x", &o)?.layout.into_value();
     assert_eq!(layout["version"], 2);
     assert_eq!(layout["source"], "x");
+    let mut write = api::WriteOptions::default();
+    write.layout = Some(api::validate_layout(layout)?);
+    let (a, b) = (api::parse("a", &o)?, api::parse("b", &o)?);
+    let patch = api::diff_tree(&a, &b)?;
+    let patched = api::apply_patch(&a, &patch, None)?;
+    assert_eq!(api::encode_tree(&patched), api::encode_tree(&b));
+    let _ = write;
     assert!(matches!(
         api::migrate_tree(&serde_json::Value::Null, &api::MigrateOptions::default()),
         Err(Error::Tree(_))

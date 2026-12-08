@@ -102,8 +102,8 @@ impl ParserSnapshot {
 pub struct IncrementalParse {
     /// Parsed 0.2 tree, equal to a fresh [`super::parse`] of the source.
     pub tree: Document,
-    /// Source-layout JSON of [`super::parse_with_layout`].
-    pub source_layout_json: String,
+    /// The source layout, equal to that of [`super::parse_with_layout`].
+    pub layout: super::SourceLayout,
     /// Snapshot to pass to the next [`reparse`] call.
     pub snapshot: ParserSnapshot,
     /// Changed byte ranges in the previous snapshot's coordinates. An initial
@@ -194,14 +194,21 @@ impl From<serde_json::Error> for IncrementalParseError {
     }
 }
 
-fn full_parse(source: &str) -> Result<(Document, String), IncrementalParseError> {
+fn full_parse(source: &str) -> Result<(Document, super::SourceLayout), IncrementalParseError> {
     let parsed = super::parse_with_layout(source, &Options::default())?;
-    Ok((parsed.tree.into_document(), parsed.layout.to_string()))
+    Ok((parsed.tree.into_document(), parsed.layout))
 }
 
-fn layout_of(source: &str, document: &Document) -> Result<String, IncrementalParseError> {
+fn layout_of(
+    source: &str,
+    document: &Document,
+) -> Result<super::SourceLayout, IncrementalParseError> {
     let value = tree_value(document)?;
-    Ok(super::layout::build_from(source, &value, Input::Text(source)).to_string())
+    Ok(super::SourceLayout::built(super::layout::build_from(
+        source,
+        &value,
+        Input::Text(source),
+    )))
 }
 
 /// Parses a source string and creates a snapshot for later edits.
@@ -210,11 +217,11 @@ fn layout_of(source: &str, document: &Document) -> Result<String, IncrementalPar
 ///
 /// A source longer than the tree positions can count.
 pub fn parse_snapshot(source: &str) -> Result<IncrementalParse, IncrementalParseError> {
-    let (document, source_layout_json) = full_parse(source)?;
+    let (document, layout) = full_parse(source)?;
     let plain_paragraphs = reusable_paragraphs(source, &document);
     Ok(IncrementalParse {
         tree: document.clone(),
-        source_layout_json,
+        layout,
         snapshot: ParserSnapshot {
             source: source.to_owned(),
             document,
@@ -406,14 +413,13 @@ pub fn reparse(
             .map(|splice| apply_splice(old_document, splice))
     };
     let reused_previous_tree = incremental.is_some() && (ordered.is_empty() || old_blocks > 1);
-    let (mut document, source_layout_json, parsed_source_bytes) =
-        if let Some((document, bytes)) = incremental {
-            let layout = layout_of(&source, &document)?;
-            (document, layout, bytes)
-        } else {
-            let (document, layout) = full_parse(&source)?;
-            (document, layout, source.len() + attempted_bytes)
-        };
+    let (mut document, layout, parsed_source_bytes) = if let Some((document, bytes)) = incremental {
+        let layout = layout_of(&source, &document)?;
+        (document, layout, bytes)
+    } else {
+        let (document, layout) = full_parse(&source)?;
+        (document, layout, source.len() + attempted_bytes)
+    };
     if old_has_host_ids && let Some(previous) = &old_tree {
         document = carry_host_identity(previous, &document, &ordered, &old_source, &source)?;
     }
@@ -431,7 +437,7 @@ pub fn reparse(
     };
     Ok(IncrementalParse {
         tree: document.clone(),
-        source_layout_json,
+        layout,
         snapshot: ParserSnapshot {
             source,
             document,

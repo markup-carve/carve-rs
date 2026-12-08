@@ -270,8 +270,8 @@ fn lint_returns_the_record_and_validates_options() {
 #[test]
 fn calls_this_engine_lacks_are_unsupported() {
     let parsed = api::parse_with_layout("x", &opts()).unwrap();
-    assert_eq!(parsed.layout["version"], 2);
-    assert_eq!(parsed.layout["source"], "x");
+    assert_eq!(parsed.layout.as_value()["version"], 2);
+    assert_eq!(parsed.layout.as_value()["source"], "x");
     assert!(api::import_document("<p>x</p>", &api::ImportOptions::default()).is_ok());
 }
 

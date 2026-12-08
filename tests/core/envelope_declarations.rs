@@ -44,7 +44,9 @@ fn encoded_envelope_decodes_again() {
 
 #[test]
 fn patch_on_decoded_tree_applies() {
-    let patch = [json!({"op":"test","path":"/astVersion","value":"3.0"})];
+    let patch = api::JsonPatch::from(vec![
+        json!({"op":"test","path":"/astVersion","value":"3.0"}),
+    ]);
     api::apply_patch(&decoded(), &patch, None).expect("a test operation changes nothing");
 }
 
