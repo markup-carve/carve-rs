@@ -17,6 +17,9 @@ pub(super) fn marker(input: &str, fallback: &str) -> String {
 /// flow: before a top-level definition, or after the top-level block or the
 /// note body that holds a nested one.
 pub(super) fn mark<'s>(events: Vec<Event<'s>>, marker: &str) -> Vec<Event<'s>> {
+    if !has_textless_paragraph(&events) {
+        return events;
+    }
     let mut walk = Walk::default();
     let mut marked = Vec::with_capacity(events.len());
     for event in events {
@@ -70,6 +73,38 @@ impl Walk {
             }
             _ => false,
         }
+    }
+}
+
+/// Only a top-level paragraph without text can vanish in the HTML reading;
+/// without one, the block count of `record_djot_note_positions` is exact.
+fn has_textless_paragraph(events: &[Event<'_>]) -> bool {
+    let mut depth = 0usize;
+    // Inside a top-level paragraph: whether it has shown text yet.
+    let mut paragraph: Option<bool> = None;
+    for event in events {
+        match (event, paragraph) {
+            (Event::Start(Container::Paragraph, _), None) if depth == 0 => paragraph = Some(false),
+            (Event::End(Container::Paragraph), Some(text)) => {
+                if !text {
+                    return true;
+                }
+                paragraph = None;
+            }
+            (_, Some(false)) => paragraph = Some(shows_text(event)),
+            (Event::Start(c, _), None) if in_flow(c) => depth += 1,
+            (Event::End(c), None) if in_flow(c) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
+}
+
+fn shows_text(event: &Event<'_>) -> bool {
+    match event {
+        Event::Str(s) => !s.trim().is_empty(),
+        Event::Start(..) | Event::End(..) | Event::Softbreak | Event::Hardbreak => false,
+        _ => true,
     }
 }
 
