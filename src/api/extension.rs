@@ -60,6 +60,7 @@ mod output;
 mod render_context;
 pub(crate) use output::is_void as is_void_element;
 pub use output::{Attribute, AttributeValue, Content, Element, MAX_OUTPUT_DEPTH, Output};
+pub(crate) use render_context::escape_attribute;
 pub use render_context::{RenderContext, RenderNodes};
 
 /// A host renderer of extension nodes (C2-X-033, C2-X-034).
@@ -147,8 +148,8 @@ pub(crate) trait EngineTransform: DocumentTransform {
 }
 
 /// The transform slot of an engine registration.
-pub(crate) fn engine_transform(transform: Box<dyn EngineTransform>) -> Option<TransformSlot> {
-    Some(TransformSlot::Engine(transform))
+pub(crate) fn engine_transform(transform: Box<dyn EngineTransform>) -> TransformSlot {
+    TransformSlot::Engine(transform)
 }
 
 /// The transform of a registration: host code, or an engine transform.
@@ -610,6 +611,14 @@ impl<'a> Host<'a> {
         children: &[crate::ast::owned::Node],
         depth: Option<usize>,
     ) -> String {
+        self.render_parts(children, depth).html
+    }
+
+    fn render_parts(
+        &self,
+        children: &[crate::ast::owned::Node],
+        depth: Option<usize>,
+    ) -> crate::html::TreeParts {
         let arena = crate::Arena::new();
         let mut doc = crate::ast::Document {
             ast_version: "3.0",
@@ -630,7 +639,6 @@ impl<'a> Host<'a> {
             depth,
             None,
         )
-        .html
     }
 }
 
@@ -686,28 +694,25 @@ impl Host<'_> {
         }
     }
 
-    /// The HTML of the nodes of a content output node (C2-X-083).
-    fn content_html(&self, content: &Content) -> String {
+    /// The core render of the nodes of a content output node (C2-X-083).
+    fn content(&self, content: &Content) -> crate::html::TreeParts {
         if content.block {
-            match content.depth {
-                Some(depth) => self.render_nodes_at(&content.nodes, Some(depth)),
-                None => self.render_nodes(&content.nodes),
-            }
-        } else {
-            self.render_inline_nodes(&content.nodes)
+            return self.render_parts(&content.nodes, content.depth);
         }
-    }
-
-    fn render_inline_nodes(&self, nodes: &[crate::ast::owned::Node]) -> String {
         let paragraph =
             crate::ast::owned::Node::Paragraph(Box::new(crate::ast::owned::Paragraph {
-                children: nodes.iter().cloned().collect(),
+                children: content.nodes.iter().cloned().collect(),
                 ..Default::default()
             }));
-        let html = self.render_nodes(&[paragraph]);
-        html.strip_prefix("<p>")
+        let mut parts = self.render_parts(&[paragraph], None);
+        if let Some(inner) = parts
+            .html
+            .strip_prefix("<p>")
             .and_then(|h| h.strip_suffix("</p>"))
-            .map_or_else(|| html.clone(), str::to_string)
+        {
+            parts.html = inner.to_string();
+        }
+        parts
     }
 }
 
@@ -723,8 +728,8 @@ impl crate::html::ExtensionHook for Host<'_> {
         self.quotes.as_ref()
     }
 
-    fn content_html(&self, content: &Content) -> String {
-        Host::content_html(self, content)
+    fn content(&self, content: &Content) -> crate::html::TreeParts {
+        Host::content(self, content)
     }
 
     fn render(

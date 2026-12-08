@@ -776,7 +776,11 @@ fn tabs_wrapper(node: &Value, cx: &super::RenderContext<'_>, aria: bool, label: 
             classes.push_str(class);
         }
     }
-    let _ = write!(wrapper, " class=\"{}\"", cx.escape_attribute(&classes));
+    let _ = write!(
+        wrapper,
+        " class=\"{}\"",
+        crate::api::extension::escape_attribute(&classes)
+    );
     let mut has_role = false;
     let mut has_name = false;
     if let Some(pairs) = at(node, "/attrs/keyValues").as_array() {
@@ -810,7 +814,11 @@ fn tabs_wrapper(node: &Value, cx: &super::RenderContext<'_>, aria: bool, label: 
         });
     }
     if !has_name {
-        let _ = write!(wrapper, " aria-label=\"{}\"", cx.escape_attribute(label));
+        let _ = write!(
+            wrapper,
+            " aria-label=\"{}\"",
+            crate::api::extension::escape_attribute(label)
+        );
     }
     wrapper.push('>');
     wrapper
@@ -832,7 +840,7 @@ fn tab_label_html(
     cx: &super::RenderContext<'_>,
 ) -> Result<String, Error> {
     if title.is_empty() {
-        Ok(cx.escape(name))
+        Ok(crate::html::esc::text_str(name))
     } else {
         cx.render_inlines_json(&Value::Array(title.to_vec()))
     }
@@ -924,7 +932,7 @@ pub(crate) fn render_tabs(
             let _ = write!(
                 panels,
                 r#"<div class="tab-panel" role="group" aria-label="{}">{}</div>"#,
-                cx.escape_attribute(name),
+                crate::api::extension::escape_attribute(name),
                 cx.render_blocks_json(at(tab, "/slots/body"))?
             );
         }

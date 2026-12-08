@@ -94,8 +94,12 @@ impl Carve {
     /// # Errors
     ///
     /// [`Error::Option`] for a name this engine has no standard extension for.
-    pub fn enable_standard(&mut self, name: &str, options: StandardOptions) -> Result<(), Error> {
-        let renderer = options.renderer;
+    pub fn enable_standard(&mut self, name: &str, options: &StandardOptions) -> Result<(), Error> {
+        let &StandardOptions {
+            renderer,
+            tabs_mode,
+            citation_mode,
+        } = options;
         // C2-X-057: with its renderer, `carve.wiki` is the wikilinks bundle.
         if name == "carve.wiki" && renderer {
             return self.register(extensions::wikilinks(
@@ -104,13 +108,14 @@ impl Carve {
         }
         // C2-X-058: with its renderer, `carve.cite` is the citations bundle.
         if name == "carve.cite" && renderer {
-            let mut citations = extensions::CitationsOptions::default();
-            citations.mode = options.citation_mode;
-            return self.register(extensions::citations(citations));
+            return self.register(extensions::citations(extensions::CitationsOptions {
+                mode: citation_mode,
+                ..extensions::CitationsOptions::default()
+            }));
         }
         if name == "carve.tabs" {
             // C2-X-048, C2-X-056: the host mode of the tabs renderer.
-            self.standard.tabs_aria = options.tabs_mode == extensions::TabsMode::Aria;
+            self.standard.tabs_aria = tabs_mode == extensions::TabsMode::Aria;
         }
         self.enable_standard_bundle(name, renderer)
     }

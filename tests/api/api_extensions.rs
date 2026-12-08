@@ -94,7 +94,7 @@ fn standard_tabs_claim_inside_an_include() {
     let mut host = Carve::new();
     host.enable_standard(
         "carve.tabs",
-        carve::api::StandardOptions::new().with_renderer(true),
+        &carve::api::StandardOptions::new().with_renderer(true),
     )
     .unwrap();
     let tree = host.parse("{{ tabs.crv }}\n", &opts).unwrap();

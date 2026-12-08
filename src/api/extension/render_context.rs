@@ -97,19 +97,22 @@ impl RenderContext<'_> {
             if !classes.is_empty() {
                 pairs.push(Attribute::new("class", classes.join(" ")));
             }
-            // C2-H-161: the authored filter of every core element.
-            let policy = Some(&self.host.opts.url_policy);
             for (key, value) in attrs.key_values {
                 let skipped = url::dropped_name(key)
                     || RESERVED.iter().any(|r| r.eq_ignore_ascii_case(key))
                     || (source_line.is_some() && key.eq_ignore_ascii_case("data-source-line"))
                     || pairs.iter().any(|p| p.name.eq_ignore_ascii_case(key));
-                if !skipped {
-                    pairs.push(Attribute::new(
-                        *key,
-                        url::filter_value_in(key, value, policy),
-                    ));
+                if skipped {
+                    continue;
                 }
+                // C2-H-161: URL and style values reach the host's filter as
+                // authored, so a denial is reported where it is blanked.
+                let value = if crate::html::ext_output::filtered_by_host(key) {
+                    value
+                } else {
+                    url::filter_value(key, value)
+                };
+                pairs.push(Attribute::new(*key, value));
             }
         }
         if let Some(line) = source_line {
@@ -173,16 +176,6 @@ impl RenderContext<'_> {
     /// The render options of the call.
     pub(crate) fn options(&self) -> &Options {
         self.host.opts
-    }
-
-    pub(crate) fn escape(&self, text: &str) -> String {
-        crate::html::esc::text_str(text)
-    }
-
-    pub(crate) fn escape_attribute(&self, text: &str) -> String {
-        let mut out = String::new();
-        crate::html::esc::attr(text, &mut out);
-        out
     }
 
     /// An escaped attribute after the C2-H-223 identifier mapping.
@@ -306,4 +299,11 @@ impl RenderContext<'_> {
             .and_then(|h| h.strip_suffix("</p>"))
             .map_or(html.clone(), str::to_string))
     }
+}
+
+/// Escapes text for a double-quoted attribute value.
+pub(crate) fn escape_attribute(text: &str) -> String {
+    let mut out = String::new();
+    crate::html::esc::attr(text, &mut out);
+    out
 }

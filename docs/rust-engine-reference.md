@@ -310,7 +310,7 @@ Over JSON, `host.documentTransforms` registers transforms that need no host code
 {"call":"render","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"Hi"}]}]},"host":{"documentTransforms":[{"name":"sample.insert","after":"/children/0","insert":{"type":"paragraph","children":[{"type":"text","value":"There"}]}}]}}
 ```
 
-`Carve::enable_standard("carve.tabs", StandardOptions::new().with_renderer(true))` enables the standard `carve.tabs` extension (C2-X-039): its matcher claims `tabs` divs, and with the renderer its standard renderers render them. `StandardOptions::with_tabs_mode(TabsMode::Aria)` and `with_citation_mode(CitationMode::AuthorDate)` select the host modes of the tabs and `carve.cite` renderers. Over JSON, the option `extensions` names it and `renderers` maps it to `"standard"`:
+`Carve::enable_standard("carve.tabs", &StandardOptions::new().with_renderer(true))` enables the standard `carve.tabs` extension (C2-X-039): its matcher claims `tabs` divs, and with the renderer its standard renderers render them. `StandardOptions::with_tabs_mode(TabsMode::Aria)` and `with_citation_mode(CitationMode::AuthorDate)` select the host modes of the tabs and `carve.cite` renderers. Over JSON, the option `extensions` names it and `renderers` maps it to `"standard"`:
 
 ```json
 {"call": "render", "source": ":::: tabs\n::: tab \"First\"\nHello.\n:::\n::::\n", "options": {"extensions": ["carve.tabs"], "renderers": {"carve.tabs": "standard"}}}

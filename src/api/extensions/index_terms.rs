@@ -219,9 +219,9 @@ pub fn index(options: IndexOptions) -> Bundle {
                     (Channel::Interactive, Box::new(Body)),
                     (Channel::BuildTime, Box::new(Body)),
                 ],
-                transform: engine_transform(Box::new(Transform {
+                transform: Some(engine_transform(Box::new(Transform {
                     backref_label: label,
-                })),
+                }))),
             },
         ],
         matchers: vec![marker_matcher()],

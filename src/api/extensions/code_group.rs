@@ -255,7 +255,7 @@ impl Look {
     fn css(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
         let panels = panels(node.slots());
         let group = cx.next_id(&self.prefix);
-        let a = |v: &str| cx.escape_attribute(v);
+        let a = |v: &str| crate::api::extension::escape_attribute(v);
         let (mut controls, mut bodies) = (String::new(), String::new());
         for (i, p) in panels.iter().enumerate() {
             let id = format!("{group}-tab-{}", i + 1);
@@ -268,7 +268,7 @@ impl Look {
                 if p.selected { " checked" } else { "" },
                 cx.attribute("for", &id, None),
                 a(&self.label),
-                cx.escape(&p.label)
+                crate::html::esc::text_str(&p.label)
             );
             let _ = write!(
                 bodies,
@@ -287,7 +287,7 @@ impl Look {
     fn aria(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
         let panels = panels(node.slots());
         let group = cx.next_id(&self.prefix);
-        let a = |v: &str| cx.escape_attribute(v);
+        let a = |v: &str| crate::api::extension::escape_attribute(v);
         let (mut controls, mut bodies) = (String::new(), String::new());
         for (i, p) in panels.iter().enumerate() {
             let tab = format!("{group}-tab-{}", i + 1);
@@ -301,7 +301,7 @@ impl Look {
                 cx.attribute("aria-controls", &body, None),
                 a(&self.label),
                 if p.selected { "" } else { r#" tabindex="-1""# },
-                cx.escape(&p.label)
+                crate::html::esc::text_str(&p.label)
             );
             let _ = write!(
                 bodies,
@@ -322,7 +322,7 @@ impl Look {
     /// C2-X-052: one section per panel headed by its label, no controls and
     /// no generated ids.
     fn build_time(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let a = |v: &str| cx.escape_attribute(v);
+        let a = |v: &str| crate::api::extension::escape_attribute(v);
         let mut sections = String::new();
         for p in panels(node.slots()) {
             let _ = write!(
@@ -330,7 +330,7 @@ impl Look {
                 r#"<section class="{}"><h3 class="{}">{}</h3>{}</section>"#,
                 a(&self.panel),
                 a(&self.label),
-                cx.escape(&p.label),
+                crate::html::esc::text_str(&p.label),
                 self.code(&p, cx)?
             );
         }

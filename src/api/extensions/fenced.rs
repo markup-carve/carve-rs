@@ -134,7 +134,7 @@ impl Look {
         match title.filter(|_| !authored(attrs, "title")) {
             Some(title) => {
                 kv.insert(0, json!(["title", ""]));
-                with_title(&cx.attributes_json(&with_attrs(node, cls, kv)), title, cx)
+                with_title(&cx.attributes_json(&with_attrs(node, cls, kv)), title)
             }
             None => cx.attributes_json(&with_attrs(node, cls, kv)),
         }
@@ -167,7 +167,7 @@ impl Look {
         }
         let html = cx.write_parts(&parts, node.pos.as_ref());
         match title {
-            Some(title) => with_title(&html, title, cx),
+            Some(title) => with_title(&html, title),
             None => html,
         }
     }
@@ -190,7 +190,7 @@ impl Look {
         match self.figure.as_ref().filter(|_| !cx.captioned) {
             Some(class) => format!(
                 r#"<figure class="{}">{html}</figure>"#,
-                cx.escape_attribute(class)
+                crate::api::extension::escape_attribute(class)
             ),
             None => html,
         }
@@ -199,8 +199,11 @@ impl Look {
 
 /// The quoted fence title is plain text, not an authored key for URL
 /// filtering: the host places an empty `title`, then its escaped value fills it.
-fn with_title(html: &str, title: &str, cx: &RenderContext<'_>) -> String {
-    let filled = format!(r#" title="{}""#, cx.escape_attribute(title));
+fn with_title(html: &str, title: &str) -> String {
+    let filled = format!(
+        r#" title="{}""#,
+        crate::api::extension::escape_attribute(title)
+    );
     html.replacen(r#" title="""#, &filled, 1)
 }
 

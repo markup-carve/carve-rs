@@ -7,7 +7,7 @@ pub mod attrs;
 mod block;
 mod code_block_callback;
 pub mod esc;
-mod ext_output;
+pub(crate) mod ext_output;
 mod inline;
 mod notes;
 mod profile;
@@ -155,8 +155,9 @@ pub(crate) trait ExtensionHook {
         None
     }
 
-    /// The core HTML of the nodes of a content output node (C2-X-083).
-    fn content_html(&self, content: &crate::api::Content) -> String;
+    /// The core render of the nodes of a content output node (C2-X-083),
+    /// with its losses.
+    fn content(&self, content: &crate::api::Content) -> TreeParts;
 
     /// The span keys of a registered `semanticSpan` (C2-H-075).
     fn semantic_keys(&self) -> Option<crate::api::extensions::KeyList> {
@@ -558,9 +559,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
             policy: &self.opts.url_policy,
             id_prefix: &self.opts.id_prefix,
             denied: Vec::new(),
+            nested: Vec::new(),
         };
         let mut html = String::new();
         sink.write(&hooked.output, &mut html);
+        for parts in sink.nested {
+            self.nested_losses(parts);
+        }
         for value in sink.denied {
             self.losses.push("destination-denied");
             self.destination_losses.push(DestinationLoss {
@@ -574,6 +579,32 @@ impl<'r, 'a> Renderer<'r, 'a> {
             });
         }
         html
+    }
+
+    /// The losses of a content node a renderer returned, which the core
+    /// rendered apart; their sites lie outside this tree, so they carry no path.
+    fn nested_losses(&mut self, mut parts: TreeParts) {
+        self.losses.append(&mut parts.losses);
+        self.extension_loss_nodes.extend(
+            parts
+                .extension_nodes
+                .into_iter()
+                .map(|(_, name)| (usize::MAX, name)),
+        );
+        self.destination_losses
+            .extend(parts.destinations.into_iter().map(|loss| DestinationLoss {
+                site: None,
+                path: None,
+                ..loss
+            }));
+        self.profile_losses.append(&mut parts.profiles);
+        self.raw_losses.append(&mut parts.raws);
+        self.carrier_losses
+            .extend(parts.carriers.into_iter().map(|loss| CarrierLoss {
+                site: None,
+                path: None,
+                ..loss
+            }));
     }
 
     /// The source of the file `n` stands in, when the renderer holds it.

@@ -102,7 +102,7 @@ fn summary(node: &Value, label: &str, cx: &RenderContext<'_>) -> Result<String, 
         String::new()
     };
     Ok(if text.is_empty() {
-        cx.escape(label)
+        crate::html::esc::text_str(label)
     } else {
         text
     })

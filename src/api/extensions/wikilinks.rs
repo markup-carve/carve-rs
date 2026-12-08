@@ -163,13 +163,16 @@ impl JsonRenderer for Link {
         let at = after_id_and_class(&written);
         written.insert_str(
             at,
-            &format!(r#" data-wikilink="{}""#, cx.escape_attribute(&page)),
+            &format!(
+                r#" data-wikilink="{}""#,
+                crate::api::extension::escape_attribute(&page)
+            ),
         );
         Ok(format!(
             r#"<a href="{}"{}>{}</a>"#,
             cx.attribute("href", &href, Some("a")),
             written,
-            cx.escape(&shown)
+            crate::html::esc::text_str(&shown)
         ))
     }
 }

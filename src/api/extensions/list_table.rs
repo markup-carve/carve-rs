@@ -513,7 +513,10 @@ impl ListTable {
             width,
         };
         let label = match node.pointer("/props/label").and_then(Value::as_str) {
-            Some(l) if !l.is_empty() => format!("<p class=\"div-label\">{}</p>\n", cx.escape(l)),
+            Some(l) if !l.is_empty() => format!(
+                "<p class=\"div-label\">{}</p>\n",
+                crate::html::esc::text_str(l)
+            ),
             _ => String::new(),
         };
         let title = node

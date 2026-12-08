@@ -57,7 +57,7 @@ impl JsonRenderer for Interactive {
         Ok(format!(
             "{}\\[{}\\]</div>",
             open(node, cx),
-            cx.escape(fence_source(payload_text(node)))
+            crate::html::esc::text_str(fence_source(payload_text(node)))
         ))
     }
 
@@ -70,7 +70,7 @@ impl JsonRenderer for Interactive {
         Some(Ok(format!(
             "{}\\[{}\\]</div>",
             typed_open(node, cx),
-            cx.escape(fence_source(typed_payload(node)))
+            crate::html::esc::text_str(fence_source(typed_payload(node)))
         )))
     }
 }

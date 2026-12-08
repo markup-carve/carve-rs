@@ -12,8 +12,11 @@ fn hosts() -> Vec<Carve> {
     .into_iter()
     .map(|name| {
         let mut host = Carve::new();
-        host.enable_standard(name, carve::api::StandardOptions::new().with_renderer(true))
-            .unwrap();
+        host.enable_standard(
+            name,
+            &carve::api::StandardOptions::new().with_renderer(true),
+        )
+        .unwrap();
         host
     })
     .chain(std::iter::once({

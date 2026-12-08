@@ -383,8 +383,10 @@ fn check_element(element: &Element, depth: usize, trusted_raw: bool) -> Result<(
         if !attribute_name_ok(&attribute.name) {
             return Err(format!("invalid attribute name {}", attribute.name));
         }
-        if element.attributes[..at]
+        if element
+            .attributes
             .iter()
+            .take(at)
             .any(|before| before.name.eq_ignore_ascii_case(&attribute.name))
         {
             return Err(format!("the attribute {} is written twice", attribute.name));

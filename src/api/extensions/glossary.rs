@@ -216,7 +216,7 @@ pub fn glossary() -> Bundle {
                     (Channel::Interactive, Box::new(Body)),
                     (Channel::BuildTime, Box::new(Body)),
                 ],
-                transform: engine_transform(Box::new(Transform)),
+                transform: Some(engine_transform(Box::new(Transform))),
             },
         ],
         matchers: vec![term_matcher()],

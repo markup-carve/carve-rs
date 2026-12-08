@@ -392,9 +392,9 @@ impl Swatch {
         };
         let chip = format!(
             r#"<span class="{chip_class}" style="{}"></span>"#,
-            cx.escape_attribute(&style)
+            crate::api::extension::escape_attribute(&style)
         );
-        let escaped = cx.escape(value);
+        let escaped = crate::html::esc::text_str(value);
         let mut cls = vec![Value::from("swatch")];
         cls.extend(classes(node.get("attrs")));
         if tint {
@@ -462,7 +462,7 @@ impl JsonRenderer for Swatch {
             return Ok(format!(
                 "<span{}>{}</span>",
                 cx.attributes_json(&with_attrs(node, cls, kv)),
-                cx.escape(value)
+                crate::html::esc::text_str(value)
             ));
         }
         Ok(self.swatch(node, value, cx))

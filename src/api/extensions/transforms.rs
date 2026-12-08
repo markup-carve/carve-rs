@@ -47,7 +47,7 @@ fn bundle(name: &str, transform: Box<dyn EngineTransform>) -> Bundle {
             trusted_raw: true,
             declaration: declaration(name, &[]),
             renderers: Vec::new(),
-            transform: engine_transform(transform),
+            transform: Some(engine_transform(transform)),
         }],
         host: super::HostFields::default(),
         matchers: Vec::new(),

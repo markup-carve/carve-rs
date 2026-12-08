@@ -19,7 +19,7 @@ fn bundle(name: &str, transform: impl EngineTransform + 'static) -> Bundle {
             trusted_raw: true,
             declaration: declaration(name, &[]),
             renderers: Vec::new(),
-            transform: engine_transform(Box::new(transform)),
+            transform: Some(engine_transform(Box::new(transform))),
         }],
         ..Bundle::default()
     }
@@ -865,7 +865,10 @@ fn toc_nav_name(node: &Value, cx: &RenderContext<'_>) -> String {
     if authored || label.is_empty() {
         String::new()
     } else {
-        format!(" aria-label=\"{}\"", cx.escape_attribute(label))
+        format!(
+            " aria-label=\"{}\"",
+            crate::api::extension::escape_attribute(label)
+        )
     }
 }
 impl JsonRenderer for TocRenderer {
@@ -940,7 +943,7 @@ fn placed_head(
             head,
             "{}<p class=\"div-label\">{}</p>",
             "  ".repeat(depth + 1),
-            cx.escape(label)
+            crate::html::esc::text_str(label)
         );
     }
     Ok((head, name))
@@ -987,7 +990,7 @@ impl TocRenderer {
             Ok(format!(
                 "<details{attrs}{open}>\n{}<summary>{}</summary>\n{list}\n{lead}</details>",
                 "  ".repeat(depth + 1),
-                cx.escape(summary)
+                crate::html::esc::text_str(summary)
             ))
         } else {
             let name = toc_nav_name(node, cx);
@@ -1013,7 +1016,7 @@ fn toc_bundle(name: &str, transform: impl EngineTransform + 'static, placed: boo
                 (Channel::Interactive, Box::new(TocRenderer { placed })),
                 (Channel::BuildTime, Box::new(TocRenderer { placed })),
             ],
-            transform: engine_transform(Box::new(transform)),
+            transform: Some(engine_transform(Box::new(transform))),
         }],
         ..Bundle::default()
     }

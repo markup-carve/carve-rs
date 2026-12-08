@@ -514,16 +514,19 @@ impl JsonRenderer for Cite {
                 reference.get("href").and_then(Value::as_str).unwrap_or(""),
                 Some("a"),
             );
-            let key =
-                cx.escape_attribute(reference.get("key").and_then(Value::as_str).unwrap_or(""));
-            let label = cx.escape(reference.get("label").and_then(Value::as_str).unwrap_or(""));
+            let key = crate::api::extension::escape_attribute(
+                reference.get("key").and_then(Value::as_str).unwrap_or(""),
+            );
+            let label = crate::html::esc::text_str(
+                reference.get("label").and_then(Value::as_str).unwrap_or(""),
+            );
             items.push(format!(
                 "<a{id} href=\"{href}\" data-cite-key=\"{key}\">{label}</a>"
             ));
         }
         let part = |key, before: &str, after: &str| {
             app::attr(node, key).map_or(String::new(), |value| {
-                format!("{before}{}{after}", cx.escape(value))
+                format!("{before}{}{after}", crate::html::esc::text_str(value))
             })
         };
         let separator = if self.mode == CitationMode::AuthorDate {
@@ -595,7 +598,7 @@ pub fn citations(options: CitationsOptions) -> Bundle {
                     (Channel::Interactive, Box::new(Body)),
                     (Channel::BuildTime, Box::new(Body)),
                 ],
-                transform: engine_transform(Box::new(Transform { options })),
+                transform: Some(engine_transform(Box::new(Transform { options }))),
             },
         ],
         matchers: vec![Matcher {

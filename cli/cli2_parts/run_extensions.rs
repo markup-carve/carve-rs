@@ -172,7 +172,7 @@ fn register_standard_extensions(
                 })
             }
             ("carve.tabs" | "carve.cite", Some(mode)) if render => {
-                host.enable_standard(name, standard_mode(name, mode)?)
+                host.enable_standard(name, &standard_mode(name, mode)?)
             }
             ("carve.smartQuotes", _) => {
                 let mut quote_options = api::extensions::SmartQuotesOptions::default();
@@ -183,9 +183,9 @@ fn register_standard_extensions(
             }
             // An extension with no standard renderer (C2-X-058) keeps its fallback.
             _ if render => host
-                .enable_standard(name, api::StandardOptions::new().with_renderer(true))
-                .or_else(|_| host.enable_standard(name, api::StandardOptions::new())),
-            _ => host.enable_standard(name, api::StandardOptions::new()),
+                .enable_standard(name, &api::StandardOptions::new().with_renderer(true))
+                .or_else(|_| host.enable_standard(name, &api::StandardOptions::new())),
+            _ => host.enable_standard(name, &api::StandardOptions::new()),
         };
         enabled.map_err(|e| usage(format!("{name}: {e}")))?;
     }
