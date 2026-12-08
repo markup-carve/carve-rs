@@ -52,3 +52,30 @@ fn definition_text_takes_the_paragraph_escape() {
         assert!(losses.is_empty(), "{inlines}: {losses:?}");
     }
 }
+
+// carve-rs#5674 (C2-B-236): the value is the rest of the line after the marker's one space, blanks included, so a
+// text that starts with blanks reads back from its own source.
+#[test]
+fn definition_value_keeps_its_leading_blanks() {
+    let read = Carve::new()
+        .parse("{$v}:   a\n", &carve::api::Options::default())
+        .unwrap();
+    let json = carve::api::encode_tree(&read);
+    assert!(json.contains(r#""value":"  a""#), "{json}");
+    let cases = [
+        (r#"[{"type":"text","value":"  a"}]"#, "{$v}:   a\n"),
+        (
+            r#"[{"type":"text","value":"  a [d]{e}"}]"#,
+            "{$v}:   a \\[d]{e}\n",
+        ),
+        (
+            r#"[{"type":"text","value":" x [ddd]{e}"}]"#,
+            "{$v}:  x \\[ddd]{e}\n",
+        ),
+    ];
+    for (inlines, expected) in cases {
+        let (output, losses) = write(inlines);
+        assert_eq!(output, expected, "{inlines}");
+        assert!(losses.is_empty(), "{inlines}: {losses:?}");
+    }
+}
