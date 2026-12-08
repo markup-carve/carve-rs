@@ -145,28 +145,26 @@ pub fn diff_tree(a: &Tree, b: &Tree) -> Result<JsonPatch, Error> {
     Ok(JsonPatch::from(out))
 }
 
-/// Applies a JSON Patch to the encoded tree and decodes the result.
-///
-/// Pass [`PatchOptions`] to supply extension declarations for the result.
-/// An `Option<&str>` fingerprint is accepted as a shorthand.
+/// `applyPatch`: applies a JSON Patch to the encoded tree and decodes the
+/// result with the reader settings of `options` (C2-T-043).
 ///
 /// # Errors
 ///
 /// [`Error::Patch`] when `fingerprint` is not that of `tree`, an operation
 /// fails, or the result is no tree of contract 2.0. `tree` is not changed.
-pub fn apply_patch<'a>(
+pub fn apply_patch(
     tree: &Tree,
     patch: &JsonPatch,
-    options: impl Into<PatchOptions<'a>>,
+    options: &PatchOptions<'_>,
 ) -> Result<Tree, Error> {
-    apply_operations(tree, patch.operations(), options.into())
+    apply_operations(tree, patch.operations(), options)
 }
 
 /// [`apply_patch`] over borrowed operations, so the JSON boundary does not copy its patch.
 pub(crate) fn apply_operations(
     tree: &Tree,
     operations: &[Value],
-    options: PatchOptions<'_>,
+    options: &PatchOptions<'_>,
 ) -> Result<Tree, Error> {
     if let Some(want) = options.fingerprint {
         let actual = tree_fingerprint(tree);
@@ -182,7 +180,7 @@ pub(crate) fn apply_operations(
     for (index, operation) in operations.iter().enumerate() {
         root = apply_operation(root, operation, index)?;
     }
-    super::decode_tree_with(&root.to_string(), options.read).map_err(|e| match e {
+    super::decode_tree(&root.to_string(), &options.read).map_err(|e| match e {
         Error::Tree(t) => refuse(
             &t.path,
             Why::ResultInvalid,
@@ -192,7 +190,7 @@ pub(crate) fn apply_operations(
     })
 }
 
-/// Reader settings for the result of a tree patch.
+/// The options of [`apply_patch`].
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct PatchOptions<'a> {
@@ -200,15 +198,6 @@ pub struct PatchOptions<'a> {
     pub fingerprint: Option<&'a str>,
     /// Declarations and sidecars supplied to the result reader.
     pub read: TreeReadOptions<'a>,
-}
-
-impl<'a> From<Option<&'a str>> for PatchOptions<'a> {
-    fn from(fingerprint: Option<&'a str>) -> Self {
-        Self {
-            fingerprint,
-            ..Self::default()
-        }
-    }
 }
 
 fn wire(tree: &Tree) -> Result<Value, Error> {

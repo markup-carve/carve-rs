@@ -52,7 +52,7 @@ pub fn check() {
     );
     let _ = ast::XrefDisplay::default();
     let _ = api::Entry::new("example", "info", "lint", "message");
-    let _ = api::Range::new(0, 1);
+    let _ = api::SourceRange::new(0, 1);
     let _ = api::Written::default();
     let _ = api::ExtensionDeclaration::new("x.example", "1");
     let _ = export::Target::Markdown;

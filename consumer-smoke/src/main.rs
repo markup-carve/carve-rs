@@ -26,9 +26,12 @@ fn main() -> Result<(), Error> {
     encode.positions = false;
     let bare = api::encode_tree_with(&tree, encode);
     assert!(!bare.contains("\"pos\""));
-    let back = api::decode_tree(&api::encode_envelope(&tree))?;
-    api::validate_tree(&back)?;
-    assert!(api::decode_tree(&json).is_ok());
+    let back = api::decode_tree(
+        &api::encode_envelope(&tree),
+        &api::TreeReadOptions::default(),
+    )?;
+    api::validate_tree(&back, &api::TreeReadOptions::default())?;
+    assert!(api::decode_tree(&json, &api::TreeReadOptions::default()).is_ok());
     assert!(api::include_dependencies(&tree).is_empty());
     api::lint("# A\n\n# A\n", &LintOptions::default())?;
     let carve = Carve::new();
@@ -48,7 +51,7 @@ fn main() -> Result<(), Error> {
     let patched = api::apply_patch(&a, &patch, None)?;
     assert_eq!(api::encode_tree(&patched), api::encode_tree(&b));
     assert!(matches!(
-        api::migrate_tree(&serde_json::Value::Null, &api::MigrateOptions::default()),
+        api::migrate_tree("null", &api::MigrateOptions::default()),
         Err(Error::Tree(_))
     ));
     assert_eq!(

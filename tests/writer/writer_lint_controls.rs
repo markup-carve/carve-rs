@@ -43,7 +43,10 @@ fn strip(v: &mut Value) {
 /// The lint findings of `src` by rule, outside the parse channel.
 fn findings(src: &str) -> BTreeMap<String, usize> {
     let mut found = BTreeMap::new();
-    for entry in api::lint(src, &LintOptions::default()).unwrap_or_default() {
+    for entry in api::lint(src, &LintOptions::default())
+        .map(|linted| linted.diagnostics)
+        .unwrap_or_default()
+    {
         if entry.channel != "parse" {
             *found.entry(entry.code.to_string()).or_insert(0) += 1;
         }

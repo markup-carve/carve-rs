@@ -21,7 +21,7 @@ mod snippets;
 mod template;
 pub(crate) use crate::shared_value as value;
 
-use crate::api::{Entry, Range};
+use crate::api::{Entry, SourceRange};
 use dom::{Dom, Id};
 pub(crate) use forms::{probe_reference, spell_references};
 pub(crate) use keys::{holds_comment, unspellable_key};
@@ -264,7 +264,7 @@ impl Cx {
             channel: "render-loss".into(),
             message,
             path: None,
-            range: span.map(|(s, e)| Range {
+            range: span.map(|(s, e)| SourceRange {
                 start_offset: s,
                 end_offset: e,
             }),

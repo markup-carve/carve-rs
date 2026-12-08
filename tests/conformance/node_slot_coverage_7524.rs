@@ -176,7 +176,7 @@ fn as_json(tree: &Tree) -> Value {
 }
 
 fn as_tree(json: &Value) -> Option<Tree> {
-    decode_tree(&json.to_string()).ok()
+    decode_tree(&json.to_string(), &carve::api::TreeReadOptions::default()).ok()
 }
 
 fn usable(tree: &Value) -> bool {

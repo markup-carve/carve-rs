@@ -30,6 +30,7 @@ mod rsapi3_hub;
 mod rsapi3_import_losses;
 mod rsapi3_migrate;
 mod stream_and_session;
+mod tree_call_conventions_5631;
 mod tree_numbers_6099;
 mod tree_reader;
 mod tree_render_loss_messages_5125;

@@ -38,6 +38,7 @@ fn lint_codes(source: &str, extensions: &[&str]) -> Vec<String> {
     };
     api::lint(source, &opts)
         .unwrap()
+        .diagnostics
         .into_iter()
         .map(|e| e.code.to_string())
         .collect()

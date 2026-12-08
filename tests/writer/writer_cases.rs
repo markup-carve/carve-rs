@@ -247,7 +247,8 @@ fn writer_clause_cases() {
         match c["kind"].as_str() {
             Some("write") => {
                 opts.layout = c.get("layout").map(|l| api::SourceLayout::from(l.clone()));
-                let tree = api::decode_tree(&c["tree"].to_string());
+                let tree =
+                    api::decode_tree(&c["tree"].to_string(), &api::TreeReadOptions::default());
                 match tree {
                     Err(e) => problems.push(format!("tree refused: {e}")),
                     Ok(tree) => {
@@ -334,7 +335,7 @@ fn writer_trees() {
         let id = t["id"].as_str().unwrap_or("");
         let source = t["source"].as_str().unwrap_or("");
         let mut problems = Vec::new();
-        match api::decode_tree(&t["tree"].to_string()) {
+        match api::decode_tree(&t["tree"].to_string(), &api::TreeReadOptions::default()) {
             Err(e) => problems.push(format!("tree refused: {e}")),
             Ok(tree) => match carve.write_with_diagnostics(&tree, &WriteOptions::default()) {
                 Err(e) => problems.push(format!("refused: {e}")),

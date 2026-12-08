@@ -218,14 +218,14 @@ wire_enum!(Confidence);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
-pub struct Range {
+pub struct SourceRange {
     /// The inclusive starting byte offset.
     pub start_offset: usize,
     /// The exclusive ending byte offset.
     pub end_offset: usize,
 }
 
-impl Range {
+impl SourceRange {
     /// A source range in UTF-8 bytes.
     #[must_use]
     pub const fn new(start_offset: usize, end_offset: usize) -> Self {
@@ -255,7 +255,7 @@ pub struct Entry {
     pub path: Option<String>,
     /// The source byte range, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub range: Option<Range>,
+    pub range: Option<SourceRange>,
     /// The id of the included file the range is counted in (C2-N-063).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
@@ -331,13 +331,13 @@ pub struct IncludedBy {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     /// The source byte range, when known.
-    pub range: Range,
+    pub range: SourceRange,
 }
 
 impl IncludedBy {
     /// An include site in the diagnostic chain.
     #[must_use]
-    pub const fn new(file: Option<String>, range: Range) -> Self {
+    pub const fn new(file: Option<String>, range: SourceRange) -> Self {
         Self { file, range }
     }
 }
@@ -350,7 +350,7 @@ impl From<&Diagnostic> for Entry {
             channel: d.channel.into(),
             message: d.message.clone(),
             path: d.path.clone(),
-            range: d.pos.map(|p| Range {
+            range: d.pos.map(|p| SourceRange {
                 start_offset: p.start(),
                 end_offset: p.end(),
             }),
@@ -362,7 +362,7 @@ impl From<&Diagnostic> for Entry {
                 .iter()
                 .map(|site| IncludedBy {
                     file: site.file.clone(),
-                    range: Range {
+                    range: SourceRange {
                         start_offset: site.start_offset,
                         end_offset: site.end_offset,
                     },

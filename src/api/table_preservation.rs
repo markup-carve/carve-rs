@@ -143,13 +143,32 @@ pub struct TablePreservationDiagnostic {
     pub reason: TableReason,
 }
 
+/// The assessment a [`TablePreservationReport`] carries (C2-T-074).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub enum TableAssessment {
+    /// The table structure of contract 2.0, `table-structure-v2`.
+    #[serde(rename = "table-structure-v2")]
+    TableStructureV2,
+}
+
+impl TableAssessment {
+    /// The wire name.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::TableStructureV2 => "table-structure-v2",
+        }
+    }
+}
+
 /// A bounded report. `complete` remains false even with no findings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TablePreservationReport {
     /// Assessment kind.
-    pub assessment: &'static str,
+    pub assessment: TableAssessment,
     /// Assessed target.
     pub target: PreservationTarget,
     /// True only for full-document assessment; this report never is.
@@ -249,7 +268,7 @@ pub fn assess_table_preservation(
     options: TablePreservationOptions<'_>,
 ) -> Result<TablePreservationReport, Error> {
     validate_target_options(target, options)?;
-    super::validate_tree_with(tree, options.read)?;
+    super::validate_tree(tree, &options.read)?;
     let html_flattens_table = target == PreservationTarget::Html
         && options.html.is_some_and(|html| {
             crate::tables::PROFILES.iter().any(|row| {
@@ -375,7 +394,7 @@ impl TableWalker {
             marks: TableMarks::empty(),
             pending: vec![Vec::new(); TableFeature::ALL.len()],
             report: TablePreservationReport {
-                assessment: "table-structure-v2",
+                assessment: TableAssessment::TableStructureV2,
                 target,
                 complete: false,
                 checked: TableFeature::ALL.to_vec(),

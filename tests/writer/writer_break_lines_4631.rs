@@ -40,6 +40,7 @@ fn a_tree_without_positions_takes_the_same_escapes() {
             {"type":"paragraph","children":[
                 {"type":"text","value":"| {~x}"},{"type":"soft_break"},
                 {"type":"text","value":"~}"},{"type":"soft_break"},{"type":"text","value":"i"}]}]}"#,
+&carve::api::TreeReadOptions::default(),
     )
     .unwrap();
     assert_eq!(

@@ -121,9 +121,9 @@ fn parse_encode_decode_round_trip() {
         )
         .unwrap()
     );
-    let back = api::decode_tree(&json).unwrap();
+    let back = api::decode_tree(&json, &api::TreeReadOptions::default()).unwrap();
     assert_eq!(api::encode_tree(&back), json);
-    api::validate_tree(&back).unwrap();
+    api::validate_tree(&back, &api::TreeReadOptions::default()).unwrap();
     assert_eq!(
         api::render_tree(&back, &opts()).unwrap(),
         api::render("# Title\n\nText", &opts()).unwrap()
@@ -155,7 +155,7 @@ fn positions_off_drops_pos() {
     });
     assert!(with.contains("\"pos\""));
     assert!(!without.contains("\"pos\""));
-    api::decode_tree(&without).unwrap();
+    api::decode_tree(&without, &api::TreeReadOptions::default()).unwrap();
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn envelope_round_trip() {
         v["document"],
         serde_json::from_str::<Value>(&api::encode_tree(&tree)).unwrap()
     );
-    let back = api::decode_tree(&envelope).unwrap();
+    let back = api::decode_tree(&envelope, &api::TreeReadOptions::default()).unwrap();
     let back: Value = serde_json::from_str(&api::encode_tree(&back)).unwrap();
     let original: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     assert_eq!(back, original);
@@ -177,11 +177,18 @@ fn envelope_round_trip() {
 
 #[test]
 fn decode_refuses_a_bad_tree() {
-    let err = api::decode_tree(r#"{"type":"document","astVersion":"9"}"#).unwrap_err();
+    let err = api::decode_tree(
+        r#"{"type":"document","astVersion":"9"}"#,
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap_err();
     assert!(matches!(err, Error::Tree(_)));
     assert_eq!(err.spec_name(), "CarveTreeError");
     assert_eq!(err.category(), "ast-json-invalid");
-    assert!(matches!(api::decode_tree("not json"), Err(Error::Tree(_))));
+    assert!(matches!(
+        api::decode_tree("not json", &api::TreeReadOptions::default()),
+        Err(Error::Tree(_))
+    ));
 }
 
 #[test]
@@ -244,7 +251,9 @@ fn include_dependencies_of_an_expanded_tree() {
 
 #[test]
 fn lint_returns_the_record_and_validates_options() {
-    let entries = api::lint("# A\n\n# A\n", &LintOptions::default()).unwrap();
+    let entries = api::lint("# A\n\n# A\n", &LintOptions::default())
+        .unwrap()
+        .diagnostics;
     assert_eq!(
         entries,
         carve::lint::lint("# A\n\n# A\n", &LintOptions::default())

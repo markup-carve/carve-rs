@@ -228,7 +228,7 @@ mod tests {
     use serde_json::{Value as JsonValue, json};
 
     fn assert_wire_parity(wire: &JsonValue) -> Result<(), Box<dyn std::error::Error>> {
-        let tree = api::decode_tree(&wire.to_string())?;
+        let tree = api::decode_tree(&wire.to_string(), &api::TreeReadOptions::default())?;
         let value = tree.value()?;
         let expected = super::super::write_value(&value, &super::Settings::default());
         let written =
@@ -426,7 +426,7 @@ mod tests {
                 }
             }]
         });
-        let decoded = api::decode_tree(&wire.to_string())?;
+        let decoded = api::decode_tree(&wire.to_string(), &api::TreeReadOptions::default())?;
         let arena = crate::Arena::new();
         let document = decoded.document().in_arena(&arena);
         let path = "/children/0/caption";

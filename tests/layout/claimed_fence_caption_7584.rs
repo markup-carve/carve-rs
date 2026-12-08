@@ -183,6 +183,7 @@ fn profile_degrades_other_extensions_from_their_children() {
                     "caption":{"type":"caption","children":[{"type":"paragraph","children":[
                         {"type":"text","value":"Fallback caption"}]}]}}]}]})
         .to_string(),
+        &api::TreeReadOptions::default(),
     )
     .unwrap();
     let options = {

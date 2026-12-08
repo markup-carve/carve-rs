@@ -28,7 +28,7 @@ fn columns() -> Value {
 }
 
 fn entries(tree: &Value) -> Vec<String> {
-    let tree = api::decode_tree(&tree.to_string()).expect("tree");
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).expect("tree");
     Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .expect("written")

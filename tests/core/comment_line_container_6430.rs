@@ -28,7 +28,7 @@ fn typed() -> Value {
 
 fn written(children: &[Value]) -> (String, Vec<String>) {
     let tree = json!({"type": "document", "astVersion": "3.0", "children": children});
-    let tree = api::decode_tree(&tree.to_string()).unwrap();
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
     let w = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

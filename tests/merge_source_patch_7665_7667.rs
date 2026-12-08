@@ -5,7 +5,13 @@ fn tree(source: &str) -> api::Tree {
 }
 
 fn merged_source(base: &str, ours: &str, theirs: &str) -> String {
-    let result = api::merge_tree(&tree(base), &tree(ours), &tree(theirs)).expect("merge call");
+    let result = api::merge_tree(
+        &tree(base),
+        &tree(ours),
+        &tree(theirs),
+        &api::TreeReadOptions::default(),
+    )
+    .expect("merge call");
     let MergeResult::Merged(tree) = result else {
         panic!("expected merged: {result:?}")
     };
@@ -33,7 +39,13 @@ fn merge_independent_nodes_and_conflicting_text() {
         ),
         "= New\n\nSee [docs](/b).\n"
     );
-    let result = api::merge_tree(&tree("a\n"), &tree("b\n"), &tree("c\n")).unwrap();
+    let result = api::merge_tree(
+        &tree("a\n"),
+        &tree("b\n"),
+        &tree("c\n"),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
     assert!(matches!(result, MergeResult::Conflicted(conflicts)
         if conflicts.iter().any(|c| c.reason == MergeConflictReason::BothChanged)));
 }
@@ -42,7 +54,12 @@ fn merge_independent_nodes_and_conflicting_text() {
 fn source_patch_is_bound_to_source_and_keeps_other_lines() {
     let source = b"a\n\nb\n";
     let snapshot = api::SourceSnapshot::parse(source, &Options::default()).unwrap();
-    let result = api::create_source_patch(&snapshot, &tree("A\n\nB\n")).unwrap();
+    let result = api::create_source_patch(
+        &snapshot,
+        &tree("A\n\nB\n"),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
     let SourcePatchResult::Ready { patch, .. } = result else {
         panic!("not ready: {result:?}")
     };
@@ -70,25 +87,19 @@ fn source_patch_refuses_bad_version_and_utf8_split() {
         edits: vec![],
     };
     assert_eq!(
-        api::apply_source_patch_text(source, &patch)
-            .unwrap_err()
-            .path(),
+        api::apply_source_patch(source, &patch).unwrap_err().path(),
         Some("/version")
     );
     patch.version = 2;
     patch.source_fingerprint.clear();
     assert_eq!(
-        api::apply_source_patch_text(source, &patch)
-            .unwrap_err()
-            .path(),
+        api::apply_source_patch(source, &patch).unwrap_err().path(),
         Some("/sourceFingerprint")
     );
     patch.source_fingerprint = api::source_fingerprint(source.as_bytes());
     patch.target_tree_fingerprint.clear();
     assert_eq!(
-        api::apply_source_patch_text(source, &patch)
-            .unwrap_err()
-            .path(),
+        api::apply_source_patch(source, &patch).unwrap_err().path(),
         Some("/targetTreeFingerprint")
     );
     patch.target_tree_fingerprint = api::tree_fingerprint(&tree("b\n"));
@@ -98,9 +109,7 @@ fn source_patch_refuses_bad_version_and_utf8_split() {
         replacement: "a".into(),
     });
     assert_eq!(
-        api::apply_source_patch_text(source, &patch)
-            .unwrap_err()
-            .path(),
+        api::apply_source_patch(source, &patch).unwrap_err().path(),
         Some("/edits/0/startByte")
     );
 }
@@ -115,7 +124,8 @@ fn source_snapshot_checks_layout_and_readback_ignores_host_identity() {
     no_positions.positions = false;
     let target = with_second_paragraph_id(&api::parse("A\n\nb\n", &no_positions).unwrap());
     let expected_fingerprint = api::tree_fingerprint(&target);
-    let result = api::create_source_patch(&snapshot, &target).unwrap();
+    let result =
+        api::create_source_patch(&snapshot, &target, &api::TreeReadOptions::default()).unwrap();
     let SourcePatchResult::Ready { patch, .. } = result else {
         panic!("{result:?}")
     };
@@ -146,7 +156,7 @@ fn with_paragraph_id(tree: &api::Tree, index: usize, id: &str) -> api::Tree {
         &api::JsonPatch::from(vec![
             serde_json::json!({"op":"add","path":format!("/children/{index}/id"),"value":id}),
         ]),
-        None,
+        &api::PatchOptions::default(),
     )
     .unwrap()
 }
@@ -156,7 +166,7 @@ fn merge_moves_by_host_id_and_refuses_ambiguous_duplicates() {
     let base = with_paragraph_id(&tree("a\n\nb\n"), 1, "n");
     let ours = with_paragraph_id(&tree("b\n\na\n"), 0, "n");
     let theirs = with_paragraph_id(&tree("a\n\nb changed\n"), 1, "n");
-    let merged = api::merge_tree(&base, &ours, &theirs).unwrap();
+    let merged = api::merge_tree(&base, &ours, &theirs, &api::TreeReadOptions::default()).unwrap();
     let MergeResult::Merged(merged_tree) = merged else {
         panic!("{merged:?}")
     };
@@ -167,15 +177,26 @@ fn merge_moves_by_host_id_and_refuses_ambiguous_duplicates() {
         "b changed\n\na\n"
     );
 
-    let duplicate =
-        api::merge_tree(&tree("a\n\na\n"), &tree("b\n\na\n"), &tree("a\n\nc\n")).unwrap();
+    let duplicate = api::merge_tree(
+        &tree("a\n\na\n"),
+        &tree("b\n\na\n"),
+        &tree("a\n\nc\n"),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
     assert!(matches!(duplicate, MergeResult::Conflicted(conflicts)
         if conflicts.iter().any(|c| c.reason == MergeConflictReason::ConcurrentSequenceEdit)));
 }
 
 #[test]
 fn merge_conflicts_locate_surviving_nodes_in_each_revision() {
-    let result = api::merge_tree(&tree("a\n"), &tree("b\n"), &tree("c\n")).unwrap();
+    let result = api::merge_tree(
+        &tree("a\n"),
+        &tree("b\n"),
+        &tree("c\n"),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
     let MergeResult::Conflicted(conflicts) = result else {
         panic!("expected a conflicting text edit")
     };
@@ -187,7 +208,7 @@ fn merge_conflicts_locate_surviving_nodes_in_each_revision() {
     let base = with_paragraph_id(&tree("a\n\nb\n"), 1, "n");
     let ours = with_paragraph_id(&tree("bX\n\na\n"), 0, "n");
     let theirs = with_paragraph_id(&tree("a\n\nbY\n"), 1, "n");
-    let result = api::merge_tree(&base, &ours, &theirs).unwrap();
+    let result = api::merge_tree(&base, &ours, &theirs, &api::TreeReadOptions::default()).unwrap();
     let MergeResult::Conflicted(conflicts) = result else {
         panic!("expected a conflicting moved-node edit")
     };
@@ -201,11 +222,22 @@ fn merge_conflicts_locate_surviving_nodes_in_each_revision() {
 fn merge_new_identity_collision_and_delete_edit() {
     let ours = with_paragraph_id(&tree("a\n\nb\n"), 1, "n");
     let theirs = with_paragraph_id(&tree("a\n\nc\n"), 1, "n");
-    let collision = api::merge_tree(&tree("a\n"), &ours, &theirs).unwrap();
+    let collision = api::merge_tree(
+        &tree("a\n"),
+        &ours,
+        &theirs,
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
     assert!(matches!(collision, MergeResult::Conflicted(conflicts)
         if conflicts.iter().any(|c| c.reason == MergeConflictReason::IdentityCollision)));
-    let deleted =
-        api::merge_tree(&tree("a\n\nb\n"), &tree("a\n"), &tree("a\n\nb changed\n")).unwrap();
+    let deleted = api::merge_tree(
+        &tree("a\n\nb\n"),
+        &tree("a\n"),
+        &tree("a\n\nb changed\n"),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
     assert!(matches!(deleted, MergeResult::Conflicted(conflicts)
         if conflicts.iter().any(|c| c.reason == MergeConflictReason::DeleteEdit
             && c.path == "/children/1")));
@@ -213,7 +245,13 @@ fn merge_new_identity_collision_and_delete_edit() {
 
 #[test]
 fn merge_move_against_delete_conflicts() {
-    let result = api::merge_tree(&tree("a\n\nb\n"), &tree("b\n\na\n"), &tree("a\n")).unwrap();
+    let result = api::merge_tree(
+        &tree("a\n\nb\n"),
+        &tree("b\n\na\n"),
+        &tree("a\n"),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
     assert!(matches!(result, MergeResult::Conflicted(conflicts)
         if conflicts.iter().any(|c| c.reason == MergeConflictReason::DeleteEdit
             && c.path == "/children/1")));
@@ -225,6 +263,7 @@ fn merge_reordered_delete_against_edit_conflicts() {
         &tree("a\n\nb\n\nc\n"),
         &tree("c\n\na\n"),
         &tree("a\n\nb edited\n\nc\n"),
+        &api::TreeReadOptions::default(),
     )
     .unwrap();
     assert!(matches!(result, MergeResult::Conflicted(conflicts)
@@ -238,6 +277,7 @@ fn merge_refuses_ambiguous_edit_and_insert_across_a_deletion() {
         &tree("a\n\nb\n\nc\n"),
         &tree("a\n\nc\n"),
         &tree("a\n\nbX\n\nx\n\nc\n"),
+        &api::TreeReadOptions::default(),
     )
     .unwrap();
     assert!(matches!(result, MergeResult::Conflicted(conflicts)
@@ -253,7 +293,7 @@ fn merge_conflicting_optional_field_additions_are_both_changed() {
         &api::JsonPatch::from(vec![
             serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"ours"}}),
         ]),
-        None,
+        &api::PatchOptions::default(),
     )
     .unwrap();
     let theirs = api::apply_patch(
@@ -261,10 +301,10 @@ fn merge_conflicting_optional_field_additions_are_both_changed() {
         &api::JsonPatch::from(vec![
             serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"theirs"}}),
         ]),
-        None,
+        &api::PatchOptions::default(),
     )
     .unwrap();
-    let result = api::merge_tree(&base, &ours, &theirs).unwrap();
+    let result = api::merge_tree(&base, &ours, &theirs, &api::TreeReadOptions::default()).unwrap();
     assert!(matches!(result, MergeResult::Conflicted(conflicts)
         if conflicts.iter().any(|c| c.reason == MergeConflictReason::BothChanged
             && c.path == "/children/0/attrs")));
@@ -294,7 +334,13 @@ fn merge_untouched_duplicate_siblings_allow_other_independent_edits() {
 fn merge_identity_collision_across_gaps_has_specific_reason() {
     let ours = with_paragraph_id(&tree("b\n\na\n"), 0, "n");
     let theirs = with_paragraph_id(&tree("a\n\nc\n"), 1, "n");
-    let result = api::merge_tree(&tree("a\n"), &ours, &theirs).unwrap();
+    let result = api::merge_tree(
+        &tree("a\n"),
+        &ours,
+        &theirs,
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
     assert!(matches!(result, MergeResult::Conflicted(conflicts)
         if conflicts.iter().any(|c| c.reason == MergeConflictReason::IdentityCollision)));
 }
@@ -304,7 +350,7 @@ fn merge_identity_collision_across_independent_node_edits_is_typed() {
     let base = tree("a\n\nb\n");
     let ours = with_paragraph_id(&base, 0, "shared");
     let theirs = with_paragraph_id(&base, 1, "shared");
-    let result = api::merge_tree(&base, &ours, &theirs).unwrap();
+    let result = api::merge_tree(&base, &ours, &theirs, &api::TreeReadOptions::default()).unwrap();
     assert!(matches!(result, MergeResult::Conflicted(conflicts)
         if conflicts.iter().any(|conflict| conflict.reason == MergeConflictReason::IdentityCollision)));
 }
@@ -314,7 +360,7 @@ fn merge_shared_gap_identity_once_alongside_other_insertions() {
     let base = tree("a\n");
     let ours = with_paragraph_id(&tree("a\n\nb\n\nc\n"), 1, "shared");
     let theirs = with_paragraph_id(&tree("a\n\nb\n\nd\n"), 1, "shared");
-    let merged = api::merge_tree(&base, &ours, &theirs).unwrap();
+    let merged = api::merge_tree(&base, &ours, &theirs, &api::TreeReadOptions::default()).unwrap();
     let MergeResult::Merged(merged_tree) = merged else {
         panic!("expected compatible gap insertions: {merged:?}")
     };
@@ -327,7 +373,7 @@ fn merge_shared_gap_identity_once_alongside_other_insertions() {
 
     let ours = with_paragraph_id(&tree("a\n\nb\n"), 1, "shared");
     let theirs = with_paragraph_id(&tree("a\n\nc\n\nb\n"), 2, "shared");
-    let merged = api::merge_tree(&base, &ours, &theirs).unwrap();
+    let merged = api::merge_tree(&base, &ours, &theirs, &api::TreeReadOptions::default()).unwrap();
     let MergeResult::Merged(merged_tree) = merged else {
         panic!("expected their insertion before shared identity: {merged:?}")
     };
@@ -346,8 +392,9 @@ fn merge_preserves_opaque_extension_data_named_like_geometry() {
         "children":[{"type":"paragraph","data":{"ex.opaque":{
             "pos":"kept","segments":[1,2],"srcByteLength":7}},
             "children":[{"type":"text","value":"a"}]}]});
-    let source = api::decode_tree(&value.to_string()).unwrap();
-    let result = api::merge_tree(&source, &source, &source).unwrap();
+    let source = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap();
+    let result =
+        api::merge_tree(&source, &source, &source, &api::TreeReadOptions::default()).unwrap();
     let MergeResult::Merged(tree) = result else {
         panic!("{result:?}")
     };
@@ -360,7 +407,13 @@ fn merge_preserves_opaque_extension_data_named_like_geometry() {
 
 #[test]
 fn merge_soft_break_removal_with_later_text_change() {
-    let result = api::merge_tree(&tree("a\nb\n"), &tree("ab\n"), &tree("a\nc\n")).unwrap();
+    let result = api::merge_tree(
+        &tree("a\nb\n"),
+        &tree("ab\n"),
+        &tree("a\nc\n"),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
     let MergeResult::Merged(tree) = result else {
         panic!("{result:?}")
     };
@@ -383,7 +436,9 @@ fn source_patch_preserves_unedited_crlf_and_bom() {
     ] {
         let snapshot = api::SourceSnapshot::parse(source, &Options::default()).unwrap();
         let target_tree = api::parse(target, &Options::default()).unwrap();
-        let result = api::create_source_patch(&snapshot, &target_tree).unwrap();
+        let result =
+            api::create_source_patch(&snapshot, &target_tree, &api::TreeReadOptions::default())
+                .unwrap();
         let SourcePatchResult::Ready { patch, .. } = result else {
             panic!("{result:?}")
         };
@@ -409,14 +464,13 @@ fn source_patch_preserves_unedited_blocks_and_table_rows() {
     for (source, target) in pairs {
         let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
         let target_tree = api::parse(target, &Options::default()).unwrap();
-        let result = api::create_source_patch(&snapshot, &target_tree).unwrap();
+        let result =
+            api::create_source_patch(&snapshot, &target_tree, &api::TreeReadOptions::default())
+                .unwrap();
         let SourcePatchResult::Ready { patch, .. } = result else {
             panic!("{result:?}")
         };
-        assert_eq!(
-            api::apply_source_patch_text(source, &patch).unwrap(),
-            target
-        );
+        assert_eq!(api::apply_source_patch(source, &patch).unwrap(), target);
     }
 }
 
@@ -429,7 +483,7 @@ fn format_source_patch_fingerprints_the_enabled_extension_tree() {
     let SourcePatchResult::Ready { patch, .. } = result else {
         panic!("tabs formatter patch: {result:?}")
     };
-    let formatted = api::apply_source_patch_text(source, &patch).unwrap();
+    let formatted = api::apply_source_patch(source, &patch).unwrap();
     let mut host = api::Carve::default();
     host.enable_standard("carve.tabs", false).unwrap();
     let tree = host.parse(formatted.as_str(), &Options::default()).unwrap();
@@ -440,11 +494,12 @@ fn format_source_patch_fingerprints_the_enabled_extension_tree() {
 fn source_patch_inserts_into_an_empty_document() {
     let snapshot = api::SourceSnapshot::parse(b"", &Options::default()).unwrap();
     let target = api::parse("a\n", &Options::default()).unwrap();
-    let result = api::create_source_patch(&snapshot, &target).unwrap();
+    let result =
+        api::create_source_patch(&snapshot, &target, &api::TreeReadOptions::default()).unwrap();
     let SourcePatchResult::Ready { patch, .. } = result else {
         panic!("empty source insertion: {result:?}")
     };
-    assert_eq!(api::apply_source_patch_text("", &patch).unwrap(), "a\n");
+    assert_eq!(api::apply_source_patch("", &patch).unwrap(), "a\n");
 }
 
 #[test]
@@ -452,14 +507,12 @@ fn source_patch_inserts_a_root_block_without_rewriting_its_neighbor() {
     let source = "a\n";
     let target = tree("a\n\nb\n");
     let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
-    let result = api::create_source_patch(&snapshot, &target).unwrap();
+    let result =
+        api::create_source_patch(&snapshot, &target, &api::TreeReadOptions::default()).unwrap();
     let SourcePatchResult::Ready { patch, .. } = result else {
         panic!("{result:?}")
     };
-    assert_eq!(
-        api::apply_source_patch_text(source, &patch).unwrap(),
-        "a\n\nb\n"
-    );
+    assert_eq!(api::apply_source_patch(source, &patch).unwrap(), "a\n\nb\n");
     assert_eq!(patch.edits.len(), 1);
     assert_eq!(patch.edits[0].start_byte, source.len());
 }
@@ -470,14 +523,13 @@ fn source_patch_keeps_authored_marker_inside_changed_container() {
     let target = "* new\n";
     let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
     let target_tree = api::parse(target, &Options::default()).unwrap();
-    let result = api::create_source_patch(&snapshot, &target_tree).unwrap();
+    let result =
+        api::create_source_patch(&snapshot, &target_tree, &api::TreeReadOptions::default())
+            .unwrap();
     let SourcePatchResult::Ready { patch, .. } = result else {
         panic!("{result:?}")
     };
-    assert_eq!(
-        api::apply_source_patch_text(source, &patch).unwrap(),
-        target
-    );
+    assert_eq!(api::apply_source_patch(source, &patch).unwrap(), target);
     assert!(patch.edits.iter().all(|edit| edit.start_byte > 0));
 }
 
@@ -492,14 +544,13 @@ fn source_patch_verifies_references_and_container_context() {
     ] {
         let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
         let target_tree = api::parse(target, &Options::default()).unwrap();
-        let result = api::create_source_patch(&snapshot, &target_tree).unwrap();
+        let result =
+            api::create_source_patch(&snapshot, &target_tree, &api::TreeReadOptions::default())
+                .unwrap();
         let SourcePatchResult::Ready { patch, .. } = result else {
             panic!("{result:?}")
         };
-        assert_eq!(
-            api::apply_source_patch_text(source, &patch).unwrap(),
-            target
-        );
+        assert_eq!(api::apply_source_patch(source, &patch).unwrap(), target);
     }
 }
 
@@ -516,14 +567,15 @@ fn source_patch_escapes_literal_openers_or_refuses_unspellable_fields() {
             serde_json::json!({"op":"replace", "path":"/children/0/children/0/value",
             "value":"*literal*"}),
         ]),
-        None,
+        &api::PatchOptions::default(),
     )
     .unwrap();
-    let result = api::create_source_patch(&snapshot, &literal).unwrap();
+    let result =
+        api::create_source_patch(&snapshot, &literal, &api::TreeReadOptions::default()).unwrap();
     let SourcePatchResult::Ready { patch, .. } = result else {
         panic!("{result:?}")
     };
-    let applied = api::apply_source_patch_text(source, &patch).unwrap();
+    let applied = api::apply_source_patch(source, &patch).unwrap();
     assert!(applied.contains("\\*literal"), "{applied:?}");
 
     let unspellable = api::apply_patch(
@@ -531,10 +583,12 @@ fn source_patch_escapes_literal_openers_or_refuses_unspellable_fields() {
         &api::JsonPatch::from(vec![
             serde_json::json!({"op":"add", "path":"/children/0/children/0/lang", "value":"de"}),
         ]),
-        None,
+        &api::PatchOptions::default(),
     )
     .unwrap();
-    let result = api::create_source_patch(&snapshot, &unspellable).unwrap();
+    let result =
+        api::create_source_patch(&snapshot, &unspellable, &api::TreeReadOptions::default())
+            .unwrap();
     assert!(
         matches!(result, SourcePatchResult::Unresolved { diagnostics }
         if diagnostics.iter().any(|d| d.code == "field-unspellable"

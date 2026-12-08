@@ -202,7 +202,9 @@ fn collect_fix_candidates(
     source: &str,
     options: &LintOptions,
 ) -> Result<CollectedFixes, i32> {
-    let entries = api::lint(source.as_bytes(), options).map_err(api_fail)?;
+    let entries = api::lint(source.as_bytes(), options)
+        .map_err(api_fail)?
+        .diagnostics;
     let mut candidates = FixCandidates::new();
     let mut order = Vec::new();
     let mut headings = BTreeSet::new();

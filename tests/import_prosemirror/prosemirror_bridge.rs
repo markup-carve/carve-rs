@@ -73,7 +73,7 @@ fn first_diff(left: &Value, right: &Value, path: &str) -> Option<String> {
 }
 
 fn tree_of(value: &Value) -> api::Tree {
-    api::decode_tree(&value.to_string()).expect("tree")
+    api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).expect("tree")
 }
 
 fn parse(source: &str) -> api::Tree {

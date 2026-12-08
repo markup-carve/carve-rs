@@ -385,7 +385,7 @@ fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
 
 fn lint_call(req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let bytes = source(req)?;
-    Ok(json!({ "diagnostics": entries(&super::lint(input(&bytes), &opts.lint)?) }))
+    Ok(json!({ "diagnostics": entries(&super::lint(input(&bytes), &opts.lint)?.diagnostics) }))
 }
 
 fn format_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
@@ -404,7 +404,7 @@ fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
             .and_then(Value::as_str)
             .ok_or_else(|| Error::option("json", "decodeTree takes json text"))?;
         return Ok(
-            json!({ "tree": tree_value(&super::decode_tree_with(text, super::TreeReadOptions {
+            json!({ "tree": tree_value(&super::decode_tree(text, &super::TreeReadOptions {
             annotations: req.get("annotations"),
             ..super::TreeReadOptions::default()
         })?) }),
@@ -414,9 +414,9 @@ fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
     tree.set_file(req.get("file").and_then(Value::as_str).map(str::to_string));
     Ok(match name {
         "validateTree" => {
-            super::validate_tree_with(
+            super::validate_tree(
                 &tree,
-                super::TreeReadOptions {
+                &super::TreeReadOptions {
                     annotations: req.get("annotations"),
                     ..super::TreeReadOptions::default()
                 },
@@ -764,16 +764,15 @@ fn reversible_patch_call(name: &str, req: &Value) -> Result<Value, Error> {
         let b = req.get("b").ok_or_else(|| Error::option("b", "required"))?;
         Ok((Tree::from_value(a)?, Tree::from_value(b)?))
     };
+    let read = super::TreeReadOptions::default();
     match name {
         "createReversibleTreePatch" => {
             let (a, b) = pair()?;
-            Ok(
-                json!({"patch": super::create_reversible_tree_patch(&a, &b, super::TreeReadOptions::default())?}),
-            )
+            Ok(json!({"patch": super::create_reversible_tree_patch(&a, &b, &read)?}))
         }
         "summarizeTreeChanges" => {
             let (a, b) = pair()?;
-            Ok(json!({"changes": super::summarize_tree_changes(&a, &b)?}))
+            Ok(json!({"changes": super::summarize_tree_changes(&a, &b, &read)?}))
         }
         _ => reversible::apply(req),
     }
@@ -790,7 +789,7 @@ fn apply_patch_call(req: &Value) -> Result<Value, Error> {
     let patched = super::patch::apply_operations(
         &tree(req)?,
         super::patch::operations(req.get("patch"))?,
-        super::PatchOptions {
+        &super::PatchOptions {
             fingerprint,
             ..super::PatchOptions::default()
         },
@@ -852,7 +851,10 @@ fn migrate_call(req: &Value) -> Result<Value, Error> {
                 .to_string(),
         ),
     };
-    let migrated = super::migrate_tree(tree, &super::MigrateOptions { source })?;
+    let json = tree
+        .as_str()
+        .map_or_else(|| tree.to_string(), str::to_owned);
+    let migrated = super::migrate_tree(&json, &super::MigrateOptions { source })?;
     let mut out = json!({
         "tree": tree_value(&migrated.tree),
         "diagnostics": entries(&migrated.diagnostics),
@@ -861,7 +863,8 @@ fn migrate_call(req: &Value) -> Result<Value, Error> {
     if let Some(envelope) = migrated.envelope
         && let Some(m) = out.as_object_mut()
     {
-        m.insert("envelope".into(), super::writer::tree_value(&envelope)?);
+        let envelope = super::writer::tree_value(envelope.json())?;
+        m.insert("envelope".into(), envelope);
     }
     Ok(out)
 }

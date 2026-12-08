@@ -40,6 +40,7 @@ fn code_payload_fence_lookalikes_do_not_end_the_fence_7104() {
 fn tab_indented_backticks_stay_in_code_payload_7104() {
     let tree = api::decode_tree(
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"code_block","value":"a\n\t```\n\n\n\nb\n"}]}"#,
+&api::TreeReadOptions::default(),
     )
     .unwrap();
     let output = export::to_markdown(&tree, &ExportOptions::default())
@@ -104,6 +105,7 @@ fn lone_underscores_are_bare_7072() {
 fn adjacent_text_nodes_do_not_pair_bare_underscores_7072() {
     let tree = api::decode_tree(
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a _"},{"type":"text","value":"b_"}]}]}"#,
+&api::TreeReadOptions::default(),
     )
     .unwrap();
     assert_eq!(
@@ -123,6 +125,7 @@ fn literal_underscores_do_not_pair_across_a_deletion_7072() {
 fn literal_underscores_do_not_pair_through_a_span_7072() {
     let tree = api::decode_tree(
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"_a"},{"type":"span","children":[{"type":"text","value":"b_"}]}]}]}"#,
+&api::TreeReadOptions::default(),
     )
     .unwrap();
     assert_eq!(
@@ -161,6 +164,7 @@ fn tilde_fence_separates_a_tilde_language_7112() {
     // Port of carve-js 0.1.17 test/markdown-fence-info-backticks.test.ts.
     let tree = api::decode_tree(
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"code_block","syntax":"~x","title":[{"type":"text","value":"a`b"}],"value":"body\n"},{"type":"paragraph","children":[{"type":"text","value":"after"}]}]}"#,
+&api::TreeReadOptions::default(),
     )
     .unwrap();
     assert_eq!(
@@ -393,7 +397,7 @@ fn cli_loss_report_counts_capped_include_causes_5021() {
 fn unspellable_inline_drops_its_attributes_7083() {
     // Port of carve-grammars v0.1.24 tests/interchange-nodes-test.js.
     let source = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"small_caps","attrs":{"id":"agency","classes":["org"]},"children":[{"type":"text","value":"nasa"}]}]}]}"#;
-    let tree = api::decode_tree(source).unwrap();
+    let tree = api::decode_tree(source, &api::TreeReadOptions::default()).unwrap();
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
@@ -406,7 +410,7 @@ fn unspellable_inline_drops_its_attributes_7083() {
 fn nested_unspellable_inline_and_ruby_drop_only_their_own_attributes_7083() {
     // Additional shapes from carve-grammars v0.1.24 tests/interchange-nodes-test.js.
     let nested = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"span","attrs":{"id":"outer"},"children":[{"type":"small_caps","attrs":{"id":"inner"},"children":[{"type":"text","value":"word"}]}]}]}]}"#;
-    let tree = api::decode_tree(nested).unwrap();
+    let tree = api::decode_tree(nested, &api::TreeReadOptions::default()).unwrap();
     assert_eq!(
         Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
@@ -416,7 +420,7 @@ fn nested_unspellable_inline_and_ruby_drop_only_their_own_attributes_7083() {
     );
 
     let ruby = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"ruby","attrs":{"classes":["furigana"]},"pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"a"}],"annotation":[{"type":"text","value":"b"}]}]}]}]}"#;
-    let tree = api::decode_tree(ruby).unwrap();
+    let tree = api::decode_tree(ruby, &api::TreeReadOptions::default()).unwrap();
     assert_eq!(
         Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
@@ -501,7 +505,7 @@ fn check_text_variants(i: usize, word: &str) {
 
     let tree = api::decode_tree(&format!(
         r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"code_block","value":"{word}\n\t```\n\n\n\nend\n"}}]}}"#
-    ))
+    ), &api::TreeReadOptions::default())
     .unwrap();
     let output = export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
@@ -528,7 +532,7 @@ fn check_text_variants(i: usize, word: &str) {
     let source = format!(
         r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{{"type":"text","value":"{word} _"}},{{"type":"text","value":"b_"}}]}}]}}"#
     );
-    let tree = api::decode_tree(&source).unwrap();
+    let tree = api::decode_tree(&source, &api::TreeReadOptions::default()).unwrap();
     assert_eq!(
         export::to_markdown(&tree, &ExportOptions::default())
             .unwrap()
@@ -619,7 +623,7 @@ fn check_structure_variants(i: usize, word: &str, include_opts: &Options) {
     let source = format!(
         r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"code_block","syntax":"~{word}","title":[{{"type":"text","value":"a`b"}}],"value":"body\n"}}]}}"#
     );
-    let tree = api::decode_tree(&source).unwrap();
+    let tree = api::decode_tree(&source, &api::TreeReadOptions::default()).unwrap();
     assert_eq!(
         export::to_markdown(&tree, &ExportOptions::default())
             .unwrap()
@@ -631,7 +635,7 @@ fn check_structure_variants(i: usize, word: &str, include_opts: &Options) {
     let source = format!(
         r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{{"type":"small_caps","attrs":{{"id":"{word}"}},"children":[{{"type":"text","value":"nasa"}}]}}]}}]}}"#
     );
-    let tree = api::decode_tree(&source).unwrap();
+    let tree = api::decode_tree(&source, &api::TreeReadOptions::default()).unwrap();
     assert_eq!(
         Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())

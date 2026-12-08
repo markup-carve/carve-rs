@@ -11,7 +11,8 @@ fn migration_returns_the_full_result_through_its_only_name() {
             "type":"paragraph","children":[{"type":"math","value":"x","label":"1"}]
         }]
     }});
-    let result = api::migrate_tree(&old, &MigrateOptions::default()).expect("valid API result");
+    let result =
+        api::migrate_tree(&old.to_string(), &MigrateOptions::default()).expect("valid API result");
     assert!(result.envelope.is_some());
     assert_eq!(result.diagnostics[0].code, "migration-loss");
     assert!(api::encode_tree(&result.tree).contains("\"astVersion\":\"3.0\""));

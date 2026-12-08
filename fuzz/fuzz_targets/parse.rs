@@ -12,7 +12,8 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let json = api::encode_tree(&tree);
-    let back = api::decode_tree(&json).expect("an encoded tree decodes");
+    let back =
+        api::decode_tree(&json, &api::TreeReadOptions::default()).expect("an encoded tree decodes");
     assert_eq!(
         api::encode_tree(&back),
         json,

@@ -33,22 +33,22 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `renderWithDiagnostics` | `api::render_with_diagnostics`, `api::render_tree_with_diagnostics` return `Rendered { html, diagnostics, suppressed_diagnostics }` | available |
 | `format`, `formatWithDiagnostics` | `Carve::format`, `Carve::format_with_diagnostics` | available |
 | `write`, `writeWithDiagnostics` | `Carve::write`, `Carve::write_with_diagnostics`, `Carve::write_to(target, ...)` | `html`, `carve`, `markdown`, `plain` and `ansi` built in |
-| `lint` | `api::lint(input, &LintOptions) -> Result<Vec<Entry>, Error>` | available |
+| `lint` | `api::lint(input, &LintOptions) -> Result<Linted, Error>`; `Linted` carries `diagnostics` and `suppressed_diagnostics` (C2-T-024) | available |
 | `prepareLint` | `api::prepare_lint(input, &LintOptions) -> Result<PreparedLint, Error>`; pass `&PreparedLint` to `api::lint` | available |
 | `importDocument` | `api::import_document(input, &ImportOptions)`, `Carve::import_document` (format from `ImportOptions::from`, HTML by default) return `Imported { tree, source, diagnostics, suppressed_diagnostics }`; `ImportOptions::new(ImportFormat)` selects `Html`, `Markdown` (CommonMark), `Gfm`, `Djot` or `Bbcode`; `ImportOptions` carries `allow_losses`, `max_losses`, `max_nodes` and `max_depth`; `ImportOptions::preserve_heading_ids` (JSON `preserveHeadingIds`, Markdown and GFM only) keeps the anchors of a published page: one id per heading in document order, and each id the renderer would not generate becomes the heading's authored id (`{#legacy-hello}` above `= Hello World`). Another count is `Error::ImportInput` | available |
 | `includeDependencies` | `api::include_dependencies(&Tree)` | available |
 | `encodeTree`, `encodeEnvelope` | `api::encode_tree`, `api::encode_tree_with(&Tree, EncodeOptions)`, `api::encode_envelope` | available |
-| `decodeTree`, `validateTree` | `api::decode_tree_with(&str, TreeReadOptions)`, `api::validate_tree_with(&Tree, TreeReadOptions)`; pass registered declarations in `TreeReadOptions::extensions` for custom required extensions | available |
-| `migrateTree` | `api::migrate_tree(&Value, &MigrateOptions)` returns `Migrated { tree, envelope, diagnostics, layout: SourceLayout }` (C2-A-178 to C2-A-180) | available |
+| `decodeTree`, `validateTree` | `api::decode_tree(&str, &TreeReadOptions)`, `api::validate_tree(&Tree, &TreeReadOptions)`; pass registered declarations in `TreeReadOptions::extensions` for custom required extensions | available |
+| `migrateTree` | `api::migrate_tree(&str, &MigrateOptions)` returns `Migrated { tree, envelope, diagnostics, layout: SourceLayout }`; `envelope` is a `TreeEnvelope` for an input envelope (C2-A-178 to C2-A-180) | available |
 | `positionOf` | `api::position_of(input, offset) -> Result<Position, Error>` (C2-T-041) | available |
-| `diffTree`, `applyPatch` | `api::diff_tree(&Tree, &Tree) -> Result<JsonPatch, Error>`, `api::apply_patch(&Tree, &JsonPatch, PatchOptions) -> Result<Tree, Error>`; `PatchOptions::read.extensions` registers declarations for the result reader | available |
-| `createReversibleTreePatch`, `applyReversibleTreePatch`, `summarizeTreeChanges` | `api::create_reversible_tree_patch`, `api::apply_reversible_tree_patch`, `api::summarize_tree_changes` return an endpoint-bound serialized patch and typed changes (C2-T-070 to C2-T-073) | available |
+| `diffTree`, `applyPatch` | `api::diff_tree(&Tree, &Tree) -> Result<JsonPatch, Error>`, `api::apply_patch(&Tree, &JsonPatch, &PatchOptions) -> Result<Tree, Error>`; `PatchOptions::fingerprint` binds the input tree and `PatchOptions::read.extensions` registers declarations for the result reader | available |
+| `createReversibleTreePatch`, `applyReversibleTreePatch`, `summarizeTreeChanges` | `api::create_reversible_tree_patch`, `api::apply_reversible_tree_patch`, `api::summarize_tree_changes` take a trailing `&TreeReadOptions` and return an endpoint-bound serialized patch and typed changes (C2-T-070 to C2-T-073) | available |
 | `assessTablePreservation`, `renderWithTablePreservation` | `api::assess_table_preservation` returns a typed, bounded four-target matrix report; `api::render_with_table_preservation` accepts source text or a typed tree and returns output, renderer diagnostics, and that report | available |
-| `mergeTree` | `api::merge_tree(&Tree, &Tree, &Tree) -> Result<MergeResult, Error>`; `merge_tree_with` accepts tree reader declarations. `MergeResult` carries either a position-free tree or typed structural conflicts | available |
+| `mergeTree` | `api::merge_tree(&Tree, &Tree, &Tree, &TreeReadOptions) -> Result<MergeResult, Error>`. `MergeResult` carries either a position-free tree or typed structural conflicts | available |
 | `smartTypographyTree` | `api::smart_typography_tree(&Tree, TreeTypographyOptions) -> Result<Tree, Error>` returns a fresh tree whose prose text carries literal quotes, dashes and ellipses (C2-T-061). `TreeTypographyOptions::locale` picks the quote glyphs (English by default, matched as `carve.smartQuotes` matches it); `TreeTypographyOptions::extensions` registers declarations for the input check. Code, raw, math, autolinks, destinations, attributes and URL tokens in prose are unchanged | staged in the spec, available |
-| `createSourcePatch` | `SourceSnapshot::parse(source, &Options)` retains one source and layout; `api::create_source_patch(&SourceSnapshot, &Tree)` returns a verified `SourcePatchResult` | available |
-| `applySourcePatch` | `api::apply_source_patch(&[u8], &SourcePatch)` returns bytes; `apply_source_patch_text(&str, &SourcePatch)` returns text. Version 2 patches use SHA-256 and ordered UTF-8 byte edits | available |
-| `formatSourcePatch` | `api::format_source_patch(&[u8], &FormatOptions)` gives a patch whose application equals `Carve::format` output | available |
+| `createSourcePatch` | `SourceSnapshot::parse(source, &Options)` retains one source and layout; `api::create_source_patch(&SourceSnapshot, &Tree, &TreeReadOptions)` returns a verified `SourcePatchResult` | available |
+| `applySourcePatch` | `api::apply_source_patch(source, &SourcePatch)` returns `String` for text input and `Vec<u8>` for byte input (`SourceMedium`). Version 2 patches use SHA-256 and ordered UTF-8 byte edits | available |
+| `formatSourcePatch` | `api::format_source_patch(text_or_bytes, &FormatOptions)` gives a patch whose application equals `Carve::format` output | available |
 | `renderDiff` | `api::render_diff(&Tree, &Tree, &Options) -> Result<String, Error>`; `Carve::render_diff` uses registered host renderers | available |
 | `sourceFingerprint`, `treeFingerprint` | `api::source_fingerprint(&[u8])`, `api::tree_fingerprint(&Tree)`: `sha256:` and the hex SHA-256 of the source or of `encode_tree` | available |
 | `headingId` | `api::heading_id(text, HeadingIds) -> Option<String>`: the generated id without the duplicate suffix, `None` under `off` | available |
@@ -63,7 +63,7 @@ let opts = Options::default();
 let html = api::render("Hello *world*", &opts)?;
 let tree = api::parse("# Title", &opts)?;
 let json = api::encode_tree(&tree);
-let again = api::decode_tree(&json)?;
+let again = api::decode_tree(&json, &api::TreeReadOptions::default())?;
 assert_eq!(api::render_tree(&again, &opts)?, api::render("# Title", &opts)?);
 # Ok::<(), carve::api::Error>(())
 ```
@@ -282,7 +282,8 @@ let tree = api::decode_tree(r#"{"type":"document","astVersion":"3.0",
   "extensions":[{"name":"ex.note","version":"1","required":false,"slots":["body"]}],
   "children":[{"type":"block_extension","name":"ex.note","version":"1","children":[],
     "slots":{"body":[{"type":"paragraph","children":[{"type":"text","value":"Hi"}]}]},
-    "fallback":[{"type":"paragraph","children":[{"type":"text","value":"Hi"}]}]}]}"#)?;
+    "fallback":[{"type":"paragraph","children":[{"type":"text","value":"Hi"}]}]}]}"#,
+  &api::TreeReadOptions::default())?;
 assert_eq!(carve.render_tree(&tree, &Options::default())?, "<aside><p>Hi</p></aside>");
 # Ok::<(), carve::api::Error>(())
 ```

@@ -29,7 +29,7 @@ fn check_parity() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             continue;
         };
         let tree = api::parse(input, &Options::default())?;
-        let decoded = api::decode_tree(&api::encode_tree(&tree))?;
+        let decoded = api::decode_tree(&api::encode_tree(&tree), &api::TreeReadOptions::default())?;
         let options = WriteOptions::default();
         let direct = host.write_with_diagnostics(&tree, &options);
         let supplied = host.write_with_diagnostics(&decoded, &options);

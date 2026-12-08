@@ -8,7 +8,13 @@ fn blocks(names: &str) -> String {
 
 fn merge(base: &str, ours: &str, theirs: &str) -> MergeResult {
     let parse = |source: &str| api::parse(source, &Options::default()).unwrap();
-    api::merge_tree(&parse(base), &parse(ours), &parse(theirs)).unwrap()
+    api::merge_tree(
+        &parse(base),
+        &parse(ours),
+        &parse(theirs),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap()
 }
 
 fn conflict_paths(result: MergeResult) -> Vec<String> {

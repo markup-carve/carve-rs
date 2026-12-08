@@ -12,7 +12,11 @@ use std::sync::Arc;
 
 fn same_as_reader(input: &str, opts: &Options) {
     let tree = api::parse(input, opts).unwrap();
-    let read = api::decode_tree(&carve::tree_json(input, opts)).unwrap();
+    let read = api::decode_tree(
+        &carve::tree_json(input, opts),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
     // C2-A-162 excludes srcByteLength from tree equality. The JSON reader
     // also caps the field for an untrusted wire tree (C2-H-201).
     let mut parsed = tree.document().clone();
@@ -81,7 +85,8 @@ fn an_expanded_include_gives_the_reader_tree() {
 fn malformed_bytes_give_the_reader_tree() {
     let bytes: &[u8] = b"a\xffb *c*\n\n- \xfe";
     let tree = api::parse(bytes, &Options::default()).unwrap();
-    let read = api::decode_tree(&api::encode_tree(&tree)).unwrap();
+    let read =
+        api::decode_tree(&api::encode_tree(&tree), &api::TreeReadOptions::default()).unwrap();
     assert_eq!(tree.document(), read.document());
 }
 

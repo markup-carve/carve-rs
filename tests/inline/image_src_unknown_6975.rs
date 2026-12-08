@@ -58,6 +58,7 @@ fn neither_alt_nor_src_reports_both() {
 fn the_writer_writes_an_empty_destination_for_a_supplied_tree() {
     let tree = api::decode_tree(
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a "},{"type":"image","alt":"A","tooltip":"T"},{"type":"text","value":" b"}]}]}"#,
+&api::TreeReadOptions::default(),
     )
     .unwrap();
     let written = api::Carve::new()

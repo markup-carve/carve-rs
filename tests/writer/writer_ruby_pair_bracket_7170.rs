@@ -10,7 +10,7 @@ fn doc(inlines: &str) -> Value {
 }
 
 fn write(tree: &Value) -> (String, Vec<String>) {
-    let tree = api::decode_tree(&tree.to_string()).unwrap();
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
     let w = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

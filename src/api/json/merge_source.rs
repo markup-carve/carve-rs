@@ -12,7 +12,7 @@ pub(super) fn call(
 ) -> Result<Value, Error> {
     match name {
         "mergeTree" => merge_tree(host, req, options),
-        "createSourcePatch" => create_source_patch(req, options),
+        "createSourcePatch" => create_source_patch(host, req, options),
         "applySourcePatch" => apply_source_patch(req),
         "formatSourcePatch" => format_source_patch(req, options),
         _ => Err(Error::option("call", "unknown merge or source patch call")),
@@ -25,17 +25,21 @@ fn tree_at(req: &Value, key: &str) -> Result<Tree, Error> {
         .and_then(Tree::from_value)
 }
 
-fn merge_tree(host: &Carve, req: &Value, options: &CallOptions) -> Result<Value, Error> {
-    let declarations: Vec<_> = options
+fn declarations(host: &Carve, options: &CallOptions) -> Vec<api::ExtensionDeclaration> {
+    options
         .extensions
         .iter()
         .filter_map(|name| host.extensions.declaration(name))
-        .collect();
-    let result = api::merge_tree_with(
+        .collect()
+}
+
+fn merge_tree(host: &Carve, req: &Value, options: &CallOptions) -> Result<Value, Error> {
+    let declarations = declarations(host, options);
+    let result = api::merge_tree(
         &tree_at(req, "base")?,
         &tree_at(req, "ours")?,
         &tree_at(req, "theirs")?,
-        api::TreeReadOptions {
+        &api::TreeReadOptions {
             extensions: &declarations,
             ..Default::default()
         },
@@ -50,7 +54,7 @@ fn merge_tree(host: &Carve, req: &Value, options: &CallOptions) -> Result<Value,
     })
 }
 
-fn create_source_patch(req: &Value, options: &CallOptions) -> Result<Value, Error> {
+fn create_source_patch(host: &Carve, req: &Value, options: &CallOptions) -> Result<Value, Error> {
     let raw = req
         .get("snapshot")
         .ok_or_else(|| Error::option("snapshot", "a source snapshot is required"))?;
@@ -68,7 +72,12 @@ fn create_source_patch(req: &Value, options: &CallOptions) -> Result<Value, Erro
     }
     let snapshot = api::SourceSnapshot::from_parts(bytes, parsed, &options.options)?;
     let target = tree_at(req, "targetTree")?;
-    let result = api::create_source_patch(&snapshot, &target)?;
+    let declarations = declarations(host, options);
+    let read = api::TreeReadOptions {
+        extensions: &declarations,
+        ..Default::default()
+    };
+    let result = api::create_source_patch(&snapshot, &target, &read)?;
     Ok(json!(result))
 }
 
@@ -79,7 +88,7 @@ fn apply_source_patch(req: &Value) -> Result<Value, Error> {
     let patch = api::read_source_patch(wire)?;
     match source(req)? {
         Source::Text(text) => Ok(json!({
-            "source": api::apply_source_patch_text(&text, &patch)?
+            "source": api::apply_source_patch(&text, &patch)?
         })),
         Source::Bytes(bytes) => Ok(json!({
             "sourceBytes": api::apply_source_patch(&bytes, &patch)?

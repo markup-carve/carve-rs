@@ -201,7 +201,7 @@ impl StandardExtensions {
     }
 
     fn decode_tree(&self, input: &str) -> Result<api::Tree, i32> {
-        let tree = api::decode_tree(input).map_err(api_fail)?;
+        let tree = api::decode_tree(input, &api::TreeReadOptions::default()).map_err(api_fail)?;
         let header: RequiredExtensions =
             serde_json::from_str(input).map_err(|e| fail("ast-json-invalid", e))?;
         let mut headers = vec![(&header, "")];
@@ -594,7 +594,7 @@ fn flatten_file(
     let mut expanded: Value = serde_json::from_str(&api::encode_tree(&parsed.tree))
         .map_err(|e| fail("ast-json-invalid", e))?;
     expand_include_nodes(&mut expanded);
-    let flat_tree = api::decode_tree(&expanded.to_string()).map_err(api_fail)?;
+    let flat_tree = api::decode_tree(&expanded.to_string(), &api::TreeReadOptions::default()).map_err(api_fail)?;
     let flattened = host
         .write(&flat_tree, &WriteOptions::default())
         .map_err(api_fail)?;
@@ -631,9 +631,10 @@ fn lint_file(
             counts: Vec::new(),
         }
     };
-    let (entries, suppressed) =
-        api::lint_with_suppressed(source.as_slice(), &lint_opts).map_err(api_fail)?;
-    let entries: Vec<Entry> = entries
+    let linted = api::lint(source.as_slice(), &lint_opts).map_err(api_fail)?;
+    let suppressed = linted.suppressed_diagnostics;
+    let entries: Vec<Entry> = linted
+        .diagnostics
         .into_iter()
         .filter(|e| !ignored_lint_entry(args, path, e))
         .collect();

@@ -117,7 +117,7 @@ fn cell_tree(blocks: &Value) -> api::Tree {
         .find(|section| section["type"] == "table_body")
         .unwrap();
     body["children"][0]["children"][0]["children"] = blocks.clone();
-    api::decode_tree(&tree.to_string()).unwrap()
+    api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap()
 }
 
 fn cell_markdown(blocks: &Value) -> String {

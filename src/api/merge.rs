@@ -76,29 +76,21 @@ impl MergeResult {
     }
 }
 
-/// Merges three valid trees with default tree reader settings.
+/// `mergeTree`: merges two revisions of a common tree (C2-T-044); `read`
+/// carries the extension declarations of the three inputs and the result.
 ///
 /// # Errors
 ///
 /// A refused input tree returns `CarveTreeError`; an internally inconsistent
 /// state returns `CarveMergeError`.
-pub fn merge_tree(base: &Tree, ours: &Tree, theirs: &Tree) -> Result<MergeResult, Error> {
-    merge_tree_with(base, ours, theirs, TreeReadOptions::default())
-}
-
-/// Merges three valid trees with extension declarations.
-///
-/// # Errors
-///
-/// As [`merge_tree`].
-pub fn merge_tree_with(
+pub fn merge_tree(
     base: &Tree,
     ours: &Tree,
     theirs: &Tree,
-    read: TreeReadOptions<'_>,
+    read: &TreeReadOptions<'_>,
 ) -> Result<MergeResult, Error> {
     for tree in [base, ours, theirs] {
-        super::validate_tree_with(tree, read)?;
+        super::validate_tree(tree, read)?;
     }
     let (base, ours, theirs) = (semantic(base)?, semantic(ours)?, semantic(theirs)?);
     let mut merger = Merger::default();
@@ -123,7 +115,7 @@ pub fn merge_tree_with(
             theirs_path: Some(String::new()),
         }]));
     }
-    match super::decode_tree_with(&result.to_string(), read) {
+    match super::decode_tree(&result.to_string(), read) {
         Ok(tree) => Ok(MergeResult::Merged(Box::new(tree))),
         Err(Error::Tree(reason)) => Ok(MergeResult::Conflicted(vec![MergeConflict {
             path: tree_error_path(&reason),

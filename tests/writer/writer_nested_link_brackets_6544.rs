@@ -97,7 +97,7 @@ fn nested_link_bracket_family_reads_back_without_losses() {
 
 #[test]
 fn a_supplied_nested_link_does_not_claim_an_unread_pair() {
-    let tree = carve::api::decode_tree(r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"link","href":"v","children":[{"type":"text","value":"["},{"type":"link","href":"u","children":[{"type":"text","value":"]"}]},{"type":"text","value":"["}]}]}]}"#).unwrap();
+    let tree = carve::api::decode_tree(r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"link","href":"v","children":[{"type":"text","value":"["},{"type":"link","href":"u","children":[{"type":"text","value":"]"}]},{"type":"text","value":"["}]}]}]}"#, &carve::api::TreeReadOptions::default()).unwrap();
     let carve = Carve::new();
     let written = carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
@@ -120,7 +120,8 @@ fn unrelated_sibling_repair_does_not_escape_link_brackets() {
         .as_array_mut()
         .unwrap()
         .push(serde_json::json!({"type": "text", "value": "*x*"}));
-    let tree = carve::api::decode_tree(&value.to_string()).unwrap();
+    let tree = carve::api::decode_tree(&value.to_string(), &carve::api::TreeReadOptions::default())
+        .unwrap();
     let result = carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

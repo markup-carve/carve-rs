@@ -29,7 +29,7 @@ fn first_block(carve: &Carve, source: &str) -> Value {
         .parse_with_diagnostics(source, &Options::default())
         .unwrap();
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    api::validate_tree(&parsed.tree).unwrap();
+    api::validate_tree(&parsed.tree, &api::TreeReadOptions::default()).unwrap();
     let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed.tree)).unwrap();
     without_positions(&mut tree);
     tree["children"][0].take()

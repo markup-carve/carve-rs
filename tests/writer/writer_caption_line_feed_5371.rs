@@ -10,7 +10,7 @@ fn lost_caption_paragraph_still_reports_its_text_line_feed() {
             {"type":"thematic_break"}
         ]}]}
     }]});
-    let tree = api::decode_tree(&input.to_string()).unwrap();
+    let tree = api::decode_tree(&input.to_string(), &api::TreeReadOptions::default()).unwrap();
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

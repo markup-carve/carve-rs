@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 
 fn written(document: &Value) -> (String, Vec<(String, String)>, bool) {
-    let tree = api::decode_tree(&document.to_string()).unwrap();
+    let tree = api::decode_tree(&document.to_string(), &api::TreeReadOptions::default()).unwrap();
     let writer = Carve::new();
     let result = writer
         .write_with_diagnostics(&tree, &WriteOptions::default())

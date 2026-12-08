@@ -14,7 +14,8 @@ fn shared_cases() -> Vec<Value> {
 }
 
 fn transform(tree: &Value, locale: &str) -> Value {
-    let tree = api::decode_tree(&tree.to_string()).expect("valid tree");
+    let tree =
+        api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).expect("valid tree");
     let mut options = TreeTypographyOptions::default();
     options.locale = Some(locale);
     let out = api::smart_typography_tree(&tree, options).expect("transform");
@@ -39,7 +40,8 @@ fn c2_t_061_shared_cases() {
     for case in shared_cases() {
         let name = case["name"].as_str().expect("name");
         let locale = case["locale"].as_str().unwrap_or("en");
-        let input = api::decode_tree(&case["input"].to_string()).expect("valid input");
+        let input = api::decode_tree(&case["input"].to_string(), &api::TreeReadOptions::default())
+            .expect("valid input");
         let before = api::encode_tree(&input);
         let mut options = TreeTypographyOptions::default();
         options.locale = Some(locale);
@@ -179,7 +181,8 @@ fn c2_t_061_scan_is_linear() {
     let small = paragraph(&unit.repeat(2_000));
     let large = paragraph(&unit.repeat(32_000));
     let time = |tree: &Value| {
-        let tree = api::decode_tree(&tree.to_string()).expect("tree");
+        let tree =
+            api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).expect("tree");
         let started = Instant::now();
         api::smart_typography_tree(&tree, TreeTypographyOptions::default()).expect("transform");
         started.elapsed().as_secs_f64()

@@ -12,7 +12,8 @@ fn original() -> Value {
 #[test]
 fn migrates_identity_to_core_id_and_is_idempotent() {
     let input = original();
-    let result = api::migrate_tree(&input, &MigrateOptions::default()).expect("AST 3 case");
+    let result =
+        api::migrate_tree(&input.to_string(), &MigrateOptions::default()).expect("AST 3 case");
     let output: Value = serde_json::from_str(&api::encode_tree(&result.tree)).expect("AST 3 case");
     assert_eq!(
         output,
@@ -21,7 +22,8 @@ fn migrates_identity_to_core_id_and_is_idempotent() {
         ]})
     );
     assert!(result.diagnostics.is_empty());
-    let repeated = api::migrate_tree(&output, &MigrateOptions::default()).expect("AST 3 case");
+    let repeated =
+        api::migrate_tree(&output.to_string(), &MigrateOptions::default()).expect("AST 3 case");
     assert_eq!(
         serde_json::from_str::<Value>(&api::encode_tree(&repeated.tree)).expect("AST 3 case"),
         output
@@ -31,7 +33,7 @@ fn migrates_identity_to_core_id_and_is_idempotent() {
 
 #[test]
 fn strict_reader_and_distinct_authored_id() {
-    assert!(api::decode_tree(&original().to_string()).is_err());
+    assert!(api::decode_tree(&original().to_string(), &api::TreeReadOptions::default()).is_err());
     let parsed = api::parse("First.\n", &Options::default()).expect("AST 3 case");
     let value: Value = serde_json::from_str(&api::encode_tree(&parsed)).expect("AST 3 case");
     assert_eq!(value["astVersion"], "3.0");
@@ -39,7 +41,8 @@ fn strict_reader_and_distinct_authored_id() {
     let mut supplied = value;
     supplied["children"][0]["id"] = json!("host-id");
     supplied["children"][0]["attrs"] = json!({"id":"authored-id"});
-    let tree = api::decode_tree(&supplied.to_string()).expect("AST 3 case");
+    let tree = api::decode_tree(&supplied.to_string(), &api::TreeReadOptions::default())
+        .expect("AST 3 case");
     let written = api::Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .expect("AST 3 case");
@@ -52,7 +55,8 @@ fn strict_reader_and_distinct_authored_id() {
 fn drops_retired_identity_with_loss_for_another_version() {
     let mut input = original();
     input["extensions"][0]["version"] = json!("2");
-    let result = api::migrate_tree(&input, &MigrateOptions::default()).expect("AST 3 case");
+    let result =
+        api::migrate_tree(&input.to_string(), &MigrateOptions::default()).expect("AST 3 case");
     let output: Value = serde_json::from_str(&api::encode_tree(&result.tree)).expect("AST 3 case");
     assert!(output["children"][0].get("id").is_none());
     assert_eq!(result.diagnostics[0].code, "migration-loss");
@@ -74,15 +78,16 @@ fn migrates_an_envelope_declaration_and_metadata_node() {
         {"type":"text","value":"Meta","data":{"carve.identity":{"id":"meta"}}}
     ]}}});
     let old = json!({"astVersion":"2.0","extensions":declaration,"document":document});
-    let result = api::migrate_tree(&old, &MigrateOptions::default()).expect("AST 3 case");
+    let result =
+        api::migrate_tree(&old.to_string(), &MigrateOptions::default()).expect("AST 3 case");
     let output: Value = serde_json::from_str(&api::encode_tree(&result.tree)).expect("AST 3 case");
     assert_eq!(
         output["metadata"]["fields"]["summary"]["value"][0]["id"],
         "meta"
     );
     assert_eq!(output["children"][0]["id"], "p-17");
-    let envelope: Value =
-        serde_json::from_str(result.envelope.as_deref().expect("envelope")).expect("AST 3 case");
+    let envelope: Value = serde_json::from_str(result.envelope.as_ref().expect("envelope").json())
+        .expect("AST 3 case");
     assert_eq!(envelope["astVersion"], "3.0");
     assert_eq!(envelope["document"], output);
     assert!(envelope.get("extensions").is_none());
@@ -98,14 +103,19 @@ fn migrated_envelopes_keep_reader_normalized_bare_wire() {
                 "children":[],"fallback":[{"type":"paragraph","children":[
                     {"type":"text","value":"a\u{0000}b"}]}]}
         ]}});
-        let migrated = api::migrate_tree(&input, &MigrateOptions::default()).expect("migration");
+        let migrated =
+            api::migrate_tree(&input.to_string(), &MigrateOptions::default()).expect("migration");
         let wire: Value = serde_json::from_str(&api::encode_tree(&migrated.tree)).expect("wire");
         assert_eq!(wire["extensions"][0]["name"], "ex.box");
         assert_eq!(
             wire["children"][0]["fallback"][0]["children"][0]["value"],
             "a\u{fffd}b"
         );
-        let decoded = api::decode_tree(&api::encode_tree(&migrated.tree)).expect("bare tree");
+        let decoded = api::decode_tree(
+            &api::encode_tree(&migrated.tree),
+            &api::TreeReadOptions::default(),
+        )
+        .expect("bare tree");
         assert_eq!(api::encode_tree(&decoded), api::encode_tree(&migrated.tree));
     }
 }
@@ -118,13 +128,15 @@ fn migration_preserves_required_extension_declarations() {
         {"type":"block_extension","name":"ex.box","version":"1",
             "children":[],"fallback":[]}
     ]}});
-    let migrated = api::migrate_tree(&input, &MigrateOptions::default()).expect("migration");
+    let migrated =
+        api::migrate_tree(&input.to_string(), &MigrateOptions::default()).expect("migration");
     let wire: Value = serde_json::from_str(&api::encode_tree(&migrated.tree)).expect("wire");
     assert_eq!(wire["extensions"][0]["required"], true);
     let typed = serde_json::to_value(migrated.tree.document()).expect("typed document");
     assert_eq!(typed["extensions"][0]["required"], true);
-    let envelope: Value = serde_json::from_str(migrated.envelope.as_deref().expect("envelope"))
-        .expect("envelope JSON");
+    let envelope: Value =
+        serde_json::from_str(migrated.envelope.as_ref().expect("envelope").json())
+            .expect("envelope JSON");
     assert_eq!(envelope["extensions"][0]["required"], true);
 }
 
@@ -135,7 +147,8 @@ fn migration_loss_escapes_metadata_field_names() {
     input["metadata"] = json!({"fields":{"a/b~c":{"kind":"inlines","value":[
         {"type":"text","value":"x","data":{"carve.identity":{"id":"meta"}}}
     ]}}});
-    let migrated = api::migrate_tree(&input, &MigrateOptions::default()).expect("migration");
+    let migrated =
+        api::migrate_tree(&input.to_string(), &MigrateOptions::default()).expect("migration");
     assert!(migrated.diagnostics.iter().any(|entry| {
         entry.path.as_deref() == Some("/metadata/fields/a~1b~0c/value/0/data/carve.identity")
     }));
@@ -154,8 +167,8 @@ fn draft_contract_two_shapes_still_migrate() {
             .iter()
             .find(|row| row["id"] == id)
             .expect("draft case");
-        let migrated =
-            api::migrate_tree(&case["tree"], &MigrateOptions::default()).expect("draft migration");
+        let migrated = api::migrate_tree(&case["tree"].to_string(), &MigrateOptions::default())
+            .expect("draft migration");
         let tree: Value =
             serde_json::from_str(&api::encode_tree(&migrated.tree)).expect("migrated tree");
         assert_eq!(tree, case["expected"]["tree"], "{id}");
@@ -200,7 +213,7 @@ fn core_identity_migration_covers_1024_container_and_sibling_variants() {
                         "children":old_children});
                     let expected = json!({"type":"document","astVersion":"3.0",
                         "children":expected_children});
-                    let result = api::migrate_tree(&old, &MigrateOptions::default())
+                    let result = api::migrate_tree(&old.to_string(), &MigrateOptions::default())
                         .expect("variant migration");
                     let output: Value = serde_json::from_str(&api::encode_tree(&result.tree))
                         .expect("variant output");

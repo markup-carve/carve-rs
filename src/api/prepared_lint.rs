@@ -1,7 +1,7 @@
 //! Prepared lint documents and their retained records (C2-T-005).
 
 use super::{
-    Entry, Error, Input, LintOptions, Options, Parsed, Tree, calls::check_length, options,
+    Entry, Error, Input, LintOptions, Linted, Options, Parsed, Tree, calls::check_length, options,
     parse_with_diagnostics, record,
 };
 use crate::include::{Cause, Request, Resolver};
@@ -43,23 +43,31 @@ impl PreparedLint {
 /// A source input or prepared handle accepted by [`super::lint`]. Generic callers
 /// with `impl Into<Input<'a>>` keep their source-input contract.
 pub trait LintArgument<'a> {
-    /// Return the lint record and the suppressed include count.
+    /// The lint record of this argument.
     ///
     /// # Errors
     ///
     /// As [`super::lint`].
-    fn lint_with_suppressed(self, opts: &LintOptions) -> Result<(Vec<Entry>, usize), Error>;
+    fn lint(self, opts: &LintOptions) -> Result<Linted, Error>;
 }
 
 impl<'a, T: Into<Input<'a>>> LintArgument<'a> for T {
-    fn lint_with_suppressed(self, opts: &LintOptions) -> Result<(Vec<Entry>, usize), Error> {
-        lint_source_with_suppressed(self.into(), opts)
+    fn lint(self, opts: &LintOptions) -> Result<Linted, Error> {
+        options::check_lint(opts)?;
+        let (diagnostics, suppressed_diagnostics) = lint_source_keeping(self.into(), opts, None);
+        Ok(Linted {
+            diagnostics,
+            suppressed_diagnostics,
+        })
     }
 }
 
 impl<'a> LintArgument<'a> for &'a PreparedLint {
-    fn lint_with_suppressed(self, _opts: &LintOptions) -> Result<(Vec<Entry>, usize), Error> {
-        Ok((self.lint_record.clone(), self.suppressed_diagnostics))
+    fn lint(self, _opts: &LintOptions) -> Result<Linted, Error> {
+        Ok(Linted {
+            diagnostics: self.lint_record.clone(),
+            suppressed_diagnostics: self.suppressed_diagnostics,
+        })
     }
 }
 
@@ -168,14 +176,6 @@ fn kept_parse(input: Input<'_>, opts: &Options, kept: crate::Kept) -> Parsed {
         diagnostics,
         suppressed_diagnostics,
     }
-}
-
-fn lint_source_with_suppressed(
-    input: Input<'_>,
-    opts: &LintOptions,
-) -> Result<(Vec<Entry>, usize), Error> {
-    options::check_lint(opts)?;
-    Ok(lint_source_keeping(input, opts, None))
 }
 
 fn lint_source_keeping(

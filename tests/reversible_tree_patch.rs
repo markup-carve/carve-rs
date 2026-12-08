@@ -7,7 +7,7 @@ use carve::api::{
 fn reversible_patch_roundtrip_and_summary() {
     let before = api::parse("a\n", &Options::default()).unwrap();
     let after = api::parse("b\n", &Options::default()).unwrap();
-    let patch = create_reversible_tree_patch(&before, &after, TreeReadOptions::default()).unwrap();
+    let patch = create_reversible_tree_patch(&before, &after, &TreeReadOptions::default()).unwrap();
     let serialized = serde_json::to_string(&patch).unwrap();
     let restored: api::ReversibleTreePatch = serde_json::from_str(&serialized).unwrap();
     assert_eq!(restored, patch);
@@ -17,7 +17,7 @@ fn reversible_patch_roundtrip_and_summary() {
                 &before,
                 &patch,
                 PatchDirection::Forward,
-                TreeReadOptions::default()
+                &TreeReadOptions::default()
             )
             .unwrap()
         ),
@@ -29,13 +29,14 @@ fn reversible_patch_roundtrip_and_summary() {
                 &after,
                 &patch,
                 PatchDirection::Inverse,
-                TreeReadOptions::default()
+                &TreeReadOptions::default()
             )
             .unwrap()
         ),
         api::encode_tree(&before)
     );
-    let changes = summarize_tree_changes(&before, &after).unwrap();
+    let changes =
+        summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap();
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].kind, TreeChangeKind::Changed);
     assert_eq!(changes[0].path, "/children/0/children/0");
@@ -48,16 +49,16 @@ fn stale_and_corrupt_result_are_atomic_refusals() {
     let after = api::parse("b\n", &Options::default()).unwrap();
     let other = api::parse("c\n", &Options::default()).unwrap();
     let mut patch =
-        create_reversible_tree_patch(&before, &after, TreeReadOptions::default()).unwrap();
+        create_reversible_tree_patch(&before, &after, &TreeReadOptions::default()).unwrap();
     let untouched = api::encode_tree(&other);
     assert!(matches!(
-        apply_reversible_tree_patch(&other, &patch, PatchDirection::Forward, TreeReadOptions::default()),
+        apply_reversible_tree_patch(&other, &patch, PatchDirection::Forward, &TreeReadOptions::default()),
         Err(Error::ReversiblePatch { path, reason, .. }) if path.is_empty() && reason == "stale-input"
     ));
     assert_eq!(api::encode_tree(&other), untouched);
     patch.after_fingerprint = format!("sha256:{}", "0".repeat(64));
     assert!(matches!(
-        apply_reversible_tree_patch(&before, &patch, PatchDirection::Forward, TreeReadOptions::default()),
+        apply_reversible_tree_patch(&before, &patch, PatchDirection::Forward, &TreeReadOptions::default()),
         Err(Error::ReversiblePatch { path, reason, .. }) if path == "/afterFingerprint" && reason == "result-fingerprint-mismatch"
     ));
 }
@@ -107,19 +108,19 @@ fn one_thousand_endpoint_variants_replay_exactly() {
         let before = api::parse(&before_source, &Options::default()).unwrap();
         let after = api::parse(&after_source, &Options::default()).unwrap();
         let patch =
-            create_reversible_tree_patch(&before, &after, TreeReadOptions::default()).unwrap();
+            create_reversible_tree_patch(&before, &after, &TreeReadOptions::default()).unwrap();
         let forward = apply_reversible_tree_patch(
             &before,
             &patch,
             PatchDirection::Forward,
-            TreeReadOptions::default(),
+            &TreeReadOptions::default(),
         )
         .unwrap();
         let inverse = apply_reversible_tree_patch(
             &after,
             &patch,
             PatchDirection::Inverse,
-            TreeReadOptions::default(),
+            &TreeReadOptions::default(),
         )
         .unwrap();
         assert_eq!(api::encode_tree(&forward), api::encode_tree(&after));
@@ -132,7 +133,8 @@ fn inserted_sibling_keeps_survivors_and_deep_tree_is_readable() {
     let opts = Options::default();
     let before = api::parse("a\n\nb\n", &opts).unwrap();
     let after = api::parse("x\n\na\n\nb\n", &opts).unwrap();
-    let changes = summarize_tree_changes(&before, &after).unwrap();
+    let changes =
+        summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap();
     assert_eq!(changes.len(), 1, "{changes:?}");
     assert_eq!(changes[0].kind, TreeChangeKind::Added);
     assert_eq!(changes[0].path, "/children/0");
@@ -141,8 +143,12 @@ fn inserted_sibling_keeps_survivors_and_deep_tree_is_readable() {
         node = serde_json::json!({"type":"block_quote","children":[node]});
     }
     let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[node]});
-    let deep = api::decode_tree(&tree.to_string()).unwrap();
-    assert!(summarize_tree_changes(&deep, &deep).unwrap().is_empty());
+    let deep = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
+    assert!(
+        summarize_tree_changes(&deep, &deep, &carve::api::TreeReadOptions::default())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -154,9 +160,18 @@ fn host_identified_sibling_swap_reports_moves() {
             {"type":"paragraph","id":second.0,"children":[{"type":"text","value":second.1}]}
         ]})
     };
-    let before = api::decode_tree(&wrap(("a", "A"), ("b", "B")).to_string()).unwrap();
-    let after = api::decode_tree(&wrap(("b", "B"), ("a", "A")).to_string()).unwrap();
-    let changes = summarize_tree_changes(&before, &after).unwrap();
+    let before = api::decode_tree(
+        &wrap(("a", "A"), ("b", "B")).to_string(),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
+    let after = api::decode_tree(
+        &wrap(("b", "B"), ("a", "A")).to_string(),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
+    let changes =
+        summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap();
     assert!(
         changes
             .iter()
@@ -180,11 +195,16 @@ fn identified_swap_with_addition_and_changed_id() {
             .collect();
         let value = serde_json::json!({"type":"document","astVersion":"3.0",
                 "children":children});
-        api::decode_tree(&value.to_string()).unwrap()
+        api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap()
     };
     let before = decode(&[("a", "A"), ("b", "B")]);
     let with_addition = decode(&[("b", "B"), ("a", "A"), ("c", "C")]);
-    let changes = summarize_tree_changes(&before, &with_addition).unwrap();
+    let changes = summarize_tree_changes(
+        &before,
+        &with_addition,
+        &carve::api::TreeReadOptions::default(),
+    )
+    .unwrap();
     assert_eq!(
         changes
             .iter()
@@ -202,7 +222,12 @@ fn identified_swap_with_addition_and_changed_id() {
         "{changes:?}"
     );
     let changed_id = decode(&[("b", "B"), ("new-a", "A")]);
-    let changes = summarize_tree_changes(&before, &changed_id).unwrap();
+    let changes = summarize_tree_changes(
+        &before,
+        &changed_id,
+        &carve::api::TreeReadOptions::default(),
+    )
+    .unwrap();
     assert!(
         !changes
             .iter()
@@ -216,13 +241,13 @@ fn invalid_replayed_tree_reports_result_path() {
     let before = api::parse("a\n", &Options::default()).unwrap();
     let after = api::parse("b\n", &Options::default()).unwrap();
     let mut patch =
-        create_reversible_tree_patch(&before, &after, TreeReadOptions::default()).unwrap();
+        create_reversible_tree_patch(&before, &after, &TreeReadOptions::default()).unwrap();
     patch.forward = vec![serde_json::json!({"op":"remove","path":"/astVersion"})].into();
     let error = apply_reversible_tree_patch(
         &before,
         &patch,
         PatchDirection::Forward,
-        TreeReadOptions::default(),
+        &TreeReadOptions::default(),
     )
     .unwrap_err();
     assert!(
@@ -238,17 +263,27 @@ fn source_segments_are_ignored_but_extension_data_is_not() {
         "startLine":1,"endLine":1,"startColumn":1,"endColumn":2,
         "startOffset":0,"endOffset":1
     }]);
-    let with_segments = api::decode_tree(&value.to_string()).unwrap();
-    let changes = summarize_tree_changes(&source, &with_segments).unwrap();
+    let with_segments =
+        api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap();
+    let changes = summarize_tree_changes(
+        &source,
+        &with_segments,
+        &carve::api::TreeReadOptions::default(),
+    )
+    .unwrap();
     assert!(changes.is_empty(), "{changes:?}");
 
     value["extensions"] =
         serde_json::json!([{"name":"ex.opaque","version":"1","required":false,"slots":[]}]);
     value["children"][0]["data"] = serde_json::json!({"ex.opaque":{"segments":[1,2]}});
-    let first = api::decode_tree(&value.to_string()).unwrap();
+    let first = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap();
     value["children"][0]["data"]["ex.opaque"]["segments"] = serde_json::json!([1, 3]);
-    let second = api::decode_tree(&value.to_string()).unwrap();
-    assert!(!summarize_tree_changes(&first, &second).unwrap().is_empty());
+    let second = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap();
+    assert!(
+        !summarize_tree_changes(&first, &second, &carve::api::TreeReadOptions::default())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -261,10 +296,18 @@ fn identified_node_crosses_unidentified_sibling() {
         serde_json::json!({"type":"document","astVersion":"3.0",
         "children":children})
     };
-    let before =
-        api::decode_tree(&wrap(vec![identified.clone(), plain.clone()]).to_string()).unwrap();
-    let after = api::decode_tree(&wrap(vec![plain, identified]).to_string()).unwrap();
-    let changes = summarize_tree_changes(&before, &after).unwrap();
+    let before = api::decode_tree(
+        &wrap(vec![identified.clone(), plain.clone()]).to_string(),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
+    let after = api::decode_tree(
+        &wrap(vec![plain, identified]).to_string(),
+        &api::TreeReadOptions::default(),
+    )
+    .unwrap();
+    let changes =
+        summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap();
     assert!(
         changes
             .iter()
@@ -277,7 +320,8 @@ fn identified_node_crosses_unidentified_sibling() {
 fn replacement_shift_preserves_survivor_and_data_array_is_field_change() {
     let before = api::parse("a\n\nb\n", &Options::default()).unwrap();
     let after = api::parse("b\n\nc\n", &Options::default()).unwrap();
-    let changes = summarize_tree_changes(&before, &after).unwrap();
+    let changes =
+        summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap();
     assert!(
         !changes
             .iter()
@@ -288,11 +332,14 @@ fn replacement_shift_preserves_survivor_and_data_array_is_field_change() {
         "extensions":[{"name":"ex.opaque","version":"1","required":false,"slots":[]}],
         "children":[{"type":"paragraph","data":{"ex.opaque":{"items":[1,2]}},
             "children":[{"type":"text","value":"a"}]}]});
-    let original = api::decode_tree(&tree.to_string()).unwrap();
+    let original = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
     let mut modified_tree = tree;
     modified_tree["children"][0]["data"]["ex.opaque"]["items"] = serde_json::json!([2, 1]);
-    let updated = api::decode_tree(&modified_tree.to_string()).unwrap();
-    let field_changes = summarize_tree_changes(&original, &updated).unwrap();
+    let updated =
+        api::decode_tree(&modified_tree.to_string(), &api::TreeReadOptions::default()).unwrap();
+    let field_changes =
+        summarize_tree_changes(&original, &updated, &carve::api::TreeReadOptions::default())
+            .unwrap();
     assert_eq!(field_changes.len(), 1, "{field_changes:?}");
     assert_eq!(field_changes[0].kind, TreeChangeKind::Changed);
     assert_eq!(field_changes[0].path, "/children/0");
@@ -303,7 +350,10 @@ fn replacement_shift_preserves_survivor_and_data_array_is_field_change() {
 fn reorder_with_insertion_reports_surviving_siblings() {
     let before = api::parse("a\n\nb\n", &Options::default()).unwrap();
     let after = api::parse("b\n\na\n\nc\n", &Options::default()).unwrap();
-    let changes = serde_json::to_value(summarize_tree_changes(&before, &after).unwrap()).unwrap();
+    let changes = serde_json::to_value(
+        summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         changes,
         serde_json::json!([
@@ -326,11 +376,14 @@ fn cross_parent_move_is_reported_when_parents_swap_places() {
     let wrap = |children| {
         let value = serde_json::json!({"type":"document","astVersion":"3.0",
                 "children":children});
-        api::decode_tree(&value.to_string()).unwrap()
+        api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap()
     };
     let before = wrap(vec![quote("q0", &["a"]), quote("q1", &["b"])]);
     let after = wrap(vec![quote("q1", &["b", "a"]), quote("q0", &[])]);
-    let changes = serde_json::to_value(summarize_tree_changes(&before, &after).unwrap()).unwrap();
+    let changes = serde_json::to_value(
+        summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         changes,
         serde_json::json!([
@@ -346,7 +399,8 @@ fn cross_parent_move_is_reported_when_parents_swap_places() {
 fn moved_paragraph_between_unidentified_lists_keeps_paths_per_tree() {
     let before = api::parse("> a\n>\n> b\n\n> c\n", &Options::default()).unwrap();
     let after = api::parse("> b\n\n> c\n>\n> a\n", &Options::default()).unwrap();
-    let changes = summarize_tree_changes(&before, &after).unwrap();
+    let changes =
+        summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap();
     let removed: Vec<_> = changes
         .iter()
         .filter(|change| change.kind == TreeChangeKind::Removed)

@@ -4,7 +4,7 @@ use carve::api::{self, Carve, Entry, ImportOptions, WriteOptions};
 fn written(html: &str) -> Vec<Entry> {
     let imported = api::import_document(html, &ImportOptions::default()).expect("HTML import");
     let json = api::encode_tree(&imported.tree).replace("x%20y", "x y");
-    let tree = api::decode_tree(&json).expect("tree");
+    let tree = api::decode_tree(&json, &api::TreeReadOptions::default()).expect("tree");
     Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .expect("written")

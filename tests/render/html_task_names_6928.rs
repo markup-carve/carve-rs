@@ -38,7 +38,8 @@ fn declared_extension_body_names_a_textless_task() {
             }]
         }]
     });
-    let tree = api::decode_tree(&tree.to_string()).expect("valid tree");
+    let tree =
+        api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).expect("valid tree");
     let arena = carve::Arena::new();
     let html = carve::html::render(&tree.document().in_arena(&arena), &Options::default());
     assert!(html.contains("aria-label=\"In slot\""), "{html}");

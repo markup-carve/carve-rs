@@ -362,7 +362,11 @@ fn check_links(
         }
         file["links"] = json!(links);
         if changed {
-            let tree = crate::api::decode_tree(&document.to_string()).map_err(|e| e.to_string())?;
+            let tree = crate::api::decode_tree(
+                &document.to_string(),
+                &crate::api::TreeReadOptions::default(),
+            )
+            .map_err(|e| e.to_string())?;
             let written = host
                 .write(&tree, &crate::api::WriteOptions::default())
                 .map_err(|e| e.to_string())?;

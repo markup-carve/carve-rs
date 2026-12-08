@@ -3,7 +3,7 @@
 use super::node::{id, span};
 use super::state::Writer;
 use super::{TEXT_AT, node, state};
-use crate::api::{Entry, Range};
+use crate::api::{Entry, SourceRange};
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::V;
 
@@ -61,7 +61,7 @@ pub(super) fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
                 .and(l.node)
                 .and_then(|n| nodes.get(&n).copied())
                 .and_then(span)
-                .map(|(start_offset, end_offset)| Range {
+                .map(|(start_offset, end_offset)| SourceRange {
                     start_offset,
                     end_offset,
                 });
@@ -134,7 +134,12 @@ pub(super) fn in_document_order(doc: V<'_>, entries: Vec<Entry>) -> Vec<Entry> {
     keyed.into_iter().map(|(_, e)| e).collect()
 }
 
-pub(super) fn loss_entry(code: &str, message: String, path: String, range: Option<Range>) -> Entry {
+pub(super) fn loss_entry(
+    code: &str,
+    message: String,
+    path: String,
+    range: Option<SourceRange>,
+) -> Entry {
     Entry {
         code: code.into(),
         severity: "warning".into(),

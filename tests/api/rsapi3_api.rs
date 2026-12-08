@@ -113,7 +113,7 @@ fn fingerprints() {
         api::tree_fingerprint(&tree),
         api::source_fingerprint(encoded.as_bytes())
     );
-    let decoded = api::decode_tree(&encoded).unwrap();
+    let decoded = api::decode_tree(&encoded, &api::TreeReadOptions::default()).unwrap();
     assert_eq!(
         api::tree_fingerprint(&decoded),
         api::tree_fingerprint(&tree)
@@ -160,7 +160,9 @@ fn diff_then_apply_gives_the_second_tree() {
             );
             let patch = api::diff_tree(&a, &b).unwrap();
             let fingerprint = api::tree_fingerprint(&a);
-            let got = api::apply_patch(&a, &patch, Some(fingerprint.as_str())).unwrap();
+            let mut options = api::PatchOptions::default();
+            options.fingerprint = Some(fingerprint.as_str());
+            let got = api::apply_patch(&a, &patch, &options).unwrap();
             let want: Value = serde_json::from_str(&api::encode_tree(&b)).unwrap();
             let got: Value = serde_json::from_str(&api::encode_tree(&got)).unwrap();
             assert_eq!(got, want, "{x:?} -> {y:?}");

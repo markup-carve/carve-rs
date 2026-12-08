@@ -9,7 +9,7 @@ fn written(blocks: &Value) -> (String, Vec<String>) {
         "children": [{"type": "image", "src": "i", "alt": "x"}],
         "caption": {"type": "caption", "children": blocks},
     }]});
-    let tree = api::decode_tree(&tree.to_string()).unwrap();
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
     let result = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

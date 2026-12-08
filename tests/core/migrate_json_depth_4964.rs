@@ -2,7 +2,6 @@
 //! a deeper one with a diagnostic (C2-A-171).
 
 use carve::api::{self, MigrateOptions};
-use serde_json::Value;
 
 fn nested(levels: usize, open: &str, close: &str, leaf: &str) -> String {
     format!("{}{leaf}{}", open.repeat(levels), close.repeat(levels))
@@ -39,7 +38,7 @@ fn nested_sections(levels: usize) -> String {
 }
 
 fn migrate(text: String) -> Result<api::Migrated, api::Error> {
-    api::migrate_tree(&Value::String(text), &MigrateOptions::default())
+    api::migrate_tree(&text, &MigrateOptions::default())
 }
 
 fn refusal(text: String) -> String {

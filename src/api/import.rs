@@ -451,7 +451,7 @@ fn trimmed_raw_spans(input: &str, lines: &[usize]) -> Vec<Entry> {
                           the whitespace did not reach the converted source"
                     .into(),
                 path: None,
-                range: Some(super::record::Range {
+                range: Some(super::record::SourceRange {
                     start_offset: start,
                     end_offset: end.max(start),
                 }),

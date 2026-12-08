@@ -2,7 +2,7 @@ use carve::api::{Carve, WriteOptions, decode_tree};
 
 #[test]
 fn supplied_attribute_line_feeds_keep_the_span_and_report_the_value() {
-    let tree = decode_tree(r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"span","attrs":{"classes":["c"],"keyValues":[["data-k","x\n\ny"]]},"children":[{"type":"text","value":"t"}]}]}]}"#).unwrap();
+    let tree = decode_tree(r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"span","attrs":{"classes":["c"],"keyValues":[["data-k","x\n\ny"]]},"children":[{"type":"text","value":"t"}]}]}]}"#, &carve::api::TreeReadOptions::default()).unwrap();
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

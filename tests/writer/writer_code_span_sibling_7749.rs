@@ -3,7 +3,7 @@ use carve::api::{Carve, FormatOptions, WriteOptions, decode_tree};
 fn write(inlines: &str) -> (String, Vec<String>) {
     let tree = decode_tree(&format!(
         r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":{inlines}}}]}}"#
-    ))
+    ), &carve::api::TreeReadOptions::default())
     .unwrap();
     let w = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
