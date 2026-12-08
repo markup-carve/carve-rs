@@ -38,7 +38,8 @@ impl std::fmt::Debug for StreamingSession {
             .field("source_bytes", &self.source.len())
             .field("retained_bytes", &self.retained_bytes)
             .field("finished", &self.closed)
-            .field("current", &self.current)
+            .field("blocks", &self.current.tree.document().children.len())
+            .field("html_bytes", &self.current.html.len())
             .finish_non_exhaustive()
     }
 }
