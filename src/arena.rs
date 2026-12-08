@@ -94,12 +94,6 @@ impl Arena {
         self.snippet_use.get()
     }
 
-    /// Bytes taken from the system so far.
-    #[must_use]
-    pub fn allocated_bytes(&self) -> usize {
-        self.bump.allocated_bytes()
-    }
-
     /// Moves a node into the arena. Every node type owns no heap memory (the
     /// generated types assert it), so nothing is leaked by skipping its drop.
     pub(crate) fn alloc<T>(&self, v: T) -> &mut T {
