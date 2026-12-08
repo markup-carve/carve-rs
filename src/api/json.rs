@@ -782,7 +782,10 @@ fn patch_call(name: &str, req: &Value) -> Result<Value, Error> {
             .and_then(Tree::from_value)
     };
     Ok(match name {
-        "diffTree" => json!({ "patch": super::diff_tree(&tree_at("a")?, &tree_at("b")?)? }),
+        "diffTree" => {
+            let patch = super::diff_tree(&tree_at("a")?, &tree_at("b")?)?;
+            Value::Object(std::iter::once(("patch".to_owned(), patch.into_value())).collect())
+        }
         "applyPatch" => apply_patch_call(req)?,
         "createReversibleTreePatch" | "applyReversibleTreePatch" | "summarizeTreeChanges" => {
             reversible_patch_call(name, req)?
@@ -852,9 +855,9 @@ fn apply_patch_call(req: &Value) -> Result<Value, Error> {
                 .ok_or_else(|| Error::option("fingerprint", "not text"))?,
         ),
     };
-    let patched = super::apply_patch(
+    let patched = super::patch::apply_operations(
         &tree(req)?,
-        &super::patch::operations(req.get("patch"))?,
+        super::patch::operations(req.get("patch"))?,
         super::PatchOptions {
             fingerprint,
             ..super::PatchOptions::default()

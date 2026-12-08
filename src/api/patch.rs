@@ -149,7 +149,15 @@ pub fn apply_patch<'a>(
     patch: &JsonPatch,
     options: impl Into<PatchOptions<'a>>,
 ) -> Result<Tree, Error> {
-    let options = options.into();
+    apply_operations(tree, patch.operations(), options.into())
+}
+
+/// [`apply_patch`] over borrowed operations, so the JSON boundary does not copy its patch.
+pub(crate) fn apply_operations(
+    tree: &Tree,
+    operations: &[Value],
+    options: PatchOptions<'_>,
+) -> Result<Tree, Error> {
     if let Some(want) = options.fingerprint {
         let actual = tree_fingerprint(tree);
         if actual != want {
@@ -160,7 +168,7 @@ pub fn apply_patch<'a>(
         }
     }
     let mut root = wire(tree)?;
-    for (index, operation) in patch.operations().iter().enumerate() {
+    for (index, operation) in operations.iter().enumerate() {
         root = apply_operation(root, operation, index)?;
     }
     super::decode_tree_with(&root.to_string(), options.read).map_err(|e| match e {
@@ -471,8 +479,11 @@ fn transfer(
 }
 
 /// The patch as the JSON boundary reads it: a list.
-pub(crate) fn operations(value: Option<&Value>) -> Result<JsonPatch, Error> {
-    JsonPatch::from_value(value.cloned().unwrap_or(Value::Null))
+pub(crate) fn operations(value: Option<&Value>) -> Result<&[Value], Error> {
+    value
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or_else(not_a_list)
 }
 
 const K: [u32; 64] = [
