@@ -1,0 +1,460 @@
+//! The write entry points: a value, view or tree in, source and losses out,
+//! with the fallback rounds of C2-W-003.
+
+use super::Value;
+#[cfg(test)]
+use super::WRITTEN_BLOCKS;
+use super::node::children;
+use super::state::Writer;
+use super::typed::report_nested_empty_captions;
+use super::{
+    Coalesced, JsonFacts, Pool, Settings, TEXT_AT, captions, coalesce_plain_text, controls, facts,
+    flatten, format_tree, has_loss, in_document_order, located, loss_entry, markers, node, pairs,
+    parse_in_scope, parse_plain, read_abbreviations, reference_href, repair_budget,
+    replace_attribute_lines, spans, state, table, trim, write_document, written_estimate,
+};
+use crate::api::Entry;
+use crate::ast::NodeKind;
+use crate::shared_value::Value as Imp;
+use crate::view::V;
+use crate::write::node::kind;
+use std::collections::HashSet;
+
+/// Writes the tree `doc` (its JSON value, read and checked).
+#[must_use]
+pub fn write_value(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
+    let (source, entries) = write_value_with(doc, settings, JsonFacts::of(doc));
+    (source, report_nested_empty_captions(V::Json(doc), entries))
+}
+
+/// C2-W-117: each original text value changed by a losing joined run keeps
+/// its own field entry, even when the joined write emitted only one.
+pub(super) fn joined_value_losses(doc: &Value, joined: &Coalesced, losses: &[Entry]) -> Vec<Entry> {
+    let fields: std::collections::HashMap<&str, &Entry> = losses
+        .iter()
+        .filter(|entry| entry.code == "field-unspellable")
+        .filter_map(|entry| {
+            let path = entry.path.as_deref()?;
+            Some((path.split_once(TEXT_AT).map_or(path, |(p, _)| p), entry))
+        })
+        .collect();
+    if fields.is_empty() {
+        return Vec::new();
+    }
+    let mut additional = Vec::new();
+    for path in joined.offsets.keys() {
+        let Some(value) = doc
+            .pointer(path)
+            .and_then(|n| n.get("value"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        if !value.contains('\n') && !value.starts_with([' ', '\t']) {
+            continue;
+        }
+        let field = format!("{path}/value");
+        let coalesced_field = joined.forward(&field);
+        if let Some(loss) = fields.get(coalesced_field.as_str()) {
+            let mut entry = (*loss).clone();
+            entry.path = Some(field);
+            additional.push(entry);
+        }
+    }
+    additional
+}
+
+pub(super) fn append_new_losses(losses: &mut Vec<Entry>, additional: Vec<Entry>) {
+    if additional.is_empty() {
+        return;
+    }
+    let mut seen: HashSet<String> = losses
+        .iter()
+        .filter(|entry| entry.code == "field-unspellable")
+        .filter_map(|entry| entry.path.clone())
+        .collect();
+    for entry in additional {
+        if entry
+            .path
+            .as_ref()
+            .is_some_and(|path| seen.insert(path.clone()))
+        {
+            losses.push(entry);
+        }
+    }
+}
+
+/// [`write_value`] with the [`JsonFacts`] of `doc`.
+pub(crate) fn write_value_with(
+    doc: &Value,
+    settings: &Settings,
+    facts: JsonFacts,
+) -> (String, Vec<Entry>) {
+    let pool = Pool::new();
+    if !facts.attribute_lines && !facts.adjacent_plain_text {
+        return write_trimmed(V::Json(doc), &pool, settings, None, Some(&facts));
+    }
+    let mut normalized = doc.clone();
+    let mut losses = Vec::new();
+    let mut kept = std::collections::HashMap::new();
+    let mut offsets = std::collections::HashMap::new();
+    coalesce_plain_text(&mut normalized, "", &mut kept, &mut offsets);
+    let coalesced = Coalesced { kept, offsets };
+    replace_attribute_lines(&mut normalized, "", &mut losses);
+    let mut moved = settings.clone();
+    moved.text_at = true;
+    if let Some(layout) = &mut moved.layout {
+        for entry in layout {
+            entry.path = coalesced.forward(&entry.path);
+            if let Some(wraps) = &mut entry.facts.wraps {
+                for wrap in wraps {
+                    wrap.offset = wrap
+                        .offset
+                        .saturating_add(coalesced.offsets.get(&wrap.path).copied().unwrap_or(0));
+                    wrap.path = coalesced.forward(&wrap.path);
+                }
+            }
+        }
+    }
+    let (source, mut written_losses) = write_view(V::Json(&normalized), &pool, &moved);
+    let later_text_losses = joined_value_losses(doc, &coalesced, &written_losses);
+    for entry in &mut written_losses {
+        if let Some(path) = &entry.path {
+            entry.path = Some(coalesced.remap(path));
+        }
+    }
+    append_new_losses(&mut written_losses, later_text_losses);
+    for entry in &mut losses {
+        if let Some(path) = &entry.path {
+            entry.path = Some(coalesced.remap(path));
+        }
+    }
+    written_losses.extend(losses);
+    (source, in_document_order(V::Json(doc), written_losses))
+}
+
+/// [`write_value_with`] of the importer's tree, read in place. A tree that one of the rewrites
+/// before the write changes (text coalescing, attribute lines, trims) is written from its
+/// `serde_json` copy.
+pub(crate) fn write_imported(
+    doc: &Imp,
+    settings: &Settings,
+    facts: JsonFacts,
+) -> (String, Vec<Entry>) {
+    if facts.attribute_lines
+        || facts.adjacent_plain_text
+        || (facts.spaced_text && trim::has_trim_target(doc))
+    {
+        return write_value_with(&doc.to_json(), settings, facts);
+    }
+    let pool = Pool::new();
+    write_trimmed(V::Imp(doc), &pool, settings, None, Some(&facts))
+}
+
+/// [`write_value`] of a view; `pool` outlives the tree.
+pub(crate) fn write_view<'t>(
+    doc: V<'t>,
+    pool: &'t Pool,
+    settings: &Settings,
+) -> (String, Vec<Entry>) {
+    write_trimmed(doc, pool, settings, None, None)
+}
+
+/// [`write_view`] with the length of the source the tree was read from, which sizes the repair budget.
+/// `facts` are those of `doc` where it is a JSON value.
+pub(super) fn write_trimmed<'t>(
+    doc: V<'t>,
+    pool: &'t Pool,
+    settings: &Settings,
+    source_len: Option<usize>,
+    facts: Option<&JsonFacts>,
+) -> (String, Vec<Entry>) {
+    // A parse gives no such spaces, so only a supplied JSON tree is trimmed.
+    let recorded = |at: &str| {
+        settings
+            .layout
+            .iter()
+            .flatten()
+            .find(|entry| entry.path == at)
+            .and_then(|entry| entry.facts.source_format.as_deref())
+    };
+    let delimited = |table: &Value, at: &str| table::writes_delimited(V::Json(table), recorded(at));
+    if let V::Json(value) = doc
+        && let Some(trimmed) = trim::trim_with(value, &delimited, facts.map(|f| f.spaced_text))
+    {
+        let pool = Pool::new();
+        let moved;
+        let settings = if let Some(layout) = &settings.layout {
+            moved = Settings {
+                layout: Some(trimmed.forward_layout(layout)),
+                ..settings.clone()
+            };
+            &moved
+        } else {
+            settings
+        };
+        let (source, mut entries) =
+            write_sized(V::Json(&trimmed.doc), &pool, settings, source_len, None);
+        for entry in &mut entries {
+            if let Some(path) = &entry.path {
+                entry.path = Some(trimmed.remap(path));
+            }
+        }
+        return (source, entries);
+    }
+    write_sized(doc, pool, settings, source_len, facts)
+}
+
+/// [`write_trimmed`] after the trim.
+pub(super) fn write_sized<'t>(
+    doc: V<'t>,
+    pool: &'t Pool,
+    settings: &Settings,
+    source_len: Option<usize>,
+    facts: Option<&JsonFacts>,
+) -> (String, Vec<Entry>) {
+    let estimate = || facts.map_or_else(|| written_estimate(doc), |f| f.estimate);
+    let budget = repair_budget(source_len.unwrap_or_else(estimate));
+    let Some(marks) = spans::add(doc, facts.map(|f| f.counts)) else {
+        return write_tree(doc, pool, settings, budget, facts);
+    };
+    let (source, mut entries) = write_tree(V::Json(&marks.doc), pool, settings, budget, None);
+    for entry in &mut entries {
+        if let Some(path) = &entry.path {
+            entry.path = Some(marks.remap(path));
+        }
+    }
+    for at in &marks.unspelled {
+        let path = format!("{at}/rowspan");
+        if !entries
+            .iter()
+            .any(|e| e.path.as_deref() == Some(path.as_str()))
+        {
+            let message =
+                "Carve source cannot spell field rowspan of a table_cell node here".to_string();
+            entries.push(loss_entry("field-unspellable", message, path, None));
+        }
+    }
+    if !marks.unspelled.is_empty() {
+        entries = in_document_order(doc, entries);
+    }
+    (source, entries)
+}
+
+pub(super) fn write_tree<'t>(
+    doc: V<'t>,
+    pool: &'t Pool,
+    settings: &Settings,
+    budget: usize,
+    facts: Option<&JsonFacts>,
+) -> (String, Vec<Entry>) {
+    // A parse gives no such slot.
+    let may_flatten = match facts {
+        Some(facts) => facts.block_slots,
+        None => !matches!(doc, V::Doc(_)),
+    };
+    let flat = may_flatten.then(|| flatten::flatten(doc, pool)).flatten();
+    // The facts of `doc` are not those of its copy.
+    let facts = facts.filter(|_| flat.is_none());
+    let tree = (doc, flat.as_ref());
+    let first = write_tree_once(
+        tree,
+        pool,
+        settings,
+        budget,
+        facts,
+        (true, false),
+        usize::MAX,
+    );
+    let Written {
+        source,
+        entries,
+        lost,
+        verbatim,
+        spent: first_spent,
+    } = first;
+    if !lost {
+        return (source, entries);
+    }
+    // The fallback writes share a repair budget of twice the work the first one spent.
+    let mut left = budget.min(first_spent.saturating_mul(FALLBACK_WORK_SHARE));
+    // C2-W-088 (carve#6802): where those rounds keep a loss, rounds that report the constructs behind a stop may
+    // give a form without one, and so may rounds that read the verbatim references, where `fmt` keeps that form.
+    let mut modes = vec![(true, true)];
+    if verbatim {
+        modes.push((false, false));
+    }
+    for mode in modes {
+        if left == 0 {
+            break;
+        }
+        let again = write_tree_once(tree, pool, settings, budget, facts, mode, left);
+        left = left.saturating_sub(again.spent);
+        if !again.lost && formats_to_itself(&again.source, settings) {
+            return (again.source, again.entries);
+        }
+    }
+    (source, entries)
+}
+
+/// The fallback writes of [`write_tree`] spend at most this multiple of the first write's repair work.
+pub(super) const FALLBACK_WORK_SHARE: usize = 2;
+
+thread_local! {
+    pub(super) static CHECKING_FIXED_POINT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// C2-W-003: a form the fallback rounds give is kept only where `fmt` of it gives the same bytes, read in the
+/// scope of the write. A write inside that check, and one with extensions the plain parse does not read, are not
+/// checked again.
+pub(super) fn formats_to_itself(source: &str, settings: &Settings) -> bool {
+    if !settings.extensions.is_empty() || CHECKING_FIXED_POINT.with(std::cell::Cell::get) {
+        return true;
+    }
+    let parsed = match &settings.scope {
+        Some(scope) => parse_in_scope(source, scope),
+        None => parse_plain(source),
+    };
+    let Some(doc) = parsed else {
+        return false;
+    };
+    let check = Settings {
+        layout: None,
+        source: Some(source.to_string()),
+        ..settings.clone()
+    };
+    let (again, losses) = {
+        let _checking = crate::scoped::set(&CHECKING_FIXED_POINT, true);
+        format_tree(&doc, Some(source), &check)
+    };
+    !has_loss(&losses) && again == source
+}
+
+/// The result of one write.
+pub(super) struct Written {
+    source: String,
+    entries: Vec<Entry>,
+    /// The write lost something besides the blocks that were flattened before it.
+    lost: bool,
+    /// The sidecar recorded a verbatim text.
+    verbatim: bool,
+    /// The repair work spent.
+    spent: usize,
+}
+
+/// Reports the fields written for marker-owned nodes, whether any was lost. A parse gives no term,
+/// description or caption fields of its own, and the facts tell where the tree holds none.
+pub(super) fn report_marker_fields(
+    w: &mut Writer<'_>,
+    supplied: V<'_>,
+    settings: &Settings,
+    facts: Option<&JsonFacts>,
+) -> bool {
+    if settings.parsed_source || facts.is_some_and(|f| !f.marker_nodes) {
+        return false;
+    }
+    let before = w.sp.losses.len();
+    markers::report(w, supplied);
+    w.sp.losses.len() > before
+}
+
+/// One write of `supplied`, from its copy in `flat` where there is one. With `tree_refs` the rounds write each
+/// reference from the tree and each group takes the verbatim texts after them; with `report` they report the
+/// constructs behind a stop.
+pub(super) fn write_tree_once<'t>(
+    (supplied, flat): (V<'t>, Option<&(flatten::Flat<'t>, V<'t>)>),
+    pool: &'t Pool,
+    settings: &Settings,
+    budget: usize,
+    facts: Option<&JsonFacts>,
+    (tree_refs, report): (bool, bool),
+    cap: usize,
+) -> Written {
+    let doc = flat.map_or(supplied, |(_, copy)| *copy);
+    let mut w = Writer::new(pool, settings.align_tables);
+    w.identity_v1 = supplied
+        .get("extensions")
+        .and_then(V::as_array)
+        .is_some_and(|items| {
+            items.iter().any(|entry| {
+                entry.get("name").and_then(V::as_str) == Some("carve.identity")
+                    && entry.get("version").and_then(V::as_str) == Some("1")
+            })
+        });
+    w.work_limit = budget;
+    w.work_cap = cap;
+    w.no_mark_text = match facts {
+        Some(f) => !f.mark_text,
+        None => matches!(doc, V::Json(value) if !pairs::json_has_mark_text(value)),
+    };
+    if facts.is_some_and(|f| !f.caret_link) {
+        w.caret_links = Some(false);
+    }
+    w.unmarked = facts.is_some_and(|f| !f.span_marks);
+    w.extensions.clone_from(&settings.extensions);
+    if settings.extensions.iter().any(|e| e == "carve.tabs") {
+        w.matchers.push(state::Matcher {
+            form: "div".into(),
+            name: "tabs".into(),
+        });
+    }
+    w.link_keys = match &settings.scope {
+        Some(scope) => std::sync::Arc::clone(&scope.link_keys),
+        None => std::sync::Arc::new(
+            children(doc)
+                .iter()
+                .filter(|n| kind(n) == NodeKind::LinkReferenceDefinition)
+                .filter_map(|n| node::s(n, "key"))
+                .map(str::to_string)
+                .collect(),
+        ),
+    };
+    w.track_reference_hrefs = !settings.parsed_source;
+    #[cfg(test)]
+    WRITTEN_BLOCKS.with(|count| count.set(count.get() + children(doc).len()));
+    if let Some((flat, copy)) = flat {
+        flat.prepare(&mut w, *copy, supplied, settings.layout.as_deref());
+    } else if let Some(entries) = &settings.layout {
+        facts::read(&mut w, doc, entries);
+    }
+    w.abbreviations = match &settings.scope {
+        Some(scope) if !scope.abbreviations.is_empty() => {
+            std::sync::Arc::clone(&scope.abbreviations)
+        }
+        _ => read_abbreviations(doc),
+    };
+    let verbatim = w
+        .facts
+        .as_ref()
+        .is_some_and(|f| f.values().any(|x| x.raw_ref.is_some()));
+    w.tree_refs = tree_refs && verbatim;
+    // C2-W-088, C2-W-127: the authored-block fallback reads the source under `normalize` too.
+    w.authored = settings
+        .fallback_source
+        .as_ref()
+        .or(settings.source.as_ref())
+        .cloned();
+    w.report_behind = report;
+    let written = write_document(&mut w, doc);
+    let source = controls::keep_above(&w, written, settings.source.as_deref());
+    let outer_keys = settings.scope.as_ref().map(|scope| &*scope.link_keys);
+    reference_href::report(&mut w, doc, &source, outer_keys);
+    let mut lost = !w.sp.losses.is_empty();
+    if let Some((flat, copy)) = flat {
+        flat.restore(&mut w, *copy, supplied);
+        captions::report(&mut w);
+    }
+    lost |= report_marker_fields(&mut w, supplied, settings, facts);
+    let entries = located(supplied, &w, settings.text_at);
+    Written {
+        source,
+        lost: if flat.is_some() {
+            lost
+        } else {
+            has_loss(&entries)
+        },
+        entries,
+        verbatim,
+        spent: w.work_chars,
+    }
+}
