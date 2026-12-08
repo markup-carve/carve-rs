@@ -3,6 +3,7 @@
 //! that bind a patch to the tree it was made against (carve-js#5075).
 
 use super::{Error, Tree, TreeReadOptions};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -20,16 +21,118 @@ pub fn tree_fingerprint(tree: &Tree) -> String {
     source_fingerprint(super::encode_tree(tree).as_bytes())
 }
 
-/// The JSON Patch that turns the encoded tree `a` into the encoded tree `b`.
-/// Applied to `a`, it gives `b`.
-#[must_use]
-pub fn diff_tree(a: &Tree, b: &Tree) -> Vec<Value> {
-    let mut out = Vec::new();
-    let (Ok(a), Ok(b)) = (wire(a), wire(b)) else {
-        return out;
+/// A JSON Patch (RFC 6902) over the encoded tree: a list of operations
+/// (C2-T-043). carve-js types its items as `PatchOperation`.
+///
+/// The list is checked on entry; each operation is checked when
+/// [`apply_patch`] runs it, and a refusal points at it (`/0/op`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsonPatch(Value);
+
+impl JsonPatch {
+    /// Reads a patch from its JSON value.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Patch`] at the root when `value` is not a list.
+    pub fn from_value(value: Value) -> Result<Self, Error> {
+        if value.is_array() {
+            Ok(Self(value))
+        } else {
+            Err(not_a_list())
+        }
+    }
+
+    /// Reads a patch from its JSON text.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Patch`] at the root for text that is no JSON list.
+    pub fn from_json(json: &str) -> Result<Self, Error> {
+        Self::from_value(serde_json::from_str(json).map_err(|_| not_a_list())?)
+    }
+
+    /// The operations in order.
+    #[must_use]
+    pub fn operations(&self) -> &[Value] {
+        self.0.as_array().map_or(&[], Vec::as_slice)
+    }
+
+    /// The number of operations.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.operations().len()
+    }
+
+    /// Whether the patch has no operations, so its trees are equal.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.operations().is_empty()
+    }
+
+    /// The patch as a JSON value, a list.
+    #[must_use]
+    pub fn as_value(&self) -> &Value {
+        &self.0
+    }
+
+    /// The patch as an owned JSON value, a list.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        self.0
+    }
+
+    /// The patch as JSON text.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        self.0.to_string()
+    }
+}
+
+impl TryFrom<Value> for JsonPatch {
+    type Error = Error;
+
+    fn try_from(value: Value) -> Result<Self, Error> {
+        Self::from_value(value)
+    }
+}
+
+impl From<Vec<Value>> for JsonPatch {
+    fn from(operations: Vec<Value>) -> Self {
+        Self(Value::Array(operations))
+    }
+}
+
+impl Serialize for JsonPatch {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for JsonPatch {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self::from(Vec::<Value>::deserialize(deserializer)?))
+    }
+}
+
+fn not_a_list() -> Error {
+    refuse("", "the patch is not a list of operations")
+}
+
+/// `diffTree`: the JSON Patch that turns the encoded tree `a` into the
+/// encoded tree `b`. Applied to `a`, it gives `b`.
+///
+/// # Errors
+///
+/// [`Error::Patch`] when a tree cannot pass through its JSON form, so no
+/// patch is ever reported for trees that were not compared.
+pub fn diff_tree(a: &Tree, b: &Tree) -> Result<JsonPatch, Error> {
+    let encoded = |tree| {
+        wire(tree).map_err(|error| refuse("", format!("the tree cannot be encoded: {error}")))
     };
-    diff_value(&a, &b, "", &mut out);
-    out
+    let mut out = Vec::new();
+    diff_value(&encoded(a)?, &encoded(b)?, "", &mut out);
+    Ok(JsonPatch::from(out))
 }
 
 /// Applies a JSON Patch to the encoded tree and decodes the result.
@@ -43,7 +146,7 @@ pub fn diff_tree(a: &Tree, b: &Tree) -> Vec<Value> {
 /// fails, or the result is no tree of contract 2.0. `tree` is not changed.
 pub fn apply_patch<'a>(
     tree: &Tree,
-    patch: &[Value],
+    patch: &JsonPatch,
     options: impl Into<PatchOptions<'a>>,
 ) -> Result<Tree, Error> {
     let options = options.into();
@@ -57,7 +160,7 @@ pub fn apply_patch<'a>(
         }
     }
     let mut root = wire(tree)?;
-    for (index, operation) in patch.iter().enumerate() {
+    for (index, operation) in patch.operations().iter().enumerate() {
         root = apply_operation(root, operation, index)?;
     }
     super::decode_tree_with(&root.to_string(), options.read).map_err(|e| match e {
@@ -367,12 +470,9 @@ fn transfer(
     insert(root, path, moved, &path_at, false)
 }
 
-/// Operations as the JSON boundary reads them: a list.
-pub(crate) fn operations(value: Option<&Value>) -> Result<&[Value], Error> {
-    value
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .ok_or_else(|| refuse("", "the patch is not a list of operations"))
+/// The patch as the JSON boundary reads it: a list.
+pub(crate) fn operations(value: Option<&Value>) -> Result<JsonPatch, Error> {
+    JsonPatch::from_value(value.cloned().unwrap_or(Value::Null))
 }
 
 const K: [u32; 64] = [

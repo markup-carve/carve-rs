@@ -125,10 +125,11 @@ fn source_snapshot_checks_layout_and_readback_ignores_host_identity() {
         b"A\n\nb\n"
     );
 
-    let mut wrong = api::parse_with_layout(b"a\n\nb\n".as_slice(), &Options::default()).unwrap();
-    wrong.layout["sourceFingerprint"] = serde_json::json!("bad");
+    let wrong = api::parse_with_layout(b"a\n\nb\n".as_slice(), &Options::default()).unwrap();
+    let mut record = wrong.layout.into_value();
+    record["sourceFingerprint"] = serde_json::json!("bad");
     assert!(matches!(
-        api::SourceSnapshot::from_parts(source, wrong, &Options::default()),
+        api::validate_layout(record),
         Err(api::Error::Layout { .. })
     ));
 }
@@ -140,7 +141,9 @@ fn with_second_paragraph_id(tree: &api::Tree) -> api::Tree {
 fn with_paragraph_id(tree: &api::Tree, index: usize, id: &str) -> api::Tree {
     api::apply_patch(
         tree,
-        &[serde_json::json!({"op":"add","path":format!("/children/{index}/id"),"value":id})],
+        &api::JsonPatch::from(vec![
+            serde_json::json!({"op":"add","path":format!("/children/{index}/id"),"value":id}),
+        ]),
         None,
     )
     .unwrap()
@@ -245,13 +248,17 @@ fn merge_conflicting_optional_field_additions_are_both_changed() {
     let base = tree("a\n");
     let ours = api::apply_patch(
         &base,
-        &[serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"ours"}})],
+        &api::JsonPatch::from(vec![
+            serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"ours"}}),
+        ]),
         None,
     )
     .unwrap();
     let theirs = api::apply_patch(
         &base,
-        &[serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"theirs"}})],
+        &api::JsonPatch::from(vec![
+            serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"theirs"}}),
+        ]),
         None,
     )
     .unwrap();
@@ -503,10 +510,10 @@ fn source_patch_escapes_literal_openers_or_refuses_unspellable_fields() {
     let plain = api::parse(source, &options).unwrap();
     let literal = api::apply_patch(
         &plain,
-        &[
+        &api::JsonPatch::from(vec![
             serde_json::json!({"op":"replace", "path":"/children/0/children/0/value",
             "value":"*literal*"}),
-        ],
+        ]),
         None,
     )
     .unwrap();
@@ -519,7 +526,9 @@ fn source_patch_escapes_literal_openers_or_refuses_unspellable_fields() {
 
     let unspellable = api::apply_patch(
         &plain,
-        &[serde_json::json!({"op":"add", "path":"/children/0/children/0/lang", "value":"de"})],
+        &api::JsonPatch::from(vec![
+            serde_json::json!({"op":"add", "path":"/children/0/children/0/lang", "value":"de"}),
+        ]),
         None,
     )
     .unwrap();
@@ -573,7 +582,7 @@ fn json_boundary_exposes_typed_merge_and_source_patches() {
         "{{\"call\":\"createSourcePatch\",\"snapshot\":{{\"source\":{},\"tree\":{},\"layout\":{}}},\"targetTree\":{}}}",
         serde_json::to_string("a\n").unwrap(),
         api::encode_tree(&parsed.tree),
-        parsed.layout,
+        parsed.layout.to_json(),
         api::encode_tree(&tree("b\n"))
     );
     let result = api::json::call(&request);

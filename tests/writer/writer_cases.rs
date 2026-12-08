@@ -243,7 +243,9 @@ fn writer_clause_cases() {
         let mut problems = Vec::new();
         match c["kind"].as_str() {
             Some("write") => {
-                opts.layout = c.get("layout").cloned();
+                opts.layout = c
+                    .get("layout")
+                    .map(|l| api::validate_layout(l.clone()).expect("case layout"));
                 let tree = api::decode_tree(&c["tree"].to_string());
                 match tree {
                     Err(e) => problems.push(format!("tree refused: {e}")),

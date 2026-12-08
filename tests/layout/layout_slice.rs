@@ -13,8 +13,8 @@ fn a_heading_returns_the_same_tree_and_a_version_two_sidecar() {
     assert_eq!(parsed.diagnostics, Vec::<api::Entry>::new());
     assert_eq!(parsed.suppressed_diagnostics, 0);
     assert_eq!(
-        parsed.layout,
-        json!({
+        parsed.layout.as_value(),
+        &json!({
             "version": 2,
             "encoding": "utf-8",
             "source": "# Title",

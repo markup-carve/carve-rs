@@ -21,7 +21,7 @@ fn clause_cases() -> Vec<Value> {
 
 fn fresh(source: &str) -> (api::Document, String) {
     let parsed = api::parse_with_layout(source, &Options::default()).unwrap();
-    (parsed.tree.into_document(), parsed.layout.to_string())
+    (parsed.tree.into_document(), parsed.layout.to_json())
 }
 
 fn edit(range: std::ops::Range<usize>, replacement: &str) -> TextChange {
@@ -41,7 +41,7 @@ fn assert_fresh_tree(state: &carve::IncrementalParse, label: &str) {
 fn assert_fresh(state: &carve::IncrementalParse, label: &str) {
     let (document, layout) = fresh(state.snapshot.source());
     assert_eq!(state.tree, document, "{label}: tree differs");
-    assert_eq!(state.source_layout_json, layout, "{label}: layout differs");
+    assert_eq!(state.layout.to_json(), layout, "{label}: layout differs");
 }
 
 #[test]

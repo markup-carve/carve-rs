@@ -29,7 +29,7 @@ pub struct Migrated {
     /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
     /// The version-2 sidecar; without source, only known migrated spelling is recorded.
-    pub layout: Value,
+    pub layout: super::SourceLayout,
 }
 
 type Fields = Map<String, Value>;
@@ -1302,13 +1302,13 @@ fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, E
     }
 }
 
-fn migration_layout(source: Option<&str>, entries: &[Value]) -> Result<Value, Error> {
+fn migration_layout(source: Option<&str>, entries: &[Value]) -> Result<super::SourceLayout, Error> {
     if let Some(source) = source {
         return super::parse_with_layout(source, &crate::Options::default())
             .map(|parsed| parsed.layout);
     }
-    Ok(json!({
+    Ok(super::SourceLayout::built(json!({
         "version": 2, "encoding": "utf-8", "source": "", "lineEndings": "none",
         "bom": false, "nodes": entries,
-    }))
+    })))
 }

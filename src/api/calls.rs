@@ -7,7 +7,8 @@ use super::prepared_lint::LintArgument;
 use super::record::Entry;
 use super::writer::Written;
 use super::{
-    Carve, EncodeOptions, Input, Parsed, ParsedLayout, Rendered, Tree, layout, options, record,
+    Carve, EncodeOptions, Input, Parsed, ParsedLayout, Rendered, SourceLayout, Tree, layout,
+    options, record,
 };
 use crate::Arena;
 use crate::include::Dependency;
@@ -189,7 +190,7 @@ pub(super) fn parse_with_layout_for<'a>(
     let text = input.text();
     let source = text.as_ref();
     let parsed = host.parse_claiming(input, opts)?;
-    let layout = layout::build(source, &parsed.tree, input)?;
+    let layout = SourceLayout::built(layout::build(source, &parsed.tree, input)?);
     Ok(ParsedLayout {
         tree: parsed.tree.with_positions(opts.positions),
         diagnostics: parsed.diagnostics,
@@ -410,11 +411,13 @@ pub fn encode_envelope(tree: &Tree) -> String {
     )
 }
 
-/// Validates a version-2 source-layout record independently of a tree (C2-L-058).
+/// `validateLayout` (C2-L-058): reads a version-2 source-layout record
+/// independently of a tree and returns it as a [`SourceLayout`].
 ///
 /// # Errors
 ///
 /// [`Error::Layout`] with a JSON Pointer to the rejected field.
-pub fn validate_layout(layout: &Value) -> Result<(), Error> {
-    layout::validate(layout)
+pub fn validate_layout(layout: Value) -> Result<SourceLayout, Error> {
+    layout::validate(&layout)?;
+    Ok(SourceLayout::built(layout))
 }

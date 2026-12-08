@@ -5,7 +5,7 @@ use carve::options::Options;
 
 fn item_style(source: &str) -> String {
     let result = api::parse_with_layout(source, &Options::default()).unwrap();
-    result.layout["nodes"]
+    result.layout.as_value()["nodes"]
         .as_array()
         .unwrap()
         .iter()

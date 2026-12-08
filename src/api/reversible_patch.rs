@@ -1,7 +1,9 @@
 //! Offline undo for typed 2.0 trees (C2-T-070 to C2-T-073).
 
 use super::Value;
-use super::{Error, PatchOptions, Tree, TreeReadOptions, apply_patch, diff_tree, tree_fingerprint};
+use super::{
+    Error, JsonPatch, PatchOptions, Tree, TreeReadOptions, apply_patch, diff_tree, tree_fingerprint,
+};
 use serde::{Deserialize, Serialize};
 
 mod summary;
@@ -14,9 +16,9 @@ pub struct ReversibleTreePatch {
     /// Contract version.
     pub version: u8,
     /// Before to after.
-    pub forward: Vec<Value>,
+    pub forward: JsonPatch,
     /// After to before.
-    pub inverse: Vec<Value>,
+    pub inverse: JsonPatch,
     /// SHA-256 of the before tree.
     pub before_fingerprint: String,
     /// SHA-256 of the after tree.
@@ -90,8 +92,8 @@ pub fn create_reversible_tree_patch(
 ) -> Result<ReversibleTreePatch, Error> {
     let patch = ReversibleTreePatch {
         version: 2,
-        forward: diff_tree(before, after),
-        inverse: diff_tree(after, before),
+        forward: diff_tree(before, after)?,
+        inverse: diff_tree(after, before)?,
         before_fingerprint: tree_fingerprint(before),
         after_fingerprint: tree_fingerprint(after),
     };

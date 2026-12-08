@@ -39,7 +39,7 @@ fn parse_can_return_a_tree_without_positions() {
     assert!(!api::encode_tree(&diagnosed.tree).contains("\"pos\""));
     let laid_out = api::parse_with_layout(input, &options).expect("valid API result");
     assert!(!api::encode_tree(&laid_out.tree).contains("\"pos\""));
-    assert_eq!(laid_out.layout["source"], input);
+    assert_eq!(laid_out.layout.as_value()["source"], input);
 }
 
 #[test]

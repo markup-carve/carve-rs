@@ -12,8 +12,8 @@ fn migrated_spelling_is_beside_the_tree() {
     }]});
     let migrated = api::migrate_tree(&old, &MigrateOptions::default()).unwrap();
     assert_eq!(
-        migrated.layout,
-        json!({
+        migrated.layout.as_value(),
+        &json!({
             "version":2,"encoding":"utf-8","source":"","lineEndings":"none","bom":false,
             "nodes":[{"path":"/children/0","startByte":0,"endByte":0,"bare":true}]
         })
@@ -23,7 +23,7 @@ fn migrated_spelling_is_beside_the_tree() {
         &json!({"call":"migrateTree","tree":old}).to_string(),
     ))
     .unwrap();
-    assert_eq!(response["ok"]["layout"], migrated.layout);
+    assert_eq!(&response["ok"]["layout"], migrated.layout.as_value());
 }
 
 #[test]

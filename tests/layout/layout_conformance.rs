@@ -35,8 +35,8 @@ fn every_layout_clause_has_its_required_sidecar_facts() {
                 api::encode_tree(&ordinary),
                 "{id}"
             );
-            let layout = result.layout;
-            api::validate_layout(&layout).unwrap_or_else(|e| panic!("{id}: {e}"));
+            let layout = result.layout.into_value();
+            api::validate_layout(layout.clone()).unwrap_or_else(|e| panic!("{id}: {e}"));
             let expected = &case["expected"]["layout"];
             for field in ["version", "encoding", "source", "lineEndings", "bom"] {
                 if let Some(want) = expected.get(field) {
@@ -84,17 +84,17 @@ fn every_layout_clause_has_its_required_sidecar_facts() {
 #[test]
 fn invalid_utf8_keeps_original_bytes_and_byte_ranges() {
     let result = api::parse_with_layout(&[0x61, 0xff, 0x62][..], &Options::default()).unwrap();
-    assert_eq!(result.layout["encoding"], "base64");
-    assert_eq!(result.layout["source"], "Yf9i");
-    assert_eq!(result.layout["nodes"][0]["startByte"], 0);
-    assert_eq!(result.layout["nodes"][0]["endByte"], 3);
+    assert_eq!(result.layout.as_value()["encoding"], "base64");
+    assert_eq!(result.layout.as_value()["source"], "Yf9i");
+    assert_eq!(result.layout.as_value()["nodes"][0]["startByte"], 0);
+    assert_eq!(result.layout.as_value()["nodes"][0]["endByte"], 3);
 }
 
 #[test]
 fn reference_spelling_stops_before_attributes_with_brackets() {
     let source = "[a][b]{title=\"]\"}\n\n[b]: u\n";
     let result = api::parse_with_layout(source, &Options::default()).unwrap();
-    let reference = result.layout["nodes"]
+    let reference = result.layout.as_value()["nodes"]
         .as_array()
         .unwrap()
         .iter()

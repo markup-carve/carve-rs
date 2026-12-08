@@ -111,7 +111,6 @@ impl SourceSnapshot {
         options: &Options,
     ) -> Result<Self, Error> {
         let fresh = Self::parse(source, options)?;
-        super::validate_layout(&parsed.layout)?;
         if parsed.layout != fresh.parsed.layout
             || !super::merge::same_readback(&parsed.tree, &fresh.parsed.tree)?
         {

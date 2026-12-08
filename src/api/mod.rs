@@ -65,6 +65,7 @@ mod record_codes;
 mod render_diff;
 pub(crate) mod render_view;
 mod reversible_patch;
+mod source_layout;
 mod source_patch;
 mod table_marks;
 mod table_preservation;
@@ -151,7 +152,9 @@ pub use info::{
 };
 pub use merge::{MergeConflict, MergeConflictReason, MergeResult, merge_tree, merge_tree_with};
 pub use migrate::{MigrateOptions, Migrated, migrate_tree};
-pub use patch::{PatchOptions, apply_patch, diff_tree, source_fingerprint, tree_fingerprint};
+pub use patch::{
+    JsonPatch, PatchOptions, apply_patch, diff_tree, source_fingerprint, tree_fingerprint,
+};
 pub use prepared_lint::{LintArgument, PreparedLint, prepare_lint};
 pub use record::{Assessment, Entry, IncludedBy, Range};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
@@ -161,6 +164,7 @@ pub use reversible_patch::{
     PatchDirection, ReversibleTreePatch, TreeChange, TreeChangeKind, apply_reversible_tree_patch,
     create_reversible_tree_patch, summarize_tree_changes,
 };
+pub use source_layout::SourceLayout;
 pub use source_patch::{
     SourceEdit, SourcePatch, SourcePatchDiagnostic, SourcePatchResult, SourceSnapshot,
     apply_source_patch, apply_source_patch_text, create_source_patch, format_source_patch,
@@ -317,7 +321,7 @@ pub struct ParsedLayout {
     /// The number of diagnostics omitted by the configured cap.
     pub suppressed_diagnostics: usize,
     /// The source-layout sidecar for this tree.
-    pub layout: Value,
+    pub layout: SourceLayout,
 }
 
 /// HTML with the record of its parse and render (C2-A-172, C2-H-130).
