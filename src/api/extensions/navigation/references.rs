@@ -1,11 +1,10 @@
 //! The references that a heading resolved (C2-H-083), with each definition
 //! looked up as the resolver does: own file first, then outward (C2-N-054).
 
-use super::tree;
+use super::{Value, tree};
 use crate::ast::LinkRefForm;
 use crate::ast::owned::{self, Node};
 use crate::snippet::expand::{copy_files, has_copies};
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// A reference link in the tree or in an extension slot.

@@ -5,6 +5,7 @@
 use super::Node;
 use crate::owned_str::Texts;
 use serde::ser::{SerializeMap, Serializer};
+use serde_json::Value;
 
 /// `source.form` of an extension node: the authored construct it was claimed from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -85,8 +86,8 @@ macro_rules! slot_accessors {
 slot_accessors!(BlockExtension, InlineExtension);
 
 /// The JSON object of `slots`, as the node serializes it.
-pub(crate) fn slots_value(slots: &[ExtensionSlot<'_>]) -> serde_json::Value {
-    serde_json::Value::Object(
+pub(crate) fn slots_value(slots: &[ExtensionSlot<'_>]) -> Value {
+    Value::Object(
         slots
             .iter()
             .map(|s| {
@@ -135,7 +136,7 @@ pub struct ExtensionPayload<'a> {
     /// `format`: a media type.
     pub format: &'a str,
     /// `value`.
-    pub value: &'a serde_json::Value,
+    pub value: &'a Value,
 }
 
 /// `serialize_with` of the arena `slots` field: a JSON object of node lists.
@@ -190,6 +191,7 @@ pub(crate) fn payloads_in_arena<'a>(
 /// The owned counterparts, exported from [`crate::ast::owned`].
 pub mod owned {
     use super::ExtensionForm;
+    use super::Value;
     use crate::ast::owned::{Children, Str};
 
     /// One named slot of an owned extension node. Its name is read-only:
@@ -379,13 +381,13 @@ pub mod owned {
         /// `format`: a media type.
         pub format: Str,
         /// `value`.
-        pub value: serde_json::Value,
+        pub value: Value,
     }
 
     impl ExtensionPayload {
         /// A payload entry.
         #[must_use]
-        pub fn new(format: impl Into<Str>, value: serde_json::Value) -> Self {
+        pub fn new(format: impl Into<Str>, value: Value) -> Self {
             Self {
                 format: format.into(),
                 value,
