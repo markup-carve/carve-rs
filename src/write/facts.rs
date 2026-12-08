@@ -169,21 +169,47 @@ pub fn read<'t>(w: &mut Writer<'t>, doc: N<'t>, entries: &[Entry]) {
 /// The facts the writer reads, read from `src` by the positions of its parse `doc`.
 pub fn from_source(doc: V<'_>, src: &str) -> Vec<Entry> {
     let mut out = Vec::new();
-    walk(doc, src, &mut String::new(), 0, &mut out);
+    walk(doc, src, &mut String::new(), &mut Vec::new(), &mut out);
     out
 }
 
+/// A container that a later line of a paragraph must carry to stand inside it, outermost first.
+#[derive(Clone, Copy)]
+enum Prefix {
+    Quote,
+    /// C2-B-025: an item, description or footnote body owns a line indented past its marker
+    /// column, counted from the content column of the quote around it.
+    Marker(usize),
+}
+
 /// `path` is the pointer of `node`, one buffer extended and cut back per step.
-fn walk(node: V<'_>, src: &str, path: &mut String, quote_depth: usize, out: &mut Vec<Entry>) {
+fn walk(node: V<'_>, src: &str, path: &mut String, chain: &mut Vec<Prefix>, out: &mut Vec<Entry>) {
     let mut prefixed = kind(node) == NodeKind::BlockQuote;
-    if let Some(facts) = node_facts(node, src, path, quote_depth, out) {
+    if let Some(facts) = node_facts(node, src, path, chain, out) {
         prefixed &= facts.fenced != Some(true);
         out.push(Entry {
             path: path.clone(),
             facts,
         });
     }
-    let inner = quote_depth + usize::from(prefixed);
+    let pushed = if prefixed {
+        Some(Prefix::Quote)
+    } else if matches!(
+        kind(node),
+        NodeKind::ListItem | NodeKind::DefinitionDescription | NodeKind::Footnote
+    ) {
+        span(node).map(|(start, _)| {
+            let head = src.get(..start).unwrap_or("");
+            let line = &head[head.rfind('\n').map_or(0, |i| i + 1)..];
+            let (_, base) = owned_prefix(line, chain);
+            Prefix::Marker(column_of(src, start).saturating_sub(base))
+        })
+    } else {
+        None
+    };
+    if let Some(p) = pushed {
+        chain.push(p);
+    }
     let include = kind(node) == NodeKind::Include;
     super::node::for_each_slot(node, true, &mut |nodes, step, single| {
         if include && step == "children" {
@@ -197,10 +223,23 @@ fn walk(node: V<'_>, src: &str, path: &mut String, quote_depth: usize, out: &mut
                 path.push('/');
                 push_index(path, i);
             }
-            walk(c, src, path, inner, out);
+            walk(c, src, path, chain, out);
             path.truncate(len);
         }
     });
+    if pushed.is_some() {
+        chain.pop();
+    }
+}
+
+/// C2-B-004: the column of byte `at` in its line, a tab advancing to the next multiple of 4.
+fn column_of(src: &str, at: usize) -> usize {
+    let head = src.get(..at).unwrap_or("");
+    let line = &head[head.rfind('\n').map_or(0, |i| i + 1)..];
+    line.bytes().fold(
+        0,
+        |col, b| if b == b'\t' { col / 4 * 4 + 4 } else { col + 1 },
+    )
 }
 
 fn push_index(path: &mut String, i: usize) {
@@ -227,9 +266,10 @@ fn node_facts(
     node: V<'_>,
     src: &str,
     path: &str,
-    quote_depth: usize,
+    chain: &[Prefix],
     out: &mut Vec<Entry>,
 ) -> Option<Facts> {
+    let quote_depth = chain.iter().filter(|p| matches!(p, Prefix::Quote)).count();
     let mut facts = Facts::default();
     match kind(node) {
         NodeKind::List => {
@@ -249,7 +289,7 @@ fn node_facts(
         }
         NodeKind::Table => table_facts(node, src, path, quote_depth, out, &mut facts),
         NodeKind::Link | NodeKind::Image if s(node, "key").is_some() => {
-            facts.raw_ref = raw_ref(node, src, quote_depth);
+            facts.raw_ref = raw_ref(node, src, chain);
         }
         NodeKind::Include => facts.option_spelling = option_spelling(node, src, quote_depth),
         _ => return None,
@@ -660,7 +700,7 @@ fn alt_end(raw: &str, alt: &str) -> usize {
     source.peek().map_or(raw.len(), |&(at, _)| at)
 }
 
-fn raw_ref(node: V<'_>, src: &str, quote_depth: usize) -> Option<String> {
+fn raw_ref(node: V<'_>, src: &str, chain: &[Prefix]) -> Option<String> {
     let (start, end) = span(node)?;
     let start = if kind(node) == NodeKind::Image {
         start + 1
@@ -686,21 +726,47 @@ fn raw_ref(node: V<'_>, src: &str, quote_depth: usize) -> Option<String> {
             if i == 0 {
                 return l.to_string();
             }
-            let mut t = l.trim_start_matches([' ', '\t']);
-            for _ in 0..quote_depth {
-                // A `>` before a non-blank is label text on a lazy line, not a quote marker.
-                let Some(rest) = t
-                    .strip_prefix('>')
-                    .filter(|r| r.is_empty() || r.starts_with([' ', '\t']))
-                else {
-                    break;
-                };
-                t = rest.trim_start_matches([' ', '\t']);
-            }
-            t.to_string()
+            later_line_text(l, chain).to_string()
         })
         .collect();
     Some(lines.join("\n"))
+}
+
+/// The text of a later line of a paragraph: behind the prefixes of the containers that own it.
+/// The first container that does not own the line makes it a lazy line, and the containers
+/// inside that one strip nothing from it (C2-B-024, C2-B-026).
+fn later_line_text<'s>(line: &'s str, chain: &[Prefix]) -> &'s str {
+    let (at, _) = owned_prefix(line, chain);
+    line.get(at..).unwrap_or("").trim_start_matches([' ', '\t'])
+}
+
+/// The end of the prefixes of the containers in `chain` that own `line`, and the column the
+/// content of the innermost owning quote starts at: its `>` and one blank after it.
+fn owned_prefix(line: &str, chain: &[Prefix]) -> (usize, usize) {
+    let (mut at, mut base) = (0, 0);
+    for p in chain {
+        let t = line.get(at..).unwrap_or("").trim_start_matches([' ', '\t']);
+        let first = line.len() - t.len();
+        match *p {
+            Prefix::Quote => {
+                // A `>` before a non-blank is label text on a lazy line, not a quote marker.
+                if !t
+                    .strip_prefix('>')
+                    .is_some_and(|r| r.is_empty() || r.starts_with([' ', '\t']))
+                {
+                    break;
+                }
+                at = first + 1;
+                base = column_of(line, at) + 1;
+            }
+            Prefix::Marker(col) => {
+                if t.is_empty() || column_of(line, first).saturating_sub(base) <= col {
+                    break;
+                }
+            }
+        }
+    }
+    (at, base)
 }
 
 fn option_spelling(node: V<'_>, src: &str, quotes: usize) -> Option<BTreeMap<String, String>> {
