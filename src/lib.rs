@@ -50,7 +50,7 @@
 
 pub mod api;
 pub mod export;
-#[cfg(feature = "profile")]
+#[cfg(feature = "unstable-profile")]
 pub mod profile;
 
 // The `carve` command line; the binary target is one call of it. It keeps
@@ -67,19 +67,25 @@ pub mod profile;
 )]
 mod command_line;
 
-/// Runs the `carve` command line on the arguments of the process: it reads
-/// and writes the standard streams and files as the command does, and ends
-/// the process with the command's exit status. The `carve` binary is this
-/// call.
+/// Runs the `carve` command line (`tooling.md`) on `arguments`, the
+/// arguments after the program name. It reads and writes the standard
+/// streams and files as the command does and returns the command's exit
+/// status; it never ends the process. The `carve` binary is this call on
+/// `std::env::args_os().skip(1)`.
 #[cfg(feature = "fs")]
-pub fn run_command_line() {
-    command_line::main();
+pub fn run_command_line<I>(arguments: I) -> std::process::ExitCode
+where
+    I: IntoIterator,
+    I::Item: Into<std::ffi::OsString>,
+{
+    command_line::run(arguments.into_iter().map(Into::into))
 }
 
 /// Declares engine modules: private, and public (hidden) only under
 /// `cfg(carve_internal)`, which build.rs sets in a checkout that has `tests/`
 /// so the engine's own tests reach them. The published package has no
-/// `tests/`, so a downstream build sees only `api`, `export` and `profile`.
+/// `tests/`, so a downstream build sees only `api`, `export`, `profile` and
+/// `run_command_line`.
 macro_rules! engine_modules {
     ($($(#[$attr:meta])* $name:ident;)*) => {$(
         $(#[$attr])*

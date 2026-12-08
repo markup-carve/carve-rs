@@ -164,9 +164,16 @@ fn region_command_restores_inclusive_ranges_and_code_markers() {
         ),
         (0, "{\"end\":2,\"start\":2}\n".into(), String::new())
     );
+    // carve-rs#5634: the C2-T-040 category format, with the status it had.
     let (status, _, stderr) = run(&["region", "missing", "-"], "plain\n");
     assert_eq!(status, 1);
-    assert!(stderr.contains("include-region-invalid"));
+    assert_eq!(
+        stderr,
+        "carve[include-unresolved]: -: region missing is not opened in the file\n"
+    );
+    let (status, _, stderr) = run(&["region", "--bogus", "demo", "-"], "");
+    assert_eq!(status, 2);
+    assert!(stderr.starts_with("carve[usage]: "), "{stderr}");
 }
 
 #[test]
@@ -370,9 +377,16 @@ fn render_from_ast_exports_the_supplied_tree() {
 
 #[test]
 fn batch_flag_on_another_command_is_a_usage_error() {
-    let (status, stdout, stderr) = run(&["fmt", "--batch", "-"], "a\n");
-    assert_eq!((status, stdout), (2, String::new()));
-    assert!(stderr.starts_with("carve[usage]:"));
+    // carve-rs#5634: the differential `--batch` mode is gone on every command.
+    for args in [
+        &["fmt", "--batch", "-"][..],
+        &["--batch", "/nonexistent/in", "/nonexistent/out"][..],
+        &["render", "--batch", "/nonexistent/in", "/nonexistent/out"][..],
+    ] {
+        let (status, stdout, stderr) = run(args, "a\n");
+        assert_eq!((status, stdout), (2, String::new()), "{args:?}");
+        assert!(stderr.starts_with("carve[usage]:"), "{args:?}");
+    }
 }
 
 /// C2-T-027: an export loss code is a value of `--allow-loss` only for an export

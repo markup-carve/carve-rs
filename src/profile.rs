@@ -1,5 +1,8 @@
 //! Stage hooks for the timing program in `bench/`: the inline pass runs once per leaf
 //! inside the tree builder, so its time can only be taken from inside.
+//!
+//! Unstable: the module exists only with the `unstable-profile` feature, is outside
+//! semver, and any release may change or remove it.
 
 use std::sync::OnceLock;
 

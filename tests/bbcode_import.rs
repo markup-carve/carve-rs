@@ -307,13 +307,14 @@ fn paragraph_edge_whitespace_imports_without_a_loss() {
 
 #[test]
 fn block_inside_inline_reports_structure_loss() {
+    // carve#7833: the flattened block is reported as mapped, not dropped.
     let input = "[b][code]x[/code][/b]";
     let imported = import(input);
     assert!(
         imported
             .diagnostics
             .iter()
-            .any(|entry| entry.code == "import-element-dropped")
+            .any(|entry| entry.code == "import-element-mapped")
     );
     let mut options = ImportOptions::default();
     options.from = ImportFormat::Bbcode;

@@ -235,10 +235,10 @@ impl<'a> Builder<'_, 'a> {
             abbreviation_remaining: Some(&self.abbreviation_remaining),
             depth_cap: self.inline_cap,
         };
-        #[cfg(feature = "profile")]
+        #[cfg(feature = "unstable-profile")]
         crate::profile::inline(true);
         let out = inline::parse_env(&env, pieces, &mut self.scratch.borrow_mut());
-        #[cfg(feature = "profile")]
+        #[cfg(feature = "unstable-profile")]
         crate::profile::inline(false);
         out
     }

@@ -10,7 +10,7 @@ mod public_api;
 fn main() -> Result<(), Error> {
     public_api::check();
     // The `carve` binary is this call; a downstream build must reach it.
-    let _: fn() = carve::run_command_line;
+    let _: fn(Vec<std::ffi::OsString>) -> std::process::ExitCode = carve::run_command_line;
     let o = Options::default();
     let html = api::render("Hi *there*", &o)?;
     assert_eq!(html, "<p>Hi <strong>there</strong></p>");

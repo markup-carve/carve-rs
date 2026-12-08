@@ -45,7 +45,7 @@ The 0.2 public AST nodes, options, records, and extension declarations are non-e
 
 ## `carve::profile` is a different module
 
-In 0.1, `carve::profile` was the profile filter: the `Profile` type and the link policy that ran before rendering. In 0.2, `carve::profile` is the stage-timing hook module of the `bench/` timing program. It exists only with the `profile` Cargo feature, which is off by default, and it is no host API. The profile is now the `Options::profile` field (`api::Profile`), and the link policy is the `api::extensions::link_policy` factory.
+In 0.1, `carve::profile` was the profile filter: the `Profile` type and the link policy that ran before rendering. In 0.2, `carve::profile` is the stage-timing hook module of the `bench/` timing program. It exists only with the `unstable-profile` Cargo feature, which is off by default and outside semver, and it is no host API. The profile is now the `Options::profile` field (`api::Profile`), and the link policy is the `api::extensions::link_policy` factory.
 
 ## Rust API changes in 0.2.x (carve-rs#5474)
 
@@ -354,7 +354,7 @@ let text: String = api::apply_source_patch(source, &patch)?;
 
 ## Crate root and engine modules in the 0.2 patch series
 
-The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `block`, `chars`, `diagnostic`, `hash`, `html`, `include`, `inline`, `lint`, `options`, `reader`, `resolve`, `snippet`, `source`, `tables`, `tree`) and root calls such as `carve::render`, `carve::try_render`, `carve::tree_json`, `carve::parse_in` and `carve::Arena`, hidden from the documentation but importable. They are private now. The public crate is `api`, `export`, `profile` (with its feature) and `run_command_line` (with `fs`). Every documented item has a path under `api`:
+The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `block`, `chars`, `diagnostic`, `hash`, `html`, `include`, `inline`, `lint`, `options`, `reader`, `resolve`, `snippet`, `source`, `tables`, `tree`) and root calls such as `carve::render`, `carve::try_render`, `carve::tree_json`, `carve::parse_in` and `carve::Arena`, hidden from the documentation but importable. They are private now. The public crate is `api`, `export`, `profile` (with the `unstable-profile` feature) and `run_command_line` (with `fs`). Every documented item has a path under `api`:
 
 | 0.2.0 path | Now |
 |---|---|
@@ -620,6 +620,23 @@ let writer = ExportWriter::new(Target::Plain);
 ```
 
 The standard renderers write the same HTML as in 0.2.0.
+
+## Crate root and command line in 0.2.1 (carve-rs#5634)
+
+- `run_command_line()` read the process arguments and always ended the process. It is now `run_command_line(arguments) -> ExitCode`: pass the arguments after the program name, and return or inspect the status. The `carve` binary is `carve::run_command_line(std::env::args_os().skip(1))`.
+- The Cargo feature `profile` is now `unstable-profile`. `carve::profile` is the hook of the `bench/` timing program, outside semver.
+- `carve --batch IN OUT` and `carve render --batch IN OUT`, the differential-harness mode, are gone; both are a `usage` error now. Use `carve call` or `api::json::call` for one request at a time.
+- `carve region` reports its errors in the category format of C2-T-040: an unknown flag or missing name is `carve[usage]` (status 2), a region the file does not open is `carve[include-unresolved]` (status 1, as before).
+- BBCode import reports a block tag flattened inside an inline tag (`[b][code]x[/code][/b]`) as `import-element-mapped`, no longer `import-element-dropped` (carve#7833). `strict_losses` still refuses it.
+
+```rust
+// Before
+carve::run_command_line();
+// After
+fn main() -> std::process::ExitCode {
+    carve::run_command_line(std::env::args_os().skip(1))
+}
+```
 
 ## Results that change in the 0.2 patch series
 

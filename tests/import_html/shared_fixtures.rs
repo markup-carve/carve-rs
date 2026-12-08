@@ -287,6 +287,16 @@ fn shared_html_import_cases() {
 const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("test-bbcode-2d389a4957", "carve#7870"),
     ("ticket-carve-7833-strict", "carve#7870"),
+    ("test-bbcode-ad97b70dc2", "carve#7833"),
+    ("ticket-carve-7833-hr-in-strong", "carve#7833"),
+    ("ticket-carve-7833-inline-inside-flattened", "carve#7833"),
+    ("ticket-carve-7833-link-host", "carve#7833"),
+    ("ticket-carve-7833-list-in-strong", "carve#7833"),
+    ("ticket-carve-7833-nested-blocks", "carve#7833"),
+    ("ticket-carve-7833-quote-in-emphasis", "carve#7833"),
+    ("ticket-carve-7833-strict-allowed", "carve#7833"),
+    ("ticket-carve-7833-style-host", "carve#7833"),
+    ("ticket-carve-7833-two-inline-hosts", "carve#7833"),
 ];
 
 fn run_shared_import_cases() {
