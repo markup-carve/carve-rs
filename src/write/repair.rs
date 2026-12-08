@@ -9,6 +9,7 @@ use crate::view::{Arr, V};
 /// The repair state of a group before its rounds, for the C2-W-088 fallback:
 /// only the entries of the group's nodes and their stand-ins, so a document
 /// of many groups stays linear.
+#[derive(Clone)]
 pub(super) struct SavedGroup<'t> {
     lines: Vec<String>,
     /// `None` where no entry or stand-in existed to save: `restore` reads the group itself.

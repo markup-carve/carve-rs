@@ -115,6 +115,7 @@ pub(super) fn write_group_rounds<'t>(
 ) -> usize {
     let nodes = children(doc);
     let mut at = repair_group(w, doc, from, first, reads);
+    let mut deferred = w.deferred_kind_rescue.take();
     // C2-W-146: test the written text with the five pair rules and `unattached-caption`, and reparse each escape round.
     for _ in 0..16 {
         if w.group_certificate == GroupCertificate::PlainRows {
@@ -143,10 +144,16 @@ pub(super) fn write_group_rounds<'t>(
             break;
         }
         at = next;
+        deferred = w.deferred_kind_rescue.take();
     }
     let group = nodes.slice(from, at).unwrap_or_else(Arr::empty);
     take_verbatim_references(w, group, (first, reported), reads);
     take_authored_blocks(w, group, (first, reported), reads);
+    if let Some(rescue) = deferred.filter(|_| w.sp.losses.len() > reported)
+        && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
+    {
+        w.sp.losses.truncate(reported);
+    }
     at
 }
 

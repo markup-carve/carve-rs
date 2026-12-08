@@ -16,15 +16,15 @@ fn write(inlines: &str) -> (String, Vec<String>) {
     (w.source, losses)
 }
 
-// carve#7749: a code span the bulk candidate leaves wholly behind the link crosses none of its brackets, so the text
-// that holds it is the node that does not read back (C2-W-124), not the link.
+// carve#7749: a code span the bulk candidate leaves wholly behind the link crosses none of its brackets. The kind
+// rescue of C2-W-088 escapes every backtick run and writes it without loss (carve#7872, ruling B).
 #[test]
-fn code_span_behind_the_link_is_lost_at_its_text() {
+fn code_span_behind_the_link_reads_back_after_the_kind_rescue() {
     let (output, losses) = write(
         r#"[{"type":"link","href":"","children":[{"type":"text","value":"`a"}]},{"type":"text","value":"a``b`"}]"#,
     );
-    assert_eq!(output, "[\\`a]()a`\\`b`\n");
-    assert_eq!(losses, ["structure-unspellable /children/0/children/1"]);
+    assert_eq!(output, "[\\`a]()a\\`\\`b\\`\n");
+    assert!(losses.is_empty(), "{losses:?}");
     let source = "[\\`a]()a``b`\n";
     let formatted = Carve::new()
         .format(source, &FormatOptions::default())

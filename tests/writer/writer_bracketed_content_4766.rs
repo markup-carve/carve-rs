@@ -48,7 +48,8 @@ fn backtick_behind_note_or_span_takes_the_backslash() {
     ]);
 }
 
-/// carve#7701: the code span opened in the link text reports its kind, and no candidate reads back.
+/// carve#7701: the code span opened in the link text reports its kind; formatting keeps the authored source. The
+/// supplied tree has no sidecar, and the kind rescue of C2-W-088 writes it without loss (carve#7872, ruling B).
 #[test]
 fn backtick_in_link_text_keeps_the_authored_source() {
     let carve = Carve::new();
@@ -66,8 +67,8 @@ fn backtick_in_link_text_keeps_the_authored_source() {
         .iter()
         .map(|d| d.path.clone().unwrap_or_default())
         .collect();
-    assert_eq!(losses, ["/children/0/children/1"]);
-    assert_eq!(written.source, "`\\`a[\\`a]()a`\n");
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(written.source, "\\`\\`a[\\`a]()a\\`\n");
 }
 
 /// carve#7701: the same holds for a span or note, and mid-paragraph; with no later run to close the bare backtick,
