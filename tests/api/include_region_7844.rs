@@ -3,76 +3,78 @@
 
 use carve::api::{self, RegionError};
 
-fn ok(text: &str, start: usize, end: usize) -> Result<(String, usize, usize), RegionError> {
-    Ok((text.to_owned(), start, end))
+type Selected = Result<(String, usize, usize), RegionError>;
+
+fn ok(text: &str, start: usize, end: usize) -> (String, usize, usize) {
+    (text.to_owned(), start, end)
 }
 
-fn region(text: &str, name: &str, code: bool) -> Result<(String, usize, usize), RegionError> {
+fn region(text: &str, name: &str, code: bool) -> Selected {
     api::include_region(text, name, code).map(|r| (r.text, r.start, r.end))
 }
 
 #[test]
 fn selects_text_and_lines() {
-    let cases: &[(
-        &str,
-        &str,
-        bool,
-        Result<(String, usize, usize), RegionError>,
-    )] = &[
+    let cases: &[(&str, &str, bool, Selected)] = &[
         (
             "a\n%% #region r\nb\n%% #endregion r\nc\n",
             "r",
             false,
-            ok("b\n", 3, 3),
+            Ok(ok("b\n", 3, 3)),
         ),
         (
             "a\n%% #region r\nx\ny\n%% #endregion r\nb\n",
             "r",
             false,
-            ok("x\ny\n", 3, 4),
+            Ok(ok("x\ny\n", 3, 4)),
         ),
-        ("%% #region r\n%% #endregion\n", "r", false, ok("", 2, 1)),
+        (
+            "%% #region r\n%% #endregion\n",
+            "r",
+            false,
+            Ok(ok("", 2, 1)),
+        ),
         (
             "%% #region o\n%% #region i\nx\n%% #endregion\n%% #endregion o\n",
             "o",
             false,
-            ok("%% #region i\nx\n%% #endregion\n", 2, 4),
+            Ok(ok("%% #region i\nx\n%% #endregion\n", 2, 4)),
         ),
         (
             "\u{FEFF}%% #region r\nx\n%% #endregion\n",
             "r",
             false,
-            ok("x\n", 2, 2),
+            Ok(ok("x\n", 2, 2)),
         ),
         (
             "%% #region r\r\nx\r\n%% #endregion\r\n",
             "r",
             false,
-            ok("x\r\n", 2, 2),
+            Ok(ok("x\r\n", 2, 2)),
         ),
         (
             "%% #region r\r\nx\r\n%% #endregion\r\n",
             "r",
             true,
-            ok("x\n", 2, 2),
+            Ok(ok("x\n", 2, 2)),
         ),
         (
             "#region r\n  a\r\n\tb\rc\n#endregion",
             "r",
             true,
-            ok("  a\n\tb\rc\n", 2, 3),
+            Ok(ok("  a\n\tb\rc\n", 2, 3)),
         ),
         (
             "%% #region r\nx\n%% #endregion",
             "r",
             false,
-            ok("x\n", 2, 2),
+            Ok(ok("x\n", 2, 2)),
         ),
         (
             "/* #region r */\nx\n/* #endregion */\n",
             "r",
             true,
-            ok("x\n", 2, 2),
+            Ok(ok("x\n", 2, 2)),
         ),
     ];
     for (text, name, code, expected) in cases {
