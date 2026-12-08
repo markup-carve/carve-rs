@@ -1,6 +1,6 @@
 //! Shared 0.2 HTML import fixtures, with a stale-failure ratchet.
 use crate::holds::Gate;
-use carve::api::{self, Abbreviations, Error, ImportAdapter, ImportFormat, ImportOptions};
+use carve::api::{self, Abbreviations, ImportAdapter, ImportFormat, ImportOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::borrow::Cow;

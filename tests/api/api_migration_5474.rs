@@ -1,4 +1,6 @@
-use carve::api::{self, Carve, ImportFormat, ImportOptions, Includes, MigrateOptions, Options};
+use carve::api::{
+    self, Carve, ImportFormat, ImportLimitOption, ImportOptions, Includes, MigrateOptions, Options,
+};
 use serde_json::json;
 use std::sync::Arc;
 
@@ -85,7 +87,13 @@ fn explicit_html_import_uses_the_same_node_budget() {
     let mut options = ImportOptions::default();
     options.max_nodes = Some(1);
     let result = Carve::default().import_document("<p>x</p>", &options);
-    assert_eq!(result.unwrap_err(), api::Error::ImportLimit);
+    assert!(matches!(
+        result.unwrap_err(),
+        api::Error::ImportLimit {
+            option: ImportLimitOption::MaxNodes,
+            ..
+        }
+    ));
 }
 
 #[test]
