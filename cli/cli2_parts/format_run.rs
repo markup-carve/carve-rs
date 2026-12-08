@@ -275,8 +275,9 @@ fn write_export_target(
     let mut writer_render = opts.clone();
     writer_render.strict_losses = false;
     let mut export = crate::export::ExportOptions::from_render(&writer_render);
-    export.use_colors = value(args, "color").and_then(Value::as_bool) != Some(false);
-    export.roundtrip = writer_render.roundtrip;
+    if value(args, "color").and_then(Value::as_bool) == Some(false) {
+        export.use_colors = Some(false);
+    }
     host.write_to(target, tree.ok_or(2)?, &export)
         .map_err(api_fail)
 }

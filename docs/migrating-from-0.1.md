@@ -503,6 +503,31 @@ The claim side of a host matcher is typed as well. `Claim::node` is the claimed 
 //         Some(Claimed::Block(ext))
 ```
 
+## Export and writer API in 0.2.1 (carve-rs#5627)
+
+0.2.1 settles the export calls and the writer registry so they can grow without another break:
+
+- `export::export_to`, `to_markdown`, `to_plain_text` and `to_ansi` return `Exported`, which adds `suppressed_diagnostics` to the output and the record. `export::export_with_report` is gone; call `export_to`.
+- The target-only fields of `ExportOptions` are `Option`, and `None` means "not given": `heading_shift: Option<u8>` and `social` (Markdown), `roundtrip: Option<bool>` (Markdown), `use_colors: Option<bool>` (ANSI). Any `Some` on another target is `Error::Option` (`Carve::write_to` still drops `roundtrip` for `plain` and `ansi`, as in 0.2.0), so one `ExportOptions::default()` serves every target. `ExportOptions::from_render` is no longer public; set the fields on `ExportOptions::default()`.
+- `EXPORT_TARGETS` is `&[Target]` and `EXPORT_LOSS_CODES` is `&[&str]`; iterate with `.iter()`.
+- `HtmlWriter` and `CarveWriter` are `#[non_exhaustive]`: construct them with `::default()`. `ExportWriter` has a private target: `ExportWriter::new(Target::Plain)`, read it back with `export_target()`.
+- `Writer` has a provided method `write_with(&Tree, WriteTargetOptions)`. `Carve::write_to` always calls the registered writer through it, after it adds the host's quote glyphs and standard extensions. A host writer that only reads `WriteOptions` needs no change.
+
+```rust
+// Before
+let mut options = ExportOptions::from_render(&render);
+options.use_colors = false;
+let written: Written = export::export_to(Target::Ansi, &tree, &options)?;
+let report = export::export_with_report(Target::Markdown, &tree, &options)?;
+let writer = ExportWriter(Target::Plain);
+// After
+let mut options = ExportOptions::default();
+options.use_colors = Some(false);
+let exported: Exported = export::export_to(Target::Ansi, &tree, &options)?;
+let suppressed = exported.suppressed_diagnostics;
+let writer = ExportWriter::new(Target::Plain);
+```
+
 ## Results that change in the 0.2 patch series
 
 These outputs of carve-lang 0.2.0 change on purpose in the 0.2 patch series.

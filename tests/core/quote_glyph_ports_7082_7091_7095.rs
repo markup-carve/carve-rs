@@ -66,7 +66,7 @@ fn custom_quote_glyph_reaches_each_text_export() {
         );
         assert_eq!(
             host()
-                .write_to(target.name(), &tree, &ExportOptions::from_render(&smart()))
+                .write_to(target.name(), &tree, &ExportOptions::default())
                 .unwrap()
                 .output,
             expected
@@ -172,7 +172,7 @@ fn five_hundred_apostrophe_variants_keep_the_selected_single_quote() {
 #[test]
 fn five_hundred_export_variants_keep_other_smart_punctuation() {
     let renderer = host();
-    let options = ExportOptions::from_render(&smart());
+    let options = ExportOptions::default();
     for n in 0..500 {
         let source = format!("He said \"q{n}\"... a--b\n");
         let tree = api::parse(&source, &smart()).unwrap();

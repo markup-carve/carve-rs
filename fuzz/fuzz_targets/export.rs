@@ -16,6 +16,11 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let target = ["markdown", "plain", "ansi"][usize::from(sel % 3)];
-    let opts = ExportOptions::from_render(&carve_fuzz::options(sel));
+    let render = carve_fuzz::options(sel);
+    let mut opts = ExportOptions::default();
+    opts.smart_typography = render.smart_typography;
+    opts.strict_losses = render.strict_losses;
+    opts.url_policy = render.url_policy;
+    opts.profile = render.profile;
     let _ = Carve::new().write_to(target, &tree, &opts);
 });

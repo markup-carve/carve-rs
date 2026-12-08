@@ -115,8 +115,7 @@ fn write_to(target: &str, bytes: &[u8], opts: &crate::Options) -> String {
         if target == "html" {
             host.write_to(target, &tree, opts)
         } else if crate::export::Target::from_name(target).is_some() {
-            let mut export = crate::export::ExportOptions::from_render(opts);
-            export.roundtrip = target == "markdown" && opts.roundtrip;
+            let export = crate::export::ExportOptions::from_render(opts);
             host.write_to(target, &tree, &export)
         } else {
             host.write_to(target, &tree, &crate::api::WriteOptions::default())

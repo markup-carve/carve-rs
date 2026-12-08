@@ -48,12 +48,17 @@ fn shown(source: &str) -> String {
     text
 }
 
-fn codes(written: &Written) -> Vec<&str> {
+fn codes(written: &export::Exported) -> Vec<&str> {
     written
         .diagnostics
         .iter()
         .map(|e| e.code.as_str())
         .collect()
+}
+
+fn same(written: &Written, exported: &export::Exported) {
+    assert_eq!(written.output, exported.output);
+    assert_eq!(written.diagnostics, exported.diagnostics);
 }
 
 #[test]
@@ -139,23 +144,23 @@ fn the_registry_holds_the_exports_under_their_reserved_targets() {
     );
     let t = tree("= T\n\n*b* text\n");
     let opts = ExportOptions::default();
-    assert_eq!(
-        host.write_to("markdown", &t, &opts).unwrap(),
-        export::to_markdown(&t, &opts).unwrap()
+    same(
+        &host.write_to("markdown", &t, &opts).unwrap(),
+        &export::to_markdown(&t, &opts).unwrap(),
     );
-    assert_eq!(
-        host.write_to("plain", &t, &opts).unwrap(),
-        export::to_plain_text(&t, &opts).unwrap()
+    same(
+        &host.write_to("plain", &t, &opts).unwrap(),
+        &export::to_plain_text(&t, &opts).unwrap(),
     );
-    assert_eq!(
-        host.write_to("ansi", &t, &opts).unwrap(),
-        export::to_ansi(&t, &opts).unwrap()
+    same(
+        &host.write_to("ansi", &t, &opts).unwrap(),
+        &export::to_ansi(&t, &opts).unwrap(),
     );
     let names: Vec<&str> = export::EXPORT_TARGETS.iter().map(|t| t.name()).collect();
     assert_eq!(names, ["markdown", "plain", "ansi"]);
     let mut other = Carve::new();
     let taken = other
-        .register_writer(Arc::new(ExportWriter(Target::Plain)))
+        .register_writer(Arc::new(ExportWriter::new(Target::Plain)))
         .unwrap_err();
     assert!(taken.to_string().contains("reserved"), "{taken}");
 }
@@ -172,7 +177,7 @@ fn an_unknown_target_lists_the_known_ones() {
         "{err}"
     );
     assert_eq!(
-        ExportWriter(Target::Plain)
+        ExportWriter::new(Target::Plain)
             .write(&tree("*a*"), &WriteOptions::default())
             .unwrap()
             .output,
@@ -364,7 +369,7 @@ fn every_specification_example_tree_has_an_output_in_each_export() {
         let id = example["id"].as_str().unwrap_or("");
         gate.case(id, || {
             let t = api::decode_tree(&json.to_string()).unwrap();
-            for target in export::EXPORT_TARGETS {
+            for &target in export::EXPORT_TARGETS {
                 let first = export::export_to(target, &t, &ExportOptions::default()).unwrap();
                 let again = export::export_to(target, &t, &ExportOptions::default()).unwrap();
                 assert_eq!(first, again, "{}", example["id"]);

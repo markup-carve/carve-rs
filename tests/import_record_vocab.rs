@@ -45,7 +45,7 @@ fn gfm_assessments_and_export_losses_are_known_codes() -> Result<(), Box<dyn std
     }
     let tree = api::parse("::: wrapper\nx\n:::\n", &Options::default())?;
     let mut options = ExportOptions::default();
-    options.roundtrip = true;
+    options.roundtrip = Some(true);
     let exported = export::to_markdown(&tree, &options)?;
     assert!(exported.diagnostics.iter().any(|entry| {
         entry.code == RecordCode::Known(DiagnosticCode::MarkdownContainerFlattened)

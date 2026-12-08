@@ -106,10 +106,28 @@ pub trait Writer: Send + Sync {
     ///
     /// [`Error::Write`] for a refused tree; any error of the calls it uses.
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error>;
+
+    /// Writes the tree with the options of its stage; [`super::Carve::write_to`]
+    /// calls this. The default writes tree options with [`Writer::write`] and
+    /// refuses the others.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Option`] for options this writer does not read; the errors of [`Writer::write`].
+    fn write_with(&self, tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<Written, Error> {
+        match opts {
+            WriteTargetOptions::Tree(options) => self.write(tree, options),
+            _ => Err(Error::option(
+                "options",
+                format!("the {} writer needs tree options", self.target()),
+            )),
+        }
+    }
 }
 
 /// The built-in HTML writer: the render of a supplied tree (C2-A-135).
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct HtmlWriter;
 
 impl Writer for HtmlWriter {
@@ -125,7 +143,26 @@ impl Writer for HtmlWriter {
                 "HTML does not read tree writer settings",
             ));
         }
-        let rendered = super::render_tree_with_diagnostics(tree, &Options::default())?;
+        self.write_with(tree, WriteTargetOptions::Html(&Options::default()))
+    }
+
+    fn write_with(&self, tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<Written, Error> {
+        let render = match opts {
+            WriteTargetOptions::Html(options) => options,
+            WriteTargetOptions::Tree(_) => {
+                return Err(Error::unread_option(
+                    "options",
+                    "HTML does not read tree writer settings",
+                ));
+            }
+            WriteTargetOptions::Export(_) => {
+                return Err(Error::option(
+                    "options",
+                    "export options do not apply to HTML",
+                ));
+            }
+        };
+        let rendered = super::render_tree_with_diagnostics(tree, render)?;
         Ok(Written {
             output: rendered.html,
             diagnostics: rendered.diagnostics,
@@ -137,6 +174,7 @@ impl Writer for HtmlWriter {
 /// the losses of C2-W-011 in its record. [`super::Carve::write`] refuses with
 /// [`Error::Write`] where that record holds one (C2-W-134).
 #[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct CarveWriter;
 
 impl Writer for CarveWriter {
@@ -239,10 +277,10 @@ impl Default for Writers {
         let mut by_target: BTreeMap<String, Arc<dyn Writer>> = BTreeMap::new();
         by_target.insert("html".into(), Arc::new(HtmlWriter));
         by_target.insert("carve".into(), Arc::new(CarveWriter));
-        for target in crate::export::EXPORT_TARGETS {
+        for &target in crate::export::EXPORT_TARGETS {
             by_target.insert(
                 target.name().into(),
-                Arc::new(crate::export::ExportWriter(target)),
+                Arc::new(crate::export::ExportWriter::new(target)),
             );
         }
         Self { by_target }

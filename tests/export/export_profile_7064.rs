@@ -173,13 +173,13 @@ fn five_hundred_image_contexts_degrade_in_each_text_export() {
                 let options = {
                     let mut value = ExportOptions::default();
                     value.profile = Profile::Minimal;
-                    value.use_colors = false;
+                    value.use_colors = Some(false);
                     value
                 };
                 let expected = format!("[img: a{alt}]");
                 let plain = export::to_plain_text(&tree, &{
                     let mut value = options.clone();
-                    value.use_colors = true;
+                    value.use_colors = None;
                     value
                 })
                 .unwrap();
@@ -212,7 +212,7 @@ fn colorless_ansi_preserves_terminal_layout() {
         .output;
     let colorless = export::to_ansi(&tree, &{
         let mut value = ExportOptions::default();
-        value.use_colors = false;
+        value.use_colors = Some(false);
         value
     })
     .unwrap()
@@ -223,7 +223,7 @@ fn colorless_ansi_preserves_terminal_layout() {
     assert!(
         export::to_plain_text(&tree, &{
             let mut value = ExportOptions::default();
-            value.use_colors = false;
+            value.use_colors = Some(false);
             value
         })
         .is_err()
