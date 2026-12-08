@@ -71,7 +71,6 @@ mod table_preservation;
 pub use render_diff::render_diff;
 pub use render_view::{OriginKind, RenderNodeIndex, RenderOrigin, RenderView, render_view};
 pub(crate) mod standard;
-pub mod stream;
 pub mod streaming;
 mod tree_read;
 mod tree_typography;
@@ -164,7 +163,6 @@ pub use source_patch::{
     SourceEdit, SourcePatch, SourcePatchDiagnostic, SourcePatchResult, SourceSnapshot,
     apply_source_patch, apply_source_patch_text, create_source_patch, format_source_patch,
 };
-pub use stream::{StreamOutcome, try_render_html_streaming};
 pub use streaming::{StreamingSession, StreamingSnapshot};
 pub use table_preservation::{
     PreservationTarget, TableDiagnosticCode, TableFeature, TablePreservationDiagnostic,

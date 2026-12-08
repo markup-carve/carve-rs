@@ -30,7 +30,7 @@ Each options type now goes to a factory in `api::extensions` (`autolink`, `exter
 
 The 0.2 public AST nodes, options, records, and extension declarations are non-exhaustive. Create an option with `Default` and assign its public fields, for example `let mut opts = api::Options::default(); opts.heading_shift = 1;`. Owned nodes use `Default`; `api::Entry::new`, `api::Range::new`, and `api::ExtensionDeclaration::new` create records that callers must supply. Match public enums with a wildcard arm. Typed AST field enums are re-exported under `api::ast`, for example `api::ast::XrefDisplay`.
 
-`parse_snapshot` and `parse_snapshot_with_identity` now return `Result<IncrementalParse, IncrementalParseError>`; handle the failure with `?` or `expect` before accessing `.tree`. Their old module paths `carve::incremental::parse_snapshot` and `carve::stream::StreamOutcome` moved to `api::incremental` and `api::stream` (and are also re-exported directly under `api`). `carve::NodeIdentityEntry` moved to `api::NodeIdentityEntry`. The old root `carve::SPEC_VERSION` string is now `api::SPEC_VERSION.version`; `api::SPEC_VERSION.commit` names the pinned spec commit.
+`parse_snapshot` and `parse_snapshot_with_identity` now return `Result<IncrementalParse, IncrementalParseError>`; handle the failure with `?` or `expect` before accessing `.tree`. Their old module path `carve::incremental::parse_snapshot` moved to `api::incremental` (and is also re-exported directly under `api`). `carve::NodeIdentityEntry` moved to `api::NodeIdentityEntry`. The old root `carve::SPEC_VERSION` string is now `api::SPEC_VERSION.version`; `api::SPEC_VERSION.commit` names the pinned spec commit.
 
 ## `Document::summary`
 
@@ -183,7 +183,8 @@ The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `bl
 | `carve::ast::owned::*` | `api::ast::*` |
 | arena node structs such as `carve::ast::BlockExtension` (the variants of `ArenaNode`) and `carve::ast::CodeBlock` | `api::ast::arena::*` |
 | root `IncrementalParse`, `IncrementalParseError`, `ParserSnapshot`, `TextChange`, `parse_snapshot*`, `reparse` | the same names under `api` |
-| root `StreamOutcome`, `try_render_html_streaming`, `StreamingSession`, `StreamingSnapshot` | the same names under `api` |
+| root `StreamingSession`, `StreamingSnapshot` | the same names under `api` |
+| `StreamOutcome`, `try_render_html_streaming` | gone: 0.2.0 defines no streaming renderer. Use `api::render`; for appended input use `api::StreamingSession` (C2-T-056) |
 | root `try_migrate_markdown_for_directory*` | the same names under `api` |
 | root `render`, `try_render`, `render_with_diagnostics`, `tree_json`, `to_json`, `parse`, `parse_in`, `parse_resolved*`, `render_tree*`, `Rendered`, `RenderError`, `Arena` | the calls of `api` (`api::render`, `api::render_with_diagnostics`, `api::parse`, `api::encode_tree`, `api::render_tree`); errors are `api::Error` |
 

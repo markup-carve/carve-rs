@@ -1,17 +1,10 @@
-//! carve#6298 and carve#6299: the 0.1 streaming render and incremental parse
-//! calls over the 0.2 engine.
+//! carve#6299: the 0.1 incremental parse calls over the 0.2 engine.
 
 use crate::common;
 
-use crate::holds;
-
 use carve::api::{self, Options};
-use carve::{
-    StreamOutcome, TextChange, parse_snapshot, parse_snapshot_with_identity, reparse,
-    try_render_html_streaming,
-};
-use common::{options_of, parse_json};
-use holds::{Gate, Holds};
+use carve::{TextChange, parse_snapshot, parse_snapshot_with_identity, reparse};
+use common::parse_json;
 use serde_json::Value;
 
 fn clause_cases() -> Vec<Value> {
@@ -26,96 +19,9 @@ fn clause_cases() -> Vec<Value> {
         .collect()
 }
 
-fn streamed(source: &str, options: &Options) -> (StreamOutcome, Vec<String>) {
-    let mut chunks = Vec::new();
-    let outcome = try_render_html_streaming(source, options, |chunk| {
-        chunks.push(chunk.to_owned());
-    });
-    (outcome, chunks)
-}
-
 fn fresh(source: &str) -> (api::Document, String) {
     let parsed = api::parse_with_layout(source, &Options::default()).unwrap();
     (parsed.tree.into_document(), parsed.layout.to_string())
-}
-
-/// `(case id, cause)`.
-const HELD: Holds = &[];
-
-#[test]
-fn streaming_equals_the_render_over_the_clause_cases() {
-    let mut gate = Gate::new("streamed clause cases", HELD);
-    let cases = clause_cases();
-    assert!(cases.len() > 500, "{}", cases.len());
-    for case in &cases {
-        let id = case["id"].as_str().unwrap_or("");
-        let input = case["input"].as_str().unwrap_or_default();
-        let options = options_of(&case["options"]);
-        gate.case(id, || {
-            let (outcome, chunks) = streamed(input, &options);
-            if let Ok(html) = api::render(input, &options) {
-                assert_eq!(outcome, StreamOutcome::Complete, "{}", case["id"]);
-                assert_eq!(chunks.concat(), html, "{}", case["id"]);
-            } else {
-                assert_eq!(outcome, StreamOutcome::NeedsAst, "{}", case["id"]);
-                assert!(chunks.is_empty(), "{}", case["id"]);
-            }
-        });
-    }
-    gate.finish();
-}
-
-#[test]
-fn large_output_arrives_in_bounded_utf8_chunks() {
-    for source in [
-        "word & tëxt ".repeat(20_000).trim_end().to_owned(),
-        format!("```\n{}\n```\n", "<é>".repeat(30_000)),
-        "- item with *strong*\n".repeat(8_000),
-    ] {
-        let (outcome, chunks) = streamed(&source, &Options::default());
-        assert_eq!(outcome, StreamOutcome::Complete);
-        assert!(chunks.len() > 10);
-        assert!(chunks.iter().all(|chunk| chunk.len() <= 4096));
-        assert_eq!(
-            chunks.concat(),
-            api::render(source.as_str(), &Options::default()).unwrap()
-        );
-    }
-}
-
-#[test]
-fn a_refused_render_never_reaches_the_sink() {
-    let options = {
-        let mut value = Options::default();
-        value.strict_losses = true;
-        value
-    };
-    let source = "`x`{=latex}";
-    assert!(api::render(source, &options).is_err());
-    let result = try_render_html_streaming(source, &options, |_| {
-        panic!("a refused render reached the sink");
-    });
-    assert_eq!(result, StreamOutcome::NeedsAst);
-}
-
-#[test]
-fn empty_document_calls_once_and_a_panicking_sink_leaves_no_state() {
-    let (outcome, chunks) = streamed("", &Options::default());
-    assert_eq!(outcome, StreamOutcome::Complete);
-    assert_eq!(chunks, vec![String::new()]);
-    let source = "[label][ref]\n\n[ref]: /target\n";
-    assert!(
-        std::panic::catch_unwind(|| {
-            try_render_html_streaming(source, &Options::default(), |_| panic!("sink failed"));
-        })
-        .is_err()
-    );
-    let (outcome, chunks) = streamed(source, &Options::default());
-    assert_eq!(outcome, StreamOutcome::Complete);
-    assert_eq!(
-        chunks.concat(),
-        api::render(source, &Options::default()).unwrap()
-    );
 }
 
 fn edit(range: std::ops::Range<usize>, replacement: &str) -> TextChange {
