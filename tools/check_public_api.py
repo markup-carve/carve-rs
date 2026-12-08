@@ -17,7 +17,6 @@ COMPLETE = {
     'src/api/mod.rs:Carve': 'private host state',
     'src/api/extension/render_context.rs:RenderContext': 'private host and depth state',
     'src/api/incremental.rs:ParserSnapshot': 'private session state',
-    'src/api/incremental.rs:IncrementalParseError': 'one string error wrapper',
     'src/api/extensions/mod.rs:Typed': 'hidden engine hook',
     'src/api/extensions/mod.rs:Made': 'hidden engine hook',
     'src/options.rs:CodeBlockRenderer': 'one callback wrapper',

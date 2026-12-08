@@ -1,5 +1,5 @@
+use carve::api::incremental::{TextChange, parse_snapshot_with_prior_tree, reparse};
 use carve::api::{self, Carve, Options, WriteOptions};
-use carve::{TextChange, parse_snapshot_with_prior_tree, reparse};
 use serde_json::{Value, json};
 
 fn declared(children: &Value) -> Value {
@@ -87,35 +87,21 @@ fn retired_identity_declaration_is_refused_at_any_version() {
 }
 
 #[test]
-fn edited_text_does_not_keep_its_session_id_from_a_host_id() {
+fn edited_text_does_not_keep_its_host_id() {
     let source = "First.";
     let parsed = api::parse(source, &Options::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     prior["children"][0]["children"][0]["id"] = json!("text");
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
-    let old_id = first
-        .node_identity
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .find(|entry| entry.path == "/children/0/children/0")
-        .unwrap()
-        .id
-        .clone();
-    let second = reparse(first.snapshot, &[TextChange::new(1..2, "x")]).unwrap();
-    let tree = serde_json::to_value(&second.tree).unwrap();
+    let kept = serde_json::to_value(first.tree()).unwrap();
+    assert_eq!(
+        kept.pointer("/children/0/children/0/id"),
+        Some(&json!("text"))
+    );
+    let second = reparse(&first.snapshot, &[TextChange::new(1..2, "x")]).unwrap();
+    let tree = serde_json::to_value(second.tree()).unwrap();
     assert!(tree.pointer("/children/0/children/0/id").is_none());
-    let new_id = &second
-        .node_identity
-        .unwrap()
-        .nodes
-        .into_iter()
-        .find(|entry| entry.path == "/children/0/children/0")
-        .unwrap()
-        .id;
-    assert_ne!(new_id, &old_id);
 }
 
 #[test]
@@ -178,8 +164,8 @@ fn editor_carries_host_id_past_sibling_insertion() {
     prior["children"][1]["id"] = json!("second");
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
-    let second = reparse(first.snapshot, &[TextChange::new(8..8, "New.\n\n")]).unwrap();
-    let value = serde_json::to_value(second.tree).unwrap();
+    let second = reparse(&first.snapshot, &[TextChange::new(8..8, "New.\n\n")]).unwrap();
+    let value = serde_json::to_value(second.tree()).unwrap();
     assert_eq!(value["children"][2]["id"], "second");
     assert!(value["children"][1].get("id").is_none());
 }
@@ -193,8 +179,8 @@ fn deleting_a_paragraph_keeps_the_survivors_host_id() {
     prior["children"][1]["id"] = json!("second");
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
-    let second = reparse(first.snapshot, &[TextChange::new(0..8, "")]).unwrap();
-    let value = serde_json::to_value(second.tree).unwrap();
+    let second = reparse(&first.snapshot, &[TextChange::new(0..8, "")]).unwrap();
+    let value = serde_json::to_value(second.tree()).unwrap();
     assert_eq!(value["children"][0]["id"], "second");
 }
 
@@ -212,8 +198,8 @@ fn edited_identity(
     prior.pointer_mut(path).unwrap()["id"] = json!(id);
     let prior = api::decode_tree(&prior.to_string()).unwrap();
     let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
-    let second = reparse(first.snapshot, &[TextChange::new(at..remove_to, insert)]).unwrap();
-    let value = serde_json::to_value(second.tree).unwrap();
+    let second = reparse(&first.snapshot, &[TextChange::new(at..remove_to, insert)]).unwrap();
+    let value = serde_json::to_value(second.tree()).unwrap();
     assert_eq!(value.pointer(&format!("{new_path}/id")), Some(&json!(id)));
     value
 }
@@ -301,37 +287,16 @@ fn editor_matches_duplicate_column_labels_through_cells() {
 }
 
 #[test]
-fn editor_keeps_positionless_column_session_id() {
+fn editor_keeps_positionless_column_host_id() {
     let source = "|= A |= B |\n| x | y |\n\nAfter.";
-    let parsed = api::parse(source, &Options::default()).unwrap();
-    let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
-    prior["children"][0]["columns"][0]["id"] = json!("a");
-    let prior = api::decode_tree(&prior.to_string()).unwrap();
-    let first = parse_snapshot_with_prior_tree(source, &prior).unwrap();
-    let before = first
-        .node_identity
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .find(|entry| entry.path == "/children/0/columns/0")
-        .unwrap()
-        .id
-        .clone();
-    let second = reparse(
-        first.snapshot,
-        &[TextChange::new(source.len()..source.len(), " More.")],
-    )
-    .unwrap();
-    let after = second
-        .node_identity
-        .as_ref()
-        .unwrap()
-        .nodes
-        .iter()
-        .find(|entry| entry.path == "/children/0/columns/0")
-        .unwrap()
-        .id
-        .clone();
-    assert_eq!(before, after);
+    let value = edited_identity(
+        source,
+        "/children/0/columns/0",
+        "a",
+        source.len(),
+        source.len(),
+        " More.",
+        "/children/0/columns/0",
+    );
+    assert!(value.pointer("/children/0/columns/1/id").is_none());
 }

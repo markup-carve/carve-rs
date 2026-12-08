@@ -25,6 +25,9 @@ default = ["fs"]
 fs = []
 # Stage hooks for the timing program in bench/; off in every normal build.
 profile = []
+# `api::incremental` (`parse_snapshot`, `reparse`): no 0.2 clause specifies
+# it, so it is unstable and outside semver; any release may change it.
+unstable-incremental = []
 
 [dependencies]
 bumpalo = "3.20.4"

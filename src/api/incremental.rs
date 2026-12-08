@@ -1,13 +1,17 @@
-//! The 0.1 incremental parse and editor session calls over the 0.2 parser.
+//! Editor reparse over the 0.2 parser: a source snapshot that takes UTF-8
+//! byte edits and returns the tree a fresh [`super::parse`] gives.
+//!
+//! Unstable: no clause of the 0.2 tooling table (C2-T-005) specifies this
+//! call, so it is outside the crate's semver promise and needs the
+//! `unstable-incremental` feature.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::{fmt, ops::Range};
+use std::ops::Range;
 
 use serde_json::Value;
 
-use super::{Document, Input, Options, Tree, host_identity};
+use super::{Document, Error, Input, Options, Tree, host_identity};
 use crate::ast::owned::Node;
+use crate::reader::TreeError;
 
 /// Replacement of one UTF-8 byte range in a source snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,62 +34,13 @@ impl TextChange {
     }
 }
 
-/// Stable id assigned to one tree path.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-#[non_exhaustive]
-pub struct NodeIdentityEntry {
-    /// Opaque node id.
-    pub id: String,
-    /// RFC 6901 pointer to the node in the encoded tree.
-    pub path: String,
-}
-
-impl NodeIdentityEntry {
-    /// One stable id and its tree path.
-    #[must_use]
-    pub fn new(id: impl Into<String>, path: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            path: path.into(),
-        }
-    }
-}
-
-/// Node ids minted for one parse session.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-#[non_exhaustive]
-pub struct NodeIdentity {
-    /// Sidecar schema version.
-    pub version: u32,
-    /// Opaque session identifier.
-    pub session: String,
-    /// Node ids and their paths, in document order.
-    pub nodes: Vec<NodeIdentityEntry>,
-}
-
-impl NodeIdentity {
-    /// A versioned identity sidecar for one session.
-    #[must_use]
-    pub fn new(version: u32, session: impl Into<String>, nodes: Vec<NodeIdentityEntry>) -> Self {
-        Self {
-            version,
-            session: session.into(),
-            nodes,
-        }
-    }
-}
-
-/// Source and parse state kept for a later edit.
+/// Source, tree and parse state kept for a later edit.
 #[derive(Debug, Clone)]
 pub struct ParserSnapshot {
     source: String,
     document: Document,
     plain_paragraphs: bool,
-    identity: Option<NodeIdentity>,
     host_ids: bool,
-    next_identity_id: usize,
 }
 
 impl ParserSnapshot {
@@ -94,17 +49,23 @@ impl ParserSnapshot {
     pub fn source(&self) -> &str {
         &self.source
     }
+
+    /// The tree of [`Self::source`], equal to a fresh [`super::parse`] of it
+    /// apart from host `id` fields carried from a prior tree (C2-A-227).
+    #[must_use]
+    pub fn tree(&self) -> &Document {
+        &self.document
+    }
 }
 
-/// Updated tree, source layout, and snapshot after parsing.
+/// Source layout, snapshot and reuse facts after parsing.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct IncrementalParse {
-    /// Parsed 0.2 tree, equal to a fresh [`super::parse`] of the source.
-    pub tree: Document,
     /// The source layout, equal to that of [`super::parse_with_layout`].
     pub layout: super::SourceLayout,
-    /// Snapshot to pass to the next [`reparse`] call.
+    /// Snapshot to pass to the next [`reparse`] call; its
+    /// [`ParserSnapshot::tree`] is the parsed tree.
     pub snapshot: ParserSnapshot,
     /// Changed byte ranges in the previous snapshot's coordinates. An initial
     /// parse reports the full range of its new source.
@@ -113,96 +74,34 @@ pub struct IncrementalParse {
     pub reused_previous_tree: bool,
     /// Bytes passed to the parser during this operation.
     pub parsed_source_bytes: usize,
-    /// Present when parsing began with [`parse_snapshot_with_identity`].
-    pub node_identity: Option<NodeIdentity>,
 }
 
-/// Why an incremental parse call refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum IncrementalParseError {
-    /// A [`TextChange`] the previous snapshot cannot take.
-    InvalidChange(InvalidTextChange),
-    /// The library refused the source or the prior tree.
-    Api(super::Error),
-    /// A parsed tree could not pass through its JSON form while carrying
-    /// node identity.
-    TreeEncoding {
-        /// The decoder's message.
-        message: String,
-    },
-}
-
-/// Why a [`TextChange`] does not fit the previous snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum InvalidTextChange {
-    /// The range is reversed or ends past the source.
-    OutOfBounds,
-    /// A range end falls inside a UTF-8 code point.
-    SplitsCodePoint,
-    /// Two changes cover a common byte.
-    Overlap,
-}
-
-impl fmt::Display for InvalidTextChange {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::OutOfBounds => "text change is out of bounds",
-            Self::SplitsCodePoint => "text change splits a UTF-8 code point",
-            Self::Overlap => "text changes overlap",
-        })
+impl IncrementalParse {
+    /// The parsed tree, as [`ParserSnapshot::tree`].
+    #[must_use]
+    pub fn tree(&self) -> &Document {
+        self.snapshot.tree()
     }
 }
 
-impl fmt::Display for IncrementalParseError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidChange(change) => change.fmt(formatter),
-            Self::Api(error) => error.fmt(formatter),
-            Self::TreeEncoding { message } => formatter.write_str(message),
-        }
-    }
+/// A change list the snapshot cannot take: `CarveOptionError` naming
+/// `changes`.
+fn invalid_change(message: &str) -> Error {
+    Error::option("changes", message)
 }
 
-impl std::error::Error for IncrementalParseError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Api(error) => Some(error),
-            Self::InvalidChange(_) | Self::TreeEncoding { .. } => None,
-        }
-    }
+/// The tree passed through its JSON form; the engine's own trees always
+/// make the trip.
+fn tree_json(error: &serde_json::Error) -> Error {
+    Error::Tree(TreeError::Json(error.to_string()))
 }
 
-impl From<super::Error> for IncrementalParseError {
-    fn from(error: super::Error) -> Self {
-        Self::Api(error)
-    }
-}
-
-impl From<InvalidTextChange> for IncrementalParseError {
-    fn from(change: InvalidTextChange) -> Self {
-        Self::InvalidChange(change)
-    }
-}
-
-impl From<serde_json::Error> for IncrementalParseError {
-    fn from(error: serde_json::Error) -> Self {
-        Self::TreeEncoding {
-            message: error.to_string(),
-        }
-    }
-}
-
-fn full_parse(source: &str) -> Result<(Document, super::SourceLayout), IncrementalParseError> {
+fn full_parse(source: &str) -> Result<(Document, super::SourceLayout), Error> {
     let parsed = super::parse_with_layout(source, &Options::default())?;
     Ok((parsed.tree.into_document(), parsed.layout))
 }
 
-fn layout_of(
-    source: &str,
-    document: &Document,
-) -> Result<super::SourceLayout, IncrementalParseError> {
+fn layout_of(source: &str, document: &Document) -> Result<super::SourceLayout, Error> {
     let value = tree_value(document)?;
     Ok(super::SourceLayout::built(super::layout::build_from(
         source,
@@ -216,94 +115,48 @@ fn layout_of(
 /// # Errors
 ///
 /// A source longer than the tree positions can count.
-pub fn parse_snapshot(source: &str) -> Result<IncrementalParse, IncrementalParseError> {
+pub fn parse_snapshot(source: &str) -> Result<IncrementalParse, Error> {
     let (document, layout) = full_parse(source)?;
     let plain_paragraphs = reusable_paragraphs(source, &document);
     Ok(IncrementalParse {
-        tree: document.clone(),
         layout,
         snapshot: ParserSnapshot {
             source: source.to_owned(),
             document,
             plain_paragraphs,
-            identity: None,
             host_ids: false,
-            next_identity_id: 0,
         },
         changed_source: std::iter::once(0..source.len()).collect(),
         reused_previous_tree: false,
         parsed_source_bytes: source.len(),
-        node_identity: None,
     })
-}
-
-static NEXT_SESSION: AtomicU64 = AtomicU64::new(0);
-
-/// Starts a parse session with ephemeral node identity: [`reparse`] keeps
-/// the id of every node outside the edited ranges whose content is unchanged.
-///
-/// # Errors
-///
-/// As [`parse_snapshot`].
-pub fn parse_snapshot_with_identity(
-    source: &str,
-) -> Result<IncrementalParse, IncrementalParseError> {
-    let mut result = parse_snapshot(source)?;
-    let serial = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
-    let session = format!(
-        "rs-{}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos(),
-        serial
-    );
-    let value = tree_value(&result.tree)?;
-    let nodes = node_keys(&value)
-        .into_iter()
-        .enumerate()
-        .map(|(index, NodeKey { path, .. })| NodeIdentityEntry {
-            id: format!("n{index}"),
-            path,
-        })
-        .collect::<Vec<_>>();
-    result.snapshot.next_identity_id = nodes.len();
-    let identity = NodeIdentity {
-        version: 1,
-        session,
-        nodes,
-    };
-    result.snapshot.identity = Some(identity.clone());
-    result.node_identity = Some(identity);
-    Ok(result)
 }
 
 /// Starts an editor parse with a validated prior tree for the same source.
 /// Host supplied core `id` fields survive at matching node paths, and
-/// later [`reparse`] calls carry them through uniquely matched nodes.
+/// later [`reparse`] calls carry them through uniquely matched nodes
+/// (C2-A-227).
 ///
 /// # Errors
 ///
-/// As [`parse_snapshot`], or if the prior tree cannot be decoded.
+/// As [`parse_snapshot`].
 pub fn parse_snapshot_with_prior_tree(
     source: &str,
     prior_tree: &Tree,
-) -> Result<IncrementalParse, IncrementalParseError> {
-    let mut result = parse_snapshot_with_identity(source)?;
-    let prior: Value = serde_json::from_str(prior_tree.json())?;
-    let mut fresh = tree_value(&result.tree)?;
+) -> Result<IncrementalParse, Error> {
+    let mut result = parse_snapshot(source)?;
+    let prior = tree_value(prior_tree.document())?;
+    let mut fresh = tree_value(result.tree())?;
     host_identity::carry(&prior, &mut fresh, &[], source, source, true);
     let document = document_from_value(fresh)?;
     result.snapshot.host_ids = has_host_identity(&document);
-    result.snapshot.document = document.clone();
-    result.tree = document;
+    result.snapshot.document = document;
     Ok(result)
 }
 
-fn document_from_value(mut value: Value) -> Result<Document, IncrementalParseError> {
+fn document_from_value(mut value: Value) -> Result<Document, Error> {
     value.as_object_mut().map(|fields| fields.remove("type"));
-    Ok(serde_json::from_value(value)?)
+    serde_json::from_value(value).map_err(|error| tree_json(&error))
 }
 
 fn has_host_identity(document: &Document) -> bool {
@@ -318,53 +171,39 @@ fn node_has_id(node: &Node) -> bool {
     found
 }
 
-fn retained_host_ids(previous: bool, document: &Document) -> bool {
-    previous && has_host_identity(document)
-}
-
 fn carry_host_identity(
-    old: &Value,
+    old: &Document,
     new: &Document,
     changes: &[TextChange],
     before: &str,
     after: &str,
-) -> Result<Document, IncrementalParseError> {
+) -> Result<Document, Error> {
+    let old = tree_value(old)?;
     let mut fresh = tree_value(new)?;
-    host_identity::carry(old, &mut fresh, changes, before, after, false);
+    host_identity::carry(&old, &mut fresh, changes, before, after, false);
     document_from_value(fresh)
 }
 
-fn old_tree_for_identity(
-    document: &Document,
-    sidecar: bool,
-    host: bool,
-) -> Result<Option<Value>, IncrementalParseError> {
-    (sidecar || host).then(|| tree_value(document)).transpose()
-}
-
 /// The changes sorted by start, checked against the source.
-fn ordered_changes(
-    source: &str,
-    changes: &[TextChange],
-) -> Result<Vec<TextChange>, IncrementalParseError> {
+fn ordered_changes(source: &str, changes: &[TextChange]) -> Result<Vec<TextChange>, Error> {
     let mut ordered = changes.to_vec();
     ordered.sort_by_key(|change| change.range.start);
     // The last change's error first, as in 0.1.
     for change in ordered.iter().rev() {
         if change.range.start > change.range.end || change.range.end > source.len() {
-            return Err(InvalidTextChange::OutOfBounds.into());
+            return Err(invalid_change("text change is out of bounds"));
         }
         if !source.is_char_boundary(change.range.start)
             || !source.is_char_boundary(change.range.end)
         {
-            return Err(InvalidTextChange::SplitsCodePoint.into());
+            return Err(invalid_change("text change splits a UTF-8 code point"));
         }
     }
     if ordered
         .windows(2)
         .any(|pair| matches!(pair, [a, b] if a.range.end > b.range.start))
     {
-        return Err(InvalidTextChange::Overlap.into());
+        return Err(invalid_change("text changes overlap"));
     }
     Ok(ordered)
 }
@@ -381,36 +220,35 @@ fn applied(source: &str, ordered: &[TextChange]) -> String {
     out
 }
 
-/// Applies text changes to a snapshot and parses the resulting source.
+/// Applies text changes to a snapshot and parses the resulting source. The
+/// snapshot is left as it was, so a refused change list loses no state.
 ///
 /// # Errors
 ///
-/// Overlapping changes, a range out of bounds or splitting a UTF-8 code
-/// point, or a result the parser refuses.
+/// `CarveOptionError` naming `changes` for overlapping changes or a range
+/// out of bounds or splitting a UTF-8 code point; a result the parser
+/// refuses.
 pub fn reparse(
-    snapshot: ParserSnapshot,
+    snapshot: &ParserSnapshot,
     changes: &[TextChange],
-) -> Result<IncrementalParse, IncrementalParseError> {
-    let ParserSnapshot {
-        source: old_source,
-        document: old_document,
-        plain_paragraphs,
-        identity: old_identity,
-        host_ids: old_has_host_ids,
-        mut next_identity_id,
-    } = snapshot;
-    let ordered = ordered_changes(&old_source, changes)?;
-    let source = applied(&old_source, &ordered);
-    let old_tree = old_tree_for_identity(&old_document, old_identity.is_some(), old_has_host_ids)?;
-    let old_blocks = old_document.children.len();
+) -> Result<IncrementalParse, Error> {
+    let old_source = snapshot.source.as_str();
+    let ordered = ordered_changes(old_source, changes)?;
+    let source = applied(old_source, &ordered);
+    let old_blocks = snapshot.document.children.len();
     let mut attempted_bytes = 0;
-    let incremental = if !plain_paragraphs {
+    let incremental = if !snapshot.plain_paragraphs {
         None
     } else if ordered.is_empty() {
-        Some((old_document, 0))
+        Some((snapshot.document.clone(), 0))
     } else {
-        paragraph_splice(&old_document, &old_source, &ordered, &mut attempted_bytes)
-            .map(|splice| apply_splice(old_document, splice))
+        paragraph_splice(
+            &snapshot.document,
+            old_source,
+            &ordered,
+            &mut attempted_bytes,
+        )
+        .map(|splice| apply_splice(snapshot.document.clone(), splice))
     };
     let reused_previous_tree = incremental.is_some() && (ordered.is_empty() || old_blocks > 1);
     let (mut document, layout, parsed_source_bytes) = if let Some((document, bytes)) = incremental {
@@ -420,36 +258,23 @@ pub fn reparse(
         let (document, layout) = full_parse(&source)?;
         (document, layout, source.len() + attempted_bytes)
     };
-    if old_has_host_ids && let Some(previous) = &old_tree {
-        document = carry_host_identity(previous, &document, &ordered, &old_source, &source)?;
+    if snapshot.host_ids {
+        document =
+            carry_host_identity(&snapshot.document, &document, &ordered, old_source, &source)?;
     }
-    let host_ids = retained_host_ids(old_has_host_ids, &document);
+    let host_ids = snapshot.host_ids && has_host_identity(&document);
     let plain_paragraphs = reusable_paragraphs(&source, &document);
-    let identity = match (old_identity, old_tree) {
-        (Some(previous), Some(old_tree)) => Some(retain_identity(
-            &old_tree,
-            &document,
-            &ordered,
-            &previous,
-            &mut next_identity_id,
-        )?),
-        _ => None,
-    };
     Ok(IncrementalParse {
-        tree: document.clone(),
         layout,
         snapshot: ParserSnapshot {
             source,
             document,
             plain_paragraphs,
-            identity: identity.clone(),
             host_ids,
-            next_identity_id,
         },
         changed_source: ordered.into_iter().map(|change| change.range).collect(),
         reused_previous_tree,
         parsed_source_bytes,
-        node_identity: identity,
     })
 }
 
@@ -582,193 +407,10 @@ fn apply_splice(mut document: Document, splice: Splice) -> (Document, usize) {
     (document, parsed)
 }
 
-fn tree_value(document: &Document) -> Result<Value, IncrementalParseError> {
-    let mut value = serde_json::to_value(document)?;
+fn tree_value(document: &Document) -> Result<Value, Error> {
+    let mut value = serde_json::to_value(document).map_err(|error| tree_json(&error))?;
     if let Some(map) = value.as_object_mut() {
         map.insert("type".into(), "document".into());
     }
     Ok(value)
-}
-
-/// One node of an encoded tree: its pointer, byte span, and a hash of its
-/// content without positions, equal for a node that only moved.
-struct NodeKey {
-    path: String,
-    span: Option<(usize, usize)>,
-    content: u64,
-}
-
-/// The nodes of an encoded tree in document order.
-fn node_keys(tree: &Value) -> Vec<NodeKey> {
-    fn walk(value: &Value, path: &str, out: &mut Vec<NodeKey>) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        match value {
-            Value::Object(object) => {
-                let slot = value.get("type").and_then(Value::as_str).map(|_| {
-                    out.push(NodeKey {
-                        path: path.to_owned(),
-                        span: byte_span(value),
-                        content: 0,
-                    });
-                    out.len() - 1
-                });
-                0u8.hash(&mut hasher);
-                for (key, child) in object
-                    .iter()
-                    .filter(|(key, _)| !matches!(key.as_str(), "pos" | "segments"))
-                {
-                    key.hash(&mut hasher);
-                    let escaped = key.replace('~', "~0").replace('/', "~1");
-                    walk(child, &format!("{path}/{escaped}"), out).hash(&mut hasher);
-                }
-                let content = hasher.finish();
-                if let Some(entry) = slot.and_then(|slot| out.get_mut(slot)) {
-                    entry.content = content;
-                }
-                return content;
-            }
-            Value::Array(array) => {
-                1u8.hash(&mut hasher);
-                for (index, child) in array.iter().enumerate() {
-                    walk(child, &format!("{path}/{index}"), out).hash(&mut hasher);
-                }
-            }
-            other => {
-                2u8.hash(&mut hasher);
-                other.to_string().hash(&mut hasher);
-            }
-        }
-        hasher.finish()
-    }
-    let mut out = Vec::new();
-    walk(tree, "", &mut out);
-    out
-}
-
-fn byte_span(node: &Value) -> Option<(usize, usize)> {
-    let pos = node.get("pos")?;
-    let start = usize::try_from(pos.get("startOffset")?.as_u64()?).ok()?;
-    let end = usize::try_from(pos.get("endOffset")?.as_u64()?).ok()?;
-    (start <= end).then_some((start, end))
-}
-
-/// The id of each old node no change touches, keyed by its shifted span and
-/// content; `None` where two old nodes share a key.
-fn kept_old_ids(
-    old_nodes: &HashMap<String, NodeKey>,
-    changes: &[TextChange],
-    previous: &NodeIdentity,
-) -> HashMap<(usize, usize, u64), Option<String>> {
-    let mut shifts = vec![0isize];
-    for change in changes {
-        let last = shifts.last().copied().unwrap_or(0);
-        let grown = isize::try_from(change.replacement.len()).unwrap_or(isize::MAX);
-        let removed = isize::try_from(change.range.len()).unwrap_or(isize::MAX);
-        shifts.push(last.saturating_add(grown).saturating_sub(removed));
-    }
-    let mut old_keys = HashMap::new();
-    for entry in previous.nodes.iter().filter(|entry| !entry.path.is_empty()) {
-        let Some(NodeKey {
-            span: Some((start, end)),
-            content,
-            ..
-        }) = old_nodes.get(&entry.path)
-        else {
-            continue;
-        };
-        let (start, end) = (*start, *end);
-        let before = changes.partition_point(|change| change.range.end <= start);
-        if changes.get(before).is_some_and(|change| {
-            change.range.start < end && change.range.end > start
-                || change.range.is_empty() && change.range.start > start && change.range.start < end
-        }) {
-            continue;
-        }
-        let shift = shifts.get(before).copied().unwrap_or(0);
-        let (Some(start), Some(end)) = (
-            start.checked_add_signed(shift),
-            end.checked_add_signed(shift),
-        ) else {
-            continue;
-        };
-        old_keys
-            .entry((start, end, *content))
-            .and_modify(|id| *id = None)
-            .or_insert_with(|| Some(entry.id.clone()));
-    }
-    old_keys
-}
-
-/// Keeps the id of each old node that no change touches and that the new
-/// tree holds once, unchanged, at its shifted span; every other node gets a
-/// new id, so an id is never reused for different content.
-fn retain_identity(
-    old_tree: &Value,
-    new_document: &Document,
-    changes: &[TextChange],
-    previous: &NodeIdentity,
-    next_id: &mut usize,
-) -> Result<NodeIdentity, IncrementalParseError> {
-    let old_nodes: HashMap<String, NodeKey> = node_keys(old_tree)
-        .into_iter()
-        .map(|key| (key.path.clone(), key))
-        .collect();
-    let mut old_keys = kept_old_ids(&old_nodes, changes, previous);
-    let fresh_tree = tree_value(new_document)?;
-    let fresh = node_keys(&fresh_tree);
-    let mut host_ids: HashMap<String, String> = previous
-        .nodes
-        .iter()
-        .filter_map(|entry| {
-            let host_id = old_tree.pointer(&entry.path)?.get("id")?.as_str()?;
-            Some((host_id.to_string(), entry.id.clone()))
-        })
-        .collect();
-    let key_of = |node: &NodeKey| node.span.map(|(start, end)| (start, end, node.content));
-    let mut counts: HashMap<(usize, usize, u64), usize> = HashMap::new();
-    for key in fresh.iter().filter_map(key_of) {
-        *counts.entry(key).or_default() += 1;
-    }
-    let root = previous
-        .nodes
-        .iter()
-        .find(|entry| entry.path.is_empty())
-        .map(|entry| entry.id.clone());
-    let mut nodes = Vec::with_capacity(fresh.len());
-    let mut used_ids = HashSet::new();
-    for node in &fresh {
-        let kept = if node.path.is_empty() {
-            root.clone()
-        } else {
-            key_of(node)
-                .filter(|key| counts.get(key) == Some(&1))
-                .and_then(|key| old_keys.remove(&key).flatten())
-                .or_else(|| {
-                    node.span.is_none().then_some(())?;
-                    fresh_tree
-                        .pointer(&node.path)
-                        .and_then(|value| value.get("id"))
-                        .and_then(Value::as_str)
-                        .and_then(|id| host_ids.remove(id))
-                })
-        };
-        let id = kept
-            .filter(|id| used_ids.insert(id.clone()))
-            .unwrap_or_else(|| {
-                let id = format!("n{next_id}");
-                *next_id += 1;
-                used_ids.insert(id.clone());
-                id
-            });
-        nodes.push(NodeIdentityEntry {
-            id,
-            path: node.path.clone(),
-        });
-    }
-    Ok(NodeIdentity {
-        version: 1,
-        session: previous.session.clone(),
-        nodes,
-    })
 }

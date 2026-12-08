@@ -24,8 +24,8 @@ pub use options::Options;
 
 #[cfg(carve_internal)]
 pub use crate::api::incremental::{
-    IncrementalParse, IncrementalParseError, ParserSnapshot, TextChange, parse_snapshot,
-    parse_snapshot_with_identity, parse_snapshot_with_prior_tree, reparse,
+    IncrementalParse, ParserSnapshot, TextChange, parse_snapshot, parse_snapshot_with_prior_tree,
+    reparse,
 };
 #[cfg(carve_internal)]
 pub use crate::api::streaming::{StreamingSession, StreamingSnapshot};

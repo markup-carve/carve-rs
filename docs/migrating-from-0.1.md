@@ -30,7 +30,7 @@ Each options type now goes to a factory in `api::extensions` (`autolink`, `exter
 
 The 0.2 public AST nodes, options, records, and extension declarations are non-exhaustive. Create an option with `Default` and assign its public fields, for example `let mut opts = api::Options::default(); opts.heading_shift = 1;`. Owned nodes use `Default`; `api::Entry::new`, `api::Range::new`, and `api::ExtensionDeclaration::new` create records that callers must supply. Match public enums with a wildcard arm. Typed AST field enums are re-exported under `api::ast`, for example `api::ast::XrefDisplay`.
 
-`parse_snapshot` and `parse_snapshot_with_identity` now return `Result<IncrementalParse, IncrementalParseError>`; handle the failure with `?` or `expect` before accessing `.tree`. Their old module path `carve::incremental::parse_snapshot` moved to `api::incremental` (and is also re-exported directly under `api`). `carve::NodeIdentityEntry` moved to `api::NodeIdentityEntry`. The old root `carve::SPEC_VERSION` string is now `api::SPEC_VERSION.version`; `api::SPEC_VERSION.commit` names the pinned spec commit.
+`parse_snapshot` now returns `Result<IncrementalParse, api::Error>`, and its module path `carve::incremental::parse_snapshot` moved to `api::incremental`, behind the `unstable-incremental` feature (see [Incremental parse](#incremental-parse-in-the-02-patch-series)). The old root `carve::SPEC_VERSION` string is now `api::SPEC_VERSION.version`; `api::SPEC_VERSION.commit` names the pinned spec commit.
 
 ## `Document::summary`
 
@@ -107,7 +107,7 @@ let imported = host.import_document(html, &options)?;
 The source-layout record and the tree JSON Patch were `serde_json::Value` in the public API. They are now the types `api::SourceLayout` and `api::JsonPatch` (carve-rs#5624):
 
 - `ParsedLayout::layout`, `Migrated::layout` and `WriteOptions::layout` hold a `SourceLayout` (`Option<SourceLayout>` in `WriteOptions`).
-- `IncrementalParse::source_layout_json: String` is now `IncrementalParse::layout: SourceLayout`; call `to_json()` for the old text.
+- `IncrementalParse::source_layout_json: String` is now `IncrementalParse::layout: SourceLayout` (behind `unstable-incremental`, see [Incremental parse](#incremental-parse-in-the-02-patch-series)); call `to_json()` for the old text.
 - `api::validate_layout(&Value) -> Result<(), Error>` is now `api::validate_layout(Value) -> Result<SourceLayout, Error>`, as carve-js `validateLayout` returns the record. A record you edit as JSON goes through it again before a writer takes it.
 - `api::diff_tree` returns `Result<JsonPatch, Error>`. A tree that could not be encoded used to give an empty patch, which reads as "equal trees"; it is now `Error::Patch`.
 - `api::apply_patch` takes `&JsonPatch`, and `ReversibleTreePatch::forward` and `inverse` are `JsonPatch`. Their JSON form does not change.
@@ -128,19 +128,19 @@ let ops = api::JsonPatch::from(vec![json!({"op": "remove", "path": "/children/0"
 let tree = api::apply_patch(&a, &ops, None)?;
 ```
 
-## Incremental parse errors in the 0.2 patch series
+## Incremental parse in the 0.2 patch series
 
-`IncrementalParseError` was a tuple struct holding the message, `IncrementalParseError(pub String)`. It is now an enum, so a caller can tell an edit the snapshot refuses from a library refusal without reading the message:
+No clause of the 0.2 tooling table specifies an incremental parse, so 0.2.1 moves it out of the stable API (carve-rs#5630):
 
-- `InvalidChange(InvalidTextChange)`: `OutOfBounds`, `SplitsCodePoint` or `Overlap`.
-- `Api(api::Error)`: the library refused the source or the prior tree; `Error::source` returns the inner error.
-- `TreeEncoding { message }`: a tree could not pass through its JSON form while node identity was carried.
-
-The display text of every refusal is unchanged.
+- `api::incremental` needs the `unstable-incremental` feature, and any release may change it. The `api` root no longer re-exports its items: import `carve::api::incremental::{parse_snapshot, reparse, TextChange}`.
+- `reparse` borrows the snapshot, `reparse(&parsed.snapshot, &changes)`, so a refused change list leaves it usable.
+- Errors are `api::Error`. A change list the snapshot cannot take is `Error::Option` with `option == "changes"` and the message `text change is out of bounds`, `text change splits a UTF-8 code point` or `text changes overlap`. `IncrementalParseError` and `InvalidTextChange` are gone.
+- The parsed tree is `IncrementalParse::tree()` (and `ParserSnapshot::tree()`), not a field.
+- The node identity sidecar is gone: `NodeIdentity`, `NodeIdentityEntry`, `parse_snapshot_with_identity` and `IncrementalParse::node_identity`. Node identity is the core `id` of AST 3.0 (C2-A-224 to C2-A-228): give `parse_snapshot_with_prior_tree` a tree with `id` fields, and `reparse` carries them to uniquely matched nodes.
 
 ```rust
-// Before: Err(IncrementalParseError(message)) if message == "text changes overlap" => ...
-// After:  Err(IncrementalParseError::InvalidChange(InvalidTextChange::Overlap)) => ...
+// Before: let next = api::reparse(first.snapshot, &changes)?; use(next.tree);
+// After:  let next = api::incremental::reparse(&first.snapshot, &changes)?; use(next.tree());
 ```
 
 ## Removed root items by area
@@ -153,7 +153,7 @@ The display text of every refusal is unchanged.
 | `ast_envelope`, `to_ast_envelope_json`, `from_ast_envelope_json`, `AstEnvelopeError`, `AstEnvelopeExtension`, `AstEnvelopeOptions`, `AstEnvelopeReaderOptions` | `api::encode_envelope` writes an envelope; `api::decode_tree_with` and `TreeReadOptions` read one |
 | `ast_sidecars`, `AstSidecarError`, `AnnotationAnchor`, `AnnotationRange`, `AnnotationRanges`, `to_annotation_ranges_json`, `from_annotation_ranges_json`, `to_source_layout_json` | gone as JSON sidecars. Tree nodes carry their source positions (`api::encode_tree_with` writes them), `api::position_of` turns a byte offset of the source into a line and column, and `api::parse_with_layout` returns the source-layout record |
 | `NodeProvenance`, `Provenance`, `ProvenanceOrigin`, `ProvenanceSource`, `authored_provenance`, `parse_with_authored_provenance`, `to_provenance_json`, `from_provenance_json` | gone |
-| `fresh_node_identity`, `to_node_identity_json`, `from_node_identity_json` | `api::NodeIdentity` with `api::parse_snapshot_with_identity` |
+| `fresh_node_identity`, `to_node_identity_json`, `from_node_identity_json`, `NodeIdentityEntry` | gone: node identity is the core `id` field of AST 3.0, carried by `api::incremental::parse_snapshot_with_prior_tree` and `reparse` |
 | `ast_patch`, `AstPatchError`, `AstPatchOperation` | `api::diff_tree` and `api::apply_patch` with 0.2 patches |
 | `ReversibleAstPatch` | gone: 0.2 has no reversible patch |
 | Table preservation reports | `api::assess_table_preservation` checks a typed 2.0 tree for HTML, Markdown, plain text, or ANSI output; `api::render_with_table_preservation` returns the target output and its independent bounded report. The report remains incomplete even when it has no findings. |
@@ -254,7 +254,7 @@ The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `bl
 | `carve::reader::TreeError` | `api::TreeError` |
 | `carve::ast::owned::*` | `api::ast::*` |
 | arena node structs such as `carve::ast::BlockExtension` (the variants of `ArenaNode`) and `carve::ast::CodeBlock` | `api::ast::arena::*` |
-| root `IncrementalParse`, `IncrementalParseError`, `ParserSnapshot`, `TextChange`, `parse_snapshot*`, `reparse` | the same names under `api` |
+| root `IncrementalParse`, `ParserSnapshot`, `TextChange`, `parse_snapshot`, `parse_snapshot_with_prior_tree`, `reparse` | the same names under `api::incremental`, behind the `unstable-incremental` feature; `IncrementalParseError` is `api::Error` and `parse_snapshot_with_identity` is gone |
 | root `StreamingSession`, `StreamingSnapshot` | the same names under `api` |
 | `StreamOutcome`, `try_render_html_streaming` | gone: 0.2.0 defines no streaming renderer. Use `api::render`; for appended input use `api::StreamingSession` (C2-T-056) |
 | root `try_migrate_markdown_for_directory*` | the same names under `api` |

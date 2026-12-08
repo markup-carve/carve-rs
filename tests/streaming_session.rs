@@ -214,3 +214,13 @@ fn pinned_clause_sources_with_default_options_match_selected_byte_splits() {
     }
     assert!(count > 1000, "only {count} clause sources checked");
 }
+
+#[test]
+fn session_debug_output_stays_bounded() {
+    let mut session = StreamingSession::new(Options::default()).unwrap();
+    let long = "word ".repeat(10_000);
+    session.append(long.as_bytes()).unwrap();
+    let debug = format!("{session:?}");
+    assert!(debug.len() < 300, "{debug}");
+    assert!(debug.contains("finished: false"), "{debug}");
+}

@@ -31,6 +31,19 @@ pub struct StreamingSession {
     block_values: Vec<(Node, String)>,
 }
 
+impl std::fmt::Debug for StreamingSession {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StreamingSession")
+            .field("source_bytes", &self.source.len())
+            .field("retained_bytes", &self.retained_bytes)
+            .field("finished", &self.closed)
+            .field("blocks", &self.current.tree.document().children.len())
+            .field("html_bytes", &self.current.html.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl StreamingSession {
     /// Starts an empty source with fixed parse and render options.
     ///
