@@ -17,6 +17,7 @@ mod dialect;
 pub(crate) use dialect::Reading;
 mod djot_frontmatter;
 mod djot_heading_refs;
+pub(super) mod djot_line_ends;
 mod djot_note_slots;
 pub(super) mod djot_notes;
 mod djot_space;
@@ -100,6 +101,8 @@ pub(crate) struct Sink {
     pub(super) djot_notes: djot_notes::Notes,
     pub(super) djot_whitespace_losses: Vec<super::Entry>,
     pub(super) djot_unresolved_losses: Vec<super::Entry>,
+    /// The CRLFs of the Djot input, read as LF.
+    pub(super) djot_line_ends: djot_line_ends::LineEnds,
     djot_numbers: HashMap<String, usize>,
     djot_break: Option<String>,
     /// The marker of a space after a Djot comment (carve#7040).
@@ -223,7 +226,9 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
             } else {
                 std::borrow::Cow::Borrowed(input)
             };
-            Ok(djot_html(&body, sink))
+            let (read, line_ends) = djot_line_ends::LineEnds::read(&body);
+            sink.djot_line_ends = line_ends;
+            Ok(djot_html(&read, sink))
         }
     }
 }
@@ -1878,23 +1883,12 @@ fn next_djot_event<'s>(
     };
     record_terminal_note_attribute(notes, parser, &event, &span, source);
     notes.see(&event, &span, source);
-    let refused_indent = match &event {
-        Event::Str(text) if text.starts_with('>') => rejected_crlf_indent(source, span.start),
-        _ => None,
-    };
-    if let Event::Str(text) = &mut event
-        && text.starts_with('>')
-        && let Some(prefix) = refused_indent
-    {
-        *text = format!("{prefix}{text}").into();
-    }
     djot_space::mark_text(
         &mut event,
         source,
         span.start,
         space_marker,
         comment_ends,
-        refused_indent.is_some(),
     );
     if matches!(event, Event::Start(Container::Verbatim, _))
         && matches!(parser.peek(), Some((Event::End(Container::Verbatim), _)))
@@ -1903,38 +1897,6 @@ fn next_djot_event<'s>(
         return Some(Event::Str(source[span].into()));
     }
     Some(event)
-}
-
-/// Djot keeps the authored indentation of a refused attribute's quoted CRLF
-/// continuation as text. The block reader has already removed that prefix.
-fn rejected_crlf_indent(source: &str, at: usize) -> Option<&str> {
-    let head = source.get(..at)?;
-    let lines = head.trim_end_matches([' ', '\t']);
-    let prefix = head.get(lines.len()..)?;
-    let before = lines.strip_suffix("\r\n")?;
-    if prefix.is_empty() {
-        return None;
-    }
-    let previous = before.rsplit('\n').next()?;
-    rejected_list_comment(previous).then_some(prefix)
-}
-
-fn rejected_list_comment(previous: &str) -> bool {
-    let mut line = previous.trim_start();
-    while let Some(rest) = line.strip_prefix('>') {
-        line = rest.trim_start();
-    }
-    let Some(marker_end) = line.find(char::is_whitespace) else {
-        return false;
-    };
-    let (marker, body) = line.split_at(marker_end);
-    let bullet = matches!(marker, "-" | "+" | "*");
-    let ordered = marker
-        .strip_suffix('.')
-        .or_else(|| marker.strip_suffix(')'))
-        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()));
-    let body = body.trim_start();
-    (bullet || ordered) && body.starts_with("{%") && !body.contains("%}")
 }
 
 /// The jotdown events with offsets: word attributes on the 0.1.17 word (carve#7055),

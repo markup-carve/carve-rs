@@ -641,9 +641,17 @@ fn hub_diagnostics(
         diagnostics.splice(0..0, rows);
     }
     if format == super::ImportFormat::Djot {
-        diagnostics.extend(sink.djot_notes.losses(input));
-        diagnostics.extend(sink.djot_unresolved_losses.iter().cloned());
-        diagnostics.extend(sink.djot_whitespace_losses.iter().cloned());
+        let line_ends = &sink.djot_line_ends;
+        let read = if line_ends.is_empty() {
+            std::borrow::Cow::Borrowed(input)
+        } else {
+            std::borrow::Cow::Owned(input.replace("\r\n", "\n"))
+        };
+        let mut djot = sink.djot_notes.losses(&read);
+        djot.extend(sink.djot_unresolved_losses.iter().cloned());
+        djot.extend(sink.djot_whitespace_losses.iter().cloned());
+        line_ends.map(&mut djot);
+        diagnostics.extend(djot);
     }
 }
 

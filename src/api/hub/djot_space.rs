@@ -51,16 +51,11 @@ pub(super) fn mark_text(
     at: usize,
     marker: Option<&str>,
     comment_ends: &[usize],
-    refused_indent: bool,
 ) {
     let (Some(marker), Event::Str(text)) = (marker, event) else {
         return;
     };
     if !text.starts_with([' ', '\t']) {
-        return;
-    }
-    if refused_indent {
-        *text = format!("{marker}{text}").into();
         return;
     }
     let index = comment_ends.partition_point(|&end| end <= at);
