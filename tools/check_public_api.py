@@ -11,7 +11,7 @@ COMPLETE = {
     'src/api/source_patch.rs:SourcePatch': 'fixed version 2 wire patch, constructed by callers',
     'src/api/writer.rs:HtmlWriter': 'fixed unit writer',
     'src/api/writer.rs:CarveWriter': 'fixed unit writer',
-    'src/api/mod.rs:Tree': 'private representation',
+    'src/api/tree.rs:Tree': 'private representation',
     'src/api/mod.rs:Carve': 'private host state',
     'src/api/extension/render_context.rs:RenderContext': 'private host and depth state',
     'src/api/incremental.rs:ParserSnapshot': 'private session state',
