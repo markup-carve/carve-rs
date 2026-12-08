@@ -18,14 +18,12 @@ fn write(inlines: &str) -> (String, Vec<String>) {
 
 // carve-rs#5529: the reported-opener candidate escapes the openers of both the bare and the failed bulk parse
 // (C2-W-088); the bare backtick the bulk candidate left in the second link is one of them, and that candidate fails.
+// The kind rescue then escapes every backtick run and reads back (carve#7872, carve#7876), as carve-js writes it.
 #[test]
 fn reported_opener_candidate_takes_the_opener_the_bulk_parse_reported() {
     let (output, losses) = write(
         r#"[{"type":"link","href":"","children":[{"type":"text","value":"`a"}]},{"type":"link","href":"","children":[{"type":"text","value":"``a"}]},{"type":"text","value":"a`"}]"#,
     );
-    assert_eq!(output, "[\\`a]()[`\\`a]()a`\n");
-    assert_eq!(
-        losses,
-        ["structure-unspellable /children/0/children/1/children/0"]
-    );
+    assert_eq!(output, "[\\`a]()[\\`\\`a]()a\\`\n");
+    assert!(losses.is_empty(), "{losses:?}");
 }

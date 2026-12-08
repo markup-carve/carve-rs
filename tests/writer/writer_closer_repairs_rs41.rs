@@ -26,8 +26,8 @@ fn check_paths(source: &str, expected: &str, plain: &str) {
     );
 }
 
-/// fmt keeps `source`; writing its tree without the sidecar gives `plain` and one loss at `path`.
-fn check_loss(source: &str, plain: &str, path: &str) {
+/// fmt keeps `source`; writing its tree without the sidecar gives `plain` and no loss.
+fn check_lossless(source: &str, plain: &str) {
     let carve = Carve::new();
     let written = carve
         .format(source, &carve::api::FormatOptions::default())
@@ -38,12 +38,16 @@ fn check_loss(source: &str, plain: &str, path: &str) {
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
     assert_eq!(w.source, plain, "{source:?}");
-    let paths: Vec<_> = w
-        .diagnostics
-        .iter()
-        .map(|d| d.path.as_deref().unwrap_or(""))
-        .collect();
-    assert_eq!(paths, [path], "{source:?}");
+    assert!(w.diagnostics.is_empty(), "{source:?}: {:?}", w.diagnostics);
+    let encode = |tree: &carve::api::Tree| {
+        let mut options = carve::api::EncodeOptions::default();
+        options.positions = false;
+        let value: serde_json::Value =
+            serde_json::from_str(&carve::api::encode_tree_with(tree, options)).unwrap();
+        value["children"].clone()
+    };
+    let read_back = carve.parse(plain, &Options::default()).unwrap();
+    assert_eq!(encode(&read_back), encode(&tree), "{plain:?} reads back");
 }
 
 #[test]
@@ -55,13 +59,9 @@ fn nothing_behind_a_content_that_ended_early_asks_for_an_escape() {
 
 #[test]
 fn a_closer_repair_gives_no_kind_in_the_group_rounds() {
-    // The reported-opener candidate also escapes the opener the bulk parse reported (C2-W-088, carve-rs#5529), so
-    // from the tree alone the superscript text is lost, as carve-js reports; fmt keeps the authored block.
-    check_loss(
-        "- \\{^{^^{^^}^^}^}\n",
-        "- \\{^{^^{^\\^}^^}^}\n",
-        "/children/0/children/0/children/0/children/1/children/0",
-    );
+    // From the tree alone the repair rounds of the kind rescue read back (C2-W-088, ruling A+ on carve#7876);
+    // fmt keeps the authored block.
+    check_lossless("- \\{^{^^{^^}^^}^}\n", "- \\{^{^^\\{^\\^}^^}^}\n");
     // Stage B keeps the first readback-safe candidate (C2-W-088).
     check(
         "{^{^^}{,^{^[,}^}{^]\\{}[^}^}\n",
