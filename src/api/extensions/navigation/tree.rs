@@ -1,38 +1,35 @@
 //! `heading_numbers` and `toc_placement` on the owned render view (carve-rs#4700).
 //! The walks visit what the JSON `visit` and `rewrite` of the parent module
-//! visit; extension slots stay JSON there and take the JSON forms.
+//! visit, extension slots included.
 
 use super::references::{frozen_xref, marked_data};
-use super::{
-    CrossrefStyle, HeadingNumbersOptions, count_heading, frozen_xref_link, heading_title, nest,
-    number_xrefs_json, rewrite, title_xref_key, visit_read,
-};
+use super::{CrossrefStyle, HeadingNumbersOptions, count_heading, nest};
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Attrs, Node};
 use crate::ast::{DirectiveKind, XrefDisplay, XrefNamespace};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-
-enum At<'x> {
-    Node(&'x mut Node),
-    Slots(&'x mut Value),
-}
 
 /// Each node before what it holds, then its extension slots. `f` returns
 /// false to leave what a node holds unvisited; `fallback` enters fallbacks.
-fn walk(nodes: &mut [Node], fallback: bool, f: &mut dyn FnMut(At<'_>) -> bool) {
+fn walk(nodes: &mut [Node], fallback: bool, f: &mut dyn FnMut(&mut Node) -> bool) {
     for node in nodes {
         walk_node(node, fallback, f);
     }
 }
 
-fn walk_node(node: &mut Node, fallback: bool, f: &mut dyn FnMut(At<'_>) -> bool) {
-    if !f(At::Node(node)) {
+fn walk_node(node: &mut Node, fallback: bool, f: &mut dyn FnMut(&mut Node) -> bool) {
+    if !f(node) {
         return;
     }
     each_child(node, fallback, &mut |child| walk_node(child, fallback, f));
-    if let Some(slots) = slots(node) {
-        f(At::Slots(slots));
+    each_slot_node(node, &mut |child| walk_node(child, fallback, f));
+}
+
+/// Calls `f` with every node of the extension slots of `node`.
+pub(super) fn each_slot_node(node: &mut Node, f: &mut dyn FnMut(&mut Node)) {
+    for slot in slots(node).into_iter().flat_map(owned::ExtensionSlots::iter_mut) {
+        slot.nodes.iter_mut().for_each(&mut *f);
     }
 }
 
@@ -44,7 +41,7 @@ pub(super) fn each_child(node: &mut Node, fallback: bool, f: &mut dyn FnMut(&mut
     }
 }
 
-pub(super) fn slots(node: &mut Node) -> Option<&mut Value> {
+pub(super) fn slots(node: &mut Node) -> Option<&mut owned::ExtensionSlots> {
     match node {
         Node::BlockExtension(e) => e.slots.as_mut(),
         Node::InlineExtension(e) => e.slots.as_mut(),
@@ -80,13 +77,6 @@ fn text(value: String, data: Option<Value>) -> Node {
         data: data.map(Box::new),
         ..Default::default()
     }))
-}
-
-fn to_json(nodes: &[Node]) -> Vec<Value> {
-    nodes
-        .iter()
-        .filter_map(|n| crate::ast::owned::to_value(n).ok())
-        .collect()
 }
 
 pub(super) fn number_headings(
@@ -155,7 +145,6 @@ pub(super) fn number_xrefs(
     let mut cx = Numbering {
         labels,
         copies: HashMap::new(),
-        json_labels: None,
         titles,
         options,
     };
@@ -170,7 +159,6 @@ pub(super) fn number_xrefs(
 struct Numbering<'x> {
     labels: &'x BTreeMap<String, (String, Vec<Node>)>,
     copies: HashMap<String, Vec<Node>>,
-    json_labels: Option<BTreeMap<String, (String, Vec<Value>)>>,
     titles: &'x mut Titles,
     options: &'x HeadingNumbersOptions,
 }
@@ -201,34 +189,12 @@ impl Numbering<'_> {
             Node::InlineExtension(e) => e.children.iter_mut().for_each(|c| self.node(c)),
             _ => node.for_each_child_mut(&mut |c| self.node(c)),
         }
-        let slots = match node {
-            Node::BlockExtension(e) => e.slots.as_mut(),
-            Node::InlineExtension(e) => e.slots.as_mut(),
-            _ => None,
-        };
-        if let Some(slots) = slots {
-            let (labels, titles) = (self.labels, &mut *self.titles);
-            let labels = self.json_labels.get_or_insert_with(|| {
-                labels
-                    .iter()
-                    .map(|(id, (n, title))| {
-                        (
-                            id.clone(),
-                            (
-                                n.clone(),
-                                to_json(&titles.copy(title, "carve.headingNumbers")),
-                            ),
-                        )
-                    })
-                    .collect()
-            });
-            number_xrefs_json(slots, labels, self.options);
-        }
+        each_slot_node(node, &mut |c| self.node(c));
     }
 }
 
 /// The link a numbered cross-reference becomes; it keeps the xref's other fields.
-fn numbered(
+pub(super) fn numbered(
     x: &mut owned::Xref,
     number: &str,
     title: &[Node],
@@ -265,23 +231,11 @@ fn numbered(
 /// transform edits a title (C2-I-096), slots included.
 pub(super) fn heading_texts(doc: &mut owned::Document) -> Titles {
     let mut by_id: BTreeMap<String, Vec<Node>> = BTreeMap::new();
-    walk(&mut doc.children, false, &mut |at| {
-        match at {
-            At::Node(Node::Heading(h)) => {
-                if let Some(id) = heading_id(h) {
-                    by_id.entry(id).or_insert_with(|| derived(&h.children));
-                }
-            }
-            At::Node(_) => {}
-            At::Slots(slots) => {
-                let mut found = BTreeMap::new();
-                visit_read(slots, &mut |node| heading_title(node, &mut found));
-                for (id, title) in found {
-                    by_id.entry(id).or_insert_with(|| {
-                        crate::ast::owned::from_value(Value::Array(title)).unwrap_or_default()
-                    });
-                }
-            }
+    walk(&mut doc.children, false, &mut |node| {
+        if let Node::Heading(h) = node
+            && let Some(id) = heading_id(h)
+        {
+            by_id.entry(id).or_insert_with(|| derived(&h.children));
         }
         true
     });
@@ -324,43 +278,28 @@ impl Titles {
     /// is a link holding that heading's plain title, so nothing is copied again.
     pub(super) fn copy(&mut self, title: &[Node], owner: &str) -> Vec<Node> {
         let mut nodes = title.to_vec();
-        walk(&mut nodes, true, &mut |at| match at {
-            At::Node(node) => {
-                let Node::Xref(x) = &*node else {
-                    return true;
-                };
-                if !is_title_xref(x) {
-                    return true;
-                }
-                let Some(plain) = self.plain(x.key.as_str()) else {
-                    return true;
-                };
-                *node = Node::Link(Box::new(owned::Link {
-                    href: Some(format!("#{}", x.key.as_str()).into()),
-                    attrs: x.attrs.clone(),
-                    data: Some(Box::new(marked_data(
-                        x.data.clone(),
-                        owner,
-                        frozen_xref(x.key.as_str()),
-                    ))),
-                    children: std::iter::once(text(plain, None)).collect(),
-                    ..Default::default()
-                }));
-                false
+        walk(&mut nodes, true, &mut |node| {
+            let Node::Xref(x) = &*node else {
+                return true;
+            };
+            if !is_title_xref(x) {
+                return true;
             }
-            At::Slots(slots) => {
-                rewrite(slots, &mut Vec::new(), &mut |node, _| {
-                    let key = title_xref_key(node)?;
-                    let plain = self.plain(key)?;
-                    Some(vec![frozen_xref_link(
-                        node,
-                        key,
-                        vec![json!({"type": "text", "value": plain})],
-                        owner,
-                    )])
-                });
-                true
-            }
+            let Some(plain) = self.plain(x.key.as_str()) else {
+                return true;
+            };
+            *node = Node::Link(Box::new(owned::Link {
+                href: Some(format!("#{}", x.key.as_str()).into()),
+                attrs: x.attrs.clone(),
+                data: Some(Box::new(marked_data(
+                    x.data.clone(),
+                    owner,
+                    frozen_xref(x.key.as_str()),
+                ))),
+                children: std::iter::once(text(plain, None)).collect(),
+                ..Default::default()
+            }));
+            false
         });
         nodes
     }
@@ -377,7 +316,11 @@ impl Titles {
 
     pub(super) fn frozen_json(&mut self, key: &str, owner: &str) -> Option<&[Value]> {
         if !self.frozen_json.contains_key(key) {
-            let json = to_json(self.frozen(key, owner)?);
+            let json = self
+                .frozen(key, owner)?
+                .iter()
+                .filter_map(|n| crate::ast::owned::to_value(n).ok())
+                .collect();
             self.frozen_json.insert(key.to_string(), json);
         }
         self.frozen_json.get(key).map(Vec::as_slice)
@@ -388,39 +331,29 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner
     if titles.is_empty() {
         return;
     }
-    walk(&mut doc.children, true, &mut |at| match at {
-        At::Node(node) => {
-            let Node::Xref(x) = &*node else {
-                return true;
-            };
-            if !is_title_xref(x) {
-                return true;
-            }
-            let key = x.key.to_string();
-            let Some(children) = titles.frozen(&key, owner) else {
-                return true;
-            };
-            *node = Node::Link(Box::new(owned::Link {
-                href: Some(format!("#{key}").into()),
-                attrs: x.attrs.clone(),
-                data: Some(Box::new(marked_data(
-                    x.data.clone(),
-                    owner,
-                    frozen_xref(&key),
-                ))),
-                children: children.iter().cloned().collect(),
-                ..Default::default()
-            }));
-            false
+    walk(&mut doc.children, true, &mut |node| {
+        let Node::Xref(x) = &*node else {
+            return true;
+        };
+        if !is_title_xref(x) {
+            return true;
         }
-        At::Slots(slots) => {
-            rewrite(slots, &mut Vec::new(), &mut |node, _| {
-                let key = title_xref_key(node)?;
-                let children = titles.frozen_json(key, owner)?.to_vec();
-                Some(vec![frozen_xref_link(node, key, children, owner)])
-            });
-            true
-        }
+        let key = x.key.to_string();
+        let Some(children) = titles.frozen(&key, owner) else {
+            return true;
+        };
+        *node = Node::Link(Box::new(owned::Link {
+            href: Some(format!("#{key}").into()),
+            attrs: x.attrs.clone(),
+            data: Some(Box::new(marked_data(
+                x.data.clone(),
+                owner,
+                frozen_xref(&key),
+            ))),
+            children: children.iter().cloned().collect(),
+            ..Default::default()
+        }));
+        false
     });
 }
 
@@ -435,7 +368,6 @@ const PLACEMENT_DECLARATION: &str = r#"{"name":"carve.tocPlacement","version":"1
 /// writing it once costs (carve#7241).
 struct Plan {
     list: Option<Node>,
-    list_json: Option<Value>,
     cost: usize,
     entries: usize,
 }
@@ -519,48 +451,24 @@ fn count_tocs(node: &Node) -> usize {
     match node {
         Node::BlockExtension(e) => {
             count += e.children.iter().map(count_tocs).sum::<usize>();
-            count += e.slots.as_ref().map_or(0, count_json_tocs);
+            count += slot_tocs(e.slots.as_ref());
         }
         Node::InlineExtension(e) => {
             count += e.children.iter().map(count_tocs).sum::<usize>();
-            count += e.slots.as_ref().map_or(0, count_json_tocs);
+            count += slot_tocs(e.slots.as_ref());
         }
         _ => node.for_each_child(&mut |child| count += count_tocs(child)),
     }
     count
 }
 
-fn count_json_tocs(value: &Value) -> usize {
-    match value {
-        Value::Array(items) => items.iter().map(count_json_tocs).sum(),
-        Value::Object(map) => {
-            let toc = map.get("type").and_then(Value::as_str) == Some("directive")
-                && map.get("kind").and_then(Value::as_str) == Some("toc");
-            usize::from(toc)
-                + map
-                    .iter()
-                    .filter(|(key, _)| !is_not_children(key))
-                    .map(|(_, child)| count_json_tocs(child))
-                    .sum::<usize>()
-        }
-        _ => 0,
-    }
-}
-
-/// The keys carve-js `rewriteTree` does not enter, with `fallback`.
-fn is_not_children(key: &str) -> bool {
-    matches!(
-        key,
-        "pos"
-            | "segments"
-            | "attrs"
-            | "data"
-            | "metadata"
-            | "source"
-            | "payload"
-            | "props"
-            | "fallback"
-    )
+fn slot_tocs(slots: Option<&owned::ExtensionSlots>) -> usize {
+    slots
+        .into_iter()
+        .flatten()
+        .flat_map(|slot| &slot.nodes)
+        .map(count_tocs)
+        .sum()
 }
 
 impl Placer<'_> {
@@ -588,48 +496,20 @@ impl Placer<'_> {
             *node = self.placed(d, depth, fallback_body);
             return;
         }
-        let slots = match node {
+        match node {
             Node::BlockExtension(e) => {
                 for child in &mut e.children {
                     self.node(child, ancestors + 1);
                 }
-                e.slots.as_mut()
             }
             Node::InlineExtension(e) => {
                 for child in &mut e.children {
                     self.node(child, ancestors + 1);
                 }
-                e.slots.as_mut()
             }
-            _ => {
-                node.for_each_child_mut(&mut |child| self.node(child, ancestors + 1));
-                None
-            }
-        };
-        if let Some(Value::Object(slots)) = slots {
-            for slot in slots.values_mut() {
-                self.slot(slot, ancestors + 1);
-            }
+            _ => node.for_each_child_mut(&mut |child| self.node(child, ancestors + 1)),
         }
-    }
-
-    /// Extension slots stay JSON; a slot node holding a toc directive takes
-    /// the typed walk.
-    fn slot(&mut self, slot: &mut Value, ancestors: usize) {
-        let Value::Array(items) = slot else {
-            return;
-        };
-        for item in items {
-            if count_json_tocs(item) == 0 {
-                continue;
-            }
-            if let Ok(mut node) = crate::ast::owned::from_value::<Node>(item.clone()) {
-                self.node(&mut node, ancestors);
-                if let Ok(value) = crate::ast::owned::to_value(&node) {
-                    *item = value;
-                }
-            }
-        }
+        each_slot_node(node, &mut |child| self.node(child, ancestors + 1));
     }
 
     fn plan(&mut self, low: u8, high: u8) -> &Plan {
@@ -642,6 +522,7 @@ impl Placer<'_> {
             let list = list(&selected);
             let list_json = list
                 .as_ref()
+                .filter(|_| repeated)
                 .and_then(|l| crate::ast::owned::to_value(l).ok());
             let cost = match (&list_json, repeated) {
                 (Some(json), true) => simple_list_cost(&selected, low).unwrap_or_else(|| {
@@ -651,7 +532,6 @@ impl Placer<'_> {
             };
             Plan {
                 list,
-                list_json,
                 cost,
                 entries: selected.len(),
             }
@@ -681,11 +561,7 @@ impl Placer<'_> {
         let plan = self.plan(low, high);
         let cost = plan.cost + 2 * depth * plan.entries + authored;
         let included = plan.list.is_some() && cost <= left;
-        let (list, list_json) = if included {
-            (plan.list.clone(), plan.list_json.clone())
-        } else {
-            (None, None)
-        };
+        let list = if included { plan.list.clone() } else { None };
         if included {
             self.left -= cost;
         }
@@ -696,10 +572,13 @@ impl Placer<'_> {
             .retain(|(k, _)| !matches!(k.as_str(), "from" | "to" | "depth"));
         let title = d.title.take().unwrap_or_default();
         let body = std::mem::take(&mut d.children);
-        let mut slots = Map::new();
-        slots.insert("title".into(), Value::Array(to_json(&title)));
-        slots.insert("body".into(), Value::Array(to_json(&body)));
-        slots.insert("list".into(), Value::Array(list_json.into_iter().collect()));
+        let slots: owned::ExtensionSlots = [
+            ("title", title.clone()),
+            ("body", body),
+            ("list", list.iter().cloned().collect()),
+        ]
+        .into_iter()
+        .collect();
         let mut fallback = Vec::new();
         if !title.is_empty() {
             fallback.push(Node::Paragraph(Box::new(owned::Paragraph {
@@ -717,12 +596,12 @@ impl Placer<'_> {
             name: "carve.tocPlacement".into(),
             version: "1".into(),
             attrs: Some(Box::new(attrs)),
-            slots: Some(Value::Object(slots)),
+            slots: Some(slots),
             fallback: fallback.into(),
             props: d
                 .group_label
                 .take()
-                .map(|label| json!({"label": label.as_str()})),
+                .map(|label| std::iter::once(("label".to_string(), Value::from(label))).collect()),
             ..Default::default()
         }))
     }

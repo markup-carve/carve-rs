@@ -355,7 +355,7 @@ pub fn captioned_fence<'r, 'a>(n: &'r Node<'a>) -> Option<&'r crate::ast::CodeBl
     };
     let claimed = ext.source.map_or_else(
         || ext.children.is_empty() && ext.slots.is_none(),
-        |source| source.get("form").and_then(serde_json::Value::as_str) == Some("fence"),
+        |source| source.form == crate::ast::ExtensionForm::Fence,
     );
     if !claimed {
         return None;

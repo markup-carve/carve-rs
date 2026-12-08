@@ -481,44 +481,14 @@ fn duplicate_ids(tree: &Tree) -> usize {
             }
             _ => node.for_each_child(&mut |child| visit(child, seen, duplicates, depth + 1)),
         }
-        // Extension slots carry nodes as JSON until the host renderer reads them.
-        match node {
-            crate::ast::owned::Node::BlockExtension(ext) => {
-                if let Some(slots) = &ext.slots {
-                    visit_json(slots, seen, duplicates);
-                }
-            }
-            crate::ast::owned::Node::InlineExtension(ext) => {
-                if let Some(slots) = &ext.slots {
-                    visit_json(slots, seen, duplicates);
-                }
-            }
-            _ => {}
-        }
-    }
-    fn visit_json(root: &Value, seen: &mut HashSet<String>, duplicates: &mut usize) {
-        let mut pending = vec![root];
-        while let Some(value) = pending.pop() {
-            match value {
-                Value::Object(map) => {
-                    if let Some(id) = map
-                        .get("attrs")
-                        .and_then(|a| a.get("id"))
-                        .and_then(Value::as_str)
-                        && !seen.insert(id.to_string())
-                    {
-                        *duplicates += 1;
-                    }
-                    pending.extend(map.iter().filter_map(|(key, value)| {
-                        (!matches!(
-                            key.as_str(),
-                            "fallback" | "source" | "payload" | "props" | "metadata" | "data"
-                        ))
-                        .then_some(value)
-                    }));
-                }
-                Value::Array(items) => pending.extend(items),
-                _ => {}
+        let slots = match node {
+            crate::ast::owned::Node::BlockExtension(ext) => ext.slots.as_ref(),
+            crate::ast::owned::Node::InlineExtension(ext) => ext.slots.as_ref(),
+            _ => None,
+        };
+        for slot in slots.into_iter().flatten() {
+            for child in &slot.nodes {
+                visit(child, seen, duplicates, depth + 1);
             }
         }
     }

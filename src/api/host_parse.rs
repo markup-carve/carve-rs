@@ -269,18 +269,25 @@ pub(super) fn early_slots_resolved(
 
 /// Whether a block extension at or below `node` holds a heading in a slot.
 pub(super) fn slot_holds_heading(node: &crate::ast::Node<'_>) -> bool {
-    fn json_heading(value: &Value) -> bool {
-        match value {
-            Value::Array(items) => items.iter().any(json_heading),
-            Value::Object(map) => {
-                map.get("type").and_then(Value::as_str) == Some("heading")
-                    || map.values().any(json_heading)
-            }
-            _ => false,
-        }
+    fn heading(node: &crate::ast::Node<'_>) -> bool {
+        let mut found = matches!(node, crate::ast::Node::Heading(_)) || in_slots(node);
+        node.for_each_child(&mut |child| found = found || heading(child));
+        found
     }
-    if let crate::ast::Node::BlockExtension(e) = node
-        && e.slots.is_some_and(json_heading)
+    fn in_slots(node: &crate::ast::Node<'_>) -> bool {
+        let slots = match node {
+            crate::ast::Node::BlockExtension(e) => e.slots.as_deref(),
+            crate::ast::Node::InlineExtension(e) => e.slots.as_deref(),
+            _ => None,
+        };
+        slots
+            .into_iter()
+            .flatten()
+            .flat_map(|slot| &*slot.nodes)
+            .any(heading)
+    }
+    if let crate::ast::Node::BlockExtension(_) = node
+        && in_slots(node)
     {
         return true;
     }

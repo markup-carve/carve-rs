@@ -6,6 +6,9 @@
 
 use serde::Serialize;
 
+pub(crate) mod extension;
+pub use extension::{ExtensionForm, ExtensionPayload, ExtensionSlot, ExtensionSource};
+
 /// A source range of the arena tree (C2-A-140). The fields are `u32`, which
 /// halves the size of every position; a value past `u32::MAX` saturates (see
 /// [`Pos::at`]). The owned [`owned::Pos`] also carries `file`.
@@ -184,6 +187,10 @@ pub mod owned {
     use std::ops::{Deref, DerefMut, RangeBounds};
 
     pub use crate::owned_str::Str;
+
+    pub use super::extension::owned::{
+        ExtensionPayload, ExtensionSlot, ExtensionSlots, ExtensionSource,
+    };
 
     // The engine's tests read and write owned trees through it too.
     #[cfg(carve_internal)]

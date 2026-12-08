@@ -482,81 +482,6 @@ fn count_heading(levels: &mut Vec<usize>, counts: &mut Vec<usize>, level: usize)
         .join(".")
 }
 
-/// A heading cross-reference as a link carrying the heading's number; true
-/// when it changed.
-fn number_xref(
-    node: &mut Map<String, Value>,
-    labels: &BTreeMap<String, (String, Vec<Value>)>,
-    options: &HeadingNumbersOptions,
-) -> bool {
-    if node.get("type").and_then(Value::as_str) != Some("xref")
-        || node.get("namespace").and_then(Value::as_str) != Some("heading")
-        || node
-            .get("display")
-            .and_then(Value::as_str)
-            .is_some_and(|d| d != "title")
-    {
-        return false;
-    }
-    let Some(key) = node.get("key").and_then(Value::as_str).map(str::to_string) else {
-        return false;
-    };
-    let Some((number, title)) = labels.get(&key) else {
-        return false;
-    };
-    let children = match options.crossref {
-        CrossrefStyle::Number => {
-            vec![json!({"type":"text","value":format!("{} {number}", options.label)})]
-        }
-        CrossrefStyle::NumberTitle => {
-            let lead = json!({"type":"text","value":format!("{} {number} - ", options.label)});
-            std::iter::once(lead).chain(title.iter().cloned()).collect()
-        }
-        CrossrefStyle::Title => return false,
-    };
-    node.insert("type".into(), "link".into());
-    node.insert("children".into(), Value::Array(children));
-    let data = marked_data(
-        node.remove("data").map(Box::new),
-        "carve.headingNumbers",
-        frozen_xref(&key),
-    );
-    node.insert("data".into(), data);
-    node.remove("namespace");
-    node.remove("key");
-    true
-}
-
-/// [`number_xref`] over a JSON slot, visiting what [`visit`] visits except
-/// the link a reference becomes (carve#6540).
-fn number_xrefs_json(
-    value: &mut Value,
-    labels: &BTreeMap<String, (String, Vec<Value>)>,
-    options: &HeadingNumbersOptions,
-) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                number_xrefs_json(item, labels, options);
-            }
-        }
-        Value::Object(map) => {
-            if map.contains_key("type") && number_xref(map, labels, options) {
-                return;
-            }
-            for (key, child) in map.iter_mut() {
-                if !matches!(
-                    key.as_str(),
-                    "fallback" | "source" | "payload" | "props" | "pos" | "attrs"
-                ) {
-                    number_xrefs_json(child, labels, options);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
 impl DocumentTransform for HeadingNumbers {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         let top = view.top.clone();
@@ -899,9 +824,10 @@ impl JsonRenderer for TocRenderer {
             head.insert("pos".into(), serde_json::to_value(pos).ok()?);
         }
         if let Some(props) = e.props {
-            head.insert("props".into(), props.clone());
+            head.insert("props".into(), Value::Object(props.clone()));
         }
-        Some(self.render_parts(&Value::Object(head), e.slots, cx))
+        let slots = e.slots.as_deref().map(crate::ast::extension::slots_value);
+        Some(self.render_parts(&Value::Object(head), slots.as_ref(), cx))
     }
 }
 
@@ -1046,38 +972,20 @@ impl DocumentTransform for HeadingReference {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         let top = view.top.clone();
         let mut doc = view.into_document();
-        references::heading_references(&mut doc, &mut |reference| match reference {
-            Reference::Link(link) => {
-                let attrs = link.attrs.get_or_insert_default();
-                for class in self.0.css_class.split_whitespace() {
-                    if !attrs.classes.iter().any(|c| c == class) {
-                        attrs.classes.push(class.into());
-                    }
+        references::heading_references(&mut doc, &mut |reference| {
+            let Reference::Link(link) = reference;
+            let attrs = link.attrs.get_or_insert_default();
+            for class in self.0.css_class.split_whitespace() {
+                if !attrs.classes.iter().any(|c| c == class) {
+                    attrs.classes.push(class.into());
                 }
             }
-            Reference::Slot(node) => self.slot(node),
         });
         Ok(Tree::lazy_view(doc, top))
     }
 }
 
 impl EngineTransform for HeadingReference {}
-impl HeadingReference {
-    fn slot(&self, node: &mut Map<String, Value>) {
-        let Some(classes) = attrs(node).and_then(|a| {
-            a.entry("classes")
-                .or_insert_with(|| json!([]))
-                .as_array_mut()
-        }) else {
-            return;
-        };
-        for class in self.0.css_class.split_whitespace() {
-            if !classes.iter().any(|c| c.as_str() == Some(class)) {
-                classes.push(class.into());
-            }
-        }
-    }
-}
 /// Creates the `heading_reference` extension bundle.
 #[must_use]
 pub fn heading_reference(options: HeadingReferenceOptions) -> Bundle {
@@ -1440,17 +1348,16 @@ mod tests {
             Some(&json!(frozen_xref("Foo")))
         );
 
-        let mut slot = xref.as_object().cloned().unwrap_or_default();
-        let labels = BTreeMap::from([("Foo".into(), ("1".into(), Vec::new()))]);
+        let mut slot: crate::ast::owned::Xref =
+            crate::ast::owned::from_value(xref.clone()).unwrap_or_default();
         let options = HeadingNumbersOptions {
             crossref: CrossrefStyle::Number,
             ..Default::default()
         };
-        assert!(number_xref(&mut slot, &labels, &options));
-        assert_eq!(slot.get("attrs"), xref.get("attrs"));
-        assert_eq!(
-            slot.get("data").and_then(|v| v.get("host")),
-            Some(&json!("annotation"))
-        );
+        let numbered = tree::numbered(&mut slot, "1", &[], &options)
+            .and_then(|n| crate::ast::owned::to_value(&n).ok())
+            .unwrap_or_default();
+        assert_eq!(numbered.get("attrs"), xref.get("attrs"));
+        assert_eq!(numbered.pointer("/data/host"), Some(&json!("annotation")));
     }
 }

@@ -20,8 +20,8 @@ pub fn has<'t>(n: impl Into<V<'t>>, field: &str) -> bool {
             "task" => return matches!(node, Node::ListItem(item) if item.task.is_some()),
             "slots" => {
                 return match node {
-                    Node::BlockExtension(item) => item.slots.is_some_and(|value| !value.is_null()),
-                    Node::InlineExtension(item) => item.slots.is_some_and(|value| !value.is_null()),
+                    Node::BlockExtension(item) => item.slots.is_some(),
+                    Node::InlineExtension(item) => item.slots.is_some(),
                     _ => false,
                 };
             }

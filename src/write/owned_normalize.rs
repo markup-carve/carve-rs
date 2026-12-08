@@ -1,7 +1,7 @@
 //! Mutable normalization of an owned AST before the Carve writer reads it.
 
 use super::super::{Coalesced, Entry, JsonFacts, Value, facts, loss_entry, table, trim::PathMap};
-use crate::ast::owned::{Attrs, Children, Document, Node};
+use crate::ast::owned::{Attrs, Children, Document, ExtensionPayload, ExtensionSlots, Node};
 use crate::view::V;
 use std::collections::HashMap;
 
@@ -209,16 +209,12 @@ fn visit_opaque_fields<V: Visit + ?Sized>(node: &mut Node, path: &str, visitor: 
     };
     match node {
         Node::BlockExtension(n) => {
-            visit("payload", n.payload.as_mut());
-            visit("props", n.props.as_mut());
-            visit("slots", n.slots.as_mut());
-            visit("source", n.source.as_mut());
+            visit_extension(&mut n.payload, &mut n.props, &mut visit);
+            visit_slots(n.slots.as_mut(), path, visitor);
         }
         Node::InlineExtension(n) => {
-            visit("payload", n.payload.as_mut());
-            visit("props", n.props.as_mut());
-            visit("slots", n.slots.as_mut());
-            visit("source", n.source.as_mut());
+            visit_extension(&mut n.payload, &mut n.props, &mut visit);
+            visit_slots(n.slots.as_mut(), path, visitor);
         }
         Node::Citation(n) => visit("locator", n.locator.as_mut()),
         Node::Include(n) => visit("options", n.options.as_mut()),
@@ -227,6 +223,31 @@ fn visit_opaque_fields<V: Visit + ?Sized>(node: &mut Node, path: &str, visitor: 
             visit("resources", n.resources.as_mut());
         }
         _ => {}
+    }
+}
+
+/// The free JSON of an extension node: its payload values and props.
+fn visit_extension(
+    payload: &mut Option<Vec<ExtensionPayload>>,
+    props: &mut Option<serde_json::Map<String, Value>>,
+    visit: &mut dyn FnMut(&str, Option<&mut Value>),
+) {
+    for (index, entry) in payload.iter_mut().flatten().enumerate() {
+        visit(&format!("payload/{index}/value"), Some(&mut entry.value));
+    }
+    if let Some(map) = props {
+        let mut value = Value::Object(std::mem::take(map));
+        visit("props", Some(&mut value));
+        if let Value::Object(visited) = value {
+            *map = visited;
+        }
+    }
+}
+
+fn visit_slots<V: Visit + ?Sized>(slots: Option<&mut ExtensionSlots>, path: &str, visitor: &mut V) {
+    for slot in slots.into_iter().flat_map(ExtensionSlots::iter_mut) {
+        let name = slot.name.replace('~', "~0").replace('/', "~1");
+        visitor.list(&mut slot.nodes, &format!("{path}/slots/{name}"));
     }
 }
 

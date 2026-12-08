@@ -229,6 +229,16 @@ enum FieldKind {
     Json,
     Marker,
     Task,
+    /// An extension node field with a hand-written type in `src/ast/extension.rs`.
+    Ext(Ext),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ext {
+    Slots,
+    Source,
+    Payload,
+    Props,
 }
 
 fn is_node_list(p: &Value) -> bool {
@@ -256,6 +266,16 @@ fn field_kind(name: &str, p: &Value) -> FieldKind {
     }
     if name == "task" {
         return FieldKind::Task;
+    }
+    let object = p.get("type").and_then(Value::as_str) == Some("object");
+    match name {
+        "slots" if object => return FieldKind::Ext(Ext::Slots),
+        "source" if object => return FieldKind::Ext(Ext::Source),
+        "props" if object => return FieldKind::Ext(Ext::Props),
+        "payload" if p.get("type").and_then(Value::as_str) == Some("array") => {
+            return FieldKind::Ext(Ext::Payload);
+        }
+        _ => {}
     }
     if p.get("$ref")
         .and_then(Value::as_str)
@@ -431,6 +451,10 @@ fn view_expr(f: &Field) -> String {
         },
         FieldKind::Marker => "V::Marker(x)".into(),
         FieldKind::Task => "V::Task(x)".into(),
+        FieldKind::Ext(Ext::Slots) => "V::Slots(x)".into(),
+        FieldKind::Ext(Ext::Source) => "V::Source(x)".into(),
+        FieldKind::Ext(Ext::Payload) => "V::Payload(x)".into(),
+        FieldKind::Ext(Ext::Props) => "V::Map(x)".into(),
     }
 }
 
@@ -645,6 +669,7 @@ fn base_type(f: &Field, fam: Fam) -> String {
         FieldKind::Json => common_type("", fam),
         FieldKind::Marker => fam.hand("Marker"),
         FieldKind::Task => fam.hand("Task"),
+        FieldKind::Ext(ext) => ext_type(*ext, fam).into(),
         FieldKind::Enum(_) => format!("crate::ast::{}", f.enum_ty.as_deref().unwrap_or("")),
     };
     // Owned: the fields the engine never sets are boxed, so each node is smaller.
@@ -652,6 +677,20 @@ fn base_type(f: &Field, fam: Fam) -> String {
         format!("Box<{base}>")
     } else {
         base
+    }
+}
+
+/// The Rust type of an extension field, by family (`src/ast/extension.rs`).
+const fn ext_type(ext: Ext, fam: Fam) -> &'static str {
+    match (ext, fam) {
+        (Ext::Slots, Fam::Arena) => "&'a mut [crate::ast::ExtensionSlot<'a>]",
+        (Ext::Slots, Fam::Owned) => "crate::ast::owned::ExtensionSlots",
+        (Ext::Source, Fam::Arena) => "&'a crate::ast::ExtensionSource<'a>",
+        (Ext::Source, Fam::Owned) => "crate::ast::owned::ExtensionSource",
+        (Ext::Payload, Fam::Arena) => "&'a [crate::ast::ExtensionPayload<'a>]",
+        (Ext::Payload, Fam::Owned) => "Vec<crate::ast::owned::ExtensionPayload>",
+        (Ext::Props, Fam::Arena) => "&'a serde_json::Map<String, serde_json::Value>",
+        (Ext::Props, Fam::Owned) => "serde_json::Map<String, serde_json::Value>",
     }
 }
 
@@ -681,6 +720,9 @@ fn serde_attrs(f: &Field, fam: Fam) -> Vec<String> {
         attrs.push(format!("rename = {:?}", f.json));
     }
     let owned = fam == Fam::Owned;
+    if !owned && matches!(f.kind, FieldKind::Ext(Ext::Slots)) {
+        attrs.push("serialize_with = \"crate::ast::extension::serialize_slots\"".into());
+    }
     if !f.required {
         if owned {
             attrs.push("default".into());
@@ -769,6 +811,9 @@ fn wire_field(f: &Field) -> bool {
     matches!(
         f.kind,
         FieldKind::Nodes | FieldKind::NodeBox | FieldKind::Marker | FieldKind::Task
+    ) || matches!(
+        f.kind,
+        FieldKind::Ext(Ext::Slots | Ext::Source | Ext::Payload)
     ) || matches!(f.json.as_str(), "attrs" | "pos" | "segments")
 }
 
@@ -941,6 +986,11 @@ fn to_arena_expr(f: &Field) -> String {
             FieldKind::Json if f.json == "attrs" => format!("a.attrs({r})"),
             FieldKind::Json if f.json == "segments" => format!("a.positions({r})"),
             FieldKind::Json => format!("a.value({r})"),
+            FieldKind::Ext(Ext::Source) => format!("&*a.alloc({m}.in_arena(a))"),
+            FieldKind::Ext(Ext::Payload) => {
+                format!("crate::ast::extension::payloads_in_arena({r}, a)")
+            }
+            FieldKind::Ext(Ext::Props) => format!("a.map({r})"),
             _ => format!("{m}.in_arena(a)"),
         }
     };
@@ -973,6 +1023,14 @@ fn to_owned_expr(f: &Field) -> String {
             FieldKind::Json if !matches!(f.json.as_str(), "attrs" | "pos") => {
                 format!("{v}.clone()")
             }
+            FieldKind::Ext(Ext::Props) => format!("{v}.clone()"),
+            FieldKind::Ext(Ext::Slots) => {
+                format!("crate::ast::extension::slots_owned({v}, t)")
+            }
+            FieldKind::Ext(Ext::Source) => format!("{v}.owned_with(t)"),
+            FieldKind::Ext(Ext::Payload) => {
+                format!("crate::ast::extension::payloads_owned({v}, t)")
+            }
             _ => format!("{v}.owned()"),
         }
     };
@@ -986,7 +1044,10 @@ fn to_owned_expr(f: &Field) -> String {
     if f.required {
         wrap(one(&x))
     } else {
-        let get = if matches!(f.kind, FieldKind::Nodes | FieldKind::NodeBox) {
+        let get = if matches!(
+            f.kind,
+            FieldKind::Nodes | FieldKind::NodeBox | FieldKind::Ext(Ext::Slots)
+        ) {
             ".as_ref()"
         } else {
             ""
@@ -1112,6 +1173,17 @@ fn walk_bodies(
     let mut opaque = BTreeSet::new();
     for path in order {
         if let Some((root, _)) = path.split_once('.') {
+            let typed_slots = props
+                .get(root)
+                .is_some_and(|p| matches!(field_kind(root, p), FieldKind::Ext(Ext::Slots)));
+            if typed_slots && opaque.insert(root) {
+                let field = rust_ident(root);
+                let _ = writeln!(
+                    lists,
+                    "                if let Some(ss) = &mut n.{field} {{ for s in ss.iter_mut() {{ f({slot}::List(&mut s.nodes)); }} }}"
+                );
+                continue;
+            }
             if opaque.insert(root)
                 && props
                     .get(root)
@@ -1375,7 +1447,7 @@ fn json_arm(a: &mut Arms, ty: &str, def: &Value, props: &Map<String, Value>) {
             } else {
                 field_kind(name, p)
             };
-            matches!(kind, FieldKind::Json)
+            matches!(kind, FieldKind::Json | FieldKind::Ext(_))
                 && !(common && matches!(name.as_str(), "type" | "attrs" | "pos" | "segments"))
         })
         .map(|(name, _)| {

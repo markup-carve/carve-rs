@@ -470,18 +470,10 @@ impl TableWalker {
             Node::InlineExtension(extension) => extension.slots.as_ref(),
             _ => None,
         };
-        let Some(slots) = slots.and_then(|value| value.as_object()) else {
-            return;
-        };
-        for (name, value) in slots {
-            let Some(nodes) = value.as_array() else {
-                continue;
-            };
-            let escaped = name.replace('~', "~0").replace('/', "~1");
-            for (index, value) in nodes.iter().enumerate() {
-                if let Ok(node) = crate::ast::owned::from_value::<Node>(value.clone()) {
-                    self.visit(&node, &format!("{path}/slots/{escaped}/{index}"));
-                }
+        for slot in slots.into_iter().flatten() {
+            let escaped = slot.name.replace('~', "~0").replace('/', "~1");
+            for (index, node) in slot.nodes.iter().enumerate() {
+                self.visit(node, &format!("{path}/slots/{escaped}/{index}"));
             }
         }
     }

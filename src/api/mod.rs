@@ -90,7 +90,8 @@ pub mod ast {
     pub use crate::ast::Node as ArenaNode;
     pub use crate::ast::owned::*;
     pub use crate::ast::{
-        AdmonitionKind, CitationMode, CommentForm, DirectiveKind, DirectiveTocTarget, ImageRefForm,
+        AdmonitionKind, CitationMode, CommentForm, DirectiveKind, DirectiveTocTarget, ExtensionForm,
+        ImageRefForm,
         ImageTargetKind, LinkRefForm, LinkTargetKind, ListSpacing, ParagraphRole,
         SmartPunctuationKind, SnippetUseMode, TableCellAlign, TableCellScope, TableCellSpan,
         TableCellValign, TableColumnAlign, TableColumnResolvedAlign, TableColumnResolvedValign,
@@ -102,7 +103,9 @@ pub mod ast {
     /// slices borrow the arena of the render call.
     pub mod arena {
         pub use crate::ast::generated::*;
-        pub use crate::ast::{Attrs, Marker, Pos, SlotMut, Task};
+        pub use crate::ast::{
+            Attrs, ExtensionPayload, ExtensionSlot, ExtensionSource, Marker, Pos, SlotMut, Task,
+        };
     }
 }
 mod calls;

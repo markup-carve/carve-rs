@@ -3,7 +3,9 @@
 //! output (`build.rs` generates the node lookups), so a rule reads exactly what
 //! it read from `serde_json::to_value` of the tree, without building that copy.
 
-use crate::ast::{Attrs, Document, Marker, Node, Pos, Task};
+use crate::ast::{
+    Attrs, Document, ExtensionPayload, ExtensionSlot, ExtensionSource, Marker, Node, Pos, Task,
+};
 use crate::shared_value::Value as Imp;
 use serde_json::Value;
 
@@ -84,6 +86,13 @@ pub(crate) enum V<'a> {
     Marker(&'a Marker<'a>),
     Task(&'a Task<'a>),
     Json(&'a Value),
+    /// An extension node's `slots`: an object of node lists.
+    Slots(&'a [ExtensionSlot<'a>]),
+    Source(&'a ExtensionSource<'a>),
+    Payload(&'a [ExtensionPayload<'a>]),
+    PayloadEntry(&'a ExtensionPayload<'a>),
+    /// An extension node's `props`.
+    Map(&'a serde_json::Map<String, Value>),
     /// The importer's tree, read as [`V::Json`] reads the same JSON (carve-rs#5011).
     Imp(&'a Imp),
 }
@@ -219,6 +228,11 @@ impl<'a> V<'a> {
             Self::Strs(items) => items.as_ptr().addr(),
             Self::Segments(items) => items.as_ptr().addr(),
             Self::Pairs(items) => items.as_ptr().addr(),
+            Self::Slots(items) => items.as_ptr().addr(),
+            Self::Payload(items) => items.as_ptr().addr(),
+            Self::Source(source) => std::ptr::from_ref(source).addr(),
+            Self::PayloadEntry(entry) => std::ptr::from_ref(entry).addr(),
+            Self::Map(map) => std::ptr::from_ref(map).addr(),
             Self::Null | Self::Str(_) | Self::Int(_) | Self::Num(_) | Self::Bool(_) => 0,
         }
     }
@@ -243,6 +257,8 @@ impl<'a> V<'a> {
             },
             Self::Json(value) => json_field(value, key).map(Self::Json),
             Self::Imp(value) => imp_field(value, key).map(Self::Imp),
+            Self::Slots(slots) => crate::ast::extension::slot(slots, key).map(Self::Nodes),
+            Self::Map(map) => map.get(key).map(Self::Json),
             Self::Pos(pos) => pos_field(pos, key).map(|n| Self::Int(i64::from(n))),
             Self::Attrs(attrs) => match key {
                 "classes" => (!attrs.classes.is_empty()).then_some(Self::Strs(attrs.classes)),
@@ -268,6 +284,10 @@ impl<'a> V<'a> {
             Self::Doc(_)
                 | Self::Node(_)
                 | Self::Nodes(_)
+                | Self::Slots(_)
+                | Self::Payload(_)
+                | Self::PayloadEntry(_)
+                | Self::Map(_)
                 | Self::Json(Value::Object(_) | Value::Array(_))
                 | Self::Imp(Imp::Object(_) | Imp::Array(_))
         )
@@ -312,6 +332,22 @@ impl<'a> V<'a> {
             Self::Task(task) => [
                 ("mark", Some(Self::Str(task.mark))),
                 none,
+                none,
+                none,
+                none,
+                none,
+            ],
+            Self::Source(source) => [
+                ("body", Some(Self::Str(source.body))),
+                ("form", Some(Self::Str(source.form.as_str()))),
+                ("groupLabel", source.group_label.map(Self::Str)),
+                ("name", Some(Self::Str(source.name))),
+                ("title", source.title.map(Self::Str)),
+                none,
+            ],
+            Self::PayloadEntry(entry) => [
+                ("format", Some(Self::Str(entry.format))),
+                ("value", Some(Self::Json(entry.value))),
                 none,
                 none,
                 none,
@@ -386,6 +422,7 @@ impl<'a> V<'a> {
             Self::Segments(segments) => Some(Arr::Segments(segments)),
             Self::Pairs(pairs) => Some(Arr::Pairs(pairs)),
             Self::Pair(pair) => Some(Arr::Pair(pair)),
+            Self::Payload(items) => Some(Arr::Payload(items)),
             Self::Json(Value::Array(items)) => Some(Arr::Json(items)),
             Self::Imp(Imp::Array(items)) => Some(Arr::Imp(items)),
             _ => None,
@@ -489,6 +526,10 @@ impl<'a> V<'a> {
                 | Self::Attrs(_)
                 | Self::Marker(_)
                 | Self::Task(_)
+                | Self::Slots(_)
+                | Self::Source(_)
+                | Self::PayloadEntry(_)
+                | Self::Map(_)
                 | Self::Json(Value::Object(_))
                 | Self::Imp(Imp::Object(_))
         )
@@ -508,9 +549,14 @@ impl<'a> V<'a> {
         match self {
             Self::Doc(doc) => doc.view_each(f),
             Self::Node(node) => node.view_each(f),
-            Self::Json(Value::Object(map)) => {
+            Self::Json(Value::Object(map)) | Self::Map(map) => {
                 for (key, value) in map {
                     f(key, Self::Json(value));
+                }
+            }
+            Self::Slots(slots) => {
+                for slot in slots {
+                    f(slot.name, Self::Nodes(slot.nodes));
                 }
             }
             Self::Imp(Imp::Object(map)) => {
@@ -562,6 +608,7 @@ pub(crate) enum Arr<'a> {
     Segments(&'a [Pos]),
     Pairs(&'a [(&'a str, &'a str)]),
     Pair(&'a (&'a str, &'a str)),
+    Payload(&'a [ExtensionPayload<'a>]),
     Json(&'a [Value]),
     Imp(&'a [Imp]),
 }
@@ -578,6 +625,7 @@ impl<'a> Arr<'a> {
             Self::Segments(items) => items.len(),
             Self::Pairs(items) => items.len(),
             Self::Pair(_) => 2,
+            Self::Payload(items) => items.len(),
             Self::Json(items) => items.len(),
             Self::Imp(items) => items.len(),
         }
@@ -598,6 +646,7 @@ impl<'a> Arr<'a> {
                 1 => Some(V::Str(value)),
                 _ => None,
             },
+            Self::Payload(items) => items.get(at).map(V::PayloadEntry),
             Self::Json(items) => items.get(at).map(V::Json),
             Self::Imp(items) => items.get(at).map(V::Imp),
         }
@@ -624,6 +673,7 @@ impl<'a> Arr<'a> {
             Self::Strs(items) => Self::Strs(items.get(range)?),
             Self::Segments(items) => Self::Segments(items.get(range)?),
             Self::Pairs(items) => Self::Pairs(items.get(range)?),
+            Self::Payload(items) => Self::Payload(items.get(range)?),
             Self::Json(items) => Self::Json(items.get(range)?),
             Self::Imp(items) => Self::Imp(items.get(range)?),
             Self::Pair(_) => (range == (0..2)).then_some(self)?,

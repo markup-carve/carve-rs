@@ -3,7 +3,12 @@
 //! JSON boundary (C2-A-188, C2-A-217); engine code reads and writes owned
 //! nodes through [`Ser`] and [`De`].
 
-use super::{Attrs, Children, Marker, Node, Pos, Task};
+use super::{
+    Attrs, Children, ExtensionPayload, ExtensionSlot, ExtensionSlots, ExtensionSource, Marker, Node,
+    Pos, Task,
+};
+use serde::ser::SerializeMap;
+use serde::de::MapAccess;
 use serde::de::{Deserialize, Deserializer, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeSeq, Serializer};
 use std::fmt;
@@ -184,7 +189,14 @@ macro_rules! remote {
 }
 pub(crate) use remote;
 
-remote!(Attrs => AttrsWire, Marker => MarkerWire, Task => TaskWire, Pos => PosWire);
+remote!(
+    Attrs => AttrsWire,
+    Marker => MarkerWire,
+    Task => TaskWire,
+    Pos => PosWire,
+    ExtensionSource => ExtensionSourceWire,
+    ExtensionPayload => ExtensionPayloadWire,
+);
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(remote = "Attrs", deny_unknown_fields)]
@@ -228,4 +240,59 @@ struct PosWire {
     end_offset: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file: Option<super::Str>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(remote = "ExtensionSource", rename_all = "camelCase", deny_unknown_fields)]
+struct ExtensionSourceWire {
+    body: super::Str,
+    form: crate::ast::ExtensionForm,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group_label: Option<super::Str>,
+    name: super::Str,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<super::Str>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(remote = "ExtensionPayload", deny_unknown_fields)]
+struct ExtensionPayloadWire {
+    format: super::Str,
+    value: serde_json::Value,
+}
+
+impl WireSer for ExtensionSlots {
+    fn ser<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut map = s.serialize_map(Some(self.len()))?;
+        for slot in self {
+            map.serialize_entry(slot.name.as_str(), &Ser(&slot.nodes))?;
+        }
+        map.end()
+    }
+}
+
+impl Wire for ExtensionSlots {
+    fn de<'de, D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_map(SlotsVisitor)
+    }
+}
+
+/// Reads `slots` as a JSON object reads: a repeated name keeps its last list.
+struct SlotsVisitor;
+
+impl<'de> Visitor<'de> for SlotsVisitor {
+    type Value = ExtensionSlots;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a map of node lists")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ExtensionSlots, A::Error> {
+        let mut slots: Vec<ExtensionSlot> = Vec::new();
+        while let Some(name) = map.next_key::<super::Str>()? {
+            let De(nodes) = map.next_value::<De<Children>>()?;
+            slots.push(ExtensionSlot { name, nodes });
+        }
+        Ok(slots.into_iter().map(|s| (s.name, s.nodes)).collect())
+    }
 }
