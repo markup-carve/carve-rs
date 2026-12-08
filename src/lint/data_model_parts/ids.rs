@@ -86,6 +86,10 @@ fn append_tree_node_ids<'a, 'v: 'a>(
     ids: &mut Vec<IdRec<'a>>,
     seen: &mut HashMap<String, usize>,
 ) {
+    // An include writes no element, so its id is no target.
+    if value.at("type").as_str() == Some("include") {
+        return;
+    }
     let authored = value
         .get("attrs")
         .and_then(|attrs| attrs.get("id"))

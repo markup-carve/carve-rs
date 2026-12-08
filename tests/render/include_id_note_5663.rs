@@ -32,3 +32,15 @@ fn unexpanded_include_id_is_no_fragment_target_for_notes() {
     assert_eq!(broken.len(), 1, "{broken:?}");
     assert!(broken[0].contains("#fn1-2"), "{broken:?}");
 }
+
+#[test]
+fn unexpanded_include_id_is_no_fragment_target() {
+    let broken: Vec<_> = lint(
+        "{#foo}\n{{ missing.txt }}\n\n[x](#foo)\n",
+        &LintOptions::default(),
+    )
+    .into_iter()
+    .filter(|finding| finding.code == "broken-fragment-link")
+    .collect();
+    assert_eq!(broken.len(), 1, "{broken:?}");
+}
