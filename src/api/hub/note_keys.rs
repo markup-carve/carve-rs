@@ -32,7 +32,7 @@ pub(super) fn respell(children: &mut [Value]) {
         renamed.insert(key, last.to_string());
     }
     visit_mut(children, &mut |node| {
-        if node["type"] != "inline_footnote"
+        if matches!(node["type"].as_str(), Some("footnote" | "footnote_ref"))
             && let Some(new) = node["key"].as_str().and_then(|key| renamed.get(key))
         {
             node.set("key", new.clone());
