@@ -63,6 +63,7 @@ mod djot_indented_attribute_5330;
 mod djot_invalid_div_5147;
 mod djot_invalid_raw_format_5148;
 mod djot_lazy_after_attributes_7398;
+mod djot_list_column_7836_7816;
 mod djot_literal_brace_before_span_5567;
 mod djot_loose_after_block_5316;
 mod djot_loose_nested_list_5572;
