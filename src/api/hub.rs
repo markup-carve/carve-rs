@@ -1883,13 +1883,7 @@ fn next_djot_event<'s>(
     };
     record_terminal_note_attribute(notes, parser, &event, &span, source);
     notes.see(&event, &span, source);
-    djot_space::mark_text(
-        &mut event,
-        source,
-        span.start,
-        space_marker,
-        comment_ends,
-    );
+    djot_space::mark_text(&mut event, source, span.start, space_marker, comment_ends);
     if matches!(event, Event::Start(Container::Verbatim, _))
         && matches!(parser.peek(), Some((Event::End(Container::Verbatim), _)))
     {

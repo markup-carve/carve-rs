@@ -9,45 +9,60 @@ use crate::jotdown::{Attributes, Container, Event};
 /// flow: before a top-level definition, or after the top-level block or the
 /// note body that holds a nested one.
 pub(super) fn mark<'s>(events: Vec<Event<'s>>, marker: &str) -> Vec<Event<'s>> {
+    let mut walk = Walk::default();
     let mut marked = Vec::with_capacity(events.len());
-    let mut flow_depth = 0usize;
-    let mut note_depth = 0usize;
-    let mut next = 0usize;
-    let mut pending = Vec::new();
     for event in events {
-        let mut flush = false;
-        match &event {
-            Event::Start(Container::Footnote { .. }, _) => {
-                if flow_depth == 0 && note_depth == 0 {
-                    push_placeholder(&mut marked, marker, next);
-                } else {
-                    pending.push(next);
-                }
-                next += 1;
-                note_depth += 1;
-            }
-            Event::End(Container::Footnote { .. }) => {
-                note_depth = note_depth.saturating_sub(1);
-                flush = note_depth == 0 && flow_depth == 0;
-            }
-            Event::Start(c, _) if note_depth == 0 && in_flow(c) => flow_depth += 1,
-            Event::End(c) if note_depth == 0 && in_flow(c) => {
-                flow_depth = flow_depth.saturating_sub(1);
-                flush = flow_depth == 0;
-            }
-            _ => {}
-        }
+        let flush = walk.step(&event, &mut marked, marker);
         marked.push(event);
         if flush {
-            for index in pending.drain(..) {
+            for index in walk.pending.drain(..) {
                 push_placeholder(&mut marked, marker, index);
             }
         }
     }
-    for index in pending {
+    for index in walk.pending {
         push_placeholder(&mut marked, marker, index);
     }
     marked
+}
+
+#[derive(Default)]
+struct Walk {
+    flow_depth: usize,
+    note_depth: usize,
+    next: usize,
+    pending: Vec<usize>,
+}
+
+impl Walk {
+    /// Tracks `event`; true when the pending placeholders go after it.
+    fn step(&mut self, event: &Event<'_>, marked: &mut Vec<Event<'_>>, marker: &str) -> bool {
+        match event {
+            Event::Start(Container::Footnote { .. }, _) => {
+                if self.flow_depth == 0 && self.note_depth == 0 {
+                    push_placeholder(marked, marker, self.next);
+                } else {
+                    self.pending.push(self.next);
+                }
+                self.next += 1;
+                self.note_depth += 1;
+                false
+            }
+            Event::End(Container::Footnote { .. }) => {
+                self.note_depth = self.note_depth.saturating_sub(1);
+                self.note_depth == 0 && self.flow_depth == 0
+            }
+            Event::Start(c, _) if self.note_depth == 0 && in_flow(c) => {
+                self.flow_depth += 1;
+                false
+            }
+            Event::End(c) if self.note_depth == 0 && in_flow(c) => {
+                self.flow_depth = self.flow_depth.saturating_sub(1);
+                self.flow_depth == 0
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Sections are written only as heading carriers and are read through.
@@ -76,7 +91,9 @@ pub(super) fn take(children: &mut Vec<Value>, marker: &str) -> Vec<Option<usize>
                     if slots.len() <= index {
                         slots.resize(index + 1, None);
                     }
-                    slots[index] = Some(kept.len());
+                    if let Some(slot) = slots.get_mut(index) {
+                        *slot = Some(kept.len());
+                    }
                 }
             }
             None => kept.push(node),
