@@ -22,6 +22,7 @@ which the published crate does not carry.
 - A lone `+` at column 0 under a list item or quote, or `- +`, now attaches the next block; write `\+` for a literal plus. `carve lint` reports `plus-attach` and `carve fix` writes the plus-free form (#5498).
 - `carve fmt` and tree writes follow the Stage B escape procedure, so escape placement changes for some inputs. Pin the exact version where CI runs `fmt --check` (#5488, #5519, #5530).
 - AST trees and envelopes use version 3.0, with host identity in each node's core `id` field; AST 2.x and retired identity declarations are refused (#5606).
+- `carve import` writes the nearest source and exits 0 when source cannot spell a field or node, reporting each loss; pass `--strict-losses` to keep failing the file (markup-carve/carve#7524).
 
 `docs/migrating-from-0.1.md` shows the before and after code for each change.
 

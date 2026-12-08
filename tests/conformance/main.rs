@@ -8,6 +8,7 @@ mod equivalent;
 mod holds;
 mod html_examples;
 mod inline_examples;
+mod node_slot_coverage_7524;
 mod oracle_extra;
 mod parse_boundary;
 mod registered_extension_clauses;

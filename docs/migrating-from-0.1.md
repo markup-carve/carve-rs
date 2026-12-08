@@ -235,7 +235,7 @@ The 0.1.14 test suite pins outputs that 0.2 changes on purpose. Each entry gives
 - An empty code label keeps one space before its bracket. `<pre data-carve-label=""><code>x\n</code></pre>` wrote the fence with `[]` glued to it; 0.2 writes `` ``` []\nx\n```\n `` (C2-W-040).
 - A soft break stays a line break. `<p>a  b\n c</p>` imported as `a b c\n`; 0.2 writes `a  b\nc\n` and reports `import-whitespace-normalized` (C2-M-015, C2-W-151).
 - `data-task-state` takes only a valid state. For `<li data-task-state="X"><input type="checkbox" checked disabled> a</li>` 0.1.14 kept the attribute; 0.2 drops it with `import-attribute-dropped` and writes `- [x] a`. A `%` value is dropped the same way and an unchecked box writes `- [ ] odd`. `data-task-state="x"` on an unchecked box wrote an open task with the attribute; 0.2 writes `- [x] a` (C2-M-032).
-- A comment that leaves a table cell unspellable refuses the import. `<table><tr><td><p>a</p>\n\n<!-- note\n|x\n --></td></tr></table>` imported as `| a |\n`; 0.2 reports `structure-unspellable` for the cell and `carve import` exits 1 with `writer-refused` (C2-M-038, C2-W-117).
+- A comment that leaves a table cell unspellable is reported. `<table><tr><td><p>a</p>\n\n<!-- note\n|x\n --></td></tr></table>` imported as `| a |\n`; 0.2 writes the same source and reports `structure-unspellable` for the cell (C2-M-038, C2-W-117). In 0.2.0 `carve import` exited 1 with `writer-refused` here; see "`carve import` writes the nearest source" below.
 
 ### Markdown, GFM and Djot import
 
@@ -402,6 +402,18 @@ make
 ````
 
 `carve lint` reports `plus-attach` for an attaching `+` and `plus-refused` for one that does not attach, and `carve fix` writes the plus-free form. To keep a literal plus at that position, write `\+`.
+
+### `carve import` writes the nearest source
+
+`carve import` no longer fails a file because source cannot spell one field or node (carve#7524, C2-T-034). It writes the nearest source (C2-W-117) to standard output, reports each `field-unspellable` or `structure-unspellable` loss on standard error, and exits 0. In 0.2.0 such a file exited 1 with `writer-refused` and wrote nothing. For example, `<table><tr><th>A</th><th scope="row">B</th></tr><tr><td>1</td><td>2</td></tr></table>` now writes:
+
+```
+{body-rows=1 body-header-rows=1}
+| A | B |
+| 1 | 2 |
+```
+
+and reports the `scope` it cannot spell. Two cases still fail the file: any loss under `--strict-losses` (category `render-loss`), and a block group the writer gave up on (`writer-refused`, C2-W-133). A pipeline that relied on exit 1 to catch a lost field passes `--strict-losses`. The library calls are unchanged: `import_document` and `import_from` already returned the source with its record.
 
 ### Writer escapes follow the Stage B procedure
 

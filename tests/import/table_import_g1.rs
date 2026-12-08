@@ -10,7 +10,7 @@ use holds::{Gate, Holds, expect_held};
 /// `(case id, cause)` of `g1_table_render_cases`.
 const RENDER_HELD: Holds = &[];
 
-/// `(case id, cause)` of `cc_2251_import_refuses_a_derived_scope`.
+/// `(case id, cause)` of `cc_2251_import_reports_a_derived_scope`.
 const CC_2251_HELD: Holds = &[];
 
 /// CC-2237 to CC-2240, CC-2246 and CC-2248 with the final line feed their
@@ -45,9 +45,10 @@ fn g1_table_render_cases() {
     gate.finish();
 }
 
-/// CC-2251: `carve import` refuses the file whose unscoped `<th>` takes `scope` `col`.
+/// CC-2251: `carve import` writes the file whose unscoped `<th>` takes `scope` `col`
+/// and reports the scope (C2-T-034, carve#7524).
 #[test]
-fn cc_2251_import_refuses_a_derived_scope() {
+fn cc_2251_import_reports_a_derived_scope() {
     expect_held("CC-2251", CC_2251_HELD, cc_2251);
 }
 
@@ -62,7 +63,14 @@ fn cc_2251() {
         .current_dir(&dir)
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "{body-rows=1 body-header-rows=1}\n| A | B |\n| 1 | 2 |\n"
+    );
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.starts_with("carve[writer-refused]:"), "{stderr}");
+    assert!(
+        stderr.starts_with("t.html: warning field-unspellable "),
+        "{stderr}"
+    );
 }
