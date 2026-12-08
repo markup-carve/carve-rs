@@ -311,10 +311,11 @@ impl Tree {
             map.remove("type");
         }
         let document = crate::import::value::decode_document(value).map_err(|e| {
-            Error::Tree(crate::reader::TreeError::Decode {
-                path: String::new(),
-                reason: e.to_string(),
-            })
+            Error::Tree(crate::reader::TreeError::new(
+                "",
+                super::TreeErrorReason::InvalidValue,
+                e.to_string(),
+            ))
         })?;
         Ok(Self::imported(document))
     }
@@ -341,10 +342,11 @@ impl Tree {
             map.remove("type");
         }
         let document: Document = serde_json::from_value(value).map_err(|e| {
-            Error::Tree(crate::reader::TreeError::Decode {
-                path: String::new(),
-                reason: e.to_string(),
-            })
+            Error::Tree(crate::reader::TreeError::new(
+                "",
+                super::TreeErrorReason::InvalidValue,
+                e.to_string(),
+            ))
         })?;
         Ok(Self {
             document: Lazy::from(document),

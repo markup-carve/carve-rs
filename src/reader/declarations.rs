@@ -1,6 +1,6 @@
 //! Extension declarations accepted by the tree reader.
 
-use super::{TreeError, Value, reader};
+use super::{TreeError, TreeErrorReason, Value, refuse};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -19,19 +19,19 @@ pub(super) fn extension_names_with(
     {
         let name = decl["name"].as_str().unwrap_or("");
         if names.insert(name.to_string(), decl.clone()).is_some() {
-            return Err(reader(
+            return Err(refuse(
                 &format!("/extensions/{i}"),
-                "duplicate extension declaration",
+                TreeErrorReason::InvalidExtension, "duplicate extension declaration",
             ));
         }
         if decl["required"].as_bool() == Some(true) && !known_extension(decl, extensions) {
-            return Err(reader(
+            return Err(refuse(
                 &format!("/extensions/{i}"),
-                "unknown required extension",
+                TreeErrorReason::UnknownRequiredExtension, "unknown required extension",
             ));
         }
         if name == "carve.identity" {
-            return Err(reader("/extensions", "carve.identity is retired in AST 3.0"));
+            return Err(refuse("/extensions", TreeErrorReason::InvalidExtension, "carve.identity is retired in AST 3.0"));
         }
         if name == "carve.range"
             && decl["version"] == "1"
@@ -40,9 +40,9 @@ pub(super) fn extension_names_with(
                     .as_array()
                     .is_none_or(|slots| !slots.is_empty()))
         {
-            return Err(reader(
+            return Err(refuse(
                 "/extensions",
-                "carve.range version 1 must be optional and have no slots",
+                TreeErrorReason::InvalidExtension, "carve.range version 1 must be optional and have no slots",
             ));
         }
     }

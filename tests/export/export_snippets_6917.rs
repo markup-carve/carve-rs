@@ -57,6 +57,6 @@ fn unresolved_snippet_has_a_path_and_strict_export_refuses_its_loss() {
     };
     assert!(matches!(
         export::to_plain_text(&tree, &strict),
-        Err(Error::Export { diagnostics }) if diagnostics[0].code == "snippet-unresolved"
+        Err(Error::Export { diagnostics, .. }) if diagnostics[0].code == "snippet-unresolved"
     ));
 }

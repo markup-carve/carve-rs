@@ -217,7 +217,7 @@ fn check_options(target: Target, options: &ExportOptions) -> Result<(), Error> {
         ));
     }
     if target != Target::Markdown && options.heading_shift.is_some() {
-        return Err(Error::option(
+        return Err(Error::unread_option(
             "headingShift",
             format!("the {} export does not read it", target.name()),
         ));
@@ -225,13 +225,13 @@ fn check_options(target: Target, options: &ExportOptions) -> Result<(), Error> {
     if target != Target::Markdown
         && (options.social.is_some() || options.social_resolvers.is_some())
     {
-        return Err(Error::option(
+        return Err(Error::unread_option(
             "social",
             format!("the {} export does not read it", target.name()),
         ));
     }
     if target != Target::Markdown && options.roundtrip {
-        return Err(Error::option(
+        return Err(Error::unread_option(
             "roundtrip",
             format!("the {} export does not read it", target.name()),
         ));
@@ -365,7 +365,7 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
 /// # Errors
 ///
 /// As [`to_markdown`]; under `strict_losses` with losses past the cap,
-/// [`Error::ExportCapped`], which keeps the same first losses and the count.
+/// [`Error::Export`], which keeps the same first losses and the suppressed count.
 pub fn export_with_report(
     target: Target,
     tree: &Tree,
@@ -445,13 +445,9 @@ pub fn export_with_report(
     let lost = !diagnostics.is_empty();
     let suppressed_diagnostics = cap_losses(&mut diagnostics, options.max_losses);
     if options.strict_losses && lost {
-        return Err(if suppressed_diagnostics == 0 {
-            Error::Export { diagnostics }
-        } else {
-            Error::ExportCapped {
-                diagnostics,
-                suppressed_diagnostics,
-            }
+        return Err(Error::Export {
+            diagnostics,
+            suppressed_diagnostics,
         });
     }
     Ok(Exported {
@@ -488,7 +484,7 @@ impl Writer for ExportWriter {
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
         if !opts.is_default() {
-            return Err(Error::option(
+            return Err(Error::unread_option(
                 "options",
                 "export does not read tree writer settings",
             ));

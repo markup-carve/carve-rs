@@ -143,6 +143,43 @@ No clause of the 0.2 tooling table specifies an incremental parse, so 0.2.1 move
 // After:  let next = api::incremental::reparse(&first.snapshot, &changes)?; use(next.tree());
 ```
 
+## Typed errors in 0.2.1
+
+`api::Error` now carries exactly the fields and reason codes of the spec error table (`data/errors.json`, C2-T-080, carve#7850), the same fields carve-js and carve-php expose. This is the last breaking change to the error types; later versions only add variants, fields and codes, so match with `..` and a `_` arm.
+
+- Every struct variant is `#[non_exhaustive]`: match with `{ field, .. }`. Hosts build an error with `Error::option(name, message)` or `Error::option_with(name, reason, message)`.
+- A `reason` is a typed enum whose `as_str()` is the spec code: `TreeErrorReason`, `LayoutErrorReason`, `MergeErrorReason`, `OptionErrorReason`, `PatchErrorReason`, `ReversiblePatchReason`, `SourcePatchErrorReason`, `ImportInputReason`. Prose moved to `message` and the `Display` text. Each enum compares equal to its code string (`reason == "stale-tree"`).
+- `Error::category()` returns `ErrorCategory` instead of `&str`; `as_str()` gives the old string. `Error::status()` is gone: use `error.category().status()`.
+- `Error::path()` returns `Option<&str>`. `Error::reason()` returns the code of any error that has one. `Error::import_limit()` is gone.
+- `Error` derives `Debug`, `Clone` and `PartialEq`, no longer `Eq`.
+
+| 0.2.0 | 0.2.1 |
+|---|---|
+| `Option { option, message }` | `Option { option, path, reason, message }`; `reason` is `unread-option` for an option the call does not read, `unknown-option`, `unsupported-option` or `invalid-value`; a nested value points below the option (`/urlPolicy/deny`) |
+| `Input { profile: String, limit }` | `Input { profile: Profile, limit }` |
+| `Render { codes: Vec<String> }` | `Render { diagnostics: Vec<Entry> }`, the loss entries with their paths and ranges |
+| `Tree(TreeError)`, `TreeError::{Json, Schema, Reader, Decode}` | `Tree(TreeError)`, one struct `TreeError { path, reason, message }` |
+| `Layout { path, reason: String }` | `Layout { path, reason: LayoutErrorReason, message }` |
+| `ImportInput { message }` | `ImportInput { from: ImportFormat, reason: ImportInputReason, message }` |
+| `ImportLimit`, `ImportDepthLimit` | `ImportLimit { from, option: ImportLimitOption, limit }`, `limit` the budget value |
+| `Patch`, `ReversiblePatch`, `SourcePatch` `{ path, reason: String }` | `{ path, reason: <typed>, message }` |
+| `Merge { reason: String }` | `Merge { reason: MergeErrorReason, message }` |
+| `Export { diagnostics }`, `ExportCapped { diagnostics, suppressed_diagnostics }` | one `Export { diagnostics, suppressed_diagnostics }` |
+| `Unsupported { call }` | gone. `format` on a host without a carve writer is `Write` |
+
+`createReversibleTreePatch` no longer reports `invalid-tree` or `patch-invariant`: a tree without a JSON form is `CarveTreeError`, a failed verification `result-fingerprint-mismatch`. `applySourcePatch` reports two insertions at one offset as `ambiguous-insertion` and checks bounds before order, as carve-js does.
+
+The JSON boundary (`api::json::call`) writes the same fields beside `name`, `category`, `status` and `message`: `reason` is the code (it was prose), and `ImportLimitError` carries `from`, `option` and the integer `limit` (it was `"nodes"` or `"depth"`).
+
+```rust
+// Before
+Err(Error::ImportDepthLimit) => ...
+Err(Error::Patch { reason, .. }) if reason.starts_with("index") => ...
+// After
+Err(Error::ImportLimit { option: ImportLimitOption::MaxDepth, limit, .. }) => ...
+Err(Error::Patch { reason: PatchErrorReason::MissingMember, .. }) => ...
+```
+
 ## Removed root items by area
 
 `gone` means 0.2 has no counterpart.
@@ -174,7 +211,7 @@ No clause of the 0.2 tooling table specifies an incremental parse, so 0.2.1 move
 | `DEFAULT_MAX_RESOLVER_CALLS`, `DEFAULT_MAX_WARNINGS` | gone: 0.2 has no resolver-call or warning budget |
 | `LintWarning`, `accessibility`, `AccessibilityDiagnostic`, `AccessibilitySeverity` | `api::lint` returns `api::Entry` rows; the accessibility checks are catalog rules |
 | `Options::lint_caption_looking_paragraph` | the catalog rule `caption-looking-paragraph`. It is on by default, where the 0.1 option was off; turn it off with `LintOptions::rules` (`"caption-looking-paragraph"` to `"off"`) |
-| `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `ImportOptions::default()` (HTML) or set `ImportOptions::from` to another `ImportFormat` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, set `ImportOptions::max_nodes`; the JSON option is `maxNodes`. Overflow is `Error::ImportLimit`. The old `max_depth` is `ImportOptions::max_depth` (JSON `maxDepth`); overflow is `Error::ImportDepthLimit` |
+| `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `ImportOptions::default()` (HTML) or set `ImportOptions::from` to another `ImportFormat` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, set `ImportOptions::max_nodes`; the JSON option is `maxNodes`. Overflow of either is `Error::ImportLimit`, whose `option` names `MaxNodes` or `MaxDepth` (see [Typed errors](#typed-errors-in-0-2-1)). The old `max_depth` is `ImportOptions::max_depth` (JSON `maxDepth`) |
 | `HtmlImportAdapter` | `api::ImportAdapter` |
 | `markdown_import`, `markdown_to_ast`, `markdown_to_carve`, `try_markdown_to_carve`, `migrate_markdown`, `djot_migrate`, `SourceFormat` | `api::import_document` with `ImportOptions::new(ImportFormat::Markdown)`, `Gfm` or `Djot` |
 | `migrate_case_only_references` | gone from this crate, which has no 0.1 engine to read 0.1 source. Run `carve upgrade --migrate` of the JavaScript engine (`npm install -g @markup-carve/carve`) on each stored 0.1 file: it respells a cross-reference or reference label that misses its only target by case, record `case-reference` (U-429 of [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md)). On 0.2 source, `api::lint` reports such references |

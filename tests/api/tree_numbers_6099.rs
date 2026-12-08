@@ -78,7 +78,7 @@ fn refused_numbers_name_their_path_in_every_reader() {
         let text = metadata(number);
         let path = "/metadata/fields/n/value";
         let err = api::decode_tree(&text).unwrap_err();
-        assert_eq!(err.path().as_deref(), Some(path), "{number}: {err:?}");
+        assert_eq!(err.path(), Some(path), "{number}: {err:?}");
         let out: Value =
             serde_json::from_str(&call(&format!(r#"{{"call":"encodeTree","tree":{text}}}"#)))
                 .unwrap();
@@ -93,7 +93,7 @@ fn a_supplied_tree_value_is_checked_too() {
     tree["metadata"]["fields"]["n"]["value"] = json!(9_007_199_254_740_993_u64);
     let err = carve::reader::read_tree_value(tree.clone()).unwrap_err();
     assert!(
-        matches!(&err, carve::reader::TreeError::Reader { path, .. } if path == "/metadata/fields/n/value"),
+        matches!(&err, carve::reader::TreeError { path, .. } if path == "/metadata/fields/n/value"),
         "{err:?}"
     );
     tree["metadata"]["fields"]["n"]["value"] = json!(9_007_199_254_740_992_u64);
@@ -130,10 +130,7 @@ fn accepted_numbers_are_written_as_rfc_8785_spells_them() {
 fn a_key_with_escapes_is_unescaped_in_the_path() {
     let text = r#"{"type":"document","astVersion":"3.0","children":[],"metadata":{"fields":{"a/b~\"c":{"kind":"number","value":1e400}}}}"#;
     let err = api::decode_tree(text).unwrap_err();
-    assert_eq!(
-        err.path().as_deref(),
-        Some("/metadata/fields/a~1b~0\"c/value")
-    );
+    assert_eq!(err.path(), Some("/metadata/fields/a~1b~0\"c/value"));
 }
 
 #[test]

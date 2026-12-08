@@ -120,7 +120,7 @@ impl Writer for HtmlWriter {
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
         if !opts.is_default() {
-            return Err(Error::option(
+            return Err(Error::unread_option(
                 "options",
                 "HTML does not read tree writer settings",
             ));

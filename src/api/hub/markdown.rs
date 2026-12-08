@@ -1,7 +1,7 @@
 //! Markdown and GFM to HTML through comrak, with the source recovery and node
 //! rewrites the import needs.
 
-use super::super::Error;
+use super::super::{Error, ImportFormat, ImportInputReason};
 use super::{
     Destinations, Math, Sink, abbreviations, alert, alert_eligible, assess, caret_images,
     control_url, dialect, drop_repeated_notes, enclosing, escape, flatten_nested_links,
@@ -87,9 +87,11 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
     if list_cap::too_deep(root, read, &options, gfm) {
-        return Err(Error::ImportInput {
-            message: "Foreign input exceeds the nesting limit of 200 levels".into(),
-        });
+        return Err(Error::import_input(
+            from_of(gfm),
+            ImportInputReason::TooDeep,
+            "Foreign input exceeds the nesting limit of 200 levels",
+        ));
     }
     control_url::recover_gfm(&arena, root, read, gfm);
     if gfm {
@@ -134,8 +136,8 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     keep_alt_breaks(root);
     gfm_directives::restore(&arena, root, read);
     let mut out = String::new();
-    comrak::format_html(root, &options, &mut out).map_err(|e| Error::ImportInput {
-        message: e.to_string(),
+    comrak::format_html(root, &options, &mut out).map_err(|e| {
+        Error::import_input(from_of(gfm), ImportInputReason::InvalidInput, e.to_string())
     })?;
     let out = destinations.restore(&out);
     let out = repair
@@ -414,4 +416,12 @@ pub(super) fn trimmed_raw_span<'t>(
         out.push('\n');
     }
     out.into()
+}
+
+fn from_of(gfm: bool) -> ImportFormat {
+    if gfm {
+        ImportFormat::Gfm
+    } else {
+        ImportFormat::Markdown
+    }
 }

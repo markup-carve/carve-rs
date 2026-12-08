@@ -1,10 +1,45 @@
 //! The assertion vocabulary used by the contract schema.
 
-use super::{TreeError, schema};
+use super::{TreeError, TreeErrorReason, schema};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+
+/// The reason code of a schema failure, from the place it names (C2-T-080):
+/// the root type, the version, an unknown field, a node type out of place, a
+/// field of an extension or the envelope; any other failure is `invalid-value`.
+pub(super) fn reason_at(path: &str, message: &str) -> TreeErrorReason {
+    if path == "/type"
+        || path == "/children"
+        || path == "/astVersion" && message.contains("missing")
+        || path.is_empty() && message.contains("root")
+    {
+        TreeErrorReason::NotATree
+    } else if path == "/astVersion" {
+        TreeErrorReason::UnsupportedVersion
+    } else if message.starts_with("unknown") && message.ends_with("field") {
+        TreeErrorReason::UnknownField
+    } else if message.starts_with("unknown") && message.ends_with("node type") {
+        TreeErrorReason::UnknownNodeType
+    } else {
+        reason_by_place(path, message)
+    }
+}
+
+/// An extension or envelope field, a node type out of place, or any other value.
+fn reason_by_place(path: &str, message: &str) -> TreeErrorReason {
+    let last = path.rsplit('/').next().unwrap_or("");
+    if path.starts_with("/extensions") || path.contains("/slots/") || path.contains("/props") {
+        TreeErrorReason::InvalidExtension
+    } else if path.starts_with("/vocabulary") {
+        TreeErrorReason::InvalidEnvelope
+    } else if last == "type" && message == "constant differs" {
+        TreeErrorReason::MisplacedNode
+    } else {
+        TreeErrorReason::InvalidValue
+    }
+}
 
 /// The compiled schema patterns, kept across calls: compiling them cost
 /// several milliseconds per decode, and the extension host decodes per node.

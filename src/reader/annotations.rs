@@ -1,6 +1,6 @@
 //! C2-A-203, C2-A-207 and C2-A-214 annotation-range sidecar checks.
 
-use super::{TreeError, check_opaque, extension_names_with, reader, schema};
+use super::{TreeError, TreeErrorReason, check_opaque, extension_names_with, refuse, schema};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -20,10 +20,9 @@ fn sidecar_schema() -> Result<&'static Value, TreeError> {
         ))
         .map_err(|error: serde_json::Error| error.to_string())
     });
-    parsed.as_ref().map_err(|reason| TreeError::Schema {
-        path: String::new(),
-        reason: reason.clone(),
-    })
+    parsed
+        .as_ref()
+        .map_err(|reason| TreeError::new("", TreeErrorReason::InvalidAnnotations, reason))
 }
 
 fn range_value_schema() -> Result<&'static Value, TreeError> {
@@ -34,10 +33,9 @@ fn range_value_schema() -> Result<&'static Value, TreeError> {
         ))
         .map_err(|error: serde_json::Error| error.to_string())
     });
-    parsed.as_ref().map_err(|reason| TreeError::Schema {
-        path: String::new(),
-        reason: reason.clone(),
-    })
+    parsed
+        .as_ref()
+        .map_err(|reason| TreeError::new("", TreeErrorReason::InvalidAnnotations, reason))
 }
 
 fn node_at<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
@@ -125,10 +123,10 @@ fn check_range_data(
 ) -> Result<(), TreeError> {
     for (key, value) in data.as_object().into_iter().flatten() {
         if !qualified(key) {
-            return Err(reader(path, "data key is not a qualified name"));
+            return Err(refuse(path, TreeErrorReason::InvalidAnnotations, "data key is not a qualified name"));
         }
         if !declarations.contains_key(key) {
-            return Err(reader(path, "undeclared data key"));
+            return Err(refuse(path, TreeErrorReason::InvalidAnnotations, "undeclared data key"));
         }
         check_opaque(value, &format!("{path}/{key}"))?;
         if key == "carve.range"
@@ -139,9 +137,9 @@ fn check_range_data(
                 == Some("1")
             && schema::validate(value, range_value_schema()?).is_err()
         {
-            return Err(reader(
+            return Err(refuse(
                 &format!("{path}/carve.range"),
-                "invalid carve.range version 1 value",
+                TreeErrorReason::InvalidAnnotations, "invalid carve.range version 1 value",
             ));
         }
     }
@@ -153,7 +151,10 @@ fn checked_ranges<'a>(
     annotations: &'a Value,
     extensions: &[crate::api::extension::ExtensionDeclaration],
 ) -> Result<HashMap<&'a str, &'a Value>, TreeError> {
-    schema::validate(annotations, sidecar_schema()?)?;
+    schema::validate(annotations, sidecar_schema()?).map_err(|mut e| {
+        e.reason = TreeErrorReason::InvalidAnnotations;
+        e
+    })?;
     let declarations = extension_names_with(root, extensions)?;
     let mut ranges = HashMap::new();
     for (index, range) in annotations["ranges"]
@@ -167,9 +168,9 @@ fn checked_ranges<'a>(
             check_range_data(data, &format!("/ranges/{index}/data"), &declarations)?;
         }
         if ranges.insert(id, range).is_some() {
-            return Err(reader(
+            return Err(refuse(
                 &format!("/ranges/{index}/id"),
-                "duplicate annotation range id",
+                TreeErrorReason::InvalidAnnotations, "duplicate annotation range id",
             ));
         }
         for side in ["start", "end"] {
@@ -177,15 +178,15 @@ fn checked_ranges<'a>(
             let path = endpoint["path"].as_str().unwrap_or("");
             let at = format!("/ranges/{index}/{side}");
             let node = node_at(root, path)
-                .ok_or_else(|| reader(&format!("{at}/path"), "range endpoint names no node"))?;
+                .ok_or_else(|| refuse(&format!("{at}/path"), TreeErrorReason::InvalidAnnotations, "range endpoint names no node"))?;
             let offset = endpoint["offset"].as_u64().unwrap_or(u64::MAX);
             let text = annotation_text(node, root);
             if usize::try_from(offset)
                 .map_or(true, |at| at > text.len() || !text.is_char_boundary(at))
             {
-                return Err(reader(
+                return Err(refuse(
                     &format!("{at}/offset"),
-                    "offset is not a UTF-8 character boundary",
+                    TreeErrorReason::InvalidAnnotations, "offset is not a UTF-8 character boundary",
                 ));
             }
         }
@@ -215,9 +216,9 @@ fn check_bindings(root: &Value, ranges: &HashMap<&str, &Value>) -> Result<(), Tr
                             continue;
                         }
                         let range = ranges.get(id).ok_or_else(|| {
-                            reader(
+                            refuse(
                                 &format!("{path}/data/carve.annotation"),
-                                "annotation has no range",
+                                TreeErrorReason::InvalidAnnotations, "annotation has no range",
                             )
                         })?;
                         if !["start", "end"]
@@ -225,9 +226,9 @@ fn check_bindings(root: &Value, ranges: &HashMap<&str, &Value>) -> Result<(), Tr
                             .filter_map(|side| range.get(*side)?.get("path")?.as_str())
                             .any(|endpoint| under(endpoint, &path))
                         {
-                            return Err(reader(
+                            return Err(refuse(
                                 &format!("{path}/data/carve.annotation"),
-                                "range has no endpoint on this node or a descendant",
+                                TreeErrorReason::InvalidAnnotations, "range has no endpoint on this node or a descendant",
                             ));
                         }
                     }

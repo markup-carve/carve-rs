@@ -169,27 +169,26 @@ A host with its own storage passes any `Resolver`, a function from an `api::Requ
 
 ## Errors
 
-Every call returns `api::Error`. Its variants are the library errors of C2-T-040, and `spec_name()`, `category()` and `status()` give the matching row. `path()` gives the RFC 6901 pointer of what an option or tree error names (`/profile`, `/children/0/type`), which the JSON boundary writes as `path` (C2-A-167):
+Every call returns `api::Error`. Its variants are the library errors of C2-T-040 and carry the fields of their row of the spec error table (`data/errors.json`, C2-T-080). `spec_name()` gives the error name, `category()` the `ErrorCategory` and `category().status()` the exit status. `path()` gives the RFC 6901 pointer of what an option, tree, patch or sidecar error names (`/profile`, `/children/0/type`), and `reason()` the reason code. The JSON boundary writes the same fields beside `name`, `category`, `status` and `message` (C2-A-167).
 
-| Variant | `spec_name()` | `category()` | `status()` |
+| Variant | `spec_name()` | `category()` | Fields |
 |---|---|---|---|
-| `Option` | `CarveOptionError` | `usage` | 2 |
-| `Input` | `CarveInputError` | `input-invalid` | 2 |
-| `Render` | `CarveRenderError` | `render-loss` | 1 |
-| `Tree` | `CarveTreeError` | `ast-json-invalid` | 2 |
-| `Write` | `CarveWriteError` | `writer-refused` | 1 |
-| `ImportInput` | `ImportInputError` | `import-input-invalid` | 2 |
-| `ImportLimit`, `ImportDepthLimit` | `ImportLimitError` | `import-input-invalid` | 2 |
-| `Patch` | `CarvePatchError` | `ast-json-invalid` | 2 |
-| `SourcePatch` | `CarveSourcePatchError` | `ast-json-invalid` | 2 |
-| `Merge` | `CarveMergeError` | `ast-json-invalid` | 2 |
-| `Export`, `ExportCapped` | `CarveExportError` | `render-loss` | 1 |
-| `Layout` | `CarveLayoutError` | `ast-json-invalid` | 2 |
-| `Unsupported` | `CarveOptionError` | `usage` | 2 |
+| `Option` | `CarveOptionError` | `usage` | `option`, `path`, `reason: OptionErrorReason` |
+| `Input` | `CarveInputError` | `input-invalid` | `profile: Profile`, `limit` |
+| `Render` | `CarveRenderError` | `render-loss` | `diagnostics` |
+| `Tree` | `CarveTreeError` | `ast-json-invalid` | `TreeError { path, reason: TreeErrorReason }` |
+| `Write` | `CarveWriteError` | `writer-refused` | `target`, `diagnostics` |
+| `ImportInput` | `ImportInputError` | `import-input-invalid` | `from: ImportFormat`, `reason: ImportInputReason` |
+| `ImportLimit` | `ImportLimitError` | `import-input-invalid` | `from`, `option: ImportLimitOption`, `limit` |
+| `Patch` | `CarvePatchError` | `ast-json-invalid` | `path`, `reason: PatchErrorReason` |
+| `ReversiblePatch` | `CarveReversiblePatchError` | `ast-json-invalid` | `path`, `reason: ReversiblePatchReason` |
+| `SourcePatch` | `CarveSourcePatchError` | `ast-json-invalid` | `path`, `reason: SourcePatchErrorReason` |
+| `Merge` | `CarveMergeError` | `ast-json-invalid` | `reason: MergeErrorReason` |
+| `Layout` | `CarveLayoutError` | `ast-json-invalid` | `path`, `reason: LayoutErrorReason` |
+| `Preservation` | `CarvePreservationError` | `render-loss` | `report` |
+| `Export` | `CarveExportError` | `render-loss` | `diagnostics`, `suppressed_diagnostics` |
 
-`Patch { path, reason }` refuses an `apply_patch`: `path` points into the patch (`/0/op`), or into the tree the patch gave. Its row is not in C2-T-040 yet; on the JSON boundary the error object also carries `path` and `reason`.
-
-`Unsupported` is not a row of C2-T-040. It marks a 0.2 call that this engine does not offer yet, so a host can test for it instead of matching a message.
+Every variant with fields, every reason enum and `Error` itself are `#[non_exhaustive]`: a later version may add a variant, a field or a code, so match with `..` and a `_` arm. A reason's `as_str()` is its code, and the prose stays in the `Display` text. A host callback such as a renderer refuses with `Error::option(name, message)`.
 
 ## Diagnostics
 
@@ -218,7 +217,7 @@ assert!(ansi.output.contains("\x1b[1mthis\x1b[0m"));
 # Ok::<(), carve::api::Error>(())
 ```
 
-`ExportOptions` holds `smart_typography` (default true), `strict_losses` (refuses with `Error::Export`, which carries the losses), `url_policy` (a denied destination is written empty and reported), `profile` (default `full`; other profiles degrade constructs before export), and `max_losses` (default 100: the record keeps the first losses, the output does not change). `export::export_with_report(Target, ...)` returns `Exported { output, diagnostics, suppressed_diagnostics }` with the count of the losses past the cap; under `strict_losses` with losses past it the error is `Error::ExportCapped`, which keeps the same first losses and the count. The registry writers keep every loss. The losses are entries of the `render-loss` channel with the pointer of their node. `export::export_to(Target, ...)` writes by target; `Carve::write_to("markdown" | "plain" | "ansi", &tree, &export_options)` accepts the same typed `ExportOptions`. ANSI reads `ExportOptions::use_colors`; setting it to `false` keeps terminal layout without SGR sequences. On the command line, `carve render --to markdown|plain|ansi FILE` writes the other formats; `render --to ansi --no-color` turns styling off. `ExportOptions::roundtrip` (Markdown only, flag `render --to markdown --roundtrip`) writes the opener and closer of each flattened colon-fence container in `<!-- carve: ... -->` comments, so GFM import restores an admonition; the plain-text and ANSI exports refuse it.
+`ExportOptions` holds `smart_typography` (default true), `strict_losses` (refuses with `Error::Export`, which carries the losses), `url_policy` (a denied destination is written empty and reported), `profile` (default `full`; other profiles degrade constructs before export), and `max_losses` (default 100: the record keeps the first losses, the output does not change). `export::export_with_report(Target, ...)` returns `Exported { output, diagnostics, suppressed_diagnostics }` with the count of the losses past the cap; under `strict_losses` the error is `Error::Export`, which keeps the same first losses and in `suppressed_diagnostics` the count of the others. The registry writers keep every loss. The losses are entries of the `render-loss` channel with the pointer of their node. `export::export_to(Target, ...)` writes by target; `Carve::write_to("markdown" | "plain" | "ansi", &tree, &export_options)` accepts the same typed `ExportOptions`. ANSI reads `ExportOptions::use_colors`; setting it to `false` keeps terminal layout without SGR sequences. On the command line, `carve render --to markdown|plain|ansi FILE` writes the other formats; `render --to ansi --no-color` turns styling off. `ExportOptions::roundtrip` (Markdown only, flag `render --to markdown --roundtrip`) writes the opener and closer of each flattened colon-fence container in `<!-- carve: ... -->` comments, so GFM import restores an admonition; the plain-text and ANSI exports refuse it.
 
 The `codeBlockRenderer` render option is `Options::code_block_renderer`: a `CodeBlockRenderer` wrapping a host function from a typed `ast::CodeBlock` and the block's default HTML to the HTML written in its place, or `None` for the default (C2-H-206, C2-H-207). It runs for every ordinary code block, in containers and expanded includes too, but not for a raw block, a code span or a block outside the profile.
 
@@ -253,7 +252,7 @@ Both calls take the host and the bridge options. `from_prosemirror` reads the tr
 
 Content from a stock Tiptap editor saves too: `colspan` and `rowspan` become the Carve spans, leading header rows become the head, a block-level `image` is an image paragraph, and an image with no alt text saves as `![](src)`. A Mention extension's `mention` node saves as the mention its `id` names, or its `label` when there is no `id` (`@alice`); a name that `@name` does not read back as one mention is written as text (`\@Lea Thompson`). Text kept directly in a table cell is the cell's paragraph. Documents saved by the 0.1 kit also load for its inline nodes `carveMention`, `carveTag` (`#name`), `carveLiteral` and `carveCommentInline`.
 
-HTML import clamps `colspan` to 1,000 before building a table. To bound a caller's import, set `ImportOptions::max_nodes` and call `Carve::import_document(html, &options)`. Parsed HTML nodes and every table slot covered by spans count toward `max_nodes`; exceeding it returns `Error::ImportLimit` without a tree. The JSON `importDocument` call accepts `"maxNodes"` in `options` for HTML and reports `ImportLimitError` on overflow. `ImportOptions::max_depth` also bounds nesting: an element of the body's top level stands at depth 1, `html`, `head` and `body` do not count, and text and comments are leaves. A deeper element returns `Error::ImportDepthLimit`. The JSON call reads `"maxDepth"` next to `"maxNodes"`, and its `ImportLimitError` names the budget in `limit` (`nodes` or `depth`). Both budgets run before the engine's own depth guard.
+HTML import clamps `colspan` to 1,000 before building a table. To bound a caller's import, set `ImportOptions::max_nodes` and call `Carve::import_document(html, &options)`. Parsed HTML nodes and every table slot covered by spans count toward `max_nodes`; exceeding it returns `Error::ImportLimit` without a tree. The JSON `importDocument` call accepts `"maxNodes"` in `options` for HTML and reports `ImportLimitError` on overflow. `ImportOptions::max_depth` also bounds nesting: an element of the body's top level stands at depth 1, `html`, `head` and `body` do not count, and text and comments are leaves. A deeper element returns `Error::ImportLimit` with `option` `MaxDepth`. The JSON call reads `"maxDepth"` next to `"maxNodes"`, and its `ImportLimitError` names the budget in `option` (`maxNodes` or `maxDepth`) and its value in `limit`. Both budgets run before the engine's own depth guard.
 
 ## Extensions (provisional)
 
@@ -267,7 +266,7 @@ struct Note;
 impl Renderer for Note {
     fn render(&self, node: &api::ast::ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<String, Error> {
         let Some(body) = cx.slot(node, "body")? else {
-            return Err(Error::Unsupported { call: "note body" });
+            return Err(Error::option("body", "the note has no body"));
         };
         Ok(format!("<aside>{}</aside>", cx.render_blocks(body.as_slice())))
     }
@@ -444,7 +443,7 @@ echo '{"call":"render","source":"Hi"}' | wasmtime target/wasm32-wasip1/release/c
 
 ## Migrating from 0.1
 
-The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1 one. The table maps only the 0.1 calls that the bindings (carve-py, carve-rb, carve-wasm) use today, not the whole 0.1 crate root. [the migration guide](https://github.com/markup-carve/carve-rs/blob/main/docs/migrating-from-0.1.md) maps the remaining 0.1.15 root items, among them the 18 that kept their names under `carve::api`, and the 0.1 command-line flags that [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md) does not name. `carve::profile` names a different module in 0.2: the 0.1 profile filter is now `Options::profile`, and `carve::profile` holds the stage-timing hooks behind the `profile` Cargo feature, off by default. `pending` means the 0.2 call exists and returns `Error::Unsupported` until the engine implements it. `gone` means 0.2 has no counterpart.
+The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1 one. The table maps only the 0.1 calls that the bindings (carve-py, carve-rb, carve-wasm) use today, not the whole 0.1 crate root. [the migration guide](https://github.com/markup-carve/carve-rs/blob/main/docs/migrating-from-0.1.md) maps the remaining 0.1.15 root items, among them the 18 that kept their names under `carve::api`, and the 0.1 command-line flags that [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md) does not name. `carve::profile` names a different module in 0.2: the 0.1 profile filter is now `Options::profile`, and `carve::profile` holds the stage-timing hooks behind the `profile` Cargo feature, off by default. `gone` means 0.2 has no counterpart.
 
 | 0.1 call | 0.2 call |
 |---|---|

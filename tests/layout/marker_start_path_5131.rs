@@ -23,7 +23,7 @@ fn ordered_marker_errors_name_the_start_field() {
     for start in [json!(1), json!(-1), json!(1_000_000_000), json!("1")] {
         assert!(matches!(
             read_tree_value(tree(&start)),
-            Err(TreeError::Schema { path, .. }) if path == "/children/0/marker/start"
+            Err(TreeError { path, .. }) if path == "/children/0/marker/start"
         ));
     }
     for start in [json!(0), json!(2), json!(7)] {

@@ -213,7 +213,7 @@ fn c2_a_091_table_cell_children_are_checked() {
         assert!(
             matches!(
                 read_tree_value(fixture("refused", id)),
-                Err(TreeError::Reader { .. })
+                Err(TreeError { .. })
             ),
             "{id}"
         );
@@ -251,7 +251,7 @@ fn c2_a_203_annotation_ids_are_unique_across_tree() {
 fn c2_x_025_source_name_must_name_a_core_form() {
     assert!(matches!(
         read_tree_value(fixture("refused", "extension-source-name-raw-fence")),
-        Err(TreeError::Reader { .. })
+        Err(TreeError { .. })
     ));
 }
 
@@ -259,7 +259,7 @@ fn c2_x_025_source_name_must_name_a_core_form() {
 fn c2_a_124_unqualified_extension_has_only_core_fields() {
     assert!(matches!(
         read_tree_value(fixture("refused", "unqualified-inline-extension-fallback")),
-        Err(TreeError::Reader { .. })
+        Err(TreeError { .. })
     ));
 }
 
@@ -267,7 +267,7 @@ fn c2_a_124_unqualified_extension_has_only_core_fields() {
 fn c2_a_098_smart_source_matches_kind() {
     assert!(matches!(
         read_tree_value(fixture("refused", "smart-punctuation-other-source")),
-        Err(TreeError::Reader { .. })
+        Err(TreeError { .. })
     ));
 }
 
@@ -275,7 +275,7 @@ fn c2_a_098_smart_source_matches_kind() {
 fn c2_a_056_ordered_start_is_bounded() {
     assert!(matches!(
         read_tree_value(fixture("refused", "marker-start-out-of-range")),
-        Err(TreeError::Schema { .. })
+        Err(TreeError { .. })
     ));
 }
 
@@ -288,7 +288,7 @@ fn c2_a_123_qualified_extension_is_declared() {
         assert!(
             matches!(
                 read_tree_value(fixture("refused", id)),
-                Err(TreeError::Reader { .. })
+                Err(TreeError { .. })
             ),
             "{id}"
         );
@@ -301,7 +301,7 @@ fn c2_a_058_extension_empty_defaults_are_refused() {
         assert!(
             matches!(
                 read_tree_value(fixture("refused", id)),
-                Err(TreeError::Schema { .. })
+                Err(TreeError { .. })
             ),
             "{id}"
         );
@@ -312,7 +312,7 @@ fn c2_a_058_extension_empty_defaults_are_refused() {
 fn c2_a_093_rowspan_stays_within_group() {
     assert!(matches!(
         read_tree_value(fixture("refused", "rowspan-past-group")),
-        Err(TreeError::Reader { .. })
+        Err(TreeError { .. })
     ));
 }
 
@@ -320,7 +320,7 @@ fn c2_a_093_rowspan_stays_within_group() {
 fn c2_x_030_unqualified_extension_fallback_depth_is_bounded() {
     assert!(matches!(
         read_tree_value(fixture("refused", "unqualified-extension-depth-33")),
-        Err(TreeError::Reader { .. })
+        Err(TreeError { .. })
     ));
 }
 

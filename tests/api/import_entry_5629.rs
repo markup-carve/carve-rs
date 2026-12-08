@@ -37,10 +37,7 @@ fn heading_ids_are_an_option_of_markdown_and_gfm() {
     for from in [ImportFormat::Html, ImportFormat::Djot, ImportFormat::Bbcode] {
         assert_eq!(
             import("x", &with_ids(from, &["a"])).unwrap_err(),
-            Error::Option {
-                option: "preserveHeadingIds".into(),
-                message: "Markdown or GFM only".into(),
-            },
+            Error::option("preserveHeadingIds", "Markdown or GFM only"),
             "{from:?}"
         );
     }
@@ -98,10 +95,7 @@ fn a_set_abbreviation_switch_is_refused_outside_markdown() {
         opts.dialect.abbreviations = abbreviations;
         assert_eq!(
             import("x", &opts).unwrap_err(),
-            Error::Option {
-                option: "abbreviations".into(),
-                message: "Markdown or GFM only".into(),
-            },
+            Error::option("abbreviations", "Markdown or GFM only"),
             "{from:?}"
         );
     }

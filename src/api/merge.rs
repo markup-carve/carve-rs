@@ -111,7 +111,8 @@ pub fn merge_tree_with(
         return Ok(MergeResult::Conflicted(merger.conflicts));
     }
     let mut result = result.ok_or_else(|| Error::Merge {
-        reason: "empty-root".into(),
+        reason: super::MergeErrorReason::InconsistentState,
+        message: "the merge removed the root".into(),
     })?;
     if duplicate_identity(&mut result) {
         return Ok(MergeResult::Conflicted(vec![MergeConflict {
@@ -136,12 +137,7 @@ pub fn merge_tree_with(
 }
 
 fn tree_error_path(error: &crate::reader::TreeError) -> String {
-    match error {
-        crate::reader::TreeError::Json(_) => String::new(),
-        crate::reader::TreeError::Schema { path, .. }
-        | crate::reader::TreeError::Reader { path, .. }
-        | crate::reader::TreeError::Decode { path, .. } => path.clone(),
-    }
+    error.path.clone()
 }
 
 fn semantic(tree: &Tree) -> Result<Value, Error> {

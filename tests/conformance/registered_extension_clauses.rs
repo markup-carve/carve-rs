@@ -23,14 +23,14 @@ fn c2_x_031_038_046_registered_extension_refusals_name_the_node() {
             .find(|case| case["id"] == id)
             .expect("clause case");
         gate.case(id, || {
-        let expected = case["expected"]["refusal"]["path"]
-            .as_str()
-            .expect("refusal path");
-        let result = read_tree_value(case["tree"].clone());
-        assert!(
-            matches!(&result, Err(TreeError::Reader { path, .. } | TreeError::Schema { path, .. }) if path.starts_with(expected)),
-            "{id}: {result:?}"
-        );
+            let expected = case["expected"]["refusal"]["path"]
+                .as_str()
+                .expect("refusal path");
+            let result = read_tree_value(case["tree"].clone());
+            assert!(
+                matches!(&result, Err(TreeError { path, .. }) if path.starts_with(expected)),
+                "{id}: {result:?}"
+            );
         });
     }
     gate.finish();
@@ -64,7 +64,7 @@ fn c2_x_038_rejects_a_slot_outside_the_registered_schema() {
     tree["children"][0]["slots"]["extra"] = Value::Array(vec![]);
     let result = read_tree_value(tree);
     assert!(
-        matches!(&result, Err(TreeError::Reader { path, .. } | TreeError::Schema { path, .. }) if path == "/children/0/slots/extra"),
+        matches!(&result, Err(TreeError { path, .. }) if path == "/children/0/slots/extra"),
         "{result:?}"
     );
 }

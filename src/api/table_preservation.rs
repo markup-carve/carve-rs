@@ -354,10 +354,7 @@ fn validate_target_options(
         _ => None,
     };
     if let Some(option) = invalid {
-        return Err(Error::Option {
-            option: option.into(),
-            message: "unsupported for this target".into(),
-        });
+        return Err(Error::unread_option(option, "unsupported for this target"));
     }
     Ok(())
 }

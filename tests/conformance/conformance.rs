@@ -448,9 +448,7 @@ fn c2_t_005_tree_clause_cases() {
             if let Some(want) = c["expected"].get("refusal") {
                 let path = want["path"].as_str();
                 let ok = matches!(&result, Err(carve::api::Error::Tree(
-                    carve::reader::TreeError::Schema { path: got, .. }
-                    | carve::reader::TreeError::Reader { path: got, .. }
-                    | carve::reader::TreeError::Decode { path: got, .. }
+                    carve::reader::TreeError { path: got, .. }
                 )) if path.is_none_or(|p| p == got));
                 run.check(id, "refusal", ok, || {
                     format!("expected {want}; got {result:?}")
@@ -468,17 +466,13 @@ fn c2_t_005_tree_clause_cases() {
         if let Some(want) = c["expected"].get("refusal") {
             let path = want["path"].as_str();
             let ok = match &result {
-                Err(
-                    carve::reader::TreeError::Schema { path: got, .. }
-                    | carve::reader::TreeError::Reader { path: got, .. }
-                    | carve::reader::TreeError::Decode { path: got, .. },
-                ) => path.is_none_or(|p| {
+                Err(e) if e.reason == carve::api::TreeErrorReason::JsonSyntax => path.is_none(),
+                Err(carve::reader::TreeError { path: got, .. }) => path.is_none_or(|p| {
                     got == p
                         || got.starts_with(&format!("{p}/"))
                         || p.starts_with(&format!("{got}/"))
                 }),
-                Err(carve::reader::TreeError::Json(_)) => path.is_none(),
-                Err(_) | Ok(_) => false,
+                Ok(_) => false,
             };
             run.check(id, "refusal", ok, || {
                 format!("expected {want}; got {result:?}")

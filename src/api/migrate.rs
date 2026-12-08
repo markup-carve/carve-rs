@@ -5,6 +5,7 @@
 mod shapes;
 mod table;
 
+use super::TreeErrorReason;
 use super::{Entry, Error, Tree};
 use crate::reader::TreeError;
 use serde_json::{Map, Value, json};
@@ -89,11 +90,8 @@ fn loss(state: &mut State<'_>, path: &str, message: &str) {
     });
 }
 
-fn refuse(reason: impl Into<String>) -> Error {
-    Error::Tree(TreeError::Reader {
-        path: String::new(),
-        reason: reason.into(),
-    })
+fn refuse(reason: TreeErrorReason, message: impl Into<String>) -> Error {
+    Error::Tree(TreeError::new("", reason, message))
 }
 
 fn string(v: Option<&Value>) -> Option<&str> {
@@ -990,7 +988,12 @@ fn migrate_document(
     let mut document = migrate_node(old, base, state)
         .into_iter()
         .next()
-        .ok_or_else(|| refuse("migration input is not a document"))?;
+        .ok_or_else(|| {
+            refuse(
+                TreeErrorReason::NotATree,
+                "migration input is not a document",
+            )
+        })?;
     if let Some(decls) = root_declarations(state)
         && document.get("extensions").is_none()
     {
@@ -1022,9 +1025,9 @@ pub fn migrate_tree(json: &Value, opts: &MigrateOptions) -> Result<Migrated, Err
         std::thread::Builder::new()
             .stack_size(128 * 1024 * 1024)
             .spawn_scoped(scope, || migrate_tree_inner(json, opts))
-            .map_err(|e| refuse(e.to_string()))?
+            .map_err(|e| refuse(TreeErrorReason::InvalidValue, e.to_string()))?
             .join()
-            .map_err(|_| refuse("tree migration failed"))?
+            .map_err(|_| refuse(TreeErrorReason::InvalidValue, "tree migration failed"))?
     })
 }
 
@@ -1034,7 +1037,8 @@ fn input_value(json: &Value) -> Result<std::borrow::Cow<'_, Value>, Error> {
     match json {
         Value::String(text) => {
             crate::reader::check_json_depth(text).map_err(Error::Tree)?;
-            let value = super::deep_json(text).map_err(|e| refuse(e.to_string()))?;
+            let value = super::deep_json(text)
+                .map_err(|e| refuse(TreeErrorReason::JsonSyntax, e.to_string()))?;
             Ok(std::borrow::Cow::Owned(value))
         }
         other => Ok(std::borrow::Cow::Borrowed(other)),
@@ -1054,7 +1058,10 @@ fn check_node_depth(document: &Fields) -> Result<(), Error> {
                 let blocks = blocks + usize::from(crate::reader::is_block(kind));
                 let inlines = inlines + usize::from(crate::reader::is_inline_container(kind));
                 if blocks > 200 || inlines > 200 {
-                    return Err(refuse("tree nesting exceeds 200 levels"));
+                    return Err(refuse(
+                        TreeErrorReason::TooDeep,
+                        "tree nesting exceeds 200 levels",
+                    ));
                 }
                 let include = kind == "include";
                 pending.extend(map.iter().map(|(key, child)| {
@@ -1286,16 +1293,19 @@ fn migrate_tree_inner(json: &Value, opts: &MigrateOptions) -> Result<Migrated, E
         .and_then(Value::as_object)
         .filter(|o| ty(o) == "document")
     else {
-        return Err(refuse("migration input is not a document"));
+        return Err(refuse(
+            TreeErrorReason::NotATree,
+            "migration input is not a document",
+        ));
     };
     check_node_depth(old)?;
     let version = string(old.get("astVersion"))
         .or_else(|| envelope.and_then(|e| string(e.get("astVersion"))));
     if !supported_version(version) {
-        return Err(refuse(format!(
-            "unsupported AST version {}",
-            version.unwrap_or("")
-        )));
+        return Err(refuse(
+            TreeErrorReason::UnsupportedVersion,
+            format!("unsupported AST version {}", version.unwrap_or("")),
+        ));
     }
     match version
         .and_then(|v| v.split_once('.'))

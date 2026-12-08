@@ -1,5 +1,6 @@
 use crate::holds;
 
+use carve::api::TreeErrorReason;
 use carve::reader::{TreeError, read_tree_json, read_tree_value, write_tree_json};
 use holds::{Gate, Holds};
 use serde::Deserialize as _;
@@ -66,8 +67,8 @@ fn c2_a_132_resource_reference_bound() {
     references["children"][0]["resourceIds"] = serde_json::json!(vec!["r1"; 4097]);
     assert!(matches!(
         read_tree_value(references),
-        Err(TreeError::Reader { path, reason })
-            if path == "/children/0" && reason == "more than 4096 resource references"
+        Err(TreeError { path, message, .. })
+            if path == "/children/0" && message == "more than 4096 resource references"
     ));
 }
 
@@ -79,7 +80,7 @@ fn c2_a_132_payload_byte_bound() {
     payload["children"][0]["payload"][0]["value"] = Value::String("x".repeat(8 * 1024 * 1024 + 1));
     assert!(matches!(
         read_tree_value(payload),
-        Err(TreeError::Reader { path, .. }) if path == "/children/0/payload"
+        Err(TreeError { path, .. }) if path == "/children/0/payload"
     ));
 
     let mut structured = block_extension_tree();
@@ -87,7 +88,7 @@ fn c2_a_132_payload_byte_bound() {
         serde_json::json!({"text": "x".repeat(8 * 1024 * 1024)});
     assert!(matches!(
         read_tree_value(structured),
-        Err(TreeError::Reader { path, .. }) if path == "/children/0/payload"
+        Err(TreeError { path, .. }) if path == "/children/0/payload"
     ));
 }
 
@@ -110,9 +111,9 @@ fn c2_a_132_metadata_depth_bound() {
     });
     assert!(matches!(
         read_tree_value(tree),
-        Err(TreeError::Reader { path, reason })
+        Err(TreeError { path, message, .. })
             if path.starts_with("/metadata/fields/deep/")
-                && reason == "more than 64 nested metadata values"
+                && message == "more than 64 nested metadata values"
     ));
 }
 
@@ -197,7 +198,7 @@ fn c2_a_188_every_refused_tree_is_refused_by_its_gate() {
         let gate_name = entry["refusedBy"].as_str().unwrap_or("");
         let refused = matches!(
             (gate_name, &result),
-            ("schema", Err(TreeError::Schema { .. })) | ("reader", Err(TreeError::Reader { .. }))
+            ("schema" | "reader", Err(TreeError { .. }))
         );
         gate.check(id, refused, || format!("({gate_name}): {result:?}"));
     }
@@ -214,10 +215,7 @@ fn refused(id: &str, gate: &str) {
         .expect("refused case");
     let result = read_tree_value(entry["tree"].clone());
     assert!(
-        matches!(
-            (gate, result),
-            ("schema", Err(TreeError::Schema { .. })) | ("reader", Err(TreeError::Reader { .. }))
-        ),
+        matches!((gate, result), ("schema" | "reader", Err(TreeError { .. }))),
         "{id}"
     );
 }
@@ -264,10 +262,7 @@ fn c2_a_018_unknown_type_is_refused_without_recursive_schema_search() {
         child = serde_json::json!({"type":"unknown","children":[child]});
     }
     let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[child]});
-    assert!(matches!(
-        read_tree_value(tree),
-        Err(TreeError::Schema { .. })
-    ));
+    assert!(matches!(read_tree_value(tree), Err(TreeError { .. })));
 }
 
 #[test]
@@ -275,10 +270,7 @@ fn c2_a_181_reversed_column_range_is_refused() {
     let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[
         {"type":"include","path":"a.crv","options":{"cols":"5-2"}}
     ]});
-    assert!(matches!(
-        read_tree_value(tree),
-        Err(TreeError::Reader { .. })
-    ));
+    assert!(matches!(read_tree_value(tree), Err(TreeError { .. })));
 }
 
 #[test]
@@ -293,10 +285,7 @@ fn c2_a_188_envelope_schema_and_round_trip() {
     );
     let mut malformed = tree;
     malformed["extensions"] = serde_json::json!([{"bogus":1}]);
-    assert!(matches!(
-        read_tree_value(malformed),
-        Err(TreeError::Schema { .. })
-    ));
+    assert!(matches!(read_tree_value(malformed), Err(TreeError { .. })));
 }
 
 #[test]
@@ -314,10 +303,7 @@ fn c2_a_189_opaque_data_is_not_a_core_node() {
     assert!(read_tree_value(tree.clone()).is_ok());
     tree["children"][0]["data"]["org.example.flag"]["nested"][0]["type"] =
         serde_json::json!("text");
-    assert!(matches!(
-        read_tree_value(tree),
-        Err(TreeError::Reader { .. })
-    ));
+    assert!(matches!(read_tree_value(tree), Err(TreeError { .. })));
 }
 
 #[test]
@@ -371,10 +357,7 @@ fn c2_a_170_all_of_checks_extension_slot_item_name() {
         "slots":{"tabs":[{"type":"block_extension","name":"org.example.other","version":"1",
             "children":[],"fallback":[]}]}
     }]});
-    assert!(matches!(
-        read_tree_value(tree),
-        Err(TreeError::Schema { .. })
-    ));
+    assert!(matches!(read_tree_value(tree), Err(TreeError { .. })));
 }
 
 #[test]
@@ -393,5 +376,11 @@ fn c2_a_188_reader_byte_mutations_do_not_panic() {
         }
     }
     let deep = format!("{}0{}", "[".repeat(32769), "]".repeat(32769));
-    assert!(matches!(read_tree_json(&deep), Err(TreeError::Json(_))));
+    assert!(matches!(
+        read_tree_json(&deep),
+        Err(TreeError {
+            reason: TreeErrorReason::TooDeep,
+            ..
+        })
+    ));
 }

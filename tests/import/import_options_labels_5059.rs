@@ -6,10 +6,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 fn refusal(message: &str) -> Error {
-    Error::Option {
-        option: "labels".into(),
-        message: message.into(),
-    }
+    Error::option("labels", message)
 }
 
 fn options(labels: &[(&str, &str)]) -> ImportOptions {

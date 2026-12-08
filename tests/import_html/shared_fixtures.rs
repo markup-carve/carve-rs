@@ -1,6 +1,6 @@
 //! Shared 0.2 HTML import fixtures, with a stale-failure ratchet.
 use crate::holds::Gate;
-use carve::api::{self, Abbreviations, Error, ImportAdapter, ImportFormat, ImportOptions};
+use carve::api::{self, Abbreviations, ImportAdapter, ImportFormat, ImportOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::borrow::Cow;
@@ -238,7 +238,7 @@ fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
         .clone_from(&case.options.preserve_heading_ids);
     let result = api::import_document(&source, &opts);
     if let Some(refusal) = &case.expected.refusal {
-        return if result.as_ref().err().map(Error::category) == Some(refusal.as_str()) {
+        return if result.as_ref().err().map(|e| e.category().as_str()) == Some(refusal.as_str()) {
             Vec::new()
         } else {
             vec![format!("refusal: expected {refusal}, got {result:?}")]

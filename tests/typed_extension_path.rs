@@ -86,7 +86,7 @@ impl Renderer for Helpers {
         cx: &RenderContext<'_>,
     ) -> Result<String, Error> {
         let api::ast::ArenaNode::BlockExtension(extension) = node else {
-            return Err(Error::Unsupported { call: "helpers" });
+            return Err(Error::option("helpers", "not a block extension"));
         };
         let title = cx.slot(node, "title")?.unwrap_or_default();
         Ok(format!(

@@ -166,9 +166,9 @@ fn check_entry(
     if let Some(want) = expected.get("refusal") {
         let name = want["error"].as_str().unwrap_or("");
         let got = result.as_ref().err().map(Error::spec_name);
-        let path_ok = want["path"].as_str().is_none_or(|path| {
-            result.as_ref().err().and_then(Error::path).as_deref() == Some(path)
-        });
+        let path_ok = want["path"]
+            .as_str()
+            .is_none_or(|path| result.as_ref().err().and_then(Error::path) == Some(path));
         run.check_field(id, "refusal", got == Some(name) && path_ok, || {
             format!(
                 "expected {name} at {}; got {:?}",
@@ -279,7 +279,9 @@ fn c2_m_082_strict_losses_is_a_render_error() {
         value
     };
     let err = api::import_document("<p onclick=\"x()\">a</p>", &strict).unwrap_err();
-    assert!(matches!(&err, Error::Render { codes } if codes == &["import-attribute-dropped"]));
+    assert!(
+        matches!(&err, Error::Render { diagnostics, .. } if diagnostics.iter().map(|e| e.code.as_str()).eq(["import-attribute-dropped"]))
+    );
     assert_eq!(err.category(), "render-loss");
     assert!(api::import_document("<p>a</p>", &strict).is_ok());
 }

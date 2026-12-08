@@ -40,7 +40,7 @@ fn render_loss_refusals_carry_the_failing_codes() {
                 case["input"].as_str().expect("input"),
                 &options(&case["options"]),
             );
-            let Err(Error::Render { codes }) = result else {
+            let Err(Error::Render { diagnostics, .. }) = result else {
                 panic!("{id}: expected a render-loss refusal, got {result:?}");
             };
             let mut want: Vec<&str> = expected["losses"]
@@ -49,7 +49,7 @@ fn render_loss_refusals_carry_the_failing_codes() {
                 .iter()
                 .map(|loss| loss["code"].as_str().expect("code"))
                 .collect();
-            let mut got: Vec<&str> = codes.iter().map(String::as_str).collect();
+            let mut got: Vec<&str> = diagnostics.iter().map(|e| e.code.as_str()).collect();
             want.sort_unstable();
             got.sort_unstable();
             assert_eq!(got, want, "{id}");

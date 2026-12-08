@@ -26,9 +26,12 @@ impl SourceLayout {
     ///
     /// [`Error::Layout`] for text that is no JSON or a record the reader refuses.
     pub fn from_json(json: &str) -> Result<Self, Error> {
-        let value = serde_json::from_str(json).map_err(|error| Error::Layout {
-            path: String::new(),
-            reason: format!("is not JSON: {error}"),
+        let value = serde_json::from_str(json).map_err(|error| {
+            Error::layout(
+                "",
+                super::LayoutErrorReason::InvalidRecord,
+                format!("is not JSON: {error}"),
+            )
         })?;
         super::validate_layout(value)
     }

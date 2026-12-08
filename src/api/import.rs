@@ -1,6 +1,6 @@
 //! `importDocument` (C2-M-001, C2-T-005): HTML to a 0.2 tree and the record.
 
-use super::{Entry, Error, Tree};
+use super::{Entry, Error, ImportInputReason, ImportLimitOption, Tree};
 #[cfg(carve_internal)]
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -40,6 +40,8 @@ pub struct Imported {
 const INLINE_DEPTH: usize = 64;
 
 struct RunExtras<'a> {
+    /// The format the caller imports, which every refusal names.
+    from: super::ImportFormat,
     /// The text the caller imports.
     source: &'a str,
     labels: Option<&'a BTreeMap<String, String>>,
@@ -61,6 +63,7 @@ pub(crate) fn import_document_edited(
         ImportBudget::default(),
         crate::import::Edges::Html,
         RunExtras {
+            from: super::ImportFormat::Html,
             source: html,
             labels: None,
             carrier: None,
@@ -68,6 +71,7 @@ pub(crate) fn import_document_edited(
     )?;
     edit(&mut imported.tree);
     let built = Built {
+        from: super::ImportFormat::Html,
         tree: imported.tree,
         diagnostics: imported.diagnostics,
         facts: None,
@@ -84,16 +88,28 @@ fn run(
     edges: crate::import::Edges,
     extras: RunExtras<'_>,
 ) -> Result<crate::import::Imported, Error> {
+    let from = extras.from;
     let limited = |limit| match limit {
-        crate::import::Limit::Nodes => Error::ImportLimit,
-        crate::import::Limit::Depth => Error::ImportDepthLimit,
+        crate::import::Limit::Nodes => Error::ImportLimit {
+            from,
+            option: ImportLimitOption::MaxNodes,
+            limit: budget.max_nodes.unwrap_or_default(),
+        },
+        crate::import::Limit::Depth => Error::ImportLimit {
+            from,
+            option: ImportLimitOption::MaxDepth,
+            limit: budget.max_depth.unwrap_or_default(),
+        },
     };
-    let refused =
-        |r: crate::import::Refused| r.1.map_or(Error::ImportInput { message: r.0 }, limited);
+    let refused = |r: crate::import::Refused| {
+        r.1.map_or_else(
+            || Error::import_input(from, ImportInputReason::TooDeep, r.0),
+            limited,
+        )
+    };
     // A panic is an error, on the caller as from the thread's join.
-    let failed = |_| Error::ImportInput {
-        message: "the import failed".into(),
-    };
+    let failed =
+        |_| Error::import_input(from, ImportInputReason::InvalidInput, "the import failed");
     let mut parsed = std::panic::catch_unwind(|| crate::import::parse_dom(html)).map_err(failed)?;
     parsed.draw_on(extras.source);
     if let Some((input, sink)) = extras.carrier {
@@ -125,9 +141,7 @@ fn run(
         std::thread::Builder::new()
             .stack_size(256 * 1024 * 1024)
             .spawn_scoped(scope, import)
-            .map_err(|e| Error::ImportInput {
-                message: e.to_string(),
-            })?
+            .map_err(|e| Error::import_input(from, ImportInputReason::InvalidInput, e.to_string()))?
             .join()
             .map_err(failed)?
     })
@@ -201,12 +215,14 @@ impl super::Carve {
             budget,
             crate::import::Edges::Html,
             RunExtras {
+                from: super::ImportFormat::Html,
                 source: html,
                 labels: Some(&opts.labels),
                 carrier: None,
             },
         )?;
         let built = Built {
+            from: super::ImportFormat::Html,
             diagnostics: imported.diagnostics,
             facts: imported.facts,
             tree: imported.tree,
@@ -256,6 +272,7 @@ impl super::Carve {
             ImportBudget::default(),
             edges,
             RunExtras {
+                from: format,
                 source: input,
                 labels: None,
                 carrier: prepares_dom(format, input, &sink).then_some((input, &mut sink)),
@@ -264,7 +281,7 @@ impl super::Carve {
         let mut diagnostics = imported.diagnostics;
         let mut tree = super::hub::finish(imported.tree, &sink, &mut diagnostics);
         if let Some(ids) = published_ids {
-            heading_ids::apply(&mut tree, ids)?;
+            heading_ids::apply(&mut tree, ids, format)?;
         }
         if sink.abbreviations_on() {
             super::hub::resolve_abbreviations(&mut tree);
@@ -275,6 +292,7 @@ impl super::Carve {
         }
         let assessed = std::mem::take(&mut sink.assessments);
         let built = Built {
+            from: format,
             tree,
             diagnostics,
             facts: None,
@@ -336,13 +354,17 @@ impl super::Carve {
         diagnostics.retain(|e| !allowed(e));
         entries.append(&mut diagnostics);
         let mut diagnostics = entries;
-        let tree = Tree::trusted_imported_value(imported.tree).map_err(|e| Error::ImportInput {
-            message: format!("the imported tree cannot be decoded: {e}"),
+        let tree = Tree::trusted_imported_value(imported.tree).map_err(|e| {
+            Error::import_input(
+                imported.from,
+                ImportInputReason::InvalidInput,
+                format!("the imported tree cannot be decoded: {e}"),
+            )
         })?;
         if opts.strict_losses {
-            let codes = losses(&diagnostics);
-            if !codes.is_empty() {
-                return Err(Error::Render { codes });
+            let lost = losses(&diagnostics);
+            if !lost.is_empty() {
+                return Err(Error::Render { diagnostics: lost });
             }
         }
         let mut kept = 0usize;
@@ -366,6 +388,8 @@ impl super::Carve {
 
 /// An import's tree and record before the write.
 struct Built {
+    /// The format the caller imported.
+    from: super::ImportFormat,
     tree: crate::import::value::Value,
     diagnostics: Vec<Entry>,
     /// The writer's facts of `tree`, where the importer gathered them.
@@ -449,11 +473,11 @@ fn prepares_dom(format: super::ImportFormat, input: &str, sink: &super::hub::Sin
         || sink.dialect.attributes
 }
 
-fn losses(entries: &[Entry]) -> Vec<String> {
+fn losses(entries: &[Entry]) -> Vec<Entry> {
     entries
         .iter()
         .filter(|e| e.channel == "render-loss")
-        .map(|e| e.code.to_string())
+        .cloned()
         .collect()
 }
 

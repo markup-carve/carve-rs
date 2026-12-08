@@ -36,13 +36,6 @@ pub(super) fn refuse_losses(written: Written) -> Result<String, Error> {
     })
 }
 
-pub(super) fn unsupported_as(e: Error, call: &'static str) -> Error {
-    match e {
-        Error::Unsupported { .. } => Error::Unsupported { call },
-        other => other,
-    }
-}
-
 /// C2-H-163: a source longer than the `max_length` of its profile is
 /// refused before it is parsed; any source past `u32::MAX` bytes too.
 pub(super) fn check_length(len: usize, opts: &Options) -> Result<(), Error> {
@@ -55,7 +48,7 @@ pub(super) fn check_length(len: usize, opts: &Options) -> Result<(), Error> {
         .min(u32::MAX as usize);
     if len > limit {
         return Err(Error::Input {
-            profile: profile.to_string(),
+            profile: opts.profile,
             limit,
         });
     }
@@ -98,11 +91,9 @@ pub(super) fn parse_collecting(
     match input {
         Input::Bytes(bytes) if std::str::from_utf8(bytes).is_err() && opts.includes.is_some() => {
             let (json, document, sources) =
-                crate::tree_parts_with_sources_bytes(bytes, opts, diags).ok_or_else(|| {
-                    Error::Input {
-                        profile: "source".into(),
-                        limit: u32::MAX as usize,
-                    }
+                crate::tree_parts_with_sources_bytes(bytes, opts, diags).ok_or(Error::Input {
+                    profile: opts.profile,
+                    limit: u32::MAX as usize,
                 })?;
             Ok((
                 Tree::parsed(document, json, top, sources, opts.heading_ids),
@@ -290,26 +281,30 @@ pub(super) fn limit(
 ) -> Result<(usize, bool), Error> {
     let loss = |e: &Entry| e.channel == "render-loss";
     diagnostics.retain(|e| !(loss(e) && opts.allows(e.code.as_str())));
-    let mut codes: Vec<String> = Vec::new();
+    let refusing = refuse_loss && opts.strict_losses;
+    let mut lost: Vec<Entry> = Vec::new();
     let mut kept = 0usize;
     let mut cut = dropped.len();
     diagnostics.retain_mut(|e| {
         if !loss(e) {
             return true;
         }
-        codes.push(e.code.to_string());
         kept += 1;
         cut += usize::from(kept > opts.max_losses);
         if opts.strict_losses {
             e.severity = "error".into();
         }
+        if refusing {
+            lost.push(e.clone());
+        }
         kept <= opts.max_losses
     });
-    codes.extend(dropped.iter().map(|c| (*c).to_string()));
-    if refuse_loss && opts.strict_losses && !codes.is_empty() {
-        return Err(Error::Render { codes });
+    let any = kept > 0 || !dropped.is_empty();
+    if refusing && any {
+        lost.extend(dropped.iter().map(|code| super::error::loss_entry(code)));
+        return Err(Error::Render { diagnostics: lost });
     }
-    Ok((cut, !codes.is_empty()))
+    Ok((cut, any))
 }
 
 /// `lint`: the record of a lint run, parse entries and lint findings

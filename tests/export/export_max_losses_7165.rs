@@ -50,9 +50,10 @@ fn strict_losses_counts_the_suppressed_losses() {
             error.to_string(),
             "the export lost 2 constructs: raw-format-dropped"
         );
-        let Error::ExportCapped {
+        let Error::Export {
             diagnostics,
             suppressed_diagnostics,
+            ..
         } = error
         else {
             panic!("{target:?}: {error:?}");

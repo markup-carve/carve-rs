@@ -52,13 +52,13 @@ fn stale_and_corrupt_result_are_atomic_refusals() {
     let untouched = api::encode_tree(&other);
     assert!(matches!(
         apply_reversible_tree_patch(&other, &patch, PatchDirection::Forward, TreeReadOptions::default()),
-        Err(Error::ReversiblePatch { path, reason }) if path.is_empty() && reason == "stale-input"
+        Err(Error::ReversiblePatch { path, reason, .. }) if path.is_empty() && reason == "stale-input"
     ));
     assert_eq!(api::encode_tree(&other), untouched);
     patch.after_fingerprint = format!("sha256:{}", "0".repeat(64));
     assert!(matches!(
         apply_reversible_tree_patch(&before, &patch, PatchDirection::Forward, TreeReadOptions::default()),
-        Err(Error::ReversiblePatch { path, reason }) if path == "/afterFingerprint" && reason == "result-fingerprint-mismatch"
+        Err(Error::ReversiblePatch { path, reason, .. }) if path == "/afterFingerprint" && reason == "result-fingerprint-mismatch"
     ));
 }
 
@@ -226,7 +226,7 @@ fn invalid_replayed_tree_reports_result_path() {
     )
     .unwrap_err();
     assert!(
-        matches!(error, Error::ReversiblePatch { path, reason } if path.starts_with("/result") && reason == "replay-refused")
+        matches!(error, Error::ReversiblePatch { path, reason, .. } if path.starts_with("/result") && reason == "replay-refused")
     );
 }
 

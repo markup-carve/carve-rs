@@ -146,7 +146,7 @@ fn staged_apply_cases_with_text_inputs() {
         let result = api::apply_source_patch_text(source, &patch);
         if let Some(error) = &case.expected_error {
             assert_eq!(
-                result.unwrap_err().path().as_deref(),
+                result.unwrap_err().path(),
                 Some(error.path.as_str()),
                 "{}",
                 case.draft_id
