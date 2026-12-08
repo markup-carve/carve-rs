@@ -28,7 +28,15 @@ fn lazy_label_line_in_an_item_keeps_its_quote_mark_text() {
 // The item column counts from the content of the quote around it: one blank after `>`.
 #[test]
 fn item_column_counts_from_the_quote_content() {
-    assert_fmt(&[("> - > [][\n > > ]\n", "> - > [][\n>   > > ]\n")]);
+    assert_fmt(&[
+        ("> - > [][\n > > ]\n", "> - > [][\n>   > > ]\n"),
+        // An item that opens behind a quote on the line of another item counts from that quote's content.
+        ("- > - > [][\n  >  > x]\n", "- > - > [][\n  >   > x]\n"),
+        (
+            "> - > - > [][\n>   >   > x]\n",
+            "> - > - > [][\n>   >   > x]\n",
+        ),
+    ]);
 }
 
 // A line indented past the item's marker is the item's, and its quote mark is a prefix.

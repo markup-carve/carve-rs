@@ -176,7 +176,8 @@ pub fn from_source(doc: V<'_>, src: &str) -> Vec<Entry> {
 /// A container that a later line of a paragraph must carry to stand inside it, outermost first.
 #[derive(Clone, Copy)]
 enum Prefix {
-    Quote,
+    /// The column its content starts at on its opener line: behind its `>` and one blank.
+    Quote(usize),
     /// C2-B-025: an item, description or footnote body owns a line indented past its marker
     /// column, counted from the content column of the quote around it.
     Marker(usize),
@@ -192,17 +193,23 @@ fn walk(node: V<'_>, src: &str, path: &mut String, chain: &mut Vec<Prefix>, out:
             facts,
         });
     }
+    let quotes = chain
+        .iter()
+        .filter(|p| matches!(p, Prefix::Quote(_)))
+        .count();
     let pushed = if prefixed {
-        Some(Prefix::Quote)
+        let at = opener_at(node, src, quotes);
+        Some(Prefix::Quote(at.map_or(0, |at| column_of(src, at) + 2)))
     } else if matches!(
         kind(node),
         NodeKind::ListItem | NodeKind::DefinitionDescription | NodeKind::Footnote
     ) {
+        let base = chain.iter().rev().find_map(|p| match *p {
+            Prefix::Quote(base) => Some(base),
+            Prefix::Marker(_) => None,
+        });
         span(node).map(|(start, _)| {
-            let head = src.get(..start).unwrap_or("");
-            let line = &head[head.rfind('\n').map_or(0, |i| i + 1)..];
-            let (_, base) = owned_prefix(line, chain);
-            Prefix::Marker(column_of(src, start).saturating_sub(base))
+            Prefix::Marker(column_of(src, start).saturating_sub(base.unwrap_or(0)))
         })
     } else {
         None
@@ -269,7 +276,10 @@ fn node_facts(
     chain: &[Prefix],
     out: &mut Vec<Entry>,
 ) -> Option<Facts> {
-    let quote_depth = chain.iter().filter(|p| matches!(p, Prefix::Quote)).count();
+    let quote_depth = chain
+        .iter()
+        .filter(|p| matches!(p, Prefix::Quote(_)))
+        .count();
     let mut facts = Facts::default();
     match kind(node) {
         NodeKind::List => {
@@ -736,19 +746,20 @@ fn raw_ref(node: V<'_>, src: &str, chain: &[Prefix]) -> Option<String> {
 /// The first container that does not own the line makes it a lazy line, and the containers
 /// inside that one strip nothing from it (C2-B-024, C2-B-026).
 fn later_line_text<'s>(line: &'s str, chain: &[Prefix]) -> &'s str {
-    let (at, _) = owned_prefix(line, chain);
-    line.get(at..).unwrap_or("").trim_start_matches([' ', '\t'])
+    line.get(owned_prefix(line, chain)..)
+        .unwrap_or("")
+        .trim_start_matches([' ', '\t'])
 }
 
-/// The end of the prefixes of the containers in `chain` that own `line`, and the column the
-/// content of the innermost owning quote starts at: its `>` and one blank after it.
-fn owned_prefix(line: &str, chain: &[Prefix]) -> (usize, usize) {
+/// The end of the prefixes of the containers in `chain` that own `line`. An item counts its
+/// indent from the content of the innermost owning quote: its `>` and one blank after it.
+fn owned_prefix(line: &str, chain: &[Prefix]) -> usize {
     let (mut at, mut base) = (0, 0);
     for p in chain {
         let t = line.get(at..).unwrap_or("").trim_start_matches([' ', '\t']);
         let first = line.len() - t.len();
         match *p {
-            Prefix::Quote => {
+            Prefix::Quote(_) => {
                 // A `>` before a non-blank is label text on a lazy line, not a quote marker.
                 if !t
                     .strip_prefix('>')
@@ -766,7 +777,7 @@ fn owned_prefix(line: &str, chain: &[Prefix]) -> (usize, usize) {
             }
         }
     }
-    (at, base)
+    at
 }
 
 fn option_spelling(node: V<'_>, src: &str, quotes: usize) -> Option<BTreeMap<String, String>> {
