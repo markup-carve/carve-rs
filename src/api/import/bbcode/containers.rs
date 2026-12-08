@@ -1,6 +1,6 @@
 //! `BBCode` lists and tables, written as the HTML the shared import reads.
 
-use super::{Item, Tag, block, inline, is_block};
+use super::{Item, Tag, blank_line, block, inline, is_block};
 
 /// The largest ordered-list start the 0.2 writer spells.
 const MAX_LIST_START: u32 = 999_999_999;
@@ -28,12 +28,13 @@ fn outside(children: &[Item], kept: &[&str], out: &mut String) {
     }
 }
 
-/// The children of an item or a cell: blocks when one is a block, else inline text.
+/// The children of an item or a cell: blocks when one is a block or a blank
+/// line splits the text, else inline text (carve-js `itemHasBlocks`).
 fn content(children: &[Item], out: &mut String) {
-    if children
-        .iter()
-        .any(|item| matches!(item, Item::Tag(tag) if is_block(&tag.name)))
-    {
+    if children.iter().any(|item| match item {
+        Item::Tag(tag) => is_block(&tag.name),
+        Item::Text(text) => blank_line(text.trim()).is_some(),
+    }) {
         block(children, out);
     } else {
         inline(children, out);

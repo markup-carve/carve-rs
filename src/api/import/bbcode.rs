@@ -542,22 +542,63 @@ fn block<'a>(items: impl IntoIterator<Item = &'a Item>, out: &mut String) {
 }
 
 fn paragraph(items: &[&Item], out: &mut String) {
-    if items.is_empty() {
-        return;
-    }
     let mut body = String::new();
     for item in items {
         match item {
-            Item::Text(text) => escape(text, &mut body),
+            Item::Text(text) => paragraphs_of(text, &mut body, out),
+            Item::Tag(tag) if tag.name == "noparse" && !single_line(tag) => {
+                paragraphs_of(&visible(&tag.children), &mut body, out);
+            }
             Item::Tag(tag) => inline_tag(tag, &mut body),
         }
     }
-    let body = body.trim();
-    if !body.is_empty() {
+    flush_paragraph(&mut body, out);
+}
+
+fn single_line(tag: &Tag) -> bool {
+    matches!(tag.children.as_slice(), [Item::Text(text)] if !text.contains('\n'))
+}
+
+/// `text` added to `body`, where each blank line ends a paragraph.
+fn paragraphs_of(text: &str, body: &mut String, out: &mut String) {
+    let mut rest = text;
+    while let Some((before, after)) = paragraph_break(rest) {
+        escape(before, body);
+        flush_paragraph(body, out);
+        rest = after;
+    }
+    escape(rest, body);
+}
+
+/// The text before the first blank line and the text after it and the
+/// whitespace that follows (carve-js `PARAGRAPH_BREAK`).
+fn paragraph_break(text: &str) -> Option<(&str, &str)> {
+    let at = blank_line(text)?;
+    let before = text.get(..at)?;
+    let after = text
+        .get(at + 1..)?
+        .trim_start_matches(|c: char| c != '\n' && c.is_whitespace());
+    let after = after.strip_prefix('\n')?;
+    Some((before, after.trim_start()))
+}
+
+/// Where a line feed starts a blank line: a line feed, spaces or tabs, a line feed.
+pub(super) fn blank_line(text: &str) -> Option<usize> {
+    text.match_indices('\n').map(|(at, _)| at).find(|&at| {
+        text.get(at + 1..)
+            .map(|tail| tail.trim_start_matches([' ', '\t']))
+            .is_some_and(|tail| tail.starts_with('\n'))
+    })
+}
+
+fn flush_paragraph(body: &mut String, out: &mut String) {
+    let text = body.trim();
+    if !text.is_empty() {
         out.push_str("<p>");
-        out.push_str(body);
+        out.push_str(text);
         out.push_str("</p>\n");
     }
+    body.clear();
 }
 
 fn is_block(name: &str) -> bool {
