@@ -2,7 +2,7 @@
 
 use super::super::{Error, ImportFormat};
 #[cfg(carve_internal)]
-use serde_json::Value;
+use super::Value;
 use std::collections::BTreeMap;
 
 /// The editor that wrote the HTML, the option `adapter` (C2-M-102).

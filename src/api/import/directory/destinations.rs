@@ -1,7 +1,7 @@
 //! The authored link destinations of a directory import, for the engine's tests.
 
+use super::super::Value;
 use super::{Error, Imported, try_migrate_markdown_for_directory};
-use serde_json::Value;
 
 /// The directory import and its authored link destinations. The destination
 /// map retains URL spellings that a later link audit may need to report.

@@ -1,6 +1,8 @@
 //! `importDocument` (C2-M-001, C2-T-005): HTML to a 0.2 tree and the record.
 
 use super::{Entry, Error, Tree};
+#[cfg(carve_internal)]
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 mod bbcode;
