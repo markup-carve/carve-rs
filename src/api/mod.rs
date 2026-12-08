@@ -130,7 +130,7 @@ use calls::{
 pub use calls::{
     encode_envelope, encode_tree, encode_tree_with, include_dependencies, lint,
     lint_with_suppressed, parse, parse_with_diagnostics, parse_with_layout, render, render_tree,
-    render_tree_with_diagnostics, render_with_diagnostics, validate_layout,
+    render_tree_with_diagnostics, render_with_diagnostics,
 };
 pub use error::Error;
 pub use extension::{

@@ -3,6 +3,7 @@
 #![allow(clippy::indexing_slicing)]
 
 use super::super::{Error, LayoutErrorReason as Why};
+use crate::ast::NodeKind;
 use serde_json::{Map, Value};
 
 /// A value of the wrong shape (`invalid-record`).
@@ -154,7 +155,48 @@ pub(crate) fn document_order(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-fn wraps(value: &Value, path: &str, span: u64) -> Result<(), Error> {
+/// The clause checks an entry gets beyond the schema, C2-L-011 and C2-L-012:
+/// those of the facts its node type defines (C2-L-058).
+#[derive(Clone, Copy)]
+struct Defines {
+    /// C2-L-020: `wraps` sorted and inside the cell.
+    wraps: bool,
+    /// C2-L-027: `openerRaw` and `closerRaw` paired, `openerRaw` not empty.
+    raw: bool,
+}
+
+impl Defines {
+    const ALL: Self = Self {
+        wraps: true,
+        raw: true,
+    };
+
+    /// An entry whose path names no node of the tree.
+    const NONE: Self = Self {
+        wraps: false,
+        raw: false,
+    };
+
+    fn of(kind: NodeKind) -> Self {
+        Self {
+            wraps: kind == NodeKind::TableCell,
+            raw: matches!(
+                kind,
+                NodeKind::CodeBlock
+                    | NodeKind::Div
+                    | NodeKind::Admonition
+                    | NodeKind::Directive
+                    | NodeKind::LineBlock
+                    | NodeKind::BlockQuote
+                    | NodeKind::Comment
+                    | NodeKind::RawBlock
+                    | NodeKind::Frontmatter
+            ),
+        }
+    }
+}
+
+fn wraps(value: &Value, path: &str, span: Option<u64>) -> Result<(), Error> {
     let items = value
         .as_array()
         .ok_or_else(|| fail(path, "is not a list"))?;
@@ -162,6 +204,9 @@ fn wraps(value: &Value, path: &str, span: u64) -> Result<(), Error> {
     for (index, item) in items.iter().enumerate() {
         let at = format!("{path}/{index}");
         let (line, row, col) = wrap(item, &at, span)?;
+        if span.is_none() {
+            continue;
+        }
         if line < previous.0 {
             return Err(refuse(
                 format!("{at}/line"),
@@ -190,7 +235,8 @@ fn wraps(value: &Value, path: &str, span: u64) -> Result<(), Error> {
 }
 
 /// One wrap's fields; returns its line, row and col (row and col 0 when absent).
-fn wrap(item: &Value, at: &str, span: u64) -> Result<(u64, u64, u64), Error> {
+/// `span` is the cell's source span when C2-L-020 applies to the entry.
+fn wrap(item: &Value, at: &str, span: Option<u64>) -> Result<(u64, u64, u64), Error> {
     let wrap = object(item, at)?;
     for key in wrap.keys() {
         if !["line", "path", "offset", "row", "col"].contains(&key.as_str()) {
@@ -200,7 +246,7 @@ fn wrap(item: &Value, at: &str, span: u64) -> Result<(u64, u64, u64), Error> {
     let line = count(wrap.get("line"), &format!("{at}/line"), 1)?;
     pointer(wrap.get("path"), &format!("{at}/path"))?;
     let offset = count(wrap.get("offset"), &format!("{at}/offset"), 0)?;
-    if span > 0 && offset > span {
+    if span.is_some_and(|span| span > 0 && offset > span) {
         return Err(refuse(
             format!("{at}/offset"),
             Why::InvalidRange,
@@ -218,9 +264,15 @@ fn wrap(item: &Value, at: &str, span: u64) -> Result<(u64, u64, u64), Error> {
     Ok((line, row, col))
 }
 
-fn entry(value: &Value, path: &str, length: usize) -> Result<String, Error> {
+fn entry(
+    value: &Value,
+    path: &str,
+    length: usize,
+    defines: &impl Fn(&str) -> Defines,
+) -> Result<String, Error> {
     let entry = object(value, path)?;
     let name = pointer(entry.get("path"), &format!("{path}/path"))?;
+    let defines = defines(&name);
     let start = count(entry.get("startByte"), &format!("{path}/startByte"), 0)?;
     let end = count(entry.get("endByte"), &format!("{path}/endByte"), 0)?;
     if start > end {
@@ -237,8 +289,12 @@ fn entry(value: &Value, path: &str, length: usize) -> Result<String, Error> {
             "is past the end of the source",
         ));
     }
+    let span = defines.wraps.then_some(end - start);
     for (key, value) in entry {
-        validate_fact(key, value, &format!("{path}/{key}"), end - start)?;
+        validate_fact(key, value, &format!("{path}/{key}"), span)?;
+    }
+    if !defines.raw {
+        return Ok(name);
     }
     if entry.contains_key("openerRaw") != entry.contains_key("closerRaw") {
         return Err(refuse(
@@ -259,7 +315,8 @@ fn entry(value: &Value, path: &str, length: usize) -> Result<String, Error> {
 
 /// Whether the reader takes `value` as the fact `key` of an entry with an empty span.
 pub(crate) fn accepts_fact(key: &str, value: &Value) -> bool {
-    !matches!(key, "path" | "startByte" | "endByte") && validate_fact(key, value, "", 0).is_ok()
+    !matches!(key, "path" | "startByte" | "endByte")
+        && validate_fact(key, value, "", Some(0)).is_ok()
 }
 
 /// Drops an opener or closer spelling that has no valid partner (C2-L-009).
@@ -271,7 +328,7 @@ pub(crate) fn pair_raw_spelling(entry: &mut Map<String, Value>) {
     }
 }
 
-fn validate_fact(key: &str, value: &Value, path: &str, span: u64) -> Result<(), Error> {
+fn validate_fact(key: &str, value: &Value, path: &str, span: Option<u64>) -> Result<(), Error> {
     match key {
         "wraps" => wraps(value, path, span),
         "optionSpelling" => validate_spelling(value, path),
@@ -314,7 +371,21 @@ fn validate_scalar(key: &str, value: &Value, path: &str) -> Result<(), Error> {
     }
 }
 
+/// Reads a record without a tree, judging every fact on every entry.
 pub(crate) fn validate(value: &Value) -> Result<(), Error> {
+    read(value, &|_| Defines::ALL)
+}
+
+/// Reads a record supplied with a tree (C2-L-058): `kind_at` gives the type of
+/// the node at an entry path, `None` where the path names no node.
+pub(crate) fn validate_for_tree(
+    value: &Value,
+    kind_at: impl Fn(&str) -> Option<NodeKind>,
+) -> Result<(), Error> {
+    read(value, &|path| kind_at(path).map_or(Defines::NONE, Defines::of))
+}
+
+fn read(value: &Value, defines: &impl Fn(&str) -> Defines) -> Result<(), Error> {
     let root = object(value, "")?;
     let length = validate_header(root)?;
     let nodes = root
@@ -324,7 +395,7 @@ pub(crate) fn validate(value: &Value) -> Result<(), Error> {
     let mut previous = None::<String>;
     for (index, node) in nodes.iter().enumerate() {
         let path = format!("/nodes/{index}");
-        let name = entry(node, &path, length)?;
+        let name = entry(node, &path, length, defines)?;
         if let Some(previous) = previous.as_deref()
             && !document_order(previous, &name).is_lt()
         {

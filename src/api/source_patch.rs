@@ -116,6 +116,7 @@ impl SourceSnapshot {
         parsed: ParsedLayout,
         options: &Options,
     ) -> Result<Self, Error> {
+        super::layout::validate(parsed.layout.as_value())?;
         let fresh = Self::parse(source, options)?;
         if parsed.layout != fresh.parsed.layout
             || !super::merge::same_readback(&parsed.tree, &fresh.parsed.tree)?

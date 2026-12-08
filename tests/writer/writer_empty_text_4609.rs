@@ -78,7 +78,7 @@ fn wrap_offset_moves_with_the_second_text_fragment() {
     let written = Carve::new()
         .write_with_diagnostics(&tree, &{
             let mut value = WriteOptions::default();
-            value.layout = Some(api::validate_layout(layout).expect("edited layout"));
+            value.layout = Some(api::SourceLayout::from(layout));
             value
         })
         .unwrap();

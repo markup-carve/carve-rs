@@ -67,10 +67,7 @@ const DIAGNOSTICS_HELD: &[(&str, &str)] = &[
 const EXAMPLES_HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of `c2_t_005_tree_clause_cases` held.
-const TREE_CASES_HELD: &[(&str, &str)] = &[
-    // C2-T-080 typed error fields and reasons: carve#7843 (carve-rs#5623, open PR carve-rs#5648).
-    ("CC-3404", "refusal"),
-];
+const TREE_CASES_HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of `c2_t_005_core_render_refusals` held.
 const REFUSALS_HELD: &[(&str, &str)] = &[];
@@ -498,7 +495,10 @@ fn c2_t_005_tree_clause_cases() {
         if let Some(want) = c["expected"].get("refusal") {
             let path = want["path"].as_str();
             let ok = match &result {
-                Err(e) if e.reason == carve::api::TreeErrorReason::JsonSyntax => path.is_none(),
+                Err(e) if e.reason == carve::api::TreeErrorReason::JsonSyntax => {
+                    path.is_none_or(|p| p == e.path)
+                        && want["reason"].as_str().is_none_or(|r| r == e.reason.as_str())
+                }
                 Err(carve::reader::TreeError { path: got, .. }) => path.is_none_or(|p| {
                     got == p
                         || got.starts_with(&format!("{p}/"))

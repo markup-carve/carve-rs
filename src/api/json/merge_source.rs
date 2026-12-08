@@ -64,7 +64,7 @@ fn create_source_patch(req: &Value, options: &CallOptions) -> Result<Value, Erro
         parsed.tree = Tree::from_value(tree)?;
     }
     if let Some(layout) = raw.get("layout") {
-        parsed.layout = api::validate_layout(layout.clone())?;
+        parsed.layout = api::SourceLayout::from(layout.clone());
     }
     let snapshot = api::SourceSnapshot::from_parts(bytes, parsed, &options.options)?;
     let target = tree_at(req, "targetTree")?;

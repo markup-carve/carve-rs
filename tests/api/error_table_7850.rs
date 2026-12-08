@@ -168,7 +168,11 @@ fn source_patch_reasons_follow_c2_t_068() {
 
 #[test]
 fn layout_reasons_are_the_codes_of_c2_l_058() {
-    let err = api::validate_layout(json!({"version": 99})).unwrap_err();
+    // C2-W-001: the writer reads a supplied record.
+    let mut opts = api::WriteOptions::default();
+    opts.layout = Some(api::SourceLayout::from(json!({"version": 99})));
+    let tree = api::parse("a\n", &carve::Options::default()).unwrap();
+    let err = api::Carve::new().write(&tree, &opts).unwrap_err();
     assert!(matches!(err, Error::Layout { .. }), "{err:?}");
     assert!(err.reason().is_some());
     let reason = |e: &Error| match e {
