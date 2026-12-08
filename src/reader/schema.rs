@@ -10,7 +10,6 @@ use std::sync::{Mutex, OnceLock};
 /// the root type, the version, an unknown field, a node type out of place, a
 /// field of an extension or the envelope; any other failure is `invalid-value`.
 pub(super) fn reason_at(path: &str, message: &str) -> TreeErrorReason {
-    let last = path.rsplit('/').next().unwrap_or("");
     if path == "/type" || path == "/children" || path.is_empty() && message.contains("root") {
         TreeErrorReason::NotATree
     } else if path == "/astVersion" {
@@ -19,8 +18,15 @@ pub(super) fn reason_at(path: &str, message: &str) -> TreeErrorReason {
         TreeErrorReason::UnknownField
     } else if message.starts_with("unknown") && message.ends_with("node type") {
         TreeErrorReason::UnknownNodeType
-    } else if path.starts_with("/extensions") || path.contains("/slots/") || path.contains("/props")
-    {
+    } else {
+        reason_by_place(path, message)
+    }
+}
+
+/// An extension or envelope field, a node type out of place, or any other value.
+fn reason_by_place(path: &str, message: &str) -> TreeErrorReason {
+    let last = path.rsplit('/').next().unwrap_or("");
+    if path.starts_with("/extensions") || path.contains("/slots/") || path.contains("/props") {
         TreeErrorReason::InvalidExtension
     } else if path.starts_with("/vocabulary") {
         TreeErrorReason::InvalidEnvelope

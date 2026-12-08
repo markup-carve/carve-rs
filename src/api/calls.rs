@@ -91,11 +91,9 @@ pub(super) fn parse_collecting(
     match input {
         Input::Bytes(bytes) if std::str::from_utf8(bytes).is_err() && opts.includes.is_some() => {
             let (json, document, sources) =
-                crate::tree_parts_with_sources_bytes(bytes, opts, diags).ok_or_else(|| {
-                    Error::Input {
-                        profile: opts.profile,
-                        limit: u32::MAX as usize,
-                    }
+                crate::tree_parts_with_sources_bytes(bytes, opts, diags).ok_or(Error::Input {
+                    profile: opts.profile,
+                    limit: u32::MAX as usize,
                 })?;
             Ok((
                 Tree::parsed(document, json, top, sources, opts.heading_ids),

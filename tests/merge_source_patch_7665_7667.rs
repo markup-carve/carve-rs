@@ -73,7 +73,7 @@ fn source_patch_refuses_bad_version_and_utf8_split() {
         api::apply_source_patch_text(source, &patch)
             .unwrap_err()
             .path(),
-        Some("/version".into())
+        Some("/version")
     );
     patch.version = 2;
     patch.source_fingerprint.clear();
@@ -81,7 +81,7 @@ fn source_patch_refuses_bad_version_and_utf8_split() {
         api::apply_source_patch_text(source, &patch)
             .unwrap_err()
             .path(),
-        Some("/sourceFingerprint".into())
+        Some("/sourceFingerprint")
     );
     patch.source_fingerprint = api::source_fingerprint(source.as_bytes());
     patch.target_tree_fingerprint.clear();
@@ -89,7 +89,7 @@ fn source_patch_refuses_bad_version_and_utf8_split() {
         api::apply_source_patch_text(source, &patch)
             .unwrap_err()
             .path(),
-        Some("/targetTreeFingerprint".into())
+        Some("/targetTreeFingerprint")
     );
     patch.target_tree_fingerprint = api::tree_fingerprint(&tree("b\n"));
     patch.edits.push(api::SourceEdit {
@@ -101,7 +101,7 @@ fn source_patch_refuses_bad_version_and_utf8_split() {
         api::apply_source_patch_text(source, &patch)
             .unwrap_err()
             .path(),
-        Some("/edits/0/startByte".into())
+        Some("/edits/0/startByte")
     );
 }
 

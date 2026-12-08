@@ -31,6 +31,6 @@ fn rejects_duplicate_paths_unpaired_fences_and_unknown_facts() {
     for (layout, path) in cases {
         let error = api::validate_layout(layout).unwrap_err();
         assert_eq!(error.spec_name(), "CarveLayoutError");
-        assert_eq!(error.path().as_deref(), Some(path));
+        assert_eq!(error.path(), Some(path));
     }
 }

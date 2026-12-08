@@ -15,6 +15,7 @@ mod ast_encoding;
 mod ast_schema;
 #[path = "../support/common.rs"]
 mod common;
+mod error_table_7850;
 #[path = "../support/holds.rs"]
 mod holds;
 mod import_entry_5629;

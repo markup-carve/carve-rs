@@ -367,20 +367,7 @@ impl std::fmt::Display for Error {
                 target, message, ..
             } => write!(f, "writer {target}: {message}"),
             Self::ImportInput { message, .. } => write!(f, "{message}"),
-            Self::ImportLimit { from, option, .. } => {
-                let budget = match option {
-                    ImportLimitOption::MaxDepth => "depth",
-                    _ => "nodes",
-                };
-                let format = match from {
-                    ImportFormat::Html => "HTML",
-                    ImportFormat::Markdown => "Markdown",
-                    ImportFormat::Gfm => "GFM",
-                    ImportFormat::Djot => "Djot",
-                    _ => "BBCode",
-                };
-                write!(f, "{format} import {budget} limit exceeded")
-            }
+            Self::ImportLimit { from, option, .. } => import_limit_text(f, *from, *option),
             Self::Merge { message, .. } => write!(f, "merge: {message}"),
             Self::Preservation { report } => write!(
                 f,
@@ -422,6 +409,26 @@ impl From<crate::RenderError> for Error {
             },
         }
     }
+}
+
+/// The message of `ImportLimitError`: the format and the budget it ran out of.
+fn import_limit_text(
+    f: &mut std::fmt::Formatter<'_>,
+    from: ImportFormat,
+    option: ImportLimitOption,
+) -> std::fmt::Result {
+    let budget = match option {
+        ImportLimitOption::MaxDepth => "depth",
+        _ => "nodes",
+    };
+    let format = match from {
+        ImportFormat::Html => "HTML",
+        ImportFormat::Markdown => "Markdown",
+        ImportFormat::Gfm => "GFM",
+        ImportFormat::Djot => "Djot",
+        _ => "BBCode",
+    };
+    write!(f, "{format} import {budget} limit exceeded")
 }
 
 /// The entry of a loss the engine reported by its code alone.

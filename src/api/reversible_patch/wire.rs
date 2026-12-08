@@ -1,9 +1,8 @@
 //! The JSON form of a reversible tree patch, read with the path of the
 //! first malformed field (C2-T-072).
 
-use super::{ReversibleTreePatch, Why, refusal};
+use super::{ReversibleTreePatch, Value, Why, refusal};
 use crate::api::Error;
-use serde_json::Value;
 
 /// Reads the JSON value of a reversible patch. The version and fingerprint
 /// values are checked by [`apply_reversible_tree_patch`](super::apply_reversible_tree_patch).
