@@ -58,6 +58,7 @@ fn lint_reads_no_raw_html_anchor() {
     let found = api::lint(raw, &LintOptions::default()).expect("lint");
     assert!(
         found
+            .diagnostics
             .iter()
             .any(|entry| entry.code == "broken-fragment-link"),
         "{found:?}"
