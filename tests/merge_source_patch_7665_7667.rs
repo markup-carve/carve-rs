@@ -128,8 +128,10 @@ fn source_snapshot_checks_layout_and_readback_ignores_host_identity() {
     let wrong = api::parse_with_layout(b"a\n\nb\n".as_slice(), &Options::default()).unwrap();
     let mut record = wrong.layout.into_value();
     record["sourceFingerprint"] = serde_json::json!("bad");
+    let mut opts = api::WriteOptions::default();
+    opts.layout = Some(api::SourceLayout::from(record));
     assert!(matches!(
-        api::validate_layout(record),
+        api::Carve::new().write(&wrong.tree, &opts),
         Err(api::Error::Layout { .. })
     ));
 }

@@ -116,6 +116,9 @@ fn refusal(expected: &Value, result: &Result<String, Error>, out: &mut Vec<Strin
     let want = &expected["refusal"];
     let ok = match (want["error"].as_str(), result) {
         (Some("CarveWriteError"), Err(Error::Write { .. })) => true,
+        (Some("CarveLayoutError"), Err(e @ Error::Layout { .. })) => {
+            want["path"].as_str() == e.path() && want["reason"].as_str() == e.reason()
+        }
         (Some("CarveOptionError"), Err(Error::Option { option, .. })) => want["path"]
             .as_str()
             .is_none_or(|p| p.trim_start_matches('/') == option),
@@ -243,9 +246,7 @@ fn writer_clause_cases() {
         let mut problems = Vec::new();
         match c["kind"].as_str() {
             Some("write") => {
-                opts.layout = c
-                    .get("layout")
-                    .map(|l| api::validate_layout(l.clone()).expect("case layout"));
+                opts.layout = c.get("layout").map(|l| api::SourceLayout::from(l.clone()));
                 let tree = api::decode_tree(&c["tree"].to_string());
                 match tree {
                     Err(e) => problems.push(format!("tree refused: {e}")),

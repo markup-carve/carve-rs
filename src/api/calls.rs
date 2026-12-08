@@ -405,14 +405,3 @@ pub fn encode_envelope(tree: &Tree) -> String {
         tree.json()
     )
 }
-
-/// `validateLayout` (C2-L-058): reads a version-2 source-layout record
-/// independently of a tree and returns it as a [`SourceLayout`].
-///
-/// # Errors
-///
-/// [`Error::Layout`] with a JSON Pointer to the rejected field.
-pub fn validate_layout(layout: Value) -> Result<SourceLayout, Error> {
-    layout::validate(&layout)?;
-    Ok(SourceLayout::built(layout))
-}

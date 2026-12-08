@@ -14,16 +14,26 @@ fn a_layout_round_trips_through_json_and_serde() {
     assert_eq!(serde_json::to_string(&read).unwrap(), text);
 }
 
+fn writes_with(tree: &api::Tree, layout: SourceLayout) -> Result<String, api::Error> {
+    let mut opts = api::WriteOptions::default();
+    opts.layout = Some(layout);
+    api::Carve::new()
+        .write_with_diagnostics(tree, &opts)
+        .map(|written| written.output)
+}
+
 #[test]
-fn a_malformed_layout_is_refused_on_every_entry() {
+fn a_malformed_layout_is_refused_by_the_writer() {
+    // C2-W-001: the writer is the reader of a supplied record, so building one checks only JSON.
     let bad = json!({"version": 3});
+    assert!(SourceLayout::from_json("{").is_err());
+    let read: SourceLayout = serde_json::from_value(bad.clone()).unwrap();
+    assert_eq!(read, SourceLayout::from(bad));
+    let tree = api::parse("a\n", &Options::default()).unwrap();
     assert!(matches!(
-        api::validate_layout(bad.clone()),
+        writes_with(&tree, read),
         Err(api::Error::Layout { .. })
     ));
-    assert!(SourceLayout::try_from(bad.clone()).is_err());
-    assert!(SourceLayout::from_json("{").is_err());
-    assert!(serde_json::from_value::<SourceLayout>(bad).is_err());
 }
 
 #[test]
@@ -54,7 +64,7 @@ fn a_migrated_layout_passes_the_reader_without_refused_legacy_facts() {
         }]
     }]});
     let migrated = api::migrate_tree(&old, &api::MigrateOptions::default()).unwrap();
-    api::validate_layout(migrated.layout.clone().into_value()).unwrap();
+    writes_with(&migrated.tree, migrated.layout.clone()).unwrap();
     assert_eq!(
         migrated.layout.as_value()["nodes"],
         json!([
@@ -78,5 +88,5 @@ fn migrated_ruby_entries_follow_the_record_order() {
         .map(|entry| entry["path"].as_str().unwrap())
         .collect();
     assert_eq!(paths.len(), 2, "{paths:?}");
-    api::validate_layout(migrated.layout.into_value()).unwrap();
+    writes_with(&migrated.tree, migrated.layout).unwrap();
 }

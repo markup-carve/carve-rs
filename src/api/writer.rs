@@ -215,6 +215,9 @@ impl Writer for CarveWriter {
         let arena = crate::Arena::new();
         let document = tree.document().in_arena(&arena);
         let view = crate::view::V::Doc(&document);
+        if let Some(layout) = &opts.layout {
+            read_layout(view, layout)?;
+        }
         let facts = crate::write::JsonFacts::of_view(view);
         if !facts.needs_normalizing() {
             let pool = crate::write::Pool::new();
@@ -231,6 +234,17 @@ impl Writer for CarveWriter {
             diagnostics,
         })
     }
+}
+
+/// C2-W-001: the writer reads a supplied sidecar with its tree before it
+/// writes, judging each fact by the type of the node its entry names.
+fn read_layout(doc: crate::view::V<'_>, layout: &super::SourceLayout) -> Result<(), Error> {
+    use crate::write::node;
+    super::layout::validate_for_tree(layout.as_value(), |path| {
+        node::pointer(doc, path)
+            .filter(|n| n.get("type").is_some())
+            .map(node::kind)
+    })
 }
 
 /// The JSON value of a tree's wire form; trees nest past the default recursion limit.

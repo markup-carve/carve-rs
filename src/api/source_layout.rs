@@ -8,14 +8,15 @@ use serde_json::Value;
 /// beside its tree (C2-A-003, `layout-schema.json`). carve-js names the same
 /// record `SourceLayout`.
 ///
-/// A value of this type has passed the record reader (C2-L-058): build one
-/// with [`validate_layout`](super::validate_layout), [`SourceLayout::from_json`]
-/// or deserialization, or take it from a parse or migration.
+/// A supplied record is read when a writer takes it (C2-W-001, C2-L-058):
+/// [`Carve::write`](super::Carve::write) refuses a malformed one with
+/// [`Error::Layout`], judging each fact by the type of the node its entry
+/// names in the tree. Building the value checks nothing beyond JSON.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceLayout(Value);
 
 impl SourceLayout {
-    /// A record the engine built, so already in the schema.
+    /// A record the engine built.
     pub(crate) fn built(value: Value) -> Self {
         Self(value)
     }
@@ -24,7 +25,7 @@ impl SourceLayout {
     ///
     /// # Errors
     ///
-    /// [`Error::Layout`] for text that is no JSON or a record the reader refuses.
+    /// [`Error::Layout`] for text that is no JSON.
     pub fn from_json(json: &str) -> Result<Self, Error> {
         let value = serde_json::from_str(json).map_err(|error| {
             Error::layout(
@@ -33,7 +34,7 @@ impl SourceLayout {
                 format!("is not JSON: {error}"),
             )
         })?;
-        super::validate_layout(value)
+        Ok(Self(value))
     }
 
     /// The record as a JSON value.
@@ -55,11 +56,9 @@ impl SourceLayout {
     }
 }
 
-impl TryFrom<Value> for SourceLayout {
-    type Error = Error;
-
-    fn try_from(value: Value) -> Result<Self, Error> {
-        super::validate_layout(value)
+impl From<Value> for SourceLayout {
+    fn from(value: Value) -> Self {
+        Self(value)
     }
 }
 
@@ -71,7 +70,6 @@ impl Serialize for SourceLayout {
 
 impl<'de> Deserialize<'de> for SourceLayout {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
-        super::validate_layout(value).map_err(serde::de::Error::custom)
+        Value::deserialize(deserializer).map(Self)
     }
 }

@@ -128,6 +128,24 @@ let ops = api::JsonPatch::from(vec![json!({"op": "remove", "path": "/children/0"
 let tree = api::apply_patch(&a, &ops, None)?;
 ```
 
+## The writer reads the layout sidecar (carve#7849)
+
+`write` and `writeWithDiagnostics` now read a supplied `WriteOptions::layout` with the tree before they write (C2-W-001, C2-L-058). A malformed record is refused with `Error::Layout` and its `path` and `reason`; nothing is written.
+
+- `api::validate_layout` is removed. C2-T-005 lists no such call; pass the record to the writer, which checks it against the tree.
+- Building a `SourceLayout` (`from_json`, deserialization, `SourceLayout::from(Value)`) checks only that the value is JSON. `TryFrom<Value>` is now `From<Value>`.
+- A fact on an entry whose node type does not define it (`wraps` on a paragraph, `openerRaw` on an entry that names no node) is ignored instead of refused.
+
+```rust
+// Before
+options.layout = Some(api::validate_layout(record)?);
+let text = carve.write(&tree, &options)?;
+
+// After
+options.layout = Some(api::SourceLayout::from(record));
+let text = carve.write(&tree, &options)?; // Error::Layout for a malformed record
+```
+
 ## Incremental parse in the 0.2 patch series
 
 No clause of the 0.2 tooling table specifies an incremental parse, so 0.2.1 moves it out of the stable API (carve-rs#5630):

@@ -104,7 +104,12 @@ fn refuses_wraps_of_one_line_not_sorted_by_col() {
         .find(|n| n.get("wraps").is_some())
         .unwrap();
     node["wraps"].as_array_mut().unwrap().reverse();
-    let error = api::validate_layout(layout).unwrap_err().to_string();
+    let mut opts = api::WriteOptions::default();
+    opts.layout = Some(api::SourceLayout::from(layout));
+    let error = api::Carve::new()
+        .write(&parsed.tree, &opts)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("not sorted by col"), "{error}");
 }
 

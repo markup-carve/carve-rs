@@ -36,7 +36,13 @@ fn every_layout_clause_has_its_required_sidecar_facts() {
                 "{id}"
             );
             let layout = result.layout.into_value();
-            api::validate_layout(layout.clone()).unwrap_or_else(|e| panic!("{id}: {e}"));
+            let mut write = api::WriteOptions::default();
+            write.layout = Some(api::SourceLayout::from(layout.clone()));
+            if let Err(e @ api::Error::Layout { .. }) =
+                api::Carve::new().write_with_diagnostics(&result.tree, &write)
+            {
+                panic!("{id}: {e}");
+            }
             let expected = &case["expected"]["layout"];
             for field in ["version", "encoding", "source", "lineEndings", "bom"] {
                 if let Some(want) = expected.get(field) {

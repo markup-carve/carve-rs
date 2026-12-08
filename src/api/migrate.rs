@@ -1333,8 +1333,10 @@ fn migration_layout(
     }
     // The walk visits slots in schema order; the record lists entries in document order (C2-L-011).
     entries.sort_by(|a, b| super::layout::document_order(entry_path(a), entry_path(b)));
-    super::validate_layout(json!({
+    let layout = json!({
         "version": 2, "encoding": "utf-8", "source": "", "lineEndings": "none",
         "bom": false, "nodes": entries,
-    }))
+    });
+    super::layout::validate(&layout)?;
+    Ok(super::SourceLayout::built(layout))
 }
