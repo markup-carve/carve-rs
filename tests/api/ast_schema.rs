@@ -17,9 +17,9 @@ fn c2_a_165_generated_types_round_trip_oracle_trees() {
     let mut gate = Gate::new("oracle trees", ORACLE_HELD);
     for ex in common::examples() {
         let mut failures = Vec::new();
-        match serde_json::from_value::<Node>(ex.oracle_tree.clone()) {
+        match carve::ast::owned::wire::from_value::<Node>(ex.oracle_tree.clone()) {
             Ok(node) => {
-                let back = serde_json::to_value(&node).unwrap_or_default();
+                let back = carve::ast::owned::wire::to_value(&node).unwrap_or_default();
                 if common::sorted(&back) != common::sorted(&ex.oracle_tree) {
                     failures.push(format!("{}: differs", ex.id));
                 }
@@ -52,9 +52,9 @@ fn c2_a_165_generated_types_round_trip_supplied_trees() {
     for t in v["trees"].as_array().into_iter().flatten() {
         let id = t["id"].as_str().unwrap_or("");
         let mut failures = Vec::new();
-        match serde_json::from_value::<Node>(t["tree"].clone()) {
+        match carve::ast::owned::wire::from_value::<Node>(t["tree"].clone()) {
             Ok(node) => {
-                let back = serde_json::to_value(&node).unwrap_or_default();
+                let back = carve::ast::owned::wire::to_value(&node).unwrap_or_default();
                 if common::sorted(&back) != common::sorted(&t["tree"]) {
                     failures.push(format!("{id}: differs"));
                 }

@@ -27,8 +27,11 @@ def count() -> dict[str, int]:
             continue  # vendored parser
         source = path.read_text()
         for name, pattern in PATTERNS.items():
-            if name == "non_boundary_serde_value" and rel == "src/api/json.rs":
-                continue  # binding boundary
+            if name == "non_boundary_serde_value" and rel in (
+                "src/api/json.rs",  # binding boundary
+                "src/ast/owned/wire.rs",  # the engine's own tree JSON boundary
+            ):
+                continue
             totals[name] += len(pattern.findall(source))
     return totals
 

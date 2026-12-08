@@ -503,7 +503,7 @@ impl<'a> Pass<'a, '_> {
             let values: Vec<Value> = entry.children.iter().map(|v| copy.node(v)).collect();
             let nodes = values
                 .into_iter()
-                .filter_map(|v| serde_json::from_value(v).ok())
+                .filter_map(|v| crate::ast::owned::from_value(v).ok())
                 .collect();
             (nodes, copy.count, copy.bytes)
         });
@@ -743,7 +743,7 @@ impl<'a> Pass<'a, '_> {
             Value::Array(items) => {
                 if !items.is_empty() && items.iter().all(is_node) {
                     let parsed: Result<Vec<owned::Node>, _> =
-                        items.iter().cloned().map(serde_json::from_value).collect();
+                        items.iter().cloned().map(crate::ast::owned::from_value).collect();
                     if let Ok(parsed) = parsed {
                         let nodes = parsed.into_iter().map(|n| n.in_arena(self.arena));
                         let mut slice = self.arena.fill(nodes);

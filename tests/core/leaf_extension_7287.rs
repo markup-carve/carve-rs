@@ -290,7 +290,7 @@ fn c2_b_238_a_leaf_matcher_claims_and_keeps_the_source_form() {
         ("::a[- item]\n", "- item"),
     ] {
         let tree = host.parse(source, &Options::default()).unwrap();
-        let node: Value = serde_json::to_value(&tree.document().children[0]).unwrap();
+        let node: Value = carve::ast::owned::wire::to_value(&tree.document().children[0]).unwrap();
         assert_eq!(node["type"], "block_extension");
         assert_eq!(
             node["source"],

@@ -9,7 +9,7 @@ fn imported(html: &str) -> (String, Vec<String>, serde_json::Value) {
         .iter()
         .map(|d| d.code.to_string())
         .collect();
-    let tree = serde_json::to_value(result.tree.document()).expect("tree JSON");
+    let tree = carve::ast::owned::wire::to_value(result.tree.document()).expect("tree JSON");
     (result.source, codes, tree)
 }
 

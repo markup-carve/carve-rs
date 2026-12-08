@@ -265,7 +265,7 @@ impl Renderer for Boxed {
         let body: Vec<api::ast::Node> = extension
             .slots
             .and_then(|slots| slots.get("body"))
-            .map(|body| serde_json::from_value(body.clone()))
+            .map(|body| carve::ast::owned::wire::from_value(body.clone()))
             .transpose()
             .map_err(|_| Error::option("body slot", "the test renderer refuses it"))?
             .unwrap_or_default();

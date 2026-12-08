@@ -123,11 +123,13 @@ impl Arena {
             .alloc_slice_fill_iter(v.iter().map(|s| self.str(s)))
     }
 
-    pub(crate) fn copy_slice<T: Copy>(&self, v: &[T]) -> &[T] {
+    /// The ranges of owned positions; the arena keeps no file.
+    pub(crate) fn positions(&self, v: &[owned::Pos]) -> &[crate::ast::Pos] {
         if v.is_empty() {
             return &[];
         }
-        self.bump.alloc_slice_copy(v)
+        self.bump
+            .alloc_slice_fill_iter(v.iter().map(owned::Pos::arena))
     }
 
     pub(crate) fn value(&self, v: &Value) -> &Value {

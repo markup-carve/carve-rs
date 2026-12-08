@@ -293,7 +293,7 @@ fn read_content(object: &Map<String, Value>) -> Result<Output, String> {
     };
     let nodes: Vec<Node> = object
         .get("nodes")
-        .map(|nodes| serde::Deserialize::deserialize(nodes).map_err(|e| e.to_string()))
+        .map(|nodes| crate::ast::owned::Wire::de(nodes).map_err(|e| e.to_string()))
         .transpose()?
         .ok_or("the nodes of a content node are not a list")?;
     Ok(Output::Content(Content {

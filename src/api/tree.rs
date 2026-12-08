@@ -151,7 +151,7 @@ impl Tree {
         if let Some(json) = self.json.get() {
             return writer::tree_value(json);
         }
-        let mut value = serde_json::to_value(self.document()).map_err(|e| Error::Write {
+        let mut value = crate::ast::owned::to_value(self.document()).map_err(|e| Error::Write {
             target: "carve".into(),
             message: e.to_string(),
             diagnostics: Vec::new(),
@@ -341,7 +341,7 @@ impl Tree {
         if let Some(map) = value.as_object_mut() {
             map.remove("type");
         }
-        let document: Document = serde_json::from_value(value).map_err(|e| {
+        let document: Document = crate::ast::owned::from_value(value).map_err(|e| {
             Error::Tree(crate::reader::TreeError::new(
                 "",
                 super::TreeErrorReason::InvalidValue,
@@ -363,8 +363,8 @@ impl Tree {
     /// The host needs the tree as an AST for rendering and as canonical JSON
     /// for the public boundary; this avoids decoding that JSON back to an AST.
     pub(crate) fn from_owned(document: Document, top: Option<String>) -> Result<Self, Error> {
-        let mut value =
-            serde_json::to_value(&document).map_err(|e| Error::option("tree", e.to_string()))?;
+        let mut value = crate::ast::owned::to_value(&document)
+            .map_err(|e| Error::option("tree", e.to_string()))?;
         if let Some(map) = value.as_object_mut() {
             map.insert("type".into(), "document".into());
         }

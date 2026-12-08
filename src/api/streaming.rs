@@ -258,7 +258,7 @@ fn closed_paragraph(bytes: &[u8], first: bool) -> Option<(usize, Document)> {
         let prefix = parse_raw(bytes.get(..start).unwrap_or_default(), first);
         if let Some(Node::Paragraph(p)) = prefix.children.last()
             && p.role.is_none()
-            && p.pos.is_some_and(|pos| pos.end() < start)
+            && p.pos.as_ref().is_some_and(|pos| pos.end() < start)
         {
             return Some((start, prefix));
         }

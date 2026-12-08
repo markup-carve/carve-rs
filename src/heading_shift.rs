@@ -74,7 +74,7 @@ fn walk_owned(n: &mut owned::Node, by: i64, first: &mut Found) {
     if let owned::Node::Heading(h) = n {
         h.level = h.level.saturating_add(by);
         if first.is_none() && h.level > 6 {
-            *first = Some((h.pos, None));
+            *first = Some((h.pos.as_ref().map(owned::Pos::arena), None));
         }
         return;
     }

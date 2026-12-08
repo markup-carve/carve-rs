@@ -156,7 +156,7 @@ pub fn parse_snapshot_with_prior_tree(
 
 fn document_from_value(mut value: Value) -> Result<Document, Error> {
     value.as_object_mut().map(|fields| fields.remove("type"));
-    serde_json::from_value(value).map_err(|error| tree_json(&error))
+    crate::ast::owned::from_value(value).map_err(|error| tree_json(&error))
 }
 
 fn has_host_identity(document: &Document) -> bool {
@@ -308,7 +308,7 @@ fn reusable_paragraphs(source: &str, document: &Document) -> bool {
 }
 
 fn shift_paragraph(block: &mut Node, offset: i64, lines: u32) {
-    let shift = |position: &mut Option<crate::ast::Pos>| {
+    let shift = |position: &mut Option<crate::ast::owned::Pos>| {
         if let Some(pos) = position {
             let moved = |at: u32| u32::try_from(i64::from(at) + offset).unwrap_or(at);
             pos.start_offset = moved(pos.start_offset);
@@ -408,7 +408,7 @@ fn apply_splice(mut document: Document, splice: Splice) -> (Document, usize) {
 }
 
 fn tree_value(document: &Document) -> Result<Value, Error> {
-    let mut value = serde_json::to_value(document).map_err(|error| tree_json(&error))?;
+    let mut value = crate::ast::owned::to_value(document).map_err(|error| tree_json(&error))?;
     if let Some(map) = value.as_object_mut() {
         map.insert("type".into(), "document".into());
     }

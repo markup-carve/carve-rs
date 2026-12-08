@@ -75,7 +75,9 @@ fn c2_h_extra_inputs_match_the_oracle() {
     let mut failures = Vec::new();
     for c in &all {
         let id = c["id"].as_str().unwrap_or("");
-        let Ok(Node::Document(doc)) = serde_json::from_value::<Node>(c["tree"].clone()) else {
+        let Ok(Node::Document(doc)) =
+            carve::ast::owned::wire::from_value::<Node>(c["tree"].clone())
+        else {
             failures.push(format!("{id}: no document"));
             continue;
         };
@@ -83,11 +85,11 @@ fn c2_h_extra_inputs_match_the_oracle() {
         let mut stripped = c["tree"].clone();
         common::strip_results(&mut stripped);
         let arena = carve::Arena::new();
-        if let Ok(Node::Document(again)) = serde_json::from_value::<Node>(stripped) {
+        if let Ok(Node::Document(again)) = carve::ast::owned::wire::from_value::<Node>(stripped) {
             let mut again = again.in_arena(&arena);
             carve::resolve::resolve(&mut again, &opts, &arena);
-            let back =
-                serde_json::to_value(Node::Document(Box::new(again.owned()))).unwrap_or_default();
+            let back = carve::ast::owned::wire::to_value(&Node::Document(Box::new(again.owned())))
+                .unwrap_or_default();
             let want = c.get("expectedTree").unwrap_or(&c["tree"]);
             if common::sorted(&back) != common::sorted(want) {
                 failures.push(format!(

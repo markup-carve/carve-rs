@@ -622,9 +622,10 @@ fn common_type(name: &str, fam: Fam) -> String {
     match (name, fam) {
         ("attrs", Fam::Arena) => "&'a crate::ast::Attrs<'a>".into(),
         ("attrs", Fam::Owned) => "crate::ast::owned::Attrs".into(),
-        ("pos", _) => "crate::ast::Pos".into(),
+        ("pos", Fam::Arena) => "crate::ast::Pos".into(),
+        ("pos", Fam::Owned) => "crate::ast::owned::Pos".into(),
         ("segments", Fam::Arena) => "&'a [crate::ast::Pos]".into(),
-        ("segments", Fam::Owned) => "Vec<crate::ast::Pos>".into(),
+        ("segments", Fam::Owned) => "[crate::ast::owned::Pos]".into(),
         (_, Fam::Arena) => "&'a serde_json::Value".into(),
         (_, Fam::Owned) => "serde_json::Value".into(),
     }
@@ -730,26 +731,24 @@ fn write_enum(out: &mut String, name: &str, values: &[String]) {
 
 fn write_struct(out: &mut String, n: &NodeDef, fam: Fam) {
     let (name, ty) = (&n.name, &n.ty);
-    let (derive, extra, generics) = match fam {
-        Fam::Arena => ("Debug, Default, PartialEq, serde::Serialize", "", "<'a>"),
-        Fam::Owned => (
-            "Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize",
-            "#[serde(deny_unknown_fields)]\n",
-            "",
-        ),
+    let (derive, generics) = match fam {
+        Fam::Arena => ("Debug, Default, PartialEq, serde::Serialize", "<'a>"),
+        Fam::Owned => ("Debug, Clone, Default, PartialEq", ""),
     };
     let _ = writeln!(
         out,
-        "/// The `{name}` node.\n#[derive({derive})]\n{extra}#[non_exhaustive]\npub struct {ty}{generics} {{"
+        "/// The `{name}` node.\n#[derive({derive})]\n#[non_exhaustive]\npub struct {ty}{generics} {{"
     );
     for f in &n.fields {
-        let attrs = serde_attrs(f, fam);
-        if !attrs.is_empty() {
-            let _ = writeln!(out, "    #[serde({})]", attrs.join(", "));
+        if fam == Fam::Arena {
+            write_serde_attrs(out, &serde_attrs(f, fam));
         }
         let _ = writeln!(out, "    pub {}: {},", f.rust, field_type(f, fam));
     }
     let _ = writeln!(out, "}}\n");
+    if fam == Fam::Owned {
+        write_wire_mirror(out, n);
+    }
     if fam == Fam::Arena {
         // The bump allocator runs no destructors: a node type must own no heap memory.
         let _ = writeln!(
@@ -759,25 +758,61 @@ fn write_struct(out: &mut String, n: &NodeDef, fam: Fam) {
     }
 }
 
+fn write_serde_attrs(out: &mut String, attrs: &[String]) {
+    if !attrs.is_empty() {
+        let _ = writeln!(out, "    #[serde({})]", attrs.join(", "));
+    }
+}
+
+/// Fields whose owned type has no serde impl of its own (`wire.rs`).
+fn wire_field(f: &Field) -> bool {
+    matches!(
+        f.kind,
+        FieldKind::Nodes | FieldKind::NodeBox | FieldKind::Marker | FieldKind::Task
+    ) || matches!(f.json.as_str(), "attrs" | "pos" | "segments")
+}
+
+/// The private serde `remote` mirror the engine reads and writes an owned node through.
+fn write_wire_mirror(out: &mut String, n: &NodeDef) {
+    let ty = &n.ty;
+    let _ = writeln!(
+        out,
+        "#[derive(serde::Serialize, serde::Deserialize)]\n#[serde(remote = \"{ty}\", deny_unknown_fields)]\nstruct {ty}Wire {{"
+    );
+    for f in &n.fields {
+        let mut attrs = serde_attrs(f, Fam::Owned);
+        if wire_field(f) {
+            attrs.push("with = \"super::wire\"".into());
+        }
+        write_serde_attrs(out, &attrs);
+        let _ = writeln!(out, "    {}: {},", f.rust, field_type(f, Fam::Owned));
+    }
+    let _ = writeln!(out, "}}\n\nsuper::wire::remote!({ty} => {ty}Wire);\n");
+}
+
 fn write_node_enum(out: &mut String, nodes: &[NodeDef], fam: Fam) {
     let (derive, node, head) = match fam {
         Fam::Arena => ("Debug, PartialEq, serde::Serialize", "Node<'a>", "Node<'_>"),
-        Fam::Owned => ("Debug, Clone, PartialEq, serde::Serialize", "Node", "Node"),
+        Fam::Owned => ("Debug, Clone, PartialEq", "Node", "Node"),
+    };
+    let tag = if fam == Fam::Arena {
+        "#[serde(tag = \"type\")]\n"
+    } else {
+        ""
     };
     let _ = writeln!(
         out,
-        "/// Every node type of the 2.0 contract (C2-A-050).\n#[derive({derive})]\n#[serde(tag = \"type\")]\n#[non_exhaustive]\npub enum {node} {{"
+        "/// Every node type of the 2.0 contract (C2-A-050).\n#[derive({derive})]\n{tag}#[non_exhaustive]\npub enum {node} {{"
     );
     for n in nodes {
         let inner = match fam {
             Fam::Arena => format!("&'a mut {}<'a>", n.ty),
             Fam::Owned => format!("Box<{}>", n.ty),
         };
-        let _ = writeln!(
-            out,
-            "    #[serde(rename = {:?})]\n    {}({inner}),",
-            n.name, n.ty
-        );
+        if fam == Fam::Arena {
+            let _ = writeln!(out, "    #[serde(rename = {:?})]", n.name);
+        }
+        let _ = writeln!(out, "    {}({inner}),", n.ty);
     }
     let _ = writeln!(
         out,
@@ -792,6 +827,7 @@ fn write_node_enum(out: &mut String, nodes: &[NodeDef], fam: Fam) {
     }
     out.push_str("        }\n    }\n}\n\n");
     if fam == Fam::Owned {
+        write_node_wire(out, nodes);
         write_node_tag_dispatch(out, nodes);
     } else {
         write_node_kind(out, nodes);
@@ -830,6 +866,22 @@ fn write_node_kind(out: &mut String, nodes: &[NodeDef]) {
     out.push_str("        }\n    }\n}\n\n");
 }
 
+/// The private mirror the owned `Node` serializes through; `node_de.rs` decodes it.
+fn write_node_wire(out: &mut String, nodes: &[NodeDef]) {
+    out.push_str(concat!(
+        "#[derive(serde::Serialize)]\n#[serde(remote = \"Node\", tag = \"type\")]\n",
+        "pub(super) enum NodeWire {\n"
+    ));
+    for n in nodes {
+        let _ = writeln!(
+            out,
+            "    #[serde(rename = {:?})]\n    {}(#[serde(serialize_with = \"super::wire::serialize\")] Box<{}>),",
+            n.name, n.ty, n.ty
+        );
+    }
+    out.push_str("}\n\n");
+}
+
 /// The tag lookup and per-variant decode the owned `Node` deserializer in `src/ast.rs` calls.
 fn write_node_tag_dispatch(out: &mut String, nodes: &[NodeDef]) {
     out.push_str("/// Every node type name, in tag index order.\npub(crate) const NODE_TYPES: &[&str] = &[\n");
@@ -854,7 +906,7 @@ fn write_node_tag_dispatch(out: &mut String, nodes: &[NodeDef]) {
     for (i, n) in nodes.iter().enumerate() {
         let _ = writeln!(
             out,
-            "            {i} => serde::Deserialize::deserialize(de).map(Self::{}),",
+            "            {i} => <Box<{0}> as super::Wire>::de(de).map(Self::{0}),",
             n.ty
         );
     }
@@ -870,7 +922,7 @@ fn copy_kind(f: &Field) -> bool {
     matches!(
         f.kind,
         FieldKind::Int | FieldKind::Num | FieldKind::Bool | FieldKind::Enum(_)
-    ) || f.json == "pos"
+    )
 }
 
 /// The expression that copies a field of an owned node into the arena `a`.
@@ -887,12 +939,14 @@ fn to_arena_expr(f: &Field) -> String {
             FieldKind::Str => format!("a.str({r})"),
             FieldKind::Strings => format!("a.strs({r})"),
             FieldKind::Json if f.json == "attrs" => format!("a.attrs({r})"),
-            FieldKind::Json if f.json == "segments" => format!("a.copy_slice({r})"),
+            FieldKind::Json if f.json == "segments" => format!("a.positions({r})"),
             FieldKind::Json => format!("a.value({r})"),
             _ => format!("{m}.in_arena(a)"),
         }
     };
-    if f.required {
+    if f.json == "pos" {
+        format!("{x}.as_ref().map(owned::Pos::arena)")
+    } else if f.required {
         one(&format!("&{x}"), &x)
     } else if f.rare {
         format!("{x}.as_deref().map(|v| {})", one("v", "v"))
@@ -913,12 +967,22 @@ fn to_owned_expr(f: &Field) -> String {
             FieldKind::NodeBox => format!("Box::new({v}.owned_with(t))"),
             FieldKind::Str => format!("t.str({v})"),
             FieldKind::Strings => format!("{v}.iter().map(|s| (*s).to_string()).collect()"),
-            FieldKind::Json if f.json == "segments" => format!("{v}.to_vec()"),
-            FieldKind::Json if f.json != "attrs" => format!("{v}.clone()"),
+            FieldKind::Json if f.json == "segments" => {
+                format!("{v}.iter().map(crate::ast::Pos::owned).collect::<Box<[_]>>()")
+            }
+            FieldKind::Json if !matches!(f.json.as_str(), "attrs" | "pos") => {
+                format!("{v}.clone()")
+            }
             _ => format!("{v}.owned()"),
         }
     };
-    let wrap = |e: String| if f.rare { format!("Box::new({e})") } else { e };
+    let wrap = |e: String| {
+        if f.rare && f.json != "segments" {
+            format!("Box::new({e})")
+        } else {
+            e
+        }
+    };
     if f.required {
         wrap(one(&x))
     } else {
@@ -937,21 +1001,20 @@ fn to_owned_expr(f: &Field) -> String {
 
 fn write_conv(out: &mut String, n: &NodeDef) {
     let ty = &n.ty;
-    let _ = writeln!(
-        out,
-        concat!(
-            "impl owned::{ty} {{\n    /// The node copied into an arena.\n    #[must_use]\n",
-            "    pub fn in_arena<'a>(&self, a: &'a crate::Arena) -> {ty}<'a> {{\n        {ty} {{"
-        ),
-        ty = ty
-    );
+    let mut body = String::new();
     for f in &n.fields {
-        let _ = writeln!(out, "            {}: {},", f.rust, to_arena_expr(f));
+        let _ = writeln!(body, "            {}: {},", f.rust, to_arena_expr(f));
     }
+    write_in_arena(
+        out,
+        &format!("owned::{ty}"),
+        &format!("{ty}<'a>"),
+        &format!("        {ty} {{\n{body}        }}\n"),
+    );
     let _ = writeln!(
         out,
         concat!(
-            "        }}\n    }}\n}}\n\nimpl {ty}<'_> {{\n    /// The node as an owned value.\n    #[must_use]\n",
+            "impl {ty}<'_> {{\n    /// The node as an owned value.\n    #[must_use]\n",
             "    pub fn owned(&self) -> owned::{ty} {{\n        self.owned_with(&crate::owned_str::Texts::NONE)\n    }}\n\n",
             "    #[allow(clippy::needless_pass_by_value, unused_variables)]\n",
             "    pub(crate) fn owned_with(&self, t: &crate::owned_str::Texts<'_>) -> owned::{ty} {{\n        owned::{ty} {{"
@@ -964,20 +1027,41 @@ fn write_conv(out: &mut String, n: &NodeDef) {
     let _ = writeln!(out, "        }}\n    }}\n}}\n");
 }
 
-fn write_node_conv(out: &mut String, nodes: &[NodeDef]) {
-    out.push_str(concat!(
-        "impl owned::Node {\n    /// The tree copied into an arena.\n    #[must_use]\n",
-        "    pub fn in_arena<'a>(&self, a: &'a crate::Arena) -> Node<'a> {\n        match self {\n"
-    ));
-    for n in nodes {
+/// `in_arena` copies an owned value into the crate-private arena, so only the
+/// engine's own tests (`carve_internal`) see it as public.
+fn write_in_arena(out: &mut String, owner: &str, ret: &str, body: &str) {
+    for (cfg, vis) in [
+        ("carve_internal", "pub"),
+        ("not(carve_internal)", "pub(crate)"),
+    ] {
         let _ = writeln!(
             out,
+            concat!(
+                "#[cfg({cfg})]\nimpl {owner} {{\n    /// Copied into an arena.\n    #[must_use]\n",
+                "    {vis} fn in_arena<'a>(&self, a: &'a crate::Arena) -> {ret} {{\n{body}    }}\n}}\n"
+            ),
+            cfg = cfg,
+            owner = owner,
+            vis = vis,
+            ret = ret,
+            body = body,
+        );
+    }
+}
+
+fn write_node_conv(out: &mut String, nodes: &[NodeDef]) {
+    let mut body = String::from("        match self {\n");
+    for n in nodes {
+        let _ = writeln!(
+            body,
             "            owned::Node::{0}(n) => Node::{0}(a.alloc(n.in_arena(a))),",
             n.ty
         );
     }
+    body.push_str("        }\n");
+    write_in_arena(out, "owned::Node", "Node<'a>", &body);
     out.push_str(concat!(
-        "        }\n    }\n}\n\nimpl Node<'_> {\n    /// The tree as an owned value.\n    #[must_use]\n",
+        "impl Node<'_> {\n    /// The tree as an owned value.\n    #[must_use]\n",
         "    pub fn owned(&self) -> owned::Node {\n        self.owned_with(&crate::owned_str::Texts::NONE)\n    }\n\n",
         "    pub(crate) fn owned_with(&self, t: &crate::owned_str::Texts<'_>) -> owned::Node {\n        match self {\n"
     ));
@@ -1155,6 +1239,10 @@ fn emit_has_json(out: &mut String, a: &Arms) {
 fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
     let s = sigs(fam);
     let (head, node) = (s.head, s.node);
+    let pos = match fam {
+        Fam::Arena => "crate::ast::Pos",
+        Fam::Owned => "crate::ast::owned::Pos",
+    };
     let _ = write!(
         out,
         "#[allow(unreachable_patterns, clippy::match_wildcard_for_single_variants)]
@@ -1169,14 +1257,14 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
 
     /// The source position, when the node carries one.
     #[must_use]
-    pub fn pos(&self) -> Option<&crate::ast::Pos> {{
+    pub fn pos(&self) -> Option<&{pos}> {{
         match self {{
 {}            _ => None,
         }}
     }}
 
     /// The position slot of the node type, when it has one.
-    pub fn pos_slot(&mut self) -> Option<&mut Option<crate::ast::Pos>> {{
+    pub fn pos_slot(&mut self) -> Option<&mut Option<{pos}>> {{
         match self {{
 {}            _ => None,
         }}

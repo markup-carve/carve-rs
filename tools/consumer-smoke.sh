@@ -18,7 +18,7 @@ cargo run --quiet
 # import below must be refused in a downstream crate.
 mkdir -p "$work/leak/src"
 sed 's/carve-consumer-smoke/carve-leak-check/' "$work/consumer/Cargo.toml" > "$work/leak/Cargo.toml"
-leaks='ast block html include inline lint options reader resolve snippet source tree render tree_json Arena'
+leaks='ast block html include inline lint options reader resolve snippet source tree render tree_json Arena api::ast::wire'
 : > "$work/leak/src/main.rs"
 for path in $leaks; do
     echo "#[allow(unused_imports)] use carve::$path;" >> "$work/leak/src/main.rs"

@@ -6,7 +6,7 @@ use serde::forward_to_deserialize_any;
 use std::borrow::Cow;
 
 pub(crate) fn document(value: Value) -> Result<crate::ast::owned::Document, de::value::Error> {
-    serde::Deserialize::deserialize(value)
+    <crate::ast::owned::Document as crate::ast::owned::Wire>::de(value)
 }
 
 impl IntoDeserializer<'_, de::value::Error> for Value {

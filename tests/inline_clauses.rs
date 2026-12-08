@@ -64,7 +64,7 @@ fn run(input: &str, o: &Opts<'_>) -> Vec<Node> {
 
 /// Compact form: `type(field=value ...)[children]`, text as its quoted value.
 fn show(nodes: &[Node]) -> String {
-    let v = serde_json::to_value(nodes).unwrap_or_default();
+    let v = carve::ast::owned::wire::to_value(nodes).unwrap_or_default();
     let mut out = String::new();
     walk_list(&v, &mut out);
     out

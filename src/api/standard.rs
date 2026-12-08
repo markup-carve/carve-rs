@@ -7,7 +7,6 @@ use super::extensions::included_scope;
 use crate::ast::owned;
 use crate::view::V;
 use crate::write::{Definition, SourceScope};
-use serde::Deserialize as _;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -532,7 +531,7 @@ pub(crate) fn written_text(nodes: &[Value]) -> String {
 
 fn plain_text_with_style(nodes: &[Value], smart: bool) -> String {
     let mut out = String::new();
-    if let Ok(typed) = Vec::<owned::Node>::deserialize(Value::Array(nodes.to_vec())) {
+    if let Ok(typed) = <Vec<owned::Node> as owned::Wire>::de(Value::Array(nodes.to_vec())) {
         owned_plain_text_styled(&typed, &mut out, 0, smart);
         return out;
     }

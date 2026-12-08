@@ -73,11 +73,15 @@ fn same_tree_from_every_route() {
     assert!(trees.len() > 700, "{}", trees.len());
     let mut ok = 0;
     for (id, tree) in &trees {
-        let sorted = decoded(serde_json::from_value::<Document>(tree.clone()));
-        let text = decoded(unbounded::<Document>(&tree.to_string()));
+        let sorted = decoded(carve::ast::owned::wire::from_value::<Document>(
+            tree.clone(),
+        ));
+        let text = decoded(
+            unbounded::<carve::ast::owned::wire::De<Document>>(&tree.to_string()).map(|d| d.0),
+        );
         let mut rev = String::new();
         reversed(tree, &mut rev);
-        let rev = decoded(unbounded::<Document>(&rev));
+        let rev = decoded(unbounded::<carve::ast::owned::wire::De<Document>>(&rev).map(|d| d.0));
         for (route, other) in [("text", &text), ("reversed", &rev)] {
             assert_eq!(
                 sorted.is_ok(),
@@ -89,9 +93,9 @@ fn same_tree_from_every_route() {
             }
         }
         if let Ok(doc) = sorted {
-            let back = serde_json::to_value(&doc).expect("encode");
+            let back = carve::ast::owned::wire::to_value(&doc).expect("encode");
             assert_eq!(
-                decoded(serde_json::from_value::<Document>(back)),
+                decoded(carve::ast::owned::wire::from_value::<Document>(back)),
                 Ok(doc),
                 "{id}"
             );

@@ -17,11 +17,15 @@ fn children_support_vec_operations_and_keep_the_json_array_shape() {
     assert_eq!(children.remove(0), text("b"));
     assert_eq!(children.pop(), Some(text("c")));
     assert_eq!(
-        serde_json::to_string(&children).unwrap(),
+        serde_json::to_string(&carve::ast::owned::wire::Ser(&children)).unwrap(),
         r#"[{"type":"text","value":"a"}]"#
     );
 
-    let same: Children = serde_json::from_str(&serde_json::to_string(&children).unwrap()).unwrap();
+    let carve::ast::owned::wire::De(same): carve::ast::owned::wire::De<Children> =
+        serde_json::from_str(
+            &serde_json::to_string(&carve::ast::owned::wire::Ser(&children)).unwrap(),
+        )
+        .unwrap();
     assert_eq!(same, children);
     let nodes: Vec<Node> = children.clone().into();
     assert_eq!(Children::from(nodes), children);

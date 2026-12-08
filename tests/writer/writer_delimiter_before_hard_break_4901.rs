@@ -40,7 +40,7 @@ fn write(carve: &Carve, input: &str) -> (String, Value) {
     let written = carve
         .format_with_diagnostics(input, &FormatOptions::default())
         .unwrap();
-    let mut value = serde_json::to_value(tree.document()).unwrap();
+    let mut value = carve::ast::owned::wire::to_value(tree.document()).unwrap();
     strip(&mut value);
     (written.output, value)
 }

@@ -452,7 +452,7 @@ fn g_004_the_block_inside_a_figure_starts_at_its_own_markup() {
         panic!("no captioned code block");
     };
     assert!(f.caption.is_some());
-    assert_eq!(f.pos.map(|p| p.start_offset), Some(2));
+    assert_eq!(f.pos.as_ref().map(|p| p.start_offset), Some(2));
 }
 
 #[test]

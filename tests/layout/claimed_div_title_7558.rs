@@ -246,8 +246,10 @@ fn c2_x_005_a_host_matcher_for_tabs_comes_before_the_standard_one() {
         Form::Div,
         "tabs",
         |_: &Claim<'_>| {
-            serde_json::from_value(json!({"name": "test.tabs", "version": "1", "children": [],
-                "fallback": [{"type": "paragraph", "children": [{"type": "text", "value": "x"}]}]}))
+            carve::ast::owned::wire::from_value(
+                json!({"name": "test.tabs", "version": "1", "children": [],
+                "fallback": [{"type": "paragraph", "children": [{"type": "text", "value": "x"}]}]}),
+            )
             .ok()
             .map(carve::api::extensions::Claimed::Block)
         },

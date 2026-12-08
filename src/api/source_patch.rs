@@ -566,12 +566,12 @@ fn text_leaf_edit(
     }
     let mut neutral = after.clone();
     neutral.value = before.value.clone();
-    neutral.pos = before.pos;
+    neutral.pos.clone_from(&before.pos);
     neutral.segments.clone_from(&before.segments);
     if neutral != *before {
         return false;
     }
-    let Some(pos) = before.pos else {
+    let Some(pos) = &before.pos else {
         return false;
     };
     edits.push(SourceEdit {

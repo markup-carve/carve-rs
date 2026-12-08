@@ -59,7 +59,7 @@ def main():
         errors.append(f'stale complete-type exception: {key}')
     generator = Path('build.rs').read_text()
     for emitted in ('#[non_exhaustive]\\npub enum {name}',
-                    '{extra}#[non_exhaustive]\\npub struct {ty}',
+                    '#[non_exhaustive]\\npub struct {ty}',
                     '#[non_exhaustive]\\npub enum {node}'):
         if emitted not in generator:
             errors.append(f'generated AST loses extensibility: {emitted}')

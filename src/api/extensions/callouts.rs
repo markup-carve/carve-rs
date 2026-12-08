@@ -83,7 +83,7 @@ fn code_node(block: &owned::CodeBlock) -> Node {
         name: CODE.into(),
         version: "1".into(),
         attrs: block.attrs.clone(),
-        pos: block.pos,
+        pos: block.pos.clone(),
         payload: Some(json!([{"format": "text/plain", "value": block.value}])),
         props: block
             .syntax
@@ -101,8 +101,8 @@ fn list_node(paragraph: &owned::Paragraph) -> Node {
         name: LIST.into(),
         version: "1".into(),
         attrs: paragraph.attrs.clone(),
-        pos: paragraph.pos,
-        slots: Some(json!({"lines": paragraph.children})),
+        pos: paragraph.pos.clone(),
+        slots: Some(json!({"lines": crate::ast::owned::Ser(&paragraph.children)})),
         fallback: std::iter::once(Node::Paragraph(Box::new(fallback))).collect(),
         ..Default::default()
     }))
@@ -172,10 +172,11 @@ fn bind_slot(value: &mut Value, depth: usize) {
     }
     match value {
         Value::Array(items) if items.iter().any(|item| item.get("type").is_some()) => {
-            if let Ok(mut nodes) = serde_json::from_value::<Vec<Node>>(Value::Array(items.clone()))
+            if let Ok(mut nodes) =
+                crate::ast::owned::from_value::<Vec<Node>>(Value::Array(items.clone()))
             {
                 bind_tree(&mut nodes, depth + 1);
-                if let Ok(updated) = serde_json::to_value(nodes) {
+                if let Ok(updated) = crate::ast::owned::to_value(&nodes) {
                     *value = updated;
                 }
             }

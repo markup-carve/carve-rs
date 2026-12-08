@@ -88,7 +88,6 @@ pub use crate::ast::owned::Document;
 pub mod ast {
     /// A borrowed arena node supplied to a typed extension renderer.
     pub use crate::ast::Node as ArenaNode;
-    pub use crate::ast::Pos;
     pub use crate::ast::owned::*;
     pub use crate::ast::{
         AdmonitionKind, CitationMode, CommentForm, DirectiveKind, DirectiveTocTarget, ImageRefForm,
@@ -103,7 +102,7 @@ pub mod ast {
     /// slices borrow the arena of the render call.
     pub mod arena {
         pub use crate::ast::generated::*;
-        pub use crate::ast::{Attrs, Marker, SlotMut, Task};
+        pub use crate::ast::{Attrs, Marker, Pos, SlotMut, Task};
     }
 }
 mod calls;

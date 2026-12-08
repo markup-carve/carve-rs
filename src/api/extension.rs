@@ -600,7 +600,7 @@ impl<'a> Host<'a> {
     }
 
     fn render_list(&self, nodes: &Value) -> Result<String, Error> {
-        let children: Vec<crate::ast::owned::Node> = serde::Deserialize::deserialize(nodes)
+        let children: Vec<crate::ast::owned::Node> = crate::ast::owned::Wire::de(nodes)
             .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
         Ok(self.render_nodes(&children))
     }
