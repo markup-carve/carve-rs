@@ -155,7 +155,9 @@ fn host(name: &str) -> Carve {
         "codeGroup" => add(extensions::code_group(
             extensions::CodeGroupOptions::default(),
         )),
-        "callouts" => add(extensions::code_callouts(extensions::CodeCalloutsOptions::default())),
+        "callouts" => add(extensions::code_callouts(
+            extensions::CodeCalloutsOptions::default(),
+        )),
         "fenced4" => {
             add(mermaid());
             add(extensions::math_block(
@@ -164,7 +166,9 @@ fn host(name: &str) -> Carve {
             add(extensions::code_group(
                 extensions::CodeGroupOptions::default(),
             ));
-            add(extensions::code_callouts(extensions::CodeCalloutsOptions::default()));
+            add(extensions::code_callouts(
+                extensions::CodeCalloutsOptions::default(),
+            ));
         }
         _ => unreachable!(),
     }
