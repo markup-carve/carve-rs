@@ -202,7 +202,7 @@ impl<'t> StageB<'_, 't, '_> {
         brackets::repair_nested_closers(self.w, bare, self.group);
         repair_before_siblings(self.w, bare, self.group);
         escape_comment_text(self.w, bare, self.group);
-        mark_reported_line_kinds(self.w, bare, self.group);
+        let line_kinds = mark_reported_line_kinds(self.w, bare, self.group);
         let reported: HashSet<_> = bare
             .constructs
             .iter()
@@ -231,7 +231,7 @@ impl<'t> StageB<'_, 't, '_> {
             let task_kind = bare.boxed.is_some() && text(*node).as_bytes().get(*at) == Some(&b'[');
             if !kinds.contains(&(id(*node), *at))
                 && !task_kind
-                && !bare.line_escapes.contains(&(id(*node), *at))
+                && !line_kinds.contains(&(id(*node), *at))
             {
                 bare.closers.insert((id(*node), *at));
             }
@@ -371,13 +371,19 @@ impl<'t> StageB<'_, 't, '_> {
     }
 }
 
-fn mark_reported_line_kinds(w: &Writer<'_>, check: &mut Check<'_>, group: Arr<'_>) {
+/// The `{` escapes of a lost paragraph that report their line kind.
+fn mark_reported_line_kinds(
+    w: &Writer<'_>,
+    check: &mut Check<'_>,
+    group: Arr<'_>,
+) -> HashSet<(usize, usize)> {
+    let mut marked = HashSet::new();
     let paragraph_lost = check.losses.iter().any(|(node, field)| {
         matches!(kind(*node), NodeKind::Paragraph | NodeKind::CellParagraph)
             && (field.is_none() || field.as_deref() == Some("attrs"))
     });
     if !paragraph_lost || check.escapes.is_empty() {
-        return;
+        return marked;
     }
     let blocks = super::kinds::KindBlocks::new(w, group);
     for (node, at) in &check.escapes {
@@ -385,8 +391,10 @@ fn mark_reported_line_kinds(w: &Writer<'_>, check: &mut Check<'_>, group: Arr<'_
             let key = (id(*node), *at);
             check.line_escapes.insert(key);
             check.own_escapes.remove(&key);
+            marked.insert(key);
         }
     }
+    marked
 }
 
 fn initial_blank(

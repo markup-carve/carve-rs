@@ -91,6 +91,14 @@ pub(super) fn escape_line_start<'t>(
         for (n, at) in c.escapes.get(before..).unwrap_or(&[]) {
             c.line_escapes.insert((id(*n), *at));
         }
+        // C2-W-088: only the opener of a paragraph's first line reports its line kind in Stage B.
+        if c.procedure == RepairProcedure::StageB
+            && from == 0
+            && kind(owner) == NodeKind::Paragraph
+            && let Some(&last) = c.escapes.last()
+        {
+            c.constructs.push(last);
+        }
         escape_nested_openers(w, c, nodes, from, mark);
         return;
     }
