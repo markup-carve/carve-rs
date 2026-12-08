@@ -3,6 +3,9 @@
 use super::{Built, ImportOptions, Imported, LossOptions, RunExtras, run};
 use crate::api::{Entry, Error};
 use crate::import::Edges;
+use containers::{is_digits, list, list_start, table};
+
+mod containers;
 
 const MAX_BYTES: usize = 262_144;
 const MAX_NESTING: usize = 128;
@@ -25,6 +28,8 @@ struct Tag {
 struct Open {
     tag: Tag,
     spelling: String,
+    /// The losses recorded before this tag opened; left unclosed, it discards the rest.
+    diagnostics_before: usize,
 }
 
 #[derive(Default)]
@@ -145,16 +150,21 @@ impl Reader {
             );
         }
         if tag.name == "list"
-            && tag
-                .value
-                .as_deref()
-                .is_some_and(|value| value.parse::<u32>().is_err())
+            && let Some(value) = tag.value.as_deref()
         {
-            self.report_tag_loss(
-                tag,
-                "import-attribute-dropped",
-                "Invalid ordered-list start is not represented",
-            );
+            if is_digits(value) && list_start(value).is_none() {
+                self.report_tag_loss(
+                    tag,
+                    "import-attribute-dropped",
+                    "Ordered-list start outside the supported range is not represented",
+                );
+            } else if value.parse::<u32>().is_err() {
+                self.report_tag_loss(
+                    tag,
+                    "import-attribute-dropped",
+                    "Invalid ordered-list start is not represented",
+                );
+            }
         }
     }
 
@@ -195,6 +205,35 @@ impl Reader {
         }
     }
 
+    /// A row outside a table, or a cell outside a row, has no node to make.
+    fn stray_structure(&self, name: &str) -> bool {
+        let parent = self.stack.last().map(|open| open.tag.name.as_str());
+        match name {
+            "tr" => parent != Some("table"),
+            "td" | "th" => parent != Some("tr"),
+            _ => false,
+        }
+    }
+
+    /// C2-T-077: an unclosed known opener stays literal with everything after it, nested
+    /// tags included. An unclosed unknown tag around it unwinds as before.
+    fn unwind_unclosed(&mut self, input: &str) {
+        if let Some((at, open)) = self
+            .stack
+            .iter()
+            .enumerate()
+            .find(|(_, open)| is_known(&open.tag.name))
+        {
+            let (start, before) = (open.tag.start, open.diagnostics_before);
+            self.stack.truncate(at);
+            self.diagnostics.truncate(before);
+            self.text(input.get(start..).unwrap_or_default());
+        }
+        while !self.stack.is_empty() {
+            self.unwind();
+        }
+    }
+
     fn marker(&mut self, marker: &Marker<'_>, start: usize) -> Result<(), Error> {
         if self
             .stack
@@ -211,6 +250,10 @@ impl Reader {
         }
         if marker.closing {
             self.close(&marker.name, marker.spelling);
+            return Ok(());
+        }
+        if self.stray_structure(&marker.name) {
+            self.text(marker.spelling);
             return Ok(());
         }
         if marker.name == "*" {
@@ -242,6 +285,7 @@ impl Reader {
             self.stack.push(Open {
                 tag,
                 spelling: marker.spelling.into(),
+                diagnostics_before: self.diagnostics.len(),
             });
         }
         Ok(())
@@ -268,9 +312,7 @@ impl Reader {
             at = end;
         }
         self.text(&input[at..]);
-        while !self.stack.is_empty() {
-            self.unwind();
-        }
+        self.unwind_unclosed(input);
         let leading = input.len() - input.trim_start_matches(char::is_whitespace).len();
         let trailing = input.trim_end_matches(char::is_whitespace).len();
         let has_content = !input.trim().is_empty();
@@ -609,73 +651,6 @@ fn quote(tag: &Tag, out: &mut String) {
         escape(caption, out);
         out.push_str("</figcaption></figure>");
     }
-}
-
-fn list(tag: &Tag, out: &mut String) {
-    let start = tag
-        .value
-        .as_deref()
-        .and_then(|value| value.parse::<u32>().ok());
-    let ordered = start.is_some();
-    if let Some(start) = start {
-        out.push_str("<ol start=\"");
-        out.push_str(&start.to_string());
-        out.push_str("\">");
-    } else {
-        out.push_str(if ordered { "<ol>" } else { "<ul>" });
-    }
-    for item in &tag.children {
-        if let Item::Tag(child) = item
-            && child.name == "*"
-        {
-            out.push_str("<li>");
-            if child
-                .children
-                .iter()
-                .any(|item| matches!(item, Item::Tag(tag) if is_block(&tag.name)))
-            {
-                block(&child.children, out);
-            } else {
-                inline(&child.children, out);
-            }
-            out.push_str("</li>");
-        }
-    }
-    out.push_str(if ordered { "</ol>" } else { "</ul>" });
-}
-
-fn table(tag: &Tag, out: &mut String) {
-    out.push_str("<table>");
-    for row in &tag.children {
-        if let Item::Tag(row) = row
-            && row.name == "tr"
-        {
-            out.push_str("<tr>");
-            for cell in &row.children {
-                if let Item::Tag(cell) = cell
-                    && matches!(cell.name.as_str(), "th" | "td")
-                {
-                    out.push('<');
-                    out.push_str(&cell.name);
-                    out.push('>');
-                    if cell
-                        .children
-                        .iter()
-                        .any(|item| matches!(item, Item::Tag(tag) if is_block(&tag.name)))
-                    {
-                        block(&cell.children, out);
-                    } else {
-                        inline(&cell.children, out);
-                    }
-                    out.push_str("</");
-                    out.push_str(&cell.name);
-                    out.push('>');
-                }
-            }
-            out.push_str("</tr>");
-        }
-    }
-    out.push_str("</table>");
 }
 
 /// The options a `BBCode` import refuses before it reads the input (C2-H-204, C2-T-076).
