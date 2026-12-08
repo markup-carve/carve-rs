@@ -219,6 +219,10 @@ pub(super) fn resync_next_line<'t>(
     as_: Arr<'_>,
     at: &mut Cursor,
 ) -> bool {
+    // A failed construct on one line cannot hide the constructs of the next; a failed text can, as in carve-js.
+    if es.get(at.i).is_none_or(|e| kind(*e) == NodeKind::Text) {
+        return false;
+    }
     let mut i = at.i + 1;
     while i < es.len() && !is_break(es.get(i).copied()) {
         i += 1;
