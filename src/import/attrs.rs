@@ -157,6 +157,37 @@ pub(crate) fn is_carrier(name: &str) -> bool {
     CARRIERS.contains(&name)
 }
 
+const HEADINGS: &[&str] = &["h1", "h2", "h3", "h4", "h5", "h6"];
+
+/// C2-H-186: whether an element with this tag reads the carrier at all; the
+/// finer conditions of each row stay with its reader.
+fn reads_carrier(tag: &str, name: &str, heading: impl FnOnce() -> bool) -> bool {
+    let on: &[&str] = match name {
+        "data-carve-src" | "data-carve-snippet" | "data-carve-snippet-scope" => return true,
+        "data-carve-explicit-id" | "data-carve-generated-id" | SOURCE_LEVEL if tag == "div" => {
+            return heading();
+        }
+        "data-carve-explicit-id" | "data-carve-generated-id" => {
+            return tag == "section" || HEADINGS.contains(&tag);
+        }
+        SOURCE_LEVEL => return HEADINGS.contains(&tag),
+        "data-marker" | "data-carve-tight" | "data-carve-loose" => &["ul", "ol"],
+        "data-carve-ref"
+        | "data-carve-ref-collapsed"
+        | "data-carve-ref-shortcut"
+        | "data-carve-ref-attrs" => &["a", "img"],
+        "data-carve-autolink" | "data-carve-xref" | "data-carve-snippet-mark" => &["a"],
+        "data-carve-footnote-label" => &["a", "li"],
+        "data-carve-inline-footnote" => &["li"],
+        "data-carve-raw" | "data-carve-caption-number" => &["span"],
+        "data-carve-abbreviations" | "data-carve-snippets" => &["template"],
+        "data-carve-label" => &["pre"],
+        "data-carve-div" | "data-carve-line-block" => &["div"],
+        _ => return true,
+    };
+    on.contains(&tag)
+}
+
 /// C2-I-030: an ASCII letter or `_`, then letters, digits, `_` and `-`.
 pub(crate) fn is_key(s: &str) -> bool {
     let mut bytes = s.bytes();
@@ -369,15 +400,15 @@ impl Cx {
         let styled = align_styled && align_style(self.dom.attr(id, "style")).is_some();
         let list = self.dom.attrs(id).to_vec();
         let mut entries = Vec::new();
+        let tag = self.dom.tag_name(id);
         for (name, value) in list {
-            let heading_id_carrier = matches!(
-                name.as_str(),
-                "data-carve-explicit-id" | "data-carve-generated-id"
-            );
-            if self.heading_level(id).is_none()
-                && (name == SOURCE_LEVEL || (heading_id_carrier && !self.dom.is(id, "section")))
-            {
-                self.ignored_carrier(id, &name, "the element is no heading");
+            if is_carrier(&name) && !reads_carrier(&tag, &name, || self.heading_level(id).is_some()) {
+                let why = if name == SOURCE_LEVEL || name.ends_with("-id") {
+                    "the element is no heading"
+                } else {
+                    "the element does not read this carrier"
+                };
+                self.ignored_carrier(id, &name, why);
             }
             if !is_authored(&name, &value, omit) {
                 continue;
