@@ -694,6 +694,7 @@ carve::run_command_line();
 fn main() -> std::process::ExitCode {
     carve::run_command_line(std::env::args_os().skip(1))
 }
+```
 
 ## Prepared lint, write results and lint options in 0.2.1 (carve-rs#5636)
 
