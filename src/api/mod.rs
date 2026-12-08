@@ -108,6 +108,7 @@ pub mod ast {
 }
 mod calls;
 mod host;
+pub use host::StandardOptions;
 mod host_parse;
 mod host_render;
 mod tree;
@@ -134,8 +135,8 @@ pub use calls::{
 };
 pub use error::Error;
 pub use extension::{
-    Channel, DocumentTransform, Extension, ExtensionDeclaration, RenderContext, RenderNodes,
-    Renderer,
+    Attribute, AttributeValue, Channel, Content, DocumentTransform, Element, Extension,
+    ExtensionDeclaration, MAX_OUTPUT_DEPTH, Output, RenderContext, RenderNodes, Renderer,
 };
 use host_parse::early_slots_resolved;
 use host_render::{claim_opener, re_resolve_claimed};
@@ -361,7 +362,7 @@ pub struct Rendered {
     pub suppressed_diagnostics: usize,
 }
 
-/// A host: the registered writers and, provisionally, extensions. The free
+/// A host: the registered writers and extensions. The free
 /// functions of this module are the calls of `Carve::default()`.
 #[derive(Debug, Clone, Default)]
 pub struct Carve {

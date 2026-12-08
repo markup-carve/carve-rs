@@ -57,7 +57,7 @@ impl JsonRenderer for Interactive {
         Ok(format!(
             "{}\\[{}\\]</div>",
             open(node, cx),
-            cx.escape(fence_source(payload_text(node)))
+            crate::html::esc::text_str(fence_source(payload_text(node)))
         ))
     }
 
@@ -70,7 +70,7 @@ impl JsonRenderer for Interactive {
         Some(Ok(format!(
             "{}\\[{}\\]</div>",
             typed_open(node, cx),
-            cx.escape(fence_source(typed_payload(node)))
+            crate::html::esc::text_str(fence_source(typed_payload(node)))
         )))
     }
 }
@@ -147,6 +147,7 @@ pub fn math_block(options: MathBlockOptions) -> Bundle {
     }
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration(NAME, &[]),
             renderers,
             transform: None,
@@ -156,7 +157,10 @@ pub fn math_block(options: MathBlockOptions) -> Bundle {
             extension: NAME.into(),
             form: Form::Fence,
             name: options.language.unwrap_or_else(|| "math".into()),
-            claimer: Box::new(super::TypedEngine(claim, super::Typed(claim_typed))),
+            claimer: super::ClaimerSlot::Typed(super::TypedEngine(
+                claim,
+                super::Typed(claim_typed),
+            )),
         }],
     }
 }

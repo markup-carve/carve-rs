@@ -12,5 +12,6 @@ mod node_slot_coverage_7524;
 mod oracle_extra;
 mod parse_boundary;
 mod registered_extension_clauses;
+mod renderer_output_7839;
 #[path = "../support/inline.rs"]
 mod support;

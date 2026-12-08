@@ -1,5 +1,6 @@
 use carve::api::{
-    self, Carve, Channel, Error, Extension, ExtensionDeclaration, Options, RenderContext, Renderer,
+    self, Carve, Channel, Element, Error, Extension, ExtensionDeclaration, Options, Output,
+    RenderContext, Renderer,
 };
 use serde_json::json;
 
@@ -10,18 +11,19 @@ impl Renderer for TypedRenderer {
         &self,
         node: &api::ast::ArenaNode<'_>,
         cx: &RenderContext<'_>,
-    ) -> Result<String, Error> {
-        Ok(format!("<em{}>typed</em>", cx.attributes(node)))
+    ) -> Result<Output, Error> {
+        Ok(Element::new("em")
+            .with_attributes(cx.attributes(node))
+            .with_child(Output::text("typed"))
+            .into())
     }
 }
 
 #[test]
 fn host_uses_typed_renderer_for_block_and_inline_nodes() -> Result<(), Box<dyn std::error::Error>> {
     let mut host = Carve::new();
-    let mut extension = Extension::new(ExtensionDeclaration::new("ex.typed", "1"));
-    extension
-        .renderers
-        .push((Channel::Interactive, Box::new(TypedRenderer)));
+    let extension = Extension::new(ExtensionDeclaration::new("ex.typed", "1"))
+        .with_renderer(Channel::Interactive, TypedRenderer);
     host.register_extension(extension)?;
     let value = json!({
         "type": "document", "astVersion": "3.0",
@@ -50,10 +52,8 @@ fn host_uses_typed_renderer_for_block_and_inline_nodes() -> Result<(), Box<dyn s
 fn captioned_extension_keeps_the_figure_with_a_typed_callback()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut host = Carve::new();
-    let mut extension = Extension::new(ExtensionDeclaration::new("ex.typed", "1"));
-    extension
-        .renderers
-        .push((Channel::Interactive, Box::new(TypedRenderer)));
+    let extension = Extension::new(ExtensionDeclaration::new("ex.typed", "1"))
+        .with_renderer(Channel::Interactive, TypedRenderer);
     host.register_extension(extension)?;
     let value = json!({
         "type": "document", "astVersion": "3.0",
@@ -75,8 +75,7 @@ fn captioned_extension_keeps_the_figure_with_a_typed_callback()
     Ok(())
 }
 
-/// The context helpers read the node's own typed children and decoded slots,
-/// with no JSON re-encoding (architecture review B2).
+/// The context helpers read the node's own typed children and a decoded slot.
 struct Helpers;
 
 impl Renderer for Helpers {
@@ -84,18 +83,23 @@ impl Renderer for Helpers {
         &self,
         node: &api::ast::ArenaNode<'_>,
         cx: &RenderContext<'_>,
-    ) -> Result<String, Error> {
+    ) -> Result<Output, Error> {
         let api::ast::ArenaNode::BlockExtension(extension) = node else {
             return Err(Error::option("helpers", "not a block extension"));
         };
-        let title = cx.slot(node, "title")?.unwrap_or_default();
-        Ok(format!(
-            "<section{} aria-label=\"{}\"><h2>{}</h2>{}</section>",
-            cx.attributes(node),
-            cx.escape_attribute(&cx.plain_text(title.as_slice())),
-            cx.render_inlines(title.as_slice()),
-            cx.render_blocks(&*extension.fallback),
-        ))
+        let title: Vec<api::ast::Node> = extension
+            .slots
+            .and_then(|slots| slots.get("title"))
+            .map(|value| serde_json::from_value(value.clone()))
+            .transpose()
+            .map_err(|_| Error::option("title slot", "the test renderer refuses it"))?
+            .unwrap_or_default();
+        Ok(Element::new("section")
+            .with_attributes(cx.attributes(node))
+            .with_attribute("aria-label", cx.plain_text(title.as_slice()))
+            .with_child(Element::new("h2").with_child(cx.inlines(title.as_slice())))
+            .with_child(cx.blocks(&*extension.fallback))
+            .into())
     }
 }
 
@@ -104,10 +108,7 @@ fn context_helpers_take_typed_children_and_slots() -> Result<(), Box<dyn std::er
     let mut host = Carve::new();
     let mut declaration = ExtensionDeclaration::new("ex.helpers", "1");
     declaration.slots.push("title".into());
-    let mut extension = Extension::new(declaration);
-    extension
-        .renderers
-        .push((Channel::Interactive, Box::new(Helpers)));
+    let extension = Extension::new(declaration).with_renderer(Channel::Interactive, Helpers);
     host.register_extension(extension)?;
     let value = json!({
         "type": "document", "astVersion": "3.0",

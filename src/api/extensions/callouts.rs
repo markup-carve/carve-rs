@@ -3,7 +3,9 @@
 use super::{
     Bundle, Parts, classes, declaration, key_values, payload_text, typed, typed_payload, with_attrs,
 };
+use crate::api::extension::EngineTransform;
 use crate::api::extension::JsonRenderer;
+use crate::api::extension::engine_transform;
 use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
 use crate::ast::owned::{self, Node};
 use serde_json::{Value, json};
@@ -236,7 +238,9 @@ impl DocumentTransform for Transform {
         self.transform_owned(&mut doc);
         Tree::from_owned(doc, top)
     }
+}
 
+impl EngineTransform for Transform {
     fn supports_owned(&self) -> bool {
         true
     }
@@ -417,29 +421,29 @@ mod arena {
 struct Code;
 
 impl Code {
-    fn html(
-        payload: &str,
-        language: Option<&str>,
-        attributes: &str,
-        cx: &RenderContext<'_>,
-    ) -> String {
+    fn html(payload: &str, language: Option<&str>, attributes: &str) -> String {
         let body: Vec<String> = payload
             .split('\n')
             .map(|line| {
                 let Some((at, n)) = marker(line) else {
-                    return cx.escape(line);
+                    return crate::html::esc::text_str(line);
                 };
                 let before = line.get(..at).unwrap_or("");
                 let text = before.trim_end();
                 format!(
                     r#"{}{}<b class="callout" data-callout="{n}">{n}</b>"#,
-                    cx.escape(text),
+                    crate::html::esc::text_str(text),
                     before.get(text.len()..).unwrap_or("")
                 )
             })
             .collect();
         let code = language
-            .map(|l| format!(r#" class="language-{}""#, cx.escape_attribute(l)))
+            .map(|l| {
+                format!(
+                    r#" class="language-{}""#,
+                    crate::api::extension::escape_attribute(l)
+                )
+            })
             .unwrap_or_default();
         format!(
             "<pre{attributes}><code{code}>{}</code></pre>",
@@ -454,7 +458,6 @@ impl JsonRenderer for Code {
             payload_text(node),
             node.pointer("/props/language").and_then(Value::as_str),
             &cx.attributes_json(node),
-            cx,
         ))
     }
 
@@ -470,7 +473,6 @@ impl JsonRenderer for Code {
                 .and_then(|p| p.get("language"))
                 .and_then(Value::as_str),
             &cx.write_parts(&Parts::of(node.attrs), node.pos.as_ref()),
-            cx,
         )))
     }
 }
@@ -536,14 +538,16 @@ pub fn code_callouts() -> Bundle {
     Bundle {
         extensions: vec![
             Extension {
+                trusted_raw: true,
                 declaration: declaration(CODE, &[]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Code)),
                     (Channel::BuildTime, Box::new(Code)),
                 ],
-                transform: Some(Box::new(Transform)),
+                transform: Some(engine_transform(Box::new(Transform))),
             },
             Extension {
+                trusted_raw: true,
                 declaration: declaration(LIST, &["lines"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(List)),

@@ -42,7 +42,8 @@ fn host() -> Carve {
         "carve.term",
         "carve.fencedRender.mermaid",
     ] {
-        host.enable_standard(name, false).unwrap();
+        host.enable_standard(name, carve::api::StandardOptions::new())
+            .unwrap();
     }
     host
 }
@@ -222,7 +223,8 @@ fn c2_x_022_tabs_fallback_keeps_the_core_inline_span_after_a_parent_claim() {
 #[test]
 fn c2_x_022_does_not_make_a_span_for_an_empty_inline_fallback() {
     let mut host = host();
-    host.enable_standard("carve.indexTerm", false).unwrap();
+    host.enable_standard("carve.indexTerm", carve::api::StandardOptions::new())
+        .unwrap();
     let source = "::::: details\n:::: tabs\n::: tab \"A\"\n:index[x]\n:::\n::::\n:::::\n";
     let tree = host.parse(source, &Options::default()).unwrap();
     let tree: Value = serde_json::from_str(&encode_tree(&tree)).unwrap();
@@ -233,12 +235,24 @@ fn c2_x_022_does_not_make_a_span_for_an_empty_inline_fallback() {
 #[test]
 fn c2_x_005_a_host_matcher_for_tabs_comes_before_the_standard_one() {
     let mut host = Carve::new();
-    host.enable_standard("carve.tabs", false).unwrap();
-    host.register({ let mut value = Bundle::default(); value.extensions = vec![{ let mut value = Extension::new(carve::api::ExtensionDeclaration::new("", "")); value.declaration = { let mut value = ExtensionDeclaration::new("", ""); value.name = "test.tabs".into(); value.version = "1".into(); value.required = false; value.slots = Vec::new(); value }; value.renderers = Vec::new(); value.transform = None; value }]; value.matchers = vec![{ let mut value = Matcher::new("", Form::Div, "", Box::new(|_: &Claim<'_>| None)); value.extension = "test.tabs".into(); value.form = Form::Div; value.name = "tabs".into(); value.claimer = Box::new(|_: &Claim<'_>| {
-                serde_json::from_value(json!({"name": "test.tabs", "version": "1", "children": [],
-                    "fallback": [{"type": "paragraph", "children": [{"type": "text", "value": "x"}]}]})).ok().map(carve::api::extensions::Claimed::Block)
-            }); value }]; value })
-    .unwrap();
+    host.enable_standard("carve.tabs", carve::api::StandardOptions::new())
+        .unwrap();
+    let mut bundle = Bundle::default();
+    bundle
+        .extensions
+        .push(Extension::new(ExtensionDeclaration::new("test.tabs", "1")));
+    bundle.matchers.push(Matcher::new(
+        "test.tabs",
+        Form::Div,
+        "tabs",
+        |_: &Claim<'_>| {
+            serde_json::from_value(json!({"name": "test.tabs", "version": "1", "children": [],
+                "fallback": [{"type": "paragraph", "children": [{"type": "text", "value": "x"}]}]}))
+            .ok()
+            .map(carve::api::extensions::Claimed::Block)
+        },
+    ));
+    host.register(bundle).unwrap();
     let source = ":::: tabs\n::: tab \"A\"\nx\n:::\n::::\n";
     let tree = host.parse(source, &Options::default()).unwrap();
     let tree: Value = serde_json::from_str(&encode_tree(&tree)).unwrap();

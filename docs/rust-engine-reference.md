@@ -254,37 +254,43 @@ Content from a stock Tiptap editor saves too: `colspan` and `rowspan` become the
 
 HTML import clamps `colspan` to 1,000 before building a table. To bound a caller's import, set `ImportOptions::max_nodes` and call `Carve::import_document(html, &options)`. Parsed HTML nodes and every table slot covered by spans count toward `max_nodes`; exceeding it returns `Error::ImportLimit` without a tree. The JSON `importDocument` call accepts `"maxNodes"` in `options` for HTML and reports `ImportLimitError` on overflow. `ImportOptions::max_depth` also bounds nesting: an element of the body's top level stands at depth 1, `html`, `head` and `body` do not count, and text and comments are leaves. A deeper element returns `Error::ImportLimit` with `option` `MaxDepth`. The JSON call reads `"maxDepth"` next to `"maxNodes"`, and its `ImportLimitError` names the budget in `option` (`maxNodes` or `maxDepth`) and its value in `limit`. Both budgets run before the engine's own depth guard.
 
-## Extensions (provisional)
+## Extensions
 
-`api::extension` is the extension host of `extensions.md`. A host registers an `Extension`: its `ExtensionDeclaration`, renderers per `Channel` and an optional `DocumentTransform`. The types may change before 0.2 is final.
+`api::extension` is the extension host of `extensions.md`, frozen as of 0.2.1. A host registers an `Extension`: its `ExtensionDeclaration`, a renderer per `Channel` and an optional `DocumentTransform`.
+
+A renderer returns one `Output` node (C2-X-083): an `Element` with attributes and children, `Output::text`, `Output::fragment`, the `Content` that `RenderContext::blocks` and `inlines` return, or `Output::raw`. The host checks the output (C2-X-084) and writes it (C2-X-085), so a renderer never escapes anything itself:
 
 ```rust
-use carve::api::{self, Carve, Channel, Error, Extension, ExtensionDeclaration, Options, RenderContext, Renderer};
+use carve::api::{self, Carve, Channel, Element, Error, Extension, ExtensionDeclaration, Options, Output, RenderContext, Renderer};
 
 struct Note;
 
 impl Renderer for Note {
-    fn render(&self, node: &api::ast::ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let Some(body) = cx.slot(node, "body")? else {
-            return Err(Error::option("body", "the note has no body"));
+    fn render(&self, node: &api::ast::ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let api::ast::ArenaNode::BlockExtension(note) = node else {
+            return Err(Error::option("note", "not a block extension"));
         };
-        Ok(format!("<aside>{}</aside>", cx.render_blocks(body.as_slice())))
+        Ok(Element::new("aside")
+            .with_attributes(cx.attributes(node))
+            .with_attribute("title", "Tom & Jerry")
+            .with_child(cx.blocks(&*note.fallback))
+            .into())
     }
 }
 
 let mut carve = Carve::new();
-let mut declaration = ExtensionDeclaration::new("ex.note", "1");
-declaration.slots.push("body".into());
-let mut extension = Extension::new(declaration);
-extension.renderers.push((Channel::Interactive, Box::new(Note)));
-carve.register_extension(extension)?;
+carve.register_extension(
+    Extension::new(ExtensionDeclaration::new("ex.note", "1")).with_renderer(Channel::Interactive, Note),
+)?;
 let tree = api::decode_tree(r#"{"type":"document","astVersion":"3.0",
-  "extensions":[{"name":"ex.note","version":"1","required":false,"slots":["body"]}],
+  "extensions":[{"name":"ex.note","version":"1","required":false,"slots":[]}],
   "children":[{"type":"block_extension","name":"ex.note","version":"1","children":[],
-    "slots":{"body":[{"type":"paragraph","children":[{"type":"text","value":"Hi"}]}]},
     "fallback":[{"type":"paragraph","children":[{"type":"text","value":"Hi"}]}]}]}"#,
   &api::TreeReadOptions::default())?;
-assert_eq!(carve.render_tree(&tree, &Options::default())?, "<aside><p>Hi</p></aside>");
+assert_eq!(
+    carve.render_tree(&tree, &Options::default())?,
+    "<aside title=\"Tom &amp; Jerry\"><p>Hi</p></aside>"
+);
 # Ok::<(), carve::api::Error>(())
 ```
 
@@ -292,9 +298,11 @@ The render calls of a host with extensions (`Carve::render`, `render_with_diagno
 
 1. The document transforms run in registration order, each on a copy of the resolved view, and each sees the result of the one before (C2-X-053). A transform whose view gives an authored id to a second node fails (C2-X-055).
 2. Each qualified extension node is rendered by the renderer of the channel that `Options::mode` selects: `Channel::Interactive` for `interactive`, `Channel::BuildTime` for `static` (C2-X-052). With no renderer in that channel the fallback is written and `extension-fallback-rendered` reported (C2-X-035).
-3. A failing transform keeps its input view and reports `extension-transform-failed`; a failing renderer writes the fallback and reports `extension-renderer-failed`. Both entries name the extension (C2-X-050).
+3. A failing transform keeps its input view and reports `extension-transform-failed`. A failing renderer, or output that fails the check, writes the fallback and reports `extension-renderer-failed`. Both entries name the extension (C2-X-050).
 
-A renderer receives the typed node and a `RenderContext` with the options, the mode, `escape`, `escape_attribute`, `slot` (the typed nodes of a named slot), `render_blocks`, `render_inlines` and `plain_text` (each over the node's own `&[ArenaNode]` children or owned nodes such as a slot), `label` (the `labels` option), `next_id` (a control id no authored or earlier id takes, C2-X-048) and `attributes` (the attribute list of the node's element, written by the core rules, C2-X-033). With no extension registered the host methods are the free functions, so the output does not change.
+The check refuses a malformed element or attribute name, a repeated attribute, children on a void element, `script`, `style`, `iframe`, `object` and the other refused elements, output nested deeper than `MAX_OUTPUT_DEPTH` (256), and `Output::Raw` from an extension registered without `Extension::with_trusted_raw(true)` (C2-X-086). When writing, the host drops event handler attributes, applies the URL policy to `href`, `src` and the other URL attributes (`destination-denied`), filters `style`, replaces control characters and maps `idPrefix` onto ids, id references and `name`, so a renderer writes unprefixed ids.
+
+`RenderContext` holds the render host members of C2-X-033: `blocks` and `blocks_at` (block content, at the node's depth or a given one), `inlines`, `plain_text`, `attributes` (the node's attributes as `Attribute` pairs in core writer order), `next_id` (a control id no authored or earlier id takes, C2-X-048), `labels`, `profile`, `url_policy`, `mode`, `source_lines`, `block_depth` and `captioned`. A renderer reads a slot from the node itself (`BlockExtension::slots`). `Output::from_value` reads the JSON spelling of C2-X-083, as a binding or the conformance corpus gives it. With no extension registered the host methods are the free functions, so the output does not change.
 
 Over JSON, `host.documentTransforms` registers transforms that need no host code: each `{"name", "after", "insert"}` inserts the node `insert` after the node at the JSON pointer `after`. This is the form of the conformance host:
 
@@ -302,7 +310,7 @@ Over JSON, `host.documentTransforms` registers transforms that need no host code
 {"call":"render","tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"Hi"}]}]},"host":{"documentTransforms":[{"name":"sample.insert","after":"/children/0","insert":{"type":"paragraph","children":[{"type":"text","value":"There"}]}}]}}
 ```
 
-`Carve::enable_standard("carve.tabs", renderer)` enables the standard `carve.tabs` extension (C2-X-039, provisional): its matcher claims `tabs` divs, and with `renderer` its standard renderers render them. Over JSON, the option `extensions` names it and `renderers` maps it to `"standard"`:
+`Carve::enable_standard("carve.tabs", StandardOptions::new().with_renderer(true))` enables the standard `carve.tabs` extension (C2-X-039): its matcher claims `tabs` divs, and with the renderer its standard renderers render them. `StandardOptions::with_tabs_mode(TabsMode::Aria)` and `with_citation_mode(CitationMode::AuthorDate)` select the host modes of the tabs and `carve.cite` renderers. Over JSON, the option `extensions` names it and `renderers` maps it to `"standard"`:
 
 ```json
 {"call": "render", "source": ":::: tabs\n::: tab \"First\"\nHello.\n:::\n::::\n", "options": {"extensions": ["carve.tabs"], "renderers": {"carve.tabs": "standard"}}}
@@ -310,7 +318,7 @@ Over JSON, `host.documentTransforms` registers transforms that need no host code
 
 The standard tabs renderer defaults to CSS radio controls. Set `"renderers": {"carve.tabs": {"standard": {"mode": "aria"}}}` for buttons and tab panels with WAI-ARIA roles. Static rendering writes titled sections in either mode. Authored `role`, `aria-label` and `aria-labelledby` on the tabs wrapper replace the corresponding generated attributes.
 
-The same call enables the other standard extensions, all provisional:
+The same call enables the other standard extensions:
 
 - `carve.wiki` and `carve.cite` claim `:wiki[...]` and `:cite[...]` (C2-X-057, C2-X-058). Without their renderers the content renders as plain text and attributes such as `locator` stay on the node.
 - `carve.imgFence.img` and `carve.imgFence.image` claim `img` and `image` code fences whose body is SVG (C2-X-059). Their standard renderer writes one `<img>` with a sanitized `data:image/svg+xml` URL; SVG it cannot sanitize keeps the code block and reports `extension-renderer-failed`.

@@ -513,7 +513,10 @@ impl ListTable {
             width,
         };
         let label = match node.pointer("/props/label").and_then(Value::as_str) {
-            Some(l) if !l.is_empty() => format!("<p class=\"div-label\">{}</p>\n", cx.escape(l)),
+            Some(l) if !l.is_empty() => format!(
+                "<p class=\"div-label\">{}</p>\n",
+                crate::html::esc::text_str(l)
+            ),
             _ => String::new(),
         };
         let title = node
@@ -566,6 +569,7 @@ impl JsonRenderer for ListTable {
 pub fn list_table() -> Bundle {
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration("carve.listTable", &["rows", "caption"]),
             renderers: vec![
                 (Channel::Interactive, Box::new(ListTable)),
@@ -578,7 +582,7 @@ pub fn list_table() -> Bundle {
             extension: "carve.listTable".into(),
             form: Form::Div,
             name: "list-table".into(),
-            claimer: Box::new(Engine(claim)),
+            claimer: super::ClaimerSlot::Engine(Engine(claim)),
         }],
     }
 }

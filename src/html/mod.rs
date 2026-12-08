@@ -7,6 +7,8 @@ pub mod attrs;
 mod block;
 mod code_block_callback;
 pub mod esc;
+pub(crate) mod ext_output;
+pub(crate) use ext_output::{ExtensionHook, Hooked};
 mod inline;
 mod notes;
 mod profile;
@@ -107,42 +109,6 @@ pub(crate) fn render_body_parts<'a>(
         profiles: r.profile_losses,
         raws: r.raw_losses,
         carriers: r.carrier_losses,
-    }
-}
-
-/// A host's extension renderers (C2-X-033, C2-X-052), asked before the
-/// fallback of a qualified extension node is written.
-pub(crate) trait ExtensionHook {
-    /// The HTML of the node, given as its JSON value; `None` when no renderer
-    /// of the selected channel takes it, `Some(Err)` when the renderer failed.
-    fn render(
-        &self,
-        node: &serde_json::Value,
-        block: bool,
-        depth: usize,
-        captioned: bool,
-    ) -> Option<Result<String, ()>>;
-
-    /// [`ExtensionHook::render`] of the typed node; `None` when its renderer
-    /// reads the JSON value, `Some(None)` when no renderer takes it.
-    fn render_node(
-        &self,
-        _node: &crate::ast::Node<'_>,
-        _block: bool,
-        _depth: usize,
-        _captioned: bool,
-    ) -> Option<Option<Result<String, ()>>> {
-        None
-    }
-
-    /// The span keys of a registered `semanticSpan` (C2-H-075).
-    fn semantic_keys(&self) -> Option<crate::api::extensions::SemanticKeys> {
-        None
-    }
-
-    /// The quote glyphs of a registered `smartQuotes`.
-    fn quotes(&self) -> Option<&crate::resolve::plain::QuoteGlyphs> {
-        None
     }
 }
 
@@ -512,16 +478,15 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Some(rendered) => rendered?,
             None => hook.render(&serde_json::to_value(n).ok()?, block, depth, captioned)?,
         };
-        match rendered {
-            Ok(html) => {
-                match out {
-                    Some(out) => out.push_str(&html),
-                    None => self.line(depth, &html),
-                }
-                Some(true)
-            }
-            Err(()) => Some(false),
+        let Ok(hooked) = rendered else {
+            return Some(false);
+        };
+        let html = self.hooked_html(n, &hooked);
+        match out {
+            Some(out) => out.push_str(&html),
+            None => self.line(depth, &html),
         }
+        Some(true)
     }
 
     /// The source of the file `n` stands in, when the renderer holds it.

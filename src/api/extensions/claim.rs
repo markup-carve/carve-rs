@@ -149,15 +149,6 @@ impl Claimed {
         };
         serde_json::to_value(node).map_err(|e| Error::option("extensions", e.to_string()))
     }
-
-    /// The node of an extension JSON value; `None` for any other value.
-    pub(crate) fn of_value(value: Value) -> Option<Self> {
-        match serde_json::from_value(value).ok()? {
-            Node::BlockExtension(ext) => Some(Self::Block(*ext)),
-            Node::InlineExtension(ext) => Some(Self::Inline(*ext)),
-            _ => None,
-        }
-    }
 }
 
 /// Host code that turns a claim into an extension node, or declines it.
@@ -170,24 +161,6 @@ pub trait Claimer: Send + Sync {
     /// Any error; the core node stays and `extension-transform-failed` is
     /// reported.
     fn claim(&self, claim: &Claim<'_>) -> Result<Option<Claimed>, Error>;
-
-    /// The claim as tree JSON; engine claimers make it directly.
-    #[doc(hidden)]
-    fn claim_json(&self, claim: &Claim<'_>) -> Result<Option<Value>, Error> {
-        self.claim(claim)?.map(Claimed::into_value).transpose()
-    }
-
-    /// Whether the claimer is engine code whose nodes need no read-back.
-    #[doc(hidden)]
-    fn engine(&self) -> bool {
-        false
-    }
-
-    /// The typed form of an engine claimer, which claims in the arena.
-    #[doc(hidden)]
-    fn typed(&self) -> Option<&super::Typed> {
-        None
-    }
 }
 
 impl<F> Claimer for F
@@ -202,40 +175,95 @@ where
 /// A claimer of this crate's standard extensions, which builds tree JSON.
 pub(crate) struct Engine(pub(crate) fn(&Claim<'_>) -> Option<Value>);
 
-impl Claimer for Engine {
-    fn claim(&self, claim: &Claim<'_>) -> Result<Option<Claimed>, Error> {
-        Ok((self.0)(claim).and_then(Claimed::of_value))
-    }
-
-    fn claim_json(&self, claim: &Claim<'_>) -> Result<Option<Value>, Error> {
-        Ok((self.0)(claim))
-    }
-
-    fn engine(&self) -> bool {
-        true
-    }
-}
-
 /// An engine claimer with its typed form.
 pub(crate) struct TypedEngine(
     pub(crate) fn(&Claim<'_>) -> Option<Value>,
     pub(crate) super::Typed,
 );
 
-impl Claimer for TypedEngine {
-    fn claim(&self, claim: &Claim<'_>) -> Result<Option<Claimed>, Error> {
-        Ok((self.0)(claim).and_then(Claimed::of_value))
+/// The claimer of a matcher: host code, or an engine claimer, whose nodes
+/// need no read-back (C2-X-031).
+pub(crate) enum ClaimerSlot {
+    Host(Box<dyn Claimer>),
+    Engine(Engine),
+    Typed(TypedEngine),
+}
+
+impl ClaimerSlot {
+    /// The claim as tree JSON; engine claimers make it directly.
+    pub(crate) fn claim_json(&self, claim: &Claim<'_>) -> Result<Option<Value>, Error> {
+        match self {
+            Self::Host(host) => host.claim(claim)?.map(Claimed::into_value).transpose(),
+            Self::Engine(Engine(json)) | Self::Typed(TypedEngine(json, _)) => Ok(json(claim)),
+        }
     }
 
-    fn claim_json(&self, claim: &Claim<'_>) -> Result<Option<Value>, Error> {
-        Ok((self.0)(claim))
+    /// Whether the claimer is engine code whose nodes need no read-back.
+    pub(crate) const fn engine(&self) -> bool {
+        !matches!(self, Self::Host(_))
     }
 
-    fn engine(&self) -> bool {
-        true
+    /// The typed form of an engine claimer, which claims in the arena.
+    pub(crate) const fn typed(&self) -> Option<&super::Typed> {
+        match self {
+            Self::Typed(TypedEngine(_, typed)) => Some(typed),
+            _ => None,
+        }
+    }
+}
+
+/// A matcher: the source form and name it claims, and the extension its
+/// claims produce.
+#[non_exhaustive]
+pub struct Matcher {
+    pub(crate) extension: String,
+    pub(crate) form: Form,
+    pub(crate) name: String,
+    pub(crate) claimer: ClaimerSlot,
+}
+
+impl Matcher {
+    /// A matcher with its source form, name, and claimer.
+    #[must_use]
+    pub fn new(
+        extension: impl Into<String>,
+        form: Form,
+        name: impl Into<String>,
+        claimer: impl Claimer + 'static,
+    ) -> Self {
+        Self {
+            extension: extension.into(),
+            form,
+            name: name.into(),
+            claimer: ClaimerSlot::Host(Box::new(claimer)),
+        }
     }
 
-    fn typed(&self) -> Option<&super::Typed> {
-        Some(&self.1)
+    /// The qualified name of the extension the claim produces.
+    #[must_use]
+    pub fn extension(&self) -> &str {
+        &self.extension
+    }
+
+    /// The source form this matcher claims.
+    #[must_use]
+    pub const fn form(&self) -> Form {
+        self.form
+    }
+
+    /// The source name this matcher claims.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl std::fmt::Debug for Matcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Matcher")
+            .field("extension", &self.extension)
+            .field("form", &self.form)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
     }
 }

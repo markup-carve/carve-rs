@@ -5,7 +5,7 @@ use super::{Bundle, HostFields, SemanticKeys, declaration};
 use crate::api::Extension;
 
 /// Semantic keys from inside out; `q` wraps the existing elements (C2-X-066).
-pub const SEMANTIC_SPAN_KEYS: SemanticKeys = &[
+pub const SEMANTIC_SPAN_KEYS: SemanticKeys = SemanticKeys::new(&[
     ("abbr", Some("title")),
     ("time", Some("datetime")),
     ("samp", None),
@@ -14,13 +14,14 @@ pub const SEMANTIC_SPAN_KEYS: SemanticKeys = &[
     ("cite", None),
     ("dfn", Some("title")),
     ("q", None),
-];
+]);
 
 /// The `carve.semanticSpan` bundle.
 #[must_use]
 pub fn semantic_span() -> Bundle {
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration("carve.semanticSpan", &[]),
             renderers: Vec::new(),
             transform: None,

@@ -1,4 +1,4 @@
-//! PROVISIONAL: the standard `imgFence` matchers and their trusted SVG
+//! The standard `imgFence` matchers and their trusted SVG
 //! sanitizer (C2-X-059, C2-X-060).
 
 use crate::import::dom::{Dom, Id, Kind};

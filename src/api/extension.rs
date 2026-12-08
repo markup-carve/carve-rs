@@ -1,10 +1,9 @@
-//! PROVISIONAL: the extension host of `extensions.md` (C2-X). A host registers
-//! an [`Extension`]: its declaration, renderers per render channel (C2-X-052)
-//! and an optional document transform (C2-X-053). The engine has no standard
-//! extensions yet, so only host code registers. These types may change before
-//! 0.2 is final.
+//! The extension host of `extensions.md` (C2-X), frozen as of 0.2.1. A host
+//! registers an [`Extension`]: its declaration, a renderer per render channel
+//! (C2-X-052) and an optional document transform (C2-X-053).
 
 use super::{Entry, Error, Options, Tree};
+use crate::html::Hooked;
 use crate::options::Mode;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -57,27 +56,35 @@ impl Channel {
     }
 }
 
+mod harness;
+mod hook;
+mod output;
 mod render_context;
+pub(crate) use harness::{InsertTransform, SetLevelTransform, SetValueTransform};
+pub(crate) use output::is_void as is_void_element;
+pub use output::{Attribute, AttributeValue, Content, Element, MAX_OUTPUT_DEPTH, Output};
+pub(crate) use render_context::escape_attribute;
 pub use render_context::{RenderContext, RenderNodes};
 
-/// A host renderer of extension nodes (C2-X-033, C2-X-034): trusted code
-/// whose HTML is written unchanged.
+/// A host renderer of extension nodes (C2-X-033, C2-X-034).
 pub trait Renderer: Send + Sync {
-    /// Writes the HTML of one typed extension node.
+    /// The output of one typed extension node (C2-X-083), which the host
+    /// checks (C2-X-084) and writes (C2-X-085).
     ///
     /// # Errors
     ///
     /// Any error; the engine writes the fallback and reports
-    /// `extension-renderer-failed` (C2-X-050).
+    /// `extension-renderer-failed` (C2-X-050), as it does for output that
+    /// fails the check.
     fn render(
         &self,
         node: &super::ast::ArenaNode<'_>,
         cx: &RenderContext<'_>,
-    ) -> Result<String, Error>;
+    ) -> Result<Output, Error>;
 }
 
-/// Internal bridge for the standard renderers while their recipes use the
-/// interchange representation. Hosts implement [`Renderer`] with typed nodes.
+/// The standard renderers, engine code that writes its HTML through the
+/// interchange representation; registered with `trusted_raw`.
 pub(crate) trait JsonRenderer: Send + Sync {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error>;
 
@@ -95,13 +102,13 @@ impl<T: JsonRenderer> Renderer for T {
         &self,
         node: &super::ast::ArenaNode<'_>,
         cx: &RenderContext<'_>,
-    ) -> Result<String, Error> {
+    ) -> Result<Output, Error> {
         if let Some(result) = JsonRenderer::render_typed(self, node, cx) {
-            return result;
+            return result.map(Output::Raw);
         }
         let value = serde_json::to_value(node)
             .map_err(|error| Error::option("renderer", error.to_string()))?;
-        self.render_json(&value, cx)
+        self.render_json(&value, cx).map(Output::Raw)
     }
 }
 
@@ -113,30 +120,28 @@ pub trait DocumentTransform: Send + Sync {
     /// Any error; the engine keeps the input view and reports
     /// `extension-transform-failed` (C2-X-055).
     fn transform(&self, view: Tree) -> Result<Tree, Error>;
+}
 
+/// The engine's own transforms, which may also edit an owned or arena view
+/// in place.
+pub(crate) trait EngineTransform: DocumentTransform {
     /// Whether this transform can edit a resolved, owned render view without
-    /// a fallible host callback or an observable intermediate tree.
-    #[doc(hidden)]
+    /// a fallible callback or an observable intermediate tree.
     fn supports_owned(&self) -> bool {
         false
     }
 
-    /// The in-place form for engine transforms that opt in above. It must be
-    /// infallible and leave the tree valid.
-    #[doc(hidden)]
+    /// The in-place form; infallible, and it leaves the tree valid.
     fn transform_owned(&self, _view: &mut crate::ast::owned::Document) {}
 
     /// Whether this owned transform reads no resolution result (C2-A-135),
-    /// so it may run with the claims on the parsed tree in an arena, before
-    /// the one resolve of the render (carve-rs#4366).
-    #[doc(hidden)]
+    /// so it may run with the claims on the parsed tree in an arena
+    /// (carve-rs#4366).
     fn supports_parsed_arena(&self) -> bool {
         false
     }
 
-    /// The arena form for transforms that opt in above, with the same
-    /// result as [`DocumentTransform::transform_owned`].
-    #[doc(hidden)]
+    /// The arena form, with the result of [`EngineTransform::transform_owned`].
     fn transform_parsed_arena<'a>(
         &self,
         _doc: &mut crate::ast::Document<'a>,
@@ -145,15 +150,41 @@ pub trait DocumentTransform: Send + Sync {
     }
 }
 
-/// One registration: a declaration with its renderers and an optional transform.
+/// The transform slot of an engine registration.
+pub(crate) fn engine_transform(transform: Box<dyn EngineTransform>) -> TransformSlot {
+    TransformSlot::Engine(transform)
+}
+
+/// The transform of a registration: host code, or an engine transform.
+pub(crate) enum TransformSlot {
+    Host(Box<dyn DocumentTransform>),
+    Engine(Box<dyn EngineTransform>),
+}
+
+impl TransformSlot {
+    fn transform(&self, view: Tree) -> Result<Tree, Error> {
+        match self {
+            Self::Host(t) => t.transform(view),
+            Self::Engine(t) => t.transform(view),
+        }
+    }
+
+    fn engine(&self) -> Option<&dyn EngineTransform> {
+        match self {
+            Self::Host(_) => None,
+            Self::Engine(t) => Some(&**t),
+        }
+    }
+}
+
+/// One registration: a declaration with its renderers and an optional
+/// transform.
 #[non_exhaustive]
 pub struct Extension {
-    /// The extension declaration.
-    pub declaration: ExtensionDeclaration,
-    /// Renderers registered for this extension.
-    pub renderers: Vec<(Channel, Box<dyn Renderer>)>,
-    /// An optional document transform.
-    pub transform: Option<Box<dyn DocumentTransform>>,
+    pub(crate) declaration: ExtensionDeclaration,
+    pub(crate) renderers: Vec<(Channel, Box<dyn Renderer>)>,
+    pub(crate) transform: Option<TransformSlot>,
+    pub(crate) trusted_raw: bool,
 }
 
 impl Extension {
@@ -164,7 +195,56 @@ impl Extension {
             declaration,
             renderers: Vec::new(),
             transform: None,
+            trusted_raw: false,
         }
+    }
+
+    /// Adds the renderer of a channel; a second one for the same channel
+    /// fails at registration.
+    #[must_use]
+    pub fn with_renderer(mut self, channel: Channel, renderer: impl Renderer + 'static) -> Self {
+        self.renderers.push((channel, Box::new(renderer)));
+        self
+    }
+
+    /// Sets the document transform.
+    #[must_use]
+    pub fn with_transform(mut self, transform: impl DocumentTransform + 'static) -> Self {
+        self.transform = Some(TransformSlot::Host(Box::new(transform)));
+        self
+    }
+
+    /// C2-X-086: whether the host writes the [`Output::Raw`] nodes of this
+    /// extension's renderers unchanged. False by default, and raw output
+    /// then fails the check.
+    #[must_use]
+    pub const fn with_trusted_raw(mut self, trusted: bool) -> Self {
+        self.trusted_raw = trusted;
+        self
+    }
+
+    /// The declaration.
+    #[must_use]
+    pub const fn declaration(&self) -> &ExtensionDeclaration {
+        &self.declaration
+    }
+
+    /// Whether a renderer is registered for `channel`.
+    #[must_use]
+    pub fn renders(&self, channel: Channel) -> bool {
+        self.renderers.iter().any(|(c, _)| *c == channel)
+    }
+
+    /// Whether the extension has a document transform.
+    #[must_use]
+    pub const fn has_transform(&self) -> bool {
+        self.transform.is_some()
+    }
+
+    /// Whether raw output of its renderers is written (C2-X-086).
+    #[must_use]
+    pub const fn trusted_raw(&self) -> bool {
+        self.trusted_raw
     }
 }
 
@@ -174,6 +254,7 @@ impl std::fmt::Debug for Extension {
             .field("declaration", &self.declaration)
             .field("renderers", &self.renderers.len())
             .field("transform", &self.transform.is_some())
+            .field("trusted_raw", &self.trusted_raw)
             .finish()
     }
 }
@@ -275,14 +356,22 @@ impl Registry {
                 .list
                 .iter()
                 .filter_map(|e| e.transform.as_ref())
-                .all(|transform| transform.supports_owned())
+                .all(|transform| {
+                    transform
+                        .engine()
+                        .is_some_and(EngineTransform::supports_owned)
+                })
     }
 
     pub(crate) fn parsed_arena_transforms_only(&self) -> bool {
         self.list
             .iter()
             .filter_map(|e| e.transform.as_ref())
-            .all(|transform| transform.supports_parsed_arena())
+            .all(|transform| {
+                transform
+                    .engine()
+                    .is_some_and(EngineTransform::supports_parsed_arena)
+            })
     }
 
     pub(crate) fn transform_parsed_arena<'a>(
@@ -290,13 +379,21 @@ impl Registry {
         doc: &mut crate::ast::Document<'a>,
         arena: &'a crate::Arena,
     ) {
-        for transform in self.list.iter().filter_map(|e| e.transform.as_ref()) {
+        for transform in self
+            .list
+            .iter()
+            .filter_map(|e| e.transform.as_ref()?.engine())
+        {
             transform.transform_parsed_arena(doc, arena);
         }
     }
 
     pub(crate) fn transform_owned(&self, view: &mut crate::ast::owned::Document) {
-        for transform in self.list.iter().filter_map(|e| e.transform.as_ref()) {
+        for transform in self
+            .list
+            .iter()
+            .filter_map(|e| e.transform.as_ref()?.engine())
+        {
             transform.transform_owned(view);
         }
     }
@@ -517,6 +614,14 @@ impl<'a> Host<'a> {
         children: &[crate::ast::owned::Node],
         depth: Option<usize>,
     ) -> String {
+        self.render_parts(children, depth).html
+    }
+
+    fn render_parts(
+        &self,
+        children: &[crate::ast::owned::Node],
+        depth: Option<usize>,
+    ) -> crate::html::TreeParts {
         let arena = crate::Arena::new();
         let mut doc = crate::ast::Document {
             ast_version: "3.0",
@@ -537,266 +642,79 @@ impl<'a> Host<'a> {
             depth,
             None,
         )
-        .html
     }
 }
 
 impl Host<'_> {
-    /// The renderer of the selected channel for an extension node.
-    fn renderer(&self, name: &str, version: Option<&str>) -> Option<&dyn Renderer> {
+    /// The renderer of the selected channel for an extension node, with its
+    /// registration's `trusted_raw`.
+    fn renderer(&self, name: &str, version: Option<&str>) -> Option<(&dyn Renderer, bool)> {
         let channel = Channel::of(self.opts.mode);
         self.registry
             .list
             .iter()
             .filter(|e| e.declaration.name == name)
             .filter(|e| version.is_none_or(|v| v == e.declaration.version))
-            .find_map(|e| e.renderers.iter().find(|(c, _)| *c == channel))
-            .map(|(_, r)| &**r)
-    }
-}
-
-impl crate::html::ExtensionHook for Host<'_> {
-    fn semantic_keys(&self) -> Option<super::extensions::SemanticKeys> {
-        self.fields.semantic_keys
+            .find_map(|e| {
+                e.renderers
+                    .iter()
+                    .find(|(c, _)| *c == channel)
+                    .map(|(_, r)| (&**r, e.trusted_raw))
+            })
     }
 
-    fn quotes(&self) -> Option<&crate::resolve::plain::QuoteGlyphs> {
-        self.quotes.as_ref()
-    }
-
-    fn render(
-        &self,
-        node: &Value,
-        block: bool,
-        depth: usize,
-        captioned: bool,
-    ) -> Option<Result<String, ()>> {
-        let name = node.get("name").and_then(Value::as_str)?;
-        let version = node.get("version").and_then(Value::as_str);
-        if name == "carve.tabs" && self.standard.tabs_renderer && version == Some("1") {
-            let cx = RenderContext {
-                host: self,
-                block,
-                depth,
-                captioned,
-            };
-            let group = || {
-                let count = node
-                    .pointer("/slots/tabs")
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
-                self.next_tabs_id(count, self.standard.tabs_aria)
-            };
-            return Some(
-                super::standard::render_tabs(node, &cx, &group, self.standard.tabs_aria).map_err(
-                    |_| {
-                        self.failed.borrow_mut().push(name.to_string());
-                    },
-                ),
-            );
-        }
-        if self.standard.renders(name) && version == Some("1") {
-            let cx = RenderContext {
-                host: self,
-                block,
-                depth,
-                captioned,
-            };
-            return Some(
-                super::img_fence::render(node, &|n| cx.attributes_on(n, "img")).ok_or_else(|| {
-                    self.failed.borrow_mut().push(name.to_string());
-                }),
-            );
-        }
-        // Captioned extensions arrive here as the inner, caption-free JSON
-        // node prepared by the HTML renderer. Convert that view once so host
-        // callbacks still receive the same typed node as ordinary blocks.
-        let renderer = self.renderer(name, version)?;
-        let owned: crate::ast::owned::Node = serde_json::from_value(node.clone()).ok()?;
-        let arena = crate::Arena::new();
-        let typed = owned.in_arena(&arena);
-        let cx = RenderContext {
+    const fn context(&self, block: bool, depth: usize, captioned: bool) -> RenderContext<'_> {
+        RenderContext {
             host: self,
             block,
             depth,
             captioned,
-        };
-        Some(
-            renderer
-                .render(&typed, &cx)
-                .map(|html| {
-                    if self.escape_opaque {
-                        crate::html::esc::text_str(&html)
-                    } else {
-                        html
-                    }
-                })
-                .map_err(|_| {
-                    self.failed.borrow_mut().push(name.to_string());
-                }),
-        )
+        }
     }
 
-    fn render_node(
+    /// C2-X-050, C2-X-084: a renderer's output that passes the check; a
+    /// failed renderer or check is recorded and the fallback follows.
+    fn checked(
         &self,
-        node: &crate::ast::Node<'_>,
-        block: bool,
-        depth: usize,
-        captioned: bool,
-    ) -> Option<Option<Result<String, ()>>> {
-        let (name, version) = match node {
-            crate::ast::Node::BlockExtension(e) => (e.name, Some(e.version)),
-            crate::ast::Node::InlineExtension(e) => (e.name, e.version),
-            _ => return None,
-        };
-        let standard =
-            (name == "carve.tabs" && self.standard.tabs_renderer) || self.standard.renders(name);
-        if standard && version == Some("1") {
-            return None;
-        }
-        let Some(renderer) = self.renderer(name, version) else {
-            return Some(None);
-        };
-        let cx = RenderContext {
-            host: self,
-            block,
-            depth,
-            captioned,
-        };
-        let rendered = renderer.render(node, &cx);
-        Some(Some(
-            rendered
-                .map(|html| {
-                    if self.escape_opaque {
-                        crate::html::esc::text_str(&html)
-                    } else {
-                        html
-                    }
-                })
-                .map_err(|_| {
-                    self.failed.borrow_mut().push(name.to_string());
-                }),
-        ))
-    }
-}
-
-/// A transform with no host code: inserts `node` after the node at the JSON
-/// pointer `after` (the `documentTransforms` form of the conformance host).
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub struct InsertTransform {
-    /// The source position after which the value is inserted.
-    pub after: String,
-    /// The tree node inserted by this edit.
-    pub node: Value,
-}
-
-impl InsertTransform {
-    /// Insert a tree node after the node at `after`.
-    #[must_use]
-    pub fn new(after: impl Into<String>, node: Value) -> Self {
-        Self {
-            after: after.into(),
-            node,
+        name: &str,
+        rendered: Result<Output, Error>,
+        trusted_raw: bool,
+    ) -> Result<Output, ()> {
+        match rendered {
+            Ok(output) if output::check(&output, trusted_raw).is_ok() => Ok(output),
+            _ => {
+                self.failed.borrow_mut().push(name.to_string());
+                Err(())
+            }
         }
     }
-}
 
-impl DocumentTransform for InsertTransform {
-    fn transform(&self, view: Tree) -> Result<Tree, Error> {
-        let mut value: Value = crate::api::deep_json(&super::encode_tree(&view))
-            .map_err(|e| Error::option("documentTransforms", e.to_string()))?;
-        let missing = || Error::option("documentTransforms", format!("no node at {}", self.after));
-        let (parent, index) = self.after.rsplit_once('/').ok_or_else(missing)?;
-        let index: usize = index.parse().map_err(|_| missing())?;
-        let list = value
-            .pointer_mut(parent)
-            .and_then(Value::as_array_mut)
-            .filter(|l| index < l.len())
-            .ok_or_else(missing)?;
-        list.insert(index + 1, self.node.clone());
-        let mut next = Tree::from_value(&value)?;
-        next.set_file(view.top.clone());
-        Ok(next)
-    }
-}
-
-/// A conformance host action that sets the `value` of the node at `after`.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub struct SetValueTransform {
-    /// The source position after which the value is inserted.
-    pub after: String,
-    /// The value inserted by this edit.
-    pub value: String,
-}
-
-impl SetValueTransform {
-    /// Replace the value of the node at `after`.
-    #[must_use]
-    pub fn new(after: impl Into<String>, value: impl Into<String>) -> Self {
-        Self {
-            after: after.into(),
-            value: value.into(),
+    /// C2-H-222: in an old-only diff region a raw node is written as text.
+    const fn hooked(&self, output: Output) -> Hooked {
+        Hooked {
+            output,
+            raw_as_text: self.escape_opaque,
         }
     }
-}
 
-impl DocumentTransform for SetValueTransform {
-    fn transform(&self, view: Tree) -> Result<Tree, Error> {
-        let mut value: Value = crate::api::deep_json(&super::encode_tree(&view))
-            .map_err(|e| Error::option("documentTransforms", e.to_string()))?;
-        let node = value
-            .pointer_mut(&self.after)
-            .filter(|n| n.get("value").is_some())
-            .ok_or_else(|| {
-                Error::option("documentTransforms", format!("no value at {}", self.after))
-            })?;
-        node["value"] = Value::from(self.value.clone());
-        let mut next = Tree::from_value(&value)?;
-        next.set_file(view.top.clone());
-        Ok(next)
-    }
-}
-
-/// A conformance host action that sets a heading's level after the core shift.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub struct SetLevelTransform {
-    /// The source position after which the value is inserted.
-    pub after: String,
-    /// The heading level used by this edit.
-    pub level: i64,
-}
-
-impl SetLevelTransform {
-    /// Replace the level of the heading at `after`.
-    #[must_use]
-    pub fn new(after: impl Into<String>, level: i64) -> Self {
-        Self {
-            after: after.into(),
-            level,
+    /// The core render of the nodes of a content output node (C2-X-083).
+    fn content(&self, content: &Content) -> crate::html::TreeParts {
+        if content.block {
+            return self.render_parts(&content.nodes, content.depth);
         }
-    }
-}
-
-impl DocumentTransform for SetLevelTransform {
-    fn transform(&self, view: Tree) -> Result<Tree, Error> {
-        let mut value: Value = crate::api::deep_json(&super::encode_tree(&view))
-            .map_err(|e| Error::option("documentTransforms", e.to_string()))?;
-        let missing = || {
-            Error::option(
-                "documentTransforms",
-                format!("no heading at {}", self.after),
-            )
-        };
-        let heading = value.pointer_mut(&self.after).ok_or_else(missing)?;
-        if heading.get("type").and_then(Value::as_str) != Some("heading") {
-            return Err(missing());
+        let paragraph =
+            crate::ast::owned::Node::Paragraph(Box::new(crate::ast::owned::Paragraph {
+                children: content.nodes.iter().cloned().collect(),
+                ..Default::default()
+            }));
+        let mut parts = self.render_parts(&[paragraph], None);
+        if let Some(inner) = parts
+            .html
+            .strip_prefix("<p>")
+            .and_then(|h| h.strip_suffix("</p>"))
+        {
+            parts.html = inner.to_string();
         }
-        heading["level"] = Value::from(self.level);
-        let mut next = Tree::from_value(&value)?;
-        next.set_file(view.top.clone());
-        Ok(next)
+        parts
     }
 }

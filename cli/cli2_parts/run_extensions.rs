@@ -171,8 +171,9 @@ fn register_standard_extensions(
                     bundle.without_renderers()
                 })
             }
-            ("carve.tabs", Some(mode)) if render => host.enable_standard_tabs_renderer(mode),
-            ("carve.cite", Some(mode)) if render => host.enable_standard_cite_renderer(mode),
+            ("carve.tabs" | "carve.cite", Some(mode)) if render => {
+                host.enable_standard(name, standard_mode(name, mode)?)
+            }
             ("carve.smartQuotes", _) => {
                 let mut quote_options = api::extensions::SmartQuotesOptions::default();
                 quote_options.locale = setting("locale")
@@ -182,13 +183,32 @@ fn register_standard_extensions(
             }
             // An extension with no standard renderer (C2-X-058) keeps its fallback.
             _ if render => host
-                .enable_standard(name, true)
-                .or_else(|_| host.enable_standard(name, false)),
-            _ => host.enable_standard(name, false),
+                .enable_standard(name, api::StandardOptions::new().with_renderer(true))
+                .or_else(|_| host.enable_standard(name, api::StandardOptions::new())),
+            _ => host.enable_standard(name, api::StandardOptions::new()),
         };
         enabled.map_err(|e| usage(format!("{name}: {e}")))?;
     }
     Ok(host)
+}
+
+/// The standard renderer of `carve.tabs` or `carve.cite` with its host mode.
+fn standard_mode(name: &str, mode: &str) -> Result<api::StandardOptions, i32> {
+    let options = api::StandardOptions::new().with_renderer(true);
+    if name == "carve.tabs" {
+        return api::extensions::TabsMode::from_name(mode)
+            .map(|mode| options.with_tabs_mode(mode))
+            .ok_or_else(|| {
+                usage(format!("{name}: option mode: tabs renderer mode must be css or aria"))
+            });
+    }
+    api::extensions::CitationMode::from_name(mode)
+        .map(|mode| options.with_citation_mode(mode))
+        .ok_or_else(|| {
+            usage(format!(
+                "{name}: option mode: citations mode must be numbered or author-date"
+            ))
+        })
 }
 
 fn skip_standard_extension(rows: &[Value], name: &str) -> bool {

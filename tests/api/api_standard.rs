@@ -289,7 +289,8 @@ fn format_parses_with_the_enabled_tabs_matcher() {
         &plain.format_with_diagnostics(TABS, &with_option).unwrap(),
     );
     let mut host = api::Carve::new();
-    host.enable_standard("carve.tabs", false).unwrap();
+    host.enable_standard("carve.tabs", carve::api::StandardOptions::new())
+        .unwrap();
     assert_clean(
         "enable_standard",
         &host
@@ -313,9 +314,15 @@ fn format_parses_with_the_enabled_tabs_matcher() {
 fn tabs_renderer_host_mode() {
     let source = ":::: tabs\n::: tab \"A\"\na\n:::\n::::\n";
     let mut host = api::Carve::new();
-    host.enable_standard_tabs_renderer("aria").unwrap();
+    host.enable_standard(
+        "carve.tabs",
+        api::StandardOptions::new()
+            .with_renderer(true)
+            .with_tabs_mode(api::extensions::TabsMode::Aria),
+    )
+    .unwrap();
     let html = host.render(source, &api::Options::default()).unwrap();
     assert!(html.contains("role=\"tablist\""), "{html}");
     assert!(html.contains("role=\"tabpanel\""), "{html}");
-    assert!(host.enable_standard_tabs_renderer("other").is_err());
+    assert_eq!(api::extensions::TabsMode::from_name("other"), None);
 }

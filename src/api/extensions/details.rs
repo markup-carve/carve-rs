@@ -102,7 +102,7 @@ fn summary(node: &Value, label: &str, cx: &RenderContext<'_>) -> Result<String, 
         String::new()
     };
     Ok(if text.is_empty() {
-        cx.escape(label)
+        crate::html::esc::text_str(label)
     } else {
         text
     })
@@ -151,6 +151,7 @@ impl JsonRenderer for Details {
 pub fn details() -> Bundle {
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration("carve.details", &["title", "body"]),
             renderers: vec![
                 (Channel::Interactive, Box::new(Details)),
@@ -163,7 +164,7 @@ pub fn details() -> Bundle {
             extension: "carve.details".into(),
             form: Form::Div,
             name: "details".into(),
-            claimer: Box::new(Engine(claim_details)),
+            claimer: super::ClaimerSlot::Engine(Engine(claim_details)),
         }],
     }
 }
@@ -219,6 +220,7 @@ pub fn spoiler() -> Bundle {
     Bundle {
         extensions: vec![
             Extension {
+                trusted_raw: true,
                 declaration: declaration("carve.spoiler", &[]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(SpoilerInline(false))),
@@ -227,6 +229,7 @@ pub fn spoiler() -> Bundle {
                 transform: None,
             },
             Extension {
+                trusted_raw: true,
                 declaration: declaration("carve.spoilerBlock", &["title", "body"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(SpoilerBlock(false))),
@@ -241,13 +244,13 @@ pub fn spoiler() -> Bundle {
                 extension: "carve.spoiler".into(),
                 form: Form::Inline,
                 name: "spoiler".into(),
-                claimer: Box::new(Engine(claim_spoiler)),
+                claimer: super::ClaimerSlot::Engine(Engine(claim_spoiler)),
             },
             Matcher {
                 extension: "carve.spoilerBlock".into(),
                 form: Form::Div,
                 name: "spoiler".into(),
-                claimer: Box::new(Engine(claim_spoiler_block)),
+                claimer: super::ClaimerSlot::Engine(Engine(claim_spoiler_block)),
             },
         ],
     }

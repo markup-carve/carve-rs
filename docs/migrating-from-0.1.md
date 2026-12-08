@@ -236,9 +236,9 @@ Err(Error::Patch { reason: PatchErrorReason::MissingMember, .. }) => ...
 | `migration_raw_heading_ids`, `fragment_fixup_diagnostic` | gone: the import decides these itself and reports them in `Imported::diagnostics` |
 | `MigrationReport`, `MigrationDiagnostic`, `MigrationConfidence`, `MigrationFidelity`, `ImportConfidence`, `ImportFidelity`, `conversion_diagnostics`, `ConversionDiagnostic`, `ConversionDiagnosticCode`, `ConversionDiagnostics`, `ConversionPos`, `to_conversion_diagnostics_json`, `DEFAULT_MAX_CONVERSION_DIAGNOSTICS` | `Imported::diagnostics` and `suppressed_diagnostics`; the directory run writes `migration-report.json` |
 | `bbcode_migrate`, `BbcodeImportError`, `BBCODE_MAX_INPUT_LENGTH` | `api::import_document` with `ImportOptions::from = ImportFormat::Bbcode` returns a typed 2.0 tree, canonical source and a loss record. `carve import --from bbcode` uses the same path. The 262,144-byte input limit remains. There is no separate source-only converter. |
-| `CarveExtension`, `BeforeRenderContext`, `BlockMatch`, `InlineMatch`, `MatcherContext`, `StaticRenderers` | `api::Extension`, `ExtensionDeclaration`, `Renderer`, `RenderContext` and `DocumentTransform`, registered with `Carve::register_extension` (provisional) |
+| `CarveExtension`, `BeforeRenderContext`, `BlockMatch`, `InlineMatch`, `MatcherContext`, `StaticRenderers` | `api::Extension`, `ExtensionDeclaration`, `Renderer`, `RenderContext` and `DocumentTransform`, registered with `Carve::register_extension` |
 | `Autolink`, `Citations`, `CodeCallouts`, `CodeGroup`, `ColorSwatch`, `ExternalLinks`, `FencedRender`, `Glossary`, `HeadingNumbers`, `HeadingPermalinks`, `HeadingReference`, `Index`, `ListTable`, `MathBlock`, `SmartQuotes`, `Spoiler`, `TableOfContents`, `TocPlacement`, `TabNormalize`, `Wikilinks` | the factories of `api::extensions`: `autolink`, `citations`, `code_callouts`, `code_group`, `color_swatch`, `external_links`, `fenced_render`, `glossary`, `heading_numbers`, `heading_permalinks`, `heading_reference`, `index`, `list_table`, `math_block`, `smart_quotes`, `spoiler`, `table_of_contents`, `toc_placement`, `tab_normalize`, `wikilinks` |
-| `Tabs`, `TabsMode`, `TabsOptions`, `ImgFence` | the standard extensions `carve.tabs` and `carve.imgFence.img`, enabled with `Carve::enable_standard`; `Carve::enable_standard_tabs_renderer` takes the tabs mode |
+| `Tabs`, `TabsMode`, `TabsOptions`, `ImgFence` | the standard extensions `carve.tabs` and `carve.imgFence.img`, enabled with `Carve::enable_standard`; `StandardOptions::with_tabs_mode` takes the tabs mode |
 | `HeadingLevelShift`, `HeadingLevelShiftOptions` | `Options::heading_shift` |
 | `CslEntry`, `CslName`, `CslDate` | `CitationsOptions::bibliography`, a list of CSL-JSON values |
 | `SocialLinkKind`, `SocialLinkResolver`, `SocialLinkResolverInput` | `api::Social` and `Options::social_resolvers` (`SocialResolvers`, `SocialRequest`) |
@@ -581,6 +581,45 @@ let exported: Exported = export::export_to(Target::Ansi, &tree, &options)?;
 let suppressed = exported.suppressed_diagnostics;
 let writer = ExportWriter::new(Target::Plain);
 ```
+
+## Extension host in 0.2.1
+
+0.2.1 freezes the extension host (carve#7839, carve-rs#5625). A renderer returns structured output that the host checks and writes; it no longer returns an HTML string (C2-X-083 to C2-X-086).
+
+| 0.2.0 | 0.2.1 |
+|---|---|
+| `Renderer::render` returns `Result<String, Error>` | returns `Result<Output, Error>`: `Element`, `Output::text`, `Output::fragment`, `Content`, `Output::raw` |
+| `RenderContext::escape`, `escape_attribute`, `attribute` | gone: the host escapes and maps `idPrefix` |
+| `RenderContext::render_blocks`, `render_inlines` | `blocks`, `blocks_at`, `inlines`, which return `Output::Content` |
+| `RenderContext::attributes` returns ` id="..."` text | returns `Vec<Attribute>` pairs |
+| `RenderContext::slot` | gone: decode `BlockExtension::slots` of the node |
+| `RenderContext::options`, `label`, `block`, `captioned` fields | `labels`, `profile`, `url_policy`, `mode`, `source_lines`, `block_depth`, `captioned()` |
+| `Extension { renderers, transform, .. }` fields | `Extension::new(..).with_renderer(channel, r).with_transform(t)`, `declaration()` |
+| raw HTML from any renderer | `Output::raw` only with `Extension::with_trusted_raw(true)` |
+| `DocumentTransform` hidden `supports_*` and `transform_*` methods | `transform` only |
+| `extension::InsertTransform`, `SetValueTransform`, `SetLevelTransform` | gone from the library; the JSON `host.documentTransforms` form stays |
+| `Matcher` public fields, `Claimer` hidden methods | `Matcher::new(.., claimer)` with `extension()`, `form()`, `name()`; `Claimer::claim` only |
+| `HostFields::semantic_keys: Option<&'static [..]>` | `Option<SemanticKeys>`, built with `SemanticKeys::new` |
+| `Carve::enable_standard(name, bool)` | `Carve::enable_standard(name, StandardOptions)`, or `true` / `false` for the renderer flag alone |
+| `Carve::enable_standard_tabs_renderer("aria")` | `StandardOptions::new().with_renderer(true).with_tabs_mode(TabsMode::Aria)` |
+| `Carve::enable_standard_cite_renderer("author-date")` | `StandardOptions::new().with_renderer(true).with_citation_mode(CitationMode::AuthorDate)` |
+
+```rust
+// Before:
+// fn render(&self, node: &ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<String, Error> {
+//     Ok(format!("<span class=\"badge\"{}>{}</span>", cx.attributes(node), cx.escape("New")))
+// }
+// After:
+// fn render(&self, node: &ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<Output, Error> {
+//     Ok(Element::new("span")
+//         .with_attribute("class", "badge")
+//         .with_attributes(cx.attributes(node))
+//         .with_child(Output::text("New"))
+//         .into())
+// }
+```
+
+The standard renderers write the same HTML as in 0.2.0.
 
 ## Results that change in the 0.2 patch series
 

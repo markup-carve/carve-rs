@@ -163,13 +163,16 @@ impl JsonRenderer for Link {
         let at = after_id_and_class(&written);
         written.insert_str(
             at,
-            &format!(r#" data-wikilink="{}""#, cx.escape_attribute(&page)),
+            &format!(
+                r#" data-wikilink="{}""#,
+                crate::api::extension::escape_attribute(&page)
+            ),
         );
         Ok(format!(
             r#"<a href="{}"{}>{}</a>"#,
             cx.attribute("href", &href, Some("a")),
             written,
-            cx.escape(&shown)
+            crate::html::esc::text_str(&shown)
         ))
     }
 }
@@ -196,6 +199,7 @@ pub fn wikilinks(options: WikilinksOptions) -> Bundle {
     };
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration("carve.wiki", &[]),
             renderers: vec![(Channel::Interactive, link()), (Channel::BuildTime, link())],
             transform: None,
@@ -205,7 +209,7 @@ pub fn wikilinks(options: WikilinksOptions) -> Bundle {
             extension: "carve.wiki".into(),
             form: Form::Inline,
             name: "wiki".into(),
-            claimer: Box::new(Engine(claim)),
+            claimer: super::ClaimerSlot::Engine(Engine(claim)),
         }],
     }
 }

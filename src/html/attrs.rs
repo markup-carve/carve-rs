@@ -72,7 +72,7 @@ pub struct El<'a> {
     /// Keys left out, beside the reserved ones.
     pub skip_keys: &'static [&'static str],
     /// Semantic span keys match only the authored lower-case spelling (C2-H-075).
-    pub skip_semantic_keys: crate::api::extensions::SemanticKeys,
+    pub skip_semantic_keys: crate::api::extensions::KeyList,
     /// Keys written under another name, in place; an authored key of that
     /// name wins and the renamed one is dropped (C2-H-210).
     pub rename: &'static [(&'static str, &'static str)],

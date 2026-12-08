@@ -99,6 +99,7 @@ pub fn smart_quotes(options: &SmartQuotesOptions) -> Bundle {
     };
     Bundle {
         extensions: vec![Extension {
+            trusted_raw: true,
             declaration: declaration("carve.smartQuotes", &[]),
             renderers: Vec::new(),
             transform: None,

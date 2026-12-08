@@ -51,7 +51,7 @@ fn span_value(s: &ast::Span<'_>, key: &str, exact: bool) -> Option<String> {
 }
 
 /// The C2-H-075 span keys from inside out, with the attribute each value fills.
-pub(crate) const CORE_SEMANTIC_KEYS: crate::api::extensions::SemanticKeys = &[
+pub(crate) const CORE_SEMANTIC_KEYS: crate::api::extensions::KeyList = &[
     ("abbr", Some("title")),
     ("time", Some("datetime")),
     ("kbd", None),

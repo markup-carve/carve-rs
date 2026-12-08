@@ -252,9 +252,9 @@ impl<'a> Records<'a> {
     }
 
     /// C2-H-075 keys with those a registered `semanticSpan` adds.
-    fn semantic_keys(&self) -> crate::api::extensions::SemanticKeys {
+    fn semantic_keys(&self) -> crate::api::extensions::KeyList {
         if self.extensions.iter().any(|e| e == "carve.semanticSpan") {
-            crate::api::extensions::SEMANTIC_SPAN_KEYS
+            crate::api::extensions::SEMANTIC_SPAN_KEYS.keys()
         } else {
             crate::html::CORE_SEMANTIC_KEYS
         }
