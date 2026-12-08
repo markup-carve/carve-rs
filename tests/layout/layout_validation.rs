@@ -47,13 +47,12 @@ fn rejects_duplicate_paths_unpaired_fences_and_unknown_facts() {
 
 #[test]
 fn ignores_facts_the_node_type_does_not_define() {
-    let record = |nodes: Value| {
-        json!({"version":2,"encoding":"utf-8","source":"a","lineEndings":"none","bom":false,"nodes":nodes})
-    };
+    let record = |nodes: Value| json!({"version":2,"encoding":"utf-8","source":"a","lineEndings":"none","bom":false,"nodes":nodes});
     let unpaired_on_paragraph =
         record(json!([{"path":"/children/0","startByte":0,"endByte":1,"openerRaw":"```"}]));
     assert_eq!(write("a", unpaired_on_paragraph).unwrap(), "a\n");
-    let wraps_past_cell_on_paragraph = record(json!([{"path":"/children/0","startByte":0,"endByte":1,
+    let wraps_past_cell_on_paragraph =
+        record(json!([{"path":"/children/0","startByte":0,"endByte":1,
         "wraps":[{"line":1,"path":"/children/0/children/0","offset":9}]}]));
     assert_eq!(write("a", wraps_past_cell_on_paragraph).unwrap(), "a\n");
     // The schema still holds on an entry that names no node.

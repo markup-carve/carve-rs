@@ -3,7 +3,9 @@
 #![allow(clippy::indexing_slicing)]
 
 mod validate;
-pub(super) use validate::{accepts_fact, document_order, pair_raw_spelling, validate, validate_for_tree};
+pub(super) use validate::{
+    accepts_fact, document_order, pair_raw_spelling, validate, validate_for_tree,
+};
 
 use super::{Error, Input, Tree};
 use crate::block::events::{Event, LeafKind};

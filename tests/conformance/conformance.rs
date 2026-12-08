@@ -497,7 +497,9 @@ fn c2_t_005_tree_clause_cases() {
             let ok = match &result {
                 Err(e) if e.reason == carve::api::TreeErrorReason::JsonSyntax => {
                     path.is_none_or(|p| p == e.path)
-                        && want["reason"].as_str().is_none_or(|r| r == e.reason.as_str())
+                        && want["reason"]
+                            .as_str()
+                            .is_none_or(|r| r == e.reason.as_str())
                 }
                 Err(carve::reader::TreeError { path: got, .. }) => path.is_none_or(|p| {
                     got == p

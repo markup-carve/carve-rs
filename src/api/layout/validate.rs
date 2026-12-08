@@ -382,7 +382,9 @@ pub(crate) fn validate_for_tree(
     value: &Value,
     kind_at: impl Fn(&str) -> Option<NodeKind>,
 ) -> Result<(), Error> {
-    read(value, &|path| kind_at(path).map_or(Defines::NONE, Defines::of))
+    read(value, &|path| {
+        kind_at(path).map_or(Defines::NONE, Defines::of)
+    })
 }
 
 fn read(value: &Value, defines: &impl Fn(&str) -> Defines) -> Result<(), Error> {
