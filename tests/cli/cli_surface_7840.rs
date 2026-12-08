@@ -182,3 +182,14 @@ fn short_forms_come_from_the_catalog() {
     assert_eq!(status, 2);
     assert!(stderr.starts_with("carve[usage]: "), "{stderr}");
 }
+
+#[test]
+fn help_and_version_have_no_negative_form() {
+    for command in ["render", "fmt", "migrate-ast"] {
+        for flag in ["--no-help", "--no-version"] {
+            let (status, stdout, stderr) = run(&[command, flag], "a\n");
+            assert_eq!((status, stdout.as_str()), (2, ""), "{command} {flag}");
+            assert!(stderr.starts_with("carve[usage]: "), "{command} {flag}: {stderr}");
+        }
+    }
+}

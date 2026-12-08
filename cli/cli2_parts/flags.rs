@@ -124,6 +124,10 @@ fn read_flag(
         .map_or((name, false), |base| (base, true));
     let row = find_flag(rows, &parsed.command, name, base)?;
     let kind = row["kind"].as_str().unwrap_or("");
+    // C2-T-007: --help and --version have no --no- form.
+    if negative && matches!(base, "help" | "version") {
+        return Err(format!("unknown flag --{name} for {}", parsed.command));
+    }
     if kind == "switch" {
         if glued.is_some() {
             return Err(format!("--{name} takes no value"));
