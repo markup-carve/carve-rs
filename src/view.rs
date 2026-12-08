@@ -9,6 +9,9 @@ use crate::ast::{
 use crate::shared_value::Value as Imp;
 use serde_json::Value;
 
+mod values;
+use values::{attrs_field, pos_field};
+
 /// `value[key]`. A node object holds a few keys, which a scan finds faster
 /// than the map's ordered search; `type` sorts near the end.
 pub(crate) fn json_field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
@@ -237,17 +240,6 @@ impl<'a> V<'a> {
         }
     }
 
-    fn extension_addr(self) -> usize {
-        match self {
-            Self::Slots(items) => items.as_ptr().addr(),
-            Self::Payload(items) => items.as_ptr().addr(),
-            Self::Source(source) => std::ptr::from_ref(source).addr(),
-            Self::PayloadEntry(entry) => std::ptr::from_ref(entry).addr(),
-            Self::Map(map) => std::ptr::from_ref(map).addr(),
-            _ => 0,
-        }
-    }
-
     /// `serde_json` writes a non-finite float as `null`.
     pub(crate) const fn num(value: f64) -> Self {
         if value.is_finite() {
@@ -341,23 +333,7 @@ impl<'a> V<'a> {
                 none,
                 none,
             ],
-            Self::Source(source) => [
-                ("body", Some(Self::Str(source.body))),
-                ("form", Some(Self::Str(source.form.as_str()))),
-                ("groupLabel", source.group_label.map(Self::Str)),
-                ("name", Some(Self::Str(source.name))),
-                ("title", source.title.map(Self::Str)),
-                none,
-            ],
-            Self::PayloadEntry(entry) => [
-                ("format", Some(Self::Str(entry.format))),
-                ("value", Some(Self::Json(entry.value))),
-                none,
-                none,
-                none,
-                none,
-            ],
-            _ => return None,
+            _ => return self.extension_fields(),
         })
     }
 
@@ -579,27 +555,6 @@ impl<'a> V<'a> {
     }
 }
 
-fn attrs_field<'a>(attrs: &'a Attrs<'a>, key: &str) -> Option<V<'a>> {
-    match key {
-        "classes" => (!attrs.classes.is_empty()).then_some(V::Strs(attrs.classes)),
-        "id" => attrs.id.map(V::Str),
-        "keyValues" => (!attrs.key_values.is_empty()).then_some(V::Pairs(attrs.key_values)),
-        _ => None,
-    }
-}
-
-fn pos_field(pos: &Pos, key: &str) -> Option<u32> {
-    Some(match key {
-        "startLine" => pos.start_line,
-        "endLine" => pos.end_line,
-        "startColumn" => pos.start_column,
-        "endColumn" => pos.end_column,
-        "startOffset" => pos.start_offset,
-        "endOffset" => pos.end_offset,
-        _ => return None,
-    })
-}
-
 /// The JSON text of the value, as `serde_json::Value` displays it.
 impl std::fmt::Display for V<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -688,16 +643,6 @@ impl<'a> Arr<'a> {
             Self::Pairs(items) => Self::Pairs(items.get(range)?),
             Self::Pair(_) => (range == (0..2)).then_some(self)?,
             _ => return self.slice_values(range),
-        })
-    }
-
-    /// [`Self::slice`] of the arrays that hold free JSON.
-    fn slice_values(self, range: std::ops::Range<usize>) -> Option<Self> {
-        Some(match self {
-            Self::Payload(items) => Self::Payload(items.get(range)?),
-            Self::Json(items) => Self::Json(items.get(range)?),
-            Self::Imp(items) => Self::Imp(items.get(range)?),
-            _ => return None,
         })
     }
 
