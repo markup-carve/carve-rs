@@ -72,22 +72,14 @@ Owned AST child and fallback fields use `ast::owned::Children`. It dereferences
 to `[Node]`, supports mutable list operations, and converts to or from
 `Vec<Node>` with `.into()`. Its serialized form is the same JSON array.
 
-## Streaming render and editor sessions
+## Editor sessions
 
 These keep the 0.1 names and are also exported at the crate root.
 
-- `api::try_render_html_streaming(source, &Options, sink) -> StreamOutcome` renders and hands the HTML to `sink` in UTF-8 chunks of at most 4096 bytes. On `StreamOutcome::Complete` the chunks concatenate to `api::render`. A render that `api::render` refuses returns `StreamOutcome::NeedsAst` and never calls the sink.
 - `api::parse_snapshot(source)`, `api::parse_snapshot_with_identity(source)` and `api::parse_snapshot_with_prior_tree(source, &tree)` return `Result<IncrementalParse, IncrementalParseError>`, where the error is `InvalidChange(InvalidTextChange)`, `Api(api::Error)` or `TreeEncoding { message }`, and the result contains `IncrementalParse { tree, source_layout_json, snapshot, changed_source, reused_previous_tree, parsed_source_bytes, node_identity }`. `api::reparse(snapshot, &[TextChange])` applies nonoverlapping UTF-8 byte-range edits in the previous snapshot's coordinates and returns the next `IncrementalParse`. The source-derived tree and layout equal a fresh `api::parse_with_layout` of the new source. The prior-tree form also carries host-supplied `carve.identity` data to uniquely matched nodes across reparses; a plain parse generates no host ids. An edit inside a document of one-line plain paragraphs parses only the edited paragraph. The session sidecar separately keeps an unchanged node's id outside edited ranges.
 
 ```rust
-use carve::api::{self, Options, StreamOutcome, TextChange};
-
-let mut html = String::new();
-let outcome = api::try_render_html_streaming("Hello *world*", &Options::default(), |chunk| {
-    html.push_str(chunk);
-});
-assert_eq!(outcome, StreamOutcome::Complete);
-assert_eq!(html, api::render("Hello *world*", &Options::default())?);
+use carve::api::{self, TextChange};
 
 let first = api::parse_snapshot("first\n\nsecond").expect("parses");
 let edit = TextChange::new(7..13, "revised");
@@ -449,7 +441,7 @@ The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1
 | `create_reversible_ast_patch`, `apply_reversible_ast_patch` | `api::create_reversible_tree_patch`, `api::apply_reversible_tree_patch`: a new version 2 patch; 0.1 FNV patches are not accepted |
 | `merge_ast`, `merge_ast_with_resolver` | `api::merge_tree` returns a typed `MergeResult`; inspect conflicts and supply an edited tree for a second call instead of passing a resolver callback |
 | `parse_snapshot`, `parse_snapshot_with_identity`, `parse_snapshot_with_prior_tree`, `reparse` | same names in `api` and at the crate root: the snapshots hold 0.2 trees |
-| `try_render_html_streaming` | same name in `api` and at the crate root |
+| `try_render_html_streaming`, `StreamOutcome` | gone: 0.2.0 defines no streaming renderer. Use `api::render`; for appended input use `api::StreamingSession` (C2-T-056) |
 | `to_prosemirror`, `from_prosemirror`, `from_prosemirror_with_report` | `api::prosemirror` (the kit's 0.2 schema; see the ProseMirror section) |
 | `decision_trace` | gone: a 0.1 debugging aid |
 | `parse_locator`, `ParsedLocator` | gone: 0.1 split the text after the comma in a citation into a CSL label and value. In 0.2 the locator is the `locator` attribute, `:cite[doe]{locator="p. 4"}` (C2-X-058), and the citations renderer writes it as given |

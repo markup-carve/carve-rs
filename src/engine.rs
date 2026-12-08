@@ -22,8 +22,6 @@ pub use crate::api::incremental::{
     parse_snapshot_with_identity, parse_snapshot_with_prior_tree, reparse,
 };
 #[cfg(carve_internal)]
-pub use crate::api::stream::{StreamOutcome, try_render_html_streaming};
-#[cfg(carve_internal)]
 pub use crate::api::streaming::{StreamingSession, StreamingSnapshot};
 
 #[doc(hidden)]
