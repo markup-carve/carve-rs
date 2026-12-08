@@ -205,44 +205,61 @@ pub(super) fn unheld_opener<'m, 't>(
     owner_of(at + shift).or_else(|| (shift > 0).then(|| owner_of(at)).flatten())
 }
 
-pub(super) fn read_starts(
-    node: V<'_>,
-    offset: i64,
-    paragraphs: &mut AddrSet<usize>,
-    lines: &mut AddrSet<i64>,
-    first_div_line: &mut Option<i64>,
-) {
-    for block in children(node) {
-        if let (Some(line), Some(col)) = (
-            super::super::node::pos_field(block, "startLine"),
-            super::super::node::pos_field(block, "startColumn"),
-        ) {
-            // A paragraph created under a div can begin at an attachment marker
-            // after earlier fence repairs. That marker still needs its own
-            // line escape when the surrounding div is rewritten (CC-1565).
-            let attached_paragraph = kind(block) == NodeKind::Paragraph
-                && first_div_line.is_some()
-                && children(block).first().is_some_and(|n| {
-                    kind(n) == NodeKind::Text && text(n).trim_end_matches([' ', '\t']) == "+"
-                });
-            if kind(block) != NodeKind::Paragraph || attached_paragraph {
-                lines.insert(line - offset);
+/// The blocks of a parse by the line they start on, from the first line of the group.
+#[derive(Default)]
+pub(super) struct Starts {
+    /// The place of each paragraph.
+    paragraphs: AddrSet<usize>,
+    /// The lines on which a block other than a paragraph starts.
+    lines: AddrSet<i64>,
+    /// The columns at which a block other than a paragraph or a table cell starts, by line.
+    columns: HashMap<i64, Vec<usize>>,
+    first_div_line: Option<i64>,
+}
+
+impl Starts {
+    pub(super) fn read(&mut self, node: V<'_>, offset: i64) {
+        for block in children(node) {
+            if let (Some(line), Some(col)) = (
+                super::super::node::pos_field(block, "startLine"),
+                super::super::node::pos_field(block, "startColumn"),
+            ) {
+                self.read_block(block, line - offset, col);
             }
-            if kind(block) == NodeKind::Div {
-                *first_div_line =
-                    Some(first_div_line.map_or(line - offset, |first| first.min(line - offset)));
+            if !is_inline_parent(block) {
+                self.read(block, offset);
             }
-            if kind(block) == NodeKind::Paragraph
-                && let (Ok(l), Ok(cc)) = (usize::try_from(line - offset), usize::try_from(col - 1))
-            {
-                paragraphs.insert(l * PLACE_COLUMNS + cc);
+            if let Some(cap) = caption(block) {
+                self.read(cap, offset);
             }
         }
-        if !is_inline_parent(block) {
-            read_starts(block, offset, paragraphs, lines, first_div_line);
+    }
+
+    fn read_block(&mut self, block: V<'_>, line: i64, col: i64) {
+        // A paragraph created under a div can begin at an attachment marker
+        // after earlier fence repairs. That marker still needs its own
+        // line escape when the surrounding div is rewritten (CC-1565).
+        let attached_paragraph = kind(block) == NodeKind::Paragraph
+            && self.first_div_line.is_some()
+            && children(block).first().is_some_and(|n| {
+                kind(n) == NodeKind::Text && text(n).trim_end_matches([' ', '\t']) == "+"
+            });
+        if kind(block) != NodeKind::Paragraph || attached_paragraph {
+            self.lines.insert(line);
         }
-        if let Some(cap) = caption(block) {
-            read_starts(cap, offset, paragraphs, lines, first_div_line);
+        // C2-W-088: a row has the line kind `|`; its cells open nothing of their own.
+        if !matches!(kind(block), NodeKind::Paragraph | NodeKind::TableCell)
+            && let Ok(column) = usize::try_from(col - 1)
+        {
+            self.columns.entry(line).or_default().push(column);
+        }
+        if kind(block) == NodeKind::Div {
+            self.first_div_line = Some(self.first_div_line.map_or(line, |first| first.min(line)));
+        }
+        if kind(block) == NodeKind::Paragraph
+            && let (Ok(l), Ok(cc)) = (usize::try_from(line), usize::try_from(col - 1))
+        {
+            self.paragraphs.insert(l * PLACE_COLUMNS + cc);
         }
     }
 }
@@ -496,40 +513,81 @@ pub(super) fn is_pending(c: &Check<'_>, nodes: &[V<'_>], from: usize) -> bool {
     false
 }
 
-pub(super) fn visit_lines<'t>(
-    w: &Writer<'t>,
-    c: &mut Check<'t>,
-    nodes: &[N<'t>],
-    line: &mut i64,
-    lines: &AddrSet<i64>,
-    first_div_line: Option<i64>,
-    owner: N<'t>,
-) {
-    for (at, &node) in nodes.iter().enumerate() {
-        if has(node, "children") {
-            visit_lines(
-                w,
-                c,
-                &refs(children(node)),
-                line,
-                lines,
-                first_div_line,
-                owner,
-            );
+/// C2-W-090, C2-W-099: the byte of `value` that takes the backslash of a block starting at `at`: the delimiter of an
+/// ordered marker, the second hyphen of a hyphen run, else the first character.
+fn nested_opener(value: &str, at: usize) -> usize {
+    let b = value.as_bytes();
+    if b.get(at..at + 2) == Some(b"--") {
+        return at + 1;
+    }
+    at + b.get(at..).map_or(0, |rest| rest.iter().take_while(|c| c.is_ascii_alphanumeric()).count())
+}
+
+/// The line visit of one paragraph written at a place of the group.
+struct OpenerLines<'s> {
+    starts: &'s Starts,
+    line: i64,
+    first_line: i64,
+    first_column: usize,
+}
+
+impl OpenerLines<'_> {
+    /// C2-W-088: a block that opens behind another block's marker on the line of `node` takes its own escape.
+    fn nested<'t>(&self, w: &Writer<'t>, c: &mut Check<'t>, node: Option<N<'t>>) {
+        let Some(node) = node.filter(|n| kind(*n) == NodeKind::Text) else {
+            return;
+        };
+        let Some(columns) = self.starts.columns.get(&self.line) else {
+            return;
+        };
+        let written = usize::try_from(self.line)
+            .ok()
+            .and_then(|l| w.lines.get(l))
+            .map_or("", String::as_str);
+        let value = text(node);
+        // The text stands behind the prefix of its line, which can hold the same characters, as the markers of `- - -`.
+        let from = if self.line == self.first_line { self.first_column } else { 0 };
+        let Some(start) = written
+            .get(from..)
+            .and_then(|rest| rest.find(value))
+            .map(|k| k + from)
+            .or_else(|| written.find(value))
+        else {
+            return;
+        };
+        for &column in columns {
+            let Some(byte) = written.char_indices().nth(column).map(|(k, _)| k) else {
+                continue;
+            };
+            let Some(at) = byte.checked_sub(start).map(|k| nested_opener(value, k)) else {
+                continue;
+            };
+            if at < value.len() && escape_at(w, c, node, at) {
+                c.own_escapes.insert((id(node), at));
+            }
         }
-        if !is_break(Some(node)) {
-            continue;
-        }
-        *line += 1;
-        let later_div_fence = first_div_line.is_some_and(|first| *line >= first)
-            && nodes
-                .get(at + 1)
-                .is_some_and(|n| kind(*n) == NodeKind::Text && text(*n).starts_with(":::"));
-        if (lines.contains(line) || later_div_fence)
-            && has_opener_shape(nodes, at + 1)
-            && !is_pending(c, nodes, at + 1)
-        {
-            escape_line_start(w, c, nodes, at + 1, owner);
+    }
+
+    fn visit<'t>(&mut self, w: &Writer<'t>, c: &mut Check<'t>, nodes: &[N<'t>], owner: N<'t>) {
+        for (at, &node) in nodes.iter().enumerate() {
+            if has(node, "children") {
+                self.visit(w, c, &refs(children(node)), owner);
+            }
+            if !is_break(Some(node)) {
+                continue;
+            }
+            self.line += 1;
+            let later_div_fence = self.starts.first_div_line.is_some_and(|first| self.line >= first)
+                && nodes
+                    .get(at + 1)
+                    .is_some_and(|n| kind(*n) == NodeKind::Text && text(*n).starts_with(":::"));
+            if (self.starts.lines.contains(&self.line) || later_div_fence)
+                && has_opener_shape(nodes, at + 1)
+                && !is_pending(c, nodes, at + 1)
+            {
+                escape_line_start(w, c, nodes, at + 1, owner);
+            }
+            self.nested(w, c, nodes.get(at + 1).copied());
         }
     }
 }
@@ -539,16 +597,21 @@ pub(super) fn escape_opener_lines<'t>(
     c: &mut Check<'t>,
     e: N<'t>,
     place: usize,
-    paragraphs: &AddrSet<usize>,
-    lines: &AddrSet<i64>,
-    first_div_line: Option<i64>,
+    starts: &Starts,
 ) {
     let top = refs(children(e));
-    if !paragraphs.contains(&place) && has_opener_shape(&top, 0) && !is_pending(c, &top, 0) {
+    if !starts.paragraphs.contains(&place) && has_opener_shape(&top, 0) && !is_pending(c, &top, 0) {
         escape_line_start(w, c, &top, 0, e);
     }
-    let mut line = i64::try_from(place / PLACE_COLUMNS).unwrap_or(0);
-    visit_lines(w, c, &top, &mut line, lines, first_div_line, e);
+    let line = i64::try_from(place / PLACE_COLUMNS).unwrap_or(0);
+    let mut lines = OpenerLines {
+        starts,
+        line,
+        first_line: line,
+        first_column: place % PLACE_COLUMNS,
+    };
+    lines.nested(w, c, top.first().copied());
+    lines.visit(w, c, &top, e);
 }
 
 /// After a block read back as another block, finds the other lines of the group that opened a block (C2-W-092).
@@ -556,19 +619,11 @@ pub fn escape_openers<'t>(w: &Writer<'t>, c: &mut Check<'t>, parsed: V<'_>, offs
     if !c.misaligned {
         return;
     }
-    let mut paragraphs = AddrSet::default();
-    let mut lines = AddrSet::default();
-    let mut first_div_line = None;
-    read_starts(
-        parsed,
-        offset,
-        &mut paragraphs,
-        &mut lines,
-        &mut first_div_line,
-    );
+    let mut starts = Starts::default();
+    starts.read(parsed, offset);
     for &(node, place) in &w.starts.clone() {
         if !has(node, "attrs") && !has(node, "lang") {
-            escape_opener_lines(w, c, node, place, &paragraphs, &lines, first_div_line);
+            escape_opener_lines(w, c, node, place, &starts);
         }
     }
 }

@@ -111,16 +111,10 @@ impl<'t> StageB<'_, 't, '_> {
 
     fn bare(&mut self) -> Option<Check<'t>> {
         let bare = self.compare();
-        if self.round.equal || self.authored_pair_shortcut() || bare.forms.is_empty() {
-            return Some(bare);
+        if !self.round.equal {
+            self.authored_pair_shortcut();
         }
-        for node in &bare.forms {
-            if !brackets::repaired_below(&bare, *node) {
-                self.w.add_form(id(*node));
-            }
-        }
-        self.write();
-        self.may_parse().then(|| self.compare())
+        Some(bare)
     }
 
     fn authored_pair_shortcut(&mut self) -> bool {
@@ -657,7 +651,9 @@ fn repair_bracket_content<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
 
 fn apply_candidate(w: &mut Writer<'_>, check: &Check<'_>) {
     for node in &check.forms {
-        w.add_form(id(*node));
+        if !brackets::repaired_below(check, *node) {
+            w.add_form(id(*node));
+        }
     }
     for (node, at) in &check.retracted {
         if let Some(offsets) = w.sp.escapes.get_mut(&id(*node)) {
