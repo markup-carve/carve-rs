@@ -66,9 +66,18 @@ impl std::error::Error for RegionError {}
 /// The reason the directive reports `region_invalid`.
 pub fn include_region(text: &str, name: &str, code: bool) -> Result<Region, RegionError> {
     let source = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    let range = lines::region_scan(marker_lines(source, code), name, code, |_| false)?;
-    let from = line_start(source, range.from);
-    let body = source.get(from..line_start(source, range.to)).unwrap_or("");
+    let markers = marker_lines(source, code);
+    let range = lines::region_scan(markers.iter().map(|m| (m.index, m.line)), name, code, |_| false)?;
+    // The opener and the closer are marker lines, so their offsets are at hand.
+    let at = |index: usize| {
+        markers
+            .binary_search_by_key(&index, |m| m.index)
+            .ok()
+            .and_then(|i| markers.get(i))
+    };
+    let from = range.from.checked_sub(1).and_then(at).map_or(0, |m| m.next);
+    let to = at(range.to).map_or(source.len(), |m| m.start);
+    let body = source.get(from..to).unwrap_or("");
     let text = if code {
         payload(body)
     } else {
@@ -81,30 +90,40 @@ pub fn include_region(text: &str, name: &str, code: bool) -> Result<Region, Regi
     })
 }
 
-/// The lines that may hold a marker, with their 0-based index and without
-/// their ending (C2-B-010).
-fn marker_lines(source: &str, code: bool) -> impl Iterator<Item = (usize, &str)> {
-    source
-        .split_inclusive('\n')
-        .map(|line| {
-            line.strip_suffix('\n')
-                .map_or(line, |l| l.strip_suffix('\r').unwrap_or(l))
-        })
-        .enumerate()
-        .filter(move |(_, line)| lines::possible_marker(line, code))
+/// A line that may hold a marker: its 0-based index, its text without the
+/// ending (C2-B-010), its start and where the line after it starts.
+struct MarkerLine<'s> {
+    index: usize,
+    line: &'s str,
+    start: usize,
+    next: usize,
 }
 
-/// The byte offset where 0-based line `index` starts, or the end of `source`.
-fn line_start(source: &str, index: usize) -> usize {
-    if index == 0 {
-        return 0;
+fn marker_lines(source: &str, code: bool) -> Vec<MarkerLine<'_>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut index = 0;
+    while start < source.len() {
+        let rest = source.get(start..).unwrap_or("");
+        let (line, next) = match rest.find('\n') {
+            Some(lf) => {
+                let raw = rest.get(..lf).unwrap_or("");
+                (raw.strip_suffix('\r').unwrap_or(raw), start + lf + 1)
+            }
+            None => (rest, source.len()),
+        };
+        if lines::possible_marker(line, code) {
+            out.push(MarkerLine {
+                index,
+                line,
+                start,
+                next,
+            });
+        }
+        start = next;
+        index += 1;
     }
-    source
-        .bytes()
-        .enumerate()
-        .filter(|&(_, b)| b == b'\n')
-        .nth(index - 1)
-        .map_or(source.len(), |(at, _)| at + 1)
+    out
 }
 
 /// C2-N-043: one line feed after each line; a lone CR stays content (C2-B-010).
