@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 mod braced;
 mod controls;
+mod copied_notes;
 mod data_attrs;
 mod data_model;
 mod fix_heading_ids;
@@ -183,7 +184,7 @@ pub(crate) fn lint_keeping(
         &crate::Options::default(),
         &parse,
         same || walk,
-        if walk { None } else { keep(&mut kept, expanded) },
+        if walk { None } else { crate::Keep::of_slot(&mut kept, expanded) },
         |tree, arena| {
             // The entry's declaration controls notices in the entry source.
             let opts = if !opts.upgrade && tree.is_some_and(declares_below_0_2) {
@@ -199,8 +200,8 @@ pub(crate) fn lint_keeping(
                 && found.iter().any(|d| d.code == "unused-footnote-definition")
                 && let Some(V::Doc(doc)) = tree
             {
-                let used = copied_note_uses(doc);
-                retain_used_notes(&mut found, &used);
+                let used = copied_notes::uses(doc);
+                copied_notes::retain_used(&mut found, &used);
             }
             found
         },
@@ -214,7 +215,7 @@ pub(crate) fn lint_keeping(
                 ..parse.clone()
             };
             let (collected, diagnostics) =
-                crate::with_expanded_tree_keeping(source, &expand, keep(&mut kept, expanded), |tree| {
+                crate::with_expanded_tree_keeping(source, &expand, crate::Keep::of_slot(&mut kept, expanded), |tree| {
                     tree.map(|tree| includes::collect(tree, opts, &stored, &out))
                 });
             scanned = collected;
@@ -231,14 +232,6 @@ pub(crate) fn lint_keeping(
         finish_includes(source, opts, &mut out, scanned, walk);
     }
     out
-}
-
-fn keep<'k>(
-    kept: &'k mut Option<&mut Option<crate::Kept>>,
-    expanded: bool,
-) -> Option<crate::Keep<'k>> {
-    kept.as_deref_mut()
-        .map(|kept| crate::Keep { kept, expanded })
 }
 
 fn finish_includes(
@@ -265,65 +258,6 @@ fn finish_includes(
         None if walk => {}
         None => includes::scan(source, opts, out),
     }
-}
-
-/// A copy has no position, so the source-based lint model cannot see its use of a note.
-/// Read the resolved copy graph of the tree lint already parsed, without calling a resolver again.
-fn copied_note_uses<'a>(doc: &'a crate::ast::Document<'a>) -> HashSet<(Option<String>, u32)> {
-    let mut pending = vec![V::Doc(doc)];
-    let mut has_use = false;
-    while let Some(node) = pending.pop() {
-        if node.ty().as_str() == Some("snippet_use") {
-            has_use = true;
-            break;
-        }
-        node.each(&mut |_, child| {
-            if let Some(items) = child.as_array() {
-                pending.extend(items.into_iter());
-            } else if child.is_container() {
-                pending.push(child);
-            }
-        });
-    }
-    if !has_use {
-        return HashSet::new();
-    }
-    let arena = crate::Arena::new();
-    let owned = doc.owned();
-    let mut copy = owned.in_arena(&arena);
-    let mut diagnostics = Vec::new();
-    let _guard = crate::expand_tree(
-        &mut copy,
-        &crate::Options::default(),
-        &arena,
-        &mut diagnostics,
-    );
-    let files = crate::resolve_tree_unflattened(&mut copy, &crate::Options::default(), &arena);
-    let order = crate::resolve::order::Order::build_with(&copy, files.as_ref());
-    order
-        .notes
-        .iter()
-        .filter(|note| !note.refs.is_empty())
-        .filter_map(|note| {
-            let pos = note.node.pos()?;
-            Some((
-                files
-                    .as_ref()
-                    .and_then(|files| files.file_of_pos(pos))
-                    .map(str::to_string),
-                pos.start_offset,
-            ))
-        })
-        .collect()
-}
-
-fn retain_used_notes(out: &mut Vec<Diagnostic>, used: &HashSet<(Option<String>, u32)>) {
-    out.retain(|d| {
-        d.code != "unused-footnote-definition"
-            || !d
-                .pos
-                .is_some_and(|pos| used.contains(&(d.file.clone(), pos.start_offset)))
-    });
 }
 
 fn lint_core<'a>(

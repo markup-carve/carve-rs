@@ -1,6 +1,6 @@
 //! Lint of accepted include sources (C2-N-085 to C2-N-088).
 
-use super::{LintOptions, copied_note_uses, declares_below_0_2, lint_core, retain_used_notes};
+use super::{LintOptions, copied_notes, declares_below_0_2, lint_core};
 use crate::diagnostic::{Diagnostic, IncludeSite};
 use crate::include::Resolver;
 use crate::view::V;
@@ -171,7 +171,7 @@ pub(super) fn collect(
         .any(|d| d.code == "unused-footnote-definition")
     {
         match tree {
-            V::Doc(doc) => copied_note_uses(doc),
+            V::Doc(doc) => copied_notes::uses(doc),
             _ => HashSet::new(),
         }
     } else {
@@ -215,7 +215,7 @@ pub(super) fn finish(scanned: Scanned, options: &LintOptions, output: &mut Vec<D
     if let Some(references) = scanned.references {
         references.reconcile(output);
     }
-    retain_used_notes(output, &scanned.copied_notes);
+    copied_notes::retain_used(output, &scanned.copied_notes);
 }
 
 const REFERENCE_CODES: [&str; 4] = [
