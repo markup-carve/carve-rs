@@ -272,22 +272,28 @@ pub(super) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'stati
     o
 }
 
+/// The Markdown body after its frontmatter, which goes to `sink`, and the options to read it.
+fn markdown_body<'i>(
+    input: &'i str,
+    gfm: bool,
+    sink: &mut Sink,
+) -> (&'i str, comrak::Options<'static>) {
+    let Some((format, value, rest)) = split_frontmatter(input) else {
+        return (input, markdown_body_options(input, gfm));
+    };
+    sink.frontmatter = Some((format, value));
+    sink.body_line = input
+        .get(..input.len() - rest.len())
+        .map_or(0, |head| head.matches('\n').count());
+    let mut options = markdown_options(rest, gfm);
+    options.extension.front_matter_delimiter = None;
+    (rest, options)
+}
+
 /// Markdown (`CommonMark`) or GFM to HTML with comrak, the cmark-gfm port.
 fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Error> {
     let whole = input;
-    let (input, options) = match split_frontmatter(input) {
-        Some((format, value, rest)) => {
-            sink.frontmatter = Some((format, value));
-            sink.body_line = input
-                .get(..input.len() - rest.len())
-                .map_or(0, |head| head.matches('\n').count());
-            let mut options = markdown_options(rest, gfm);
-            options.extension.front_matter_delimiter = None;
-            (rest, options)
-        }
-        None => (input, markdown_body_options(input, gfm)),
-    };
-    let mut options = options;
+    let (input, mut options) = markdown_body(input, gfm, sink);
     options.extension.math_dollars = sink.math == Math::On;
     options.extension.math_code = sink.math == Math::On;
     // The lines the frontmatter took, for the source lines of the assessments.

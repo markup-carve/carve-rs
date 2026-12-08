@@ -110,7 +110,9 @@ impl<'a> Numbers<'a> {
             }
             let start = pending.len();
             for_each_slot(node, |child| pending.push(child));
-            pending[start..].reverse();
+            if let Some(added) = pending.get_mut(start..) {
+                added.reverse();
+            }
         }
     }
 }

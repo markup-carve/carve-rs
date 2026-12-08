@@ -162,15 +162,10 @@ const HEADINGS: &[&str] = &["h1", "h2", "h3", "h4", "h5", "h6"];
 /// C2-H-186: whether an element with this tag reads the carrier at all; the
 /// finer conditions of each row stay with its reader.
 fn reads_carrier(tag: &str, name: &str, heading: impl FnOnce() -> bool) -> bool {
+    if let Some(reads) = reads_heading_carrier(tag, name, heading) {
+        return reads;
+    }
     let on: &[&str] = match name {
-        "data-carve-src" | "data-carve-snippet" | "data-carve-snippet-scope" => return true,
-        "data-carve-explicit-id" | "data-carve-generated-id" | SOURCE_LEVEL if tag == "div" => {
-            return heading();
-        }
-        "data-carve-explicit-id" | "data-carve-generated-id" => {
-            return tag == "section" || HEADINGS.contains(&tag);
-        }
-        SOURCE_LEVEL => return HEADINGS.contains(&tag),
         "data-marker" | "data-carve-tight" | "data-carve-loose" => &["ul", "ol"],
         "data-carve-ref"
         | "data-carve-ref-collapsed"
@@ -186,6 +181,19 @@ fn reads_carrier(tag: &str, name: &str, heading: impl FnOnce() -> bool) -> bool 
         _ => return true,
     };
     on.contains(&tag)
+}
+
+/// The heading id and level carriers, which a `<div>` reads only as a heading.
+fn reads_heading_carrier(tag: &str, name: &str, heading: impl FnOnce() -> bool) -> Option<bool> {
+    let id = matches!(name, "data-carve-explicit-id" | "data-carve-generated-id");
+    if !id && name != SOURCE_LEVEL {
+        return None;
+    }
+    Some(if tag == "div" {
+        heading()
+    } else {
+        HEADINGS.contains(&tag) || (id && tag == "section")
+    })
 }
 
 /// C2-I-030: an ASCII letter or `_`, then letters, digits, `_` and `-`.
