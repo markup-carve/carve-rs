@@ -55,16 +55,10 @@ fn numbers(children: &[Value], keys: &[String]) -> Vec<(String, usize)> {
         .collect();
     state.read(flow, &notes);
     let mut at = 0;
+    state.read_called(&mut at, &notes);
     for key in keys {
         state.call(key, &notes);
-        while let Some(note) = state.called.get(at).copied() {
-            at += 1;
-            let body: Vec<&Value> = note["children"]
-                .as_array()
-                .map(|nodes| nodes.iter().collect())
-                .unwrap_or_default();
-            state.read(body, &notes);
-        }
+        state.read_called(&mut at, &notes);
     }
     state.order
 }
@@ -88,6 +82,18 @@ impl<'a> Numbers<'a> {
         self.last += 1;
         self.order.push((key.to_string(), self.last));
         self.called.push(note);
+    }
+
+    /// Reads the body of each note called since `at`, which may call more.
+    fn read_called(&mut self, at: &mut usize, notes: &HashMap<&str, &'a Value>) {
+        while let Some(note) = self.called.get(*at).copied() {
+            *at += 1;
+            let body: Vec<&Value> = note["children"]
+                .as_array()
+                .map(|nodes| nodes.iter().collect())
+                .unwrap_or_default();
+            self.read(body, notes);
+        }
     }
 
     fn read(&mut self, nodes: Vec<&'a Value>, notes: &HashMap<&str, &'a Value>) {
@@ -119,11 +125,14 @@ fn for_each_slot<'a>(node: &'a Value, mut visit: impl FnMut(&'a Value)) {
         visit(child);
     }
     for (name, value) in map.iter() {
-        if name.as_ref() == "title" || name.as_ref() == "attrs" {
+        if matches!(name.as_str(), "title" | "attrs") {
             continue;
         }
         if let Some(items) = value.as_array() {
-            items.iter().filter(|item| item.is_object()).for_each(&mut visit);
+            items
+                .iter()
+                .filter(|item| item.is_object())
+                .for_each(&mut visit);
         }
     }
 }

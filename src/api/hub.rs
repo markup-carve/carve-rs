@@ -32,6 +32,7 @@ mod lazy_html;
 mod list_cap;
 mod math_code;
 mod math_pairing;
+mod note_keys;
 mod numeric_refs;
 mod recovery;
 mod semantic_tags;
@@ -2876,6 +2877,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::Entry
         if let Some(marker) = &sink.djot_space {
             djot_space::restore(children, marker, true);
         }
+        note_keys::respell(children);
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
                 0,

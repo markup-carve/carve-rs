@@ -1247,7 +1247,7 @@ fn restore_note_labels(children: &mut [Value], evidence: &Evidence) {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" ");
-        labels.entry(label_key(key)).or_insert(folded);
+        labels.entry(comrak_key(key)).or_insert(folded);
     }
     // A table cell keeps an encoded bare `|`, which would split the cell; a
     // label that escapes it stays as written (carve#7255).
@@ -1262,7 +1262,7 @@ fn restore_note_labels(children: &mut [Value], evidence: &Evidence) {
         if node.is_object()
             && matches!(node["type"].as_str(), Some("footnote" | "footnote_ref"))
             && let Some(key) = node["key"].as_str()
-            && let Some(label) = labels.get(&label_key(&percent_decode(key)))
+            && let Some(label) = labels.get(&comrak_key(&percent_decode(key)))
         {
             node.set("key", label.clone());
         }
@@ -1275,6 +1275,17 @@ fn restore_note_labels(children: &mut [Value], evidence: &Evidence) {
             _ => {}
         }
     }
+}
+
+/// The key comrak gives a note label: Unicode whitespace folded, unlike GFM's label match.
+fn comrak_key(label: &str) -> String {
+    case_fold(
+        &label
+            .split(char::is_whitespace)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 fn in_table_cell(children: &[Value], label: &str) -> bool {
