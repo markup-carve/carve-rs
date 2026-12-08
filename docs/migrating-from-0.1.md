@@ -143,7 +143,7 @@ The display text of every refusal is unchanged.
 | `IncludeResolver`, `FileSystemResolver` | `api::Resolver`; the `fs` feature's resolver over a root directory is `api::fs::resolver` |
 | `IncludeDependency` | `api::Dependency` from `api::include_dependencies` |
 | `IncludeWarning`, `IncludeDenial` | diagnostics (`api::Entry`) of `parse_with_diagnostics` and `render_with_diagnostics` |
-| `IncludeRegion`, `IncludeRegionError`, `IncludeRegionMode` | `api::region_lines`, see the README table |
+| `IncludeRegion`, `IncludeRegionError`, `IncludeRegionMode` | `api::include_region` with `api::Region` and `api::RegionError`, see [Include regions](#include-regions-in-the-02-patch-series) |
 | `DEFAULT_MAX_DEPTH`, `DEFAULT_MAX_FILE_BYTES` | `Includes::depth` and `Includes::bytes`: a host may lower them below the limits of `data/limits.json`, never raise them |
 | `DEFAULT_MAX_RESOLVER_CALLS`, `DEFAULT_MAX_WARNINGS` | gone: 0.2 has no resolver-call or warning budget |
 | `LintWarning`, `accessibility`, `AccessibilityDiagnostic`, `AccessibilitySeverity` | `api::lint` returns `api::Entry` rows; the accessibility checks are catalog rules |
@@ -166,6 +166,19 @@ The display text of every refusal is unchanged.
 
 The `ReversibleAstPatch` row describes the 0.2.0 release and is retained for the 0.1 compatibility ledger. In 0.2.x, `api::ReversibleTreePatch` restores offline undo as a version 2 JSON Patch pair bound by SHA-256 fingerprints of both endpoint trees. The 0.1 wire form is not accepted.
 
+## Include regions in the 0.2 patch series
+
+`api::region_lines(source, name, code) -> Result<(usize, usize), &'static str>` is gone. Call `api::include_region(text, name, code) -> Result<Region, RegionError>`, the call carve-js names `includeRegion(text, name, { code })` and carve-php `Carve::includeRegion()` (carve#7844). `Region` carries the selected `text` beside the first and last line (`start`, `end`); a code region's text is its payload, one line feed after each line. `RegionError` is `Malformed` or `Missing`, and `reason()` or `Display` gives the carve-js reason text.
+
+```rust
+// Before
+let (start, end) = api::region_lines(source, "r", false)?;
+
+// After
+let region = api::include_region(source, "r", false)?;
+let (start, end, text) = (region.start, region.end, region.text);
+```
+
 ## Crate root and engine modules in the 0.2 patch series
 
 The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `block`, `chars`, `diagnostic`, `hash`, `html`, `include`, `inline`, `lint`, `options`, `reader`, `resolve`, `snippet`, `source`, `tables`, `tree`) and root calls such as `carve::render`, `carve::try_render`, `carve::tree_json`, `carve::parse_in` and `carve::Arena`, hidden from the documentation but importable. They are private now. The public crate is `api`, `export`, `profile` (with its feature) and `run_command_line` (with `fs`). Every documented item has a path under `api`:
@@ -177,7 +190,7 @@ The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `bl
 | `carve::options::{SocialResolvers, SocialResolver, SocialRequest, SocialKind, SocialFn}` | the same names under `api` |
 | `carve::include::{Includes, Request, Resolver, Cause, Dependency}` | the same names under `api` |
 | `carve::include::fs::{resolver, resolver_with, RootError}` | `api::fs::{resolver, resolver_with, RootError}` |
-| `carve::include::region_lines` | `api::region_lines` |
+| `carve::include::region_lines` | `api::include_region`, see [Include regions](#include-regions-in-the-02-patch-series) |
 | `carve::lint::LintOptions` | `api::LintOptions`; lint runs through `api::lint` |
 | `carve::reader::TreeError` | `api::TreeError` |
 | `carve::ast::owned::*` | `api::ast::*` |
