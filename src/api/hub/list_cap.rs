@@ -15,8 +15,16 @@ pub(super) fn too_deep<'a>(
     root: &'a AstNode<'a>,
     input: &str,
     options: &comrak::Options<'_>,
+    gfm: bool,
 ) -> bool {
-    may_reach(input) && deeper_than(root, input, options, LIMIT)
+    may_reach(input) && deeper_than(root, input, Reading { options, gfm }, LIMIT)
+}
+
+#[derive(Clone, Copy)]
+struct Reading<'o, 'c> {
+    options: &'o comrak::Options<'c>,
+    /// GFM escapes the quote marker of container 201 (`quote_cap`), so that quote is text.
+    gfm: bool,
 }
 
 /// Whether some line's prefix is long enough for comrak's chain: a list
@@ -34,7 +42,7 @@ fn may_reach(input: &str) -> bool {
 fn deeper_than<'a>(
     root: &'a AstNode<'a>,
     input: &str,
-    options: &comrak::Options<'_>,
+    reading: Reading<'_, '_>,
     budget: usize,
 ) -> bool {
     let mut stack = vec![(root, 0usize, 1usize)];
@@ -42,11 +50,14 @@ fn deeper_than<'a>(
         let value = &node.data.borrow().value;
         let depth = depth + levels(value);
         if depth > budget {
+            if reading.gfm && matches!(value, NodeValue::BlockQuote) {
+                continue;
+            }
             return true;
         }
         if matches!(value, NodeValue::Paragraph)
             && chain > COMRAK_CHAIN
-            && rest_deeper(node, input, options, budget - depth)
+            && rest_deeper(node, input, reading, budget - depth)
         {
             return true;
         }
@@ -59,7 +70,7 @@ fn deeper_than<'a>(
 fn rest_deeper<'a>(
     paragraph: &'a AstNode<'a>,
     input: &str,
-    options: &comrak::Options<'_>,
+    reading: Reading<'_, '_>,
     budget: usize,
 ) -> bool {
     let start = paragraph.data.borrow().sourcepos.start;
@@ -73,8 +84,8 @@ fn rest_deeper<'a>(
         return false;
     }
     let arena = comrak::Arena::new();
-    let tree = comrak::parse_document(&arena, rest, options);
-    deeper_than(tree, rest, options, budget)
+    let tree = comrak::parse_document(&arena, rest, reading.options);
+    deeper_than(tree, rest, reading, budget)
 }
 
 fn levels(value: &NodeValue) -> usize {

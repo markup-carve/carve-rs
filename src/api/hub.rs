@@ -311,7 +311,7 @@ fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<String, Erro
     let input = text.as_ref();
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
-    if list_cap::too_deep(root, read, &options) {
+    if list_cap::too_deep(root, read, &options, gfm) {
         return Err(Error::ImportInput {
             message: "Foreign input exceeds the nesting limit of 200 levels".into(),
         });
