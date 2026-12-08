@@ -473,7 +473,7 @@ The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1
 | `merge_ast`, `merge_ast_with_resolver` | `api::merge_tree` returns a typed `MergeResult`; inspect conflicts and supply an edited tree for a second call instead of passing a resolver callback |
 | `parse_snapshot`, `parse_snapshot_with_identity`, `parse_snapshot_with_prior_tree`, `reparse` | same names in `api` and at the crate root: the snapshots hold 0.2 trees |
 | `try_render_html_streaming`, `StreamOutcome` | gone: 0.2.0 defines no streaming renderer. Use `api::render`; for appended input use `api::StreamingSession` (C2-T-056) |
-| `to_prosemirror`, `from_prosemirror`, `from_prosemirror_with_report` | `api::prosemirror::to_prosemirror` and `from_prosemirror`, which take the host (the kit's 0.2 schema; see the ProseMirror section) |
+| `to_prosemirror`, `from_prosemirror`, `from_prosemirror_with_report` | `api::prosemirror` (the kit's 0.2 schema; see the ProseMirror section) |
 | `decision_trace` | gone: a 0.1 debugging aid |
 | `parse_locator`, `ParsedLocator` | gone: 0.1 split the text after the comma in a citation into a CSL label and value. In 0.2 the locator is the `locator` attribute, `:cite[doe]{locator="p. 4"}` (C2-X-058), and the citations renderer writes it as given |
 | `stamp_carve`, `read_stamp`, `needs_review` | gone: version stamps belong to the 0.1 upgrade flow; the rewrite tool is part of carve-js |
