@@ -340,7 +340,7 @@ pub(crate) fn render_arena_hooked<'a>(
 /// C2-H-204: the losses whose code the host has not allowed.
 fn unallowed(mut losses: Vec<&'static str>, opts: &Options) -> Vec<&'static str> {
     if !opts.allow_losses.is_empty() {
-        losses.retain(|code| !opts.allows(code));
+        losses.retain(|code| !opts.allows_code(code));
     }
     losses
 }
@@ -1264,7 +1264,7 @@ fn loss_diagnostics(
             if opts.strict_losses {
                 diagnostic.severity = "error";
             }
-            (!opts.allows(c) || opts.allow_losses.is_empty()).then_some(diagnostic)
+            (!opts.allows_code(c) || opts.allow_losses.is_empty()).then_some(diagnostic)
         })
         .collect();
     loss_diags

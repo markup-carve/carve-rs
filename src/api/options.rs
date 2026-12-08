@@ -1,7 +1,7 @@
 //! Option validation (C2-H-137): option values from JSON, as the JSON
 //! boundary and the bindings pass them, and the lint options (C2-W-109).
 
-use super::{Error, FormatOptions, LintOptions, Options, WriteOptions};
+use super::{DiagnosticCode, Error, FormatOptions, LintOptions, Options, WriteOptions};
 use crate::options::{HeadingIds, Mode, Profile, Social, SoftBreak, UrlPolicy};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
@@ -72,20 +72,33 @@ fn loss_code_ids() -> &'static [String] {
     })
 }
 
-pub(super) fn loss_codes(v: &Value) -> Result<Vec<String>, Error> {
-    let codes = string_list("allowLosses", v)?;
-    check_loss_codes(&codes)?;
-    Ok(codes)
+pub(super) fn loss_codes(v: &Value) -> Result<Vec<DiagnosticCode>, Error> {
+    string_list("allowLosses", v)?
+        .iter()
+        .map(|c| {
+            DiagnosticCode::from_catalog(c)
+                .filter(|code| is_loss_code(*code))
+                .ok_or_else(|| not_a_loss_code(c))
+        })
+        .collect()
+}
+
+fn is_loss_code(code: DiagnosticCode) -> bool {
+    loss_code_ids().iter().any(|id| id == code.as_str())
+}
+
+fn not_a_loss_code(code: &str) -> Error {
+    Error::option(
+        "allowLosses",
+        format!("{code} is no code of the render-loss channel"),
+    )
 }
 
 /// C2-H-204: a code outside the render-loss channel is refused before the
 /// render or import starts, also when a host sets the typed field.
-pub(crate) fn check_loss_codes(codes: &[String]) -> Result<(), Error> {
-    match codes.iter().find(|c| !loss_code_ids().contains(c)) {
-        Some(c) => Err(Error::option(
-            "allowLosses",
-            format!("{c} is no code of the render-loss channel"),
-        )),
+pub(crate) fn check_loss_codes(codes: &[DiagnosticCode]) -> Result<(), Error> {
+    match codes.iter().find(|c| !is_loss_code(**c)) {
+        Some(c) => Err(not_a_loss_code(c.as_str())),
         None => Ok(()),
     }
 }
@@ -424,8 +437,9 @@ fn code_block_renderer(v: &Value) -> Result<Option<crate::options::CodeBlockRend
         }
     };
     Ok(Some(crate::options::CodeBlockRenderer::new(
-        move |node, default_html| {
-            let own_syntax = node.syntax;
+        move |request| {
+            let default_html = request.default_html;
+            let own_syntax = request.node.syntax;
             if syntax.as_deref().is_some_and(|s| Some(s) != own_syntax) {
                 return None;
             }
@@ -471,11 +485,29 @@ fn boolean_slot<'o>(out: &'o mut CallOptions, name: &str) -> Option<&'o mut bool
 
 fn lint_option(lint: &mut LintOptions, name: &str, v: &Value) -> Result<(), Error> {
     if name == "rules" {
-        lint.rules = string_map(name, v)?.into_iter().collect();
+        lint.rules = string_map(name, v)?
+            .into_iter()
+            .map(|(id, setting)| {
+                check_rule_id(&id)?;
+                match crate::lint::RuleSetting::from_name(&setting) {
+                    Some(setting) => Ok((id, setting)),
+                    None => Err(Error::option(
+                        "rules",
+                        format!("{id} is neither on nor off"),
+                    )),
+                }
+            })
+            .collect::<Result<_, Error>>()?;
     } else {
-        lint.platforms = string_list(name, v)?;
+        lint.platforms = string_list(name, v)?
+            .into_iter()
+            .map(|p| {
+                crate::lint::Platform::from_name(&p)
+                    .ok_or_else(|| Error::option("platforms", format!("unknown platform {p}")))
+            })
+            .collect::<Result<_, Error>>()?;
     }
-    check_lint(lint)
+    Ok(())
 }
 
 fn mode(s: &str) -> Option<Mode> {
@@ -758,28 +790,17 @@ fn smart_quotes_options(v: &Value) -> Result<super::extensions::SmartQuotesOptio
     Ok(out)
 }
 
-/// C2-W-109: rule ids of `data/lint-rules.json` set to `on` or `off`, and
-/// platform names of `data/options.json`.
+/// C2-W-109: every rule id is one of `data/lint-rules.json`; the setting
+/// and platform types admit only the values of `data/options.json`.
 pub(crate) fn check_lint(opts: &LintOptions) -> Result<(), Error> {
-    for (id, setting) in &opts.rules {
-        if !rule_ids().iter().any(|known| known == id) {
-            return Err(Error::option("rules", format!("unknown rule {id}")));
-        }
-        if setting != "on" && setting != "off" {
-            return Err(Error::option(
-                "rules",
-                format!("{id} is neither on nor off"),
-            ));
-        }
+    opts.rules.keys().try_for_each(|id| check_rule_id(id))
+}
+
+/// C2-W-109: a rule id of `data/lint-rules.json`.
+fn check_rule_id(id: &str) -> Result<(), Error> {
+    if rule_ids().iter().any(|known| known == id) {
+        Ok(())
+    } else {
+        Err(Error::option("rules", format!("unknown rule {id}")))
     }
-    let platforms = option_rows()
-        .iter()
-        .find(|r| r["name"] == "platforms")
-        .and_then(|r| r["values"].as_array());
-    for p in &opts.platforms {
-        if !platforms.is_some_and(|known| known.iter().any(|k| k == p.as_str())) {
-            return Err(Error::option("platforms", format!("unknown platform {p}")));
-        }
-    }
-    Ok(())
 }

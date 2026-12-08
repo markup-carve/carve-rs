@@ -312,28 +312,40 @@ fn lint_options(
     Ok(lint_opts)
 }
 
-/// C2-T-010: a value of the wrong type is refused; `api::lint` checks the ids and states.
-fn rule_states(v: &Value) -> Result<std::collections::HashMap<String, String>, i32> {
+/// C2-T-010: a value of the wrong type is refused; `api::lint` checks the ids.
+fn rule_states(v: &Value) -> Result<std::collections::HashMap<String, api::RuleSetting>, i32> {
     let Some(map) = v.as_object() else {
         return Err(usage("option rules: not a map"));
     };
-    map.iter()
+    let states = map
+        .iter()
         .map(|(id, state)| match state.as_str() {
-            Some(state) => Ok((id.clone(), state.to_owned())),
+            Some(state) => Ok((id, state)),
             None => Err(usage(format!("option rules: invalid rule {id}"))),
+        })
+        .collect::<Result<Vec<_>, i32>>()?;
+    states
+        .into_iter()
+        .map(|(id, state)| {
+            api::RuleSetting::from_name(state)
+                .map(|state| (id.clone(), state))
+                .ok_or_else(|| usage(format!("option rules: {id} is neither on nor off")))
         })
         .collect()
 }
 
-fn platform_names(v: &Value) -> Result<Vec<String>, i32> {
-    v.as_array()
-        .and_then(|items| {
-            items
-                .iter()
-                .map(|item| item.as_str().map(str::to_owned))
-                .collect()
+fn platform_names(v: &Value) -> Result<Vec<api::Platform>, i32> {
+    let names = v
+        .as_array()
+        .and_then(|items| items.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+        .ok_or_else(|| usage("option platforms: not a list of supported platform names"))?;
+    names
+        .into_iter()
+        .map(|name| {
+            api::Platform::from_name(name)
+                .ok_or_else(|| usage(format!("option platforms: unknown platform {name}")))
         })
-        .ok_or_else(|| usage("option platforms: not a list of supported platform names"))
+        .collect()
 }
 
 fn stage_output(args: &Args) -> Result<Vec<Option<Vec<u8>>>, i32> {

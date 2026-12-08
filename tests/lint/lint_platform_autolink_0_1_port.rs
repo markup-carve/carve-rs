@@ -12,11 +12,14 @@ type Found = (&'static str, usize, usize, String);
 fn summarize(source: &str, rules: &[(&str, &str)]) -> Vec<Found> {
     let mut options = {
         let mut value = LintOptions::default();
-        value.platforms = vec!["github".into()];
+        value.platforms = vec![carve::api::Platform::Github];
         value
     };
     for (rule, level) in rules {
-        options.rules.insert((*rule).into(), (*level).into());
+        options.rules.insert(
+            (*rule).into(),
+            carve::api::RuleSetting::from_name(level).unwrap(),
+        );
     }
     let starts: Vec<usize> = std::iter::once(0)
         .chain(source.match_indices('\n').map(|(at, _)| at + 1))

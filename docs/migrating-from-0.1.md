@@ -95,7 +95,7 @@ let imported = host.import_document_with_budget(html, &options, &losses, budget)
 
 // After
 let mut options = ImportOptions::default();
-options.allow_losses = vec!["import-element-dropped".into()];
+options.allow_losses = vec![DiagnosticCode::ImportElementDropped];
 options.max_losses = 10;
 options.max_nodes = Some(1_000);
 options.max_depth = Some(32);
@@ -196,6 +196,38 @@ Err(Error::Patch { reason, .. }) if reason.starts_with("index") => ...
 // After
 Err(Error::ImportLimit { option: ImportLimitOption::MaxDepth, limit, .. }) => ...
 Err(Error::Patch { reason: PatchErrorReason::MissingMember, .. }) => ...
+```
+
+## Typed option values and host callbacks in 0.2.1
+
+Four option fields that held a closed set as strings are typed in 0.2.1 (carve-rs#5633). The JSON boundary and the command line read the same strings as before.
+
+| 0.2.0 | 0.2.1 |
+|---|---|
+| `LintOptions::rules: HashMap<String, String>` | `HashMap<String, RuleSetting>`, `RuleSetting::On` or `RuleSetting::Off` |
+| `LintOptions::platforms: Vec<String>` | `Vec<Platform>`, `Platform::Github` |
+| `Options::allow_losses`, `ImportOptions::allow_losses: Vec<String>` | `Vec<DiagnosticCode>`; a code outside the render-loss channel is still refused |
+| `Options::allows(&str)` | `Options::allows(DiagnosticCode)` |
+| `CodeBlockRenderer::new(\|node, default_html\| ..)` | `CodeBlockRenderer::new(\|request\| ..)` with `request.node` and `request.default_html` |
+| `CodeBlockRenderer.0`, `SocialResolver.0` | private; build both with `new` |
+
+`RuleSetting`, `Platform` and `DiagnosticCode` have `from_name` or `from_catalog` for a string and `as_str` for the option value. `CodeBlockRequest`, like `SocialRequest`, is `#[non_exhaustive]`, so a later field is no break.
+
+```rust
+// Before
+lint.rules.insert("bare-html-tag".into(), "off".into());
+lint.platforms.push("github".into());
+options.allow_losses = vec!["destination-denied".into()];
+options.code_block_renderer = Some(CodeBlockRenderer::new(|node, default_html| {
+    (node.syntax == Some("ts")).then(|| format!("<div>{default_html}</div>"))
+}));
+// After
+lint.rules.insert("bare-html-tag".into(), RuleSetting::Off);
+lint.platforms.push(Platform::Github);
+options.allow_losses = vec![DiagnosticCode::DestinationDenied];
+options.code_block_renderer = Some(CodeBlockRenderer::new(|request| {
+    (request.node.syntax == Some("ts")).then(|| format!("<div>{}</div>", request.default_html))
+}));
 ```
 
 ## Removed root items by area
@@ -518,13 +550,13 @@ let plain = host.write_to("plain", &tree, &export)?;
 
 `Carve::write` takes `WriteOptions` for a supplied tree. `normalize` applies only to `format`; `write` always uses the supplied tree and optional layout sidecar. A named target refuses settings from a different stage.
 
-The same patch gives Rust extension renderers and code-block callbacks typed AST nodes. An extension `Renderer::render` now receives `&api::ast::ArenaNode` instead of `&serde_json::Value`; match `ArenaNode::BlockExtension` or `ArenaNode::InlineExtension` to read core fields. `CodeBlockRenderer::new` now receives `&ast::CodeBlock`, so use `node.syntax` in place of `node["syntax"]`. The JSON boundary keeps its existing callback recipe.
+The same patch gives Rust extension renderers and code-block callbacks typed AST nodes. An extension `Renderer::render` now receives `&api::ast::ArenaNode` instead of `&serde_json::Value`; match `ArenaNode::BlockExtension` or `ArenaNode::InlineExtension` to read core fields. `CodeBlockRenderer::new` now receives a `CodeBlockRequest` whose `node` is a `&ast::CodeBlock`, so use `request.node.syntax` in place of `node["syntax"]`. The JSON boundary keeps its existing callback recipe.
 
 ```rust
 // Before: fn render(&self, node: &serde_json::Value, cx: &RenderContext<'_>) -> Result<String, Error>;
 // After:  fn render(&self, node: &api::ast::ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<String, Error>;
 // Before: CodeBlockRenderer::new(|node, _| node["syntax"].as_str().map(str::to_string));
-// After:  CodeBlockRenderer::new(|node, _| node.syntax.map(str::to_string));
+// After:  CodeBlockRenderer::new(|request| request.node.syntax.map(str::to_string));
 ```
 
 `api::render_view` and `Carve::render_view_tree` now return `api::RenderView`. `view.document()` is an owned typed AST document and `view.origins()` holds typed snippet-copy origins keyed by `RenderNodeIndex`, the schema-declared depth-first node index (document is zero). `view.origin(index)` looks up one origin; `view.into_parts()` takes the document and sidecar. To send the same transient JSON tree over a protocol, use `serde_json::to_value(&view)?`; the JSON `renderView` call is unchanged.

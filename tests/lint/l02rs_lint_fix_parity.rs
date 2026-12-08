@@ -27,8 +27,10 @@ fn blocked_span_on_table_continuation_reports_once() {
     );
     assert!(hits[0].message.contains("first row of its group"));
     let mut opts = LintOptions::default();
-    opts.rules
-        .insert("table-span-marker-blocked".into(), "off".into());
+    opts.rules.insert(
+        "table-span-marker-blocked".into(),
+        carve::api::RuleSetting::Off,
+    );
     assert!(
         lint(source, &opts)
             .iter()

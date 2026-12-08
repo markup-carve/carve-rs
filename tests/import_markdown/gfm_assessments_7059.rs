@@ -184,7 +184,7 @@ fn an_allowed_loss_still_degrades_its_construct() {
     let imported = Carve::new()
         .import_document("````;\n````\n", &{
             let mut value = ImportOptions::new(ImportFormat::Gfm);
-            value.allow_losses = vec!["field-unspellable".into()];
+            value.allow_losses = vec![carve::api::DiagnosticCode::FieldUnspellable];
             value
         })
         .expect("import");

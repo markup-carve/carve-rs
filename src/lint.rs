@@ -39,16 +39,75 @@ pub struct LintOptions {
     pub heading_ids: crate::options::HeadingIds,
     /// Whether raw HTML blocks contribute rendered anchors.
     pub raw_html: bool,
-    /// A rule id mapped to `on` or `off`.
-    pub rules: HashMap<String, String>,
-    /// Platform names, currently `github`.
-    pub platforms: Vec<String>,
+    /// A rule id mapped to its setting; a rule left out keeps its catalog default.
+    pub rules: HashMap<String, RuleSetting>,
+    /// The platforms whose rules run (C2-W-109).
+    pub platforms: Vec<Platform>,
     /// Turns on the migration notices, the rules whose default is `upgrade` (C2-W-156).
     pub upgrade: bool,
     /// Registered extensions that may contribute generated IDs.
     pub extensions: Vec<String>,
     /// Include expansion for lint of an entry document (C2-N-085).
     pub includes: Option<crate::include::Includes>,
+}
+
+/// The setting of one lint rule in [`LintOptions::rules`] (C2-W-109).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RuleSetting {
+    /// `on`.
+    On,
+    /// `off`.
+    Off,
+}
+
+impl RuleSetting {
+    /// The option value, `on` or `off`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+
+    /// The setting of an option value; `None` for anything else.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "on" => Some(Self::On),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+}
+
+/// A platform of [`LintOptions::platforms`], a value of `platforms` in
+/// `data/options.json` (C2-W-109).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Platform {
+    /// `github`: turns on the `platform-` rules.
+    Github,
+}
+
+impl Platform {
+    /// The option value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Github => "github",
+        }
+    }
+
+    /// The platform of an option value; `None` for an unknown name.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "github" => Some(Self::Github),
+            _ => None,
+        }
+    }
 }
 
 mod catalog {
@@ -105,7 +164,7 @@ fn row_active(code: &str, row: &Row, opts: &LintOptions) -> bool {
     if !row.usable {
         return false;
     }
-    if code.starts_with("platform-") && !opts.platforms.iter().any(|p| p == "github") {
+    if code.starts_with("platform-") && !opts.platforms.contains(&Platform::Github) {
         return false;
     }
     opts.rules.get(code).map_or(
@@ -114,7 +173,7 @@ fn row_active(code: &str, row: &Row, opts: &LintOptions) -> bool {
             RowDefault::Off => false,
             RowDefault::Upgrade => opts.upgrade,
         },
-        |setting| setting == "on",
+        |setting| *setting == RuleSetting::On,
     )
 }
 

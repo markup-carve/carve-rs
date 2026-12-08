@@ -151,7 +151,7 @@ fn import_file(
         .filter(|e| e.channel != "import-assessment")
         .filter(|e| {
             !(e.channel == "render-loss"
-                && opts.allow_losses.iter().any(|code| code == e.code.as_str()))
+                && opts.allow_losses.iter().any(|code| code.as_str() == e.code.as_str()))
         })
         .partition(|e| e.channel != "render-loss");
     let failure = import_failure(strict, &losses);
@@ -287,7 +287,7 @@ fn render_losses(
     opts: &Options,
 ) -> (Vec<Entry>, usize, bool) {
     let is_reportable_loss = |e: &&Entry| {
-        e.channel == "render-loss" && !opts.allow_losses.iter().any(|code| code == e.code.as_str())
+        e.channel == "render-loss" && !opts.allow_losses.iter().any(|code| code.as_str() == e.code.as_str())
     };
     let all: Vec<Entry> = if written.is_none() {
         rendered

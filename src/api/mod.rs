@@ -117,10 +117,10 @@ pub use crate::include::fs;
 pub use crate::include::{
     Cause, Dependency, Includes, Region, RegionError, Request, Resolver, include_region,
 };
-pub use crate::lint::LintOptions;
+pub use crate::lint::{LintOptions, Platform, RuleSetting};
 pub use crate::options::{
-    CodeBlockFn, CodeBlockRenderer, HeadingIds, Mode, Options, Profile, Social, SocialFn,
-    SocialKind, SocialRequest, SocialResolver, SocialResolvers, SoftBreak, UrlPolicy,
+    CodeBlockFn, CodeBlockRenderer, CodeBlockRequest, HeadingIds, Mode, Options, Profile, Social,
+    SocialFn, SocialKind, SocialRequest, SocialResolver, SocialResolvers, SoftBreak, UrlPolicy,
 };
 pub use crate::reader::TreeError;
 pub(crate) use calls::deep_json;

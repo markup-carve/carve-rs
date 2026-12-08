@@ -638,8 +638,10 @@ impl Diff<'_> {
         options.roundtrip = false;
         options.source_lines = false;
         options.code_block_renderer = options.code_block_renderer.take().map(|renderer| {
-            crate::options::CodeBlockRenderer::new(move |node, default| {
-                (renderer.0)(node, default).map(|html| crate::html::esc::text_str(&html))
+            crate::options::CodeBlockRenderer::new(move |request| {
+                renderer
+                    .call(request.node, request.default_html)
+                    .map(|html| crate::html::esc::text_str(&html))
             })
         });
         options

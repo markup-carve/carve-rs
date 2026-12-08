@@ -168,7 +168,7 @@ fn ordered_items_keep_their_after_ordinals() {
 #[test]
 fn deleted_code_renderer_output_is_escaped() {
     let mut opts = Options::default();
-    opts.code_block_renderer = Some(carve::options::CodeBlockRenderer::new(|_, _| {
+    opts.code_block_renderer = Some(carve::options::CodeBlockRenderer::new(|_| {
         Some("<img src=x onerror=alert(1)>".into())
     }));
     let before = api::parse("```\nold\n```\n", &Options::default()).unwrap();

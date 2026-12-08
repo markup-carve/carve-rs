@@ -17,9 +17,11 @@ fn check(id: &str, data: &str) {
     let mut options = LintOptions::default();
     if let Some(rules) = case["options"]["rules"].as_object() {
         for (code, state) in rules {
-            options
-                .rules
-                .insert(code.clone(), state.as_str().unwrap_or("").into());
+            options.rules.insert(
+                code.clone(),
+                carve::api::RuleSetting::from_name(state.as_str().unwrap_or(""))
+                    .expect("on or off"),
+            );
         }
     }
     options.upgrade = case["options"]["upgrade"] == true;
@@ -27,7 +29,7 @@ fn check(id: &str, data: &str) {
         options.platforms = platforms
             .iter()
             .filter_map(Value::as_str)
-            .map(str::to_string)
+            .map(|name| carve::api::Platform::from_name(name).expect("platform"))
             .collect();
     }
     if let Some(files) = case["options"]["include"].as_object() {
@@ -370,9 +372,10 @@ rule!(
 #[test]
 fn lint_non_descriptive_link_text_content_and_exemptions() {
     let mut options = LintOptions::default();
-    options
-        .rules
-        .insert("non-descriptive-link-text".into(), "on".into());
+    options.rules.insert(
+        "non-descriptive-link-text".into(),
+        carve::api::RuleSetting::On,
+    );
     for (source, expected) in [
         ("[here](x){aria-label=\"Install docs\"}", 0),
         ("[here](x){ARIA-LABEL=\"Install docs\"}", 0),

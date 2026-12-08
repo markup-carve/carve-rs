@@ -178,7 +178,7 @@ pub struct Options {
     /// C2-H-203.
     pub soft_break: SoftBreak,
     /// C2-H-204: render-loss codes left out of the record and of `strict_losses`.
-    pub allow_losses: Vec<String>,
+    pub allow_losses: Vec<crate::api::DiagnosticCode>,
     /// C2-H-205: the render-loss entries the record keeps.
     pub max_losses: usize,
     /// C2-H-208: added to every heading level of the render view, 0 to 5.
@@ -194,34 +194,48 @@ pub struct Options {
     pub code_block_renderer: Option<CodeBlockRenderer>,
 }
 
-/// `codeBlockRenderer` (C2-H-206, C2-H-207): a host function from a code
-/// typed block node and the block's default HTML to the HTML
-/// written in its place, or `None` for the default. The HTML is trusted: no
-/// filter or profile touches it.
+/// `codeBlockRenderer` (C2-H-206, C2-H-207): a host function from a
+/// [`CodeBlockRequest`] to the HTML written in place of the block, or `None`
+/// for the default. The HTML is trusted: no filter or profile touches it.
 ///
 /// ```
 /// use carve::api::{CodeBlockRenderer, Options};
 ///
 /// let mut opts = Options::default();
-/// opts.code_block_renderer = Some(CodeBlockRenderer::new(|node, default_html| {
-///     (node.syntax == Some("ts")).then(|| format!("<div class=\"hl\">{default_html}</div>"))
+/// opts.code_block_renderer = Some(CodeBlockRenderer::new(|request| {
+///     (request.node.syntax == Some("ts"))
+///         .then(|| format!("<div class=\"hl\">{}</div>", request.default_html))
 /// }));
 /// let html = carve::api::render("```ts\nx\n```\n", &opts)?;
 /// assert_eq!(html, "<div class=\"hl\"><pre><code class=\"language-ts\">x\n</code></pre></div>");
 /// # Ok::<(), carve::api::Error>(())
 /// ```
 #[derive(Clone)]
-pub struct CodeBlockRenderer(pub std::sync::Arc<CodeBlockFn>);
+pub struct CodeBlockRenderer(std::sync::Arc<CodeBlockFn>);
+
+/// What a [`CodeBlockRenderer`] is called with (C2-H-206).
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct CodeBlockRequest<'r, 'a> {
+    /// The code block; inside a figure, without its caption and figure attributes.
+    pub node: &'r crate::ast::CodeBlock<'a>,
+    /// The HTML the block renders to without the renderer.
+    pub default_html: &'r str,
+}
 
 /// The host function of a [`CodeBlockRenderer`].
-pub type CodeBlockFn = dyn Fn(&crate::ast::CodeBlock<'_>, &str) -> Option<String> + Send + Sync;
+pub type CodeBlockFn = dyn Fn(&CodeBlockRequest<'_, '_>) -> Option<String> + Send + Sync;
 
 impl CodeBlockRenderer {
     /// The renderer of a host function.
     pub fn new(
-        render: impl Fn(&crate::ast::CodeBlock<'_>, &str) -> Option<String> + Send + Sync + 'static,
+        render: impl Fn(&CodeBlockRequest<'_, '_>) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         Self(std::sync::Arc::new(render))
+    }
+
+    pub(crate) fn call(&self, node: &crate::ast::CodeBlock<'_>, default_html: &str) -> Option<String> {
+        (self.0)(&CodeBlockRequest { node, default_html })
     }
 }
 
@@ -311,7 +325,7 @@ pub struct SocialRequest<'a> {
 
 /// A host function from a [`SocialRequest`] to a URL, or `None`.
 #[derive(Clone)]
-pub struct SocialResolver(pub std::sync::Arc<SocialFn>);
+pub struct SocialResolver(std::sync::Arc<SocialFn>);
 
 /// The host function of a [`SocialResolver`].
 pub type SocialFn = dyn Fn(&SocialRequest<'_>) -> Option<String> + Send + Sync;
@@ -322,6 +336,10 @@ impl SocialResolver {
         resolve: impl Fn(&SocialRequest<'_>) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         Self(std::sync::Arc::new(resolve))
+    }
+
+    pub(crate) fn call(&self, request: &SocialRequest<'_>) -> Option<String> {
+        (self.0)(request)
     }
 }
 
@@ -370,8 +388,13 @@ pub const DEFAULT_MAX_LOSSES: usize = 100;
 impl Options {
     /// C2-H-204: whether `code` is an allowed loss.
     #[must_use]
-    pub fn allows(&self, code: &str) -> bool {
-        self.allow_losses.iter().any(|c| c == code)
+    pub fn allows(&self, code: crate::api::DiagnosticCode) -> bool {
+        self.allow_losses.contains(&code)
+    }
+
+    /// [`Self::allows`] for a code by its wire spelling.
+    pub(crate) fn allows_code(&self, code: &str) -> bool {
+        self.allow_losses.iter().any(|c| c.as_str() == code)
     }
 
     /// A label string (C2-H-125); a key left out keeps its English default.

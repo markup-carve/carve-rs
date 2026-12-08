@@ -142,9 +142,10 @@ fn typed_allow_losses_refuse_a_code_outside_the_render_loss_channel() {
             "{result:?}"
         );
     };
-    for code in ["no-such-code", "markdown-strong-double-star"] {
+    // carve-rs#5633: a code outside the catalog has no typed form.
+    for code in [api::DiagnosticCode::MarkdownStrongDoubleStar] {
         let mut render = api::Options::default();
-        render.allow_losses = vec![code.into()];
+        render.allow_losses = vec![code];
         refused(api::render("[a](javascript:x)\n", &render).map(drop));
         refused(api::render_with_diagnostics("a\n", &render).map(drop));
         let tree = api::parse("a\n", &api::Options::default()).unwrap();
@@ -157,12 +158,12 @@ fn typed_allow_losses_refuse_a_code_outside_the_render_loss_channel() {
         ] {
             let mut import = ImportOptions::default();
             import.from = from;
-            import.allow_losses = vec![code.into()];
+            import.allow_losses = vec![code];
             refused(api::import_document("<p>a<wbr>b</p>", &import).map(drop));
         }
     }
     let mut ok = ImportOptions::default();
-    ok.allow_losses = vec!["import-element-dropped".into()];
+    ok.allow_losses = vec![api::DiagnosticCode::ImportElementDropped];
     assert_eq!(
         api::import_document("<p>a<wbr>b</p>", &ok).unwrap().source,
         "ab\n"
