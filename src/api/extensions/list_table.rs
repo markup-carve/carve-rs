@@ -69,10 +69,10 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
     if claim.form != Form::Div {
         return None;
     }
-    let body = children(claim.node);
+    let body = children(claim.json);
     let list = table_list(body)?;
     let title = claim
-        .node
+        .json
         .get("title")
         .cloned()
         .unwrap_or_else(|| json!([]));
@@ -84,7 +84,7 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
         "slots": {"rows": [list], "caption": title},
         "fallback": body,
     });
-    if let Some(label) = claim.node.get("groupLabel")
+    if let Some(label) = claim.json.get("groupLabel")
         && let Some(map) = node.as_object_mut()
     {
         map.insert("props".into(), json!({ "label": label }));

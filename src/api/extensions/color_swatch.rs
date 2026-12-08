@@ -320,7 +320,7 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
         return None;
     }
     let children = claim
-        .node
+        .json
         .get("children")
         .cloned()
         .unwrap_or_else(|| json!([]));

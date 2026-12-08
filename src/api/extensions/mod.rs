@@ -17,6 +17,7 @@
 mod apparatus;
 mod callouts;
 mod citations;
+mod claim;
 mod code_group;
 mod color_swatch;
 mod details;
@@ -34,6 +35,8 @@ mod wikilinks;
 
 pub use callouts::code_callouts;
 pub use citations::{CitationMode, CitationsOptions, citations};
+pub use claim::{Claim, ClaimSource, Claimed, Claimer};
+pub(crate) use claim::{Engine, TypedEngine};
 pub use code_group::{CodeGroupMode, CodeGroupOptions, Highlighter, code_group};
 pub use color_swatch::{ColorSwatchOptions, SwatchPosition, SwatchShape, color_swatch};
 pub use details::{details, spoiler};
@@ -94,53 +97,6 @@ impl Form {
     }
 }
 
-/// What a claimer receives: the core node and its source record.
-#[non_exhaustive]
-pub struct Claim<'a> {
-    /// The source form this matcher claims.
-    pub form: Form,
-    /// The source name the matcher claims.
-    pub name: &'a str,
-    /// The core node, as its JSON value.
-    pub node: &'a Value,
-    /// The source record the claimed node carries (C2-X-024).
-    pub source: &'a Value,
-    names: &'a dyn Fn(&Value) -> Option<String>,
-}
-
-impl Claim<'_> {
-    /// The source name of a div or fence in the claimed node's body.
-    #[must_use]
-    pub fn source_name(&self, node: &Value) -> Option<String> {
-        (self.names)(node)
-    }
-}
-
-/// Host code that turns a claim into an extension node, or declines it.
-pub trait Claimer: Send + Sync {
-    /// The extension node (`block_extension` for a fence or div,
-    /// `inline_extension` for an inline form) without `source`, `pos` and
-    /// `attrs`, which the engine attaches; `None` keeps the core node.
-    ///
-    /// # Errors
-    ///
-    /// Any error; the core node stays and `extension-transform-failed` is
-    /// reported.
-    fn claim(&self, claim: &Claim<'_>) -> Result<Option<Value>, Error>;
-
-    /// Whether the claimer is engine code whose nodes need no read-back.
-    #[doc(hidden)]
-    fn engine(&self) -> bool {
-        false
-    }
-
-    /// The typed form of an engine claimer, which claims in the arena.
-    #[doc(hidden)]
-    fn typed(&self) -> Option<&Typed> {
-        None
-    }
-}
-
 /// An engine claimer on the arena tree, with the result of the JSON one
 /// (carve-rs#4366): given the source name, the candidate and the arena, it
 /// builds the parts of the extension node and moves the core node into its
@@ -175,45 +131,6 @@ pub(crate) fn moved_fallback<'a>(
         _ => {}
     }
     arena.one(core)
-}
-
-/// An engine claimer with its typed form.
-pub(crate) struct TypedEngine(pub(crate) fn(&Claim<'_>) -> Option<Value>, pub(crate) Typed);
-
-impl Claimer for TypedEngine {
-    fn claim(&self, claim: &Claim<'_>) -> Result<Option<Value>, Error> {
-        Ok((self.0)(claim))
-    }
-
-    fn engine(&self) -> bool {
-        true
-    }
-
-    fn typed(&self) -> Option<&Typed> {
-        Some(&self.1)
-    }
-}
-
-/// A claimer of this crate's standard extensions.
-pub(crate) struct Engine(pub(crate) fn(&Claim<'_>) -> Option<Value>);
-
-impl Claimer for Engine {
-    fn claim(&self, claim: &Claim<'_>) -> Result<Option<Value>, Error> {
-        Ok((self.0)(claim))
-    }
-
-    fn engine(&self) -> bool {
-        true
-    }
-}
-
-impl<F> Claimer for F
-where
-    F: Fn(&Claim<'_>) -> Option<Value> + Send + Sync,
-{
-    fn claim(&self, claim: &Claim<'_>) -> Result<Option<Value>, Error> {
-        Ok(self(claim))
-    }
 }
 
 /// A matcher: the source form and name it claims, and the extension its
@@ -609,6 +526,10 @@ impl Matchers {
 
 type OwnedNode = crate::ast::owned::Node;
 
+/// The node an engine claimer is given beside the JSON node it reads.
+static PLACEHOLDER: std::sync::LazyLock<OwnedNode> =
+    std::sync::LazyLock::new(|| OwnedNode::ThematicBreak(Box::default()));
+
 fn definitions(children: Option<&Value>) -> impl Iterator<Item = Definition> {
     children
         .and_then(Value::as_array)
@@ -668,7 +589,7 @@ fn claim_candidate(node: &mut OwnedNode, pass: &mut Pass<'_>) -> Result<(), Erro
     }
     let value =
         serde_json::to_value(&*node).map_err(|e| Error::option("extensions", e.to_string()))?;
-    if let Some(next) = pass.claim_value(&value) {
+    if let Some(next) = pass.claim_owned(&value, node) {
         *node = serde_json::from_value(Value::Object(next))
             .map_err(|e| Error::option("extensions", e.to_string()))?;
     }
@@ -884,20 +805,7 @@ impl Pass<'_> {
 
     /// The source name of a code block or div.
     fn source_name(&self, node: &Map<String, Value>) -> Option<String> {
-        match node.get("type").and_then(Value::as_str)? {
-            "code_block" => node
-                .get("syntax")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            "div" => {
-                let at = node.get("pos")?.get("startOffset")?.as_u64()?;
-                (self.opener)(
-                    node.get("pos")?.get("file").and_then(Value::as_str),
-                    usize::try_from(at).ok()?,
-                )
-            }
-            _ => None,
-        }
+        claim::json_source_name(node, self.opener)
     }
 
     fn fail(&mut self, code: &str, message: &str) {
@@ -905,19 +813,20 @@ impl Pass<'_> {
     }
 
     fn claim(&mut self, map: &Map<String, Value>) -> Option<Map<String, Value>> {
-        self.claim_in(map, None)
+        self.claim_in(map, None, None)
     }
 
-    /// [`Pass::claim`] of a node the caller holds as a whole value, which the
-    /// claim reads without a copy.
-    fn claim_value(&mut self, node: &Value) -> Option<Map<String, Value>> {
-        self.claim_in(node.as_object()?, Some(node))
+    /// [`Pass::claim`] of an owned node and its value, which the claim reads
+    /// without a copy.
+    fn claim_owned(&mut self, node: &Value, typed: &OwnedNode) -> Option<Map<String, Value>> {
+        self.claim_in(node.as_object()?, Some(node), Some(typed))
     }
 
     fn claim_in(
         &mut self,
         map: &Map<String, Value>,
         whole: Option<&Value>,
+        typed: Option<&OwnedNode>,
     ) -> Option<Map<String, Value>> {
         let ty = map.get("type").and_then(Value::as_str)?;
         if !matches!(
@@ -927,7 +836,8 @@ impl Pass<'_> {
             return None;
         }
         let name = self.source_name(map);
-        let mut node = None;
+        let mut copy = None;
+        let mut decoded = None;
         let matchers = self.matchers;
         for m in &matchers.list {
             if !fits(m, ty, name.as_deref(), map) {
@@ -935,9 +845,30 @@ impl Pass<'_> {
             }
             let node: &Value = match whole {
                 Some(whole) => whole,
-                None => node.get_or_insert_with(|| Value::Object(map.clone())),
+                None => copy.get_or_insert_with(|| Value::Object(map.clone())),
             };
-            match self.try_claim(m, map, node) {
+            let typed: &OwnedNode = match typed {
+                Some(typed) => typed,
+                // Engine claimers read the JSON node only.
+                None if m.claimer.engine() => &PLACEHOLDER,
+                None => match decoded {
+                    Some(ref decoded) => decoded,
+                    None => match serde_json::from_value(node.clone()) {
+                        Ok(owned) => decoded.insert(owned),
+                        Err(e) => {
+                            self.fail(
+                                "extension-transform-failed",
+                                &format!(
+                                    "The extension {} could not read its claimed node: {e}; the core node was retained",
+                                    m.extension
+                                ),
+                            );
+                            return None;
+                        }
+                    },
+                },
+            };
+            match self.try_claim(m, map, node, typed) {
                 Attempt::Declined => {}
                 Attempt::Retained => return None,
                 Attempt::Claimed(out) => return Some(out),
@@ -946,7 +877,13 @@ impl Pass<'_> {
         None
     }
 
-    fn try_claim(&mut self, m: &Matcher, map: &Map<String, Value>, node: &Value) -> Attempt {
+    fn try_claim(
+        &mut self,
+        m: &Matcher,
+        map: &Map<String, Value>,
+        node: &Value,
+        typed: &OwnedNode,
+    ) -> Attempt {
         let Some(source) = source_record(m.form, &m.name, map, &self.scope) else {
             self.fail(
                 "extension-transform-failed",
@@ -957,15 +894,24 @@ impl Pass<'_> {
             );
             return Attempt::Retained;
         };
-        let names = |n: &Value| n.as_object().and_then(|n| self.source_name(n));
         let claim = Claim {
             form: m.form,
             name: &m.name,
-            node,
-            source: &source,
-            names: &names,
+            node: typed,
+            file: map
+                .get("pos")
+                .and_then(|pos| pos.get("file"))
+                .and_then(Value::as_str),
+            // Engine claimers read the JSON node and record only.
+            source: if m.claimer.engine() {
+                ClaimSource::blank(m.form)
+            } else {
+                ClaimSource::of(m.form, &source)
+            },
+            json: node,
+            opener: self.opener,
         };
-        let made = match m.claimer.claim(&claim) {
+        let made = match m.claimer.claim_json(&claim) {
             Ok(None) => return Attempt::Declined,
             Ok(Some(made)) => made,
             Err(e) => {

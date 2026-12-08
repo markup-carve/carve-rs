@@ -33,3 +33,4 @@ mod tree_reader;
 mod tree_render_loss_messages_5125;
 mod tree_summary_5175;
 mod tree_typography_6272;
+mod typed_claim_5500;

@@ -85,18 +85,24 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
     bundle.extensions[0].renderers = vec![(carve::api::Channel::Interactive, Box::new(Summary))];
     bundle.matchers[0].extension = "test.idProbe".into();
     bundle.matchers[0].claimer = Box::new(|claim: &extensions::Claim<'_>| {
-        let id = claim
-            .node
-            .pointer("/children/0/generatedId")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("none")
-            .to_owned();
+        let first = match claim.node {
+            carve::api::ast::Node::Div(div) => div.children.first(),
+            _ => None,
+        };
+        let id = match first {
+            Some(carve::api::ast::Node::Heading(heading)) => heading.generated_id.as_deref(),
+            _ => None,
+        }
+        .unwrap_or("none")
+        .to_owned();
         let title = serde_json::json!([{"type": "text", "value": format!("id {id}")}]);
-        Some(serde_json::json!({
-            "type": "block_extension", "name": "test.idProbe", "version": "1",
+        serde_json::from_value(serde_json::json!({
+            "name": "test.idProbe", "version": "1",
             "children": [], "slots": {"title": title, "body": []},
             "fallback": [{"type": "paragraph", "children": title}],
         }))
+        .ok()
+        .map(extensions::Claimed::Block)
     });
     let mut host = Carve::new();
     host.register(bundle).unwrap();

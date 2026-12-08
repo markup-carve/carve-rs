@@ -105,7 +105,7 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
         return None;
     }
     let value = claim
-        .node
+        .json
         .get("value")
         .cloned()
         .unwrap_or_else(|| "".into());
@@ -115,7 +115,7 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
         "version": "1",
         "children": [],
         "payload": [{"format": "application/x-tex", "value": value}],
-        "fallback": [bare_fallback(claim.node)],
+        "fallback": [bare_fallback(claim.json)],
     }))
 }
 

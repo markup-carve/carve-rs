@@ -371,6 +371,19 @@ The `RenderContext` helpers take typed nodes too, so a renderer no longer re-enc
 // After:  cx.attributes(node)
 ```
 
+The claim side of a host matcher is typed as well. `Claim::node` is the claimed core node as `api::ast::Node` instead of a JSON value, `Claim::file` names the included file it came from, `Claim::source` is a `ClaimSource` record, and `Claim::source_name` takes an `api::ast::Node`. A claimer returns `Option<Claimed>`, a `Claimed::Block` or `Claimed::Inline` extension node, instead of `Option<serde_json::Value>`. Matchers selected over JSON are unchanged.
+
+```rust
+// Before: let body = claim.node["children"].clone();
+//         Some(json!({"type": "block_extension", "name": "ex.box", "version": "1", "children": [], "fallback": body}))
+// After:  let Node::Div(div) = claim.node else { return None };
+//         let mut ext = BlockExtension::default();
+//         ext.name = "ex.box".into();
+//         ext.version = "1".into();
+//         ext.fallback = div.children.clone();
+//         Some(Claimed::Block(ext))
+```
+
 ## Results that change in the 0.2 patch series
 
 These outputs of carve-lang 0.2.0 change on purpose in the 0.2 patch series.
