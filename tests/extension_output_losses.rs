@@ -36,6 +36,7 @@ fn rendered(node: &serde_json::Value) -> api::Rendered {
             "extensions": [{"name": "ex.wrap", "version": "1", "required": false, "slots": []}],
             "children": [node]})
         .to_string(),
+        &api::TreeReadOptions::default(),
     )
     .unwrap();
     host.render_tree_with_diagnostics(&tree, &Options::default())
@@ -81,6 +82,7 @@ fn an_authored_attribute_inside_content_reports_as_in_the_core() {
     opts.url_policy = carve::options::UrlPolicy::Allow(vec!["mailto".into()]);
     let core = api::decode_tree(
         &json!({"type": "document", "astVersion": "3.0", "children": [para.clone()]}).to_string(),
+        &api::TreeReadOptions::default(),
     )
     .unwrap();
     let direct = Carve::new()
@@ -98,6 +100,7 @@ fn an_authored_attribute_inside_content_reports_as_in_the_core() {
             "children": [{"type": "block_extension", "name": "ex.wrap", "version": "1",
                 "children": [], "fallback": [para]}]})
         .to_string(),
+        &api::TreeReadOptions::default(),
     )
     .unwrap();
     let wrapped = host.render_tree_with_diagnostics(&tree, &opts).unwrap();
@@ -136,6 +139,7 @@ fn a_text_attribute_of_the_output_is_not_tested() {
             "children": [{"type": "block_extension", "name": "ex.wrap", "version": "1",
                 "children": [], "fallback": []}]})
         .to_string(),
+        &api::TreeReadOptions::default(),
     )
     .unwrap();
     let r = host
@@ -187,6 +191,7 @@ fn content_indented_past_the_output_bound_fails_the_check() {
                 "children": [], "fallback": [{"type": "paragraph",
                     "children": [{"type": "text", "value": "f"}]}]}]})
         .to_string(),
+        &api::TreeReadOptions::default(),
     )
     .unwrap();
     let r = host

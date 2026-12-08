@@ -72,7 +72,9 @@ fn c2_x_083_fixed_renderer_output_cases() {
             if let Some(prefix) = options["idPrefix"].as_str() {
                 opts.id_prefix = prefix.into();
             }
-            let tree = api::decode_tree(&case["tree"].to_string(), &api::TreeReadOptions::default()).expect("tree");
+            let tree =
+                api::decode_tree(&case["tree"].to_string(), &api::TreeReadOptions::default())
+                    .expect("tree");
             let got = host(case)
                 .render_tree_with_diagnostics(&tree, &opts)
                 .expect("render");
