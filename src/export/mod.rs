@@ -27,7 +27,7 @@ mod terminal;
 mod text;
 pub(crate) mod value;
 
-use crate::api::{Error, Tree, WriteOptions, Writer, Written};
+use crate::api::{Error, Tree, WriteOptions, WriteTargetOptions, Writer, Written};
 use crate::options::{HeadingIds, Profile, Social, SocialResolvers, UrlPolicy};
 use std::collections::HashMap;
 
@@ -47,13 +47,15 @@ pub struct ExportOptions {
     pub strict_losses: bool,
     /// The schemes a link or an image may use; a denied destination is written empty and reported.
     pub url_policy: UrlPolicy,
-    /// `headingShift` (C2-H-209): read by the Markdown export, which writes a
-    /// level above 6 as 6; plain text and ANSI refuse any value, 0 included.
+    /// Markdown only: `headingShift` (C2-H-209), 0 to 5, a level above 6
+    /// written as 6. `None` is no shift; plain text and ANSI refuse any value,
+    /// 0 included. The target-only fields are all `Option`: `None` is "not given".
     pub heading_shift: Option<u8>,
     /// Degrades constructs outside this render profile in every export target.
     pub profile: Profile,
-    /// ANSI only: keeps terminal layout without SGR color and style sequences when false.
-    pub use_colors: bool,
+    /// ANSI only: `Some(false)` keeps terminal layout without SGR color and
+    /// style sequences; `None` writes them. The other targets refuse any value.
+    pub use_colors: Option<bool>,
     /// Markdown only (C2-H-126): a mention or a tag `social` gives a URL for
     /// is written as a link; plain text and ANSI refuse it.
     pub social: Option<Social>,
@@ -62,8 +64,9 @@ pub struct ExportOptions {
     /// The losses the record keeps, 100 by default; the rest are only
     /// counted (C2-H-205, carve-js#5834). The output does not change.
     pub max_losses: usize,
-    /// Markdown only: carries flattened Carve containers in comments for GFM reimport.
-    pub roundtrip: bool,
+    /// Markdown only: `Some(true)` carries flattened Carve containers in
+    /// comments for GFM reimport. The other targets refuse any value.
+    pub roundtrip: Option<bool>,
 }
 
 impl Default for ExportOptions {
@@ -76,11 +79,11 @@ impl Default for ExportOptions {
             url_policy: UrlPolicy::default(),
             heading_shift: None,
             profile: Profile::Full,
-            use_colors: true,
+            use_colors: None,
             social: None,
             social_resolvers: None,
             max_losses: crate::options::Options::default().max_losses,
-            roundtrip: false,
+            roundtrip: None,
         }
     }
 }
@@ -94,23 +97,24 @@ impl ExportOptions {
         )
     }
 
-    /// The export options of the render options a writer receives. The
-    /// writer keeps every loss: the command line caps them after its allow list.
-    #[must_use]
-    pub fn from_render(opts: &crate::options::Options) -> Self {
+    /// The export options for `target` of the render options the command
+    /// line and the JSON calls receive. They keep every loss: the command
+    /// line caps them after its allow list.
+    pub(crate) fn from_render(opts: &crate::options::Options, target: Target) -> Self {
+        let markdown = target == Target::Markdown;
         Self {
             smart_typography: opts.smart_typography,
             quote_glyphs: None,
             apostrophe: None,
             strict_losses: opts.strict_losses,
             url_policy: opts.url_policy.clone(),
-            heading_shift: (opts.heading_shift != 0).then_some(opts.heading_shift),
+            heading_shift: (markdown && opts.heading_shift != 0).then_some(opts.heading_shift),
             profile: opts.profile,
-            use_colors: true,
-            social: opts.social.clone(),
-            social_resolvers: opts.social_resolvers.clone(),
+            use_colors: None,
+            social: opts.social.clone().filter(|_| markdown),
+            social_resolvers: opts.social_resolvers.clone().filter(|_| markdown),
             max_losses: usize::MAX,
-            roundtrip: false,
+            roundtrip: (markdown && opts.roundtrip).then_some(true),
         }
     }
 }
@@ -154,7 +158,7 @@ impl Target {
     /// The target of a name.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        EXPORT_TARGETS.into_iter().find(|t| t.name() == name)
+        EXPORT_TARGETS.iter().copied().find(|t| t.name() == name)
     }
 }
 
@@ -162,11 +166,11 @@ impl Target {
 const MAX_HEADING_SHIFT: u64 = 5;
 
 /// The targets of the exports, in the order the writer registry lists them.
-pub const EXPORT_TARGETS: [Target; 3] = [Target::Markdown, Target::Plain, Target::Ansi];
+pub const EXPORT_TARGETS: &[Target] = &[Target::Markdown, Target::Plain, Target::Ansi];
 
 /// The loss codes only the exports report, beside the render-loss codes of
 /// the catalog they share with HTML.
-pub const EXPORT_LOSS_CODES: [&str; 11] = [
+pub const EXPORT_LOSS_CODES: &[&str] = &[
     "markdown-container-flattened",
     "markdown-caption-flattened",
     "markdown-attributes-dropped",
@@ -184,9 +188,8 @@ pub const EXPORT_LOSS_CODES: [&str; 11] = [
 ///
 /// # Errors
 ///
-/// [`Error::Export`] under `strict_losses` where the run lost something;
-/// [`Error::Option`] for a supplied tree nested too deep.
-pub fn to_markdown(tree: &Tree, options: &ExportOptions) -> Result<Written, Error> {
+/// As [`export_to`].
+pub fn to_markdown(tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
     export_to(Target::Markdown, tree, options)
 }
 
@@ -194,8 +197,8 @@ pub fn to_markdown(tree: &Tree, options: &ExportOptions) -> Result<Written, Erro
 ///
 /// # Errors
 ///
-/// As [`to_markdown`].
-pub fn to_plain_text(tree: &Tree, options: &ExportOptions) -> Result<Written, Error> {
+/// As [`export_to`].
+pub fn to_plain_text(tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
     export_to(Target::Plain, tree, options)
 }
 
@@ -203,15 +206,15 @@ pub fn to_plain_text(tree: &Tree, options: &ExportOptions) -> Result<Written, Er
 ///
 /// # Errors
 ///
-/// As [`to_markdown`].
-pub fn to_ansi(tree: &Tree, options: &ExportOptions) -> Result<Written, Error> {
+/// As [`export_to`].
+pub fn to_ansi(tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
     export_to(Target::Ansi, tree, options)
 }
 
 /// Refuses an option the target does not read, or a value out of range.
 fn check_options(target: Target, options: &ExportOptions) -> Result<(), Error> {
-    if target != Target::Ansi && !options.use_colors {
-        return Err(Error::option(
+    if target != Target::Ansi && options.use_colors.is_some() {
+        return Err(Error::unread_option(
             "useColors",
             "the color option applies to ANSI only",
         ));
@@ -230,7 +233,7 @@ fn check_options(target: Target, options: &ExportOptions) -> Result<(), Error> {
             format!("the {} export does not read it", target.name()),
         ));
     }
-    if target != Target::Markdown && options.roundtrip {
+    if target != Target::Markdown && options.roundtrip.is_some() {
         return Err(Error::unread_option(
             "roundtrip",
             format!("the {} export does not read it", target.name()),
@@ -347,30 +350,18 @@ fn collect_headings<'r, 'a>(
     }
 }
 
-/// The export of `tree` for `target`.
+/// The export of `tree` for `target`, with the count of the losses past
+/// `max_losses`. A free call has no host: the quote glyphs of a registered
+/// `carve.smartQuotes` apply through [`crate::api::Carve::write_to`], or
+/// through `quote_glyphs` here.
 ///
 /// # Errors
 ///
-/// As [`to_markdown`].
-pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result<Written, Error> {
-    let exported = export_with_report(target, tree, options)?;
-    Ok(Written {
-        output: exported.output,
-        diagnostics: exported.diagnostics,
-    })
-}
-
-/// [`export_to`] with the count of the losses past `max_losses`.
-///
-/// # Errors
-///
-/// As [`to_markdown`]; under `strict_losses` with losses past the cap,
-/// [`Error::Export`], which keeps the same first losses and the suppressed count.
-pub fn export_with_report(
-    target: Target,
-    tree: &Tree,
-    options: &ExportOptions,
-) -> Result<Exported, Error> {
+/// [`Error::Option`] for an option the target does not read, a value out of
+/// range, or a supplied tree nested too deep; under `strict_losses` where the
+/// run lost something, [`Error::Export`], which keeps the first losses and
+/// the count of the others.
+pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
     check_options(target, options)?;
     // The tree is resolved again on a copy, as a render does: a supplied tree's results are no input.
     let arena = crate::Arena::new();
@@ -432,9 +423,9 @@ pub fn export_with_report(
         x.derived_limit = budget.bytes;
     }
     let output = match target {
-        Target::Markdown => markdown::export_markdown(&mut x, options.roundtrip)?,
+        Target::Markdown => markdown::export_markdown(&mut x, options.roundtrip == Some(true))?,
         Target::Plain => text::export_text(&mut x, false, true)?,
-        Target::Ansi => text::export_text(&mut x, true, options.use_colors)?,
+        Target::Ansi => text::export_text(&mut x, true, options.use_colors != Some(false))?,
     };
     let mut diagnostics: Vec<_> = expansion_diagnostics
         .iter()
@@ -472,14 +463,31 @@ fn cap_losses(diagnostics: &mut Vec<crate::api::Entry>, max: usize) -> usize {
 }
 
 /// The writer of one export target, registered on [`crate::api::Writers`]
-/// by default. It reads `smart_typography`, `strict_losses` and `url_policy`
-/// of the render options.
+/// by default. [`crate::api::Carve::write_to`] hands it the caller's
+/// [`ExportOptions`]; [`Writer::write`] with default tree options keeps every loss.
 #[derive(Debug, Clone, Copy)]
-pub struct ExportWriter(pub Target);
+#[non_exhaustive]
+pub struct ExportWriter {
+    target: Target,
+}
+
+impl ExportWriter {
+    /// The writer of `target`.
+    #[must_use]
+    pub const fn new(target: Target) -> Self {
+        Self { target }
+    }
+
+    /// The export target this writer writes.
+    #[must_use]
+    pub const fn export_target(&self) -> Target {
+        self.target
+    }
+}
 
 impl Writer for ExportWriter {
     fn target(&self) -> &str {
-        self.0.name()
+        self.target.name()
     }
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
@@ -489,13 +497,31 @@ impl Writer for ExportWriter {
                 "export does not read tree writer settings",
             ));
         }
-        let mut options = ExportOptions::from_render(&crate::options::Options::default());
-        // `social` is a render option the HTML render shares; only the Markdown export reads it.
-        if self.0 != Target::Markdown {
-            options.social = None;
-            options.social_resolvers = None;
-        }
-        export_to(self.0, tree, &options)
+        // The registry writers keep every loss, as the command line does.
+        let options = ExportOptions::from_render(&crate::options::Options::default(), self.target);
+        self.write_with(tree, WriteTargetOptions::Export(&options))
+    }
+
+    fn write_with(&self, tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<Written, Error> {
+        let exported = match opts {
+            WriteTargetOptions::Export(options) => export_to(self.target, tree, options)?,
+            WriteTargetOptions::Tree(_) => {
+                return Err(Error::unread_option(
+                    "options",
+                    "export does not read tree writer settings",
+                ));
+            }
+            WriteTargetOptions::Html(_) => {
+                return Err(Error::option(
+                    "options",
+                    "HTML options do not apply to export",
+                ));
+            }
+        };
+        Ok(Written {
+            output: exported.output,
+            diagnostics: exported.diagnostics,
+        })
     }
 }
 

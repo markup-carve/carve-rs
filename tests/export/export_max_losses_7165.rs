@@ -14,8 +14,8 @@ fn tree() -> api::Tree {
 
 #[test]
 fn max_losses_keeps_the_first_losses_and_counts_the_rest() {
-    for target in export::EXPORT_TARGETS {
-        let full = export::export_with_report(target, &tree(), &ExportOptions::default()).unwrap();
+    for &target in export::EXPORT_TARGETS {
+        let full = export::export_to(target, &tree(), &ExportOptions::default()).unwrap();
         assert_eq!(full.suppressed_diagnostics, 0);
         let codes: Vec<&str> = full.diagnostics.iter().map(|e| e.code.as_str()).collect();
         assert_eq!(
@@ -23,7 +23,7 @@ fn max_losses_keeps_the_first_losses_and_counts_the_rest() {
             ["raw-format-dropped", "raw-format-dropped"],
             "{target:?}"
         );
-        let capped = export::export_with_report(target, &tree(), &{
+        let capped = export::export_to(target, &tree(), &{
             let mut value = ExportOptions::default();
             value.max_losses = 0;
             value
@@ -37,8 +37,8 @@ fn max_losses_keeps_the_first_losses_and_counts_the_rest() {
 
 #[test]
 fn strict_losses_counts_the_suppressed_losses() {
-    for target in export::EXPORT_TARGETS {
-        let error = export::export_with_report(target, &tree(), &{
+    for &target in export::EXPORT_TARGETS {
+        let error = export::export_to(target, &tree(), &{
             let mut value = ExportOptions::default();
             value.strict_losses = true;
             value.max_losses = 1;
@@ -76,13 +76,12 @@ fn export_to_returns_the_capped_record() {
 
 #[test]
 fn the_writer_keeps_every_loss() {
-    let opts = {
-        let mut render = Options::default();
-        render.max_losses = 0;
-        ExportOptions::from_render(&render)
-    };
-    let written = api::Carve::default()
-        .write_to(Target::Markdown.name(), &tree(), &opts)
+    let host = api::Carve::default();
+    let written = host
+        .writers()
+        .get(Target::Markdown.name())
+        .unwrap()
+        .write(&tree(), &api::WriteOptions::default())
         .unwrap();
     assert_eq!(written.diagnostics.len(), 2);
 }

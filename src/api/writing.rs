@@ -2,8 +2,7 @@
 
 use super::{
     Arena, Carve, Entry, Error, FormatOptions, Input, Options, Tree, WriteOptions,
-    WriteTargetOptions, Written, check_length, extensions, record, refuse_losses,
-    render_tree_with_diagnostics, writer,
+    WriteTargetOptions, Written, check_length, extensions, record, refuse_losses, writer,
 };
 
 impl Carve {
@@ -52,74 +51,36 @@ impl Carve {
                 ),
             ));
         };
-        let opts = opts.into();
-        if let Some(export_target) = crate::export::Target::from_name(target) {
-            return self.write_export(export_target, tree, opts);
+        match opts.into() {
+            WriteTargetOptions::Tree(options) => {
+                writer.write_with(tree, WriteTargetOptions::Tree(&self.with_standard(options)))
+            }
+            WriteTargetOptions::Export(options) => {
+                writer.write_with(tree, WriteTargetOptions::Export(&self.with_quotes(options)))
+            }
+            other => writer.write_with(tree, other),
         }
-        if target == "html" {
-            return Self::write_html(tree, opts);
-        }
-        let WriteTargetOptions::Tree(options) = opts else {
-            return Err(Error::option(
-                "options",
-                format!("the {target} writer needs tree options"),
-            ));
-        };
-        writer.write(tree, &self.with_standard(options))
     }
 
-    fn write_export(
+    /// `opts` with the quote glyphs of this host's `carve.smartQuotes` where
+    /// the caller supplied none (C2-X-075).
+    fn with_quotes<'o>(
         &self,
-        target: crate::export::Target,
-        tree: &Tree,
-        opts: WriteTargetOptions<'_>,
-    ) -> Result<Written, Error> {
-        let mut export = match opts {
-            WriteTargetOptions::Tree(_) => {
-                return Err(Error::unread_option(
-                    "options",
-                    "export does not read tree writer settings",
-                ));
-            }
-            WriteTargetOptions::Export(options) => options.clone(),
-            WriteTargetOptions::Html(_) => {
-                return Err(Error::option(
-                    "options",
-                    "HTML options do not apply to export",
-                ));
-            }
-        };
-        if export.quote_glyphs.is_none() {
-            export.quote_glyphs.clone_from(&self.host.quotes);
+        opts: &'o crate::export::ExportOptions,
+    ) -> std::borrow::Cow<'o, crate::export::ExportOptions> {
+        let quotes = opts.quote_glyphs.is_none() && self.host.quotes.is_some();
+        let apostrophe = opts.apostrophe.is_none() && self.host.apostrophe.is_some();
+        if !quotes && !apostrophe {
+            return std::borrow::Cow::Borrowed(opts);
         }
-        if export.apostrophe.is_none() {
-            export.apostrophe.clone_from(&self.host.apostrophe);
+        let mut owned = opts.clone();
+        if quotes {
+            owned.quote_glyphs.clone_from(&self.host.quotes);
         }
-        export.roundtrip &= target == crate::export::Target::Markdown;
-        crate::export::export_to(target, tree, &export)
-    }
-
-    fn write_html(tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<Written, Error> {
-        let render = match opts {
-            WriteTargetOptions::Tree(_) => {
-                return Err(Error::unread_option(
-                    "options",
-                    "HTML does not read tree writer settings",
-                ));
-            }
-            WriteTargetOptions::Html(options) => options.clone(),
-            WriteTargetOptions::Export(_) => {
-                return Err(Error::option(
-                    "options",
-                    "export options do not apply to HTML",
-                ));
-            }
-        };
-        let rendered = render_tree_with_diagnostics(tree, &render)?;
-        Ok(Written {
-            output: rendered.html,
-            diagnostics: rendered.diagnostics,
-        })
+        if apostrophe {
+            owned.apostrophe.clone_from(&self.host.apostrophe);
+        }
+        std::borrow::Cow::Owned(owned)
     }
 
     /// `opts` with the standard extensions this host enables, so the writer's

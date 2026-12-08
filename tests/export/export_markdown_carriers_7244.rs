@@ -8,7 +8,7 @@ fn export(source: &str, roundtrip: bool) -> (String, Vec<String>) {
     let tree = api::parse(source, &Options::default()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
-        value.roundtrip = roundtrip;
+        value.roundtrip = Some(roundtrip);
         value
     };
     let result = export::to_markdown(&tree, &options).unwrap();
@@ -168,7 +168,7 @@ fn only_the_markdown_export_reads_roundtrip() {
     let tree = api::parse("::: note\nBody.\n:::\n", &Options::default()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
-        value.roundtrip = true;
+        value.roundtrip = Some(true);
         value
     };
     assert!(export::to_plain_text(&tree, &options).is_err());

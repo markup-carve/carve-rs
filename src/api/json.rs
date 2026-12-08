@@ -199,13 +199,14 @@ fn table_preservation_call(
         .options
         .includes
         .clone_from(&opts.options.includes);
-    let mut export = crate::export::ExportOptions::from_render(&configured.options);
-    export.roundtrip = configured.options.roundtrip;
+    let export = crate::export::Target::from_name(target.name()).map(|export_target| {
+        crate::export::ExportOptions::from_render(&configured.options, export_target)
+    });
     options.parse = Some(&configured.options);
     if target == super::PreservationTarget::Html {
         options.html = Some(&configured.options);
     } else {
-        options.export = Some(&export);
+        options.export = export.as_ref();
     }
     if name == "assessTablePreservation" {
         let tree = tree(req)?;
@@ -644,9 +645,8 @@ fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Er
     let tree = tree(req)?;
     let written = match req.get("target").and_then(Value::as_str) {
         Some(target) if target == "html" => host.write_to(target, &tree, &opts.options)?,
-        Some(target) if crate::export::Target::from_name(target).is_some() => {
-            let mut export = crate::export::ExportOptions::from_render(&opts.options);
-            export.roundtrip = target == "markdown" && opts.options.roundtrip;
+        Some(target) if let Some(export_target) = crate::export::Target::from_name(target) => {
+            let export = crate::export::ExportOptions::from_render(&opts.options, export_target);
             host.write_to(target, &tree, &export)?
         }
         Some(target) => host.write_to(target, &tree, &opts.write)?,
