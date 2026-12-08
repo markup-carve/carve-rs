@@ -702,7 +702,7 @@ fn main() -> std::process::ExitCode {
 | 0.2.0 | 0.2.1 |
 |---|---|
 | `PreparedLint::parse_record()` | `PreparedLint::diagnostics()`; `PreparedLint::suppressed_diagnostics()` is new and returns the include diagnostics the parse record cap left out |
-| `Carve::write_with_diagnostics` and `Carve::format_with_diagnostics` return `Written { output, diagnostics }` | They return `WriteResult { source, diagnostics }`. `Carve::write_to` and the `Writer` trait keep `Written { output, diagnostics }`, since their targets are not all Carve; `WriteResult::from(written)` converts one |
+| `Carve::write_with_diagnostics` and `Carve::format_with_diagnostics` return `Written { output, diagnostics }` | They return `WriteResult { source, diagnostics }`. `Carve::write_to` and the `Writer` trait keep `Written { output, diagnostics }`, since their targets are not all Carve; `From` converts either way |
 | `LintOptions::raw_html` | Removed: `rawHtml` is read by import and render only (`data/options.json`). Lint reads the ids of the default render, which escapes raw HTML, so an `id` inside a raw HTML block is no fragment target, as before with the default `false` |
 
 ```rust

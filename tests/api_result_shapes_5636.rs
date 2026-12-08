@@ -48,6 +48,8 @@ fn write_and_format_with_diagnostics_return_the_source() {
         .write_to("carve", &tree, &WriteOptions::default())
         .expect("write_to");
     assert_eq!(target.output, written.source);
+    let back: api::Written = written.clone().into();
+    assert_eq!(api::WriteResult::from(back), written);
 }
 
 /// `rawHtml` is read by import and render only (`data/options.json`); lint reads the

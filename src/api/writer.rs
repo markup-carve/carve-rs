@@ -114,6 +114,15 @@ impl From<Written> for WriteResult {
     }
 }
 
+impl From<WriteResult> for Written {
+    fn from(result: WriteResult) -> Self {
+        Self {
+            output: result.source,
+            diagnostics: result.diagnostics,
+        }
+    }
+}
+
 /// A writer of one target format. It refuses with [`Error::Write`] where
 /// C2-W-134 makes a loss an error.
 pub trait Writer: Send + Sync {
