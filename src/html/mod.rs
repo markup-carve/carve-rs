@@ -1165,7 +1165,9 @@ fn reserve_ids(nodes: &[Node], taken: &mut slug::Taken, depth: usize) {
         return;
     }
     for n in nodes {
+        // An include writes no element of its own, so its id takes no name.
         if let Some(id) = n.attrs().and_then(|a| a.id)
+            && !matches!(n, Node::Include(_))
             && (id.starts_with("fn") || id.starts_with("adm-"))
         {
             taken.reserve(id);

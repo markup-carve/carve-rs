@@ -66,6 +66,9 @@ fn reserve_generated_prefixes(
     taken: &mut crate::resolve::slug::Taken,
 ) {
     for value in values {
+        if value.at("type").as_str() == Some("include") {
+            continue;
+        }
         for id in [value.at("attrs").at("id"), value.at("generatedId")] {
             if let Some(id) = id.as_str()
                 && (id.starts_with("fn") || id.starts_with("adm-"))
