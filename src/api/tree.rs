@@ -265,6 +265,26 @@ impl Tree {
         })
     }
 
+    /// A tree the engine built from caller data, read with the reader checks
+    /// but without a round trip through JSON text.
+    pub(super) fn read_value_with(
+        value: Value,
+        json_bytes: usize,
+        extensions: &[extension::ExtensionDeclaration],
+    ) -> Result<Self, Error> {
+        let (document, _) =
+            crate::reader::read_tree_value_with(value, Some(json_bytes), extensions)?.into_parts();
+        Ok(Self {
+            document: document.into(),
+            json: std::sync::OnceLock::new(),
+            canonical: true,
+            top: None,
+            sources: std::collections::HashMap::new(),
+            heading_ids: None,
+            json_source_len: Some(json_bytes),
+        })
+    }
+
     pub(crate) fn from_value(value: &Value) -> Result<Self, Error> {
         Self::read(&value.to_string(), None)
     }

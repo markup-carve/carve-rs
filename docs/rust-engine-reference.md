@@ -225,27 +225,29 @@ The `codeBlockRenderer` render option is `Options::code_block_renderer`: a `Code
 `carve::api::prosemirror` converts a 0.2 tree to a ProseMirror document and back, in the schema of the carve-grammars Tiptap kit (`tiptap/tree.js`). It ports the carve-php bridge function for function: for the same tree both engines write the same ProseMirror document (as JSON values; this crate writes object keys in sorted order) and save the same source.
 
 ```rust
-use carve::api::{self, Options, WriteOptions};
-use carve::api::prosemirror::{from_prosemirror_with_report, prosemirror_to_carve, to_prosemirror, ProseMirrorOptions};
+use carve::api::{Carve, Options, WriteOptions};
+use carve::api::prosemirror::{from_prosemirror, to_prosemirror, ProseMirrorOptions};
 
-let tree = api::parse("== Notes\n\nSome *bold* text.\n", &Options::default())?;
-let doc = to_prosemirror(&tree)?; // doc.json for the editor's setContent()
+let carve = Carve::new();
+let options = ProseMirrorOptions::default();
+let tree = carve.parse("== Notes\n\nSome *bold* text.\n", &Options::default())?;
+let doc = to_prosemirror(&carve, &tree, &options)?; // doc.json() for the editor's setContent()
 assert_eq!(doc.doc["content"][1]["content"][1]["marks"][0]["type"], "bold");
 
-let source = prosemirror_to_carve(&doc.json, &WriteOptions::default())?; // from editor.getJSON()
-assert_eq!(source, "== Notes\n\nSome *bold* text.\n");
-
-let report = from_prosemirror_with_report(&doc.json, &ProseMirrorOptions::default())?;
-assert!(report.ignored.is_empty());
-assert_eq!(report.pointer_for("/children/1/children/1"), Some("/content/1/content/1/marks/0"));
+let saved = from_prosemirror(&carve, &doc.json(), &options)?; // from editor.getJSON()
+assert_eq!(carve.write(&saved.tree, &WriteOptions::default())?, "== Notes\n\nSome *bold* text.\n");
+assert!(saved.ignored.is_empty());
+assert_eq!(saved.pointer_for("/children/1/children/1"), Some("/content/1/content/1/marks/0"));
 # Ok::<(), carve::api::prosemirror::ProseMirrorError>(())
 ```
 
-- `to_prosemirror` / `to_prosemirror_with` render a tree; a node the editor content model cannot hold becomes a `carveBlock` or `carveInline` atom carrying it whole. A link or image destination the URL policy denies is null in the attribute the editor renders and kept in `carve`; `ProseMirrorDoc::blanked` lists them.
-- `from_prosemirror` saves a document as a checked `Tree`; `prosemirror_to_carve` writes it as canonical source. A node or mark with no Carve node is `ProseMirrorError::Invalid`, not a skip.
-- `from_prosemirror_with_report` also returns the report: `origins` (the loaded block each top-level block came from), `pointers` (tree path to the JSON pointer of the editor node, for placing lint findings; `pointer_for` walks up to the nearest ancestor) and `ignored` (each attribute the save did not read, such as a `textAlign`).
-- `ProseMirrorOptions::mapping` gives the application's own nodes and marks a Carve node: a declared entry (`Mapping::from_json` of `{"nodes": {"name": {"as": "span", "class": "...", "attributes": [...]}}}`, as the kit takes it) or a pair of `ToTree` / `FromTree` closures.
-- `carve_type_for` and `prosemirror_names` give the tree type of each kit node and mark name.
+Both calls take the host and the bridge options. `from_prosemirror` reads the tree with the host's extension declarations, so a tree that needs a registered extension saves through the host that registered it.
+
+- `to_prosemirror` renders a tree; a node the editor content model cannot hold becomes a `carveBlock` or `carveInline` atom carrying it whole. A link or image destination the URL policy denies is null in the attribute the editor renders and kept in `carve`; `ProseMirrorDoc::blanked` lists them, and `ProseMirrorDoc::json()` gives the document as JSON text.
+- `from_prosemirror` saves a document, given as JSON text or as a `serde_json::Value`, as a checked `Tree` with the report: `origins` (the index of the loaded block each top-level block came from), `pointers` (tree path to the JSON pointer of the editor node, for placing lint findings; `pointer_for` walks up to the nearest ancestor) and `ignored` (each attribute the save did not read, such as a `textAlign`). `Carve::write` of the tree gives the canonical source. `from_prosemirror_unchecked` returns the tree value as the kit's `toTree` builds it, before the reader.
+- A node or mark with no Carve node is `ProseMirrorError::Document`, not a skip; its `pointer` is the JSON pointer of the node or mark. A malformed mapping entry is `ProseMirrorError::Mapping`, with the pointer of the entry (`/nodes/<name>`). A mapping callback refuses its node with `ProseMirrorError::document("", reason)`; when saving, the bridge fills in the pointer of the node or mark.
+- `ProseMirrorOptions::mapping` gives the application's own nodes and marks a Carve node: a `Declared` entry (`Declared::new(Position::Inline, "class")`, or `Mapping::from_json` of `{"nodes": {"name": {"as": "span", "class": "...", "attributes": [...]}}}`, as the kit takes it) or a `Callback` entry of `ToTree` / `FromTree` closures.
+- `carve_type_for` gives the tree type of a kit node or mark name; `prosemirror_names` lists every pair as a `KitName` (`prosemirror`, `tree_type`).
 
 Content from a stock Tiptap editor saves too: `colspan` and `rowspan` become the Carve spans, leading header rows become the head, a block-level `image` is an image paragraph, and an image with no alt text saves as `![](src)`. A Mention extension's `mention` node saves as the mention its `id` names, or its `label` when there is no `id` (`@alice`); a name that `@name` does not read back as one mention is written as text (`\@Lea Thompson`). Text kept directly in a table cell is the cell's paragraph. Documents saved by the 0.1 kit also load for its inline nodes `carveMention`, `carveTag` (`#name`), `carveLiteral` and `carveCommentInline`.
 

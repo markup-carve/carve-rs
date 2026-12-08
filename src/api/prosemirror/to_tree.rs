@@ -11,8 +11,8 @@ use super::kit::{
 };
 use super::legacy::{self, Spelled};
 use super::{
-    Context, IgnoredAttribute, Mapping, MappingEntry, Position, ProseMirrorError,
-    ProseMirrorOptions,
+    Callback, Context, IgnoredAttribute, Mapping, MappingEntry, Position, ProseMirrorError,
+    ProseMirrorOptions, sealed,
 };
 
 type Node = Map<String, Value>;
@@ -50,7 +50,7 @@ const POINTER: &str = "$pointer";
 
 pub(super) struct Saved {
     pub(super) tree: Value,
-    pub(super) origins: Vec<Option<i64>>,
+    pub(super) origins: Vec<Option<usize>>,
     pub(super) pointers: BTreeMap<String, String>,
     pub(super) ignored: Vec<IgnoredAttribute>,
 }
@@ -62,8 +62,8 @@ pub(super) struct Saver {
     spelled: Spelled,
 }
 
-fn invalid(message: String) -> ProseMirrorError {
-    ProseMirrorError::Invalid(message)
+fn invalid(pointer: &str, reason: String) -> ProseMirrorError {
+    ProseMirrorError::document(pointer, reason)
 }
 
 impl Saver {
@@ -79,6 +79,7 @@ impl Saver {
     pub(super) fn save(mut self, doc: &Value) -> Result<Saved> {
         let Some(doc) = doc.as_object().filter(|d| type_of(d) == "doc") else {
             return Err(invalid(
+                "",
                 "ProseMirrorToCarve expects a ProseMirror doc node".into(),
             ));
         };
@@ -95,8 +96,8 @@ impl Saver {
             origins.push(
                 carve_of(pm)
                     .get("$index")
-                    .filter(|v| v.is_i64() || v.is_u64())
-                    .and_then(Value::as_i64),
+                    .and_then(Value::as_u64)
+                    .and_then(|i| usize::try_from(i).ok()),
             );
         }
         let mut tree = typed("document");
@@ -161,7 +162,7 @@ impl Saver {
             }
             self.ignored.push(IgnoredAttribute {
                 path: path.to_string(),
-                type_: ty.clone(),
+                node_type: ty.clone(),
                 attribute: attribute.clone(),
                 value: value.clone(),
             });
@@ -173,7 +174,7 @@ impl Saver {
         {
             self.ignored.push(IgnoredAttribute {
                 path: path.to_string(),
-                type_: ty.clone(),
+                node_type: ty.clone(),
                 attribute: "rowspan".into(),
                 value: attrs.get("rowspan").cloned().unwrap_or(Value::Null),
             });
@@ -198,8 +199,8 @@ impl Saver {
             self.mapping.node(ty)
         };
         match host {
-            Some(MappingEntry::Declared { attributes, .. }) => attributes.clone(),
-            Some(MappingEntry::Callback { .. }) => attrs.keys().cloned().collect(),
+            Some(MappingEntry::Declared(d)) => d.attributes.clone(),
+            Some(MappingEntry::Callback(_)) => attrs.keys().cloned().collect(),
             None => {
                 let mut read: Vec<String> = READ
                     .iter()
@@ -279,9 +280,10 @@ impl Saver {
                 node
             }
             _ => {
-                return Err(invalid(format!(
-                    "ProseMirrorToCarve: no Carve node for the ProseMirror node \"{ty}\""
-                )));
+                return Err(invalid(
+                    pointer,
+                    format!("ProseMirrorToCarve: no Carve node for the ProseMirror node \"{ty}\""),
+                ));
             }
         }))
     }
@@ -296,58 +298,53 @@ impl Saver {
     ) -> Result<Node> {
         let ty = type_of(pm);
         let content = content(pm);
-        let (as_, attributes, has_content) = match entry {
-            MappingEntry::Callback { to_tree, .. } => {
+        let entry = match entry {
+            MappingEntry::Callback(Callback { to_tree, .. }) => {
                 let Some(to_tree) = to_tree else {
-                    return Err(invalid(format!(
-                        "ProseMirrorToCarve: the mapping of the ProseMirror node \"{ty}\" has no toTree"
-                    )));
+                    return Err(invalid(
+                        pointer,
+                        format!(
+                            "ProseMirrorToCarve: the mapping of the ProseMirror node \"{ty}\" has no toTree"
+                        ),
+                    ));
                 };
                 let mut ctx = Ctx {
                     saver: self,
                     position,
                     pointer: pointer.to_string(),
                 };
-                return Ok(kit::map(Some(&to_tree(
-                    &Value::Object(pm.clone()),
-                    &mut ctx,
-                )?)));
+                let node =
+                    to_tree(&Value::Object(pm.clone()), &mut ctx).map_err(|e| e.at(pointer))?;
+                return Ok(kit::map(Some(&node)));
             }
-            MappingEntry::Declared {
-                as_,
-                attributes,
-                content,
-                ..
-            } => (as_.as_str(), attributes, *content),
+            MappingEntry::Declared(entry) => entry,
         };
-        let want = if position == Position::Block {
-            "div"
-        } else {
-            "span"
-        };
-        if as_ != want {
-            return Err(invalid(format!(
-                "ProseMirrorToCarve: the ProseMirror node \"{ty}\" is mapped to a {as_} and cannot stand as {}",
-                if position == Position::Block {
-                    "a block"
-                } else {
-                    "an inline"
-                }
-            )));
+        if entry.position != position {
+            return Err(invalid(
+                pointer,
+                format!(
+                    "ProseMirrorToCarve: the ProseMirror node \"{ty}\" is mapped to a {} and cannot stand as {}",
+                    entry.position.tree_type(),
+                    if position == Position::Block {
+                        "a block"
+                    } else {
+                        "an inline"
+                    }
+                ),
+            ));
         }
-        if !has_content && !content.is_empty() {
-            return Err(invalid(format!(
-                "ProseMirrorToCarve: the ProseMirror node \"{ty}\" has content; map it with content: true"
-            )));
+        if !entry.content && !content.is_empty() {
+            return Err(invalid(
+                pointer,
+                format!(
+                    "ProseMirrorToCarve: the ProseMirror node \"{ty}\" has content; map it with content: true"
+                ),
+            ));
         }
-        let class = match entry {
-            MappingEntry::Declared { class, .. } => class.as_str(),
-            MappingEntry::Callback { .. } => "",
-        };
-        let mut node = typed(want);
+        let mut node = typed(position.tree_type());
         node.insert(
             "attrs".into(),
-            Value::Object(mapped_attrs(class, attributes, &attrs_of(pm))),
+            Value::Object(mapped_attrs(&entry.class, &entry.attributes, &attrs_of(pm))),
         );
         let children = if position == Position::Block {
             self.blocks(&content, pointer, 0)?
@@ -688,12 +685,12 @@ impl Saver {
             for entry in fresh(leaf, &opened, &run) {
                 let id = built.len();
                 let mark = leaf.marks.get(entry.order).cloned().unwrap_or_default();
-                let node = self.mark_node(&mark)?;
                 let pointer = leaf
                     .mark_pointers
                     .get(entry.order)
                     .cloned()
                     .unwrap_or_default();
+                let node = self.mark_node(&mark, &pointer)?;
                 built.push(tag(node, &pointer));
                 kids.entry(stack.last().map(|(_, id)| *id))
                     .or_default()
@@ -704,7 +701,7 @@ impl Saver {
             let id = built.len();
             let node = match mapping.node(&type_of(&leaf.pm)) {
                 Some(host) => self.save_mapped(&leaf.pm, host, Position::Inline, &leaf.pointer)?,
-                None => leaf_node(&leaf.pm, &mut self.spelled)?,
+                None => leaf_node(&leaf.pm, &leaf.pointer, &mut self.spelled)?,
             };
             built.push(tag(node, &leaf.pointer));
             kids.entry(stack.last().map(|(_, id)| *id))
@@ -742,16 +739,17 @@ impl Saver {
         leaves
     }
 
-    fn mark_node(&mut self, mark: &Node) -> Result<Node> {
+    fn mark_node(&mut self, mark: &Node, pointer: &str) -> Result<Node> {
         let ty = type_of(mark);
         let mapping = Arc::clone(&self.mapping);
         if let Some(host) = mapping.mark(&ty) {
-            return self.save_mapped_mark(mark, host);
+            return self.save_mapped_mark(mark, host, pointer);
         }
         let Some((tree, owned)) = kit::by_name(kit::MARKS, &ty) else {
-            return Err(invalid(format!(
-                "ProseMirrorToCarve: no Carve node for the ProseMirror mark \"{ty}\""
-            )));
+            return Err(invalid(
+                pointer,
+                format!("ProseMirrorToCarve: no Carve node for the ProseMirror mark \"{ty}\""),
+            ));
         };
         let mut node = with(typed(tree), tree_fields(&carve_of(mark)));
         let attrs = attrs_of(mark);
@@ -767,36 +765,43 @@ impl Saver {
         Ok(node)
     }
 
-    fn save_mapped_mark(&mut self, mark: &Node, entry: &MappingEntry) -> Result<Node> {
-        match entry {
-            MappingEntry::Declared {
-                class, attributes, ..
-            } => {
+    fn save_mapped_mark(
+        &mut self,
+        mark: &Node,
+        entry: &MappingEntry,
+        pointer: &str,
+    ) -> Result<Node> {
+        let mut node = match entry {
+            MappingEntry::Declared(d) => {
                 let mut node = typed("span");
                 node.insert(
                     "attrs".into(),
-                    Value::Object(mapped_attrs(class, attributes, &attrs_of(mark))),
+                    Value::Object(mapped_attrs(&d.class, &d.attributes, &attrs_of(mark))),
                 );
-                node.insert("children".into(), Value::Array(Vec::new()));
-                Ok(node)
+                node
             }
-            MappingEntry::Callback { to_tree, .. } => {
+            MappingEntry::Callback(Callback { to_tree, .. }) => {
                 let Some(to_tree) = to_tree else {
-                    return Err(invalid(format!(
-                        "ProseMirrorToCarve: the mapping of the ProseMirror mark \"{}\" has no toTree",
-                        type_of(mark)
-                    )));
+                    return Err(invalid(
+                        pointer,
+                        format!(
+                            "ProseMirrorToCarve: the mapping of the ProseMirror mark \"{}\" has no toTree",
+                            type_of(mark)
+                        ),
+                    ));
                 };
                 let mut ctx = Ctx {
                     saver: self,
                     position: Position::Inline,
                     pointer: String::new(),
                 };
-                let mut node = kit::map(Some(&to_tree(&Value::Object(mark.clone()), &mut ctx)?));
-                node.insert("children".into(), Value::Array(Vec::new()));
-                Ok(node)
+                let node =
+                    to_tree(&Value::Object(mark.clone()), &mut ctx).map_err(|e| e.at(pointer))?;
+                kit::map(Some(&node))
             }
-        }
+        };
+        node.insert("children".into(), Value::Array(Vec::new()));
+        Ok(node)
     }
 }
 
@@ -807,6 +812,8 @@ struct Ctx<'s> {
     position: Position,
     pointer: String,
 }
+
+impl sealed::Sealed for Ctx<'_> {}
 
 impl Context for Ctx<'_> {
     fn position(&self) -> Position {
@@ -1191,7 +1198,7 @@ fn assemble(
     out
 }
 
-fn leaf_node(pm: &Node, spelled: &mut Spelled) -> Result<Node> {
+fn leaf_node(pm: &Node, pointer: &str, spelled: &mut Spelled) -> Result<Node> {
     let carve = carve_of(pm);
     let attrs = attrs_of(pm);
     let ty = type_of(pm);
@@ -1225,9 +1232,10 @@ fn leaf_node(pm: &Node, spelled: &mut Spelled) -> Result<Node> {
             if let Some(node) = spelled.leaf(pm) {
                 return Ok(node);
             }
-            return Err(invalid(format!(
-                "ProseMirrorToCarve: no Carve node for the ProseMirror inline \"{ty}\""
-            )));
+            return Err(invalid(
+                pointer,
+                format!("ProseMirrorToCarve: no Carve node for the ProseMirror inline \"{ty}\""),
+            ));
         }
     })
 }

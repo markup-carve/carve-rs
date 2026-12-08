@@ -461,14 +461,26 @@ pub(crate) fn lost_number(path: &str) -> TreeError {
 ///
 /// A typed schema, reader or owned-type error.
 pub fn read_tree_value(value: Value) -> Result<ReadTree, TreeError> {
+    read_tree_value_with(value, None, &[])
+}
+
+/// [`read_tree_value`] with the host's extension declarations; `json_bytes`
+/// bounds the claimed source length as the text reader does (C2-H-201).
+pub(crate) fn read_tree_value_with(
+    value: Value,
+    json_bytes: Option<usize>,
+    extensions: &[crate::api::extension::ExtensionDeclaration],
+) -> Result<ReadTree, TreeError> {
     check_depth(&value)?;
     if cfg!(target_family = "wasm") {
-        return read_tree_value_inner(value, None, &[]);
+        return read_tree_value_inner(value, json_bytes, extensions);
     }
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(128 * 1024 * 1024)
-            .spawn_scoped(scope, move || read_tree_value_inner(value, None, &[]))
+            .spawn_scoped(scope, move || {
+                read_tree_value_inner(value, json_bytes, extensions)
+            })
             .map_err(|e| TreeError::Json(e.to_string()))?
             .join()
             .map_err(|_| TreeError::Json("tree decoding failed".into()))?

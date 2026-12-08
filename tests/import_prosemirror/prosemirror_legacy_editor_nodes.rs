@@ -9,22 +9,24 @@
 // ProseMirror and Tiptap are product names, not code.
 #![allow(clippy::doc_markdown)]
 
-use carve::api::prosemirror::{
-    ProseMirrorOptions, from_prosemirror_with_report, prosemirror_to_carve, prosemirror_tree_value,
-};
+use carve::api::prosemirror::{ProseMirrorOptions, from_prosemirror, from_prosemirror_unchecked};
 use carve::api::{self, Options, WriteOptions};
 use serde_json::{Value, json};
 
 fn convert(doc: &Value) -> String {
-    prosemirror_to_carve(&doc.to_string(), &WriteOptions::default()).expect("convert")
+    let carve = api::Carve::new();
+    let saved = from_prosemirror(&carve, doc, &ProseMirrorOptions::default()).expect("convert");
+    carve
+        .write(&saved.tree, &WriteOptions::default())
+        .expect("convert")
 }
 
 fn ignored(doc: &Value) -> Vec<(String, String, String, Value)> {
-    from_prosemirror_with_report(&doc.to_string(), &ProseMirrorOptions::default())
+    from_prosemirror(&api::Carve::new(), doc, &ProseMirrorOptions::default())
         .expect("save")
         .ignored
         .into_iter()
-        .map(|i| (i.path, i.type_, i.attribute, i.value))
+        .map(|i| (i.path, i.node_type, i.attribute, i.value))
         .collect()
 }
 
@@ -178,7 +180,8 @@ fn a_delimited_comment_keeps_its_braced_form() {
     let doc = paragraph(
         &json!({"type": "carveCommentInline", "attrs": {"delimited": true, "content": "n"}}),
     );
-    let tree = prosemirror_tree_value(&doc, &ProseMirrorOptions::default()).expect("tree");
+    let tree = from_prosemirror_unchecked(&api::Carve::new(), &doc, &ProseMirrorOptions::default())
+        .expect("tree");
     let comment = &tree["children"][0]["children"][1];
     assert_eq!(comment["type"], "comment");
     assert_eq!(comment["form"], "braced");
@@ -212,8 +215,8 @@ fn the_earlier_cell_shape_still_reads() {
         ]},
     ]}]});
     assert_eq!(convert(&doc), "|= a |= b |\n| x | y{*b*} |\n");
-    let report = from_prosemirror_with_report(&doc.to_string(), &ProseMirrorOptions::default())
-        .expect("save");
+    let report =
+        from_prosemirror(&api::Carve::new(), &doc, &ProseMirrorOptions::default()).expect("save");
     assert_eq!(
         report.pointer_for("/children/0/children/1/children/0/children/1/children/0/children/1"),
         Some("/content/0/content/1/content/1/content/1/marks/0")

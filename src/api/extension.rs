@@ -189,6 +189,10 @@ impl Registry {
         self.list.is_empty()
     }
 
+    pub(crate) fn declarations(&self) -> Vec<ExtensionDeclaration> {
+        self.list.iter().map(|e| e.declaration.clone()).collect()
+    }
+
     pub(crate) fn declaration(&self, name: &str) -> Option<ExtensionDeclaration> {
         self.list
             .iter()
