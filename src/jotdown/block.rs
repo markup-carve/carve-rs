@@ -639,13 +639,19 @@ impl<'s> TreeParser<'s> {
         span_end: std::ops::Range<usize>,
         mut lines: &mut [std::ops::Range<usize>],
     ) {
-        if let Kind::Fenced { indent, spec, .. } = k {
+        if let Kind::Fenced { spec, .. } = k {
+            let fence = utf16_column(self.src, span_start.start);
             for line in lines.iter_mut() {
                 let indent_line = self.src.as_bytes()[line.clone()]
                     .iter()
                     .take_while(|c| **c != b'\n' && is_space_byte(**c))
                     .count();
-                line.start += (*indent).min(indent_line);
+                // djot.js keeps code text from the fence's column, or from the first character
+                // left of it, measured on the source line: it takes back a `>` there too. A later
+                // line's prefix is ASCII, so its bytes are columns.
+                let at = column(self.src, line.start);
+                let first = at + indent_line;
+                line.start = line.start - at + fence.min(first);
             }
 
             // trim ending whitespace of raw block
@@ -2027,6 +2033,11 @@ impl<'s> Kind<'s> {
 /// carve-rs: the byte column of `at` on its source line.
 fn column(src: &str, at: usize) -> usize {
     at - src[..at].rfind('\n').map_or(0, |p| p + 1)
+}
+
+/// carve-rs: the column of `at` on its source line in UTF-16 units, as djot.js counts it.
+fn utf16_column(src: &str, at: usize) -> usize {
+    src[at - column(src, at)..at].encode_utf16().count()
 }
 
 /// A Djot code fence in a list item's content, including its marker width.
