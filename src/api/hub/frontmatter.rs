@@ -32,6 +32,10 @@ pub(super) fn rewrite_math<'a>(
                     node.insert_before(child);
                 }
             }
+            // An image description is plain text, so math there keeps only its content.
+            Some(dollar_math::Formula::Math { value, .. }) if in_image(node) => {
+                node.insert_before(arena.alloc(NodeValue::Text(value.into()).into()));
+            }
             Some(dollar_math::Formula::Math { display, value }) => {
                 let html = NodeValue::HtmlInline(math_html(display, &value));
                 node.insert_before(arena.alloc(html.into()));
@@ -40,6 +44,11 @@ pub(super) fn rewrite_math<'a>(
         }
         node.detach();
     }
+}
+
+fn in_image(node: comrak::nodes::Node<'_>) -> bool {
+    node.ancestors()
+        .any(|n| matches!(n.data.borrow().value, comrak::nodes::NodeValue::Image(_)))
 }
 
 /// Math as the Carve render spells it, which the HTML importer reads back as a typed formula.
