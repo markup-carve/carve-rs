@@ -530,7 +530,7 @@ pub fn try_render(input: &str, opts: &Options) -> Result<String, RenderError> {
                 opts,
                 &arena,
                 &mut Vec::new(),
-                &mut RenderDetails::default(),
+                &mut RenderDetails::unread(),
                 snippet::expand::PathMode::Skip,
             );
             assert_eq!(
@@ -548,7 +548,7 @@ pub fn try_render(input: &str, opts: &Options) -> Result<String, RenderError> {
         opts,
         &arena,
         &mut diags,
-        &mut RenderDetails::default(),
+        &mut RenderDetails::unread(),
         snippet::expand::PathMode::Skip,
     )?;
     let unallowed = unallowed(losses, opts);
@@ -965,9 +965,24 @@ pub(crate) struct RenderDetails {
     included_sources: std::collections::HashMap<String, String>,
     /// C2-N-087: the include chain of each loss position, by file and range.
     chains: std::collections::HashMap<(String, usize, usize), Vec<diagnostic::IncludeSite>>,
+    /// Set where the caller drops the details, so the authored paths of the losses are not located.
+    unread: bool,
 }
 
 impl RenderDetails {
+    fn unread() -> Self {
+        Self {
+            unread: true,
+            ..Self::default()
+        }
+    }
+
+    fn locate_losses(&mut self, nodes: &[ast::Node<'_>], files: Option<&resolve::files::Files<'_>>) {
+        if !self.unread {
+            crate::tree_paths::locate_losses(nodes, &mut self.losses, files);
+        }
+    }
+
     fn record_chains(&mut self, files: &resolve::files::Files<'_>) {
         let l = &self.losses;
         let places = l
@@ -1096,7 +1111,7 @@ fn render_parts_once(
         let src = source::Source::new(input);
         let (out, mut losses) =
             html::render_files(&doc, opts, src.text(), &files, Some(&mut details.losses));
-        crate::tree_paths::locate_losses(doc.children, &mut details.losses, Some(&files));
+        details.locate_losses(doc.children, Some(&files));
         details.record_chains(&files);
         losses.extend(extra);
         return Ok((out, losses));
@@ -1122,7 +1137,7 @@ fn render_parts_once(
             key_values,
         )
     };
-    crate::tree_paths::locate_losses(doc.children, &mut details.losses, None);
+    details.locate_losses(doc.children, None);
     Ok((out, losses))
 }
 
