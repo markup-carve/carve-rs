@@ -19,7 +19,7 @@ pub(super) struct Notes {
     /// Notes that closed with no caret pair inside, and their end. Swallowed
     /// by a demoting note, each is read on its own (`OwnReads`).
     pub(super) closed: AddrMap<usize, usize>,
-    /// The first pass has been taken.
+    /// A pass has read a caret pair inside a note.
     pub(super) narrowed: bool,
 }
 
@@ -38,19 +38,11 @@ pub(super) struct PassNotes {
 }
 
 impl Notes {
-    /// Takes what a pass read; returns whether the next pass reads otherwise.
-    pub(super) fn narrow(&mut self, pass: PassNotes) -> bool {
+    /// Only a note left open by the first pass that read a caret pair in a
+    /// note is retried; one a later pass leaves open stays text.
+    fn retry_unclosed(&mut self, unclosed: Vec<(usize, usize)>) -> bool {
         let mut changed = false;
-        for (start, end) in pass.caret_closed {
-            if !self.demote.contains_key(&start) && !self.tie.contains_key(&start) {
-                self.demote.insert(start, end);
-                changed = true;
-            }
-        }
-        // Only a note the first pass left open is retried; one a later pass
-        // leaves open stays text, as carve-js reads it.
-        let first = !std::mem::replace(&mut self.narrowed, true);
-        for (start, end) in pass.caret_unclosed.into_iter().filter(|_| first) {
+        for (start, end) in unclosed {
             if !self.demote.contains_key(&start)
                 && !self.tie.contains_key(&start)
                 && !self.settled.contains(&start)
@@ -59,6 +51,23 @@ impl Notes {
                 self.retry.insert(start);
                 changed = true;
             }
+        }
+        changed
+    }
+
+    /// Takes what a pass read; returns whether the next pass reads otherwise.
+    pub(super) fn narrow(&mut self, pass: PassNotes) -> bool {
+        let first = !self.narrowed;
+        self.narrowed |= !pass.caret_closed.is_empty() || !pass.caret_unclosed.is_empty();
+        let mut changed = false;
+        for (start, end) in pass.caret_closed {
+            if !self.demote.contains_key(&start) && !self.tie.contains_key(&start) {
+                self.demote.insert(start, end);
+                changed = true;
+            }
+        }
+        if first {
+            changed |= self.retry_unclosed(pass.caret_unclosed);
         }
         for start in pass.failed {
             if let Some(end) = self.demote.remove(&start) {

@@ -57,3 +57,12 @@ fn ticket_inputs_form_one_note() {
         )
     );
 }
+
+#[test]
+fn note_a_later_pass_opens_after_an_image_pass_is_retried() {
+    // The first pass narrows only images (C2-I-074); the note pass after it
+    // still retries the note it leaves open.
+    let run = "[".repeat(198);
+    let out = html(&format!("{run}^[a ![a %% ] ]\n[[^1] ] ]"));
+    assert_eq!(out.matches("role=\"doc-noteref\"").count(), 1, "{out}");
+}
