@@ -39,6 +39,7 @@ pub(super) fn repair<'t>(
         || repair.text_lengthens_node()
         || repair.early_note_closer()
         || repair.attribute_key()
+        || repair.brace_across_breaks()
 }
 
 struct Repair<'a, 't> {
@@ -77,6 +78,29 @@ impl<'t> Repair<'_, 't> {
     /// The last brace of the text run before the node, where the parse holds only text.
     fn brace_in_text_run(&mut self) -> bool {
         if !self.check.inline_context.parsed_text_only {
+            return false;
+        }
+        let before = self.nodes.get(..self.index).unwrap_or_default();
+        let Some((node, brace)) = before
+            .iter()
+            .rev()
+            .take_while(|node| kind(**node) == NodeKind::Text)
+            .find_map(|&node| text(node).rfind('{').map(|brace| (node, brace)))
+        else {
+            return false;
+        };
+        escape_at(self.w, self.check, node, brace)
+    }
+
+    /// Row one across the lines of the leaf block, where no row placed a backslash: the walk back still stops at the
+    /// first node that is not text, so only a brace on the node's own line is escaped (carve-js#6451).
+    fn brace_across_breaks(&mut self) -> bool {
+        let reads_past = text_at(self.nodes, self.index + 1)
+            .is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
+        if reads_past
+            || kind(self.node) == NodeKind::Text
+            || !self.check.inline_context.parsed_text_or_breaks
+        {
             return false;
         }
         let before = self.nodes.get(..self.index).unwrap_or_default();

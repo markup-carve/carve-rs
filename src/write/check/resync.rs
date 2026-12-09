@@ -303,7 +303,11 @@ pub(super) fn compare_inlines<'t>(
 ) {
     let outer_parsed_text_only = c.inline_context.parsed_text_only;
     let outer_text_note_in_list = c.inline_context.text_note_in_list;
+    let outer_parsed_text_or_breaks = c.inline_context.parsed_text_or_breaks;
     c.inline_context.parsed_text_only = as_.iter().all(|node| kind(node) == NodeKind::Text);
+    c.inline_context.parsed_text_or_breaks = as_
+        .iter()
+        .all(|node| kind(node) == NodeKind::Text || is_break(Some(node)));
     c.inline_context.text_note_in_list = written.iter().any(|node| {
         (kind(*node) == NodeKind::Text && text(*node).contains("^["))
             || (matches!(kind(*node), NodeKind::Link | NodeKind::Span)
@@ -314,6 +318,7 @@ pub(super) fn compare_inlines<'t>(
     if !written.iter().any(|&n| has_no_spelling(w, n)) {
         compare_written(w, c, written, as_, owner);
         c.inline_context.parsed_text_only = outer_parsed_text_only;
+        c.inline_context.parsed_text_or_breaks = outer_parsed_text_or_breaks;
         c.inline_context.text_note_in_list = outer_text_note_in_list;
         return;
     }
@@ -333,5 +338,6 @@ pub(super) fn compare_inlines<'t>(
         }
     }
     c.inline_context.parsed_text_only = outer_parsed_text_only;
+    c.inline_context.parsed_text_or_breaks = outer_parsed_text_or_breaks;
     c.inline_context.text_note_in_list = outer_text_note_in_list;
 }

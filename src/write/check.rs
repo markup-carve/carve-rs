@@ -235,6 +235,8 @@ pub struct Check<'t> {
 #[derive(Clone, Copy, Default)]
 pub(super) struct InlineContext {
     pub(super) parsed_text_only: bool,
+    /// The parse holds only text and line breaks.
+    pub(super) parsed_text_or_breaks: bool,
     pub(super) text_note_in_list: bool,
     /// C2-W-088: the parse of the leaf block holds a code span the tree does not; its opener is reported.
     pub(super) unheld_code: bool,
