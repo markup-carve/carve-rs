@@ -68,7 +68,14 @@ fn map_level<'t>(
             .and_then(|s| s.remove(&(id(n), flags)))
         {
             Some(spelled) => spelled,
-            None => super::super::inline::write_inline(w, n, flags),
+            None => {
+                // Only the levels this map visits are recorded, so the record holds at most MAP_DEPTH copies.
+                let levels =
+                    std::mem::replace(&mut w.spelling_levels, MAP_DEPTH + 1 - depth.min(MAP_DEPTH));
+                let spelled = super::super::inline::write_inline(w, n, flags);
+                w.spelling_levels = levels;
+                spelled
+            }
         };
         if spelled.is_empty() {
             continue;

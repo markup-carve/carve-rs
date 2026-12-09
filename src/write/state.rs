@@ -255,6 +255,8 @@ pub struct Writer<'t> {
     /// While a written map is built, the spelling of each inline node by id and flags, so a level reuses the write
     /// of the level above instead of writing its subtree again (carve-rs#5718).
     pub inline_spellings: Option<HashMap<(usize, u32), String>>,
+    /// The nesting levels below the current write whose spellings the map still visits and so records.
+    pub spelling_levels: usize,
     /// C2-I-118: the escapes the comparison placed at once behind capped openers, in the order the rounds would
     /// place them.
     pub capped_runs: Vec<(N<'t>, usize)>,
@@ -388,6 +390,7 @@ impl<'t> Writer<'t> {
             strict_pairs: false,
             kid_lists: Vec::new(),
             inline_spellings: None,
+            spelling_levels: 0,
             capped_runs: Vec::new(),
             group_ids: std::cell::RefCell::default(),
             authored: None,

@@ -34,4 +34,6 @@ fn a_map_writes_each_nested_node_once() {
     for depth in [1, 8, 60] {
         assert_eq!(map_writes(depth), depth + 1, "depth {depth}");
     }
+    // Below the map's depth cap nothing is visited, so nothing past it is written again.
+    assert_eq!(map_writes(100), 101);
 }
