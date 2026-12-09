@@ -30,6 +30,10 @@ fn a_closer_behind_an_escaped_run_on_a_later_line_stays_bare() {
             "[a][x\ny] \\[i]\\[img=a\nb]p.png\\[/img]\n\\[spoiler]\\[b]\\[/tr]\n\n[x y]: /u\n",
             "[a][x\ny] \\[i]\\[img=a\nb]p.png\\[/img]\n\\[spoiler]\\[b]\\[/tr]\n\n[x y]: /u\n",
         ),
+        (
+            "\\[i]\\[img=a\nb]p.png ![a\nb](u)\n\\[spoiler]\\[b]\\[/tr]\n",
+            "\\[i]\\[img=a\nb]p.png ![a\nb](u)\n\\[spoiler]\\[b]\\[/tr]\n",
+        ),
     ];
     for (source, expected) in cases {
         let result = Carve::new()

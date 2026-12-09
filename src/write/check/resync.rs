@@ -1,8 +1,7 @@
 //! Comment closer repairs and the resync of a comparison after a mismatch.
 
-use super::super::inline::raw_reference;
 use super::super::node::{
-    N, children, has, id, is_break, newlines, s, same_type, source_newlines, span, text,
+    N, children, id, is_break, newlines, s, same_type, source_newlines, span, text,
 };
 use super::super::state::Writer;
 use super::{
@@ -184,10 +183,10 @@ pub(super) fn step_over_lost_text(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) -
 
 /// C2-W-088, a round of the kind rescue: the comparison goes on behind the first break of the run at whose line the
 /// parse holds a break of the run too, so that both start the same line again (carve#7899).
-pub(super) fn resync_rescue_line(
-    w: &Writer<'_>,
+pub(super) fn resync_rescue_line<'t>(
+    w: &mut Writer<'t>,
     flags: u32,
-    es: &[N<'_>],
+    es: &[N<'t>],
     as_: Arr<'_>,
     at: &mut Cursor,
 ) -> bool {
@@ -226,7 +225,7 @@ pub(super) fn resync_rescue_line(
 /// A failed comparison on one line cannot hide constructs on a later line of
 /// the same paragraph. Resume only at breaks whose source lines still align.
 pub(super) fn resync_next_line<'t>(
-    w: &Writer<'t>,
+    w: &mut Writer<'t>,
     c: &mut Check<'t>,
     es: &[N<'t>],
     as_: Arr<'_>,
@@ -265,25 +264,16 @@ pub(super) fn resync_next_line<'t>(
     true
 }
 
-/// The line endings the writer spells for the tree node `n`: also those of a reference it writes verbatim, whose
-/// key can cross a line (C2-W-075), as the parse of the written text counts them with `source_newlines`.
-fn written_newlines(w: &Writer<'_>, flags: u32, n: V<'_>) -> usize {
-    match kind(n) {
-        NodeKind::Link | NodeKind::Image => raw_reference(w, n, flags).map_or_else(
-            || {
-                children(n)
-                    .iter()
-                    .map(|c| written_newlines(w, flags, c))
-                    .sum()
-            },
-            |raw| raw.bytes().filter(|&b| b == b'\n').count(),
-        ),
-        _ if has(n, "children") => children(n)
-            .iter()
-            .map(|c| written_newlines(w, flags, c))
-            .sum(),
-        _ => newlines(n),
+/// The line endings the writer spells for the tree node `n`, as the parse of the written text counts them with
+/// `source_newlines`: also those of fields such as a verbatim reference key or an image alt (C2-W-075).
+fn written_newlines<'t>(w: &mut Writer<'t>, flags: u32, n: N<'t>) -> usize {
+    if kind(n) == NodeKind::Text || is_break(Some(n)) {
+        return newlines(n);
     }
+    super::super::inline::write_inline(w, n, flags)
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count()
 }
 
 /// The actual break that pairs with the expected break at `i`. Text values may contain line endings that the
