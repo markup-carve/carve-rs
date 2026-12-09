@@ -79,6 +79,21 @@ fn located(
         })
         .collect()
 }
+/// C2-T-019: ` (included from FILE:LINE:COLUMN > ...)`, the include sites from the top-level document inward.
+fn included_from(entry: &Entry, positions: &Places<'_>, input: &str) -> String {
+    let mut sites = String::new();
+    for site in &entry.included_by {
+        let (line, column) = positions.place_in(site.file.as_deref(), site.range.start_offset);
+        let name = site.file.as_deref().unwrap_or(input);
+        let sep = if sites.is_empty() { "" } else { " > " };
+        let _ = write!(sites, "{sep}{name}:{line}:{column}");
+    }
+    if sites.is_empty() {
+        sites
+    } else {
+        format!(" (included from {sites})")
+    }
+}
 fn lines(
     path: &str,
     bytes: &[u8],
@@ -97,12 +112,17 @@ fn lines(
             .range
             .map_or((0, 0), |r| positions.place(e, r.start_offset));
         let name = e.file.as_deref().unwrap_or(display(path));
+        let suffix = included_from(e, &positions, display(path));
         if line == 0 {
-            let _ = writeln!(text, "{name}: {} {} {}", e.severity, e.code, e.message);
+            let _ = writeln!(
+                text,
+                "{name}: {} {} {}{suffix}",
+                e.severity, e.code, e.message
+            );
         } else {
             let _ = writeln!(
                 text,
-                "{name}:{line}:{column}: {} {} {}",
+                "{name}:{line}:{column}: {} {} {}{suffix}",
                 e.severity, e.code, e.message
             );
         }
@@ -286,9 +306,15 @@ fn one(
     let opts = options(args, path)?;
     match args.command.as_str() {
         "ast" => ast_file(args, path, bytes, host, &opts, &mut reports.includes),
-        "diagnostics" => {
-            diagnostics_file(args, path, bytes, host, &opts, &mut reports.includes, &mut reports.diagnostics)
-        }
+        "diagnostics" => diagnostics_file(
+            args,
+            path,
+            bytes,
+            host,
+            &opts,
+            &mut reports.includes,
+            &mut reports.diagnostics,
+        ),
         "lint" | "fix" => lint_file(args, standard, path, bytes, &opts, reports),
         "flatten" => flatten_file(args, path, bytes, host, &opts),
         "fmt" => fmt_file(args, standard, path, bytes),
@@ -594,7 +620,8 @@ fn flatten_file(
     let mut expanded: Value = serde_json::from_str(&api::encode_tree(&parsed.tree))
         .map_err(|e| fail("ast-json-invalid", e))?;
     expand_include_nodes(&mut expanded);
-    let flat_tree = api::decode_tree(&expanded.to_string(), &api::TreeReadOptions::default()).map_err(api_fail)?;
+    let flat_tree = api::decode_tree(&expanded.to_string(), &api::TreeReadOptions::default())
+        .map_err(api_fail)?;
     let flattened = host
         .write(&flat_tree, &WriteOptions::default())
         .map_err(api_fail)?;
@@ -722,4 +749,3 @@ fn ignored_lint_entry(args: &Args, path: &str, entry: &Entry) -> bool {
                 .any(|f| f.as_str() == Some(path) || f.as_str() == entry.file.as_deref())
         })
 }
-
