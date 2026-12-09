@@ -679,6 +679,15 @@ pub fn newlines(n: V<'_>) -> usize {
     }
 }
 
+/// The line endings a parsed inline node spans in its source: also those its children do not hold, such as the
+/// line ending inside a reference key (`[a][b` / `c]`).
+pub fn source_newlines(n: V<'_>) -> usize {
+    let spanned = pos_field(n, "endLine")
+        .zip(pos_field(n, "startLine"))
+        .and_then(|(end, start)| usize::try_from(end - start).ok());
+    newlines(n).max(spanned.unwrap_or(0))
+}
+
 /// The plain text of inline nodes (C2-B-120).
 pub fn plain_text(nodes: Arr<'_>) -> String {
     let mut out = String::new();

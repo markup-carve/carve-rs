@@ -1,6 +1,8 @@
 //! Comment closer repairs and the resync of a comparison after a mismatch.
 
-use super::super::node::{N, children, id, is_break, s, same_type, span, text};
+use super::super::node::{
+    N, children, id, is_break, newlines, s, same_type, source_newlines, span, text,
+};
 use super::super::state::Writer;
 use super::{
     Check, Cursor, ParsedInlines, compare_written, escape_at, has_no_spelling, with_lost_content,
@@ -194,8 +196,10 @@ pub(super) fn resync_rescue_line(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) ->
     };
     let (mut i, mut j) = (next_expected(at.i), next_actual(at.j));
     while let (Some(&expected), Some(actual)) = (es.get(i), as_.get(j)) {
-        let written = at.expected_lines.before(i, |k| es.get(k).copied());
-        let parsed = at.actual_lines.before(j, |k| as_.get(k));
+        let written = at
+            .expected_lines
+            .before(i, |k| es.get(k).copied(), newlines);
+        let parsed = at.actual_lines.before(j, |k| as_.get(k), source_newlines);
         if written == parsed && same_type(expected, actual) {
             at.i = i + 1;
             at.j = j + 1;
@@ -232,10 +236,13 @@ pub(super) fn resync_next_line<'t>(
         return false;
     };
     // The lines count within the run, not by `pos`: the source of the tree and the written group put the
-    // paragraph on different lines, and a supplied tree has no positions.
+    // paragraph on different lines, and a supplied tree has no positions. A parsed node counts the lines it spans,
+    // so a line ending held in a reference key counts too (carve-rs#5727).
     if !same_type(expected, actual)
-        || at.expected_lines.before(i, |k| es.get(k).copied())
-            != at.actual_lines.before(j, |k| as_.get(k))
+        || at
+            .expected_lines
+            .before(i, |k| es.get(k).copied(), newlines)
+            != at.actual_lines.before(j, |k| as_.get(k), source_newlines)
     {
         return false;
     }
