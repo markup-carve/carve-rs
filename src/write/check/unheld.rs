@@ -215,33 +215,48 @@ pub(super) struct Starts {
     /// The columns at which a block other than a paragraph or a table cell starts, by line.
     columns: HashMap<i64, Vec<usize>>,
     first_div_line: Option<i64>,
+    /// The paragraphs of the parse, by the line they start on.
+    paragraph_lines: HashMap<i64, ParagraphStart>,
+}
+
+/// Where a paragraph of the parse starts.
+struct ParagraphStart {
+    /// The line its container starts on, -1 for the document.
+    container: i64,
+    column: usize,
+    /// The text it reads first, where that is a brace-led text of a paragraph without attributes.
+    brace_text: Option<String>,
 }
 
 impl Starts {
     pub(super) fn read(&mut self, node: V<'_>, offset: i64) {
-        self.read_below(node, offset, false);
+        self.read_below(node, offset, -1, false);
     }
 
     /// `in_cell`: C2-W-088, a row has the line kind `|`; the blocks of its cells open nothing of their own.
-    fn read_below(&mut self, node: V<'_>, offset: i64, in_cell: bool) {
+    fn read_below(&mut self, node: V<'_>, offset: i64, container: i64, in_cell: bool) {
         for block in children(node) {
             let in_cell = in_cell || kind(block) == NodeKind::TableCell;
             if let (Some(line), Some(col)) = (
                 super::super::node::pos_field(block, "startLine"),
                 super::super::node::pos_field(block, "startColumn"),
             ) {
-                self.read_block(block, line - offset, col, in_cell);
+                self.read_block(block, line - offset, col, container, in_cell);
             }
             if !is_inline_parent(block) {
-                self.read_below(block, offset, in_cell);
+                let inner =
+                    super::super::node::pos_field(block, "startLine").map_or(-1, |l| l - offset);
+                self.read_below(block, offset, inner, in_cell);
             }
             if let Some(cap) = caption(block) {
-                self.read_below(cap, offset, in_cell);
+                let inner =
+                    super::super::node::pos_field(cap, "startLine").map_or(-1, |l| l - offset);
+                self.read_below(cap, offset, inner, in_cell);
             }
         }
     }
 
-    fn read_block(&mut self, block: V<'_>, line: i64, col: i64, in_cell: bool) {
+    fn read_block(&mut self, block: V<'_>, line: i64, col: i64, container: i64, in_cell: bool) {
         // A paragraph created under a div can begin at an attachment marker
         // after earlier fence repairs. That marker still needs its own
         // line escape when the surrounding div is rewritten (CC-1565).
@@ -266,7 +281,51 @@ impl Starts {
             && let (Ok(l), Ok(cc)) = (usize::try_from(line), usize::try_from(col - 1))
         {
             self.paragraphs.insert(l * PLACE_COLUMNS + cc);
+            let brace_text = children(block)
+                .first()
+                .filter(|n| {
+                    !has(block, "attrs") && kind(*n) == NodeKind::Text && text(*n).starts_with('{')
+                })
+                .map(|n| text(n).to_owned());
+            self.paragraph_lines.insert(
+                line,
+                ParagraphStart {
+                    container,
+                    column: cc,
+                    brace_text,
+                },
+            );
         }
+    }
+
+    /// C2-W-088: a paragraph line in a container that starts below the paragraph's first line is a line of that
+    /// container and reports its line kind. A bracket there opens nothing (C2-B-081), and a brace-led leaf that the
+    /// parse still reads as the same text claims nothing (C2-I-035).
+    fn opens_in_later_container(
+        &self,
+        w: &Writer<'_>,
+        line: i64,
+        first: i64,
+        leaf: Option<N<'_>>,
+    ) -> bool {
+        let Some(start) = self.paragraph_lines.get(&line) else {
+            return false;
+        };
+        let same_text = start.brace_text.as_deref().is_some_and(|parsed| {
+            leaf.is_some_and(|n| kind(n) == NodeKind::Text && text(n) == parsed)
+        });
+        // Every later `:::` line of the paragraph takes its escape in this round (`later_div_fence`), so a line below
+        // the first div is a line of the div such a fence opens.
+        let below_div = self
+            .first_div_line
+            .is_some_and(|div| div > first && line > div);
+        (start.container > first || below_div)
+            && !same_text
+            && usize::try_from(line)
+                .ok()
+                .and_then(|l| w.lines.get(l))
+                .and_then(|written| written.chars().nth(start.column))
+                != Some('[')
     }
 }
 
@@ -503,6 +562,8 @@ pub(super) fn has_opener_shape(nodes: &[V<'_>], from: usize) -> bool {
     let v = v.as_ref();
     match v.as_bytes().first() {
         None => false,
+        // A pipe needs another pipe to close a row (C2-B-166); one pipe opens no block.
+        Some(b'|') => v.get(1..).is_some_and(|rest| rest.contains('|')),
         Some(b) => !b.is_ascii_alphanumeric() || opener_offsets(v).len() > 1,
     }
 }
@@ -598,7 +659,14 @@ impl OpenerLines<'_> {
                 && nodes
                     .get(at + 1)
                     .is_some_and(|n| kind(*n) == NodeKind::Text && text(*n).starts_with(":::"));
-            if (self.starts.lines.contains(&self.line) || later_div_fence)
+            if (self.starts.lines.contains(&self.line)
+                || later_div_fence
+                || self.starts.opens_in_later_container(
+                    w,
+                    self.line,
+                    self.first_line,
+                    nodes.get(at + 1).copied(),
+                ))
                 && has_opener_shape(nodes, at + 1)
                 && !is_pending(c, nodes, at + 1)
             {
