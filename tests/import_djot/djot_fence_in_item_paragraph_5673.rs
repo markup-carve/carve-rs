@@ -78,3 +78,11 @@ fn a_line_that_drops_a_quote_marker_or_a_nested_column_ends_the_quoted_fence() {
         assert_eq!(source(input), expected, "{input:?}");
     }
 }
+
+#[test]
+fn a_second_nested_fence_stays_in_its_container() {
+    assert_eq!(
+        source("- [ ] : ```\n        ```\n        ```\n  p\nlazy\n"),
+        "- [ ] :: %%\n      : ```\n        ```\n\n        ```\n        ```\n\n  p\n  lazy\n"
+    );
+}
