@@ -151,7 +151,15 @@ impl<'a> Parser<'a> {
             return false;
         }
         let host = self.stack.len() - 1;
-        if self.opaque_open() {
+        // C2-B-242: an open stanza takes the plus as a lazy line (C2-B-024); a fence, comment or
+        // line block body takes no other line its containers do not own, so the plus is tested.
+        if matches!(
+            self.leaf.as_ref().map(|l| &l.leaf),
+            Some(Leaf::LineBlock {
+                stanza_open: true,
+                ..
+            })
+        ) {
             return false;
         }
         let (ps, pe) = self.src.line_range(self.line_no - 1);
@@ -359,7 +367,8 @@ impl<'a> Parser<'a> {
         let h = r.host;
         if !r.target {
             if cur.is_blank() {
-                return false;
+                // C2-B-248: a body the plus left open keeps its blank lines in the region.
+                return self.region_body_open(h, &self.virtual_walk(cur, h, true));
             }
             let k = cur.after_blanks();
             // C2-B-247: a region marker is tested on its authored line first.
