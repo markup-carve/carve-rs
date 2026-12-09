@@ -384,6 +384,7 @@ fn tree_loss_diagnostics(
     let derived = records.derived;
     let (extension_nodes, destination_losses) = (&records.extension_nodes, &records.destinations);
     let shift = opts.heading_shift.to_string();
+    let budget = records.derived_budget.map(|b| b.to_string());
     let targets: std::collections::HashSet<usize> = extension_nodes
         .iter()
         .map(|(target, _)| *target)
@@ -431,6 +432,9 @@ fn tree_loss_diagnostics(
                 (Some((_, name)), _, _) => vec![("name", name.as_str())],
                 (None, Some(p), _) => vec![("profile", profile_name), ("construct", p.construct)],
                 (None, None, heading_shift::ABOVE_6) => vec![("shift", shift.as_str())],
+                (None, None, "derived-text-budget") => {
+                    vec![("budget", budget.as_deref().unwrap_or_default())]
+                }
                 (None, None, _) => raw_values
                     .iter()
                     .map(|(key, value)| (*key, value.as_str()))
@@ -993,6 +997,7 @@ impl RenderDetails {
             .chain(l.carriers.iter().map(|c| (&c.file, c.pos)))
             .chain(l.profiles.iter().map(|p| (&p.file, p.pos)))
             .chain(l.shift.iter().map(|s| (&s.1, s.0)))
+            .chain(l.derived.iter().map(|d| (&d.file, d.pos)))
             .chain(self.places.iter().map(|p| (&p.0, p.2)))
             .filter_map(|(file, pos)| Some((file.as_deref()?, pos?.start(), pos?.end())));
         self.chains = files
@@ -1239,8 +1244,13 @@ fn loss_diagnostics(
             let shift = (*c == heading_shift::ABOVE_6)
                 .then_some(details.losses.shift.as_ref())
                 .flatten();
+            let derived = (*c == "derived-text-budget")
+                .then_some(details.losses.derived.as_ref())
+                .flatten();
             let file = include_file.or_else(|| {
-                raw.and_then(|r| r.file.clone())
+                derived
+                    .and_then(|d| d.file.clone())
+                    .or_else(|| raw.and_then(|r| r.file.clone()))
                     .or_else(|| destination.and_then(|d| d.file.clone()))
                     .or_else(|| carrier.and_then(|c| c.file.clone()))
                     .or_else(|| profile.and_then(|p| p.file.clone()))
@@ -1253,6 +1263,7 @@ fn loss_diagnostics(
             let loss_source = included_source.as_ref().unwrap_or(&source);
             let record = LossPosition {
                 raw,
+                derived,
                 include_pos,
                 profile,
                 destination,
@@ -1269,8 +1280,9 @@ fn loss_diagnostics(
                 &mut carrier_cursors,
             );
             let pos = shift.map_or(pos, |s| s.0);
-            let (variant, values) =
+            let (variant, mut values) =
                 loss_message(c, raw, destination, carrier, profile, opts, include_path);
+            values.extend(derived.map(|d| ("budget", d.budget.to_string())));
             let values: Vec<_> = values
                 .iter()
                 .map(|(name, value)| (*name, value.as_str()))
@@ -1282,20 +1294,31 @@ fn loss_diagnostics(
                 .or_else(|| carrier.and_then(|c| c.path.clone()));
             let at = record.recorded().or_else(|| shift.and_then(|s| s.0));
             diagnostic.included_by = details.chain(file.as_deref(), at);
-            if *c == heading_shift::ABOVE_6 {
-                diagnostic.message = heading_shift::message(opts.heading_shift);
-            }
-            if opts.strict_losses {
-                diagnostic.severity = "error";
-            }
-            (!opts.allows_code(c) || opts.allow_losses.is_empty()).then_some(diagnostic)
+            finish_loss(diagnostic, opts)
         })
         .collect();
     loss_diags
 }
 
+/// The message and severity the options give a loss, and whether it is reported at all.
+fn finish_loss(
+    mut diagnostic: diagnostic::Diagnostic,
+    opts: &Options,
+) -> Option<diagnostic::Diagnostic> {
+    if diagnostic.code == heading_shift::ABOVE_6 {
+        diagnostic.message = heading_shift::message(opts.heading_shift);
+    }
+    if opts.strict_losses {
+        diagnostic.severity = "error";
+    }
+    let code = diagnostic.code;
+    (!opts.allows_code(code) || opts.allow_losses.is_empty()).then_some(diagnostic)
+}
+
 struct LossPosition<'a> {
     raw: Option<&'a html::RawLoss>,
+    /// C2-H-201: the first node past the derived-text budget.
+    derived: Option<&'a html::DerivedLoss>,
     include_pos: Option<ast::Pos>,
     profile: Option<&'a html::ProfileLoss>,
     destination: Option<&'a html::DestinationLoss>,
@@ -1307,6 +1330,7 @@ impl LossPosition<'_> {
     /// The position the loss record itself carries, before any source lookup.
     fn recorded(&self) -> Option<ast::Pos> {
         self.include_pos
+            .or_else(|| self.derived.and_then(|d| d.pos))
             .or_else(|| self.raw.and_then(|r| r.pos))
             .or_else(|| self.destination.and_then(|d| d.pos))
             .or_else(|| self.carrier.and_then(|c| c.pos))
@@ -1324,8 +1348,9 @@ fn render_loss_position(
     carrier_cursors: &mut std::collections::HashMap<CursorKey, usize>,
 ) -> Option<ast::Pos> {
     record
-        .raw
-        .and_then(|r| r.pos)
+        .derived
+        .and_then(|d| d.pos)
+        .or_else(|| record.raw.and_then(|r| r.pos))
         .or(record.include_pos)
         .or_else(|| record.profile.and_then(|p| p.pos))
         .or_else(|| {

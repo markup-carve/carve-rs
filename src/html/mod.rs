@@ -61,6 +61,8 @@ pub(crate) struct TreeParts {
     pub html: String,
     pub losses: Vec<&'static str>,
     pub derived: Option<usize>,
+    /// The budget the render had when `derived` did not fit (C2-H-201).
+    pub derived_budget: Option<usize>,
     pub extension_nodes: Vec<(usize, String)>,
     pub destinations: Vec<DestinationLoss>,
     pub profiles: Vec<ProfileLoss>,
@@ -104,6 +106,7 @@ pub(crate) fn render_body_parts<'a>(
         html: r.out,
         losses: r.losses,
         derived: r.derived_failure,
+        derived_budget: r.derived_loss.map(|d| d.budget),
         extension_nodes: r.extension_loss_nodes,
         destinations: r.destination_losses,
         profiles: r.profile_losses,
@@ -237,6 +240,16 @@ pub(crate) struct LossDetails {
     pub profiles: Vec<ProfileLoss>,
     /// C2-H-208: the first heading a shift raised above 6, as a position and a file.
     pub shift: Option<(Option<crate::ast::Pos>, Option<String>)>,
+    /// C2-H-201: the first node past the derived-text budget.
+    pub derived: Option<DerivedLoss>,
+}
+
+/// C2-H-201: where the derived text of a render first did not fit, and the budget it had.
+#[derive(Clone, Debug)]
+pub(crate) struct DerivedLoss {
+    pub pos: Option<crate::ast::Pos>,
+    pub file: Option<String>,
+    pub budget: usize,
 }
 
 impl LossDetails {
@@ -248,7 +261,19 @@ impl LossDetails {
         if self.shift.is_none() {
             self.shift = renderer.shift_loss.take();
         }
+        if self.derived.is_none() {
+            self.derived = renderer.derived_loss.take();
+        }
     }
+}
+
+/// C2-H-201: the derived-text budget of a render of `doc`.
+fn derived_budget(doc: &Document<'_>) -> usize {
+    crate::tables::DERIVED_TEXT_BYTES.max(
+        usize::try_from(doc.src_byte_length.unwrap_or(0))
+            .unwrap_or(0)
+            .saturating_mul(crate::tables::DERIVED_TEXT_FACTOR),
+    )
 }
 
 /// About the output length: twice the source length the tree covers.
@@ -284,6 +309,9 @@ pub(crate) struct Renderer<'r, 'a> {
     xref_forms: HashMap<String, (String, String)>,
     derived_remaining: usize,
     derived_exhausted: bool,
+    /// The budget the render started with, for the `derived-text-budget` message.
+    derived_budget: usize,
+    derived_loss: Option<DerivedLoss>,
     derived_failure: Option<usize>,
     adm_ids: AddrMap<usize, String>,
     /// The top-level `footnotes` directive that places the section (C2-H-093).
@@ -429,6 +457,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     .or_insert(def.expansion);
             }
         }
+        let derived_budget = derived_budget(doc);
         let mut r = Renderer {
             opts,
             speller,
@@ -444,12 +473,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
             hidden_heading_ids,
             xref_text: HashMap::new(),
             xref_forms: HashMap::new(),
-            derived_remaining: crate::tables::DERIVED_TEXT_BYTES.max(
-                usize::try_from(doc.src_byte_length.unwrap_or(0))
-                    .unwrap_or(0)
-                    .saturating_mul(crate::tables::DERIVED_TEXT_FACTOR),
-            ),
+            derived_remaining: derived_budget,
             derived_exhausted: false,
+            derived_budget,
+            derived_loss: None,
             derived_failure: None,
             adm_ids: AddrMap::default(),
             placing: None,
@@ -483,9 +510,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if let Some(b) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {
             r.derived_remaining = b.left;
             r.derived_exhausted = b.reported;
+            r.derived_budget = b.bytes;
             r.snippets = opts.roundtrip.then_some(None);
         } else if let Some(lowered) = crate::snippet::expand::test_derived_bytes() {
             r.derived_remaining = lowered;
+            r.derived_budget = lowered;
         }
         r.index();
         r
@@ -579,6 +608,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
             self.losses.push("derived-text-budget");
             self.derived_exhausted = true;
             self.derived_failure = Some(addr(node));
+            self.derived_loss = Some(DerivedLoss {
+                pos: node.pos().copied(),
+                file: self.file_of(node.pos()),
+                budget: self.derived_budget,
+            });
         }
         false
     }
