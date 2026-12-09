@@ -63,3 +63,19 @@ fn a_degraded_block_writes_the_text_of_its_cross_reference() {
         "<p>t</p>\n<p>See Equation 1 <del class=\"carve-diff\">old</del><ins class=\"carve-diff\">new</ins></p>\n<p>E=mc^2</p>\n<p>Equation 1: Mass</p>"
     );
 }
+
+#[test]
+fn task_items_whose_degraded_labels_collide_keep_their_own_labels() {
+    let fence = "```";
+    let first = format!("- [ ] one two\n\n  {fence}\n  c\n  {fence}\n");
+    let second = format!("- [x] one\n\n  {fence}\n  two c\n  {fence}\n");
+    let opts = profile(Profile::Minimal);
+    let html = diff(&format!("{first}\n{second}"), &second, &opts);
+    let labels = html
+        .split("aria-label=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .collect::<Vec<_>>();
+    assert!(labels.contains(&"one two"), "{html}");
+    assert_eq!(labels.last(), Some(&"one"), "{html}");
+}

@@ -3,13 +3,18 @@
 
 use super::{Carve, Error, Options, Tree};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
-/// The accessible name of each task box the degraded tree would change,
-/// mapped back to the name its authored blocks give (C2-H-032).
+/// The accessible name of each task box of one tree, as the degraded tree
+/// writes it and as its authored blocks give it (C2-H-032), in document order.
 #[derive(Default)]
-pub(super) struct TaskLabels(HashMap<String, String>);
+pub(super) struct TaskLabels(Vec<(String, String)>);
+
+/// The task labels of the deleted and the kept side of a diff.
+pub(super) struct SideLabels {
+    pub old: TaskLabels,
+    pub next: TaskLabels,
+}
 
 impl Carve {
     /// Degrades `tree`, the value of `source`, in place.
@@ -33,55 +38,66 @@ impl Carve {
         }
         let authored = task_labels(&self.render_tree(source, opts)?);
         let degraded = task_labels(&self.render_tree(&Tree::from_value(tree)?, opts)?);
-        let mut labels = TaskLabels::default();
-        if authored.len() == degraded.len() {
-            for (from, to) in degraded.into_iter().zip(authored) {
-                if from != to {
-                    labels.0.entry(from).or_insert(to);
-                }
-            }
+        if authored.len() != degraded.len() || authored == degraded {
+            return Ok(TaskLabels::default());
         }
-        Ok(labels)
+        Ok(TaskLabels(degraded.into_iter().zip(authored).collect()))
     }
 }
 
-impl TaskLabels {
-    pub(super) fn extend(&mut self, other: Self) {
-        for (from, to) in other.0 {
-            self.0.entry(from).or_insert(to);
-        }
-    }
-
-    /// Writes each task box under the name of its authored blocks.
+impl SideLabels {
+    /// Writes each task box under the name of its authored blocks: a box
+    /// inside a deleted region is the next deleted item of the old tree,
+    /// every other box the next item of the new tree.
     pub(super) fn restore(&self, html: String) -> String {
-        if self.0.is_empty() {
+        if self.old.0.is_empty() && self.next.0.is_empty() {
             return html;
         }
-        let Some(task_box) = TASK_BOX.as_ref() else {
+        let Some(pattern) = MARKS.as_ref() else {
             return html;
         };
-        task_box
+        let mut regions: Vec<bool> = Vec::new();
+        let mut old = self.old.0.iter();
+        let mut next = self.next.0.iter();
+        pattern
             .replace_all(&html, |caps: &regex::Captures<'_>| {
-                let label = self.0.get(&caps[2]).map_or(&caps[2], String::as_str);
-                format!("{}{label}\"", &caps[1])
+                let Some(label) = caps.get(3) else {
+                    match caps.get(1) {
+                        Some(open) => regions.push(open.as_str().contains("carve-diff")),
+                        None => {
+                            regions.pop();
+                        }
+                    }
+                    return caps[0].to_string();
+                };
+                let found = if regions.contains(&true) {
+                    old.find(|(from, _)| from == label.as_str())
+                } else {
+                    next.next().filter(|(from, _)| from == label.as_str())
+                };
+                let to = found.map_or(label.as_str(), |(_, to)| to.as_str());
+                format!("{}{to}\"", &caps[2])
             })
             .into_owned()
     }
 }
 
-static TASK_BOX: LazyLock<Option<regex::Regex>> = LazyLock::new(|| {
-    regex::Regex::new(r#"(<input type="checkbox"[^>]*? aria-label=")([^"]*)""#).ok()
+/// A diff region opening or closing, or a task box and its label.
+static MARKS: LazyLock<Option<regex::Regex>> = LazyLock::new(|| {
+    regex::Regex::new(
+        r#"(<del\b[^>]*>)|</del>|(<input type="checkbox"[^>]*? aria-label=")([^"]*)""#,
+    )
+    .ok()
 });
 
 fn task_labels(html: &str) -> Vec<String> {
-    TASK_BOX.as_ref().map_or_else(Vec::new, |task_box| {
-        task_box
+    MARKS.as_ref().map_or_else(Vec::new, |marks| {
+        marks
             .captures_iter(html)
-            .map(|caps| caps[2].to_string())
+            .filter_map(|caps| caps.get(3).map(|label| label.as_str().to_string()))
             .collect()
     })
 }
-
 fn has_task(node: &Value, depth: usize) -> bool {
     if depth > crate::resolve::WALK_CAP {
         return false;

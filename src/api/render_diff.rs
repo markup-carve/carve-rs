@@ -70,8 +70,10 @@ impl Carve {
             .chain(children(&next))
             .any(|n| kind(n) == "footnote");
         // C2-H-219: the blocks are compared in the form the profile writes them (C2-H-165).
-        let mut labels = self.degrade_profile_blocks(&mut next, after, opts)?;
-        labels.extend(self.degrade_profile_blocks(&mut old, before, opts)?);
+        let labels = super::render_diff_profile::SideLabels {
+            next: self.degrade_profile_blocks(&mut next, after, opts)?,
+            old: self.degrade_profile_blocks(&mut old, before, opts)?,
+        };
         let diff = Diff {
             host: self,
             old: &old,
