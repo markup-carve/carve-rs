@@ -264,6 +264,7 @@ impl<'a> V<'a> {
             Self::Map(map) => map.get(key).map(Self::Json),
             Self::Pos(pos) => pos_field(pos, key).map(|n| Self::Int(i64::from(n))),
             Self::Attrs(attrs) => attrs_field(attrs, key),
+            Self::Null | Self::Str(_) | Self::Int(_) | Self::Num(_) | Self::Bool(_) => None,
             _ => self
                 .value_fields()?
                 .into_iter()

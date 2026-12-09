@@ -26,6 +26,7 @@ pub fn id<'t>(n: impl Into<V<'t>>) -> usize {
     n.addr()
 }
 
+#[inline]
 pub fn ty<'t>(n: impl Into<V<'t>>) -> &'t str {
     let n: V<'t> = n.into();
     match n {
@@ -35,6 +36,7 @@ pub fn ty<'t>(n: impl Into<V<'t>>) -> &'t str {
 }
 
 /// The kind of `n`: a parsed node's own, else the one its `type` names.
+#[inline]
 pub fn kind<'t>(n: impl Into<V<'t>>) -> NodeKind {
     let n: V<'t> = n.into();
     match n {
@@ -55,6 +57,7 @@ pub fn is(n: Option<V<'_>>, k: NodeKind) -> bool {
     n.is_some_and(|n| kind(n) == k)
 }
 
+#[inline]
 pub fn children<'t>(n: impl Into<V<'t>>) -> Arr<'t> {
     let n: V<'t> = n.into();
     match n {
@@ -81,6 +84,7 @@ pub fn written_inlines<'t>(n: impl Into<V<'t>>) -> Vec<V<'t>> {
     out
 }
 
+#[inline]
 pub fn list<'t>(n: impl Into<V<'t>>, field: &str) -> Option<Arr<'t>> {
     let n: V<'t> = n.into();
     match n {
@@ -95,6 +99,7 @@ pub fn list<'t>(n: impl Into<V<'t>>, field: &str) -> Option<Arr<'t>> {
     n.get(field).and_then(V::as_array)
 }
 
+#[inline]
 pub fn s<'t>(n: impl Into<V<'t>>, field: &str) -> Option<&'t str> {
     let n: V<'t> = n.into();
     if let V::Node(node) = n
