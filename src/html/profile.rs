@@ -8,8 +8,13 @@ use crate::tables::ProfileRow;
 
 impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn profile_loss(&mut self, n: &Node, block: bool) {
-        // C2-H-163: a captioned block the profile refuses is reported as its figure.
-        let construct = if block && captioned(n) && self.figure_outside() {
+        // C2-H-163: a captioned leaf the profile refuses is reported as its
+        // figure; a block extension keeps its own type, as in carve-js.
+        let leaf = matches!(
+            n,
+            Node::Paragraph(_) | Node::CodeBlock(_) | Node::BlockQuote(_)
+        );
+        let construct = if block && leaf && captioned(n) && self.figure_outside() {
             "figure"
         } else {
             n.type_name()
