@@ -1,8 +1,15 @@
 //! HTML parsing with source positions (C2-M-002, C2-M-081). html5ever locates
 //! no node, so the tokenizer is fed one chunk per `<` and each token's end is
-//! read from the input it left unconsumed.
+//! read from the input it left unconsumed. An element ends where the parser pops
+//! it, as parse5 locates it: at the end of its own end tag, else at the start of
+//! the token that closed it.
 
 use super::dom::{Dom, Id, Kind, NodeData};
+use super::literal::{literal_piece_at, literal_piece_len, one_character_reference_prefix};
+use super::open_stack::{
+    OpenStack, Reconstructable, Traced, is_foreign_scope_boundary, is_formatting_element,
+    is_scope_boundary, is_table_part, is_void,
+};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
     BufferQueue, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts,
@@ -19,111 +26,10 @@ use std::rc::Rc;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Current {
     None,
-    Start(usize, usize, bool),
+    Start(usize, usize),
     End(usize, usize),
     Other(usize, usize),
     Chars(usize, usize),
-}
-
-/// Located elements no end tag has closed yet. An end tag mostly closes one of the last
-/// few, so only the older ones are kept by name.
-#[derive(Default)]
-struct Open {
-    recent: Vec<(Id, LocalName)>,
-    older: HashMap<LocalName, Vec<Id>>,
-}
-
-impl Open {
-    const RECENT: usize = 64;
-
-    fn push(&mut self, id: Id, name: LocalName) {
-        if self.recent.len() >= Self::RECENT {
-            for (id, name) in self.recent.drain(..Self::RECENT / 2) {
-                self.older.entry(name).or_default().push(id);
-            }
-        }
-        self.recent.push((id, name));
-    }
-
-    /// Takes the element opened last under `name`.
-    fn pop(&mut self, name: &LocalName) -> Option<Id> {
-        match self.recent.iter().rposition(|(_, n)| n == name) {
-            Some(at) => Some(self.recent.remove(at).0),
-            None => self.older.get_mut(name)?.pop(),
-        }
-    }
-
-    fn last_html_anchor(&self, nodes: &[Node]) -> Option<Id> {
-        let is_html_anchor = |id: Id| matches!(nodes.get(id).map(|node| &node.data), Some(Built::Element { name, .. }) if name.ns == ns!(html) && name.local == local_name!("a"));
-        self.recent
-            .iter()
-            .rev()
-            .map(|(id, _)| *id)
-            .find(|id| is_html_anchor(*id))
-            .or_else(|| {
-                self.older
-                    .get(&local_name!("a"))?
-                    .iter()
-                    .rev()
-                    .copied()
-                    .find(|id| is_html_anchor(*id))
-            })
-    }
-
-    fn remove_id(&mut self, id: Id) {
-        if let Some(at) = self
-            .recent
-            .iter()
-            .position(|(candidate, _)| *candidate == id)
-        {
-            self.recent.remove(at);
-        } else if let Some(older) = self.older.get_mut(&local_name!("a"))
-            && let Some(at) = older.iter().position(|candidate| *candidate == id)
-        {
-            older.remove(at);
-        }
-    }
-
-    fn contains_id(&self, id: Id, name: &LocalName) -> bool {
-        self.recent.iter().any(|(candidate, _)| *candidate == id)
-            || self.older.get(name).is_some_and(|ids| ids.contains(&id))
-    }
-}
-
-fn is_formatting_marker(name: &QualName) -> bool {
-    name.ns == ns!(html)
-        && matches!(
-            name.local.as_ref(),
-            "applet" | "marquee" | "object" | "template" | "caption" | "td" | "th"
-        )
-}
-
-fn is_formatting_element(name: &QualName) -> bool {
-    name.ns == ns!(html)
-        && matches!(
-            name.local.as_ref(),
-            "a" | "b"
-                | "big"
-                | "code"
-                | "em"
-                | "font"
-                | "i"
-                | "nobr"
-                | "s"
-                | "small"
-                | "strike"
-                | "strong"
-                | "tt"
-                | "u"
-        )
-}
-
-fn is_table_scope(name: &QualName) -> bool {
-    name.ns == ns!(html)
-        && matches!(
-            name.local.as_ref(),
-            "table" | "tr" | "tbody" | "thead" | "tfoot"
-        )
 }
 
 struct Tracker {
@@ -136,8 +42,19 @@ struct Tracker {
     char_cursor: Cell<usize>,
     current: Cell<Current>,
     current_name: RefCell<Option<LocalName>>,
-    open: RefCell<Open>,
-    pending_anchor: Cell<Option<(Id, Id, usize)>>,
+    stack: RefCell<OpenStack>,
+    /// Elements created during the current token, in order.
+    created: RefCell<Vec<Id>>,
+    /// How many of `created` the adoption agency made for an `<a>` or `<nobr>` start tag.
+    adoption_copies: Cell<usize>,
+    /// The table the tree builder is foster parenting for, instead of inserting into the current node.
+    fostering: Cell<Option<Id>>,
+    /// The current token inserted an element whose place on the stack the mirror could not tell.
+    misplaced: Cell<bool>,
+    /// The context element of a fragment, which stands for the `html` element at the bottom of the stack.
+    context: Cell<Option<Id>>,
+    /// Formatting elements popped while still listed as active: a reconstructed copy starts at its start tag.
+    reconstructable: RefCell<Reconstructable>,
     /// The tree builder pops what is still open at the end of the input.
     at_end: Cell<bool>,
     input: Rc<str>,
@@ -153,7 +70,7 @@ impl Tracker {
     fn current_span(&self) -> Option<(usize, usize)> {
         match self.current.get() {
             Current::None => None,
-            Current::Start(s, e, _)
+            Current::Start(s, e)
             | Current::End(s, e)
             | Current::Other(s, e)
             | Current::Chars(s, e) => Some((s, e)),
@@ -189,7 +106,7 @@ struct Node {
     children: Vec<Id>,
     parent: Option<Id>,
     span: Option<(usize, usize)>,
-    /// C2-M-081: an element no end tag has closed yet; it ends where its content ends.
+    /// C2-M-081: a located element the parser has not popped yet.
     open: bool,
 }
 
@@ -209,68 +126,9 @@ struct Sink {
     nodes: RefCell<Vec<Node>>,
     template_owners: RefCell<HashMap<Id, Id>>,
     t: Rc<Tracker>,
-}
-
-fn literal_piece_len(raw: &str, value: &str) -> Option<usize> {
-    if raw.starts_with(value) {
-        return Some(value.len());
-    }
-    let mut consumed = 0;
-    for ch in value.chars() {
-        let rest = raw.get(consumed..)?;
-        consumed += if ch == '\n' && rest.starts_with("\r\n") {
-            2
-        } else if (ch == '\n' && rest.starts_with('\r'))
-            || (ch == '\u{fffd}' && rest.starts_with('\0'))
-        {
-            1
-        } else if rest.starts_with(ch) {
-            ch.len_utf8()
-        } else {
-            return None;
-        };
-    }
-    Some(consumed)
-}
-
-fn literal_piece_at(raw: &str, value: &str) -> Option<(usize, usize)> {
-    let mut reference_end = 0;
-    raw.char_indices().find_map(|(skip, ch)| {
-        if skip < reference_end {
-            return None;
-        }
-        let piece = literal_piece_len(raw.get(skip..)?, value).map(|len| (skip, len));
-        if ch == '&' {
-            reference_end = character_reference_end(raw, skip).unwrap_or(0);
-        }
-        piece
-    })
-}
-
-fn character_reference_end(raw: &str, start: usize) -> Option<usize> {
-    let tail = raw.get(start + 1..)?;
-    for (offset, ch) in tail.char_indices().take(65) {
-        if ch == ';' {
-            return (offset > 0).then_some(start + offset + 2);
-        }
-        if !ch.is_ascii_alphanumeric() && ch != '#' {
-            return None;
-        }
-    }
-    None
-}
-
-fn one_character_reference_prefix(raw: &str, value: &str) -> Option<usize> {
-    let end = character_reference_end(raw, 0)?;
-    let name = raw.get(1..end)?;
-    let &(first, second) = html5ever::data::NAMED_ENTITIES.get(name)?;
-    if second != 0
-        || value.chars().count() != 1
-        || char::from_u32(first)? != value.chars().next()?
-    {
-        return None;
-    }
-    Some(end)
+    /// While set, `elem_name` records its node (a plain flag: scope walks call `elem_name` per element).
+    probing: Cell<bool>,
+    probed: Cell<Option<Id>>,
 }
 
 #[derive(Debug)]
@@ -296,6 +154,8 @@ impl Sink {
             nodes: RefCell::new(Vec::new()),
             template_owners: RefCell::new(HashMap::new()),
             t,
+            probing: Cell::new(false),
+            probed: Cell::new(None),
         };
         sink.push(Built::Document);
         sink
@@ -313,22 +173,53 @@ impl Sink {
         nodes.len() - 1
     }
 
-    /// C2-M-081: a formatting element the parser makes again for a closed one starts at that one's start tag
-    /// and takes over its end tag.
-    fn reopen(&self, copy: Id, local: LocalName) {
-        let Some(prior) = self.t.open.borrow_mut().pop(&local) else {
-            return;
-        };
+    /// C2-M-081: a formatting element the parser makes again for a popped one starts at that one's start tag.
+    fn reopen(&self, copy: Id, local: &LocalName) {
+        let prior = self.t.reconstructable.borrow_mut().take(local);
         let mut nodes = self.nodes.borrow_mut();
-        let Some(start_tag) = nodes.get(prior).and_then(|n| n.span) else {
+        let Some(start_tag) = prior.and_then(|prior| nodes.get(prior)?.span) else {
             return;
         };
         if let Some(n) = nodes.get_mut(copy) {
             n.span = Some(start_tag);
             n.open = true;
         }
-        drop(nodes);
-        self.t.open.borrow_mut().push(copy, local);
+    }
+
+    fn html_local(&self, id: Id) -> Option<LocalName> {
+        match self.nodes.borrow().get(id).map(|n| &n.data) {
+            Some(Built::Element { name, .. }) if name.ns == ns!(html) => Some(name.local.clone()),
+            _ => None,
+        }
+    }
+
+    fn local(&self, id: Id) -> Option<LocalName> {
+        match self.nodes.borrow().get(id).map(|n| &n.data) {
+            Some(Built::Element { name, .. }) => Some(name.local.clone()),
+            _ => None,
+        }
+    }
+
+    /// An element created during this token goes on the stack when it is first inserted.
+    fn inserted(&self, parent: Option<Id>, child: Id) {
+        if !self.t.created.borrow().contains(&child) || self.t.stack.borrow().contains(child) {
+            return;
+        }
+        let mut stack = self.t.stack.borrow_mut();
+        // Foster parenting happens while the current node is the table or a section or row above it.
+        if let Some(table) = self.t.fostering.get() {
+            let placed = stack.pop_to(table, |id| {
+                self.html_local(id).is_some_and(|l| is_table_part(&l))
+            });
+            self.t.misplaced.set(self.t.misplaced.get() || !placed);
+            stack.push_into(None, child);
+            return;
+        }
+        let parent = parent.map(|p| self.template_owners.borrow().get(&p).copied().unwrap_or(p));
+        self.t
+            .misplaced
+            .set(self.t.misplaced.get() || parent.is_none());
+        stack.push_into(parent, child);
     }
 
     fn set_span(&self, id: Id, span: (usize, usize)) {
@@ -439,6 +330,9 @@ impl TreeSink for Sink {
         DOCUMENT
     }
     fn elem_name<'a>(&'a self, target: &'a Id) -> Name {
+        if self.probing.get() {
+            self.probed.set(Some(*target));
+        }
         match self.nodes.borrow().get(*target).map(|n| &n.data) {
             Some(Built::Element { name, .. }) => Name {
                 ns: name.ns.clone(),
@@ -451,21 +345,6 @@ impl TreeSink for Sink {
         }
     }
     fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Id {
-        let local = name.local.clone();
-        let prior_anchor = if name.ns == ns!(html)
-            && local == local_name!("a")
-            && let Current::Start(start, _, false) = self.t.current.get()
-            && self.t.current_name.borrow().as_ref() == Some(&local)
-        {
-            self.t
-                .open
-                .borrow()
-                .last_html_anchor(&self.nodes.borrow())
-                .map(|prior| (prior, start))
-        } else {
-            None
-        };
-        let formatting = is_formatting_element(&name);
         let template = flags.template.then(|| self.push(Built::Document));
         let h = self.push(Built::Element {
             name,
@@ -476,22 +355,7 @@ impl TreeSink for Sink {
         if let Some(contents) = template {
             self.template_owners.borrow_mut().insert(contents, h);
         }
-        if let Some((prior, start)) = prior_anchor {
-            self.t.pending_anchor.set(Some((prior, h, start)));
-        }
-        if let Current::Start(s, e, false) = self.t.current.get()
-            && self.t.current_name.borrow().as_ref() == Some(&local)
-        {
-            self.t.current.set(Current::Start(s, e, true));
-            self.set_span(h, (s, e));
-            if let Some(n) = self.nodes.borrow_mut().get_mut(h) {
-                n.open = true;
-            }
-            self.t.open.borrow_mut().push(h, local);
-        } else if formatting && !matches!(self.t.current.get(), Current::End(..)) {
-            // An end tag makes copies in the adoption agency, which keep the spans they have.
-            self.reopen(h, local);
-        }
+        self.t.created.borrow_mut().push(h);
         h
     }
     fn create_comment(&self, text: StrTendril) -> Id {
@@ -516,7 +380,10 @@ impl TreeSink for Sink {
                     self.text(last);
                 }
             }
-            NodeOrText::AppendNode(node) => self.attach(*parent, node),
+            NodeOrText::AppendNode(node) => {
+                self.attach(*parent, node);
+                self.inserted(Some(*parent), node);
+            }
         }
     }
     fn append_based_on_parent_node(&self, element: &Id, prev_element: &Id, child: NodeOrText<Id>) {
@@ -525,11 +392,13 @@ impl TreeSink for Sink {
             .borrow()
             .get(*element)
             .is_some_and(|n| n.parent.is_some());
+        self.t.fostering.set(Some(*element));
         if has_parent {
             self.append_before_sibling(element, child);
         } else {
             self.append(prev_element, child);
         }
+        self.t.fostering.set(None);
     }
     fn append_doctype_to_document(
         &self,
@@ -592,6 +461,7 @@ impl TreeSink for Sink {
         Self::detach(&mut nodes, child);
         drop(nodes);
         self.insert(parent, i, child);
+        self.inserted(None, child);
     }
     fn add_attrs_if_missing(&self, target: &Id, attrs: Vec<Attribute>) {
         if let Some(Node {
@@ -635,6 +505,13 @@ impl TreeSink for Sink {
     /// An element open at the end of the input ends there.
     fn pop(&self, node: &Id) {
         if !self.t.at_end.get() {
+            // The adoption agency of an `<a>` or `<nobr>` start tag removes the old element last.
+            if matches!(self.t.current.get(), Current::Start(..))
+                && self.local(*node).as_ref() == self.t.current_name.borrow().as_ref()
+            {
+                self.t.adoption_copies.set(self.t.created.borrow().len());
+            }
+            self.t.stack.borrow_mut().remove(*node);
             return;
         }
         if let Some(n) = self.nodes.borrow_mut().get_mut(*node)
@@ -674,7 +551,7 @@ impl TokenSink for Located {
                 let start = t.tag_start(end);
                 *t.current_name.borrow_mut() = Some(tag.name.clone());
                 t.current.set(match tag.kind {
-                    TagKind::StartTag => Current::Start(start, end, false),
+                    TagKind::StartTag => Current::Start(start, end),
                     TagKind::EndTag => Current::End(start, end),
                 });
                 t.last_end.set(end);
@@ -693,7 +570,11 @@ impl TokenSink for Located {
                 self.chars(end, Some(text));
             }
             Token::NullCharacterToken => self.chars(end, None),
-            Token::EOFToken | Token::ParseError(_) => {}
+            Token::EOFToken => {
+                let len = t.input.len();
+                t.current.set(Current::Other(len, len));
+            }
+            Token::ParseError(_) => {}
         }
         // C2-M-003: U+0000 in text is U+FFFD, where the tree builder drops it in body text.
         let token = match token {
@@ -701,9 +582,8 @@ impl TokenSink for Located {
             other => other,
         };
         let result = self.tb.process_token(token, line);
-        self.finish_anchor_close();
-        if let Current::End(_, e) = t.current.get() {
-            self.close(e);
+        if t.current.get() != Current::None {
+            self.settle();
         }
         t.current.set(Current::None);
         result
@@ -721,76 +601,220 @@ impl TokenSink for Located {
 }
 
 impl Located {
-    fn finish_anchor_close(&self) {
-        let Some((prior, new, start)) = self.t.pending_anchor.take() else {
+    /// After a token: locate the elements it created and end the ones it popped.
+    fn settle(&self) {
+        let t = &self.t;
+        let mut created = std::mem::take(&mut *t.created.borrow_mut());
+        let adoption_copies = t.adoption_copies.replace(0);
+        let own = self.locate_own(&created);
+        let current = t.current.get();
+        let formatting_end = matches!(current, Current::End(..))
+            && t.current_name
+                .borrow()
+                .as_ref()
+                .is_some_and(is_formatting_element);
+        let rearranged = t.misplaced.replace(false)
+            || adoption_copies > 0
+            || (formatting_end && !created.is_empty());
+        let popped = self.update_stack(rearranged);
+        if let (Current::End(start, end), Some(name)) = (current, t.current_name.borrow().as_ref())
+        {
+            self.end_root(name, start, end);
+        }
+        // The adoption agency of a formatting end tag makes only copies; that of a start tag makes the first ones.
+        let adopted = if formatting_end {
+            created.len()
+        } else {
+            adoption_copies
+        };
+        let replacements = self.replacements(created.get(..adopted).unwrap_or_default());
+        for id in popped {
+            self.end_popped(id, own, &replacements);
+        }
+        for &copy in created.get(adopted..).unwrap_or_default() {
+            if Some(copy) != own
+                && let Some(local) = self.tb.sink.html_local(copy)
+                && is_formatting_element(&local)
+            {
+                self.tb.sink.reopen(copy, &local);
+                if !t.stack.borrow().contains(copy) {
+                    // Popped again by the same token: the adoption agency of `<nobr>`.
+                    self.end_popped(copy, own, &[]);
+                }
+            }
+        }
+        created.clear();
+        *t.created.borrow_mut() = created;
+    }
+
+    /// Brings the mirror to html5ever's stack and returns what the token popped, top first.
+    fn update_stack(&self, rearranged: bool) -> Vec<Id> {
+        let top = self.current_node();
+        let mut stack = self.t.stack.borrow_mut();
+        let known = match top {
+            None => {
+                stack.clear();
+                true
+            }
+            Some(top) => !rearranged && stack.pop_above(top),
+        };
+        if !known {
+            stack.replace(&self.traced_stack(top));
+        }
+        stack.take_popped()
+    }
+
+    /// The names of the copies the adoption agency put on the stack in place of the elements it read.
+    fn replacements(&self, copies: &[Id]) -> Vec<LocalName> {
+        let stack = self.t.stack.borrow();
+        copies
+            .iter()
+            .filter(|&&id| stack.contains(id))
+            .filter_map(|&id| self.tb.sink.local(id))
+            .collect()
+    }
+
+    fn ends_scope(&self, id: Id) -> bool {
+        let sink = &self.tb.sink;
+        match sink.html_local(id) {
+            Some(html) => is_scope_boundary(&html),
+            None => sink
+                .local(id)
+                .is_some_and(|l| is_foreign_scope_boundary(&l)),
+        }
+    }
+
+    /// parse5 never pops `body` and `html` before the end of the input; their end tags end them in place.
+    fn end_root(&self, name: &LocalName, start: usize, end: usize) {
+        if *name != local_name!("body") && *name != local_name!("html") {
+            return;
+        }
+        let roots = self.t.stack.borrow().bottom_two();
+        let named = |id: Option<Id>, local: LocalName| {
+            id.filter(|&id| self.tb.sink.html_local(id) == Some(local))
+        };
+        let html = named(roots[0], local_name!("html"));
+        let body = named(roots[1], local_name!("body"));
+        // Both end tags act only while `body` is in scope, so not in a frameset.
+        let Some(body_id) = body else {
+            return;
+        };
+        if self
+            .t
+            .stack
+            .borrow()
+            .above(body_id)
+            .any(|id| self.ends_scope(id))
+        {
+            return;
+        }
+        let ends: [(Option<Id>, usize, bool); 2] = if *name == local_name!("body") {
+            [(body, end, false), (None, end, false)]
+        } else if *name == local_name!("html") && html.is_some() {
+            [(html, end, false), (body, start, true)]
+        } else {
             return;
         };
         let mut nodes = self.tb.sink.nodes.borrow_mut();
-        let template_owners = self.tb.sink.template_owners.borrow();
-        let open = self.t.open.borrow();
-        let mut enclosing = nodes.get(prior).and_then(|node| node.parent);
-        while let Some(id) = enclosing {
-            if let Some(Node {
-                data: Built::Element { name, .. },
-                ..
-            }) = nodes.get(id)
-                && (is_formatting_marker(name) || is_table_scope(name))
-                && !open.contains_id(id, &name.local)
+        for (id, at, only_open) in ends {
+            if let Some(node) = id.and_then(|id| nodes.get_mut(id))
+                && (node.open || !only_open)
             {
-                return;
+                node.end_at(at);
             }
-            enclosing = nodes
-                .get(id)
-                .and_then(|node| node.parent)
-                .or_else(|| template_owners.get(&id).copied());
-        }
-        let mut ancestor = nodes.get(new).and_then(|node| node.parent);
-        let prior_start = nodes
-            .get(prior)
-            .and_then(|node| node.span)
-            .map(|span| span.0);
-        while let Some(id) = ancestor {
-            if id == prior {
-                return;
-            }
-            if let Some(start) = prior_start
-                && let Some(Node {
-                    data: Built::Element { name, .. },
-                    span: Some((marker_start, _)),
-                    ..
-                }) = nodes.get(id)
-                && (is_formatting_marker(name) || is_table_scope(name))
-                && *marker_start > start
-            {
-                return;
-            }
-            ancestor = nodes
-                .get(id)
-                .and_then(|node| node.parent)
-                .or_else(|| template_owners.get(&id).copied());
-        }
-        drop(open);
-        self.t.open.borrow_mut().remove_id(prior);
-        if let Some(node) = nodes.get_mut(prior) {
-            node.end_at(start);
         }
     }
 
-    /// The end of an element is that of the end tag that closes it.
-    fn close(&self, end: usize) {
-        let t = &self.t;
-        let name = t.current_name.borrow();
-        if let Some(name) = name.as_ref() {
-            self.close_named(name, end);
+    /// The element of a start tag is the last one the token created under its name: the adoption agency and
+    /// the reconstruction of formatting elements come before it.
+    fn locate_own(&self, created: &[Id]) -> Option<Id> {
+        let Current::Start(s, e) = self.t.current.get() else {
+            return None;
+        };
+        let name = self.t.current_name.borrow();
+        let own = created
+            .iter()
+            .rev()
+            .copied()
+            .find(|&id| self.tb.sink.local(id).as_ref() == name.as_ref())?;
+        if let Some(n) = self.tb.sink.nodes.borrow_mut().get_mut(own) {
+            n.span = Some((s, e));
+            n.open = true;
         }
+        Some(own)
     }
 
-    fn close_named(&self, name: &LocalName, end: usize) {
-        let Some(k) = self.t.open.borrow_mut().pop(name) else {
+    /// The tree builder's current node, read through the one query that hands it to the sink.
+    fn current_node(&self) -> Option<Id> {
+        let sink = &self.tb.sink;
+        sink.probed.set(None);
+        sink.probing.set(true);
+        self.tb
+            .adjusted_current_node_present_but_not_in_html_namespace();
+        sink.probing.set(false);
+        let node = sink.probed.take();
+        if node.is_some() && node == self.t.context.get() {
+            return self.t.stack.borrow().bottom();
+        }
+        node
+    }
+
+    /// The stack of open elements read whole, for a token that rearranged its middle.
+    fn traced_stack(&self, top: Option<Id>) -> Vec<Id> {
+        let traced = Traced::default();
+        self.tb.trace_handles(&traced);
+        top.map_or_else(Vec::new, |top| traced.open_to(top))
+    }
+
+    /// C2-M-081, as parse5 locates it: an element popped by its own end tag ends with that tag, one popped by
+    /// another token ends where that token starts, and an element that was never pushed ends with its start tag.
+    fn end_popped(&self, id: Id, own: Option<Id>, replacements: &[LocalName]) {
+        let sink = &self.tb.sink;
+        let Some(local) = sink.local(id) else {
             return;
         };
-        if let Some(n) = self.tb.sink.nodes.borrow_mut().get_mut(k) {
-            n.end_at(end);
+        let by_name = self.t.current_name.borrow().as_ref() == Some(&local);
+        let end = self.popped_end(id, own, by_name, replacements.contains(&local));
+        let mut nodes = sink.nodes.borrow_mut();
+        let Some(node) = nodes.get_mut(id) else {
+            return;
+        };
+        let located = node.open;
+        match end {
+            Some(end) => node.end_at(end),
+            None => node.open = false,
+        }
+        drop(nodes);
+        if let Some(html) = sink.html_local(id) {
+            let own_end = matches!(self.t.current.get(), Current::End(..)) && by_name;
+            self.t
+                .reconstructable
+                .borrow_mut()
+                .popped(id, html, located && !by_name, own_end);
+        }
+    }
+
+    /// Where a popped element ends, or `None` when it keeps the end of its start tag.
+    fn popped_end(&self, id: Id, own: Option<Id>, by_name: bool, copied: bool) -> Option<usize> {
+        match self.t.current.get() {
+            Current::End(_, e) if by_name => Some(e),
+            // The adoption agency replaces an element with a copy without popping it.
+            _ if copied && !by_name => None,
+            // parse5 never pushes a void or self-closing element.
+            _ if Some(id) == own
+                && self
+                    .tb
+                    .sink
+                    .html_local(id)
+                    .is_none_or(|html| is_void(&html)) =>
+            {
+                None
+            }
+            Current::Start(s, _)
+            | Current::End(s, _)
+            | Current::Other(s, _)
+            | Current::Chars(s, _) => Some(s),
+            Current::None => Some(self.t.input.len()),
         }
     }
 
@@ -839,8 +863,13 @@ fn tracker(input: &str) -> Rc<Tracker> {
         char_cursor: Cell::new(0),
         current: Cell::new(Current::None),
         current_name: RefCell::new(None),
-        open: RefCell::new(Open::default()),
-        pending_anchor: Cell::new(None),
+        stack: RefCell::new(OpenStack::default()),
+        created: RefCell::new(Vec::new()),
+        adoption_copies: Cell::new(0),
+        fostering: Cell::new(None),
+        misplaced: Cell::new(false),
+        context: Cell::new(None),
+        reconstructable: RefCell::new(Reconstructable::default()),
         at_end: Cell::new(false),
         input: Rc::from(input),
     })
@@ -898,7 +927,9 @@ pub(crate) fn fragment(input: &str) -> Dom {
         QualName::new(None, ns!(html), local_name!("body")),
         Vec::new(),
     );
+    t.context.set(Some(context));
     let tb = TreeBuilder::new_for_fragment(sink, context, None, opts());
+    t.created.borrow_mut().clear();
     let tokenizer = TokenizerOpts {
         initial_state: Some(tb.tokenizer_state_for_context_elem(true)),
         ..TokenizerOpts::default()
@@ -948,18 +979,15 @@ fn arena(mut built: Vec<Node>, root: Option<Option<Id>>) -> Dom {
                 std::mem::replace(&mut n.data, Built::Document),
                 std::mem::take(&mut n.children),
                 n.span,
-                std::mem::take(&mut n.open),
             )
         })
     };
-    let (_, document_children, _, _) =
-        take(DOCUMENT).unwrap_or((Built::Document, Vec::new(), None, false));
+    let (_, document_children, _) = take(DOCUMENT).unwrap_or((Built::Document, Vec::new(), None));
     let children = match root {
         None => document_children,
-        Some(Some(r)) => take(r).map(|(_, c, _, _)| c).unwrap_or_default(),
+        Some(Some(r)) => take(r).map(|(_, c, _)| c).unwrap_or_default(),
         Some(None) => Vec::new(),
     };
-    let mut open = vec![false];
     let top = dom.push(NodeData {
         kind: Kind::Fragment,
         children: Vec::new(),
@@ -970,7 +998,7 @@ fn arena(mut built: Vec<Node>, root: Option<Option<Id>>) -> Dom {
     let mut pending: Vec<(Id, Id, bool)> =
         children.iter().rev().map(|&c| (c, top, false)).collect();
     while let Some((h, parent, is_content)) = pending.pop() {
-        let Some((data, children, span, is_open)) = take(h) else {
+        let Some((data, children, span)) = take(h) else {
             continue;
         };
         let template = match &data {
@@ -984,7 +1012,6 @@ fn arena(mut built: Vec<Node>, root: Option<Option<Id>>) -> Dom {
             content: None,
             span,
         });
-        open.push(is_open);
         if let Some(p) = dom.nodes.get_mut(parent) {
             if is_content {
                 p.content = Some(id);
@@ -998,32 +1025,5 @@ fn arena(mut built: Vec<Node>, root: Option<Option<Id>>) -> Dom {
         pending.extend(children.iter().rev().map(|&c| (c, id, false)));
     }
     dom.root = top;
-    end_open_elements(&mut dom, &open);
     dom
-}
-
-/// C2-M-081: an element the parser closed without its end tag ends with the last of its content.
-fn end_open_elements(dom: &mut Dom, open: &[bool]) {
-    if !open.contains(&true) {
-        return;
-    }
-    // Preorder puts every descendant after its element, so one pass from the back sees content first.
-    let mut reach: Vec<usize> = dom
-        .nodes
-        .iter()
-        .map(|n| n.span.map_or(0, |s| s.1))
-        .collect();
-    for id in (1..dom.nodes.len()).rev() {
-        let (Some(&end), Some(node)) = (reach.get(id), dom.nodes.get_mut(id)) else {
-            continue;
-        };
-        if open.get(id).copied().unwrap_or(false)
-            && let Some(span) = node.span.as_mut()
-        {
-            span.1 = span.1.max(end);
-        }
-        if let Some(slot) = node.parent.and_then(|parent| reach.get_mut(parent)) {
-            *slot = (*slot).max(end);
-        }
-    }
 }
