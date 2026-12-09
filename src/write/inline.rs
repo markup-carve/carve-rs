@@ -440,10 +440,13 @@ fn braced<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, open: char, close: ch
         .map_or_else(String::new, |c| enclosed(&['{', open], &c, &[close, '}']))
 }
 
-/// C2-W-059: a braced comment, written `{%%}` when its value is empty.
+/// C2-W-059: a braced comment, written `{%%}` when its value is empty. C2-W-022: a value that starts with a line break
+/// takes no space after `{%`, which would end the line; the reader removes that space anyway (C2-A-074).
 pub fn braced_comment(value: &str) -> String {
     if value.is_empty() {
         "{%%}".into()
+    } else if value.starts_with('\n') {
+        format!("{{%{value} %}}")
     } else {
         format!("{{% {value} %}}")
     }

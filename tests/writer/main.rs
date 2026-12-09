@@ -18,6 +18,7 @@ mod writer_brace_before_comment_6685;
 mod writer_brace_kind_before_mark_6733;
 mod writer_brace_line_kind_7016;
 mod writer_brace_lines_before_comment_6731;
+mod writer_braced_comment_line_break_7902;
 mod writer_braced_edge_mark_6469;
 mod writer_braced_sibling_6420;
 mod writer_bracket_rounds_4899_4801_4793;
