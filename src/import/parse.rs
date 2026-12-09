@@ -681,14 +681,16 @@ impl Located {
         };
         let html = named(roots[0], local_name!("html"));
         let body = named(roots[1], local_name!("body"));
-        // Both end tags act only while `body` is in scope.
-        if let Some(body) = body
-            && self
-                .t
-                .stack
-                .borrow()
-                .above(body)
-                .any(|id| self.ends_scope(id))
+        // Both end tags act only while `body` is in scope, so not in a frameset.
+        let Some(body_id) = body else {
+            return;
+        };
+        if self
+            .t
+            .stack
+            .borrow()
+            .above(body_id)
+            .any(|id| self.ends_scope(id))
         {
             return;
         }

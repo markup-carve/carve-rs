@@ -65,6 +65,11 @@ fn siblings_of_the_reproductions() {
             "<table><tr><td><b onclick=x>a</td><td>c</td></tr></table>",
             vec![(15, 29)],
         ),
+        ("<html><body onclick=x>a</body></body>", vec![(6, 37)]),
+        (
+            "<html onclick=x><frameset></html><frame></frameset>",
+            vec![(0, 51)],
+        ),
         (
             "<table>\n<a onclick=3><a onclick=4></tbody><a onclick=6>",
             vec![(8, 21), (21, 42), (42, 55)],
