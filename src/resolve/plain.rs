@@ -66,7 +66,7 @@ fn inline_text_styled(
     out: &mut String,
 ) {
     for n in nodes {
-        node_text(n, symbols, quotes, smart, out, 0, false);
+        node_text(n, symbols, quotes, smart, out, 0, None);
     }
 }
 
@@ -115,13 +115,16 @@ pub fn text_of_with_style(nodes: &[Node], quotes: Option<&QuoteGlyphs>, smart: b
     s
 }
 
-/// C2-H-165: block degradation keeps an image's fallback spelling; with `smart` off smart punctuation is its
-/// source (C2-H-078).
+/// The text of each cross-reference target of a render, by target id (C2-H-096).
+pub type XrefTexts = std::collections::HashMap<String, String>;
+
+/// C2-H-165: block degradation keeps an image's fallback spelling and a cross-reference's target text (C2-H-096);
+/// with `smart` off smart punctuation is its source (C2-H-078).
 #[must_use]
-pub fn text_of_degraded_block(nodes: &[Node], smart: bool) -> String {
+pub fn text_of_degraded_block(nodes: &[Node], smart: bool, xrefs: &XrefTexts) -> String {
     let mut s = String::new();
     for n in nodes {
-        node_text(n, Symbols::Nothing, None, smart, &mut s, 0, true);
+        node_text(n, Symbols::Nothing, None, smart, &mut s, 0, Some(xrefs));
     }
     s
 }
@@ -133,19 +136,19 @@ fn node_text(
     smart: bool,
     out: &mut String,
     depth: usize,
-    image_spelling: bool,
+    degraded: Option<&XrefTexts>,
 ) {
     if depth > crate::resolve::WALK_CAP {
         return;
     }
-    if leaf_text(n, symbols, quotes, smart, out, image_spelling) {
+    if leaf_text(n, symbols, quotes, smart, out, degraded) {
         return;
     }
     match n {
         Node::Ruby(r) => {
             for p in r.pairs.iter() {
                 if let Node::RubyPair(p) = p {
-                    children_text(p.base, symbols, quotes, smart, out, depth, image_spelling);
+                    children_text(p.base, symbols, quotes, smart, out, depth, degraded);
                     out.push('(');
                     children_text(
                         p.annotation,
@@ -154,7 +157,7 @@ fn node_text(
                         smart,
                         out,
                         depth,
-                        image_spelling,
+                        degraded,
                     );
                     out.push(')');
                 }
@@ -169,20 +172,39 @@ fn node_text(
                 smart,
                 out,
                 depth,
-                image_spelling,
+                degraded,
             );
+        }
+        Node::Xref(x) => {
+            if let Some(xrefs) = degraded {
+                xref_text(x, xrefs, out);
+            }
         }
         Node::FootnoteRef(_)
         | Node::InlineFootnote(_)
-        | Node::Xref(_)
         | Node::RawInline(_)
         | Node::CriticComment(_)
         | Node::Comment(_)
         | Node::CitationGroup(_) => {}
         other => {
             if let Some(c) = other.children() {
-                children_text(c, symbols, quotes, smart, out, depth, image_spelling);
+                children_text(c, symbols, quotes, smart, out, depth, degraded);
             }
+        }
+    }
+}
+
+/// An unresolved cross-reference keeps its spelling; a resolved one writes its target's text.
+pub fn xref_text(x: &crate::ast::Xref, xrefs: &XrefTexts, out: &mut String) {
+    match x.href {
+        None => {
+            out.push_str("</#");
+            out.push_str(x.key);
+            out.push('>');
+        }
+        Some(href) => {
+            let id = href.strip_prefix('#').unwrap_or(href);
+            out.push_str(xrefs.get(id).map_or("", String::as_str));
         }
     }
 }
@@ -194,10 +216,10 @@ fn children_text(
     smart: bool,
     out: &mut String,
     depth: usize,
-    image_spelling: bool,
+    degraded: Option<&XrefTexts>,
 ) {
     for c in nodes {
-        node_text(c, symbols, quotes, smart, out, depth + 1, image_spelling);
+        node_text(c, symbols, quotes, smart, out, depth + 1, degraded);
     }
 }
 
@@ -208,10 +230,10 @@ fn leaf_text(
     quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
-    image_spelling: bool,
+    degraded: Option<&XrefTexts>,
 ) -> bool {
     match n {
-        _ if leaf_text_simple(n, quotes, smart, out, image_spelling) => return true,
+        _ if leaf_text_simple(n, quotes, smart, out, degraded) => return true,
         Node::Mention(m) => {
             out.push('@');
             out.push_str(m.target);
@@ -256,7 +278,7 @@ fn leaf_text_simple(
     quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
-    image_spelling: bool,
+    degraded: Option<&XrefTexts>,
 ) -> bool {
     match n {
         Node::Text(t) => out.push_str(t.value),
@@ -269,7 +291,7 @@ fn leaf_text_simple(
         Node::SmartPunctuation(s) if !smart => out.push_str(s.source),
         Node::SmartPunctuation(s) => smart_text(s, quotes, smart, out),
         Node::Image(i) => {
-            if image_spelling {
+            if degraded.is_some() {
                 out.push_str("[img: ");
                 out.push_str(i.alt.unwrap_or(""));
                 out.push(']');
@@ -318,7 +340,7 @@ pub fn source_text(nodes: &[Node], out: &mut String, depth: usize) {
                 continue;
             }
             _ => {
-                node_text(n, Symbols::Nothing, None, true, out, depth, false);
+                node_text(n, Symbols::Nothing, None, true, out, depth, None);
                 continue;
             }
         };
