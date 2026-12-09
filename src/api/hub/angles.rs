@@ -96,3 +96,11 @@ fn title_close(b: &[u8], mut at: usize, closer: u8) -> Option<usize> {
         }
     }
 }
+
+/// Comrak trims the spaces at the edges of an angle destination such as `</o >`; the
+/// definition keeps them, as the 0.1 importer did.
+pub(in crate::api) fn trimmed_edges(definition: &str, read: &str) -> bool {
+    let kept = crate::api::gfm::percent_decode(definition);
+    let read = crate::api::gfm::percent_decode(read);
+    kept != read && kept.trim_matches([' ', '\t']) == read
+}

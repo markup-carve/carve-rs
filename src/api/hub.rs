@@ -6,7 +6,7 @@
 
 mod abbreviations;
 mod admonition_carriers;
-mod angles;
+pub(super) mod angles;
 pub(crate) mod assess;
 mod backticks;
 mod caret_images;
