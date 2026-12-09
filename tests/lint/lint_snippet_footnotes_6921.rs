@@ -96,7 +96,10 @@ fn copied_snippet_references_count_in_note_lint() {
         (
             "{$s}: [^n]\n\n{{ $s }}\n\n{{ child.crv }}",
             Some("[^n]: Note"),
-            vec![("unused-footnote-definition", Some("child.crv".into()))],
+            vec![
+                ("unresolved-footnote", None),
+                ("unused-footnote-definition", Some("child.crv".into())),
+            ],
         ),
         (
             "[^n]: Note\n\n{{ child.crv }}",
@@ -170,4 +173,31 @@ fn nondefault_heading_ids_keep_copied_note_uses() {
     };
     let found = lint("[^n]: Note\n\n{{ child.crv }}", &options);
     assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_snippet_reference_to_an_undefined_note_is_unresolved() {
+    let cases = [
+        ("{$s}: [^n]\n\n{{ $s }}", vec!["unresolved-footnote"]),
+        ("{$s}: [^n]", vec!["unused-snippet", "unresolved-footnote"]),
+        (
+            "{$s}: [^n] and [^m]\n\n{{ $s }}\n\n[^m]: M",
+            vec!["unresolved-footnote"],
+        ),
+        ("{$s}: [^n]\n\n- {{ $s }}\n\n[^n]: Note", vec![]),
+        (
+            "{$s}: [x][r]\n\n{{ $s }}",
+            vec!["unresolved-reference-link"],
+        ),
+    ];
+    for (source, expected) in cases {
+        let got: Vec<_> = codes(source, None)
+            .into_iter()
+            .map(|(code, _)| code)
+            .collect();
+        assert_eq!(got, expected, "{source:?}");
+    }
+    let found = lint("{$s}: [^n]\n\n{{ $s }}", &LintOptions::default());
+    let pos = found[0].pos.expect("position");
+    assert_eq!((pos.start_line, pos.start_column), (1, 7));
 }

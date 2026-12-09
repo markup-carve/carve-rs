@@ -280,7 +280,8 @@ fn holder_flags(kind: &str) -> (bool, bool) {
     match kind {
         "block_quote" => (true, false),
         "paragraph" | "caption" | "definition_term" | "heading" | "line" | "leaf_extension"
-        | "cell_paragraph" | "code_block" | "raw_block" | "frontmatter" | "comment" | "include" => {
+        | "cell_paragraph" | "code_block" | "raw_block" | "frontmatter" | "comment" | "include"
+        | "snippet_definition" => {
             (false, true)
         }
         _ => (false, false),
@@ -303,6 +304,7 @@ fn inline_leaf_kind(kind: &str) -> bool {
             | "line"
             | "cell_paragraph"
             | "leaf_extension"
+            | "snippet_definition"
     )
 }
 fn line_leaf(kind: &str) -> bool {

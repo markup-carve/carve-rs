@@ -249,6 +249,8 @@ struct Walk {
     defined: HashSet<(String, bool, String)>,
     /// Scope, footnote?, key of every reference.
     uses: Vec<(usize, bool, String)>,
+    /// Scope, key and place of an unnumbered note reference in a snippet definition.
+    snippet_notes: Vec<(usize, String, (String, usize))>,
     found: References,
 }
 
@@ -283,6 +285,9 @@ impl Walk {
         let place = (file, start);
         if node.get(target).is_some_and(|v| !matches!(v, V::Null)) {
             self.found.resolved.insert(place);
+        } else if in_snippet && ty == "footnote_ref" {
+            // A snippet definition is not rendered, so its note reference resolves by scope lookup.
+            self.snippet_notes.push((scope, key.to_string(), place));
         } else {
             self.found.unresolved.insert(place);
         }
@@ -320,6 +325,7 @@ impl References {
             }],
             defined: HashSet::new(),
             uses: Vec::new(),
+            snippet_notes: Vec::new(),
             found: Self::default(),
         };
         let mut pending = vec![(tree, 0, false)];
@@ -349,20 +355,33 @@ impl References {
             scopes,
             defined,
             uses,
+            snippet_notes,
             found: mut this,
         } = walk;
+        let reaches = |scope: usize, note: bool, key: &str| {
+            let mut at = Some(scope);
+            while let Some(found) = at.and_then(|index| scopes.get(index)) {
+                let entry = (found.file.clone(), note, key.to_string());
+                if defined.contains(&entry) {
+                    return Some(entry);
+                }
+                at = found.outer;
+            }
+            None
+        };
+        for (scope, key, place) in snippet_notes {
+            if reaches(scope, true, &key).is_some() {
+                this.resolved.insert(place);
+            } else {
+                this.unresolved.insert(place);
+            }
+        }
         for ranges in this.definitions.values_mut() {
             ranges.sort_unstable_by_key(|range| range.0);
         }
         for (scope, note, key) in uses {
-            let mut at = Some(scope);
-            while let Some(found) = at.and_then(|index| scopes.get(index)) {
-                let entry = (found.file.clone(), note, key.clone());
-                if defined.contains(&entry) {
-                    this.used.insert(entry);
-                    break;
-                }
-                at = found.outer;
+            if let Some(entry) = reaches(scope, note, &key) {
+                this.used.insert(entry);
             }
         }
         this
