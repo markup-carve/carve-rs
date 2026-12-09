@@ -22,6 +22,9 @@ enum BKind {
         bang: usize,
     },
     Footnote,
+    /// C2-I-089: a settled `^[` that never closes, read as text. It keeps
+    /// its depth and delimiter floor (C2-I-118) but no `]` closes it.
+    TextNote,
     Ext(String),
 }
 
@@ -116,6 +119,8 @@ struct Scanner<'r, 'e, 'a> {
     pass_notes: PassNotes,
     /// Open brackets with `probes`.
     probes_open: usize,
+    /// Text notes a closing bracket ended; each keeps its depth (C2-I-118).
+    text_notes_gone: usize,
     own: OwnReads,
     i: usize,
 }
@@ -382,6 +387,7 @@ fn scan_pass<'a>(
         demote_until: 0,
         pass_notes: PassNotes::default(),
         probes_open: 0,
+        text_notes_gone: 0,
         own: OwnReads::default(),
         i: 0,
     };
@@ -1044,6 +1050,9 @@ impl<'a> Scanner<'_, '_, 'a> {
             self.i = i + 2;
             return true;
         }
+        if self.notes.settled.contains(&i) {
+            return self.push_bracket(i, i + 2, BKind::TextNote);
+        }
         self.carets += 1;
         self.push_bracket(i, i + 2, BKind::Footnote)
     }
@@ -1095,7 +1104,7 @@ impl<'a> Scanner<'_, '_, 'a> {
 
     /// C2-I-118: a capped opener is text and takes no closer.
     fn push_bracket(&mut self, v0: usize, v1: usize, kind: BKind) -> bool {
-        let open = self.brackets.len() + self.open_delims.len();
+        let open = self.brackets.len() + self.open_delims.len() + self.text_notes_gone;
         let delim_base = self.open_delims.len();
         let probes = (kind == BKind::Plain && self.demoting_open > 0)
             .then(|| v0.wrapping_sub(1))
@@ -1140,6 +1149,7 @@ impl<'a> Scanner<'_, '_, 'a> {
     }
 
     fn close_bracket(&mut self) -> bool {
+        self.end_text_notes();
         let Some(top) = self.brackets.pop() else {
             return false;
         };
@@ -1166,7 +1176,7 @@ impl<'a> Scanner<'_, '_, 'a> {
                 self.form(&top, i, i + 1, Kind::Extension(name), None);
                 true
             }
-            BKind::Plain | BKind::Image { .. } => {
+            BKind::Plain | BKind::Image { .. } | BKind::TextNote => {
                 self.close_pair(&top, i);
                 true
             }
@@ -1208,6 +1218,29 @@ impl<'a> Scanner<'_, '_, 'a> {
                 sort: Sort::Bracket,
                 close,
             };
+        }
+    }
+
+    /// A `]` passes the text notes on top of the stack: they stay text and
+    /// end, and it closes the bracket below them.
+    fn end_text_notes(&mut self) {
+        while self
+            .brackets
+            .last()
+            .is_some_and(|b| b.kind == BKind::TextNote)
+        {
+            let Some(note) = self.brackets.pop() else {
+                break;
+            };
+            if self.own.on {
+                self.own.close();
+            }
+            if let Some(t) = self.toks.get_mut(note.tok) {
+                t.make_text(true);
+            }
+            self.last_star = self.last_star.or(note.last_star);
+            self.last_slash = self.last_slash.or(note.last_slash);
+            self.text_notes_gone += 1;
         }
     }
 
@@ -1515,7 +1548,7 @@ impl<'a> Scanner<'_, '_, 'a> {
     }
 
     fn depth_room(&self) -> bool {
-        self.brackets.len() + self.open_delims.len() < self.env.depth_cap
+        self.brackets.len() + self.open_delims.len() + self.text_notes_gone < self.env.depth_cap
     }
 
     fn depth_open(&mut self, mark: char, at: usize) -> bool {

@@ -22,6 +22,7 @@ mod reference_form_readback_7358;
 mod reference_key_7492;
 mod reference_lang_fmt;
 mod reference_rounds_6772;
+mod settled_note_text_5704;
 #[path = "../support/inline.rs"]
 mod support;
 mod wiki_targets_4832;
