@@ -53,7 +53,7 @@ struct Filter<'a> {
 }
 
 /// The degraded text of inline nodes (C2-H-165).
-pub(super) struct Text<'a> {
+pub(crate) struct Text<'a> {
     pub xrefs: &'a HashMap<String, String>,
     pub smart: bool,
     /// The quote glyphs of a registered `carve.smartQuotes`, as the exporter writes them.
@@ -76,17 +76,8 @@ pub type Origins = HashMap<*const Vec<Value>, Vec<usize>>;
 
 /// Degrades, in place, every node of the export's own resolved copy that is
 /// outside `profile`.
+/// With `blocks_only` inline lists are left to the render.
 pub fn apply(
-    document: &mut Value,
-    profile: Profile,
-    text: Text<'_>,
-    url_policy: &UrlPolicy,
-) -> Applied {
-    filtered(document, profile, text, url_policy, false)
-}
-
-/// [`apply`]; with `blocks_only` inline lists are left to the render.
-pub(super) fn filtered(
     document: &mut Value,
     profile: Profile,
     text: Text<'_>,
@@ -777,6 +768,7 @@ mod tests {
                 quotes: None,
             },
             &crate::options::UrlPolicy::default(),
+            false,
         )
         .diagnostics;
         assert_eq!(diagnostics.len(), 1);

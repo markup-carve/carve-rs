@@ -22,7 +22,7 @@ mod list_table;
 mod markdown;
 mod markdown_autolinks;
 mod markdown_carriers;
-mod profile;
+pub(crate) mod profile;
 mod terminal;
 mod text;
 pub(crate) mod value;
@@ -359,12 +359,18 @@ fn collect_headings<'r, 'a>(
 pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
     check_options(target, options)?;
     let glyphs = options.glyphs();
-    let (mut value, xref_text, expansion_diagnostics, _snippets) =
-        resolved_view(tree, options, glyphs.as_ref()).map_err(|e| Error::Write {
-            target: target.name().into(),
-            message: e.to_string(),
-            diagnostics: Vec::new(),
-        })?;
+    let arena = crate::Arena::new();
+    let Resolved {
+        doc,
+        xref_text,
+        expansion_diagnostics,
+        snippets: _snippets,
+    } = resolved(tree, &arena, options, glyphs.as_ref());
+    let mut value = crate::export_tree_value(&doc).map_err(|e| Error::Write {
+        target: target.name().into(),
+        message: e.to_string(),
+        diagnostics: Vec::new(),
+    })?;
     let applied = profile::apply(
         &mut value,
         options.profile,
@@ -374,6 +380,7 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
             quotes: glyphs.as_ref(),
         },
         &options.url_policy,
+        false,
     );
     let profile_diagnostics = applied.diagnostics;
     let mut x = common::Exporter::new(target, &value, xref_text, options);
@@ -414,24 +421,24 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
     })
 }
 
-/// The tree value an export writes and the text of each cross-reference
-/// target, from a resolved copy of `tree`. The guard keeps the snippet
-/// expansion budget for the rest of the export.
-type ResolvedView = (
-    serde_json::Value,
-    HashMap<String, String>,
-    Vec<crate::diagnostic::Diagnostic>,
-    Option<crate::snippet::expand::Guard>,
-);
+/// A resolved copy of `tree` in `arena` with the text of each
+/// cross-reference target. The guard keeps the snippet expansion budget for
+/// the rest of the export.
+struct Resolved<'a> {
+    doc: crate::ast::Document<'a>,
+    xref_text: HashMap<String, String>,
+    expansion_diagnostics: Vec<crate::diagnostic::Diagnostic>,
+    snippets: Option<crate::snippet::expand::Guard>,
+}
 
-fn resolved_view(
+fn resolved<'a>(
     tree: &Tree,
+    arena: &'a crate::Arena,
     options: &ExportOptions,
     glyphs: Option<&crate::resolve::plain::QuoteGlyphs>,
-) -> Result<ResolvedView, serde_json::Error> {
+) -> Resolved<'a> {
     // The tree is resolved again on a copy, as a render does: a supplied tree's results are no input.
-    let arena = crate::Arena::new();
-    let mut doc = tree.document().in_arena(&arena);
+    let mut doc = tree.document().in_arena(arena);
     let shift = options.heading_shift.unwrap_or(0);
     crate::heading_shift::apply(doc.children, shift);
     let (heading_ids, parse_ids) = export_heading_ids(&doc, tree.resolved_heading_ids());
@@ -440,12 +447,12 @@ fn resolved_view(
         ..crate::options::Options::default()
     };
     let mut expansion_diagnostics = Vec::new();
-    let snippets = crate::expand_tree(&mut doc, &resolve_opts, &arena, &mut expansion_diagnostics);
+    let snippets = crate::expand_tree(&mut doc, &resolve_opts, arena, &mut expansion_diagnostics);
     let text_quotes = options.smart_typography.then_some(glyphs).flatten();
     let xref_text =
         crate::resolve::plain::with_text_typography(options.smart_typography, text_quotes, || {
             let _ = crate::resolve::with_parse_ids(parse_ids, || {
-                crate::resolve_tree_unflattened(&mut doc, &resolve_opts, &arena)
+                crate::resolve_tree_unflattened(&mut doc, &resolve_opts, arena)
             });
             crate::html::xref_targets_with_quotes(
                 &doc,
@@ -456,52 +463,22 @@ fn resolved_view(
             .into_iter()
             .collect()
         });
-    let value = crate::export_tree_value(&doc)?;
-    Ok((value, xref_text, expansion_diagnostics, snippets))
+    Resolved {
+        doc,
+        xref_text,
+        expansion_diagnostics,
+        snippets,
+    }
 }
 
-/// Degrades the blocks of `value`, the tree value of `source`, that
-/// `opts.profile` writes as paragraphs (C2-H-165), leaving inline nodes to
-/// the render.
-pub(crate) fn degrade_profile_blocks(
-    value: &mut serde_json::Value,
-    source: &Tree,
+/// The text of each cross-reference target of `tree` under render options.
+pub(crate) fn xref_texts(
+    tree: &Tree,
     opts: &crate::options::Options,
     quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
-) {
-    let xrefs = if holds_type(value, "xref", 0) {
-        resolved_view(source, &ExportOptions::from_render(opts), quotes)
-            .map(|view| view.1)
-            .unwrap_or_default()
-    } else {
-        HashMap::new()
-    };
-    profile::filtered(
-        value,
-        opts.profile,
-        profile::Text {
-            xrefs: &xrefs,
-            smart: opts.smart_typography,
-            quotes,
-        },
-        &opts.url_policy,
-        true,
-    );
-}
-
-fn holds_type(node: &serde_json::Value, kind: &str, depth: usize) -> bool {
-    use serde_json::Value;
-    if depth > crate::resolve::WALK_CAP {
-        return false;
-    }
-    match node {
-        Value::Array(items) => items.iter().any(|item| holds_type(item, kind, depth + 1)),
-        Value::Object(map) => map.iter().any(|(key, value)| {
-            (key == "type" && value.as_str() == Some(kind))
-                || (key != "pos" && holds_type(value, kind, depth + 1))
-        }),
-        _ => false,
-    }
+) -> HashMap<String, String> {
+    let arena = crate::Arena::new();
+    resolved(tree, &arena, &ExportOptions::from_render(opts), quotes).xref_text
 }
 
 /// C2-H-205: keeps the first `max` losses and returns how many it dropped.

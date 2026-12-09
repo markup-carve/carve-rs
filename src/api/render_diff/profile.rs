@@ -1,9 +1,7 @@
 //! The blocks a render profile degrades, compared in the form it writes them
 //! (C2-H-219, C2-H-165).
 
-use super::{Carve, Error, Options, Tree};
-use serde_json::Value;
-use std::collections::HashMap;
+use super::{Carve, Error, HashMap, Options, Tree, Value};
 use std::sync::LazyLock;
 
 /// The accessible name of each task box of one tree, as the degraded tree
@@ -26,8 +24,22 @@ impl Carve {
             .smart_typography
             .then_some(self.quote_glyphs.as_ref())
             .flatten();
-        let tasks = has_task(tree, 0);
-        crate::export::degrade_profile_blocks(tree, source, opts, quotes);
+        let tasks = holds(tree, is_task, 0);
+        let xrefs = if holds(
+            tree,
+            |node| node.get("type").and_then(Value::as_str) == Some("xref"),
+            0,
+        ) {
+            crate::export::xref_texts(source, opts, quotes)
+        } else {
+            HashMap::new()
+        };
+        let text = crate::export::profile::Text {
+            xrefs: &xrefs,
+            smart: opts.smart_typography,
+            quotes,
+        };
+        crate::export::profile::apply(tree, opts.profile, text, &opts.url_policy, true);
         if !tasks {
             return Ok(TaskLabels::default());
         }
@@ -139,9 +151,7 @@ fn index_tasks(
         }
         Value::Object(map) => {
             first.insert(std::ptr::from_ref(node), *seen);
-            if map.get("type").and_then(Value::as_str) == Some("list_item")
-                && map.get("task").is_some_and(|task| !task.is_null())
-            {
+            if is_task(node) {
                 *seen += 1;
             }
             for (key, value) in map {
@@ -170,18 +180,23 @@ fn task_labels(html: &str) -> Vec<String> {
             .collect()
     })
 }
-fn has_task(node: &Value, depth: usize) -> bool {
+fn is_task(node: &Value) -> bool {
+    node.get("type").and_then(Value::as_str) == Some("list_item")
+        && node.get("task").is_some_and(|task| !task.is_null())
+}
+
+/// Whether `node` or a node below it satisfies `found`.
+fn holds(node: &Value, found: fn(&Value) -> bool, depth: usize) -> bool {
     if depth > crate::resolve::WALK_CAP {
         return false;
     }
     match node {
-        Value::Array(items) => items.iter().any(|item| has_task(item, depth + 1)),
+        Value::Array(items) => items.iter().any(|item| holds(item, found, depth + 1)),
         Value::Object(map) => {
-            (map.get("type").and_then(Value::as_str) == Some("list_item")
-                && map.get("task").is_some_and(|task| !task.is_null()))
+            found(node)
                 || map
                     .iter()
-                    .any(|(key, value)| key != "pos" && has_task(value, depth + 1))
+                    .any(|(key, value)| key != "pos" && holds(value, found, depth + 1))
         }
         _ => false,
     }

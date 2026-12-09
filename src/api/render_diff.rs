@@ -3,6 +3,8 @@
 // expectations are for fixed regexes and Step variants constructed here.
 #![allow(clippy::indexing_slicing, clippy::expect_used)]
 
+mod profile;
+
 use super::{Carve, Error, Options, Tree};
 use finl_unicode::categories::{CharacterCategories, MajorCategory};
 use serde_json::{Value, json};
@@ -34,7 +36,7 @@ struct Diff<'a> {
     old_base: Value,
     next_base: Value,
     opts: &'a Options,
-    old_tasks: super::render_diff_profile::OldTasks,
+    old_tasks: profile::OldTasks,
 }
 
 /// Renders the change from `before` to `after` as a safe HTML fragment.
@@ -80,7 +82,7 @@ impl Carve {
             old_base: fragment_base(&old),
             next_base: fragment_base(&next),
             opts,
-            old_tasks: super::render_diff_profile::OldTasks::new(old_labels, &old),
+            old_tasks: profile::OldTasks::new(old_labels, &old),
         };
         let a = children(&old);
         let b = children(&next);
