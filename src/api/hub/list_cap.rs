@@ -74,27 +74,96 @@ fn rest_deeper<'a>(
     reading: Reading<'_, '_>,
     budget: usize,
 ) -> bool {
+    let Some((text, _)) = paragraph_rest(paragraph, input) else {
+        return false;
+    };
+    let arena = comrak::Arena::new();
+    let tree = comrak::parse_document(&arena, &text, reading.options);
+    deeper_than(tree, &text, reading, budget)
+}
+
+/// carve-rs#5622: builds the lists comrak left as text at its chain cap. The rest of each capped paragraph is read
+/// again, and its containers take the paragraph's place, with source positions in `input`. Call it only on a tree
+/// [`too_deep`] accepted, so the nesting stays within the limit.
+pub(super) fn graft<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: &'a AstNode<'a>,
+    input: &str,
+    options: &comrak::Options<'_>,
+) {
+    if !may_reach(input) {
+        return;
+    }
+    let mut stack = vec![(root, 1usize)];
+    while let Some((node, chain)) = stack.pop() {
+        let capped =
+            chain > COMRAK_CHAIN && matches!(node.data.borrow().value, NodeValue::Paragraph);
+        if capped && let Some((text, shift)) = paragraph_rest(node, input) {
+            let tree = comrak::parse_document(arena, &text, options);
+            if tree
+                .first_child()
+                .is_some_and(|first| levels(&first.data.borrow().value) > 0)
+            {
+                graft(arena, tree, &text, options);
+                for added in tree.descendants().skip(1) {
+                    let mut data = added.data.borrow_mut();
+                    shift.apply(&mut data.sourcepos);
+                }
+                for child in tree.children().collect::<Vec<_>>() {
+                    node.insert_before(child);
+                }
+                node.detach();
+            }
+            continue;
+        }
+        stack.extend(node.children().map(|child| (child, chain + 1)));
+    }
+}
+
+/// Moves positions of a paragraph's rest read on its own back to the input.
+struct Shift {
+    line: usize,
+    /// The bytes cut from the start of each line of the rest.
+    cut: Vec<usize>,
+}
+
+impl Shift {
+    fn apply(&self, pos: &mut comrak::nodes::Sourcepos) {
+        for at in [&mut pos.start, &mut pos.end] {
+            let cut = self
+                .cut
+                .get(at.line.saturating_sub(1))
+                .copied()
+                .unwrap_or(0);
+            at.line += self.line;
+            at.column += cut;
+        }
+    }
+}
+
+/// The rest of a paragraph comrak left at its chain cap: the rest of its first line, and each later line without
+/// the indentation of the containers around it.
+fn paragraph_rest(paragraph: &AstNode<'_>, input: &str) -> Option<(String, Shift)> {
     let pos = paragraph.data.borrow().sourcepos;
     let indent = pos.start.column.saturating_sub(1);
     let mut lines = input
         .split('\n')
         .skip(pos.start.line.saturating_sub(1))
         .take(pos.end.line.saturating_sub(pos.start.line) + 1);
-    let Some(first) = lines.next() else {
-        return false;
-    };
-    let Some(rest) = first.get(indent..).filter(|rest| rest.len() < first.len()) else {
-        return false;
-    };
+    let first = lines.next()?;
+    let rest = first
+        .get(indent..)
+        .filter(|rest| rest.len() < first.len())?;
     let mut text = rest.to_owned();
+    let mut cut = vec![indent];
     for line in lines {
         let spaces = line.bytes().take_while(|&b| b == b' ').count().min(indent);
         text.push('\n');
         text.push_str(line.get(spaces..).unwrap_or_default());
+        cut.push(spaces);
     }
-    let arena = comrak::Arena::new();
-    let tree = comrak::parse_document(&arena, &text, reading.options);
-    deeper_than(tree, &text, reading, budget)
+    let line = pos.start.line.saturating_sub(1);
+    Some((text, Shift { line, cut }))
 }
 
 fn levels(value: &NodeValue) -> usize {
