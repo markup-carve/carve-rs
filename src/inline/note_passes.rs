@@ -1,0 +1,183 @@
+//! C2-I-089 with C2-I-118: what the note passes of `scan.rs` carry from one
+//! pass to the next, and the own readings of swallowed notes past the cap.
+use crate::hash::{AddrMap, AddrSet};
+use std::collections::VecDeque;
+
+/// C2-I-089: the notes the passes settled.
+#[derive(Default)]
+pub(super) struct Notes {
+    /// Starts of notes that closed with a caret pair inside, and their end.
+    pub(super) demote: AddrMap<usize, usize>,
+    /// Failed notes being retried, rather than notes that closed in the
+    /// opener-first pass and therefore may need the tie-break.
+    pub(super) retry: AddrSet<usize>,
+    /// A failed retry must not be attempted again on a later pass.
+    pub(super) settled: AddrSet<usize>,
+    /// Starts of `^[` that close only when a caret pair inside opens: text,
+    /// and caret pairs before the end open nothing.
+    pub(super) tie: AddrMap<usize, usize>,
+    /// Notes that closed with no caret pair inside, and their end. Swallowed
+    /// by a demoting note, each is read on its own (`OwnReads`).
+    pub(super) closed: AddrMap<usize, usize>,
+}
+
+/// What one pass read of the notes.
+#[derive(Default)]
+pub(super) struct PassNotes {
+    /// `(start, end)` of notes that closed with a caret pair inside that opened.
+    pub(super) caret_closed: Vec<(usize, usize)>,
+    /// A note left open while a caret pair inside it opened. Retry it with
+    /// those pairs ordinary before deciding it is text.
+    pub(super) caret_unclosed: Vec<(usize, usize)>,
+    /// Starts of demoting notes that did not close.
+    pub(super) failed: Vec<usize>,
+    /// `(start, end)` of notes that closed with no caret pair inside.
+    pub(super) closed: Vec<(usize, usize)>,
+}
+
+impl Notes {
+    /// Takes what a pass read; returns whether the next pass reads otherwise.
+    pub(super) fn narrow(&mut self, pass: PassNotes) -> bool {
+        let mut changed = false;
+        for (start, end) in pass.caret_closed {
+            if !self.demote.contains_key(&start) && !self.tie.contains_key(&start) {
+                self.demote.insert(start, end);
+                changed = true;
+            }
+        }
+        for (start, end) in pass.caret_unclosed {
+            if !self.demote.contains_key(&start)
+                && !self.tie.contains_key(&start)
+                && !self.settled.contains(&start)
+            {
+                self.demote.insert(start, end);
+                self.retry.insert(start);
+                changed = true;
+            }
+        }
+        for start in pass.failed {
+            if let Some(end) = self.demote.remove(&start) {
+                if self.retry.remove(&start) {
+                    self.settled.insert(start);
+                } else {
+                    self.tie.insert(start, end);
+                }
+                changed = true;
+            } else if let Some(end) = self.closed.remove(&start) {
+                // Read on its own it stays open: text over the span it closed.
+                self.tie.insert(start, end);
+                changed = true;
+            }
+        }
+        for (start, end) in pass.closed {
+            if !self.demote.contains_key(&start) && !self.tie.contains_key(&start) {
+                self.closed.entry(start).or_insert(end);
+            }
+        }
+        changed
+    }
+}
+
+/// C2-I-089 with C2-I-118: the swallowed notes of the outermost demoting
+/// note, each read as it would read on its own, opening where the demoting
+/// note opened. The cap leaves that reading more room than the swallowed one,
+/// so a closer that pops a swallowed `[` may not pop it there. Each note
+/// keeps the count of brackets above its `[`; counts that meet the cap merge,
+/// so the groups stay sorted (lowest first) and share one shift.
+#[derive(Default)]
+pub(super) struct OwnReads {
+    pub(super) on: bool,
+    /// Open entries below the demoting note.
+    pub(super) base: usize,
+    pub(super) cap: usize,
+    /// `(count - shift, first, last)` of each group; members are linked in `next`.
+    pub(super) groups: VecDeque<(isize, usize, usize)>,
+    pub(super) shift: isize,
+    pub(super) starts: Vec<usize>,
+    pub(super) next: Vec<usize>,
+}
+
+impl OwnReads {
+    pub(super) fn start(&mut self, base: usize, cap: usize) {
+        self.on = true;
+        self.base = base;
+        self.cap = cap;
+        self.drop_groups();
+    }
+
+    pub(super) fn drop_groups(&mut self) {
+        self.groups.clear();
+        self.shift = 0;
+        self.starts.clear();
+        self.next.clear();
+    }
+
+    /// The most brackets above a note's `[` before an opener is text.
+    pub(super) fn ceiling(&self) -> isize {
+        isize::try_from(self.cap.saturating_sub(self.base + 1)).unwrap_or(0)
+    }
+
+    /// Links member `id` behind the last member of a group ending at `last`.
+    pub(super) fn link(&mut self, last: usize, id: usize) {
+        if let Some(n) = self.next.get_mut(last) {
+            *n = id;
+        }
+    }
+
+    pub(super) fn add(&mut self, start: usize) {
+        let id = self.starts.len();
+        self.starts.push(start);
+        self.next.push(usize::MAX);
+        let shift = self.shift;
+        match self.groups.front().copied() {
+            Some((level, _, last)) if level + shift == 0 => {
+                self.link(last, id);
+                if let Some(g) = self.groups.front_mut() {
+                    g.2 = id;
+                }
+            }
+            _ => self.groups.push_front((-shift, id, id)),
+        }
+    }
+
+    pub(super) fn open(&mut self) {
+        self.shift += 1;
+        let top = self.ceiling() - self.shift;
+        let Some(last) = self.groups.back_mut() else {
+            return;
+        };
+        if last.0 <= top {
+            return;
+        }
+        last.0 = top;
+        let (_, first, end) = *last;
+        let n = self.groups.len();
+        if let Some(&(level, _, below_last)) = n.checked_sub(2).and_then(|i| self.groups.get(i))
+            && level == top
+        {
+            self.groups.pop_back();
+            self.link(below_last, first);
+            if let Some(below) = self.groups.back_mut() {
+                below.2 = end;
+            }
+        }
+    }
+
+    pub(super) fn close(&mut self) {
+        if self.groups.front().is_some_and(|g| g.0 + self.shift == 0) {
+            self.groups.pop_front();
+        }
+        self.shift -= 1;
+    }
+
+    /// The notes whose `[` no closer popped.
+    pub(super) fn unclosed(&self, out: &mut Vec<usize>) {
+        for &(_, first, _) in &self.groups {
+            let mut id = first;
+            while let Some(&start) = self.starts.get(id) {
+                out.push(start);
+                id = self.next.get(id).copied().unwrap_or(usize::MAX);
+            }
+        }
+    }
+}

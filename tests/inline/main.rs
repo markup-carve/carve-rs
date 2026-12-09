@@ -25,4 +25,5 @@ mod reference_rounds_6772;
 mod settled_note_text_5704;
 #[path = "../support/inline.rs"]
 mod support;
+mod swallowed_closed_note_5716;
 mod wiki_targets_4832;

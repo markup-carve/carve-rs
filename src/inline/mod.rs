@@ -33,6 +33,7 @@ mod content;
 mod delim;
 mod direct;
 mod events;
+mod note_passes;
 mod scan;
 mod smart;
 mod token;
