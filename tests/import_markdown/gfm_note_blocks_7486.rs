@@ -82,6 +82,10 @@ fn a_list_around_a_note_is_spaced_as_carve_js_reads_it() {
             "> - a\n>   [^x]:\n>\n> - c\n",
             "> - a\n> - c\n\n[^x]: {%%}\n",
         ),
+        (
+            "> - a\n>   [^x]: # H\n>\n>   [^y]: # J\n>   b\n> - c\n",
+            "> - a\n>\n>   b\n>\n> - c\n\n[^x]: = H\n\n[^y]: = J\n",
+        ),
     ];
     for (input, expected) in cases {
         let imported = Carve::new()

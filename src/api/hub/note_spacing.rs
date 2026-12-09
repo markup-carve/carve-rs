@@ -75,8 +75,8 @@ fn tight(list: Node<'_>, tight: bool, notes: &[Node<'_>], lines: &[&str]) -> Opt
         .map(|item| item_blocks(item, notes, &blank))
         .collect();
     let next_starts = list.children().skip(1).map(|n| Some(Lines::of(n).start));
-    // Each note, the lines between it and the next block or item, and whether that block is
-    // a paragraph of its item.
+    // Each note, the lines between it and the next block or item, and whether the next block
+    // of its item that is no note is a paragraph.
     let gaps: Vec<(std::ops::Range<usize>, bool)> = items
         .iter()
         .zip(next_starts.chain([None]))
@@ -85,10 +85,12 @@ fn tight(list: Node<'_>, tight: bool, notes: &[Node<'_>], lines: &[&str]) -> Opt
                 block.note?;
                 let after = blocks.get(at + 1);
                 let next = after.map(|b| b.lines.start).or(next_item)?;
-                Some((
-                    block.lines.end + 1..next,
-                    after.is_some_and(|b| b.paragraph),
-                ))
+                // carve-js keeps a note's blank line across the notes after it, up to a paragraph.
+                let paragraph = blocks
+                    .get(at + 1..)
+                    .and_then(|rest| rest.iter().find(|b| b.note.is_none()))
+                    .is_some_and(|b| b.paragraph);
+                Some((block.lines.end + 1..next, paragraph))
             })
         })
         .collect();
