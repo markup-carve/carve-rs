@@ -84,3 +84,22 @@ fn a_brace_the_parse_holds_as_text_reports_no_line_kind() {
         ),
     ]);
 }
+
+/// carve-rs#5709: row one comes before row six on a later line too (C2-W-125, carve#7935 shape A), so the bulk
+/// candidate with the colon line kind reads back (C2-W-088).
+#[test]
+fn row_one_wins_over_the_closer_below_a_line_break() {
+    assert_formats(&[
+        ("x\n\\{#id}\n", "x\n\\{#id}\n"),
+        ("x\n\\{#id} y\n", "x\n\\{#id} y\n"),
+        (":\n\\{#id}\n\\:::\n", "\\:\n\\{#id}\n\\:::\n"),
+        (": x\n\\{#id}\n\\::: c\n", "\\: x\n\\{#id}\n\\::: c\n"),
+        ("::\n\\{#id}\nx\n", "::\n\\{#id}\nx\n"),
+        ("> :\n> \\{#id}\n> \\:::\n", "> \\:\n> \\{#id}\n> \\:::\n"),
+        ("- :\n  \\{#id}\n  \\:::\n", "- \\:\n  \\{#id}\n  \\:::\n"),
+        (
+            ":::: d\n:\n\\{#id}\n\\:::\n::::\n",
+            "::: d\n\\:\n\\{#id}\n\\:::\n:::\n",
+        ),
+    ]);
+}

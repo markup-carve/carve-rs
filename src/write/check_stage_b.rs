@@ -75,9 +75,22 @@ impl<'t> Repair<'_, 't> {
             }) && self.opening_brace(self.node))
     }
 
-    /// The last brace of the text run before the node, where the parse holds only text.
+    /// The last brace of the text run before the node, where the parse holds only text. Across line breaks only a
+    /// brace glued before the node comes first; the others wait for `brace_across_breaks` (carve-rs#5709).
     fn brace_in_text_run(&mut self) -> bool {
-        self.check.inline_context.parsed.text_only() && self.last_brace_on_line()
+        let parsed = &self.check.inline_context.parsed;
+        if parsed.text_only() {
+            return self.last_brace_on_line();
+        }
+        let glued = self
+            .index
+            .checked_sub(1)
+            .and_then(|at| text_at(self.nodes, at))
+            .is_some_and(|before| text(before).ends_with('{'));
+        glued
+            && kind(self.node) != NodeKind::Text
+            && parsed.text_or_breaks()
+            && self.last_brace_on_line()
     }
 
     /// The last brace of the text run before the node: the walk back stops at the first node that is not text, so a
