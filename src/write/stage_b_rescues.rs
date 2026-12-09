@@ -315,7 +315,7 @@ fn kind_rescue<'t>(
         if round.equal {
             return KindRescue::Kept;
         }
-        if !add_requested(w, &failed) {
+        if !add_requested(w, group, &failed) {
             break;
         }
     }
@@ -323,10 +323,18 @@ fn kind_rescue<'t>(
     KindRescue::Failed
 }
 
-/// Adds the repairs and forms a failed rescue parse asks for; false where it asks for nothing the candidate lacks.
-fn add_requested<'t>(w: &mut Writer<'t>, failed: &Check<'t>) -> bool {
+/// Adds the repairs, forms and kinds a failed rescue parse asks for; false where it asks for nothing the candidate
+/// lacks. A kind it reports newly is escaped at every potential opener of its leaf block (carve-js#6427).
+fn add_requested<'t>(w: &mut Writer<'t>, group: Arr<'t>, failed: &Check<'t>) -> bool {
     let mut added = false;
-    for (node, at) in requested_escapes(failed) {
+    let mut kinds = Check::seeded(&failed.constructs);
+    escape_kinds(w, &mut kinds, group);
+    for (node, at) in kinds
+        .escapes
+        .iter()
+        .copied()
+        .chain(requested_escapes(failed))
+    {
         if !w.escapes_of(node).contains(&at) {
             w.add_escape(node, at);
             added = true;
