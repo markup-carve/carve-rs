@@ -77,9 +77,12 @@ impl<'t> Repair<'_, 't> {
 
     /// The last brace of the text run before the node, where the parse holds only text.
     fn brace_in_text_run(&mut self) -> bool {
-        if !self.check.inline_context.parsed_text_only {
-            return false;
-        }
+        self.check.inline_context.parsed_text_only && self.last_brace_on_line()
+    }
+
+    /// The last brace of the text run before the node: the walk back stops at the first node that is not text, so a
+    /// line break ends it.
+    fn last_brace_on_line(&mut self) -> bool {
         let before = self.nodes.get(..self.index).unwrap_or_default();
         let Some((node, brace)) = before
             .iter()
@@ -92,8 +95,7 @@ impl<'t> Repair<'_, 't> {
         escape_at(self.w, self.check, node, brace)
     }
 
-    /// Row one across the lines of the leaf block, where no row placed a backslash: the walk back still stops at the
-    /// first node that is not text, so only a brace on the node's own line is escaped (carve-js#6451).
+    /// Row one across the lines of the leaf block, where no other row placed a backslash.
     fn brace_across_breaks(&mut self) -> bool {
         let reads_past = text_at(self.nodes, self.index + 1)
             .is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
@@ -103,16 +105,7 @@ impl<'t> Repair<'_, 't> {
         {
             return false;
         }
-        let before = self.nodes.get(..self.index).unwrap_or_default();
-        let Some((node, brace)) = before
-            .iter()
-            .rev()
-            .take_while(|node| kind(**node) == NodeKind::Text)
-            .find_map(|&node| text(node).rfind('{').map(|brace| (node, brace)))
-        else {
-            return false;
-        };
-        escape_at(self.w, self.check, node, brace)
+        self.last_brace_on_line()
     }
 
     /// A brace that ends the last text before the node, glued to another brace where the parse holds more than text.

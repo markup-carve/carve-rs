@@ -246,6 +246,8 @@ pub(super) struct Starts {
     first_div_line: Option<i64>,
     /// The paragraphs of the parse, by the line they start on.
     paragraph_lines: HashMap<i64, ParagraphStart>,
+    /// The lines a text of the parse starts with a brace.
+    brace_lines: AddrSet<i64>,
 }
 
 /// Where a paragraph of the parse starts.
@@ -310,6 +312,9 @@ impl Starts {
             && let (Ok(l), Ok(cc)) = (usize::try_from(line), usize::try_from(col - 1))
         {
             self.paragraphs.insert(l * PLACE_COLUMNS + cc);
+            let offset =
+                super::super::node::pos_field(block, "startLine").map_or(0, |raw| raw - line);
+            self.read_brace_lines(block, offset);
             let brace_text = children(block)
                 .first()
                 .filter(|n| {
@@ -324,6 +329,21 @@ impl Starts {
                     brace_text,
                 },
             );
+        }
+    }
+
+    /// The lines of `paragraph` whose first inline is a text led by a brace.
+    fn read_brace_lines(&mut self, paragraph: V<'_>, offset: i64) {
+        let mut line_start = true;
+        for n in children(paragraph) {
+            if line_start
+                && kind(n) == NodeKind::Text
+                && text(n).starts_with('{')
+                && let Some(line) = super::super::node::pos_field(n, "startLine")
+            {
+                self.brace_lines.insert(line - offset);
+            }
+            line_start = is_break(Some(n));
         }
     }
 
@@ -672,6 +692,15 @@ impl OpenerLines<'_> {
         }
     }
 
+    /// C2-W-088: a line-start brace that the parse still reads as text reports no kind.
+    fn held_brace(&self, c: &mut Check<'_>, node: Option<N<'_>>) {
+        if let Some(node) = node.filter(|n| kind(*n) == NodeKind::Text && text(*n).starts_with('{'))
+            && self.starts.brace_lines.contains(&self.line)
+        {
+            c.text_braces.insert((id(node), 0));
+        }
+    }
+
     fn visit<'t>(&mut self, w: &Writer<'t>, c: &mut Check<'t>, nodes: &[N<'t>], owner: N<'t>) {
         for (at, &node) in nodes.iter().enumerate() {
             if has(node, "children") {
@@ -702,6 +731,7 @@ impl OpenerLines<'_> {
                 escape_line_start(w, c, nodes, at + 1, owner);
             }
             self.nested(w, c, nodes.get(at + 1).copied());
+            self.held_brace(c, nodes.get(at + 1).copied());
         }
     }
 }
@@ -725,6 +755,7 @@ pub(super) fn escape_opener_lines<'t>(
         first_column: place % PLACE_COLUMNS,
     };
     lines.nested(w, c, top.first().copied());
+    lines.held_brace(c, top.first().copied());
     lines.visit(w, c, &top, e);
 }
 

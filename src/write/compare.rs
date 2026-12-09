@@ -259,6 +259,7 @@ pub(super) fn escape_kinds<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, group: Arr
             let key = (id(n), *at);
             (!trials.contains(&key) || text(*n).as_bytes().get(*at) == Some(&b'`'))
                 && !c.own_escapes.contains(&key)
+                && !c.text_braces.contains(&key)
                 && (!c.closers.contains(&key) || {
                     w.closer_kinds_asked.set(true);
                     w.closer_kinds

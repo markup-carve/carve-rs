@@ -203,6 +203,8 @@ pub struct Check<'t> {
     pub read_on: HashSet<(usize, usize)>,
     /// C2-W-088: the escapes of block openers behind the marker of another block on the same line, which give no kind.
     pub own_escapes: HashSet<(usize, usize)>,
+    /// C2-W-088: line-start braces the parse holds as text; their escapes give no kind.
+    pub text_braces: HashSet<(usize, usize)>,
     /// The text whose start the parse read as a task box (`escape_task_box`).
     pub boxed: Option<usize>,
     /// C2-W-125: a closer inside the content under comparison took a backslash because it ended the content early.
