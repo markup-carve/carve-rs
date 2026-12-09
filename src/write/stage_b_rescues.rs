@@ -22,12 +22,12 @@ pub(super) fn quote_rescue<'t>(
     if !w.lines.iter().any(|line| line.contains('"')) {
         return false;
     }
-    let quotes = quoted_openers(group);
-    if quotes.is_empty() && fallback.constructs.is_empty() {
+    let quotes = QuotedOpeners::scan(group);
+    if !quotes.found || (quotes.escapes.is_empty() && fallback.constructs.is_empty()) {
         return false;
     }
     let saved = SavedGroup::new(w, group);
-    for (node, at) in quotes.iter().chain(fallback.constructs.iter()) {
+    for (node, at) in quotes.escapes.iter().chain(fallback.constructs.iter()) {
         w.add_escape(*node, *at);
     }
     reset_lines(w);
@@ -43,58 +43,76 @@ pub(super) fn quote_rescue<'t>(
     false
 }
 
-/// The quote after a key and equals sign is a repair position only when its
-/// apparent value contains a brace opener. Traverse slots, not JSON fields.
-fn quoted_openers(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
-    let mut out = Vec::new();
-    let mut pending: Vec<_> = group.iter().collect();
-    while let Some(node) = pending.pop() {
-        if kind(node) == NodeKind::Text {
-            let value = text(node).as_bytes();
-            for (at, &byte) in value.iter().enumerate() {
-                if byte != b'{' {
-                    continue;
-                }
-                let mut p = at + 1;
-                let key = p;
-                while value
-                    .get(p)
-                    .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                {
-                    p += 1;
-                }
-                if key == p {
-                    continue;
-                }
-                while matches!(value.get(p), Some(b' ' | b'\t')) {
-                    p += 1;
-                }
-                if value.get(p) != Some(&b'=') {
-                    continue;
-                }
-                p += 1;
-                while matches!(value.get(p), Some(b' ' | b'\t')) {
-                    p += 1;
-                }
-                if value.get(p) != Some(&b'"') {
-                    continue;
-                }
-                let quote = p;
-                p += 1;
-                while value.get(p).is_some_and(|b| *b != b'"' && *b != b'{') {
-                    p += 1;
-                }
-                if value.get(p) == Some(&b'{') {
-                    out.push((node, quote));
+/// The apparent attribute values `{key="..."` of a group's text: whether there is one, and the quote of each whose
+/// value runs into a brace, the repair position. Traverses slots, not JSON fields.
+#[derive(Default)]
+struct QuotedOpeners<'t> {
+    found: bool,
+    escapes: Vec<(N<'t>, usize)>,
+}
+
+impl<'t> QuotedOpeners<'t> {
+    fn scan(group: Arr<'t>) -> Self {
+        let mut out = Self::default();
+        let mut pending: Vec<_> = group.iter().collect();
+        while let Some(node) = pending.pop() {
+            if kind(node) == NodeKind::Text {
+                out.scan_text(node);
+                continue;
+            }
+            super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
+                pending.extend(slot.iter());
+            });
+        }
+        out
+    }
+
+    fn scan_text(&mut self, node: N<'t>) {
+        let value = text(node);
+        for (brace, _) in value.match_indices('{') {
+            if let Some((quote, runs_into_brace)) = quote_before_value_brace(value, brace) {
+                self.found = true;
+                if runs_into_brace {
+                    self.escapes.push((node, quote));
                 }
             }
-            continue;
         }
-        super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter());
-        });
     }
-    out
+}
+
+/// The quote of an apparent value `key="` behind the brace at `brace`, and whether the value reaches another brace
+/// before its closing quote. Each scan stops at the next brace or quote, so the work stays linear.
+fn quote_before_value_brace(value: &str, brace: usize) -> Option<(usize, bool)> {
+    let b = value.as_bytes();
+    let key_start = brace + 1;
+    let key_end = key_start
+        + b.get(key_start..)?
+            .iter()
+            .take_while(|c| !matches!(c, b' ' | b'\t' | b'=' | b'{' | b'"'))
+            .count();
+    if !super::super::attrs::is_key(value.get(key_start..key_end)?) {
+        return None;
+    }
+    let blanks = |from: usize| {
+        from + b.get(from..).map_or(0, |r| {
+            r.iter().take_while(|c| matches!(c, b' ' | b'\t')).count()
+        })
+    };
+    let at = blanks(key_end);
+    if b.get(at) != Some(&b'=') {
+        return None;
+    }
+    let quote = blanks(at + 1);
+    if b.get(quote) != Some(&b'"') {
+        return None;
+    }
+    let end = quote
+        + 1
+        + b.get(quote + 1..)?
+            .iter()
+            .take_while(|c| !matches!(c, b'"' | b'{'))
+            .count();
+    Some((quote, b.get(end) == Some(&b'{')))
 }
 
 pub(super) fn depth_rescue<'t>(
@@ -219,7 +237,7 @@ pub(super) fn kind_rescue_now_or_later<'t>(
     bulk: SavedGroup<'t>,
     seed: RescueSeed<'t>,
 ) -> bool {
-    if w.authored.is_none() {
+    if w.authored.is_none() && w.facts.is_none() {
         return kind_rescue(w, (doc, group, first), round, bulk, &seed) != KindRescue::Failed;
     }
     if let Some(host) = group.first().filter(|_| !seed.is_empty()) {

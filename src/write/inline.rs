@@ -27,6 +27,8 @@ pub const IN_NOTE: u32 = 64;
 pub const TICKED_CELL: u32 = 128;
 /// C2-W-125 case one: the list ends at the closing mark of the emphasis or strong around it, not at a nested closer.
 pub const AT_PAIRED_END: u32 = 256;
+/// The flags of content written inside another inline node.
+const INLINE_CONTAINERS: u32 = IN_EMPHASIS | IN_STRONG | IN_BRACKET | IN_NOTE | AT_PAIRED_END;
 
 #[derive(Default)]
 struct BraceQuote {
@@ -239,12 +241,37 @@ pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside:
         || lone_nested_mark(node, mark)
         || nested_combined_run(node, mark)
         || braced_by_content(node, mark)
+        || parent_mark_at_edge(node, flags, mark)
         || (kinds_below(w, node) != 0 && nested_pairing_mark(node, mark));
     if anyway {
         w.braced_anyway.insert(id(node));
         return true;
     }
     w.form(node) > 0
+}
+
+/// C2-W-069: content that starts and ends with the mark of the pair around it would join that pair's delimiters.
+fn parent_mark_at_edge(node: V<'_>, flags: u32, mark: char) -> bool {
+    let c = children(node);
+    if c.len() < 2 {
+        return false;
+    }
+    let parent = match mark {
+        '/' if flags & IN_STRONG != 0 => '*',
+        '*' if flags & IN_EMPHASIS != 0 => '/',
+        _ => return false,
+    };
+    let edge = |n: Option<V<'_>>, at_end: bool| {
+        n.is_some_and(|n| {
+            kind(n) == NodeKind::Text
+                && if at_end {
+                    text(n).ends_with(parent)
+                } else {
+                    text(n).starts_with(parent)
+                }
+        })
+    };
+    edge(c.first(), false) && edge(c.last(), true)
 }
 
 /// A nested child can expose a pairing mark to its parent's bare closer.
@@ -2155,8 +2182,10 @@ fn escape_glued_backtick(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>)
     }
 }
 
-fn escape_definition_like_strong(w: &mut Writer<'_>, node: V<'_>, line_start: bool) {
-    if !line_start || ty(node) != "strong" || w.lead.as_deref() != Some("") {
+/// A strong `*[x]:` that starts its block's first line would read as an abbreviation definition; on a later line
+/// it continues the paragraph and stays bare, as in carve-js.
+fn escape_definition_like_strong(w: &mut Writer<'_>, node: V<'_>, block_start: bool) {
+    if !block_start || ty(node) != "strong" || w.lead.as_deref() != Some("") {
         return;
     }
     let kids = children(node);
@@ -2185,10 +2214,10 @@ fn place_escapes<'t>(
     end: usize,
     flags: u32,
     after_bang: bool,
-    line_start: bool,
+    block_start: bool,
 ) {
     let Some(&node) = nodes.get(at) else { return };
-    escape_definition_like_strong(w, node, line_start);
+    escape_definition_like_strong(w, node, block_start);
     if kind(node) == NodeKind::Text {
         double_last_backslash(w, node, nodes, end, flags);
         escape_glued_backtick(
@@ -2285,7 +2314,8 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
             && !out
                 .get(base..out.len().saturating_sub(1))
                 .is_some_and(|o| o.ends_with('\\'));
-        place_escapes(w, nodes, at, end, flags, after_bang, line_start);
+        let block_start = out.is_empty() && flags & INLINE_CONTAINERS == 0;
+        place_escapes(w, nodes, at, end, flags, after_bang, block_start);
         let start = out.len();
         inline_part_into(w, nodes, (at, end), flags, (line_start, last), out);
         after_line_end(out, start, flags, last);
