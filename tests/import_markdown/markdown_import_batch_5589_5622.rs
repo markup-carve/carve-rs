@@ -99,6 +99,13 @@ fn lists_past_comrak_chain_cap_nest_5622() -> Result<(), Error> {
                 "{from} {depth}"
             );
         }
+        // The rest read past the cap still finds the document's definitions.
+        let input = format!(
+            "{}[x][r] and [^n]\n\n[r]: /u\n\n[^n]: note\n",
+            "- ".repeat(80)
+        );
+        let source = import(&input, &json!({"from": from}))?;
+        assert!(source.contains("- [x][r]"), "{from}: {source}");
         let refused = import(&format!("{}a\n", "- ".repeat(101)), &json!({"from": from}));
         assert!(
             matches!(&refused, Err(e) if e.category() == "import-input-invalid"),

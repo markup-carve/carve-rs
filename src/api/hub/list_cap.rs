@@ -91,20 +91,30 @@ pub(super) fn graft<'a>(
     input: &str,
     options: &comrak::Options<'_>,
 ) {
-    if !may_reach(input) {
-        return;
+    if may_reach(input) {
+        graft_within(arena, root, input, input, options);
     }
+}
+
+/// [`graft`] over a tree read from `text`; `document` is the whole input, whose definitions a rest reads with.
+fn graft_within<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: &'a AstNode<'a>,
+    text: &str,
+    document: &str,
+    options: &comrak::Options<'_>,
+) {
     let mut stack = vec![(root, 1usize)];
     while let Some((node, chain)) = stack.pop() {
         let capped =
             chain > COMRAK_CHAIN && matches!(node.data.borrow().value, NodeValue::Paragraph);
-        if capped && let Some((text, shift)) = paragraph_rest(node, input) {
-            let tree = comrak::parse_document(arena, &text, options);
+        if capped && let Some((rest, shift)) = paragraph_rest(node, text) {
+            let tree = read_rest(arena, &rest, document, options);
             if tree
                 .first_child()
                 .is_some_and(|first| levels(&first.data.borrow().value) > 0)
             {
-                graft(arena, tree, &text, options);
+                graft_within(arena, tree, &rest, document, options);
                 for added in tree.descendants().skip(1) {
                     let mut data = added.data.borrow_mut();
                     shift.apply(&mut data.sourcepos);
@@ -118,6 +128,34 @@ pub(super) fn graft<'a>(
         }
         stack.extend(node.children().map(|child| (child, chain + 1)));
     }
+}
+
+/// The rest read as a document of its own, with the whole input after it so its references find the document's
+/// definitions; only the nodes of the rest stay. A rest whose last block would take in the input after it is read
+/// alone.
+fn read_rest<'a>(
+    arena: &'a comrak::Arena<'a>,
+    rest: &str,
+    document: &str,
+    options: &comrak::Options<'_>,
+) -> &'a AstNode<'a> {
+    let lines = rest.split('\n').count();
+    let joined = format!("{rest}\n\n<!-- -->\n{document}");
+    let tree = comrak::parse_document(arena, &joined, options);
+    let children: Vec<_> = tree.children().collect();
+    let (kept, after): (Vec<_>, Vec<_>) = children
+        .into_iter()
+        .partition(|child| child.data.borrow().sourcepos.start.line <= lines);
+    if kept
+        .iter()
+        .any(|child| child.data.borrow().sourcepos.end.line > lines)
+    {
+        return comrak::parse_document(arena, rest, options);
+    }
+    for child in after {
+        child.detach();
+    }
+    tree
 }
 
 /// Moves positions of a paragraph's rest read on its own back to the input.
