@@ -322,6 +322,7 @@ mod tests {
             end_column: 4,
             start_offset: 5,
             end_offset: 6,
+            file: None,
         };
         assert_eq!(
             to_value(&(pos, 2.0, 0.5, "a", None::<u8>, true)).ok(),

@@ -180,7 +180,7 @@ impl Carve {
                 };
                 let _guard = crate::snippet::expand::expand(&mut doc, &arena, settings, &mut found);
                 let _files = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
-                let document = doc.owned();
+                let document = doc.owned_in(&arena);
                 let mut origins = BTreeMap::new();
                 crate::snippet::expand::with_side(|side| {
                     if let Some(side) = side.filter(|side| !side.origins.is_empty()) {

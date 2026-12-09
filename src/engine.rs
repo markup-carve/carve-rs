@@ -241,7 +241,7 @@ pub(crate) fn resolved_owned_expanded(
     } else {
         snippet::expand::Kept::default()
     };
-    (doc.owned(), marks, kept)
+    (doc.owned_in(&arena), marks, kept)
 }
 
 /// Resolves a supplied tree again (C2-A-135). The children of an expanded

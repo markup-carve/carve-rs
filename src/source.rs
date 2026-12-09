@@ -325,6 +325,7 @@ impl<'a> Source<'a> {
                 end_column: Pos::at(end.max(end_base) - end_base + 1),
                 start_offset: Pos::at(start),
                 end_offset: Pos::at(end),
+                file: None,
             };
         }
         let (start_line, start_column) = self.line_col(start);
@@ -336,6 +337,7 @@ impl<'a> Source<'a> {
             end_column: Pos::at(end_column),
             start_offset: Pos::at(self.original_offset(start)),
             end_offset: Pos::at(self.original_offset(end)),
+            file: None,
         }
     }
 

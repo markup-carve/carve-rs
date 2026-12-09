@@ -342,7 +342,7 @@ impl Matchers {
             match typed {
                 Some(true) => return Ok(()),
                 None if slots || candidate => {
-                    let mut owned = node.owned();
+                    let mut owned = node.owned_in(arena);
                     owned_walk(&mut owned, pass, depth)?;
                     *node = owned.in_arena(arena);
                     return Ok(());

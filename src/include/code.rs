@@ -134,6 +134,7 @@ fn payload_pos(text: &str, lines: &FileLines, range: LineRange) -> Pos {
             end_column: 1,
             start_offset: Pos::at(at),
             end_offset: Pos::at(at),
+            file: None,
         };
     }
     let start = lines.starts.get(range.from).copied().unwrap_or(0);
@@ -146,6 +147,7 @@ fn payload_pos(text: &str, lines: &FileLines, range: LineRange) -> Pos {
         end_column: Pos::at(1 + last.chars().count()),
         start_offset: Pos::at(start),
         end_offset: Pos::at(end),
+        file: None,
     }
 }
 

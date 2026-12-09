@@ -33,6 +33,15 @@ pub struct Arena {
     values: typed_arena::Arena<Value>,
     /// The parser built a snippet use here; expansion reads this, not the tree (C2-N-091).
     snippet_use: Cell<bool>,
+    /// The files of positions copied in from an owned tree (C2-A-142); a
+    /// [`FileRef`](crate::ast::FileRef) indexes it.
+    files: RefCell<Files>,
+}
+
+#[derive(Default)]
+struct Files {
+    list: Vec<owned::Str>,
+    index: std::collections::HashMap<owned::Str, usize>,
 }
 
 impl Default for Arena {
@@ -63,6 +72,7 @@ impl Arena {
             bump: spare().unwrap_or_default(),
             values: typed_arena::Arena::new(),
             snippet_use: Cell::new(false),
+            files: RefCell::default(),
         }
     }
 
@@ -76,6 +86,7 @@ impl Arena {
             bump,
             values: typed_arena::Arena::new(),
             snippet_use: Cell::new(false),
+            files: RefCell::default(),
         }
     }
 
@@ -117,13 +128,29 @@ impl Arena {
             .alloc_slice_fill_iter(v.iter().map(|s| self.str(s)))
     }
 
-    /// The ranges of owned positions; the arena keeps no file.
+    /// Owned positions in the arena.
     pub(crate) fn positions(&self, v: &[owned::Pos]) -> &[crate::ast::Pos] {
         if v.is_empty() {
             return &[];
         }
         self.bump
-            .alloc_slice_fill_iter(v.iter().map(owned::Pos::arena))
+            .alloc_slice_fill_iter(v.iter().map(|p| p.in_arena(self)))
+    }
+
+    /// The reference of `file` in this arena.
+    pub(crate) fn file(&self, file: &owned::Str) -> crate::ast::FileRef {
+        let mut files = self.files.borrow_mut();
+        let Files { list, index } = &mut *files;
+        let at = *index.entry(file.clone()).or_insert_with(|| {
+            list.push(file.clone());
+            list.len() - 1
+        });
+        crate::ast::FileRef::at(at)
+    }
+
+    /// The file `r` refers to, when it was made by this arena.
+    pub(crate) fn file_of(&self, r: crate::ast::FileRef) -> Option<owned::Str> {
+        self.files.borrow().list.get(r.index()).cloned()
     }
 
     pub(crate) fn value(&self, v: &Value) -> &Value {

@@ -1005,7 +1005,7 @@ fn to_arena_expr(f: &Field) -> String {
         }
     };
     if f.json == "pos" {
-        format!("{x}.as_ref().map(owned::Pos::arena)")
+        format!("{x}.as_ref().map(|p| p.in_arena(a))")
     } else if f.required {
         one(&format!("&{x}"), &x)
     } else if f.rare {
@@ -1041,10 +1041,11 @@ fn owned_value_expr(f: &Field, v: &str) -> String {
         FieldKind::Str => format!("t.str({v})"),
         FieldKind::Strings => format!("{v}.iter().map(|s| (*s).to_string()).collect()"),
         FieldKind::Json if f.json == "segments" => {
-            format!("{v}.iter().map(crate::ast::Pos::owned).collect::<Box<[_]>>()")
+            format!("{v}.iter().map(|p| t.pos(p)).collect::<Box<[_]>>()")
         }
         FieldKind::Json if !matches!(f.json.as_str(), "attrs" | "pos") => format!("{v}.clone()"),
         FieldKind::Ext(ext) => ext_to_owned(*ext, v),
+        _ if f.json == "pos" => format!("t.pos(&{v})"),
         _ => format!("{v}.owned()"),
     }
 }
@@ -1092,6 +1093,9 @@ fn write_conv(out: &mut String, n: &NodeDef) {
         concat!(
             "impl {ty}<'_> {{\n    /// The node as an owned value.\n    #[must_use]\n",
             "    pub fn owned(&self) -> owned::{ty} {{\n        self.owned_with(&crate::owned_str::Texts::NONE)\n    }}\n\n",
+            "    /// The node as an owned value, with the files `a` keeps for its positions.\n",
+            "    #[allow(dead_code)]\n",
+            "    pub(crate) fn owned_in(&self, a: &crate::Arena) -> owned::{ty} {{\n        self.owned_with(&crate::owned_str::Texts::of_arena(a))\n    }}\n\n",
             "    #[allow(clippy::needless_pass_by_value, unused_variables)]\n",
             "    pub(crate) fn owned_with(&self, t: &crate::owned_str::Texts<'_>) -> owned::{ty} {{\n        owned::{ty} {{"
         ),
@@ -1139,10 +1143,13 @@ fn write_node_conv(out: &mut String, nodes: &[NodeDef]) {
     out.push_str(concat!(
         "impl Node<'_> {\n    /// The tree as an owned value.\n    #[must_use]\n",
         "    pub fn owned(&self) -> owned::Node {\n        self.owned_with(&crate::owned_str::Texts::NONE)\n    }\n\n",
+        "    /// The tree as an owned value, with the files `a` keeps for its positions.\n",
+        "    #[allow(dead_code)]\n",
+        "    pub(crate) fn owned_in(&self, a: &crate::Arena) -> owned::Node {\n        self.owned_with(&crate::owned_str::Texts::of_arena(a))\n    }\n\n",
         "    pub(crate) fn owned_with(&self, t: &crate::owned_str::Texts<'_>) -> owned::Node {\n        match self {\n"
     ));
     for n in nodes {
-        // The arena keeps no `pos.file`; an include gives its children theirs back.
+        // An arena node built by the parser has no `pos.file`; an include gives its children theirs back.
         let stamp = if n.name == "include" {
             "crate::include::stamped_include"
         } else {

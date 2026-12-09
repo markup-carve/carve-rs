@@ -17,7 +17,7 @@ pub(super) fn re_resolve_claimed(tree: &mut Tree, opts: &Options) -> Result<(), 
     let mut doc = tree.document.take().in_arena(&arena);
     let _ = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
     let top = tree.top.take();
-    *tree = Tree::from_owned(doc.owned(), top)?;
+    *tree = Tree::from_owned(doc.owned_in(&arena), top)?;
     Ok(())
 }
 
@@ -334,7 +334,7 @@ impl Carve {
             if changed {
                 let _ = crate::resolve_tree_unflattened(&mut doc, opts, arena);
             }
-            let mut owned = doc.owned();
+            let mut owned = doc.owned_in(arena);
             self.extensions.transform_owned(&mut owned);
             let mut doc = owned.in_arena(arena);
             let files = crate::resolve_tree(&mut doc, opts, arena);

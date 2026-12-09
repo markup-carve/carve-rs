@@ -11,7 +11,7 @@ pub use extension::{ExtensionForm, ExtensionPayload, ExtensionSlot, ExtensionSou
 
 /// A source range of the arena tree (C2-A-140). The fields are `u32`, which
 /// halves the size of every position; a value past `u32::MAX` saturates (see
-/// [`Pos::at`]). The owned [`owned::Pos`] also carries `file`.
+/// [`Pos::at`]). The owned [`owned::Pos`] carries `file` as a string.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
@@ -28,6 +28,26 @@ pub struct Pos {
     pub start_offset: u32,
     /// `endOffset`.
     pub end_offset: u32,
+    /// `file` of a node copied in from an owned tree (C2-A-142); only the
+    /// arena that made it reads it back.
+    #[serde(skip)]
+    pub file: Option<FileRef>,
+}
+
+/// The file of an arena [`Pos`]: a handle into the arena it was copied into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct FileRef(std::num::NonZeroU32);
+
+impl FileRef {
+    pub(crate) fn at(index: usize) -> Self {
+        let n = u32::try_from(index).map_or(u32::MAX, |n| n.saturating_add(1));
+        Self(std::num::NonZeroU32::new(n).unwrap_or(std::num::NonZeroU32::MAX))
+    }
+
+    pub(crate) fn index(self) -> usize {
+        usize::try_from(self.0.get() - 1).unwrap_or(usize::MAX)
+    }
 }
 
 impl Pos {
@@ -61,6 +81,13 @@ impl Pos {
             end_offset: self.end_offset,
             file: None,
         }
+    }
+
+    /// The owned value with the file `arena` keeps for it.
+    pub(crate) fn owned_in(&self, arena: Option<&crate::Arena>) -> owned::Pos {
+        let mut out = self.owned();
+        out.file = self.file.zip(arena).and_then(|(r, a)| a.file_of(r));
+        out
     }
 }
 
@@ -235,9 +262,9 @@ pub mod owned {
             usize::try_from(self.end_offset).unwrap_or(usize::MAX)
         }
 
-        /// The range without its file, as the arena tree keeps it.
+        /// The range without its file.
         #[must_use]
-        pub(crate) fn arena(&self) -> super::Pos {
+        pub(crate) fn range(&self) -> super::Pos {
             super::Pos {
                 start_line: self.start_line,
                 end_line: self.end_line,
@@ -245,6 +272,16 @@ pub mod owned {
                 end_column: self.end_column,
                 start_offset: self.start_offset,
                 end_offset: self.end_offset,
+                file: None,
+            }
+        }
+
+        /// The position in the arena `a`, which keeps its file.
+        #[must_use]
+        pub(crate) fn in_arena(&self, a: &crate::Arena) -> super::Pos {
+            super::Pos {
+                file: self.file.as_ref().map(|f| a.file(f)),
+                ..self.range()
             }
         }
     }
