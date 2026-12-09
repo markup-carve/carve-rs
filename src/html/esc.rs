@@ -154,6 +154,22 @@ pub fn verse(s: &str, lead: bool, out: &mut String) {
 }
 
 /// Text content as a new string.
+/// The text `text` escaped, back as plain text: `text` of the result writes `s` again.
+pub fn unescape_text(s: &str, out: &mut String) {
+    let mut rest = s;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let (plain, len) = [("&amp;", '&'), ("&lt;", '<'), ("&gt;", '>'), ("&nbsp;", '\u{a0}')]
+            .into_iter()
+            .find(|(entity, _)| rest.starts_with(entity))
+            .map_or(('&', 1), |(entity, c)| (c, entity.len()));
+        out.push(plain);
+        rest = &rest[len..];
+    }
+    out.push_str(rest);
+}
+
 #[must_use]
 pub fn text_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
