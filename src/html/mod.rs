@@ -510,6 +510,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if let Some(b) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {
             r.derived_remaining = b.left;
             r.derived_exhausted = b.reported;
+            r.derived_budget = b.bytes;
             r.snippets = opts.roundtrip.then_some(None);
         } else if let Some(lowered) = crate::snippet::expand::test_derived_bytes() {
             r.derived_remaining = lowered;

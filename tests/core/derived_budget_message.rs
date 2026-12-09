@@ -61,3 +61,34 @@ fn a_supplied_tree_names_the_budget() {
         .expect("derived-text-budget");
     assert_eq!(loss.message, MESSAGE);
 }
+
+#[test]
+fn a_loss_in_an_included_file_names_the_file_and_its_include_chain() {
+    use carve::include::{Cause, Includes, Request};
+    let body = format!(
+        "*[HT]: {}\n\n{}\n",
+        "X".repeat(10_000),
+        "HT ".repeat(150).trim_end()
+    );
+    let mut opts = Options::default();
+    opts.includes = Some(Includes::new(std::sync::Arc::new(
+        move |request: &Request<'_>| {
+            (request.path == "b.crv")
+                .then(|| (body.as_bytes().to_vec(), "b.crv".to_string()))
+                .ok_or(Cause::NotFound)
+        },
+    )));
+    let rendered = api::render_with_diagnostics("{{ b.crv }}\n", &opts).expect("renders");
+    let loss = rendered
+        .diagnostics
+        .iter()
+        .find(|d| d.code.as_str() == "derived-text-budget")
+        .expect("derived-text-budget");
+    let entry = serde_json::to_value(loss).expect("entry");
+    assert_eq!(entry["message"], MESSAGE);
+    assert_eq!(entry["file"], "b.crv");
+    assert_eq!(
+        entry["includedBy"],
+        serde_json::json!([{"range": {"startOffset": 0, "endOffset": 11}}])
+    );
+}

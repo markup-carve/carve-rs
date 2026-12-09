@@ -997,6 +997,7 @@ impl RenderDetails {
             .chain(l.carriers.iter().map(|c| (&c.file, c.pos)))
             .chain(l.profiles.iter().map(|p| (&p.file, p.pos)))
             .chain(l.shift.iter().map(|s| (&s.1, s.0)))
+            .chain(l.derived.iter().map(|d| (&d.file, d.pos)))
             .chain(self.places.iter().map(|p| (&p.0, p.2)))
             .filter_map(|(file, pos)| Some((file.as_deref()?, pos?.start(), pos?.end())));
         self.chains = files
