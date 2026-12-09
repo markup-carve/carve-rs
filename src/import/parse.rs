@@ -603,7 +603,7 @@ impl Located {
     /// After a token: locate the elements it created and end the ones it popped.
     fn settle(&self) {
         let t = &self.t;
-        let created = std::mem::take(&mut *t.created.borrow_mut());
+        let mut created = std::mem::take(&mut *t.created.borrow_mut());
         let adoption_copies = t.adoption_copies.replace(0);
         let own = self.locate_own(&created);
         let current = t.current.get();
@@ -638,6 +638,9 @@ impl Located {
                 self.tb.sink.reopen(copy, &local);
             }
         }
+        // Keep the buffer: a token mostly creates nothing or one element.
+        created.clear();
+        *t.created.borrow_mut() = created;
     }
 
     /// Brings the mirror to html5ever's stack and returns what the token popped, top first.
@@ -679,6 +682,9 @@ impl Located {
 
     /// parse5 never pops `body` and `html` before the end of the input; their end tags end them in place.
     fn end_root(&self, name: &LocalName, start: usize, end: usize) {
+        if *name != local_name!("body") && *name != local_name!("html") {
+            return;
+        }
         let roots = self.t.stack.borrow().bottom_two();
         let named = |id: Option<Id>, local: LocalName| {
             id.filter(|&id| self.tb.sink.html_local(id) == Some(local))
