@@ -5,7 +5,7 @@ use super::{
     escape_attribute_key, escape_before, escape_before_extension, escape_closer_before_brace,
     escape_in_content, escape_key_caret, escape_lone_bracket, escape_owner_mark, escape_text_note,
     id, is_escaped, last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at,
-    write_inlines, written_texts_below,
+    texts_below, write_inlines, written_texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::V;
@@ -67,6 +67,7 @@ impl<'t> Repair<'_, 't> {
         self.brace_before_own_attribute()
             || self.brace_at_content_tail()
             || self.nested_opening_brace()
+            || self.last_content_brace()
             || (self.check.inline_context.parsed.text_only() && self.opening_brace(self.node))
             || (closing_mark(kind(self.node)).is_some_and(|mark| {
                 children(self.node).first().is_some_and(|first| {
@@ -181,6 +182,26 @@ impl<'t> Repair<'_, 't> {
                 return true;
             }
             pending.extend(children(node).iter());
+        }
+        false
+    }
+
+    /// Row one: the last brace inside a missing pair's content that opens something reads on past its closer.
+    fn last_content_brace(&mut self) -> bool {
+        if closing_mark(kind(self.node)).is_none() {
+            return false;
+        }
+        let rescue = self.check.round == RoundKind::KindRescue;
+        for node in texts_below(self.node).into_iter().rev() {
+            let value = text(node);
+            for (at, _) in value.match_indices('{').rev() {
+                if (rescue || brace_opens(value, at)) && escape_at(self.w, self.check, node, at) {
+                    if !rescue {
+                        self.check.bare_rows.insert((id(node), at));
+                    }
+                    return true;
+                }
+            }
         }
         false
     }
@@ -431,4 +452,29 @@ pub(super) fn opens_first_bracket(e: N<'_>, a: V<'_>) -> bool {
                     | NodeKind::InlineExtension
             )
         })
+}
+
+/// A brace that starts a braced opener or an attribute block, so it can read on past the closer behind it.
+fn brace_opens(value: &str, at: usize) -> bool {
+    let rest = value.get(at + 1..).unwrap_or_default().as_bytes();
+    let Some(&next) = rest.first() else {
+        return false;
+    };
+    if crate::tables::BRACED_MARKS.as_bytes().contains(&next) {
+        return true;
+    }
+    if next == b'.' || next == b'#' {
+        return value[at + 2..]
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace() && c != '{' && c != '}');
+    }
+    if !(next.is_ascii_alphabetic() || next == b'_') {
+        return false;
+    }
+    let key = rest
+        .iter()
+        .position(|&b| !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-')))
+        .unwrap_or(rest.len());
+    rest.get(key) == Some(&b'=')
 }
