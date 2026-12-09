@@ -203,17 +203,20 @@ pub(super) fn authored_content(w: &Writer<'_>, leaf: N<'_>) -> Option<String> {
     let decode = |a: usize, b: usize| source.get(a..b).map(|t| t.replace("\r\n", "\n"));
     let breaks = line_breaks(kids);
     // A line break inside a node that holds no break node, as alternative text, loses the prefix of the break before.
-    let mut prefix = breaks
-        .first()
-        .and_then(|&b| break_parts(b, &decode))
-        .map(|(_, p, _, _)| p)
-        .unwrap_or_default();
+    let mut prefixes = LinePrefixes {
+        prefix: breaks
+            .first()
+            .and_then(|&b| break_parts(b, &decode))
+            .map(|(_, p, _, _)| p)
+            .unwrap_or_default(),
+        quotes: quote_depth(source, from),
+    };
     let mut text = String::new();
     let mut at = from;
     for &b in &breaks {
-        append_authored_break(b, to, &mut at, &mut prefix, &mut text, &decode)?;
+        append_authored_break(b, to, &mut at, &mut prefixes, &mut text, &decode)?;
     }
-    text.push_str(&without_prefixes(&decode(at, to)?, &prefix));
+    text.push_str(&prefixes.strip(&decode(at, to)?));
     (!ends_line_in_lone_cr(&text)).then(|| trim_line_edges(&text))
 }
 
@@ -248,7 +251,7 @@ pub(super) fn append_authored_break(
     b: N<'_>,
     to: usize,
     at: &mut usize,
-    prefix: &mut String,
+    prefixes: &mut LinePrefixes,
     text: &mut String,
     decode: &impl Fn(usize, usize) -> Option<String>,
 ) -> Option<()> {
@@ -260,11 +263,11 @@ pub(super) fn append_authored_break(
     if !spelled.contains('\n') && end != to {
         return None;
     }
-    text.push_str(&without_prefixes(&decode(*at, start)?, prefix));
+    text.push_str(&prefixes.strip(&decode(*at, start)?));
     if let Some((head, next)) = spelled.split_once('\n') {
         text.push_str(head.trim_end_matches([' ', '\t', '\r']));
         text.push('\n');
-        *prefix = next.to_string();
+        prefixes.prefix = next.to_string();
     } else {
         text.push_str(&spelled);
     }
@@ -319,21 +322,56 @@ pub(super) fn ends_line_in_lone_cr(text: &str) -> bool {
     })
 }
 
-/// `text` with `prefix` taken off each line after the first that holds it; a lazy line keeps its spelling.
-pub(super) fn without_prefixes(text: &str, prefix: &str) -> String {
-    if prefix.is_empty() || !text.contains('\n') {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len());
-    for (at, line) in text.split('\n').enumerate() {
-        if at > 0 {
-            out.push('\n');
-            out.push_str(line.strip_prefix(prefix).unwrap_or(line));
-        } else {
-            out.push_str(line);
+/// The container prefixes the authored lines of a leaf block drop: the prefix the last break node spelled behind its
+/// line end, and the number of quote markers before the block's content on its first line.
+pub(super) struct LinePrefixes {
+    pub(super) prefix: String,
+    pub(super) quotes: usize,
+}
+
+impl LinePrefixes {
+    /// `text` with `prefix` taken off each line after the first that holds it. A line that does not, as one inside a
+    /// node that holds no break node, drops up to `quotes` leading quote markers; a lazy line has none to drop.
+    pub(super) fn strip(&self, text: &str) -> String {
+        if (self.prefix.is_empty() && self.quotes == 0) || !text.contains('\n') {
+            return text.to_string();
         }
+        let mut out = String::with_capacity(text.len());
+        for (at, line) in text.split('\n').enumerate() {
+            if at == 0 {
+                out.push_str(line);
+                continue;
+            }
+            out.push('\n');
+            match line
+                .strip_prefix(self.prefix.as_str())
+                .filter(|_| !self.prefix.is_empty())
+            {
+                Some(rest) => out.push_str(rest),
+                None => out.push_str(without_quote_markers(line, self.quotes)),
+            }
+        }
+        out
     }
-    out
+}
+
+/// The number of `>` bytes before byte `from` on its line, the quote markers an authored content line can carry.
+fn quote_depth(source: &str, from: usize) -> usize {
+    let head = source.as_bytes().get(..from).unwrap_or_default();
+    let line = head.rsplit(|&b| b == b'\n').next().unwrap_or_default();
+    line.iter().fold(0, |n, &b| n + usize::from(b == b'>'))
+}
+
+/// `line` without up to `depth` leading quote markers, each with the blanks before it and one blank after it.
+fn without_quote_markers(line: &str, depth: usize) -> &str {
+    let mut rest = line;
+    for _ in 0..depth {
+        let Some(after) = rest.trim_start_matches([' ', '\t']).strip_prefix('>') else {
+            break;
+        };
+        rest = after.strip_prefix([' ', '\t']).unwrap_or(after);
+    }
+    rest
 }
 
 /// The references of `group` whose sidecar records their verbatim text, in document order.
