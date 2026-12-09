@@ -51,8 +51,6 @@ struct Tracker {
     fostering: Cell<Option<Id>>,
     /// The current token inserted an element whose place on the stack the mirror could not tell.
     misplaced: Cell<bool>,
-    /// While set, `elem_name` records its node: the current node of the tree builder.
-    probe: Cell<Option<Option<Id>>>,
     /// The context element of a fragment, which stands for the `html` element at the bottom of the stack.
     context: Cell<Option<Id>>,
     /// Formatting elements popped while still listed as active: a reconstructed copy starts at its start tag.
@@ -128,6 +126,9 @@ struct Sink {
     nodes: RefCell<Vec<Node>>,
     template_owners: RefCell<HashMap<Id, Id>>,
     t: Rc<Tracker>,
+    /// While set, `elem_name` records its node (a plain flag: scope walks call `elem_name` per element).
+    probing: Cell<bool>,
+    probed: Cell<Option<Id>>,
 }
 
 #[derive(Debug)]
@@ -153,6 +154,8 @@ impl Sink {
             nodes: RefCell::new(Vec::new()),
             template_owners: RefCell::new(HashMap::new()),
             t,
+            probing: Cell::new(false),
+            probed: Cell::new(None),
         };
         sink.push(Built::Document);
         sink
@@ -172,11 +175,9 @@ impl Sink {
 
     /// C2-M-081: a formatting element the parser makes again for a popped one starts at that one's start tag.
     fn reopen(&self, copy: Id, local: &LocalName) {
-        let Some(prior) = self.t.reconstructable.borrow_mut().take(local) else {
-            return;
-        };
+        let prior = self.t.reconstructable.borrow_mut().take(local);
         let mut nodes = self.nodes.borrow_mut();
-        let Some(start_tag) = nodes.get(prior).and_then(|n| n.span) else {
+        let Some(start_tag) = prior.and_then(|prior| nodes.get(prior)?.span) else {
             return;
         };
         if let Some(n) = nodes.get_mut(copy) {
@@ -329,8 +330,8 @@ impl TreeSink for Sink {
         DOCUMENT
     }
     fn elem_name<'a>(&'a self, target: &'a Id) -> Name {
-        if self.t.probe.get().is_some() {
-            self.t.probe.set(Some(Some(*target)));
+        if self.probing.get() {
+            self.probed.set(Some(*target));
         }
         match self.nodes.borrow().get(*target).map(|n| &n.data) {
             Some(Built::Element { name, .. }) => Name {
@@ -655,7 +656,7 @@ impl Located {
             Some(top) => !rearranged && stack.pop_above(top),
         };
         if !known {
-            stack.replace(self.traced_stack(top));
+            stack.replace(&self.traced_stack(top));
         }
         stack.take_popped()
     }
@@ -672,12 +673,13 @@ impl Located {
 
     fn ends_scope(&self, id: Id) -> bool {
         let sink = &self.tb.sink;
-        match sink.html_local(id) {
-            Some(html) => is_scope_boundary(&html),
-            None => sink
-                .local(id)
-                .is_some_and(|local| is_foreign_scope_boundary(&local)),
-        }
+        sink.html_local(id).map_or_else(
+            || {
+                sink.local(id)
+                    .is_some_and(|l| is_foreign_scope_boundary(&l))
+            },
+            |html| is_scope_boundary(&html),
+        )
     }
 
     /// parse5 never pops `body` and `html` before the end of the input; their end tags end them in place.
@@ -742,10 +744,13 @@ impl Located {
 
     /// The tree builder's current node, read through the one query that hands it to the sink.
     fn current_node(&self) -> Option<Id> {
-        self.t.probe.set(Some(None));
+        let sink = &self.tb.sink;
+        sink.probed.set(None);
+        sink.probing.set(true);
         self.tb
             .adjusted_current_node_present_but_not_in_html_namespace();
-        let node = self.t.probe.take().flatten();
+        sink.probing.set(false);
+        let node = sink.probed.take();
         if node.is_some() && node == self.t.context.get() {
             return self.t.stack.borrow().bottom();
         }
@@ -754,17 +759,9 @@ impl Located {
 
     /// The stack of open elements read whole, for a token that rearranged its middle.
     fn traced_stack(&self, top: Option<Id>) -> Vec<Id> {
-        let Some(top) = top else {
-            return Vec::new();
-        };
         let traced = Traced::default();
         self.tb.trace_handles(&traced);
-        let traced = traced.0.into_inner();
-        let open = traced.get(1..).unwrap_or_default();
-        match open.iter().position(|&id| id == top) {
-            Some(at) => open.get(..=at).unwrap_or_default().to_vec(),
-            None => open.get(..1).unwrap_or_default().to_vec(),
-        }
+        top.map_or_else(Vec::new, |top| traced.open_to(top))
     }
 
     /// C2-M-081, as parse5 locates it: an element popped by its own end tag ends with that tag, one popped by
@@ -869,7 +866,6 @@ fn tracker(input: &str) -> Rc<Tracker> {
         adoption_copies: Cell::new(0),
         fostering: Cell::new(None),
         misplaced: Cell::new(false),
-        probe: Cell::new(None),
         context: Cell::new(None),
         reconstructable: RefCell::new(Reconstructable::default()),
         at_end: Cell::new(false),

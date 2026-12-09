@@ -34,6 +34,21 @@ impl Reconstructable {
 #[derive(Default)]
 pub(crate) struct Traced(pub(crate) RefCell<Vec<Id>>);
 
+impl Traced {
+    /// The stack bottom to `top`: what follows the document handle, up to the current node.
+    pub(crate) fn open_to(self, top: Id) -> Vec<Id> {
+        let mut traced = self.0.into_inner();
+        let end = traced
+            .iter()
+            .skip(1)
+            .position(|&id| id == top)
+            .map_or(2, |at| at + 2);
+        traced.truncate(end);
+        traced.remove(0);
+        traced
+    }
+}
+
 impl Tracer for Traced {
     type Handle = Id;
     fn trace_handle(&self, node: &Id) {
@@ -126,23 +141,31 @@ impl OpenStack {
 
     /// The stack as html5ever holds it, bottom to top. What this token popped is measured against it alone,
     /// since the insertions of the adoption agency do not close the elements above them.
-    pub(crate) fn replace(&mut self, open: Vec<Id>) {
+    pub(crate) fn replace(&mut self, open: &[Id]) {
+        // The bottom of the stack mostly stays as it was; only what follows the first difference moves.
+        let mut kept = 0;
+        let mut at = 0;
+        while let (Some(&item), Some(&same)) = (self.items.get(at), open.get(kept)) {
+            if self.contains(item) {
+                if item != same {
+                    break;
+                }
+                kept += 1;
+            }
+            at += 1;
+        }
         let mut was = std::mem::take(&mut self.popped);
-        was.extend(
-            self.items
-                .iter()
-                .rev()
-                .copied()
-                .filter(|&id| self.contains(id)),
-        );
+        let rest = self.items.split_off(at);
+        was.extend(rest.iter().rev().copied().filter(|&id| self.contains(id)));
         for &id in &was {
             self.set(id, false);
         }
-        for &id in &open {
+        let added = open.get(kept..).unwrap_or_default();
+        for &id in added {
             self.set(id, true);
         }
         self.popped = was.into_iter().filter(|&id| !self.contains(id)).collect();
-        self.items = open;
+        self.items.extend_from_slice(added);
     }
 
     pub(crate) fn bottom(&self) -> Option<Id> {
