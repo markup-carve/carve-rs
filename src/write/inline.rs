@@ -291,12 +291,11 @@ fn nested_pairing_mark(node: V<'_>, mark: char) -> bool {
 
 /// A nested text mark pairs at either edge of its text, or behind a character that is no space and before one.
 fn pairing_text(value: &str, mark: char) -> bool {
-    let last = value.len() - mark.len_utf8();
     value.char_indices().any(|(at, ch)| {
         if ch != mark {
             return false;
         }
-        if at == 0 || at == last {
+        if at == 0 || at + ch.len_utf8() == value.len() {
             return true;
         }
         let before = value[..at].chars().next_back();
