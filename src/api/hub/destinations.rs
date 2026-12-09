@@ -201,3 +201,22 @@ pub(in crate::api) fn directory_markdown_options(input: &str) -> comrak::Options
         markdown_options(input, true)
     }
 }
+
+/// `CommonMark` takes an unescaped parenthesis into a bare destination only as part of a balanced pair.
+pub(in crate::api) fn balanced_parentheses(href: &str) -> bool {
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for b in href.bytes() {
+        match b {
+            _ if escaped => escaped = false,
+            b'\\' => escaped = true,
+            b'(' => depth += 1,
+            b')' => match depth.checked_sub(1) {
+                Some(open) => depth = open,
+                None => return false,
+            },
+            _ => {}
+        }
+    }
+    depth == 0
+}

@@ -34,7 +34,8 @@ impl Keys {
         root: &'a AstNode<'a>,
         gfm: bool,
     ) -> Option<String> {
-        let email = input.contains("\\+") && input.contains('@');
+        // CommonMark has no extended email autolink to read the escaped plus into.
+        let email = gfm && input.contains("\\+") && input.contains('@');
         // carve-js caps quotes in GFM only; CommonMark refuses the deeper tree.
         let deep = gfm && quote_cap::may_reach(input);
         if !email && !deep {
