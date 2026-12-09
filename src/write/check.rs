@@ -225,6 +225,9 @@ pub struct Check<'t> {
     pub stop_node: Option<N<'t>>,
     /// The openers `report_unheld` reported, by node and offset.
     pub unheld: Vec<(N<'t>, usize)>,
+    /// Escapes C2-W-125 rows one and five place in the bare round (carve#7900): a construct reported there keeps
+    /// its kind (C2-W-088).
+    pub bare_rows: HashSet<(usize, usize)>,
     /// Text already scanned for note openers in this comparison: backing slice, end, and retraction count.
     pub(super) note_scan: Option<(usize, usize, usize)>,
 }

@@ -1,11 +1,11 @@
 //! Ordered, parse-free repairs for a missing Stage B inline node (C2-W-125).
 
 use super::{
-    Check, N, Writer, children, closing_mark, escape_after, escape_at, escape_attribute_key,
-    escape_before, escape_before_extension, escape_closer_before_brace, escape_in_content,
-    escape_key_caret, escape_lone_bracket, escape_owner_mark, escape_text_note, id, is_escaped,
-    last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at, write_inlines,
-    written_texts_below,
+    Check, N, RoundKind, Writer, children, closing_mark, escape_after, escape_at,
+    escape_attribute_key, escape_before, escape_before_extension, escape_closer_before_brace,
+    escape_in_content, escape_key_caret, escape_lone_bracket, escape_owner_mark, escape_text_note,
+    id, is_escaped, last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at,
+    write_inlines, written_texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::V;
@@ -202,10 +202,23 @@ impl<'t> Repair<'_, 't> {
         escape_before_extension(self.w, self.check, self.nodes, self.index)
             || escape_closer_before_brace(self.w, self.check, self.nodes, self.index)
             || self.unclosed_brackets()
-            || escape_owner_mark(self.w, self.check, self.node)
+            || self.bare_row(|w, c, node| escape_owner_mark(w, c, node))
             || escape_in_content(self.w, self.check, self.node)
             || escape_lone_bracket(self.w, self.check, self.node)
             || escape_key_caret(self.w, self.check, self.node)
+    }
+
+    /// Records the escape a C2-W-125 row places in the bare round (carve#7900).
+    fn bare_row(&mut self, place: impl FnOnce(&Writer<'t>, &mut Check<'t>, N<'t>) -> bool) -> bool {
+        if !place(self.w, self.check, self.node) {
+            return false;
+        }
+        if self.check.round == RoundKind::Ordinary
+            && let Some(&(node, at)) = self.check.escapes.last()
+        {
+            self.check.bare_rows.insert((id(node), at));
+        }
+        true
     }
 
     fn unclosed_brackets(&mut self) -> bool {
