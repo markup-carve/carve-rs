@@ -264,6 +264,9 @@ struct TreeParser<'s> {
     /// Buffer queue for next events. Events are buffered until no modifications due to future
     /// characters are needed.
     events: Vec<Event<'s>>,
+    /// carve-rs: how far right of a container's later lines its first line starts, for the
+    /// block that line opens.
+    first_line_shift: usize,
 }
 
 impl<'s> TreeParser<'s> {
@@ -279,6 +282,7 @@ impl<'s> TreeParser<'s> {
             open_sections: Vec::new(),
             open: Vec::new(),
             events: Vec::new(),
+            first_line_shift: 0,
         }
     }
 
@@ -362,6 +366,7 @@ impl<'s> TreeParser<'s> {
             lines.iter().map(|sp| &self.src[sp.clone()]),
             list_marker,
             open_list,
+            std::mem::take(&mut self.first_line_shift),
         )
         {
             // carve-rs: a later line of an attribute block stands right of its brace in the source,
@@ -748,6 +753,15 @@ impl<'s> TreeParser<'s> {
         let task_opens_fence = lines
             .first()
             .is_some_and(|line| code_fence_line(&self.src[line.clone()]).is_some());
+        // djot.js measures every line from the same column, but a task's later lines strip less
+        // than its box: blocks its first line opens, at any depth, sit that much further right.
+        let first_line_shift = match k {
+            Kind::ListItem { ty: Task(..), indent, col, strip_fence: None, .. } if !task_opens_fence => {
+                col - indent + outer_width.saturating_sub(indent + 2)
+            }
+            Kind::ListItem { indent, col, .. } => col - indent,
+            _ => 0,
+        };
         // update spans, remove indentation / container prefix
         let mut wrapped_attribute_indent = None;
         let mut nested_note_indent = None;
@@ -882,6 +896,7 @@ impl<'s> TreeParser<'s> {
                     .first()
                     .is_some_and(|line| self.src[line.clone()].trim_matches(is_space).is_empty()),
         );
+        self.first_line_shift = if l == 0 { first_line_shift } else { 0 };
         while l < lines.len() {
             l += self.parse_block(&mut lines[l..], false);
         }
@@ -1185,6 +1200,7 @@ impl<'s> MeteredBlock<'s> {
         mut lines: I,
         list_marker: Option<u8>,
         open_list: Option<ListColumn>,
+        shift: usize,
     ) -> Option<Self> {
         lines.next().map(|l| {
             let IdentifiedBlock { mut kind, mut span } = IdentifiedBlock::new(l);
@@ -1195,6 +1211,7 @@ impl<'s> MeteredBlock<'s> {
             {
                 kind = Kind::ListItem {
                     indent: span.start,
+                    col: 0,
                     ty: ListType::Unordered(marker),
                     last_blankline: false,
                     lazy: Lazy::default(),
@@ -1215,10 +1232,14 @@ impl<'s> MeteredBlock<'s> {
                     lazy.content_col = base + 1;
                 }
             }
-            if let Kind::ListItem { code_fence, strip_fence, ty, list, .. } = &mut kind {
+            if let Kind::ListItem { col, code_fence, strip_fence, ty, list, .. } = &mut kind {
+                *col = span.start + shift;
                 *code_fence = code_fence_opener(&l[span.end.min(l.len())..]);
                 *strip_fence = *code_fence;
                 *list = open_list.filter(|o| o.admits(*ty));
+            }
+            if let Kind::Fenced { indent, .. } = &mut kind {
+                *indent += shift;
             }
             let rest = lines.clone();
             let mut line_count = 1 + lines.take_while(|l| kind.continues(l)).count();
@@ -1289,6 +1310,9 @@ enum Kind<'s> {
     },
     ListItem {
         indent: usize,
+        /// carve-rs: the column of the marker in the item's later lines, which a task's first line
+        /// places right of where they start; a later line stays in the item only right of it.
+        col: usize,
         ty: ListType,
         last_blankline: bool,
         lazy: Lazy,
@@ -1624,6 +1648,7 @@ impl<'s> IdentifiedBlock<'s> {
                             (
                                 Kind::ListItem {
                                     indent,
+                                    col: 0,
                                     ty: Task(b as u8),
                                     last_blankline: false,
                                     lazy: Lazy::default(),
@@ -1637,6 +1662,7 @@ impl<'s> IdentifiedBlock<'s> {
                             (
                                 Kind::ListItem {
                                     indent,
+                                    col: 0,
                                     ty: Unordered(b as u8),
                                     last_blankline: false,
                                     lazy: Lazy::default(),
@@ -1652,6 +1678,7 @@ impl<'s> IdentifiedBlock<'s> {
             ':' if chars.clone().next().is_none_or(is_space) => Some((
                 Kind::ListItem {
                     indent,
+                    col: 0,
                     ty: Description,
                     last_blankline: false,
                     lazy: Lazy::default(),
@@ -1694,6 +1721,7 @@ impl<'s> IdentifiedBlock<'s> {
                 (
                     Kind::ListItem {
                         indent,
+                        col: 0,
                         ty: Ordered(num, style),
                         last_blankline: false,
                         lazy: Lazy::default(),
@@ -1895,6 +1923,7 @@ impl<'s> Kind<'s> {
                 .is_empty(),
             Self::ListItem {
                 indent,
+                col,
                 ty,
                 last_blankline,
                 lazy,
@@ -1906,9 +1935,10 @@ impl<'s> Kind<'s> {
                 let whitespace = line.len() - line_t.len();
                 let next = IdentifiedBlock::new(line).kind;
                 let list_holds = list.is_none_or(|l| l.holds(line, whitespace, &next));
+                let right_of_marker = whitespace > *col;
                 if let Some((marker, width)) = *code_fence {
                     let inside = list_holds
-                        && (whitespace > *indent || matches!(next, Self::Atom(Blankline)));
+                        && (right_of_marker || matches!(next, Self::Atom(Blankline)));
                     if !inside {
                         return false;
                     }
@@ -1940,7 +1970,7 @@ impl<'s> Kind<'s> {
                     lazy.step(line);
                 }
                 *last_blankline = matches!(next, Self::Atom(Blankline));
-                let inside = *last_blankline || (whitespace > *indent && list_holds) || para;
+                let inside = *last_blankline || (right_of_marker && list_holds) || para;
                 // Only a line the lazy reader opens a fence on opens one: a fence line in the
                 // paragraph is text, and a nested fence's closer opens nothing (carve-rs#5673).
                 if inside {
