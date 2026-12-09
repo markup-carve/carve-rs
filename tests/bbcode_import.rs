@@ -386,3 +386,35 @@ fn out_of_range_list_start_stays_ordered() {
         );
     }
 }
+
+#[test]
+fn table_without_cells_makes_no_table() {
+    for (input, source) in [
+        ("[table][/table]", "\n"),
+        ("[table][tr][/tr][/table]", "\n"),
+        ("[table][tr][/tr][tr][/tr][/table]", "\n"),
+        ("[quote][table][/table][/quote]", ">\n"),
+        ("[list][*][table][tr][/tr][/table][/list]", "- %%\n"),
+        ("[table][tr][td][table][/table][/td][/tr][/table]", "| |\n"),
+        ("[table]x[tr][/tr][/table]", "x\n"),
+    ] {
+        let imported = import(input);
+        let tree = api::encode_tree(&imported.tree);
+        assert!(
+            !tree.contains("\"type\":\"table\",\"children\":[]"),
+            "{input}: {tree}"
+        );
+        assert_eq!(imported.source, source, "{input}");
+        assert!(
+            imported.diagnostics.is_empty(),
+            "{input}: {:?}",
+            imported.diagnostics
+        );
+    }
+}
+
+#[test]
+fn empty_row_beside_a_cell_row_stays() {
+    let imported = import("[table][tr][/tr][tr][td]a[/td][/tr][/table]");
+    assert_eq!(imported.source, "||\n| a |\n");
+}
