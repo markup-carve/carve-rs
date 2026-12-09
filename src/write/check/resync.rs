@@ -232,27 +232,9 @@ pub(super) fn resync_next_line<'t>(
     while i < es.len() && !is_break(es.get(i).copied()) {
         i += 1;
     }
-    let mut j = at.j;
-    // Text values may contain line endings that the reader turns into breaks.
-    // Those breaks precede the expected sibling break used as the anchor.
-    let embedded_breaks: usize = es
-        .get(at.i..i.min(es.len()))
-        .unwrap_or_default()
-        .iter()
-        .filter(|node| kind(**node) == NodeKind::Text)
-        .map(|node| text(*node).bytes().filter(|byte| *byte == b'\n').count())
-        .sum();
-    for skipped in 0..=embedded_breaks {
-        while j < as_.len() && !is_break(as_.get(j)) {
-            j += 1;
-        }
-        if j == as_.len() {
-            return false;
-        }
-        if skipped < embedded_breaks {
-            j += 1;
-        }
-    }
+    let Some(j) = actual_break_after(es, as_, at, i) else {
+        return false;
+    };
     let (Some(&expected), Some(actual)) = (es.get(i), as_.get(j)) else {
         return false;
     };
@@ -265,17 +247,7 @@ pub(super) fn resync_next_line<'t>(
         return false;
     }
     if c.changes() == 0 {
-        let mut actual_at = at.j;
-        for &node in es.get(at.i..i).unwrap_or_default() {
-            if let Some(found) = (actual_at..j).find(|&candidate| {
-                as_.get(candidate)
-                    .is_some_and(|a| super::super::writer_equal(w, node, a))
-            }) {
-                actual_at = found + 1;
-            } else {
-                c.losses.push((node, None));
-            }
-        }
+        record_skipped_losses(w, c, es.get(at.i..i).unwrap_or_default(), as_, at.j, j);
     }
     // The aligned break can still have fields that the source lost.
     at.i = i;
@@ -283,6 +255,52 @@ pub(super) fn resync_next_line<'t>(
     at.vi = 0;
     at.aj = 0;
     true
+}
+
+/// The actual break that pairs with the expected break at `i`. Text values may contain line endings that the
+/// reader turns into breaks; those breaks precede the anchor.
+fn actual_break_after(es: &[N<'_>], as_: Arr<'_>, at: &Cursor, i: usize) -> Option<usize> {
+    let embedded_breaks: usize = es
+        .get(at.i..i.min(es.len()))
+        .unwrap_or_default()
+        .iter()
+        .filter(|node| kind(**node) == NodeKind::Text)
+        .map(|node| text(*node).bytes().filter(|byte| *byte == b'\n').count())
+        .sum();
+    let mut j = at.j;
+    for skipped in 0..=embedded_breaks {
+        while j < as_.len() && !is_break(as_.get(j)) {
+            j += 1;
+        }
+        if j == as_.len() {
+            return None;
+        }
+        if skipped < embedded_breaks {
+            j += 1;
+        }
+    }
+    Some(j)
+}
+
+fn record_skipped_losses<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    skipped: &[N<'t>],
+    as_: Arr<'_>,
+    from: usize,
+    to: usize,
+) {
+    let mut actual_at = from;
+    for &node in skipped {
+        if let Some(found) = (actual_at..to).find(|&candidate| {
+            as_.get(candidate)
+                .is_some_and(|a| super::super::writer_equal(w, node, a))
+        }) {
+            actual_at = found + 1;
+        } else {
+            c.losses.push((node, None));
+        }
+    }
 }
 
 pub(super) fn compare_inlines<'t>(
