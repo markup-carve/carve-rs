@@ -242,7 +242,7 @@ pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside:
         || nested_combined_run(node, mark)
         || braced_by_content(node, mark)
         || parent_mark_at_edge(node, flags, mark)
-        || (kinds_below(w, node) != 0 && nested_pairing_mark(node, mark));
+        || nested_pairing_mark(node, mark);
     if anyway {
         w.braced_anyway.insert(id(node));
         return true;
@@ -274,11 +274,35 @@ fn parent_mark_at_edge(node: V<'_>, flags: u32, mark: char) -> bool {
     edge(c.first(), false) && edge(c.last(), true)
 }
 
-/// A nested child can expose a pairing mark to its parent's bare closer.
+/// A delimiter in the text of any nested span, as a deletion, can pair with this pair's bare closer.
 fn nested_pairing_mark(node: V<'_>, mark: char) -> bool {
-    children(node).iter().any(|child| {
-        matches!(kind(child), NodeKind::Emphasis | NodeKind::Strong)
-            && nested_closing_mark(children(child), mark)
+    let mut pending: Vec<V<'_>> = children(node)
+        .iter()
+        .filter(|child| kind(*child) != NodeKind::Text)
+        .collect();
+    while let Some(child) = pending.pop() {
+        if kind(child) == NodeKind::Text && pairing_text(text(child), mark) {
+            return true;
+        }
+        pending.extend(children(child).iter());
+    }
+    false
+}
+
+/// A nested text mark pairs at either edge of its text, or behind a character that is no space and before one.
+fn pairing_text(value: &str, mark: char) -> bool {
+    let last = value.len() - mark.len_utf8();
+    value.char_indices().any(|(at, ch)| {
+        if ch != mark {
+            return false;
+        }
+        if at == 0 || at == last {
+            return true;
+        }
+        let before = value[..at].chars().next_back();
+        let after = value[at + 1..].chars().next();
+        before.is_some_and(|c| !crate::chars::is_flank_space(c))
+            && after.is_some_and(crate::chars::is_flank_space)
     })
 }
 
@@ -317,28 +341,6 @@ fn lone_nested_mark(node: V<'_>, mark: char) -> bool {
 /// C2-W-069: the node's own mark needs a braced form only where a text child can pair with it.
 pub fn braced_by_content(node: V<'_>, mark: char) -> bool {
     edge_space(node) || holds_pairing_mark(children(node), mark)
-}
-
-/// A nested pair's content can reach the outer closer when that nested pair itself needs braces.
-fn nested_closing_mark(nodes: Arr<'_>, mark: char) -> bool {
-    nodes.iter().any(|n| match kind(n) {
-        NodeKind::Text => text(n).char_indices().any(|(at, ch)| {
-            if ch != mark {
-                return false;
-            }
-            let value = text(n);
-            let before = value.get(..at).and_then(|part| part.chars().next_back());
-            let after = value
-                .get(at + ch.len_utf8()..)
-                .and_then(|part| part.chars().next());
-            before.is_none()
-                || after.is_none()
-                || before.is_some_and(|c| !crate::chars::is_flank_space(c))
-                    && after.is_some_and(crate::chars::is_flank_space)
-        }),
-        NodeKind::Emphasis | NodeKind::Strong => nested_closing_mark(children(n), mark),
-        _ => false,
-    })
 }
 
 fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
