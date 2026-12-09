@@ -18,6 +18,7 @@ mod djot_empty_reference_image_5153;
 mod djot_empty_term_7156;
 mod djot_encoded_destinations_7126;
 mod djot_fence_attributes_7127;
+mod djot_fence_in_item_paragraph_5673;
 mod djot_footnote_attributes_7561;
 mod djot_footnotes_heading_7549;
 mod djot_formatted_collapsed_shadow_7298;
