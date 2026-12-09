@@ -4,9 +4,11 @@ use super::{Built, ImportOptions, Imported, LossOptions, RunExtras, run};
 use crate::api::{Entry, Error, ImportFormat, ImportInputReason};
 use crate::import::Edges;
 use containers::{is_digits, list, list_start, table};
+use options::{check_options, strip_html_provenance};
 use std::collections::HashMap;
 
 mod containers;
+mod options;
 mod quote;
 
 const MAX_BYTES: usize = 262_144;
@@ -695,27 +697,6 @@ fn quote(tag: &Tag, out: &mut String) {
     }
 }
 
-/// The options a `BBCode` import refuses before it reads the input (C2-H-204, C2-T-076).
-fn check_options(opts: &ImportOptions, limits: &LossOptions) -> Result<(), Error> {
-    super::super::options::check_loss_codes(&limits.allow_losses)?;
-    if opts.raw_html {
-        return Err(Error::option("rawHtml", "HTML only"));
-    }
-    if opts.adapter != super::ImportAdapter::Generic {
-        return Err(Error::option("adapter", "HTML only"));
-    }
-    if opts.list_table {
-        return Err(Error::option("listTable", "HTML only"));
-    }
-    if opts.math {
-        return Err(Error::option("math", "Markdown or GFM only"));
-    }
-    if !opts.labels.is_empty() {
-        return Err(Error::option("labels", "HTML only"));
-    }
-    Ok(())
-}
-
 pub(super) fn import(
     host: &super::super::Carve,
     input: &str,
@@ -796,36 +777,4 @@ pub(super) fn import(
         Vec::new(),
         false,
     )
-}
-
-fn strip_html_provenance(value: &mut crate::import::value::Value) -> bool {
-    use crate::import::value::Value;
-    match value {
-        Value::Array(items) => {
-            let mut styled = false;
-            for item in items {
-                styled |= strip_html_provenance(item);
-            }
-            styled
-        }
-        Value::Object(object) => {
-            let mut styled = false;
-            // BBCode has no loose list: 0.1 wrote every list tight (carve-js `finishBbcode`).
-            if object.get("type").and_then(Value::as_str) == Some("list") {
-                object.insert("spacing".into(), "tight".into());
-            }
-            if let Some(data) = object.get_mut("data").and_then(Value::as_object_mut) {
-                data.remove("carve.source");
-                styled = data.contains_key("carve.style");
-                if data.len() == 0 {
-                    object.remove("data");
-                }
-            }
-            for child in object.values_mut() {
-                styled |= strip_html_provenance(child);
-            }
-            styled
-        }
-        _ => false,
-    }
 }
