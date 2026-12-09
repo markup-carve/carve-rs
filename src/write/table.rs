@@ -326,6 +326,30 @@ fn cell_content<'t>(w: &mut Writer<'t>, cell: N<'t>, flags: u32) -> String {
     }
 }
 
+/// C2-I-102: a hard break that ends the cell is its backslash before the closing pad; its line ending is no line of
+/// the cell, which would put a continuation row where the record has none (C2-W-067). A cell holding only a hard
+/// break has no first line to break from, so it is written joined.
+fn terminal_break(cell: N<'_>, content: String) -> String {
+    let Some(block) = children(cell).first() else {
+        return content;
+    };
+    let nodes = children(block);
+    if nodes
+        .last()
+        .is_none_or(|last| kind(last) != NodeKind::HardBreak)
+        || !content.ends_with("\\\n")
+    {
+        return content;
+    }
+    if nodes.len() == 1 {
+        return "\\ ".into();
+    }
+    let mut content = content;
+    content.pop();
+    content.push(' ');
+    content
+}
+
 fn cell_marks(w: &mut Writer<'_>, cell: V<'_>) -> String {
     let horizontal = match s(cell, "align") {
         Some("left") => "<",
@@ -452,26 +476,7 @@ fn written_cell<'t>(
             places: Vec::new(),
         };
     }
-    let content = cell_content(w, cell, flags);
-    // A wrap at the first inline node and a terminal hard break supply two
-    // line endings, but only the first is a continuation boundary. Move the
-    // content into the first slot and leave the final continuation empty.
-    let content = if content.starts_with('\n')
-        && content.ends_with("\\\n")
-        && children(cell)
-            .first()
-            .and_then(|block| children(block).last())
-            .is_some_and(|last| kind(last) == NodeKind::HardBreak)
-        && w.fact(cell)
-            .and_then(|f| f.wraps.as_ref())
-            .is_some_and(|wraps| wraps.first().is_some_and(|wrap| wrap.offset == 0))
-    {
-        // The fallback join would have supplied this space after the break;
-        // keep it when the fragments now fit their recorded positions.
-        format!("{} \n", &content[1..content.len() - 1])
-    } else {
-        content
-    };
+    let content = terminal_break(cell, cell_content(w, cell, flags));
     if !content.contains('\n') {
         return WrittenCell {
             prefix: cell_prefix(w, cell, bare),

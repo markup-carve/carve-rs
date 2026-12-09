@@ -2273,10 +2273,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         }
         // C2-L-021: a fragment of a continuation row starts at this node.
         if wraps_at(w, node, flags) {
-            if out.len() > base && out.ends_with(' ') {
-                out.pop();
-            }
-            out.push('\n');
+            fragment_start(out, base);
             line_start = true;
             last = Some('\n');
         }
@@ -2288,12 +2285,33 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         place_escapes(w, nodes, at, end, flags, after_bang, line_start);
         let start = out.len();
         inline_part_into(w, nodes, (at, end), flags, (line_start, last), out);
+        after_line_end(out, start, flags, last);
         let part = out.get(start..).unwrap_or("");
         if let Some(c) = part.chars().last() {
             last = Some(c);
         }
         line_start = last == Some('\n') || (line_start && part.is_empty());
         at = end;
+    }
+}
+
+/// C2-L-021: the joining space before a fragment is the line break; a hard break before it already ended the line.
+fn fragment_start(out: &mut String, base: usize) {
+    if out.len() > base && out.ends_with(' ') {
+        out.pop();
+    }
+    if out.len() == base || !out.ends_with('\n') {
+        out.push('\n');
+    }
+}
+
+/// The same for a wrap inside a text node: in a cell its line break follows the line ending of a hard break.
+fn after_line_end(out: &mut String, start: usize, flags: u32, last: Option<char>) {
+    if flags & IN_CELL != 0
+        && last == Some('\n')
+        && out.get(start..).is_some_and(|p| p.starts_with('\n'))
+    {
+        out.remove(start);
     }
 }
 
