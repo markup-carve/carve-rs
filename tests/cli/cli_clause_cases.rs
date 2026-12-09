@@ -124,7 +124,13 @@ fn diagnostic(line: &str) -> Option<Value> {
         return None;
     }
     let mut fields = head.rsplitn(3, ':');
-    let mut d = serde_json::json!({"severity": severity, "code": code});
+    // C2-T-019: an entry with `includedBy` ends its line with ` (included from SITES)`.
+    let included_from = line
+        .strip_suffix(')')
+        .and_then(|l| l.rsplit_once(" (included from "))
+        .map_or(Value::Null, |(_, sites)| sites.into());
+    let mut d =
+        serde_json::json!({"severity": severity, "code": code, "includedFrom": included_from});
     match (fields.next(), fields.next(), fields.next()) {
         (Some(column), Some(line), Some(file)) if column.parse::<u64>().is_ok() => {
             d["file"] = file.into();

@@ -71,11 +71,38 @@ pub(super) fn map_written<'t>(
                 out.held.insert((t, start));
                 if depth < MAP_DEPTH && is_inline_parent(n) {
                     let kids = refs(children(n));
+                    let flags = pair_flags(n, flags);
                     map_written(w, n, &kids, content, (start, end), (flags, depth + 1), out);
                 }
             }
         }
     }
+}
+
+/// C2-W-069, C2-W-070: an emphasis or strong inside a pair of its kind is braced, so its content is written with
+/// that pair's flags.
+fn pair_flags(n: N<'_>, flags: u32) -> u32 {
+    use super::super::inline::{AT_PAIRED_END, IN_EMPHASIS, IN_STRONG};
+    match kind(n) {
+        NodeKind::Emphasis => (flags & !AT_PAIRED_END) | IN_EMPHASIS | AT_PAIRED_END,
+        NodeKind::Strong => (flags & !AT_PAIRED_END) | IN_STRONG | AT_PAIRED_END,
+        _ => flags,
+    }
+}
+
+/// C2-B-024: the line comments that end a line of a line block are written as lazy lines below its content.
+fn written_children(e: N<'_>) -> Vec<N<'_>> {
+    let mut kids = refs(children(e));
+    if kind(e) == NodeKind::Line {
+        while kids.len() > 1
+            && kids.last().is_some_and(|n| {
+                kind(*n) == NodeKind::Comment && super::super::node::s(*n, "form") == Some("line")
+            })
+        {
+            kids.pop();
+        }
+    }
+    kids
 }
 
 /// The byte of the value of `t` that its spelling holds at content offset `at`, where it is one; a backslash the
@@ -101,12 +128,12 @@ pub(super) fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     let (Some(source), Some((start, _))) = (c.source.clone(), span(a)) else {
         return;
     };
-    let content = super::super::inline::write_content(w, &refs(children(e)), c.flags);
+    let kids = written_children(e);
+    let content = super::super::inline::write_content(w, &kids, c.flags);
     let Some(lines) = content_lines(&source, start, &content) else {
         return;
     };
     let mut map = WrittenMap::default();
-    let kids = refs(children(e));
     map_written(
         w,
         e,
@@ -122,8 +149,10 @@ pub(super) fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         pending.extend(children(node).iter().collect::<Vec<_>>().into_iter().rev());
         if let Some((x, offset)) = unheld_opener(&map, &lines, &content, node, 0)
             && !reads_into_closer(x.owner, x.node, offset)
-            && escape_at(w, c, x.node, offset)
+            && (escape_at(w, c, x.node, offset) || c.bare_rows.contains(&(id(x.node), offset)))
         {
+            // C2-W-088: another case backslash does not cancel a reported kind.
+            c.closers.remove(&(id(x.node), offset));
             c.constructs.push((x.node, offset));
             c.unheld.push((x.node, offset));
         }
