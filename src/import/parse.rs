@@ -637,9 +637,12 @@ impl Located {
                 && is_formatting_element(&local)
             {
                 self.tb.sink.reopen(copy, &local);
+                if !t.stack.borrow().contains(copy) {
+                    // Popped again by the same token: the adoption agency of `<nobr>`.
+                    self.end_popped(copy, own, &[]);
+                }
             }
         }
-        // Keep the buffer: a token mostly creates nothing or one element.
         created.clear();
         *t.created.borrow_mut() = created;
     }
@@ -673,13 +676,12 @@ impl Located {
 
     fn ends_scope(&self, id: Id) -> bool {
         let sink = &self.tb.sink;
-        sink.html_local(id).map_or_else(
-            || {
-                sink.local(id)
-                    .is_some_and(|l| is_foreign_scope_boundary(&l))
-            },
-            |html| is_scope_boundary(&html),
-        )
+        match sink.html_local(id) {
+            Some(html) => is_scope_boundary(&html),
+            None => sink
+                .local(id)
+                .is_some_and(|l| is_foreign_scope_boundary(&l)),
+        }
     }
 
     /// parse5 never pops `body` and `html` before the end of the input; their end tags end them in place.

@@ -66,6 +66,7 @@ fn siblings_of_the_reproductions() {
             vec![(15, 29)],
         ),
         ("<html><body onclick=x>a</body></body>", vec![(6, 37)]),
+        ("<li><nobr onclick=x><li><nobr>", vec![(4, 20), (4, 24)]),
         (
             "<html onclick=x><frameset></html><frame></frameset>",
             vec![(0, 51)],
