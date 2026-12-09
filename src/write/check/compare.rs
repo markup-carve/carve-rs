@@ -100,7 +100,7 @@ fn resume_behind<'t>(
 ) -> bool {
     if !resync(w, c, es, as_, at)
         && !step_over_lost_text(es, as_, at)
-        && (c.round != RoundKind::KindRescue || !resync_rescue_line(es, as_, at))
+        && (c.round != RoundKind::KindRescue || !resync_rescue_line(w, c.flags, es, as_, at))
         && !resync_next_line(w, c, es, as_, at)
     {
         return false;

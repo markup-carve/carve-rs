@@ -26,6 +26,10 @@ fn a_closer_behind_an_escaped_run_on_a_later_line_stays_bare() {
             "> \\[q\\]\n> \\[q][spoiler]text here[x y\\]b\\[b]a\n> \\[tr]p\\[x y][url=x\n> ]a\n> [/img]p\n",
             "> \\[q]\n> \\[q]\\[spoiler]text here\\[x y]b\\[b]a\n> \\[tr]p\\[x y]\\[url=x\n> ]a\n> \\[/img]p\n",
         ),
+        (
+            "[a][x\ny] \\[i]\\[img=a\nb]p.png\\[/img]\n\\[spoiler]\\[b]\\[/tr]\n\n[x y]: /u\n",
+            "[a][x\ny] \\[i]\\[img=a\nb]p.png\\[/img]\n\\[spoiler]\\[b]\\[/tr]\n\n[x y]: /u\n",
+        ),
     ];
     for (source, expected) in cases {
         let result = Carve::new()

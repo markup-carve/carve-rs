@@ -1,7 +1,8 @@
 //! Comment closer repairs and the resync of a comparison after a mismatch.
 
+use super::super::inline::raw_reference;
 use super::super::node::{
-    N, children, id, is_break, newlines, s, same_type, source_newlines, span, text,
+    N, children, has, id, is_break, newlines, s, same_type, source_newlines, span, text,
 };
 use super::super::state::Writer;
 use super::{
@@ -183,7 +184,13 @@ pub(super) fn step_over_lost_text(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) -
 
 /// C2-W-088, a round of the kind rescue: the comparison goes on behind the first break of the run at whose line the
 /// parse holds a break of the run too, so that both start the same line again (carve#7899).
-pub(super) fn resync_rescue_line(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) -> bool {
+pub(super) fn resync_rescue_line(
+    w: &Writer<'_>,
+    flags: u32,
+    es: &[N<'_>],
+    as_: Arr<'_>,
+    at: &mut Cursor,
+) -> bool {
     let next_expected = |from: usize| {
         (from..es.len())
             .find(|&k| is_break(es.get(k).copied()))
@@ -196,9 +203,9 @@ pub(super) fn resync_rescue_line(es: &[N<'_>], as_: Arr<'_>, at: &mut Cursor) ->
     };
     let (mut i, mut j) = (next_expected(at.i), next_actual(at.j));
     while let (Some(&expected), Some(actual)) = (es.get(i), as_.get(j)) {
-        let written = at
-            .expected_lines
-            .before(i, |k| es.get(k).copied(), newlines);
+        let written =
+            at.expected_lines
+                .before(i, |k| es.get(k).copied(), |n| written_newlines(w, flags, n));
         let parsed = at.actual_lines.before(j, |k| as_.get(k), source_newlines);
         if written == parsed && same_type(expected, actual) {
             at.i = i + 1;
@@ -239,10 +246,11 @@ pub(super) fn resync_next_line<'t>(
     // paragraph on different lines, and a supplied tree has no positions. A parsed node counts the lines it spans,
     // so a line ending held in a reference key counts too (carve-rs#5727).
     if !same_type(expected, actual)
-        || at
-            .expected_lines
-            .before(i, |k| es.get(k).copied(), newlines)
-            != at.actual_lines.before(j, |k| as_.get(k), source_newlines)
+        || at.expected_lines.before(
+            i,
+            |k| es.get(k).copied(),
+            |n| written_newlines(w, c.flags, n),
+        ) != at.actual_lines.before(j, |k| as_.get(k), source_newlines)
     {
         return false;
     }
@@ -255,6 +263,27 @@ pub(super) fn resync_next_line<'t>(
     at.vi = 0;
     at.aj = 0;
     true
+}
+
+/// The line endings the writer spells for the tree node `n`: also those of a reference it writes verbatim, whose
+/// key can cross a line (C2-W-075), as the parse of the written text counts them with `source_newlines`.
+fn written_newlines(w: &Writer<'_>, flags: u32, n: V<'_>) -> usize {
+    match kind(n) {
+        NodeKind::Link | NodeKind::Image => raw_reference(w, n, flags).map_or_else(
+            || {
+                children(n)
+                    .iter()
+                    .map(|c| written_newlines(w, flags, c))
+                    .sum()
+            },
+            |raw| raw.bytes().filter(|&b| b == b'\n').count(),
+        ),
+        _ if has(n, "children") => children(n)
+            .iter()
+            .map(|c| written_newlines(w, flags, c))
+            .sum(),
+        _ => newlines(n),
+    }
 }
 
 /// The actual break that pairs with the expected break at `i`. Text values may contain line endings that the

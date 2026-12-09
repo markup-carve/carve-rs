@@ -36,13 +36,13 @@ impl LineCount {
         &mut self,
         at: usize,
         node: impl Fn(usize) -> Option<V<'v>>,
-        count: fn(V<'v>) -> usize,
+        count: impl Fn(V<'v>) -> usize,
     ) -> usize {
         if at < self.upto {
             *self = Self::default();
         }
         while self.upto < at {
-            self.lines += node(self.upto).map_or(0, count);
+            self.lines += node(self.upto).map_or(0, &count);
             self.upto += 1;
         }
         self.lines
