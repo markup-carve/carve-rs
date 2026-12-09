@@ -745,11 +745,11 @@ impl<'s> TreeParser<'s> {
                 Kind::Paragraph | Kind::Atom(Blankline)
             )
         });
-        // Also a fence behind a nested marker on the first line (`- [ ] : ```).
+        // Also a fence behind a nested list or note marker on the first line (`- [ ] : ```).
         let task_opens_fence = lines.first().is_some_and(|line| {
             let mut lazy = Lazy::default();
             lazy.step(&self.src[line.clone()]);
-            lazy.fence.is_some()
+            lazy.fence.is_some_and(|f| f.path.quotes == 0)
         });
         // update spans, remove indentation / container prefix
         let mut wrapped_attribute_indent = None;

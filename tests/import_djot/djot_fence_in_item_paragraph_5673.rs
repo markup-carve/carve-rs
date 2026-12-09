@@ -86,3 +86,19 @@ fn a_second_nested_fence_stays_in_its_container() {
         "- [ ] :: %%\n      : ```\n        ```\n\n        ```\n        ```\n\n  p\n  lazy\n"
     );
 }
+
+#[test]
+fn a_quoted_first_fence_keeps_a_later_description_fence_body() {
+    for (input, expected) in [
+        (
+            "- [ ] > ```\n  > ```\n  : ```\n    code\n",
+            "- [ ] > ```\n  > ```\n\n  :: %%\n  : ```\n    code\n    ```\n",
+        ),
+        (
+            "- [ ] > ```\n      > ```\n  : ```\n      code\n",
+            "- [ ] > ```\n  > ```\n\n  :: %%\n  : ```\n      code\n    ```\n",
+        ),
+    ] {
+        assert_eq!(source(input), expected, "{input:?}");
+    }
+}
