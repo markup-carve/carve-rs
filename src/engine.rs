@@ -219,6 +219,15 @@ pub fn render_tree_with_diagnostics(
     })
 }
 
+/// A supplied tree with its snippet uses expanded (C2-N-091): the view a
+/// two-tree comparison reads, as a render would show it (C2-H-219).
+pub(crate) fn expanded_owned(tree: &ast::owned::Document, opts: &Options) -> ast::owned::Document {
+    let arena = Arena::new();
+    let mut doc = tree.in_arena(&arena);
+    let _snippets = expand_tree(&mut doc, opts, &arena, &mut Vec::new());
+    doc.owned_in(&arena)
+}
+
 /// The resolved view as an owned tree, for the document transforms: its
 /// snippet uses expanded (C2-N-091), with the findings of the expansion and
 /// the positions of its definitions.

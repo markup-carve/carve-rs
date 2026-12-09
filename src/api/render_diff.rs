@@ -55,9 +55,9 @@ impl Carve {
         after: &Tree,
         opts: &Options,
     ) -> Result<String, Error> {
-        let old = super::deep_json(&super::encode_tree(before))
+        let old = super::deep_json(&super::encode_tree(&expanded(before, opts)?))
             .map_err(|e| Error::option("before", e.to_string()))?;
-        let next = super::deep_json(&super::encode_tree(after))
+        let next = super::deep_json(&super::encode_tree(&expanded(after, opts)?))
             .map_err(|e| Error::option("after", e.to_string()))?;
         if equal(&old, &next) {
             return self.render_tree(after, opts);
@@ -79,6 +79,14 @@ impl Carve {
             .join("\n");
         Ok(reconcile_live(&html, &self.render_tree(after, opts)?))
     }
+}
+
+/// The tree a render shows: its snippet uses expanded, as in carve-js `resolveDiffView`.
+fn expanded(tree: &Tree, opts: &Options) -> Result<Tree, Error> {
+    Tree::from_owned(
+        crate::expanded_owned(tree.document(), opts),
+        tree.top.clone(),
+    )
 }
 
 fn children(node: &Value) -> &[Value] {
@@ -886,11 +894,15 @@ impl Diff<'_> {
         if kind(b) == "definition_list" {
             return self.definition_list(a, b);
         }
-        Ok(format!(
-            "{}\n{}",
+        // A definition renders nothing in place, so its change writes nothing.
+        Ok([
             block_marker(Kind::Old, &self.fragment(self.old, a, true)?),
-            block_marker(Kind::New, &after)
-        ))
+            block_marker(Kind::New, &after),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n"))
     }
 
     fn paired_text_block(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
@@ -1114,6 +1126,10 @@ impl Diff<'_> {
 
     fn table(&self, a: &Value, b: &Value) -> Result<String, Error> {
         let mut html = self.fragment(self.next, b, false)?;
+        // A profile that writes no table leaves no row slots to mark.
+        if !html.contains("<table") {
+            return self.caption_diff(&html, a, b);
+        }
         for (name, tag) in [
             ("table_head", "thead"),
             ("table_body", "tbody"),
@@ -1137,7 +1153,7 @@ impl Diff<'_> {
             let re = regex::Regex::new(&format!(r"(?s)  <{tag}[^>]*>.*?  </{tag}>"))
                 .expect("fixed group regex");
             if re.is_match(&html) {
-                html = re.replace(&html, group.as_str()).into_owned();
+                html = re.replace(&html, regex::NoExpand(&group)).into_owned();
             } else {
                 let anchor = if tag == "thead" {
                     ["  <tbody", "  <tfoot"]
