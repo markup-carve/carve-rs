@@ -69,9 +69,6 @@
           "ticket-carve-7872",
           "ticket-carve-7872-words",
           "ticket-carve-7876-strong-closer",
-          "ticket-carve-7876-emphasis-strong",
-          "ticket-carve-7876-emphasis-strong-lines",
-          "ticket-carve-7876-content-brace",
           "ticket-carve-7876-strong-slash",
           "ticket-carve-7876-brace-strong"
         ]
@@ -678,12 +675,13 @@
             "ticket-carve-7876-brace-strong"
           ],
           "tickets": [
-            "markup-carve/carve#7876"
+            "markup-carve/carve#7876",
+            "markup-carve/carve#7900"
           ],
           "fails": {
             "js": 8,
             "php": 5,
-            "rs": 6
+            "rs": 3
           }
         }
       ],
@@ -729,7 +727,6 @@
           "test-bbcode-0c9e55b7f4",
           "test-bbcode-1cddcb5f2d",
           "test-bbcode-6b8d9fae5b",
-          "test-bbcode-92383c6739",
           "test-bbcode-ad97b70dc2",
           "test-bbcode-d593880366",
           "test-bbcode-d74b7e1cff",
@@ -937,7 +934,6 @@
           "test-djot-59c2a4e6bb",
           "test-djot-6051412bab",
           "test-djot-a38e6e53f5",
-          "test-djot-c657e33c3c",
           "test-djot-ccdc08f776",
           "test-djot-ffd3c002e7",
           "ticket-carve-7508",
@@ -1023,6 +1019,37 @@
             "js": 0,
             "php": 0,
             "rs": 1
+          }
+        },
+        {
+          "id": "djot-blank-code-line",
+          "summary": "Djot whitespace-only code lines in a container keep their spaces past the fence column",
+          "cases": [
+            "ticket-carve-7835",
+            "ticket-carve-7835-quote"
+          ],
+          "tickets": [
+            "markup-carve/carve#7835"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 0
+          }
+        },
+        {
+          "id": "djot-fence-in-item-paragraph",
+          "summary": "A Djot fence line that goes on in a list item paragraph is paragraph text",
+          "cases": [
+            "ticket-carve-rs-5673"
+          ],
+          "tickets": [
+            "markup-carve/carve-rs#5673"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 0
           }
         },
         {
@@ -1769,7 +1796,7 @@
           "fails": {
             "js": 0,
             "php": 0,
-            "rs": 1
+            "rs": 0
           }
         },
         {
@@ -2291,11 +2318,9 @@
           "test-gfm-a33ffae3bf",
           "test-gfm-ae7fd75711",
           "test-gfm-b3b3811d5e",
-          "test-gfm-be97e5eac7",
           "test-gfm-c26c5ac9bc",
           "test-gfm-c2ea74687d",
           "test-gfm-c5325d1c32",
-          "test-gfm-c960172cc6",
           "test-gfm-ca056edbe9",
           "test-gfm-d254599206",
           "test-gfm-d2d2c96def",
@@ -2651,7 +2676,7 @@
           "fails": {
             "js": 0,
             "php": 3,
-            "rs": 2
+            "rs": 0
           }
         },
         {

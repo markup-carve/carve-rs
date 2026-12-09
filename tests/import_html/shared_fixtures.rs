@@ -315,10 +315,7 @@ fn shared_html_import_cases() {
 const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("test-bbcode-ad97b70dc2", "carve#7833"),
     ("test-djot-a38e6e53f5", "carve#7930"),
-    ("test-djot-c657e33c3c", "carve#7914"),
     ("test-djot-ffd3c002e7", "carve#7930"),
-    ("test-gfm-be97e5eac7", "carve#7933"),
-    ("test-gfm-c960172cc6", "carve#7933"),
     ("ticket-carve-7833-hr-in-strong", "carve#7833"),
     ("ticket-carve-7833-inline-inside-flattened", "carve#7833"),
     ("ticket-carve-7833-link-host", "carve#7833"),
@@ -347,6 +344,18 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ),
 ];
 
+/// Cases the pin brings that carve-rs does not pass yet, held with the ticket that owns them. A held case that passes
+/// fails the run.
+const BBCODE_HELD_AHEAD_OF_FIX: &[(&str, &str)] = &[
+    ("ticket-carve-7853-code-in-header-cell", "carve-rs#5708"),
+    ("ticket-carve-7853-hr-in-cell", "carve-rs#5708"),
+    ("ticket-carve-7853-inline-cell-control", "carve-rs#5708"),
+    ("ticket-carve-7853-list-in-cell", "carve-rs#5708"),
+    ("ticket-carve-7853-quote-in-cell", "carve-rs#5708"),
+    ("ticket-carve-7853-strict-allowed", "carve-rs#5708"),
+    ("ticket-carve-7853-text-around-block", "carve-rs#5708"),
+];
+
 fn run_shared_import_cases() {
     let manifest: Manifest = fixture("manifest.json");
     let all_held: BTreeSet<&str> = manifest
@@ -373,6 +382,12 @@ fn run_shared_import_cases() {
                     .iter()
                     .any(|(retired, _)| retired == id)
             })
+            .chain(
+                BBCODE_HELD_AHEAD_OF_FIX
+                    .iter()
+                    .filter(|_| name == "bbcode")
+                    .map(|(id, _)| *id),
+            )
             .collect();
         let mut gate = Gate::by_id(&format!("shared {name} import"), &held);
         let mut seen = BTreeSet::new();
