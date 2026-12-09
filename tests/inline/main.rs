@@ -27,4 +27,5 @@ mod settled_note_text_5704;
 #[path = "../support/inline.rs"]
 mod support;
 mod swallowed_closed_note_5716;
+mod text_note_depth_5720;
 mod wiki_targets_4832;

@@ -31,6 +31,8 @@ pub(super) struct PassNotes {
     /// A note left open while a caret pair inside it opened. Retry it with
     /// those pairs ordinary before deciding it is text.
     pub(super) caret_unclosed: Vec<(usize, usize)>,
+    /// A note left open with no caret pair inside that opened.
+    pub(super) unclosed: Vec<(usize, usize)>,
     /// Starts of demoting notes that did not close.
     pub(super) failed: Vec<usize>,
     /// `(start, end)` of notes that closed with no caret pair inside.
@@ -68,6 +70,12 @@ impl Notes {
         }
         if first {
             changed |= self.retry_unclosed(pass.caret_unclosed);
+            // Once a caret pair was read in a note, every note the first pass
+            // left open is retried: one that stays open is text and keeps
+            // its depth (C2-I-118).
+            if self.narrowed {
+                changed |= self.retry_unclosed(pass.unclosed);
+            }
         }
         for start in pass.failed {
             if let Some(end) = self.demote.remove(&start) {

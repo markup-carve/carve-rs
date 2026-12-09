@@ -959,7 +959,8 @@ impl<'a> Scanner<'_, '_, 'a> {
                 self.own.add(at);
             }
         }
-        if open >= self.env.depth_cap {
+        // A settled note keeps the depth entry it took when it was pushed.
+        if open >= self.env.depth_cap && kind != BKind::TextNote {
             self.flush();
             self.text_from = Some(v0);
             self.i = v1;
@@ -1273,10 +1274,13 @@ impl<'a> Scanner<'_, '_, 'a> {
             self.own.unclosed(&mut self.pass_notes.failed);
         }
         for top in self.brackets.drain(..) {
-            if top.kind == BKind::Footnote && self.carets > top.carets && !top.demotes {
-                self.pass_notes
-                    .caret_unclosed
-                    .push((top.start, self.t.len()));
+            if top.kind == BKind::Footnote && !top.demotes {
+                let open = (top.start, self.t.len());
+                if self.carets > top.carets {
+                    self.pass_notes.caret_unclosed.push(open);
+                } else {
+                    self.pass_notes.unclosed.push(open);
+                }
             }
             if top.demotes {
                 self.pass_notes.failed.push(top.start);
