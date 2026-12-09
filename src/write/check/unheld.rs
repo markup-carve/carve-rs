@@ -35,37 +35,10 @@ pub(super) struct WrittenMap<'t> {
 /// Nesting past this depth is not mapped.
 pub(super) const MAP_DEPTH: usize = 64;
 
-/// Maps `nodes` and their descendants. Each node is written once: a level takes its spelling from the write of the
-/// level above (carve-rs#5718: rewriting each subtree per level cost nesting depth times its size).
-pub(super) fn map_written<'t>(
-    w: &mut Writer<'t>,
-    owner: N<'t>,
-    nodes: &[N<'t>],
-    content: &str,
-    range: (usize, usize),
-    at_level: (u32, usize),
-    out: &mut WrittenMap<'t>,
-) {
-    let outer = w.inline_spellings.replace(HashMap::new());
-    let outer_ids = std::mem::replace(&mut w.spelling_ids, visited_ids(nodes, at_level.1));
-    map_level(w, owner, nodes, content, range, at_level, out);
-    w.inline_spellings = outer;
-    w.spelling_ids = outer_ids;
-}
-
-/// The nodes a map from `depth` visits: only their spellings are recorded, so the record holds at most
-/// `MAP_DEPTH` copies of the paragraph.
-fn visited_ids(nodes: &[N<'_>], depth: usize) -> HashSet<usize> {
-    let mut ids = HashSet::new();
-    let mut pending: Vec<(N<'_>, usize)> = nodes.iter().map(|&n| (n, depth)).collect();
-    while let Some((n, at)) = pending.pop() {
-        ids.insert(id(n));
-        if at < MAP_DEPTH && is_inline_parent(n) {
-            pending.extend(children(n).iter().map(|kid| (kid, at + 1)));
-        }
-    }
-    ids
-}
+mod spellings;
+#[cfg(test)]
+pub(super) use spellings::map_written;
+use spellings::{end_spellings, find_spelled, record_spellings};
 
 fn map_level<'t>(
     w: &mut Writer<'t>,
@@ -90,11 +63,7 @@ fn map_level<'t>(
         if spelled.is_empty() {
             continue;
         }
-        let Some(start) = content
-            .get(at..to)
-            .and_then(|rest| rest.find(spelled.as_str()))
-            .map(|p| p + at)
-        else {
+        let Some(start) = find_spelled(content, (at, to), &spelled) else {
             return;
         };
         let end = start + spelled.len();
@@ -170,20 +139,26 @@ pub(super) fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         return;
     };
     let kids = written_children(e);
+    // The write of the content records the spellings the map takes, so no node is written twice.
+    let saved = record_spellings(w, &kids, 0);
     let content = super::super::inline::write_content(w, &kids, c.flags);
-    let Some(lines) = content_lines(&source, start, &content) else {
+    let lines = content_lines(&source, start, &content);
+    let mut map = WrittenMap::default();
+    if lines.is_some() {
+        map_level(
+            w,
+            e,
+            &kids,
+            &content,
+            (0, content.len()),
+            (c.flags, 0),
+            &mut map,
+        );
+    }
+    end_spellings(w, saved);
+    let Some(lines) = lines else {
         return;
     };
-    let mut map = WrittenMap::default();
-    map_written(
-        w,
-        e,
-        &kids,
-        &content,
-        (0, content.len()),
-        (c.flags, 0),
-        &mut map,
-    );
     let mut pending: Vec<V<'_>> = children(a).iter().collect();
     pending.reverse();
     while let Some(node) = pending.pop() {
