@@ -32,12 +32,17 @@ pub(super) struct LineCount {
 }
 
 impl LineCount {
-    pub(super) fn before<'v>(&mut self, at: usize, node: impl Fn(usize) -> Option<V<'v>>) -> usize {
+    pub(super) fn before<'v>(
+        &mut self,
+        at: usize,
+        node: impl Fn(usize) -> Option<V<'v>>,
+        mut count: impl FnMut(V<'v>) -> usize,
+    ) -> usize {
         if at < self.upto {
             *self = Self::default();
         }
         while self.upto < at {
-            self.lines += node(self.upto).map_or(0, super::super::node::newlines);
+            self.lines += node(self.upto).map_or(0, &mut count);
             self.upto += 1;
         }
         self.lines
