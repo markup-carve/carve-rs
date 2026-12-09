@@ -373,7 +373,7 @@ mod arena {
                 }
                 // A node with slots binds as the owned tree does; its own
                 // level is bound above, so `bind` finds nothing on it again.
-                let mut one = vec![node.owned()];
+                let mut one = vec![node.owned_in(arena)];
                 super::bind_tree(&mut one, depth);
                 if let Some(bound) = one.first() {
                     *node = bound.in_arena(arena);

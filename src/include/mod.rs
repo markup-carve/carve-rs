@@ -452,7 +452,7 @@ fn count(nodes: &[Node<'_>], out: &mut Vec<&'static str>) {
     }
 }
 
-/// C2-N-019 for an owned include built from the arena, which keeps no file:
+/// C2-N-019 for an owned include built from the arena, whose parsed nodes carry no file:
 /// its expanded children carry its `file`. Converted bottom-up, so a nested
 /// include has already stamped its own file and only unset ones are filled.
 pub(crate) fn stamped_include(

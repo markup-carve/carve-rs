@@ -103,7 +103,8 @@ pub mod ast {
     pub mod arena {
         pub use crate::ast::generated::*;
         pub use crate::ast::{
-            Attrs, ExtensionPayload, ExtensionSlot, ExtensionSource, Marker, Pos, SlotMut, Task,
+            Attrs, ExtensionPayload, ExtensionSlot, ExtensionSource, FileRef, Marker, Pos, SlotMut,
+            Task,
         };
     }
 }

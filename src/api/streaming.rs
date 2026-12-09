@@ -187,7 +187,7 @@ impl StreamingSession {
         let mut borrowed = tail.in_arena(&arena);
         crate::resolve::resolve(&mut borrowed, &self.options, &arena);
         let tree = Tree::parsed(
-            borrowed.owned(),
+            borrowed.owned_in(&arena),
             None,
             None,
             std::collections::HashMap::new(),

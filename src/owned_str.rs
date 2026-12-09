@@ -58,6 +58,7 @@ impl Str {
 pub(crate) struct Texts<'s> {
     text: &'s str,
     buf: Option<Arc<str>>,
+    arena: Option<&'s crate::Arena>,
 }
 
 impl<'s> Texts<'s> {
@@ -65,13 +66,28 @@ impl<'s> Texts<'s> {
     pub(crate) const NONE: Texts<'static> = Texts {
         text: "",
         buf: None,
+        arena: None,
     };
+
+    /// No shared text; positions read their file back from `arena`.
+    pub(crate) fn of_arena(arena: &'s crate::Arena) -> Self {
+        Self {
+            arena: Some(arena),
+            ..Self::NONE
+        }
+    }
+
+    /// The owned copy of the arena position `p`.
+    pub(crate) fn pos(&self, p: &crate::ast::Pos) -> crate::ast::owned::Pos {
+        p.owned_in(self.arena)
+    }
 
     /// Strings that borrow `text` share one copy of it.
     pub(crate) fn of(text: &'s str) -> Self {
         Self {
             text,
             buf: (!text.is_empty()).then(|| Arc::from(text)),
+            arena: None,
         }
     }
 

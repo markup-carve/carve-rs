@@ -213,6 +213,7 @@ impl<'e, 'a> Content<'e, 'a> {
             end_column: Pos::at(b.1),
             start_offset: Pos::at(self.src.original_offset(a.2)),
             end_offset: Pos::at(self.src.original_offset(b.2)),
+            file: None,
         }
     }
 
