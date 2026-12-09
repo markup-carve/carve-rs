@@ -751,6 +751,13 @@ impl<'s> TreeParser<'s> {
         // update spans, remove indentation / container prefix
         let mut wrapped_attribute_indent = None;
         let mut nested_note_indent = None;
+        let mut fence_cap = FenceCap::new(lines.first().map(|first| {
+            let text = &self.src[first.clone()];
+            let lead = text.len() - text.trim_start_matches(is_space).len();
+            let indent = if let Kind::ListItem { indent, .. } = k { *indent } else { 0 };
+            let column = indent + outer_len + (first.start + lead).saturating_sub(span_start.end);
+            (text, column)
+        }));
         lines.iter_mut().enumerate().skip(1).for_each(|(index, sp)| {
             let src = &self.src[sp.clone()];
             let src_t = src.trim_matches(is_space);
@@ -815,6 +822,11 @@ impl<'s> TreeParser<'s> {
                 Kind::Definition { .. } => whitespace.min(nested_note_indent.unwrap_or(outer_width)),
                 Kind::Fenced { indent, .. } => whitespace.min(*indent),
                 _ => panic!("non-container {k:?}"),
+            };
+            let skip = if matches!(k, Kind::ListItem { .. }) {
+                skip.min(fence_cap.step(src, whitespace, outer_width))
+            } else {
+                skip
             };
             let len = self.src.as_bytes()[sp.clone()]
                 .iter()
@@ -2001,6 +2013,10 @@ fn column(src: &str, at: usize) -> usize {
 
 /// A Djot code fence in a list item's content, including its marker width.
 fn code_fence_line(line: &str) -> Option<(u8, usize, bool)> {
+    let text = line.trim_start_matches(|c: char| is_space(c) && c != '\n');
+    if !(text.starts_with("```") || text.starts_with("~~~")) {
+        return None;
+    }
     match IdentifiedBlock::new(line).kind {
         Kind::Fenced {
             kind: FenceKind::CodeBlock(marker),
@@ -2024,6 +2040,73 @@ fn step_strip_fence(fence: &mut Option<(u8, usize)>, line: &str) {
         Some(_) => None,
         None => code_fence_opener(line),
     };
+}
+
+/// The code fence open in a list item. djot.js strips code lines only up to the fence's own
+/// column, so a fence opened left of the content column caps what the item may strip. A fence
+/// inside a nested list item closes with that item, at a line not indented past its marker.
+struct FenceCap {
+    open: Option<OpenFence>,
+    nested_marker: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct OpenFence {
+    marker: u8,
+    width: usize,
+    cap: usize,
+    nested: bool,
+}
+
+impl FenceCap {
+    /// Starts with what the marker line opens: a fence, or a nested item at `column`.
+    fn new(first: Option<(&str, usize)>) -> Self {
+        let open = first.and_then(|(line, _)| code_fence_opener(line)).map(|(marker, width)| {
+            OpenFence {
+                marker,
+                width,
+                cap: usize::MAX,
+                nested: false,
+            }
+        });
+        let nested_marker = first.and_then(|(line, column)| {
+            matches!(IdentifiedBlock::new(line).kind, Kind::ListItem { .. }).then_some(column)
+        });
+        Self { open, nested_marker }
+    }
+
+    /// The most the item may strip from `line`, given its leading `whitespace`.
+    fn step(&mut self, line: &str, whitespace: usize, content_width: usize) -> usize {
+        let blank = line.trim_matches(is_space).is_empty();
+        if self.nested_marker.is_some_and(|marker| !blank && whitespace <= marker) {
+            self.nested_marker = None;
+            if self.open.is_some_and(|fence| fence.nested) {
+                self.open = None;
+            }
+        }
+        if let Some(fence) = self.open {
+            if code_fence_line(line).is_some_and(|(ch, len, empty)| {
+                ch == fence.marker && len >= fence.width && empty
+            }) {
+                self.open = None;
+            }
+            return fence.cap;
+        }
+        if self.nested_marker.is_none()
+            && whitespace >= content_width
+            && matches!(IdentifiedBlock::new(line).kind, Kind::ListItem { .. })
+        {
+            self.nested_marker = Some(whitespace);
+        } else if let Some((marker, width)) = code_fence_opener(line) {
+            self.open = Some(OpenFence {
+                marker,
+                width,
+                cap: if whitespace < content_width { whitespace } else { usize::MAX },
+                nested: self.nested_marker.is_some(),
+            });
+        }
+        usize::MAX
+    }
 }
 
 fn code_fence_opener(line: &str) -> Option<(u8, usize)> {
