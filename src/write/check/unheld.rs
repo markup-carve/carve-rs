@@ -91,7 +91,7 @@ fn pair_flags(n: N<'_>, flags: u32) -> u32 {
 }
 
 /// C2-B-024: the line comments that end a line of a line block are written as lazy lines below its content.
-fn written_children<'t>(e: N<'t>) -> Vec<N<'t>> {
+fn written_children(e: N<'_>) -> Vec<N<'_>> {
     let mut kids = refs(children(e));
     if kind(e) == NodeKind::Line {
         while kids.len() > 1
