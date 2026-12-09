@@ -122,6 +122,8 @@ struct Scanner<'r, 'e, 'a> {
     probes_open: usize,
     /// Text notes a closing bracket ended; each keeps its depth (C2-I-118).
     text_notes_gone: usize,
+    /// Text notes on `brackets`.
+    text_notes_open: usize,
     own: OwnReads,
     i: usize,
 }
@@ -224,6 +226,7 @@ fn scan_pass<'a>(
         pass_notes: PassNotes::default(),
         probes_open: 0,
         text_notes_gone: 0,
+        text_notes_open: 0,
         own: OwnReads::default(),
         i: 0,
     };
@@ -973,6 +976,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
         self.demoting_open += usize::from(demotes);
         self.probes_open += usize::from(probes.is_some());
+        self.text_notes_open += usize::from(kind == BKind::TextNote);
         self.brackets.push(Bracket {
             tok,
             kind,
@@ -989,6 +993,11 @@ impl<'a> Scanner<'_, '_, 'a> {
     }
 
     fn close_bracket(&mut self) -> bool {
+        // A `]` that closes no bracket leaves the text notes and their
+        // bounds on the stack, as in carve-js.
+        if self.brackets.len() == self.text_notes_open {
+            return false;
+        }
         self.end_text_notes();
         let Some(top) = self.brackets.pop() else {
             return false;
@@ -1083,6 +1092,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             self.last_star = self.last_star.or(note.last_star);
             self.last_slash = self.last_slash.or(note.last_slash);
             self.text_notes_gone += 1;
+            self.text_notes_open -= 1;
         }
     }
 
