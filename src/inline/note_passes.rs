@@ -19,6 +19,8 @@ pub(super) struct Notes {
     /// Notes that closed with no caret pair inside, and their end. Swallowed
     /// by a demoting note, each is read on its own (`OwnReads`).
     pub(super) closed: AddrMap<usize, usize>,
+    /// The first pass has been taken.
+    pub(super) narrowed: bool,
 }
 
 /// What one pass read of the notes.
@@ -45,7 +47,10 @@ impl Notes {
                 changed = true;
             }
         }
-        for (start, end) in pass.caret_unclosed {
+        // Only a note the first pass left open is retried; one a later pass
+        // leaves open stays text, as carve-js reads it.
+        let first = !std::mem::replace(&mut self.narrowed, true);
+        for (start, end) in pass.caret_unclosed.into_iter().filter(|_| first) {
             if !self.demote.contains_key(&start)
                 && !self.tie.contains_key(&start)
                 && !self.settled.contains(&start)
