@@ -27,6 +27,14 @@ fn display_math_dedents_only_after_its_container_prefix() {
     assert_eq!(gfm("  $$\n    x\n  $$\n"), "$$`  x`\n");
 }
 
+/// carve-rs#5614: a list indent that ends inside a tab leaves the rest of the tab as spaces.
+#[test]
+fn a_tab_on_a_partial_list_continuation_expands_to_its_columns() {
+    assert_eq!(gfm("-  $$\n  \ta\n   $$\n"), "- $$` a`\n");
+    assert_eq!(gfm("- $$\n \ta\n  $$\n"), "- $$`  a`\n");
+    assert_eq!(gfm("1. $$\n\ta\n   $$\n"), ". $$` a`\n");
+}
+
 #[test]
 fn reads_the_ticket_reproduction_as_0_1_did() {
     let input = "costs $5 and $6 today\n\ninline $$a+b$$ here\n\ngitlab $`x`$ form\n";
