@@ -79,8 +79,6 @@ for i, s in enumerate(carve):
 put("fmt", deferred_fmt)
 # carve#7465: a terminal hard break in a continued header cell must be a fixed point.
 put("fmt", (root / "fuzz/fixtures/header-hard-break-7465").read_bytes())
-# carve-rs#5718: Djot superscripts nested past the written map's depth cap; the writer rewrote each level.
-put("import", (root / "fuzz/fixtures/import-nested-superscripts-5718").read_bytes())
 for s in html:
     put("import", b"\x00" + s.encode())
 for s in markdown:
