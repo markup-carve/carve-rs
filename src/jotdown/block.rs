@@ -1311,9 +1311,8 @@ struct Lazy {
     attributes: bool,
     /// An attribute block still unfinished at the end of the line.
     unfinished_attributes: bool,
-    /// A code fence a line opened, its lines no paragraph text: marker, width, and for a fence
-    /// behind list or note markers the innermost marker's column, which a line must pass to stay in.
-    fence: Option<(u8, usize, Option<usize>)>,
+    /// A code fence a line opened; its lines are no paragraph text.
+    fence: Option<LazyFence>,
 }
 
 impl Lazy {
@@ -1326,16 +1325,15 @@ impl Lazy {
 
     /// `base` is the column of `content` in the line the container measures.
     fn step_at(&mut self, mut content: &str, base: usize) {
-        if let Some((marker, width, col)) = self.fence {
-            let indent = base + content.len() - content.trim_start_matches([' ', '\t']).len();
-            let left = col.is_some_and(|c| indent <= c && !content.trim_matches(is_space).is_empty());
-            if !left {
-                if code_fence_line(content).is_some_and(|(ch, len, empty)| ch == marker && len >= width && empty) {
+        if let Some(fence) = self.fence {
+            match fence.read(content, base) {
+                FenceLine::Inside => return,
+                FenceLine::Closes => {
                     self.fence = None;
+                    return;
                 }
-                return;
+                FenceLine::Leaves => self.fence = None,
             }
-            self.fence = None;
         }
         let len = content.len();
         let mut depth = 0;
@@ -1371,9 +1369,12 @@ impl Lazy {
         self.para = matches!(kind, Kind::Paragraph).then_some((depth, quotes, col));
         self.heading = matches!(kind, Kind::Heading { .. });
         if let Kind::Fenced { kind: FenceKind::CodeBlock(marker), fence_length, .. } = kind {
-            // Behind quotes the line must repeat the markers instead; only list and note columns count.
-            let col = (depth > 0 && quotes == 0).then_some(col);
-            self.fence = Some((marker, fence_length, col));
+            self.fence = Some(LazyFence {
+                marker,
+                width: fence_length,
+                col: (depth > 0 && quotes == 0).then_some(col),
+                quotes: quotes.count_ones(),
+            });
         }
     }
 
@@ -1397,6 +1398,44 @@ impl Lazy {
 
     fn allows(self) -> bool {
         (self.para.is_some() || self.heading) && !self.attributes
+    }
+}
+
+/// carve-rs: a code fence the lazy reader saw open, so its lines are no paragraph text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LazyFence {
+    marker: u8,
+    width: usize,
+    /// Behind list or note markers only: the innermost marker's column, which a line passes to stay in.
+    col: Option<usize>,
+    /// The quote markers in front of the fence, which each of its lines repeats.
+    quotes: u32,
+}
+
+enum FenceLine {
+    Inside,
+    Closes,
+    Leaves,
+}
+
+impl LazyFence {
+    /// How a line at column `base` stands to the fence.
+    fn read(&self, content: &str, base: usize) -> FenceLine {
+        let text = content.trim_start_matches([' ', '\t']);
+        let indent = base + content.len() - text.len();
+        if self.col.is_some_and(|c| indent <= c && !text.trim_matches(is_space).is_empty()) {
+            return FenceLine::Leaves;
+        }
+        let mut rest = content;
+        for _ in 0..self.quotes {
+            match rest.trim_start_matches([' ', '\t']).strip_prefix('>') {
+                Some(after) => rest = after,
+                None => return FenceLine::Leaves,
+            }
+        }
+        let closes = code_fence_line(rest)
+            .is_some_and(|(ch, len, empty)| ch == self.marker && len >= self.width && empty);
+        if closes { FenceLine::Closes } else { FenceLine::Inside }
     }
 }
 

@@ -48,3 +48,13 @@ fn a_fence_line_that_leaves_the_nested_item_opens_a_fence_in_the_outer_item() {
         "- [ ] :: %%\n      : ```\n        code\n        ```\n\n  ```\n  p\n  ```\n\nlazy\n"
     );
 }
+
+#[test]
+fn a_lazy_line_after_a_quoted_fence_stays_in_the_item() {
+    let input = "- > ```\n  > code\n  > ```\n  after\nlazy\n";
+    assert!(
+        source(input).ends_with("  after\n  lazy\n"),
+        "{:?}",
+        source(input)
+    );
+}
