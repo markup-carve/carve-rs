@@ -6,6 +6,30 @@ use html5ever::LocalName;
 use html5ever::tree_builder::Tracer;
 use std::cell::RefCell;
 
+/// Formatting elements popped while still listed as active: a copy the parser makes again starts at the start tag
+/// of the one it copies.
+#[derive(Default)]
+pub(crate) struct Reconstructable(Vec<(Id, LocalName)>);
+
+impl Reconstructable {
+    pub(crate) fn take(&mut self, local: &LocalName) -> Option<Id> {
+        let at = self.0.iter().rposition(|(_, name)| name == local)?;
+        Some(self.0.remove(at).0)
+    }
+
+    /// `active` is a located element popped by another token than its own tags. Closing a cell, or another
+    /// marker by its own end tag, clears the formatting elements opened inside it.
+    pub(crate) fn popped(&mut self, id: Id, html: LocalName, active: bool, own_end: bool) {
+        if is_formatting_marker(&html)
+            && (matches!(html.as_ref(), "td" | "th" | "caption") || own_end)
+        {
+            self.0.retain(|&(listed, _)| listed < id);
+        } else if active && is_formatting_element(&html) {
+            self.0.push((id, html));
+        }
+    }
+}
+
 /// The handles html5ever traces: the document, then its stack bottom to top, then the active formatting elements.
 #[derive(Default)]
 pub(crate) struct Traced(pub(crate) RefCell<Vec<Id>>);
@@ -69,6 +93,20 @@ impl OpenStack {
                 break;
             }
             self.remove(last);
+        }
+        true
+    }
+
+    /// Pops down to `floor` or to an element `keep` accepts. False when `floor` is not on the stack.
+    pub(crate) fn pop_to(&mut self, floor: Id, keep: impl Fn(Id) -> bool) -> bool {
+        if !self.contains(floor) {
+            return false;
+        }
+        while let Some(top) = self.top() {
+            if top == floor || keep(top) {
+                break;
+            }
+            self.remove(top);
         }
         true
     }
@@ -182,7 +220,7 @@ pub(crate) fn is_void(local: &LocalName) -> bool {
     )
 }
 
-pub(crate) fn is_formatting_marker(local: &LocalName) -> bool {
+fn is_formatting_marker(local: &LocalName) -> bool {
     matches!(
         local.as_ref(),
         "applet" | "marquee" | "object" | "template" | "caption" | "td" | "th"
@@ -206,4 +244,8 @@ pub(crate) fn is_formatting_element(local: &LocalName) -> bool {
             | "tt"
             | "u"
     )
+}
+
+pub(crate) fn is_table_part(local: &LocalName) -> bool {
+    matches!(local.as_ref(), "tbody" | "thead" | "tfoot" | "tr")
 }

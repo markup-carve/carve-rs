@@ -7,8 +7,8 @@
 use super::dom::{Dom, Id, Kind, NodeData};
 use super::literal::{literal_piece_at, literal_piece_len, one_character_reference_prefix};
 use super::open_stack::{
-    OpenStack, Traced, is_foreign_scope_boundary, is_formatting_element, is_formatting_marker,
-    is_scope_boundary, is_void,
+    OpenStack, Reconstructable, Traced, is_foreign_scope_boundary, is_formatting_element,
+    is_scope_boundary, is_table_part, is_void,
 };
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
@@ -47,16 +47,16 @@ struct Tracker {
     created: RefCell<Vec<Id>>,
     /// How many of `created` the adoption agency made for an `<a>` or `<nobr>` start tag.
     adoption_copies: Cell<usize>,
-    /// The tree builder is inserting through foster parenting, not into the current node.
-    fostering: Cell<bool>,
-    /// The current token fostered an element, so the stack below it is not known from its parent.
-    fostered: Cell<bool>,
+    /// The table the tree builder is foster parenting for, instead of inserting into the current node.
+    fostering: Cell<Option<Id>>,
+    /// The current token inserted an element whose place on the stack the mirror could not tell.
+    misplaced: Cell<bool>,
     /// While set, `elem_name` records its node: the current node of the tree builder.
     probe: Cell<Option<Option<Id>>>,
     /// The context element of a fragment, which stands for the `html` element at the bottom of the stack.
     context: Cell<Option<Id>>,
     /// Formatting elements popped while still listed as active: a reconstructed copy starts at its start tag.
-    reconstructable: RefCell<Vec<(Id, LocalName)>>,
+    reconstructable: RefCell<Reconstructable>,
     /// The tree builder pops what is still open at the end of the input.
     at_end: Cell<bool>,
     input: Rc<str>,
@@ -172,12 +172,8 @@ impl Sink {
 
     /// C2-M-081: a formatting element the parser makes again for a popped one starts at that one's start tag.
     fn reopen(&self, copy: Id, local: &LocalName) {
-        let prior = {
-            let mut listed = self.t.reconstructable.borrow_mut();
-            let Some(at) = listed.iter().rposition(|(_, name)| name == local) else {
-                return;
-            };
-            listed.remove(at).0
+        let Some(prior) = self.t.reconstructable.borrow_mut().take(local) else {
+            return;
         };
         let mut nodes = self.nodes.borrow_mut();
         let Some(start_tag) = nodes.get(prior).and_then(|n| n.span) else {
@@ -208,13 +204,21 @@ impl Sink {
         if !self.t.created.borrow().contains(&child) || self.t.stack.borrow().contains(child) {
             return;
         }
+        let mut stack = self.t.stack.borrow_mut();
+        // Foster parenting happens while the current node is the table or a section or row above it.
+        if let Some(table) = self.t.fostering.get() {
+            let placed = stack.pop_to(table, |id| {
+                self.html_local(id).is_some_and(|l| is_table_part(&l))
+            });
+            self.t.misplaced.set(self.t.misplaced.get() || !placed);
+            stack.push_into(None, child);
+            return;
+        }
         let parent = parent.map(|p| self.template_owners.borrow().get(&p).copied().unwrap_or(p));
-        let fostered = self.t.fostering.get() || parent.is_none();
-        self.t.fostered.set(self.t.fostered.get() || fostered);
         self.t
-            .stack
-            .borrow_mut()
-            .push_into(parent.filter(|_| !fostered), child);
+            .misplaced
+            .set(self.t.misplaced.get() || parent.is_none());
+        stack.push_into(parent, child);
     }
 
     fn set_span(&self, id: Id, span: (usize, usize)) {
@@ -387,13 +391,13 @@ impl TreeSink for Sink {
             .borrow()
             .get(*element)
             .is_some_and(|n| n.parent.is_some());
-        self.t.fostering.set(true);
+        self.t.fostering.set(Some(*element));
         if has_parent {
             self.append_before_sibling(element, child);
         } else {
             self.append(prev_element, child);
         }
-        self.t.fostering.set(false);
+        self.t.fostering.set(None);
     }
     fn append_doctype_to_document(
         &self,
@@ -608,7 +612,7 @@ impl Located {
                 .borrow()
                 .as_ref()
                 .is_some_and(is_formatting_element);
-        let rearranged = t.fostered.replace(false)
+        let rearranged = t.misplaced.replace(false)
             || adoption_copies > 0
             || (formatting_end && !created.is_empty());
         let popped = self.update_stack(rearranged);
@@ -777,7 +781,11 @@ impl Located {
         }
         drop(nodes);
         if let Some(html) = sink.html_local(id) {
-            self.note_reconstructable(id, html, located, by_name);
+            let own_end = matches!(self.t.current.get(), Current::End(..)) && by_name;
+            self.t
+                .reconstructable
+                .borrow_mut()
+                .popped(id, html, located && !by_name, own_end);
         }
     }
 
@@ -802,20 +810,6 @@ impl Located {
             | Current::Other(s, _)
             | Current::Chars(s, _) => Some(s),
             Current::None => Some(self.t.input.len()),
-        }
-    }
-
-    /// A formatting element popped by another token stays active and may be made again; closing a cell, or a
-    /// marker by its own end tag, clears the ones opened inside it.
-    fn note_reconstructable(&self, id: Id, html: LocalName, located: bool, by_name: bool) {
-        let mut listed = self.t.reconstructable.borrow_mut();
-        let own_end = matches!(self.t.current.get(), Current::End(..)) && by_name;
-        if is_formatting_marker(&html)
-            && (matches!(html.as_ref(), "td" | "th" | "caption") || own_end)
-        {
-            listed.retain(|&(listed_id, _)| listed_id < id);
-        } else if located && !by_name && is_formatting_element(&html) {
-            listed.push((id, html));
         }
     }
 
@@ -867,11 +861,11 @@ fn tracker(input: &str) -> Rc<Tracker> {
         stack: RefCell::new(OpenStack::default()),
         created: RefCell::new(Vec::new()),
         adoption_copies: Cell::new(0),
-        fostering: Cell::new(false),
-        fostered: Cell::new(false),
+        fostering: Cell::new(None),
+        misplaced: Cell::new(false),
         probe: Cell::new(None),
         context: Cell::new(None),
-        reconstructable: RefCell::new(Vec::new()),
+        reconstructable: RefCell::new(Reconstructable::default()),
         at_end: Cell::new(false),
         input: Rc::from(input),
     })
