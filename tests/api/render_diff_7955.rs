@@ -36,9 +36,9 @@ fn a_task_item_keeps_the_label_of_its_authored_blocks() {
             .map(|rest| rest.split('"').next().unwrap().to_string())
             .collect::<Vec<_>>()
     };
-    // The deleted item keeps the label of the before tree.
-    assert_eq!(labels(&html), ["one two", "one three"]);
-    assert_eq!(labels(&html).last(), labels(&rendered).last());
+    // carve#7954: the item is compared block by block, under the after tree's label.
+    assert_eq!(labels(&html), ["one three"]);
+    assert_eq!(labels(&html), labels(&rendered));
 }
 
 #[test]
