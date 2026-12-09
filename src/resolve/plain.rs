@@ -117,7 +117,8 @@ pub fn text_of_with_style(nodes: &[Node], quotes: Option<&QuoteGlyphs>, smart: b
 
 /// The text a resolved cross-reference writes inside degraded text (C2-H-096), unescaped.
 pub trait XrefText {
-    fn resolved_text(&self, x: &crate::ast::Xref, href: &str, out: &mut String);
+    /// Writes the text of the resolved cross-reference `n`, whose payload is `x`.
+    fn resolved_text(&self, n: &Node, x: &crate::ast::Xref, href: &str, out: &mut String);
 }
 
 /// C2-H-165: block degradation keeps an image's fallback spelling and a cross-reference's target text (C2-H-096);
@@ -179,7 +180,7 @@ fn node_text(
         }
         Node::Xref(x) => {
             if let Some(xrefs) = degraded {
-                xref_text(x, xrefs, out);
+                xref_text(n, x, xrefs, out);
             }
         }
         Node::FootnoteRef(_)
@@ -197,9 +198,9 @@ fn node_text(
 }
 
 /// An unresolved cross-reference keeps its spelling; a resolved one writes its target's text.
-pub fn xref_text(x: &crate::ast::Xref, xrefs: &dyn XrefText, out: &mut String) {
+pub fn xref_text(n: &Node, x: &crate::ast::Xref, xrefs: &dyn XrefText, out: &mut String) {
     if let Some(href) = x.href {
-        xrefs.resolved_text(x, href, out);
+        xrefs.resolved_text(n, x, href, out);
     } else {
         out.push_str("</#");
         out.push_str(x.key);
