@@ -1056,7 +1056,11 @@ fn definition_value(key: String, rest: &str, following: &[&str]) -> Option<(Defi
         let end = rest
             .find(|c: char| c.is_ascii_whitespace())
             .unwrap_or(rest.len());
-        rest.split_at(end)
+        let (href, tail) = rest.split_at(end);
+        if !super::hub::balanced_parentheses(href) {
+            return None;
+        }
+        (href, tail)
     };
     let (tooltip, title_lines) = if tail.trim().is_empty() {
         // A title below that does not parse leaves the definition without one.

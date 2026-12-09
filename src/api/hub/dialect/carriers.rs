@@ -54,6 +54,9 @@ fn node_id(node: Node<'_>) -> usize {
 impl Carriers<'_> {
     pub fn rewrite<'a>(&mut self, arena: &'a comrak::Arena<'a>, root: Node<'a>, read: &str) {
         let starts = super::line_starts(read);
+        if self.notes && read.contains("^[") {
+            super::note_openers::unlink(arena, root, read, &starts);
+        }
         let mut in_image = HashSet::new();
         let parents: Vec<_> = super::super::enclosing(root, super::super::is_image)
             .filter(|(node, _)| node.first_child().is_some())
@@ -64,7 +67,18 @@ impl Carriers<'_> {
                 node
             })
             .collect();
-        for parent in parents {
+        let mut parents = parents;
+        let mut next = 0;
+        while let Some(&parent) = parents.get(next) {
+            next += 1;
+            if self.attributes
+                && matches!(parent.data.borrow().value, NodeValue::Paragraph)
+                && let Some(rest) = self.lazy_rest(arena, parent, read, &starts)
+            {
+                // The attribute line has no block after it in its container, so it stays text.
+                parents.push(rest);
+                continue;
+            }
             let has_text = parent
                 .children()
                 .any(|child| matches!(child.data.borrow().value, NodeValue::Text(_)));
@@ -141,6 +155,32 @@ impl Carriers<'_> {
             at = end;
         }
         at
+    }
+
+    /// carve-rs#5598: the paragraph after an attribute line on its own first line, moved behind the containers its
+    /// second line does not continue, when that line is lazy.
+    fn lazy_rest<'a>(
+        &mut self,
+        arena: &'a comrak::Arena<'a>,
+        paragraph: Node<'a>,
+        read: &str,
+        starts: &[usize],
+    ) -> Option<Node<'a>> {
+        let probe = Line::of(paragraph, read, starts, false);
+        let (end, payload) = probe.list(0, probe.slots.len())?;
+        let mut rest = end;
+        while probe.is(rest, ' ') || probe.is(rest, '\t') {
+            rest += 1;
+        }
+        let Atom::Node(soft) = probe.slots.get(rest)?.atom else {
+            return None;
+        };
+        if !matches!(soft.data.borrow().value, NodeValue::SoftBreak)
+            || !self.cache.accepts(&payload, false)
+        {
+            return None;
+        }
+        super::lazy_lines::split_after(arena, paragraph, soft, read, starts)
     }
 
     /// `{...}` alone on the first line of a paragraph gives the block after it attributes.

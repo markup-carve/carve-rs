@@ -8,6 +8,8 @@ pub(crate) mod attach;
 pub(crate) mod attrs;
 pub(super) mod carriers;
 pub(super) mod fences;
+mod lazy_lines;
+mod note_openers;
 pub(super) mod pairs;
 
 /// The read switches a document imported for its parts (the unused notes) inherits.

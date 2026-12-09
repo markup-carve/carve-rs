@@ -84,6 +84,32 @@ fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
+/// A blank line between two blocks of a directive in a list item makes the list loose, as micromark reads it; comrak
+/// keeps the list tight, and its blocks lose their `<p>` once [`restore`] lifts them into the item.
+pub(super) fn loosen_spread_lists<'a>(root: &'a AstNode<'a>, options: &comrak::Options<'_>) {
+    if !options.extension.block_directive {
+        return;
+    }
+    for node in root.descendants() {
+        if !matches!(node.data.borrow().value, NodeValue::BlockDirective(_)) {
+            continue;
+        }
+        let spread = node.children().zip(node.children().skip(1)).any(|(a, b)| {
+            b.data.borrow().sourcepos.start.line > a.data.borrow().sourcepos.end.line + 1
+        });
+        let list = node
+            .parent()
+            .filter(|item| matches!(item.data.borrow().value, NodeValue::Item(_)))
+            .and_then(comrak::arena_tree::Node::parent);
+        if spread
+            && let Some(list) = list
+            && let NodeValue::List(list) = &mut list.data.borrow_mut().value
+        {
+            list.tight = false;
+        }
+    }
+}
+
 pub(super) fn restore<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read: &str) {
     if !read.contains(":::") {
         return;

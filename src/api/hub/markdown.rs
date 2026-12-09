@@ -69,7 +69,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     let base = whole
         .get(..whole.len() - input.len())
         .map_or(0, |head| lf_endings(head).matches('\n').count());
-    let input = lf_endings(input);
+    let input = ended_lines(input);
     let (input, mut fences) = dialect::mask_fences(input, &mut options, sink);
     let repair = numeric_refs::Repair::new(&input);
     let input = repair.as_ref().map_or(input, |repair| {
@@ -93,6 +93,8 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
             "Foreign input exceeds the nesting limit of 200 levels",
         ));
     }
+    list_cap::graft(&arena, root, read, &options);
+    control_url::drop_control_autolinks(&arena, root, read);
     control_url::recover_gfm(&arena, root, read, gfm);
     if gfm {
         www_hosts::link(&arena, root, read);
@@ -127,6 +129,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         sink.assessments = gfm_assessments(noted.unwrap_or(root), read, base, whole, sink);
     }
     let destinations = Destinations::new(&sink.marker).held(root, read);
+    gfm_directives::loosen_spread_lists(root, &options);
     let tight = transform_markdown_nodes(&arena, root, read, gfm, sink);
     restore_numeric_evidence(sink, repair.as_ref());
     if sink.math == Math::On {
@@ -260,7 +263,7 @@ pub(super) fn transform_markdown_nodes<'a>(
             node
         })
         .collect();
-    let source_lines: Vec<_> = if gfm && (input.contains('[') || input.contains("\t ")) {
+    let source_lines: Vec<_> = if wants_source_lines(input, gfm) {
         input.lines().collect()
     } else {
         Vec::new()
@@ -288,6 +291,21 @@ pub(super) fn transform_markdown_nodes<'a>(
         }
     }
     tight
+}
+
+/// GFM rewrites read source lines; `CommonMark` reads them only for a thematic break after a definition.
+fn wants_source_lines(input: &str, gfm: bool) -> bool {
+    input.contains('[') && (gfm || input.contains("]:")) || gfm && input.contains("\t ")
+}
+
+/// LF line endings, and one after the last line: comrak misreads a last line without one (an angle destination,
+/// an empty quote line in a fence).
+fn ended_lines(input: &str) -> std::borrow::Cow<'_, str> {
+    let mut input = lf_endings(input);
+    if !input.is_empty() && !input.ends_with('\n') {
+        input.to_mut().push('\n');
+    }
+    input
 }
 
 /// The GFM extensions whose reach or reading differs from comrak's.
@@ -336,7 +354,7 @@ pub(super) fn rewrite_source_node<'a>(
     use comrak::nodes::{NodeThematicBreak, NodeValue};
     let html = |text: String| arena.alloc(NodeValue::HtmlInline(text).into());
     match value {
-        NodeValue::Paragraph if sink.gfm && orphan_thematic(node, source_lines) => {
+        NodeValue::Paragraph if orphan_thematic(node, source_lines) => {
             for child in node.children().collect::<Vec<_>>() {
                 child.detach();
             }

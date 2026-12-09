@@ -154,6 +154,40 @@ impl Mask {
     }
 }
 
+/// `CommonMark` counts U+007F as an ASCII control character, which no pointy autolink holds; comrak takes it into
+/// the URL, so such a link is its source text again.
+pub(super) fn drop_control_autolinks<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: &'a AstNode<'a>,
+    input: &str,
+) {
+    if !input.contains('\u{7f}') {
+        return;
+    }
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(input.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    let links: Vec<_> = root
+        .descendants()
+        .filter(|node| matches!(&node.data.borrow().value, NodeValue::Link(_)))
+        .collect();
+    for link in links {
+        let pos = link.data.borrow().sourcepos;
+        let Some((start, end, _)) = source_range(input, &starts, pos) else {
+            continue;
+        };
+        let Some(raw) = input.get(start..=end) else {
+            continue;
+        };
+        if raw.starts_with('<') && raw.ends_with('>') && raw.contains('\u{7f}') {
+            let text = arena.alloc(NodeValue::Text(raw.to_owned().into()).into());
+            text.data.borrow_mut().sourcepos = pos;
+            link.insert_before(text);
+            link.detach();
+        }
+    }
+}
+
 /// Keep `CommonMark` imports on their original path.
 pub(super) fn recover_gfm<'a>(
     arena: &'a comrak::Arena<'a>,
