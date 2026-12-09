@@ -30,6 +30,9 @@ struct Diff<'a> {
     host: &'a Carve,
     old: &'a Value,
     next: &'a Value,
+    /// Each side without its blocks but with its definitions, which every fragment renders with.
+    old_base: Value,
+    next_base: Value,
     opts: &'a Options,
 }
 
@@ -66,6 +69,8 @@ impl Carve {
             host: self,
             old: &old,
             next: &next,
+            old_base: fragment_base(&old),
+            next_base: fragment_base(&next),
             opts,
         };
         let a = children(&old);
@@ -87,6 +92,33 @@ fn expanded(tree: &Tree, opts: &Options) -> Result<Tree, Error> {
         crate::expanded_owned(tree.document(), opts),
         tree.top.clone(),
     )
+}
+
+/// The document fields and definitions a single-block fragment keeps.
+fn fragment_base(doc: &Value) -> Value {
+    let mut base = serde_json::Map::new();
+    if let Some(map) = doc.as_object() {
+        for (key, value) in map {
+            if key != "children" {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    let definitions = children(doc)
+        .iter()
+        .filter(|n| {
+            matches!(
+                kind(n),
+                "link_reference_definition"
+                    | "footnote"
+                    | "citation_definition"
+                    | "abbreviation_definition"
+            )
+        })
+        .cloned()
+        .collect();
+    base.insert("children".into(), Value::Array(definitions));
+    Value::Object(base)
 }
 
 fn children(node: &Value) -> &[Value] {
@@ -729,23 +761,17 @@ impl Diff<'_> {
         Ok(out.join("\n"))
     }
     fn fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
-        let mut one = doc.clone();
-        let mut kept = vec![node.clone()];
-        kept.extend(
-            children(doc)
-                .iter()
-                .filter(|n| {
-                    matches!(
-                        kind(n),
-                        "link_reference_definition"
-                            | "footnote"
-                            | "citation_definition"
-                            | "abbreviation_definition"
-                    )
-                })
-                .cloned(),
-        );
-        one["children"] = json!(kept);
+        let base = if std::ptr::eq(doc, self.old) {
+            &self.old_base
+        } else if std::ptr::eq(doc, self.next) {
+            &self.next_base
+        } else {
+            &fragment_base(doc)
+        };
+        let mut one = base.clone();
+        if let Some(Value::Array(kept)) = one.get_mut("children") {
+            kept.insert(0, node.clone());
+        }
         let tree = Tree::from_value(&one)?;
         let options = if deleted {
             self.old_options()

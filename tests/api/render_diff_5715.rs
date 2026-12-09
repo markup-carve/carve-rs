@@ -35,6 +35,27 @@ fn dr_013_degraded_note_references_write_no_endnotes() {
     );
 }
 
+#[test]
+fn dr_014_dollar_sign_in_a_changed_cell_is_text() {
+    let html = diff(
+        "|= Price |\n| $5 |\n",
+        "|= Price |\n| $6 and $1 |\n",
+        &Options::default(),
+    );
+    assert_eq!(
+        html,
+        "<table>\n  <thead>\n    <tr><th scope=\"col\">Price</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>$<del class=\"carve-diff\">5</del><ins class=\"carve-diff\">6 and $1</ins></td></tr>\n  </tbody>\n</table>"
+    );
+}
+
+#[test]
+fn a_table_the_profile_writes_as_a_paragraph_keeps_it() {
+    let mut opts = Options::default();
+    opts.profile = Profile::Comment;
+    let html = diff("|= H |\n| x |\n", "|= H |\n| y |\n", &opts);
+    assert_eq!(html, "<p>H<br>\ny</p>");
+}
+
 /// Generated variants with carve-js outputs: `CARVE_SNIPPET_DIFF_VARIANTS=<rows.json>`.
 #[test]
 fn generated_snippet_diff_comparison() {
