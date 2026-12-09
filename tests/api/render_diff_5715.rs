@@ -36,7 +36,7 @@ fn dr_013_degraded_note_references_write_no_endnotes() {
 }
 
 #[test]
-fn dr_014_dollar_sign_in_a_changed_cell_is_text() {
+fn dr_016_dollar_sign_in_a_changed_cell_is_text() {
     let html = diff(
         "|= Price |\n| $5 |\n",
         "|= Price |\n| $6 and $1 |\n",
