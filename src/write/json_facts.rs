@@ -38,8 +38,9 @@ pub(crate) struct JsonFacts {
 }
 
 /// The node types whose count the GFM import assessments compare.
-pub(super) const COUNTED: [NodeKind; 21] = [
+pub(super) const COUNTED: [NodeKind; 22] = [
     NodeKind::Admonition,
+    NodeKind::Autolink,
     NodeKind::BlockQuote,
     NodeKind::Code,
     NodeKind::CodeBlock,

@@ -221,3 +221,34 @@ fn assesses_a_math_block_as_text_math_in_a_paragraph() {
         ]
     );
 }
+
+/// carve-rs#5394: an autolink beside an image is counted as the link it imports as.
+#[test]
+fn an_autolink_beside_an_image_is_not_degraded() {
+    for input in [
+        "![i](/u)\n\n<http://x.y>\n",
+        "<http://x.y>\n\n![i](/u)\n",
+        "![i](/u) <http://x.y> [l](/v)\n",
+        "> ![i](/u)\n\n- <http://x.y>\n",
+    ] {
+        let (_, entries) = diagnostics(input);
+        let degraded: Vec<_> = entries
+            .iter()
+            .filter(|e| e.assessment.is_some())
+            .map(fields)
+            .filter(|f| f.2 == "degraded")
+            .collect();
+        assert!(degraded.is_empty(), "{input:?}: {degraded:?}");
+    }
+    let (_, entries) = diagnostics("![i](/u)\n\n<http://x.y>\n");
+    let found: Vec<_> = entries.iter().map(fields).collect();
+    assert_eq!(
+        found,
+        [
+            owned("markdown-paragraph", 1, "preserved", "info", "exact"),
+            owned("markdown-image", 1, "preserved", "info", "exact"),
+            owned("markdown-paragraph", 3, "preserved", "info", "exact"),
+            owned("markdown-autolink", 3, "normalized", "info", "exact"),
+        ]
+    );
+}

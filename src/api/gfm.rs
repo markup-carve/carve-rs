@@ -345,6 +345,9 @@ fn resolve_reference_keys(evidence: &mut Evidence) {
             if misread_escapes(&definition.source) {
                 let title = definition.tooltip.clone().unwrap_or_default();
                 entry.authored = Some((definition.href.clone(), title));
+            } else if super::hub::angles::trimmed_edges(&definition.href, &entry.href) {
+                // An empty title keeps the one comrak read.
+                entry.authored = Some((definition.href.clone(), String::new()));
             }
         }
     }

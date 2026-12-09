@@ -6,7 +6,7 @@
 
 mod abbreviations;
 mod admonition_carriers;
-mod angles;
+pub(super) mod angles;
 pub(crate) mod assess;
 mod backticks;
 mod caret_images;
@@ -33,6 +33,7 @@ mod list_cap;
 mod math_code;
 mod math_pairing;
 mod note_keys;
+mod note_spacing;
 mod numeric_refs;
 mod recovery;
 mod semantic_tags;

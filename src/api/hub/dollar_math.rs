@@ -4,6 +4,7 @@
 //! thing a line loses, and checked against the 0.1 rules.
 
 use comrak::nodes::{Node, NodeValue};
+use std::borrow::Cow;
 
 /// What a comrak math span becomes.
 pub(super) enum Formula {
@@ -234,8 +235,8 @@ fn without_prefixes(
     out.push_str(lines.next().unwrap_or_default());
     for line in lines {
         out.push('\n');
-        let content = strip_line(line, &containers);
-        push_dedented(&mut out, content, indent, line.len() - content.len());
+        let (content, column) = expanded_content(line, &containers);
+        push_dedented(&mut out, &content, indent, column);
     }
     out
 }
@@ -259,6 +260,48 @@ fn push_dedented(out: &mut String, line: &str, indent: usize, mut column: usize)
     }
     out.extend(std::iter::repeat_n(' ', leading.saturating_sub(indent)));
     out.push_str(&line[cut..]);
+}
+
+/// The content of a formula line after its container prefixes, and its column. A list
+/// indent ends inside a tab as `CommonMark` reads it: the rest of the tab becomes spaces.
+fn expanded_content<'l>(line: &'l str, containers: &[Option<usize>]) -> (Cow<'l, str>, usize) {
+    let mut rest: Cow<'l, str> = Cow::Borrowed(line);
+    let mut column = 0;
+    for container in containers {
+        let Some(width) = container else {
+            let stripped = strip_line(&rest, std::slice::from_ref(container));
+            if stripped.len() == rest.len() {
+                break;
+            }
+            column += rest.len() - stripped.len();
+            rest = Cow::Owned(stripped.to_owned());
+            continue;
+        };
+        let Some((cut, over, end)) = indent_cut(&rest, column, *width) else {
+            // A lazy line has no list prefix to remove.
+            break;
+        };
+        rest = Cow::Owned(format!("{}{}", " ".repeat(over), &rest[cut..]));
+        column = end - over;
+    }
+    (rest, column)
+}
+
+/// The byte where `width` columns of indentation from `column` end, the columns a
+/// tab took past them, and the column after that tab.
+fn indent_cut(line: &str, mut column: usize, width: usize) -> Option<(usize, usize, usize)> {
+    let goal = column + width;
+    for (at, ch) in line.char_indices() {
+        if column >= goal {
+            return Some((at, column - goal, column));
+        }
+        column += match ch {
+            ' ' => 1,
+            '\t' => 4 - column % 4,
+            _ => return None,
+        };
+    }
+    (column >= goal).then_some((line.len(), column - goal, column))
 }
 
 fn strip_line<'l>(mut line: &'l str, containers: &[Option<usize>]) -> &'l str {

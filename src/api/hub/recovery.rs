@@ -396,7 +396,7 @@ fn native_destinations<'a>(input: &str, root: &'a AstNode<'a>) -> Option<(String
     let mut insert = Vec::new();
     let mut scanned_end = 0;
     // An unclosed title can cover many later candidates on one line; remember failed spans by closer.
-    let mut failed: HashMap<u8, usize> = HashMap::new();
+    let mut failed = FailedTitles::default();
     for candidate in link_candidates(input, root) {
         if candidate.at < scanned_end {
             continue;
@@ -424,7 +424,7 @@ fn native_destinations<'a>(input: &str, root: &'a AstNode<'a>) -> Option<(String
 /// Whether any `](` in the text, read as a candidate, would recover an opener. Exclusions and
 /// label matching only drop candidates, so `false` spares the parse that finds them.
 fn native_candidate(b: &[u8]) -> bool {
-    let mut failed = HashMap::new();
+    let mut failed = FailedTitles::default();
     let mut at = find(b, 0);
     while let Some(start) = at {
         let candidate = Candidate {
@@ -464,7 +464,8 @@ fn destination_openers(b: &[u8], at: usize) -> (Vec<usize>, usize) {
     let mut end = after_spaces(b, at + 2);
     while let Some(&c) = b.get(end) {
         match c {
-            b'\\' => end += 1,
+            // CommonMark escapes only ASCII punctuation; `\ ` ends the destination at its space.
+            b'\\' if b.get(end + 1).is_some_and(u8::is_ascii_punctuation) => end += 1,
             b'(' => open.push(end),
             b')' => {
                 if open.pop().is_none() {
@@ -504,19 +505,52 @@ fn closes_after_title(b: &[u8], end: usize, failed: &mut HashMap<u8, usize>) -> 
     closes
 }
 
-fn recovery_at(
-    b: &[u8],
-    candidate: &Candidate,
-    failed: &mut HashMap<u8, usize>,
-) -> (Vec<usize>, usize) {
+/// Failed title spans by closer. Angle tails start further right than the titles of the
+/// candidates inside them, so they keep their own.
+#[derive(Default)]
+struct FailedTitles {
+    bare: HashMap<u8, usize>,
+    angle: HashMap<u8, usize>,
+}
+
+/// The end of an angle destination opened at `start`, or `None` when it does not close on its line.
+fn angle_end(b: &[u8], start: usize) -> Option<usize> {
+    let mut at = start + 1;
+    while let Some(&c) = b.get(at) {
+        match c {
+            b'>' => return Some(at + 1),
+            b'<' | b'\n' | b'\r' => return None,
+            b'\\' => at += 1,
+            _ => {}
+        }
+        at += 1;
+    }
+    None
+}
+
+fn angle_closes(b: &[u8], angle: usize, failed: &mut HashMap<u8, usize>) -> bool {
+    match b.get(angle) {
+        Some(b')') => true,
+        c => space(c) && closes_after_title(b, angle, failed),
+    }
+}
+
+/// An angle destination is never recovered; one whose link fails hides no later link, as in 0.1.17.
+fn recovery_at(b: &[u8], candidate: &Candidate, failed: &mut FailedTitles) -> (Vec<usize>, usize) {
     if !candidate.eligible {
         return (Vec::new(), candidate.at + 2);
+    }
+    if b.get(after_spaces(b, candidate.at + 2)) == Some(&b'<') {
+        let end = angle_end(b, after_spaces(b, candidate.at + 2))
+            .filter(|&angle| angle_closes(b, angle, &mut failed.angle))
+            .unwrap_or(candidate.at + 2);
+        return (Vec::new(), end);
     }
     let (open, end) = destination_openers(b, candidate.at);
     if open.is_empty() || end >= b.len() || b.get(end) == Some(&b')') {
         return (Vec::new(), end);
     }
-    if closes_after_title(b, end, failed) {
+    if closes_after_title(b, end, &mut failed.bare) {
         (open, end)
     } else {
         (Vec::new(), end)
