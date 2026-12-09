@@ -330,6 +330,9 @@ fn cell_content<'t>(w: &mut Writer<'t>, cell: N<'t>, flags: u32) -> String {
 /// the cell, which would put a continuation row where the record has none (C2-W-067). A cell holding only a hard
 /// break has no first line to break from, so it is written joined.
 fn terminal_break(cell: N<'_>, content: String) -> String {
+    if !content.ends_with("\\\n") {
+        return content;
+    }
     let Some(block) = children(cell).first() else {
         return content;
     };
@@ -337,7 +340,6 @@ fn terminal_break(cell: N<'_>, content: String) -> String {
     if nodes
         .last()
         .is_none_or(|last| kind(last) != NodeKind::HardBreak)
-        || !content.ends_with("\\\n")
     {
         return content;
     }
