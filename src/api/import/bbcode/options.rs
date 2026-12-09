@@ -1,4 +1,4 @@
-//! The options a `BBCode` import refuses and the HTML provenance it strips from the imported tree.
+//! The options a `BBCode` import refuses and the list spacing it fixes in the imported tree.
 
 use super::super::{ImportAdapter, ImportOptions, LossOptions};
 use crate::api::Error;
@@ -24,34 +24,17 @@ pub(super) fn check_options(opts: &ImportOptions, limits: &LossOptions) -> Resul
     Ok(())
 }
 
-pub(super) fn strip_html_provenance(value: &mut crate::import::value::Value) -> bool {
+/// `BBCode` has no loose list: 0.1 wrote every list tight (carve-js `finishBbcode`).
+pub(super) fn tighten_lists(value: &mut crate::import::value::Value) {
     use crate::import::value::Value;
     match value {
-        Value::Array(items) => {
-            let mut styled = false;
-            for item in items {
-                styled |= strip_html_provenance(item);
-            }
-            styled
-        }
+        Value::Array(items) => items.iter_mut().for_each(tighten_lists),
         Value::Object(object) => {
-            let mut styled = false;
-            // BBCode has no loose list: 0.1 wrote every list tight (carve-js `finishBbcode`).
             if object.get("type").and_then(Value::as_str) == Some("list") {
                 object.insert("spacing".into(), "tight".into());
             }
-            if let Some(data) = object.get_mut("data").and_then(Value::as_object_mut) {
-                data.remove("carve.source");
-                styled = data.contains_key("carve.style");
-                if data.len() == 0 {
-                    object.remove("data");
-                }
-            }
-            for child in object.values_mut() {
-                styled |= strip_html_provenance(child);
-            }
-            styled
+            object.values_mut().for_each(tighten_lists);
         }
-        _ => false,
+        _ => {}
     }
 }

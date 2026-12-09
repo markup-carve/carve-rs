@@ -4,7 +4,7 @@ use super::{Built, ImportOptions, Imported, LossOptions, RunExtras, run};
 use crate::api::{Entry, Error, ImportFormat, ImportInputReason};
 use crate::import::Edges;
 use containers::{is_digits, list, list_start, table};
-use options::{check_options, strip_html_provenance};
+use options::{check_options, tighten_lists};
 use std::collections::HashMap;
 
 mod containers;
@@ -733,25 +733,7 @@ pub(super) fn import(
             carrier: None,
         },
     )?;
-    let has_style = strip_html_provenance(&mut imported.tree);
-    if let Some(extensions) = imported
-        .tree
-        .get_mut("extensions")
-        .and_then(crate::import::value::Value::as_array_mut)
-    {
-        extensions.retain(|declaration| {
-            has_style
-                && declaration
-                    .get("name")
-                    .and_then(crate::import::value::Value::as_str)
-                    == Some("carve.style")
-        });
-        if extensions.is_empty()
-            && let Some(document) = imported.tree.as_object_mut()
-        {
-            document.remove("extensions");
-        }
-    }
+    tighten_lists(&mut imported.tree);
     let mut all = diagnostics;
     // The HTML is written here: its whitespace is not the caller's (carve-js `withoutHtmlRanges`).
     for mut entry in imported.diagnostics {
