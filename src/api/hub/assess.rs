@@ -423,10 +423,11 @@ fn group(node: &str) -> &str {
 }
 
 fn group_count(count: &dyn Fn(&str) -> usize, group: &str) -> usize {
-    if group == "admonition-host" {
-        count("block_quote") + count("div") + count("admonition")
-    } else {
-        count(group)
+    match group {
+        "admonition-host" => count("block_quote") + count("div") + count("admonition"),
+        // An angle autolink imports as an `autolink` node, or as a link where its text needs one.
+        "link" => count("link") + count("autolink"),
+        _ => count(group),
     }
 }
 
