@@ -47,8 +47,24 @@ pub(super) fn map_written<'t>(
     out: &mut WrittenMap<'t>,
 ) {
     let outer = w.inline_spellings.replace(HashMap::new());
+    let outer_ids = std::mem::replace(&mut w.spelling_ids, visited_ids(nodes, at_level.1));
     map_level(w, owner, nodes, content, range, at_level, out);
     w.inline_spellings = outer;
+    w.spelling_ids = outer_ids;
+}
+
+/// The nodes a map from `depth` visits: only their spellings are recorded, so the record holds at most
+/// `MAP_DEPTH` copies of the paragraph.
+fn visited_ids(nodes: &[N<'_>], depth: usize) -> HashSet<usize> {
+    let mut ids = HashSet::new();
+    let mut pending: Vec<(N<'_>, usize)> = nodes.iter().map(|&n| (n, depth)).collect();
+    while let Some((n, at)) = pending.pop() {
+        ids.insert(id(n));
+        if at < MAP_DEPTH && is_inline_parent(n) {
+            pending.extend(children(n).iter().map(|kid| (kid, at + 1)));
+        }
+    }
+    ids
 }
 
 fn map_level<'t>(
@@ -62,20 +78,14 @@ fn map_level<'t>(
 ) {
     let mut at = from;
     for &n in nodes {
-        let spelled = match w
+        let recorded = w
             .inline_spellings
             .as_mut()
-            .and_then(|s| s.remove(&(id(n), flags)))
-        {
-            Some(spelled) => spelled,
-            None => {
-                // Only the levels this map visits are recorded, so the record holds at most MAP_DEPTH copies.
-                let levels =
-                    std::mem::replace(&mut w.spelling_levels, MAP_DEPTH + 1 - depth.min(MAP_DEPTH));
-                let spelled = super::super::inline::write_inline(w, n, flags);
-                w.spelling_levels = levels;
-                spelled
-            }
+            .and_then(|s| s.remove(&(id(n), flags)));
+        let spelled = if let Some(spelled) = recorded {
+            spelled
+        } else {
+            super::super::inline::write_inline(w, n, flags)
         };
         if spelled.is_empty() {
             continue;
