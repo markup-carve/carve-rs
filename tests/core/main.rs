@@ -13,6 +13,7 @@ mod comment_line_ends_body_6439;
 #[path = "../support/common.rs"]
 mod common;
 mod decoded_tree_positions;
+mod derived_budget_message;
 mod details_generated_heading_id_5201;
 mod details_valid_utf8_bytes_5434;
 mod disclosure_body_6757;
