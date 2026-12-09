@@ -86,8 +86,6 @@ struct Scanner<'r, 'e, 'a> {
     text_from: Option<usize>,
     brackets: Vec<Bracket>,
     open_delims: Vec<DepthMark>,
-    /// Lookahead results for capped closers; ordinary brackets never populate it.
-    plain_unformed: Option<HashMap<usize, bool>>,
     last_star: Option<usize>,
     last_slash: Option<usize>,
     /// No unescaped `]` follows this offset.
@@ -101,8 +99,6 @@ struct Scanner<'r, 'e, 'a> {
     /// searched when the first opener asks.
     last_pct: Option<Option<usize>>,
     last_hash: Option<Option<usize>>,
-    /// Last `]`, for the lookahead at the depth cap; searched when first asked.
-    last_close: Option<Option<usize>>,
     caption_done: bool,
     /// C2-I-074: the images that formed in the last pass, whose alt keeps a
     /// `%%` as source; `None` in the first pass, which keeps it in every one.
@@ -368,7 +364,6 @@ fn scan_pass<'a>(
         text_from: None,
         brackets,
         open_delims,
-        plain_unformed: None,
         last_star: None,
         last_slash: None,
         no_label_from: None,
@@ -377,7 +372,6 @@ fn scan_pass<'a>(
         barriers,
         last_pct: None,
         last_hash: None,
-        last_close: None,
         caption_done: env.kind != ContentKind::Caption,
         formed_images,
         pct_in_image: false,
@@ -1442,8 +1436,17 @@ impl<'a> Scanner<'_, '_, 'a> {
         if self.char_at(i + 1).is_some_and(is_joining) {
             return false;
         }
-        let tok = self.push(i, i + 1, K::Delim(Delim::Bare(char::from(c))));
-        if !self.depth_bare(i, char::from(c))
+        let mark = char::from(c);
+        let read = self.depth_bare(i, mark);
+        let tok = self.push(
+            i,
+            i + 1,
+            K::Delim(Delim::Bare {
+                mark,
+                may_open: read == BareRead::Delim,
+            }),
+        );
+        if read == BareRead::Text
             && let Some(token) = self.toks.get_mut(tok)
         {
             token.make_text(true);
@@ -1469,17 +1472,23 @@ impl<'a> Scanner<'_, '_, 'a> {
             self.text_char();
         }
         let at = i + n - 1;
+        let mark = char::from(c);
+        let closed = self.depth_close(mark, true, at);
+        let read = if !closed && n == 1 && matches!(c, b'*' | b'/') {
+            self.depth_bare(at, mark)
+        } else {
+            BareRead::Delim
+        };
+        let capped = read == BareRead::Text;
         let tok = self.push(
             at,
             at + 2,
             K::Delim(Delim::BracedClose {
-                mark: char::from(c),
+                mark,
                 alone: n == 1,
+                may_open: read == BareRead::Delim,
             }),
         );
-        let closed = self.depth_close(char::from(c), true, at);
-        let capped =
-            !closed && n == 1 && matches!(c, b'*' | b'/') && !self.depth_bare(at, char::from(c));
         // The slot the `}` takes when the mark falls back to the bare rules.
         self.toks.push(Tok::new(at + 1, at + 2, K::Skip));
         if capped {
@@ -1545,7 +1554,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
     }
 
-    fn depth_bare(&mut self, at: usize, mark: char) -> bool {
+    fn depth_bare(&mut self, at: usize, mark: char) -> BareRead {
         let before = self.char_before(at);
         let after = self.depth_after(at + 1);
         if before.is_some_and(is_word) && after.is_some_and(is_word) {
@@ -1554,7 +1563,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             } else {
                 self.last_slash = Some(at);
             }
-            return true;
+            return BareRead::Delim;
         }
         let can_close = !is_flank_space(before.unwrap_or(' ')) && after.is_none_or(|a| !is_word(a));
         let can_open = before.is_none_or(|b| !is_word(b)) && !is_flank_space(after.unwrap_or(' '));
@@ -1563,17 +1572,9 @@ impl<'a> Scanner<'_, '_, 'a> {
             .open_delims
             .get(base..)
             .and_then(|marks| marks.iter().rposition(|m| m.mark == mark && !m.braced));
-        if can_close
-            && pair.is_none()
-            && !self.depth_room()
-            && self.closer_past_plain_brackets(mark)
-        {
-            // The delimiter pass can pair through these pending plain brackets.
-            // Keep this token, but leave the depth stack alone until they settle.
-            return true;
-        }
         if can_close && let Some(j) = pair {
-            self.close_depth_bare(base, j, at, mark)
+            self.close_depth_bare(base, j, at, mark);
+            BareRead::Delim
         } else if can_open && self.depth_room() {
             self.own_delim();
             self.open_delims.push(DepthMark {
@@ -1581,13 +1582,19 @@ impl<'a> Scanner<'_, '_, 'a> {
                 braced: false,
                 at,
             });
-            true
+            BareRead::Delim
+        } else if can_open && can_close {
+            // C2-I-118: at the cap only the closer side is left. The delimiter
+            // pass may still pair it once pending brackets settle as text.
+            BareRead::Closer
+        } else if can_open {
+            BareRead::Text
         } else {
-            !can_open
+            BareRead::Delim
         }
     }
 
-    fn close_depth_bare(&mut self, base: usize, j: usize, at: usize, mark: char) -> bool {
+    fn close_depth_bare(&mut self, base: usize, j: usize, at: usize, mark: char) {
         let opener = self.open_delims.get(base + j).map_or(at, |entry| entry.at);
         let between = if mark == '*' {
             self.last_star
@@ -1599,7 +1606,6 @@ impl<'a> Scanner<'_, '_, 'a> {
         } else {
             self.open_delims.truncate(base + j);
         }
-        true
     }
 
     /// C2-I-026: a comment to the right has not entered `comments` yet.
@@ -1618,122 +1624,6 @@ impl<'a> Scanner<'_, '_, 'a> {
             }
             .after(i);
         }
-    }
-
-    /// C2-I-006: a simple bracket that forms no construct bounds no delimiter.
-    fn closer_past_plain_brackets(&mut self, mark: char) -> bool {
-        let Some(top) = self.brackets.last() else {
-            return false;
-        };
-        let base = top.delim_base;
-        let Some(opener) = self.open_delims.get(..base).and_then(|marks| {
-            marks
-                .iter()
-                .rposition(|entry| entry.mark == mark && !entry.braced)
-        }) else {
-            return false;
-        };
-        let Some(index) = self
-            .brackets
-            .iter()
-            .position(|bracket| bracket.delim_base > opener)
-        else {
-            return false;
-        };
-        let Some(bracket) = self.brackets.get(index) else {
-            return false;
-        };
-        if bracket.kind != BKind::Plain {
-            return false;
-        }
-        let inner = bracket.inner;
-        if let Some(&unformed) = self
-            .plain_unformed
-            .as_ref()
-            .and_then(|cache| cache.get(&inner))
-        {
-            return unformed;
-        }
-        let unformed = self.simple_unformed_bracket(inner);
-        self.plain_unformed
-            .get_or_insert_with(HashMap::new)
-            .insert(inner, unformed);
-        unformed
-    }
-
-    /// A conservative lookahead for a bracket that cannot fence delimiters.
-    fn simple_unformed_bracket(&mut self, inner: usize) -> bool {
-        let b = self.b;
-        let last = *self
-            .last_close
-            .get_or_insert_with(|| b.iter().rposition(|&c| c == b']'));
-        if inner <= b.len() && last.is_none_or(|at| at < inner) {
-            return true;
-        }
-        if self.env.link_keys.is_empty() {
-            return self.simple_bracket_without_keys(inner);
-        }
-        let mut i = inner;
-        let mut nested = Vec::new();
-        while let Some(&byte) = self.b.get(i) {
-            match byte {
-                b'[' => {
-                    nested.push(i + 1);
-                    i += 1;
-                }
-                b'\\' | b'`' | b'{' => return false,
-                b']' => {
-                    if matches!(self.at(i + 1), Some(b'(' | b'[' | b'{')) {
-                        return false;
-                    }
-                    let outer = nested.is_empty();
-                    let start = nested.pop().unwrap_or(inner);
-                    let raw = self.t.get(start..i).unwrap_or("");
-                    if raw.starts_with('@') {
-                        if outer {
-                            return true;
-                        }
-                    } else if !self.env.link_keys.is_empty() {
-                        let key = self.label_key(start, i);
-                        if !key.is_empty() && self.env.link_keys.contains(&key) {
-                            return false;
-                        }
-                    }
-                    if outer {
-                        return true;
-                    }
-                    i += 1;
-                }
-                _ => i += 1,
-            }
-        }
-        true
-    }
-
-    fn simple_bracket_without_keys(&self, inner: usize) -> bool {
-        let b = self.b;
-        // Without definitions, nested labels cannot resolve. Only the
-        // bracket depth and construct-making suffixes matter.
-        let mut depth = 0usize;
-        let mut i = inner;
-        while let Some(&byte) = b.get(i) {
-            match byte {
-                b'[' => depth += 1,
-                b'\\' | b'`' | b'{' => return false,
-                b']' => {
-                    if matches!(b.get(i + 1), Some(b'(' | b'[' | b'{')) {
-                        return false;
-                    }
-                    if depth == 0 {
-                        return true;
-                    }
-                    depth -= 1;
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        true
     }
 }
 
@@ -1769,6 +1659,15 @@ fn key_eq(b: &[u8], i: usize) -> Option<usize> {
         k += 1;
     }
     (b.get(k) == Some(&b'=')).then_some(k)
+}
+
+/// How the depth shadow reads a bare mark (C2-I-118).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BareRead {
+    Delim,
+    /// Read at the cap behind pending plain brackets: it may only close.
+    Closer,
+    Text,
 }
 
 #[derive(Clone, Copy)]
