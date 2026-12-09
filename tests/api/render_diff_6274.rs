@@ -122,13 +122,25 @@ fn generated_diff_render_comparison() {
         {
             opts.smart_typography = value;
         }
+        if let Some(name) = row
+            .pointer("/options/profile")
+            .and_then(serde_json::Value::as_str)
+        {
+            opts.profile = carve::options::Profile::from_name(name).unwrap();
+        }
+        let Some(expected) = row["expected"].as_str() else {
+            continue;
+        };
         let actual = api::render_diff(&old, &next, &opts).unwrap();
-        if actual != row["expected"].as_str().unwrap() {
+        if actual != expected {
             failures.push(format!(
-                "{index}: {:?} => {:?}, expected {:?}",
-                row["old"], actual, row["expected"]
+                "{index}: {:?} -> {:?} {} => {:?}, expected {:?}",
+                row["old"], row["next"], row["options"], actual, row["expected"]
             ));
         }
+    }
+    if let Ok(out) = std::env::var("CARVE_DIFF_FAILURES") {
+        std::fs::write(out, failures.join("\n")).unwrap();
     }
     assert!(
         failures.is_empty(),

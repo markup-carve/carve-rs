@@ -53,7 +53,10 @@ fn a_table_the_profile_writes_as_a_paragraph_keeps_it() {
     let mut opts = Options::default();
     opts.profile = Profile::Comment;
     let html = diff("|= H |\n| x |\n", "|= H |\n| y |\n", &opts);
-    assert_eq!(html, "<p>H<br>\ny</p>");
+    assert_eq!(
+        html,
+        "<p>H<br>\n<del class=\"carve-diff\">x</del><ins class=\"carve-diff\">y</ins></p>"
+    );
 }
 
 /// Generated variants with carve-js outputs: `CARVE_SNIPPET_DIFF_VARIANTS=<rows.json>`.

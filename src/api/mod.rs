@@ -66,6 +66,7 @@ mod record;
 mod record_code;
 mod record_codes;
 mod render_diff;
+mod render_diff_profile;
 pub(crate) mod render_view;
 mod reversible_patch;
 mod source_layout;

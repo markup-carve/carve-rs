@@ -1,0 +1,65 @@
+use carve::api::{self, Options};
+use carve::options::Profile;
+
+fn diff(before: &str, after: &str, opts: &Options) -> String {
+    let old = api::parse(before, opts).unwrap();
+    let next = api::parse(after, opts).unwrap();
+    api::render_diff(&old, &next, opts).unwrap()
+}
+
+fn profile(profile: Profile) -> Options {
+    let mut opts = Options::default();
+    opts.profile = profile;
+    opts
+}
+
+#[test]
+fn dr_018_a_degraded_description_list_diffs_as_its_paragraphs() {
+    let html = diff(":: t\n: d\n", ":: t\n: e\n", &profile(Profile::Comment));
+    assert_eq!(
+        html,
+        "<p>t</p>\n<p><del class=\"carve-diff\">d</del><ins class=\"carve-diff\">e</ins></p>"
+    );
+}
+
+#[test]
+fn a_task_item_keeps_the_label_of_its_authored_blocks() {
+    let fence = "```";
+    let before = format!("- [ ] one two\n\n  {fence}\n  c\n  {fence}\n");
+    let after = format!("- [ ] one three\n\n  {fence}\n  c\n  {fence}\n");
+    let opts = profile(Profile::Minimal);
+    let html = diff(&before, &after, &opts);
+    let rendered = api::render(&after, &opts).unwrap();
+    let labels = |html: &str| {
+        html.split("aria-label=\"")
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    // The deleted item keeps the label of the before tree.
+    assert_eq!(labels(&html), ["one two", "one three"]);
+    assert_eq!(labels(&html).last(), labels(&rendered).last());
+}
+
+#[test]
+fn a_degraded_heading_diffs_as_its_paragraph() {
+    let html = diff("# old\n", "# new\n", &profile(Profile::Comment));
+    assert_eq!(
+        html,
+        "<p># <del class=\"carve-diff\">old</del><ins class=\"carve-diff\">new</ins></p>"
+    );
+}
+
+#[test]
+fn a_degraded_block_writes_the_text_of_its_cross_reference() {
+    let tail = "\n{#e1}\n$$`E=mc^2`\n^ Equation #: Mass\n";
+    let html = diff(
+        &format!(":: t\n: See </#e1> old\n{tail}"),
+        &format!(":: t\n: See </#e1> new\n{tail}"),
+        &profile(Profile::Comment),
+    );
+    assert_eq!(
+        html,
+        "<p>t</p>\n<p>See Equation 1 <del class=\"carve-diff\">old</del><ins class=\"carve-diff\">new</ins></p>\n<p>E=mc^2</p>\n<p>Equation 1: Mass</p>"
+    );
+}
