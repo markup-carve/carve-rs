@@ -7,6 +7,10 @@ use super::{Code, Cx};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+/// How a `ValueLineBreak` report starts: a source format authors the value, so it keeps this report
+/// where it drops the other whitespace reports of the HTML it writes.
+pub(crate) const VALUE_LINE_BREAK: &str = "Line break in the attribute";
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Treatment {
     Map,
@@ -464,7 +468,7 @@ impl Cx {
             self.report(
                 id,
                 Code::ValueLineBreak,
-                format!("Line break in the attribute {name} read as a space"),
+                format!("{VALUE_LINE_BREAK} {name} read as a space"),
             );
         }
         value.replace("\r\n", " ").replace(['\n', '\r'], " ")

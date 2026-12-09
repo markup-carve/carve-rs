@@ -314,6 +314,11 @@ fn shared_html_import_cases() {
 /// pin carries that PR the id is no longer held, and the run asks to drop it here.
 const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("test-bbcode-ad97b70dc2", "carve#7833"),
+    ("test-bbcode-0c9e55b7f4", "carve#7969"),
+    ("test-bbcode-1cddcb5f2d", "carve#7969"),
+    ("test-bbcode-6b8d9fae5b", "carve#7969"),
+    ("test-bbcode-d7c7102d6e", "carve#7969"),
+    ("test-bbcode-d74b7e1cff", "carve#7969"),
     ("test-djot-a38e6e53f5", "carve#7930"),
     ("test-djot-ffd3c002e7", "carve#7930"),
     ("ticket-carve-7833-hr-in-strong", "carve#7833"),
