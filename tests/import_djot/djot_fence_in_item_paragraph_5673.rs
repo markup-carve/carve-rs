@@ -102,3 +102,11 @@ fn a_quoted_first_fence_keeps_a_later_description_fence_body() {
         assert_eq!(source(input), expected, "{input:?}");
     }
 }
+
+#[test]
+fn the_task_fence_strip_ends_with_the_nested_fence() {
+    assert_eq!(
+        source("- [ ] : ```\n        ```\n  - ```\n    text\n    ```\n"),
+        "- [ ] :: %%\n      : ```\n        ```\n\n  - ```\n    text\n    ```\n"
+    );
+}
