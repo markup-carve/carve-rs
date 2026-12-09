@@ -50,7 +50,14 @@ fn a_raw_span_ending_a_line_in_whitespace_is_trimmed_and_reported() {
     assert_eq!(trimmed("---\nk: v\n---\n<a href=\"foo  \nbar\">\n"), [4]);
     assert!(trimmed("x <a href=\"foo  bar\"> y\n").is_empty());
     assert!(trimmed("x <a href=\"foo\">\n").is_empty());
-    assert!(import("<a href=\"foo  \nbar\">\n", true).is_err());
+    // carve#7720 ruling B: only HTML and BBCode refuse under strictLosses; GFM marks the loss an error.
+    let (_, strict) = import("<a href=\"foo  \nbar\">\n", true).unwrap();
+    let severities: Vec<_> = strict
+        .iter()
+        .filter(|row| row.code == "raw-span-whitespace-trimmed")
+        .map(|row| row.severity.as_str())
+        .collect();
+    assert_eq!(severities, ["error"]);
     for i in 0..500 {
         let pad = format!(
             "{}{}",
