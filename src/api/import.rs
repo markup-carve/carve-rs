@@ -361,10 +361,23 @@ impl super::Carve {
                 format!("the imported tree cannot be decoded: {e}"),
             )
         })?;
+        // C2-M-082, C2-T-079: only an HTML or BBCode import refuses; the other formats mark each loss an error, as
+        // carve-js does.
         if opts.strict_losses {
-            let lost = losses(&diagnostics);
-            if !lost.is_empty() {
-                return Err(Error::Render { diagnostics: lost });
+            if matches!(
+                imported.from,
+                super::ImportFormat::Html | super::ImportFormat::Bbcode
+            ) {
+                let lost = losses(&diagnostics);
+                if !lost.is_empty() {
+                    return Err(Error::Render { diagnostics: lost });
+                }
+            }
+            for entry in diagnostics
+                .iter_mut()
+                .filter(|e| e.channel == "render-loss")
+            {
+                entry.severity = "error".into();
             }
         }
         let mut kept = 0usize;

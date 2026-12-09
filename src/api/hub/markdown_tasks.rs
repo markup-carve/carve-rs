@@ -183,10 +183,15 @@ pub(super) fn alert_eligible(node: comrak::nodes::Node<'_>, lines: &[&str]) -> b
         return false;
     }
     let pos = node.data.borrow().sourcepos;
-    let Some(first) = lines
-        .get(pos.start.line.saturating_sub(1))
-        .and_then(|line| line.get(pos.start.column.saturating_sub(1)..))
-    else {
+    let line = lines.get(pos.start.line.saturating_sub(1));
+    // A quote an earlier alert lifted to the top still stands inside that quote in the source.
+    if line
+        .and_then(|line| line.get(..pos.start.column.saturating_sub(1)))
+        .is_some_and(|prefix| prefix.contains('>'))
+    {
+        return false;
+    }
+    let Some(first) = line.and_then(|line| line.get(pos.start.column.saturating_sub(1)..)) else {
         return false;
     };
     let Some(tag) = first
