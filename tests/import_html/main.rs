@@ -11,6 +11,7 @@ mod html_import_cell_text_join_7723;
 mod html_import_checkbox_case_7099;
 mod html_import_close_ranges_5523;
 mod html_import_content_space_7243;
+mod html_import_edge_space_source;
 mod html_import_figure_depth_5188;
 mod html_import_line_block_code_5354;
 mod html_import_max_depth_7164;

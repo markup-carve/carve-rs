@@ -538,9 +538,20 @@ impl Cx {
         } else {
             edge_space
         };
-        let first_source = children.first().and_then(|v| source_id(v, SOURCE_LEADING));
+        // A text names its own HTML text node; the edge keys name the element it came through.
+        let first_source = children.first().and_then(|v| {
+            (ty(v) == "text")
+                .then(|| self.text_leading_source(v))
+                .flatten()
+                .or_else(|| source_id(v, SOURCE_LEADING))
+        });
         let last = children.last();
-        let last_source = last.and_then(|v| source_id(v, SOURCE_TRAILING));
+        let last_source = last.and_then(|v| {
+            (ty(v) == "text")
+                .then(|| self.text_trailing_source(v))
+                .flatten()
+                .or_else(|| source_id(v, SOURCE_TRAILING))
+        });
         let last_is_text = last.is_some_and(|v| ty(v) == "text");
         let leading = trim_leading(&mut children, edge, false);
         let mut dropped = Vec::new();
