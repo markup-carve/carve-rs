@@ -96,12 +96,15 @@ pub(super) fn table(tag: &Tag, out: &mut String) {
     for row in &rows {
         outside(&row.children, &["td", "th"], out);
     }
+    if !rows.iter().any(|row| row.children.iter().any(is_cell)) {
+        return;
+    }
     out.push_str("<table>");
     for row in rows {
         out.push_str("<tr>");
         for cell in &row.children {
             if let Item::Tag(cell) = cell
-                && matches!(cell.name.as_str(), "th" | "td")
+                && is_cell_tag(cell)
             {
                 out.push('<');
                 out.push_str(&cell.name);
@@ -115,4 +118,12 @@ pub(super) fn table(tag: &Tag, out: &mut String) {
         out.push_str("</tr>");
     }
     out.push_str("</table>");
+}
+
+fn is_cell_tag(tag: &Tag) -> bool {
+    matches!(tag.name.as_str(), "th" | "td")
+}
+
+fn is_cell(item: &Item) -> bool {
+    matches!(item, Item::Tag(tag) if is_cell_tag(tag))
 }
