@@ -236,8 +236,18 @@ pub(super) fn reads_on(node: V<'_>, next: V<'_>) -> bool {
     if matches!(kind(node), NodeKind::Link | NodeKind::Image) {
         return s(node, "refForm") == Some("shortcut") && text(next).starts_with(['(', '[']);
     }
-    matches!(kind(node), NodeKind::Mention | NodeKind::Tag)
-        || (SPAN_TYPES.contains(&kind(node)) && text(next).starts_with('`'))
+    if matches!(kind(node), NodeKind::Mention | NodeKind::Tag) {
+        return continues_name(text(next));
+    }
+    SPAN_TYPES.contains(&kind(node)) && text(next).starts_with('`')
+}
+
+/// C2-I-092: a name character, a dot, a word character or a mark behind a name makes it longer or unformed.
+fn continues_name(value: &str) -> bool {
+    value
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, '_' | '-' | '.') || crate::chars::is_word_or_mark(c))
 }
 
 pub(super) fn move_sigil_escape<'t>(w: &Writer<'t>, c: &mut Check<'t>, next: N<'t>) -> bool {

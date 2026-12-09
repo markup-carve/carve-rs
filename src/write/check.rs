@@ -5,7 +5,9 @@
 //! takes its other spelling (C2-W-005). What neither repairs is a loss.
 
 use super::inline::write_inlines;
-use super::node::{Fields, N, children, has, id, result_fields, s, skipped_in, text, title};
+use super::node::{
+    Fields, N, children, has, id, is_break, result_fields, s, skipped_in, text, title,
+};
 use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -20,6 +22,7 @@ mod compare;
 mod escape;
 mod match_chars;
 mod match_nodes;
+mod opener_shape;
 mod probe;
 mod probe_chain;
 mod respell;
@@ -52,6 +55,7 @@ use match_chars::{
     match_characters, parse_ends_in_text, reads_into_closer, repairs_inside,
 };
 use match_nodes::{holds_spelling, match_node, match_text, reads_on, step_over};
+use opener_shape::has_opener_shape;
 use probe::{Site, Takes, probe_escapes};
 pub use probe_chain::count_open_above;
 use probe_chain::{Bracket, ProbeChains, ProbeKinds, advance_probe_chain, oust, probe_round};
@@ -67,8 +71,7 @@ use resync::{
 };
 pub use unheld::{compare_blocks, escape_openers};
 use unheld::{
-    escape_nested_openers, escape_run_opener, escape_run_opener_at, has_opener_shape,
-    lost_or_split, report_unheld,
+    escape_nested_openers, escape_run_opener, escape_run_opener_at, lost_or_split, report_unheld,
 };
 
 fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
@@ -203,6 +206,8 @@ pub struct Check<'t> {
     pub read_on: HashSet<(usize, usize)>,
     /// C2-W-088: the escapes of block openers behind the marker of another block on the same line, which give no kind.
     pub own_escapes: HashSet<(usize, usize)>,
+    /// C2-W-088: line-start braces the parse holds as text; their escapes give no kind.
+    pub text_braces: HashSet<(usize, usize)>,
     /// The text whose start the parse read as a task box (`escape_task_box`).
     pub boxed: Option<usize>,
     /// C2-W-125: a closer inside the content under comparison took a backslash because it ended the content early.
@@ -232,9 +237,41 @@ pub struct Check<'t> {
     pub(super) note_scan: Option<(usize, usize, usize)>,
 }
 
+/// What the parse of the inlines under comparison holds.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ParsedInlines {
+    TextOnly,
+    TextAndBreaks,
+    #[default]
+    Other,
+}
+
+impl ParsedInlines {
+    pub(super) fn of(nodes: Arr<'_>) -> Self {
+        if nodes.iter().all(|node| kind(node) == NodeKind::Text) {
+            Self::TextOnly
+        } else if nodes
+            .iter()
+            .all(|node| kind(node) == NodeKind::Text || is_break(Some(node)))
+        {
+            Self::TextAndBreaks
+        } else {
+            Self::Other
+        }
+    }
+
+    pub(super) fn text_only(self) -> bool {
+        self == Self::TextOnly
+    }
+
+    pub(super) fn text_or_breaks(self) -> bool {
+        self != Self::Other
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct InlineContext {
-    pub(super) parsed_text_only: bool,
+    pub(super) parsed: ParsedInlines,
     pub(super) text_note_in_list: bool,
     /// C2-W-088: the parse of the leaf block holds a code span the tree does not; its opener is reported.
     pub(super) unheld_code: bool,

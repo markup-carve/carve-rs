@@ -2,6 +2,7 @@
 
 use super::super::node::{N, caption, children, has, id, is_break, is_inline_parent, span, text};
 use super::super::state::{PLACE_COLUMNS, Writer};
+use super::opener_shape::{has_opener_shape, is_pending, nested_opener};
 use super::{
     Check, Chunk, closing_mark, compare_block, escape_at, escape_line_start, exhausted,
     missing_block, opener_offsets, opener_shift, reads_into_closer, refs, run_offset, text_at,
@@ -246,6 +247,8 @@ pub(super) struct Starts {
     first_div_line: Option<i64>,
     /// The paragraphs of the parse, by the line they start on.
     paragraph_lines: HashMap<i64, ParagraphStart>,
+    /// The lines a text of the parse starts with a brace.
+    brace_lines: AddrSet<i64>,
 }
 
 /// Where a paragraph of the parse starts.
@@ -310,6 +313,9 @@ impl Starts {
             && let (Ok(l), Ok(cc)) = (usize::try_from(line), usize::try_from(col - 1))
         {
             self.paragraphs.insert(l * PLACE_COLUMNS + cc);
+            let offset =
+                super::super::node::pos_field(block, "startLine").map_or(0, |raw| raw - line);
+            self.read_brace_lines(block, offset);
             let brace_text = children(block)
                 .first()
                 .filter(|n| {
@@ -324,6 +330,21 @@ impl Starts {
                     brace_text,
                 },
             );
+        }
+    }
+
+    /// The lines of `paragraph` whose first inline is a text led by a brace.
+    fn read_brace_lines(&mut self, paragraph: V<'_>, offset: i64) {
+        let mut line_start = true;
+        for n in children(paragraph) {
+            if line_start
+                && kind(n) == NodeKind::Text
+                && text(n).starts_with('{')
+                && let Some(line) = super::super::node::pos_field(n, "startLine")
+            {
+                self.brace_lines.insert(line - offset);
+            }
+            line_start = is_break(Some(n));
         }
     }
 
@@ -580,49 +601,6 @@ pub(super) fn block_starts(node: V<'_>, len: usize, starts: &mut Vec<usize>) {
     }
 }
 
-pub(super) fn has_opener_shape(nodes: &[V<'_>], from: usize) -> bool {
-    let Some(n) = nodes.get(from) else {
-        return false;
-    };
-    if kind(n) != NodeKind::Text {
-        return true;
-    }
-    let v = run_text(nodes, from);
-    let v = v.as_ref();
-    match v.as_bytes().first() {
-        None => false,
-        // A pipe needs another pipe to close a row (C2-B-166); one pipe opens no block.
-        Some(b'|') => v.get(1..).is_some_and(|rest| rest.contains('|')),
-        Some(b) => !b.is_ascii_alphanumeric() || opener_offsets(v).len() > 1,
-    }
-}
-
-/// Whether an escape was already asked in the text run at `nodes[from]`.
-pub(super) fn is_pending(c: &Check<'_>, nodes: &[V<'_>], from: usize) -> bool {
-    let mut k = from;
-    while let Some(n) = text_at(nodes, k) {
-        if c.marks.contains_key(&id(n)) {
-            return true;
-        }
-        k += 1;
-    }
-    false
-}
-
-/// C2-W-090, C2-W-099: the byte of `value` that takes the backslash of a block starting at `at`: the delimiter of an
-/// ordered marker, the second hyphen of a hyphen run, else the first character.
-fn nested_opener(value: &str, at: usize) -> usize {
-    let b = value.as_bytes();
-    if b.get(at..at + 2) == Some(b"--") {
-        return at + 1;
-    }
-    at + b.get(at..).map_or(0, |rest| {
-        rest.iter()
-            .take_while(|c| c.is_ascii_alphanumeric())
-            .count()
-    })
-}
-
 /// The line visit of one paragraph written at a place of the group.
 struct OpenerLines<'s> {
     starts: &'s Starts,
@@ -672,6 +650,15 @@ impl OpenerLines<'_> {
         }
     }
 
+    /// C2-W-088: a line-start brace that the parse still reads as text reports no kind.
+    fn held_brace(&self, c: &mut Check<'_>, node: Option<N<'_>>) {
+        if let Some(node) = node.filter(|n| kind(*n) == NodeKind::Text && text(*n).starts_with('{'))
+            && self.starts.brace_lines.contains(&self.line)
+        {
+            c.text_braces.insert((id(node), 0));
+        }
+    }
+
     fn visit<'t>(&mut self, w: &Writer<'t>, c: &mut Check<'t>, nodes: &[N<'t>], owner: N<'t>) {
         for (at, &node) in nodes.iter().enumerate() {
             if has(node, "children") {
@@ -702,6 +689,7 @@ impl OpenerLines<'_> {
                 escape_line_start(w, c, nodes, at + 1, owner);
             }
             self.nested(w, c, nodes.get(at + 1).copied());
+            self.held_brace(c, nodes.get(at + 1).copied());
         }
     }
 }
@@ -725,6 +713,7 @@ pub(super) fn escape_opener_lines<'t>(
         first_column: place % PLACE_COLUMNS,
     };
     lines.nested(w, c, top.first().copied());
+    lines.held_brace(c, top.first().copied());
     lines.visit(w, c, &top, e);
 }
 

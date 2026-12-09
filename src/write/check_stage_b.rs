@@ -39,6 +39,7 @@ pub(super) fn repair<'t>(
         || repair.text_lengthens_node()
         || repair.early_note_closer()
         || repair.attribute_key()
+        || repair.brace_across_breaks()
 }
 
 struct Repair<'a, 't> {
@@ -66,7 +67,7 @@ impl<'t> Repair<'_, 't> {
         self.brace_before_own_attribute()
             || self.brace_at_content_tail()
             || self.nested_opening_brace()
-            || (self.check.inline_context.parsed_text_only && self.opening_brace(self.node))
+            || (self.check.inline_context.parsed.text_only() && self.opening_brace(self.node))
             || (closing_mark(kind(self.node)).is_some_and(|mark| {
                 children(self.node).first().is_some_and(|first| {
                     kind(first) == NodeKind::Text && text(first).as_bytes().first() == Some(&mark)
@@ -76,9 +77,12 @@ impl<'t> Repair<'_, 't> {
 
     /// The last brace of the text run before the node, where the parse holds only text.
     fn brace_in_text_run(&mut self) -> bool {
-        if !self.check.inline_context.parsed_text_only {
-            return false;
-        }
+        self.check.inline_context.parsed.text_only() && self.last_brace_on_line()
+    }
+
+    /// The last brace of the text run before the node: the walk back stops at the first node that is not text, so a
+    /// line break ends it.
+    fn last_brace_on_line(&mut self) -> bool {
         let before = self.nodes.get(..self.index).unwrap_or_default();
         let Some((node, brace)) = before
             .iter()
@@ -91,6 +95,19 @@ impl<'t> Repair<'_, 't> {
         escape_at(self.w, self.check, node, brace)
     }
 
+    /// Row one across the lines of the leaf block, where no other row placed a backslash.
+    fn brace_across_breaks(&mut self) -> bool {
+        let reads_past = text_at(self.nodes, self.index + 1)
+            .is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
+        if reads_past
+            || kind(self.node) == NodeKind::Text
+            || !self.check.inline_context.parsed.text_or_breaks()
+        {
+            return false;
+        }
+        self.last_brace_on_line()
+    }
+
     /// A brace that ends the last text before the node, glued to another brace where the parse holds more than text.
     fn brace_ending(&mut self, before: Option<N<'t>>) -> bool {
         let Some(before) = before else {
@@ -98,7 +115,7 @@ impl<'t> Repair<'_, 't> {
         };
         let value = text(before);
         value.ends_with('{')
-            && (self.check.inline_context.parsed_text_only || value.ends_with("{{"))
+            && (self.check.inline_context.parsed.text_only() || value.ends_with("{{"))
             && escape_at(self.w, self.check, before, value.len() - 1)
     }
 

@@ -249,23 +249,28 @@ pub(super) fn reads_as(w: &Writer<'_>, group: Arr<'_>, doc: V<'_>) -> bool {
     parsed.len() == group.len() && group.iter().zip(parsed).all(|(e, a)| writer_equal(w, e, a))
 }
 
-pub(super) fn escape_kinds<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, group: Arr<'t>) {
+/// The escapes of `c` that report a kind (C2-W-088).
+fn kind_escapes<'t>(w: &Writer<'t>, c: &Check<'t>) -> Vec<(N<'t>, usize)> {
     let trials: HashSet<(usize, usize)> = c.trials.iter().map(|(n, at)| (id(n), *at)).collect();
     // CC-1568: a backslash of a C2-W-125 closer repair gives no kind.
-    let reported: Vec<(N<'t>, usize)> = c
-        .escapes
+    c.escapes
         .iter()
         .filter(|(n, at)| {
             let key = (id(n), *at);
             (!trials.contains(&key) || text(*n).as_bytes().get(*at) == Some(&b'`'))
                 && !c.own_escapes.contains(&key)
+                && !c.text_braces.contains(&key)
                 && (!c.closers.contains(&key) || {
                     w.closer_kinds_asked.set(true);
                     w.closer_kinds
                 })
         })
         .copied()
-        .collect();
+        .collect()
+}
+
+pub(super) fn escape_kinds<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, group: Arr<'t>) {
+    let reported = kind_escapes(w, c);
     if reported.is_empty() {
         return;
     }
