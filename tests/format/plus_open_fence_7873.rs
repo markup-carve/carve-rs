@@ -36,7 +36,7 @@ fn column_zero_plus_keeps_an_open_body_in_its_host() {
 }
 
 #[test]
-fn a_line_block_body_stays_in_the_region() {
+fn an_open_body_stays_in_the_region() {
     for (input, plus_free) in [
         ("- ::: |\n+\ny\n", "- ::: |\n\n  y\n"),
         (
@@ -57,4 +57,11 @@ fn a_line_block_body_stays_in_the_region() {
 fn an_open_line_block_takes_the_plus_as_a_lazy_line() {
     let html = render("- ::: |\n  a\n+\nb\n", &Options::default());
     assert!(html.contains("a<br>\n+<br>\nb"), "{html}");
+}
+
+#[test]
+fn a_skipped_comment_line_before_an_indented_line_refuses_the_plus() {
+    // C2-B-243, C2-B-244: the comment-only line does not settle the plus; the indented line refuses it.
+    let html = render("- ```\n  x\n+\n%% raw\n  y\n", &Options::default());
+    assert!(html.contains("<p>+\ny</p>"), "{html}");
 }
