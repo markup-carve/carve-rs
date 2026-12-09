@@ -143,14 +143,18 @@ fn delimiter(
 ) {
     let room = base + stack.len() < ctx.cap;
     match d {
-        Delim::Bare(c) => bare(toks, stack, k, c, room, ctx),
+        Delim::Bare { mark, may_open } => bare(toks, stack, k, mark, room && may_open, ctx),
         Delim::BracedOpen(c) if room => stack.push(Entry {
             tok: k,
             mark: c,
             braced: true,
         }),
         Delim::BracedOpen(_) => text(toks, k),
-        Delim::BracedClose { mark, alone } => {
+        Delim::BracedClose {
+            mark,
+            alone,
+            may_open,
+        } => {
             if let Some(j) = stack.iter().rposition(|e| e.braced && e.mark == mark) {
                 let glued = stack.get(j).and_then(|e| toks.get(e.tok)).map(|t| t.v1)
                     == toks.get(k).map(|t| t.v0);
@@ -166,10 +170,10 @@ fn delimiter(
                 // C2-I-057: the mark is read by the bare rules and the brace is text.
                 if let Some(t) = toks.get_mut(k) {
                     t.v1 = t.v0 + 1;
-                    t.k = K::Delim(Delim::Bare(mark));
+                    t.k = K::Delim(Delim::Bare { mark, may_open });
                 }
                 text(toks, k + 1);
-                bare(toks, stack, k, mark, room, ctx);
+                bare(toks, stack, k, mark, room && may_open, ctx);
             } else {
                 text(toks, k);
             }

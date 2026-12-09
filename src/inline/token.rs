@@ -35,12 +35,14 @@ pub enum Sort {
 /// A delimiter that the delimiter pass has not decided yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delim {
-    Bare(char),
+    /// `may_open` is false for a mark read at the depth cap: it may only close (C2-I-118).
+    Bare { mark: char, may_open: bool },
     BracedOpen(char),
     /// A braced closer; `alone` is false when marks of its run stand before it (C2-I-057).
     BracedClose {
         mark: char,
         alone: bool,
+        may_open: bool,
     },
 }
 
