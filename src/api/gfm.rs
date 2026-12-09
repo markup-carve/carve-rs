@@ -345,9 +345,20 @@ fn resolve_reference_keys(evidence: &mut Evidence) {
             if misread_escapes(&definition.source) {
                 let title = definition.tooltip.clone().unwrap_or_default();
                 entry.authored = Some((definition.href.clone(), title));
+            } else if trimmed_edges(&definition.href, &entry.href) {
+                // An empty title keeps the one comrak read.
+                entry.authored = Some((definition.href.clone(), String::new()));
             }
         }
     }
+}
+
+/// Comrak trims the spaces at the edges of an angle destination such as `</o >`; the
+/// definition keeps them, as the 0.1 importer did.
+fn trimmed_edges(definition: &str, read: &str) -> bool {
+    let kept = percent_decode(definition);
+    let read = percent_decode(read);
+    kept != read && kept.trim_matches([' ', '\t']) == read
 }
 
 /// Definitions start only where no paragraph is open.
