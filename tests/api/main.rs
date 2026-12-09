@@ -28,6 +28,7 @@ mod render_diff_6274;
 mod render_diff_7953;
 mod render_diff_7954;
 mod render_diff_7955;
+mod render_diff_7966;
 mod render_view_7414;
 mod rsapi3_api;
 mod rsapi3_bugs;
