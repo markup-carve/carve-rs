@@ -14,7 +14,13 @@ fn staged_bbcode_cases() {
         let mut options = ImportOptions::default();
         options.from = ImportFormat::Bbcode;
         let imported = api::import_document(case["input"].as_str().unwrap(), &options).unwrap();
-        let actual: Value = serde_json::from_str(&api::encode_tree(&imported.tree)).unwrap();
+        let mut actual: Value = serde_json::from_str(&api::encode_tree(&imported.tree)).unwrap();
+        // As the shared fixture runner: document `data` and `extensions` count only where the case pins them.
+        for key in ["data", "extensions"] {
+            if tree.get(key).is_none() {
+                actual.as_object_mut().unwrap().remove(key);
+            }
+        }
         assert_eq!(&actual, tree, "{id} tree");
         if let Some(carve) = expected["carve"].as_str() {
             assert_eq!(imported.source, carve, "{id} source");
