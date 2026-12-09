@@ -639,13 +639,19 @@ impl<'s> TreeParser<'s> {
         span_end: std::ops::Range<usize>,
         mut lines: &mut [std::ops::Range<usize>],
     ) {
-        if let Kind::Fenced { indent, spec, .. } = k {
+        if let Kind::Fenced { spec, .. } = k {
+            let fence = utf16_column(self.src, span_start.start);
             for line in lines.iter_mut() {
                 let indent_line = self.src.as_bytes()[line.clone()]
                     .iter()
                     .take_while(|c| **c != b'\n' && is_space_byte(**c))
                     .count();
-                line.start += (*indent).min(indent_line);
+                // djot.js keeps code text from the fence's column, or from the first character
+                // left of it, measured on the source line: it takes back a `>` there too. A later
+                // line's prefix is ASCII, so its bytes are columns.
+                let at = column(self.src, line.start);
+                let first = at + indent_line;
+                line.start = line.start - at + fence.min(first);
             }
 
             // trim ending whitespace of raw block
@@ -756,7 +762,7 @@ impl<'s> TreeParser<'s> {
         // djot.js measures every line from the same column, but a task's later lines strip less
         // than its box: blocks its first line opens, at any depth, sit that much further right.
         let first_line_shift = match k {
-            Kind::ListItem { ty: Task(..), indent, col, strip_fence: None, .. } if !task_opens_fence => {
+            Kind::ListItem { ty: Task(..), indent, col, code_fence: None, .. } if !task_opens_fence => {
                 col - indent + outer_width.saturating_sub(indent + 2)
             }
             Kind::ListItem { indent, col, .. } => col - indent,
@@ -814,8 +820,8 @@ impl<'s> TreeParser<'s> {
                 // A fence inside a task uses the whole task marker as its
                 // container prefix. Keeping the box's columns here turns
                 // marker padding into literal raw/code payload.
-                Kind::ListItem { ty: Task(..), strip_fence, .. }
-                    if strip_fence.is_some() || task_opens_fence =>
+                Kind::ListItem { ty: Task(..), code_fence, .. }
+                    if code_fence.is_some() || task_opens_fence =>
                 {
                     whitespace.min(attribute_indent.unwrap_or(outer_width))
                 }
@@ -1216,7 +1222,6 @@ impl<'s> MeteredBlock<'s> {
                     last_blankline: false,
                     lazy: Lazy::default(),
                     code_fence: None,
-                    strip_fence: None,
                     list: None,
                 };
                 span.end = span.start + 1;
@@ -1232,10 +1237,9 @@ impl<'s> MeteredBlock<'s> {
                     lazy.content_col = base + 1;
                 }
             }
-            if let Kind::ListItem { col, code_fence, strip_fence, ty, list, .. } = &mut kind {
+            if let Kind::ListItem { col, code_fence, ty, list, .. } = &mut kind {
                 *col = span.start + shift;
                 *code_fence = code_fence_opener(&l[span.end.min(l.len())..]);
-                *strip_fence = *code_fence;
                 *list = open_list.filter(|o| o.admits(*ty));
             }
             if let Kind::Fenced { indent, .. } = &mut kind {
@@ -1317,9 +1321,6 @@ enum Kind<'s> {
         last_blankline: bool,
         lazy: Lazy,
         code_fence: Option<(u8, usize)>,
-        /// carve-rs: the fence state the task-fence strip reads, which takes every fence line
-        /// the item keeps outside a fence for an opener, a nested fence's closer included.
-        strip_fence: Option<(u8, usize)>,
         /// The open list this item continues, if any.
         list: Option<ListColumn>,
     },
@@ -1653,7 +1654,6 @@ impl<'s> IdentifiedBlock<'s> {
                                     last_blankline: false,
                                     lazy: Lazy::default(),
                                     code_fence: None,
-                    strip_fence: None,
                                     list: None,
                                 },
                                 indent..(indent + 5),
@@ -1667,7 +1667,6 @@ impl<'s> IdentifiedBlock<'s> {
                                     last_blankline: false,
                                     lazy: Lazy::default(),
                                     code_fence: None,
-                    strip_fence: None,
                                     list: None,
                                 },
                                 indent..(indent + 1),
@@ -1683,7 +1682,6 @@ impl<'s> IdentifiedBlock<'s> {
                     last_blankline: false,
                     lazy: Lazy::default(),
                     code_fence: None,
-                    strip_fence: None,
                     list: None,
                 },
                 indent..(indent + 1),
@@ -1726,7 +1724,6 @@ impl<'s> IdentifiedBlock<'s> {
                         last_blankline: false,
                         lazy: Lazy::default(),
                         code_fence: None,
-                    strip_fence: None,
                         list: None,
                     },
                     indent..(indent + len),
@@ -1928,7 +1925,6 @@ impl<'s> Kind<'s> {
                 last_blankline,
                 lazy,
                 code_fence,
-                strip_fence,
                 list,
             } => {
                 let line_t = line.trim_start_matches(is_space);
@@ -1944,7 +1940,6 @@ impl<'s> Kind<'s> {
                     }
                     // Keeps the lazy reader's own fence in step, so it closes with this one.
                     lazy.step(line);
-                    step_strip_fence(strip_fence, line);
                     if code_fence_line(line).is_some_and(|(ch, len, empty)| {
                         ch == marker && len >= width && empty
                     }) {
@@ -1974,7 +1969,6 @@ impl<'s> Kind<'s> {
                 // Only a line the lazy reader opens a fence on opens one: a fence line in the
                 // paragraph is text, and a nested fence's closer opens nothing (carve-rs#5673).
                 if inside {
-                    step_strip_fence(strip_fence, line);
                     *code_fence = code_fence_opener(line).filter(|_| {
                         fence_before.is_none() && lazy.fence.is_some_and(|f| f.path.depth == 0)
                     });
@@ -2041,6 +2035,11 @@ fn column(src: &str, at: usize) -> usize {
     at - src[..at].rfind('\n').map_or(0, |p| p + 1)
 }
 
+/// carve-rs: the column of `at` on its source line in UTF-16 units, as djot.js counts it.
+fn utf16_column(src: &str, at: usize) -> usize {
+    src[at - column(src, at)..at].encode_utf16().count()
+}
+
 /// A Djot code fence in a list item's content, including its marker width.
 fn code_fence_line(line: &str) -> Option<(u8, usize, bool)> {
     let text = line.trim_start_matches(|c: char| is_space(c) && c != '\n');
@@ -2056,20 +2055,6 @@ fn code_fence_line(line: &str) -> Option<(u8, usize, bool)> {
         } => Some((marker, fence_length, spec.is_empty())),
         _ => None,
     }
-}
-
-/// carve-rs: a kept line of a list item for its task-fence strip state.
-fn step_strip_fence(fence: &mut Option<(u8, usize)>, line: &str) {
-    *fence = match *fence {
-        Some((marker, width))
-            if !code_fence_line(line)
-                .is_some_and(|(ch, len, empty)| ch == marker && len >= width && empty) =>
-        {
-            Some((marker, width))
-        }
-        Some(_) => None,
-        None => code_fence_opener(line),
-    };
 }
 
 /// The code fence open in a list item. djot.js strips code lines only up to the fence's own
