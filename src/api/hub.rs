@@ -33,6 +33,7 @@ mod list_cap;
 mod math_code;
 mod math_pairing;
 mod note_keys;
+mod note_spacing;
 mod numeric_refs;
 mod recovery;
 mod semantic_tags;

@@ -130,7 +130,9 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     }
     let destinations = Destinations::new(&sink.marker).held(root, read);
     gfm_directives::loosen_spread_lists(root, &options);
-    let tight = transform_markdown_nodes(&arena, root, read, gfm, sink);
+    // Uncalled notes are only in the tree that leaves them in place.
+    let notes = super::note_spacing::notes(noted.unwrap_or(root), read);
+    let tight = transform_markdown_nodes(&arena, root, read, gfm, sink, &notes);
     restore_numeric_evidence(sink, repair.as_ref());
     if sink.math == Math::On {
         rewrite_math(&arena, root, read, &options);
@@ -251,6 +253,7 @@ pub(super) fn transform_markdown_nodes<'a>(
     input: &str,
     gfm: bool,
     sink: &mut Sink,
+    notes: &[comrak::nodes::Node<'_>],
 ) -> Vec<bool> {
     use comrak::nodes::NodeValue;
     let mut tight = Vec::new();
@@ -274,6 +277,11 @@ pub(super) fn transform_markdown_nodes<'a>(
         std::collections::HashSet::new()
     };
     semantic.extend(paired_abbreviation_tags(&nodes, gfm));
+    let input_lines: Vec<&str> = if notes.is_empty() {
+        Vec::new()
+    } else {
+        input.split('\n').collect()
+    };
     for node in nodes {
         let value = node.data.borrow().value.clone();
         if matches!(value, NodeValue::HtmlInline(_)) && in_images.contains(&node_id(node)) {
@@ -285,7 +293,15 @@ pub(super) fn transform_markdown_nodes<'a>(
             continue;
         }
         match value {
-            NodeValue::List(list) => tight.push(list.tight),
+            NodeValue::List(list) => {
+                let spaced = super::note_spacing::tight(node, list.tight, notes, &input_lines);
+                if let (Some(spaced), NodeValue::List(live)) =
+                    (spaced, &mut node.data.borrow_mut().value)
+                {
+                    live.tight = spaced;
+                }
+                tight.push(spaced.unwrap_or(list.tight));
+            }
             _ if gfm => rewrite_gfm_node(arena, node, &value, &source_lines),
             _ => {}
         }

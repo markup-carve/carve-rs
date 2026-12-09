@@ -60,3 +60,33 @@ fn blocks_around_a_note_stay_apart() {
         .collect();
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+/// carve-rs#5375: a list around a note is spaced as micromark and carve-js read it.
+#[test]
+fn a_list_around_a_note_is_spaced_as_carve_js_reads_it() {
+    let cases = [
+        (
+            "- a\n  [^x]: - l\n\n  b\n- c\n",
+            "- a\n\n  b\n\n- c\n\n[^x]: - l\n",
+        ),
+        (
+            "- a\n  [^x]:\n  b\n- c\n",
+            "- a\n\n  b\n- c\n\n[^x]: {%%}\n",
+        ),
+        ("- a\n  [^x]: n\n\n- c\n", "- a\n\n- c\n\n[^x]: n\n"),
+        (
+            "> - a\n>   [^x]: - l\n>\n> - c\n",
+            "> - a\n> - c\n\n[^x]: - l\n",
+        ),
+        (
+            "> - a\n>   [^x]:\n>\n> - c\n",
+            "> - a\n> - c\n\n[^x]: {%%}\n",
+        ),
+    ];
+    for (input, expected) in cases {
+        let imported = Carve::new()
+            .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
+            .expect("import");
+        assert_eq!(imported.source, expected, "{input:?}");
+    }
+}
