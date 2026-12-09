@@ -142,7 +142,7 @@ impl Diff<'_> {
         let tight = b.first().is_some_and(|x| kind(x) == "paragraph")
             && !lead.starts_with('\n')
             && !opens_paragraph(lead);
-        let mut rest = self.blocks(a, b)?;
+        let mut rest = self.nested_blocks_html(a, b)?;
         let mut first = String::new();
         if tight && let Some(paragraph) = LEAD_PARAGRAPH.captures(&rest) {
             first = paragraph.get(1).map_or("", |m| m.as_str()).to_string();

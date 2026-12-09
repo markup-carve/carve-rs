@@ -43,6 +43,8 @@ struct Diff<'a> {
     next_base: Value,
     opts: &'a Options,
     old_tasks: profile::OldTasks,
+    /// Blocks inside a container: headings there render without a section wrapper.
+    nested: std::cell::Cell<usize>,
 }
 
 /// Renders the change from `before` to `after` as a safe HTML fragment.
@@ -89,6 +91,7 @@ impl Carve {
             next_base: fragment_base(&next),
             opts,
             old_tasks: profile::OldTasks::new(old_labels, &old),
+            nested: std::cell::Cell::new(0),
         };
         let a = children(&old);
         let b = children(&next);
@@ -635,11 +638,14 @@ impl Diff<'_> {
             kept.insert(0, node.clone());
         }
         let tree = Tree::from_value(&one)?;
-        let options = if deleted {
+        let mut options = if deleted {
             self.old_options()
         } else {
             self.opts.clone()
         };
+        if self.nested.get() > 0 {
+            options.sections = false;
+        }
         let inert_host = deleted.then(|| self.old_host());
         let host = inert_host.as_ref().unwrap_or(self.host);
         let mut html = host.render_tree(&tree, &options)?;
@@ -743,6 +749,14 @@ impl Diff<'_> {
         ))
     }
 
+    /// The blocks of a container, aligned and written without section wrappers.
+    fn nested_blocks_html(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
+        self.nested.set(self.nested.get() + 1);
+        let html = self.blocks(old, next);
+        self.nested.set(self.nested.get() - 1);
+        html
+    }
+
     fn blocks(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
         let mut out = Vec::new();
         for step in align(old, next, Some(compatible)) {
@@ -831,7 +845,10 @@ impl Diff<'_> {
             }
             return self.caption_diff(&html, a, b);
         }
-        let html = quote_body(after, &self.blocks(old_children, next_children)?);
+        let html = quote_body(
+            after,
+            &self.nested_blocks_html(old_children, next_children)?,
+        );
         self.caption_diff(&html, a, b)
     }
 

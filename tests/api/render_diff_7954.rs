@@ -164,6 +164,57 @@ const SIBLINGS: &[(&str, &str, &str, &str)] = &[
   </li>
 </ul>"#,
     ),
+    (
+        "an_item_heading_has_no_section_wrapper",
+        r"- a
+
+  # H
+",
+        r"- b
+
+  # H
+",
+        r#"<ul>
+  <li><del class="carve-diff">a</del><ins class="carve-diff">b</ins>
+    <h1 id="H">H</h1>
+  </li>
+</ul>"#,
+    ),
+    (
+        "a_quote_heading_has_no_section_wrapper",
+        r"> a
+>
+> # H
+",
+        r"> b
+>
+> # H
+",
+        r#"<blockquote>
+  <p><del class="carve-diff">a</del><ins class="carve-diff">b</ins></p>
+  <h1 id="H">H</h1>
+</blockquote>"#,
+    ),
+    (
+        "a_description_heading_has_no_section_wrapper",
+        r":: t
+: a
+
+  # H
+",
+        r":: t
+: b
+
+  # H
+",
+        r#"<dl>
+  <dt>t</dt>
+  <dd>
+    <p><del class="carve-diff">a</del><ins class="carve-diff">b</ins></p>
+    <h1 id="H">H</h1>
+  </dd>
+</dl>"#,
+    ),
 ];
 
 #[test]
