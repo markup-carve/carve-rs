@@ -191,6 +191,38 @@ struct OpenList {
     /// A blank before an item beginning with a nested list loosens this list
     /// only when another direct sibling follows (carve-rs#5572, carve#7602).
     pending_nested_blank: bool,
+    /// The column of the first item's marker.
+    indent: usize,
+}
+
+/// The list an item continues. djot.js closes the list, and every item in it, at a line that is
+/// neither indented past the first item's marker nor a marker of the list's style (carve#7836).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ListColumn {
+    indent: usize,
+    ty: ListType,
+    alt: Option<ListType>,
+}
+
+impl ListColumn {
+    fn admits(&self, ty: ListType) -> bool {
+        let alt = ty.ambiguity();
+        let matches = |t: &ListType| t.same_style(&ty) || alt.is_some_and(|a| t.same_style(&a));
+        matches(&self.ty) || self.alt.as_ref().is_some_and(matches)
+    }
+
+    /// Whether `line`, measured in the item's lines, keeps the list open.
+    fn holds(&self, line: &str, whitespace: usize, next: &Kind) -> bool {
+        whitespace > self.indent
+            || match next {
+                Kind::Atom(Blankline) => true,
+                Kind::ListItem { ty, .. } => self.admits(*ty),
+                Kind::Atom(ThematicBreak) => matches!(self.ty, ListType::Unordered(m)
+                    if line.as_bytes().get(whitespace) == Some(&m)
+                        && line.as_bytes().get(whitespace + 1).is_some_and(|c| is_space_byte(*c))),
+                _ => false,
+            }
+    }
 }
 
 impl OpenList {
@@ -308,21 +340,29 @@ impl<'s> TreeParser<'s> {
 
     /// Recursively parse a block and all of its children. Return number of lines the block uses.
     fn parse_block(&mut self, lines: &mut [std::ops::Range<usize>], top_level: bool) -> usize {
-        let list_marker = self.open_lists.last().and_then(|list| {
-            if usize::from(list.depth) != self.open.len() {
-                return None;
-            }
-            match list.ty_start {
-                ListType::Unordered(marker) => Some(marker),
-                _ => None,
-            }
+        let open_list = self
+            .open_lists
+            .last()
+            .filter(|list| usize::from(list.depth) == self.open.len())
+            .map(|list| ListColumn {
+                indent: list.indent,
+                ty: list.ty_start,
+                alt: list.ty_alt,
+            });
+        let list_marker = open_list.and_then(|list| match list.ty {
+            ListType::Unordered(marker) => Some(marker),
+            _ => None,
         });
         if let Some(MeteredBlock {
             mut kind,
             span: mut span_start,
             mut line_count,
             mut raw_line,
-        }) = MeteredBlock::new(lines.iter().map(|sp| &self.src[sp.clone()]), list_marker)
+        }) = MeteredBlock::new(
+            lines.iter().map(|sp| &self.src[sp.clone()]),
+            list_marker,
+            open_list,
+        )
         {
             // carve-rs: a later line of an attribute block stands right of its brace in the source,
             // which inside a list item the stripped lines do not show (djot.js).
@@ -790,7 +830,7 @@ impl<'s> TreeParser<'s> {
             }
         });
 
-        if let Kind::ListItem { ty, .. } = k {
+        if let Kind::ListItem { ty, indent, .. } = k {
             let same_depth = self
                 .open_lists
                 .last()
@@ -807,6 +847,7 @@ impl<'s> TreeParser<'s> {
                     depth: self.open.len().try_into().unwrap(),
                     event,
                     pending_nested_blank: false,
+                    indent: *indent,
                 });
             }
         }
@@ -1128,7 +1169,11 @@ struct MeteredBlock<'s> {
 
 impl<'s> MeteredBlock<'s> {
     /// Identify and measure the line length of a single block.
-    fn new<I: Iterator<Item = &'s str> + Clone>(mut lines: I, list_marker: Option<u8>) -> Option<Self> {
+    fn new<I: Iterator<Item = &'s str> + Clone>(
+        mut lines: I,
+        list_marker: Option<u8>,
+        open_list: Option<ListColumn>,
+    ) -> Option<Self> {
         lines.next().map(|l| {
             let IdentifiedBlock { mut kind, mut span } = IdentifiedBlock::new(l);
             if let Some(marker) = list_marker
@@ -1142,6 +1187,7 @@ impl<'s> MeteredBlock<'s> {
                     last_blankline: false,
                     lazy: Lazy::default(),
                     code_fence: None,
+                    list: None,
                 };
                 span.end = span.start + 1;
             }
@@ -1156,8 +1202,9 @@ impl<'s> MeteredBlock<'s> {
                     lazy.content_col = base + 1;
                 }
             }
-            if let Kind::ListItem { code_fence, .. } = &mut kind {
+            if let Kind::ListItem { code_fence, ty, list, .. } = &mut kind {
                 *code_fence = code_fence_opener(&l[span.end.min(l.len())..]);
+                *list = open_list.filter(|o| o.admits(*ty));
             }
             let rest = lines.clone();
             let mut line_count = 1 + lines.take_while(|l| kind.continues(l)).count();
@@ -1232,6 +1279,8 @@ enum Kind<'s> {
         last_blankline: bool,
         lazy: Lazy,
         code_fence: Option<(u8, usize)>,
+        /// The open list this item continues, if any.
+        list: Option<ListColumn>,
     },
     Table {
         caption: bool,
@@ -1456,6 +1505,7 @@ impl<'s> IdentifiedBlock<'s> {
                                     last_blankline: false,
                                     lazy: Lazy::default(),
                                     code_fence: None,
+                                    list: None,
                                 },
                                 indent..(indent + 5),
                             )
@@ -1467,6 +1517,7 @@ impl<'s> IdentifiedBlock<'s> {
                                     last_blankline: false,
                                     lazy: Lazy::default(),
                                     code_fence: None,
+                                    list: None,
                                 },
                                 indent..(indent + 1),
                             )
@@ -1480,6 +1531,7 @@ impl<'s> IdentifiedBlock<'s> {
                     last_blankline: false,
                     lazy: Lazy::default(),
                     code_fence: None,
+                    list: None,
                 },
                 indent..(indent + 1),
             )),
@@ -1520,6 +1572,7 @@ impl<'s> IdentifiedBlock<'s> {
                         last_blankline: false,
                         lazy: Lazy::default(),
                         code_fence: None,
+                        list: None,
                     },
                     indent..(indent + len),
                 )
@@ -1719,13 +1772,15 @@ impl<'s> Kind<'s> {
                 last_blankline,
                 lazy,
                 code_fence,
-                ..
+                list,
             } => {
                 let line_t = line.trim_start_matches(is_space);
                 let whitespace = line.len() - line_t.len();
                 let next = IdentifiedBlock::new(line).kind;
+                let list_holds = list.is_none_or(|l| l.holds(line, whitespace, &next));
                 if let Some((marker, width)) = *code_fence {
-                    let inside = whitespace > *indent || matches!(next, Self::Atom(Blankline));
+                    let inside = list_holds
+                        && (whitespace > *indent || matches!(next, Self::Atom(Blankline)));
                     if !inside {
                         return false;
                     }
@@ -1753,7 +1808,7 @@ impl<'s> Kind<'s> {
                     lazy.step(line);
                 }
                 *last_blankline = matches!(next, Self::Atom(Blankline));
-                let inside = *last_blankline || whitespace > *indent || para;
+                let inside = *last_blankline || (whitespace > *indent && list_holds) || para;
                 if inside {
                     *code_fence = code_fence_opener(line);
                 }
