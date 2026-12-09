@@ -3,8 +3,12 @@
 // expectations are for fixed regexes and Step variants constructed here.
 #![allow(clippy::indexing_slicing, clippy::expect_used)]
 
+mod items;
+mod layout;
 mod lcs;
 mod profile;
+
+use layout::indent_html;
 
 use super::{Carve, Error, Options, Tree};
 use finl_unicode::categories::{CharacterCategories, MajorCategory};
@@ -39,6 +43,8 @@ struct Diff<'a> {
     next_base: Value,
     opts: &'a Options,
     old_tasks: profile::OldTasks,
+    /// Blocks inside a container: headings there render without a section wrapper.
+    nested: std::cell::Cell<usize>,
 }
 
 /// Renders the change from `before` to `after` as a safe HTML fragment.
@@ -85,6 +91,7 @@ impl Carve {
             next_base: fragment_base(&next),
             opts,
             old_tasks: profile::OldTasks::new(old_labels, &old),
+            nested: std::cell::Cell::new(0),
         };
         let a = children(&old);
         let b = children(&next);
@@ -295,30 +302,6 @@ fn replace_text_element(html: &str, body: &str) -> String {
     format!("{}{}{}", &html[..start], body, &html[start + close..])
 }
 
-fn replace_item_text(html: &str, body: &str) -> String {
-    let re = regex::Regex::new(r"<input\b[^>]*>").expect("fixed control regex");
-    if let Some(control) = re.find(html) {
-        replace_text_element(html, &format!("{} {body}", control.as_str()))
-    } else {
-        replace_text_element(html, body)
-    }
-}
-
-fn indent_after_first(html: &str, spaces: usize) -> String {
-    let pad = " ".repeat(spaces);
-    html.split('\n')
-        .enumerate()
-        .map(|(i, line)| {
-            if i == 0 {
-                line.to_string()
-            } else {
-                format!("{pad}{line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn quote_body(html: &str, body: &str) -> String {
     let Some(open_start) = html.find("<blockquote") else {
         return html.to_string();
@@ -329,12 +312,23 @@ fn quote_body(html: &str, body: &str) -> String {
     let Some(close) = html.rfind("</blockquote>") else {
         return html.to_string();
     };
-    let nested = body
-        .lines()
-        .map(|line| format!("  {line}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!("{}\n{}\n{}", &html[..open_end], nested, &html[close..])
+    let prefix = &html[..open_start];
+    let column = prefix.len() - prefix.trim_end_matches(' ').len();
+    let level = if prefix.len() == column || prefix[..prefix.len() - column].ends_with('\n') {
+        column / 2
+    } else {
+        0
+    };
+    if body.is_empty() {
+        return format!("{}\n{}", &html[..open_end], &html[close..]);
+    }
+    format!(
+        "{}\n{}\n{}{}",
+        &html[..open_end],
+        indent_html(body, i32::try_from(level + 1).unwrap_or(1)),
+        "  ".repeat(level),
+        &html[close..]
+    )
 }
 
 fn captioned_quote(html: &str) -> String {
@@ -342,18 +336,8 @@ fn captioned_quote(html: &str) -> String {
         .replace("</p></blockquote>", "</p>\n  </blockquote>")
 }
 
-fn indent_html(html: &str, level: usize) -> String {
-    let pad = "  ".repeat(level);
-    html.split('\n')
-        .map(|line| {
-            if line.trim_start().starts_with('<') && !line.starts_with("</code>") {
-                format!("{pad}{line}")
-            } else {
-                line.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+fn depth(levels: usize) -> i32 {
+    i32::try_from(levels).unwrap_or(i32::MAX)
 }
 
 fn heading_section(html: &str) -> Option<(String, String)> {
@@ -362,11 +346,7 @@ fn heading_section(html: &str) -> Option<(String, String)> {
     if last <= first || !html.ends_with("</section>") {
         return None;
     }
-    let body = html[first + 1..last]
-        .lines()
-        .map(|line| line.strip_prefix("  ").unwrap_or(line))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let body = indent_html(&html[first + 1..last], -1);
     Some((html[..first].to_string(), body))
 }
 
@@ -550,18 +530,7 @@ fn block_marker(kind: Kind, html: &str) -> String {
     } else {
         (OPEN_INS, "</ins>")
     };
-    let content = html
-        .lines()
-        .map(|line| {
-            if line.trim_start().starts_with('<') && !line.starts_with("</code>") {
-                format!("  {line}")
-            } else {
-                line.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!("{open}\n{content}\n{close}")
+    format!("{open}\n{}\n{close}", indent_html(html, 1))
 }
 
 fn inert(html: &str) -> String {
@@ -641,13 +610,13 @@ impl Diff<'_> {
                     } else {
                         body
                     };
-                    out.push(indent_html(&body, levels.len()));
+                    out.push(indent_html(&body, depth(levels.len())));
                     continue;
                 }
             }
             let html = self.block(step)?;
             if !html.is_empty() {
-                out.push(indent_html(&html, levels.len()));
+                out.push(indent_html(&html, depth(levels.len())));
             }
         }
         while !levels.is_empty() {
@@ -669,11 +638,14 @@ impl Diff<'_> {
             kept.insert(0, node.clone());
         }
         let tree = Tree::from_value(&one)?;
-        let options = if deleted {
+        let mut options = if deleted {
             self.old_options()
         } else {
             self.opts.clone()
         };
+        if self.nested.get() > 0 {
+            options.sections = false;
+        }
         let inert_host = deleted.then(|| self.old_host());
         let host = inert_host.as_ref().unwrap_or(self.host);
         let mut html = host.render_tree(&tree, &options)?;
@@ -777,6 +749,14 @@ impl Diff<'_> {
         ))
     }
 
+    /// The blocks of a container, aligned and written without section wrappers.
+    fn nested_blocks_html(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
+        self.nested.set(self.nested.get() + 1);
+        let html = self.blocks(old, next);
+        self.nested.set(self.nested.get() - 1);
+        html
+    }
+
     fn blocks(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
         let mut out = Vec::new();
         for step in align(old, next, Some(compatible)) {
@@ -865,195 +845,11 @@ impl Diff<'_> {
             }
             return self.caption_diff(&html, a, b);
         }
-        let html = quote_body(after, &self.blocks(old_children, next_children)?);
+        let html = quote_body(
+            after,
+            &self.nested_blocks_html(old_children, next_children)?,
+        );
         self.caption_diff(&html, a, b)
-    }
-
-    fn list_item(&self, list: &Value, item: &Value, deleted: bool) -> Result<String, Error> {
-        let mut one = list.clone();
-        one["children"] = json!([item]);
-        let mut html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
-        if deleted {
-            html = self.old_tasks.restore(item, html);
-        }
-        let Some(start) = html.find("<li") else {
-            return Ok(String::new());
-        };
-        let Some(end) = html.rfind("</li>") else {
-            return Ok(String::new());
-        };
-        Ok(html[start..end + 5].to_string())
-    }
-
-    fn list(&self, a: &Value, b: &Value) -> Result<String, Error> {
-        let html = self.fragment(self.next, b, false)?;
-        let mut items = Vec::new();
-        let mut live_index = 0i64;
-        let mut removed = false;
-        let ordered = b.pointer("/marker/kind").and_then(Value::as_str) == Some("ordered");
-        let start = b
-            .pointer("/marker/start")
-            .and_then(Value::as_i64)
-            .unwrap_or(1);
-        for step in align(children(a), children(b), Some(compatible)) {
-            let has_next = step.next.is_some();
-            if step.kind == Kind::Old {
-                removed = true;
-            }
-            let mut item = self.list_item_step(a, b, step)?;
-            if has_next {
-                if removed && ordered {
-                    item = set_li_value(&item, start + live_index);
-                }
-                live_index += 1;
-            }
-            items.push(item);
-        }
-        let Some(first) = html.find("<li") else {
-            return Ok(html);
-        };
-        let Some(last) = html.rfind("</li>") else {
-            return Ok(html);
-        };
-        let line = html[..first].rfind('\n').map_or(first, |n| n + 1);
-        let body = items
-            .iter()
-            .map(|item| format!("  {item}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        Ok(format!("{}{}{}", &html[..line], body, &html[last + 5..]))
-    }
-
-    fn list_item_step(&self, a: &Value, b: &Value, step: Step<'_>) -> Result<String, Error> {
-        match step.kind {
-            Kind::Old => {
-                let old = self.list_item(a, step.old.expect("old"), true)?;
-                Ok(with_inside(&old, &marker(Kind::Old, inside(&old))))
-            }
-            Kind::New => {
-                let next = self.list_item(b, step.next.expect("new"), false)?;
-                Ok(with_inside(&next, &marker(Kind::New, inside(&next))))
-            }
-            Kind::Same => self.list_item(b, step.next.expect("same"), false),
-            Kind::Pair => {
-                self.paired_list_item(a, b, step.old.expect("pair"), step.next.expect("pair"))
-            }
-        }
-    }
-
-    fn paired_list_item(
-        &self,
-        a: &Value,
-        b: &Value,
-        old: &Value,
-        next: &Value,
-    ) -> Result<String, Error> {
-        let next_html = self.list_item(b, next, false)?;
-        let (old_first, next_first) = (children(old).first(), children(next).first());
-        if children(old).len() == 1
-            && children(next).len() == 1
-            && old_first.is_some_and(|x| kind(x) == "paragraph")
-            && next_first.is_some_and(|x| kind(x) == "paragraph")
-        {
-            let body = self.inlines(
-                children(old_first.expect("paragraph")),
-                children(next_first.expect("paragraph")),
-            )?;
-            return Ok(replace_item_text(&next_html, &body));
-        }
-        let old_html = self.list_item(a, old, true)?;
-        let before = indent_after_first(inside(&old_html), 2);
-        let after = indent_after_first(inside(&next_html), 2);
-        Ok(with_inside(
-            &next_html,
-            &format!(
-                "{}{}",
-                marker(Kind::Old, &before),
-                marker(Kind::New, &after)
-            ),
-        ))
-    }
-
-    fn definition_element(
-        &self,
-        list: &Value,
-        item: &Value,
-        deleted: bool,
-    ) -> Result<String, Error> {
-        let mut one = list.clone();
-        one["children"] = json!([item]);
-        let mut html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
-        if deleted {
-            html = self.old_tasks.restore(item, html);
-        }
-        let tag = if kind(item) == "definition_term" {
-            "dt"
-        } else {
-            "dd"
-        };
-        let re = regex::Regex::new(&format!(r"(?s)<{tag}[^>]*>.*?</{tag}>"))
-            .expect("fixed definition regex");
-        Ok(re
-            .find(&html)
-            .map_or(String::new(), |m| m.as_str().to_string()))
-    }
-
-    fn definition_list(&self, a: &Value, b: &Value) -> Result<String, Error> {
-        let html = self.fragment(self.next, b, false)?;
-        let mut parts = Vec::new();
-        for step in align(children(a), children(b), Some(compatible)) {
-            let part = match step.kind {
-                Kind::Old => {
-                    let old = self.definition_element(a, step.old.expect("old"), true)?;
-                    with_inside(&old, &marker(Kind::Old, inside(&old)))
-                }
-                Kind::New => {
-                    let next = self.definition_element(b, step.next.expect("new"), false)?;
-                    with_inside(&next, &marker(Kind::New, inside(&next)))
-                }
-                Kind::Same => self.definition_element(b, step.next.expect("same"), false)?,
-                Kind::Pair => {
-                    self.paired_definition(a, b, step.old.expect("pair"), step.next.expect("pair"))?
-                }
-            };
-            parts.push(format!("  {part}"));
-        }
-        Ok(with_inside(&html, &format!("\n{}\n", parts.join("\n"))))
-    }
-
-    fn paired_definition(
-        &self,
-        a: &Value,
-        b: &Value,
-        old: &Value,
-        next: &Value,
-    ) -> Result<String, Error> {
-        let before = self.definition_element(a, old, true)?;
-        let after = self.definition_element(b, next, false)?;
-        let left = if kind(old) == "definition_term" {
-            Some(children(old))
-        } else {
-            children(old)
-                .first()
-                .filter(|n| kind(n) == "paragraph")
-                .map(children)
-        };
-        let right = if kind(next) == "definition_term" {
-            Some(children(next))
-        } else {
-            children(next)
-                .first()
-                .filter(|n| kind(n) == "paragraph")
-                .map(children)
-        };
-        if let (Some(left), Some(right)) = (left, right) {
-            return Ok(with_inside(&after, &self.inlines(left, right)?));
-        }
-        Ok(format!(
-            "{}{}",
-            with_inside(&before, &marker(Kind::Old, inside(&before))),
-            with_inside(&after, &marker(Kind::New, inside(&after)))
-        ))
     }
 
     fn table(&self, a: &Value, b: &Value) -> Result<String, Error> {
@@ -1254,16 +1050,6 @@ impl Diff<'_> {
             &html[found.end()..]
         ))
     }
-}
-
-fn set_li_value(html: &str, value: i64) -> String {
-    let Some(open_end) = html.find('>') else {
-        return html.to_string();
-    };
-    if !html.starts_with("<li") || html[..open_end].contains(" value=") {
-        return html.to_string();
-    }
-    format!("<li value=\"{value}\"{}", &html[3..])
 }
 
 fn token_class(ch: char) -> u8 {
