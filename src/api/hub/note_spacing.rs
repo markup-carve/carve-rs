@@ -45,17 +45,23 @@ pub(super) fn notes<'a>(root: Node<'a>, input: &str) -> Vec<Node<'a>> {
         .collect()
 }
 
+/// Sets the spacing of `list`, read by comrak as `tight`, and returns it.
+pub(super) fn settle(list: Node<'_>, tight: bool, notes: &[Node<'_>], lines: &[&str]) -> bool {
+    let Some(spaced) = self::tight(list, tight, notes, lines) else {
+        return tight;
+    };
+    if let NodeValue::List(live) = &mut list.data.borrow_mut().value {
+        live.tight = spaced;
+    }
+    spaced
+}
+
 /// The spacing of `list` where it differs from comrak's `tight`, as micromark and the
 /// carve-js note boundaries read it:
 /// - a blank line between a note and a later paragraph of its item makes the list loose,
 ///   also where the blank line ends a list or quote inside the note;
 /// - an empty note is no blank line, so a list without one stays tight.
-pub(super) fn tight(
-    list: Node<'_>,
-    tight: bool,
-    notes: &[Node<'_>],
-    lines: &[&str],
-) -> Option<bool> {
+fn tight(list: Node<'_>, tight: bool, notes: &[Node<'_>], lines: &[&str]) -> Option<bool> {
     if notes.is_empty() {
         return None;
     }

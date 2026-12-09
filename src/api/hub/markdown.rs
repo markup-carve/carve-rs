@@ -294,13 +294,12 @@ pub(super) fn transform_markdown_nodes<'a>(
         }
         match value {
             NodeValue::List(list) => {
-                let spaced = super::note_spacing::tight(node, list.tight, notes, &input_lines);
-                if let (Some(spaced), NodeValue::List(live)) =
-                    (spaced, &mut node.data.borrow_mut().value)
-                {
-                    live.tight = spaced;
-                }
-                tight.push(spaced.unwrap_or(list.tight));
+                tight.push(super::note_spacing::settle(
+                    node,
+                    list.tight,
+                    notes,
+                    &input_lines,
+                ));
             }
             _ if gfm => rewrite_gfm_node(arena, node, &value, &source_lines),
             _ => {}
