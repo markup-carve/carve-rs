@@ -70,6 +70,10 @@ fn a_line_that_drops_a_quote_marker_or_a_nested_column_ends_the_quoted_fence() {
             "- : > ```\n  > foo\nlazy\n",
             "- :: %%\n  : > ```\n    > ```\n\n  > foo\n  > lazy\n",
         ),
+        (
+            "- - > ~~~\n    code\n  ~~~\n  after\nlazy\n",
+            "- - > ```\n    > ```\n\n    code\n\n  ```\n  after\n  ```\n\nlazy\n",
+        ),
     ] {
         assert_eq!(source(input), expected, "{input:?}");
     }

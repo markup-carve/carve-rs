@@ -1325,21 +1325,26 @@ impl Lazy {
 
     /// `base` is the column of `content` in the line the container measures.
     fn step_at(&mut self, mut content: &str, base: usize) {
-        if let Some(fence) = self.fence {
-            match fence.read(content, base) {
-                FenceLine::Inside => return,
-                FenceLine::Closes => {
-                    self.fence = None;
-                    return;
-                }
-                FenceLine::Leaves => self.fence = None,
-            }
-        }
         let len = content.len();
         let mut depth = 0;
         let mut quotes = 0u64;
         let mut col = 0;
         let mut cols = [0; Self::DEPTH as usize];
+        if let Some(fence) = self.fence.take() {
+            match fence.read(content, base) {
+                FenceLine::Inside => {
+                    self.fence = Some(fence);
+                    return;
+                }
+                FenceLine::Closes => return,
+                // The line still stands in the containers before `level`: read on from there.
+                FenceLine::Leaves { level, at } => {
+                    (depth, quotes, cols) = (level, fence.quotes & ((1 << level) - 1), fence.cols);
+                    col = level.checked_sub(1).map_or(0, |l| cols[usize::from(l)]);
+                    content = &content[at..];
+                }
+            }
+        }
         let kind = loop {
             if self.reached(depth, quotes, base + len - content.len(), content) {
                 // A Djot paragraph is never interrupted: the rest of the line is its text.
@@ -1418,7 +1423,8 @@ struct LazyFence {
 enum FenceLine {
     Inside,
     Closes,
-    Leaves,
+    /// The line drops the marker at `level`; its rest starts at byte `at`.
+    Leaves { level: u8, at: usize },
 }
 
 impl LazyFence {
@@ -1427,10 +1433,11 @@ impl LazyFence {
     fn read(&self, content: &str, base: usize) -> FenceLine {
         let mut rest = content;
         for level in 0..self.depth {
+            let leaves = FenceLine::Leaves { level, at: content.len() - rest.len() };
             if self.quotes & (1 << level) != 0 {
                 let block = IdentifiedBlock::new(rest);
                 if !matches!(block.kind, Kind::Blockquote { .. }) || block.span.end > rest.len() {
-                    return FenceLine::Leaves;
+                    return leaves;
                 }
                 rest = &rest[block.span.end..];
                 continue;
@@ -1438,7 +1445,7 @@ impl LazyFence {
             let text = rest.trim_start_matches([' ', '\t']);
             let indent = base + content.len() - text.len();
             if indent <= self.cols[usize::from(level)] && !text.trim_matches(is_space).is_empty() {
-                return FenceLine::Leaves;
+                return leaves;
             }
         }
         let closes = code_fence_line(rest)
