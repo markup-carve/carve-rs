@@ -109,13 +109,32 @@ impl<'t> StageB<'_, 't, '_> {
         compare_group(self.w, self.doc, self.group, self.first, &mut self.round)
     }
 
-    /// C2-W-088: the one bare comparison; its forms and kinds go into the same candidate.
-    fn bare(&mut self) -> Check<'t> {
+    /// C2-W-069, C2-W-088: the bare text carries the braced forms its own parse asks for, so the kinds come from
+    /// the parse of that text (carve#7900). A form stands only where that parse reads back or still reports a kind
+    /// or a form. `None` when the group may not be parsed again.
+    fn bare(&mut self) -> Option<Check<'t>> {
         let bare = self.compare();
-        if !self.round.equal {
-            self.authored_pair_shortcut();
+        if self.round.equal || self.authored_pair_shortcut() || bare.forms.is_empty() {
+            return Some(bare);
         }
-        bare
+        let losses = self.w.sp.losses.len();
+        let unformed = SavedGroup::new(self.w, self.group);
+        for node in &bare.forms {
+            if !brackets::repaired_below(&bare, *node) {
+                self.w.add_form(id(*node));
+            }
+        }
+        self.write();
+        if !self.may_parse() {
+            return None;
+        }
+        let formed = self.compare();
+        if self.round.equal || !formed.constructs.is_empty() || !formed.forms.is_empty() {
+            return Some(formed);
+        }
+        unformed.restore(self.w, losses, self.group);
+        self.write();
+        Some(bare)
     }
 
     fn authored_pair_shortcut(&mut self) -> bool {
@@ -157,7 +176,9 @@ impl<'t> StageB<'_, 't, '_> {
         if self.w.lines.is_empty() || !self.may_parse() {
             return;
         }
-        let mut bare = self.bare();
+        let Some(mut bare) = self.bare() else {
+            return;
+        };
         if self.round.equal {
             return;
         }
