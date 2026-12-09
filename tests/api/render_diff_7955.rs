@@ -98,3 +98,34 @@ fn a_deleted_task_item_keeps_its_label_after_a_kept_one_that_collides() {
         .collect::<Vec<_>>();
     assert_eq!(labels, ["one two", "one"], "{html}");
 }
+
+#[test]
+fn a_degraded_heading_takes_the_heading_shift_and_render_symbols() {
+    let mut opts = profile(Profile::Comment);
+    opts.heading_shift = 1;
+    let html = diff("# old\n", "# new\n", &opts);
+    assert_eq!(
+        html,
+        "<p>## <del class=\"carve-diff\">old</del><ins class=\"carve-diff\">new</ins></p>"
+    );
+    assert_eq!(api::render("# new\n", &opts).unwrap(), "<p>## new</p>");
+}
+
+#[test]
+fn a_degraded_cross_reference_names_its_target_with_the_render_symbols() {
+    let mut opts = profile(Profile::Comment);
+    opts.symbols.insert("eqn".into(), "Eq.".into());
+    let tail = "\n{#e1}\n$$`E=mc^2`\n^ :eqn: #: Mass\n";
+    let html = diff(
+        &format!(":: t\n: See </#e1> old\n{tail}"),
+        &format!(":: t\n: See </#e1> new\n{tail}"),
+        &opts,
+    );
+    // carve-js output; carve-rs render drops the text of a degraded cross-reference (#5738).
+    assert_eq!(
+        html.lines().nth(1),
+        Some(
+            "<p>See Eq. 1 <del class=\"carve-diff\">old</del><ins class=\"carve-diff\">new</ins></p>"
+        )
+    );
+}

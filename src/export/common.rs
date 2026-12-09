@@ -346,6 +346,7 @@ impl<'v> Exporter<'v> {
             xrefs: &self.xref_text,
             smart: self.smart_typography,
             quotes: self.quote_glyphs.as_ref(),
+            heading_shift: 0,
         };
         Some(text.inlines(children(node), true))
     }

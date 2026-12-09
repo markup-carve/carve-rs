@@ -38,6 +38,7 @@ impl Carve {
             xrefs: &xrefs,
             smart: opts.smart_typography,
             quotes,
+            heading_shift: opts.heading_shift,
         };
         crate::export::profile::apply(tree, opts.profile, text, &opts.url_policy, true);
         if !tasks {

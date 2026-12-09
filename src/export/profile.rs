@@ -58,6 +58,8 @@ pub(crate) struct Text<'a> {
     pub smart: bool,
     /// The quote glyphs of a registered `carve.smartQuotes`, as the exporter writes them.
     pub quotes: Option<&'a crate::resolve::plain::QuoteGlyphs>,
+    /// Added to the level a degraded heading writes, when the tree is unshifted.
+    pub heading_shift: u8,
 }
 
 /// What the profile pass gives an export: its losses and the keys of the
@@ -400,6 +402,7 @@ impl Filter<'_> {
                 "#".repeat(
                     usize::try_from(node.get("level").and_then(Value::as_u64).unwrap_or(1))
                         .unwrap_or(1)
+                        + usize::from(self.text.heading_shift)
                 ),
                 self.text.inlines(children(node), true)
             ),
@@ -766,6 +769,7 @@ mod tests {
                 xrefs: &HashMap::new(),
                 smart: true,
                 quotes: None,
+                heading_shift: 0,
             },
             &crate::options::UrlPolicy::default(),
             false,

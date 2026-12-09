@@ -365,7 +365,13 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
         xref_text,
         expansion_diagnostics,
         snippets: _snippets,
-    } = resolved(tree, &arena, options, glyphs.as_ref());
+    } = resolved(
+        tree,
+        &arena,
+        options,
+        glyphs.as_ref(),
+        crate::options::Options::default(),
+    );
     let mut value = crate::export_tree_value(&doc).map_err(|e| Error::Write {
         target: target.name().into(),
         message: e.to_string(),
@@ -378,6 +384,7 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
             xrefs: &xref_text,
             smart: options.smart_typography,
             quotes: glyphs.as_ref(),
+            heading_shift: 0,
         },
         &options.url_policy,
         false,
@@ -436,6 +443,7 @@ fn resolved<'a>(
     arena: &'a crate::Arena,
     options: &ExportOptions,
     glyphs: Option<&crate::resolve::plain::QuoteGlyphs>,
+    base: crate::options::Options,
 ) -> Resolved<'a> {
     // The tree is resolved again on a copy, as a render does: a supplied tree's results are no input.
     let mut doc = tree.document().in_arena(arena);
@@ -444,7 +452,7 @@ fn resolved<'a>(
     let (heading_ids, parse_ids) = export_heading_ids(&doc, tree.resolved_heading_ids());
     let resolve_opts = crate::options::Options {
         heading_ids,
-        ..crate::options::Options::default()
+        ..base
     };
     let mut expansion_diagnostics = Vec::new();
     let snippets = crate::expand_tree(&mut doc, &resolve_opts, arena, &mut expansion_diagnostics);
@@ -478,7 +486,16 @@ pub(crate) fn xref_texts(
     quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
 ) -> HashMap<String, String> {
     let arena = crate::Arena::new();
-    resolved(tree, &arena, &ExportOptions::from_render(opts), quotes).xref_text
+    // The render's symbols and labels name the caption targets (C2-H-096).
+    let base = opts.clone();
+    resolved(
+        tree,
+        &arena,
+        &ExportOptions::from_render(opts),
+        quotes,
+        base,
+    )
+    .xref_text
 }
 
 /// C2-H-205: keeps the first `max` losses and returns how many it dropped.
