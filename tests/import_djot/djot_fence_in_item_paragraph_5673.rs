@@ -58,3 +58,19 @@ fn a_lazy_line_after_a_quoted_fence_stays_in_the_item() {
         source(input)
     );
 }
+
+#[test]
+fn a_line_that_drops_a_quote_marker_or_a_nested_column_ends_the_quoted_fence() {
+    for (input, expected) in [
+        (
+            "- > ```\n  >foo\nlazy\n",
+            "- > ```\n  > ```\n\n  >foo\n  lazy\n",
+        ),
+        (
+            "- : > ```\n  > foo\nlazy\n",
+            "- :: %%\n  : > ```\n    > ```\n\n  > foo\n  > lazy\n",
+        ),
+    ] {
+        assert_eq!(source(input), expected, "{input:?}");
+    }
+}

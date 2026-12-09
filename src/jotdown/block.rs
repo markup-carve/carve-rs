@@ -1339,6 +1339,7 @@ impl Lazy {
         let mut depth = 0;
         let mut quotes = 0u64;
         let mut col = 0;
+        let mut cols = [0; Self::DEPTH as usize];
         let kind = loop {
             if self.reached(depth, quotes, base + len - content.len(), content) {
                 // A Djot paragraph is never interrupted: the rest of the line is its text.
@@ -1357,6 +1358,7 @@ impl Lazy {
                         quotes |= 1 << depth;
                     }
                     col = base + len - content.trim_start_matches([' ', '\t']).len();
+                    cols[usize::from(depth)] = col;
                     content = &content[block.span.end..];
                     depth += 1;
                 }
@@ -1372,8 +1374,9 @@ impl Lazy {
             self.fence = Some(LazyFence {
                 marker,
                 width: fence_length,
-                col: (depth > 0 && quotes == 0).then_some(col),
-                quotes: quotes.count_ones(),
+                depth,
+                quotes,
+                cols,
             });
         }
     }
@@ -1406,10 +1409,10 @@ impl Lazy {
 struct LazyFence {
     marker: u8,
     width: usize,
-    /// Behind list or note markers only: the innermost marker's column, which a line passes to stay in.
-    col: Option<usize>,
-    /// The quote markers in front of the fence, which each of its lines repeats.
-    quotes: u32,
+    /// The markers in front of the fence, which of them are quotes, and the column of each.
+    depth: u8,
+    quotes: u64,
+    cols: [usize; Lazy::DEPTH as usize],
 }
 
 enum FenceLine {
@@ -1419,18 +1422,23 @@ enum FenceLine {
 }
 
 impl LazyFence {
-    /// How a line at column `base` stands to the fence.
+    /// How a line at column `base` stands to the fence: each quote in front of it repeats its
+    /// marker, and each list item or note goes on by indentation past its marker.
     fn read(&self, content: &str, base: usize) -> FenceLine {
-        let text = content.trim_start_matches([' ', '\t']);
-        let indent = base + content.len() - text.len();
-        if self.col.is_some_and(|c| indent <= c && !text.trim_matches(is_space).is_empty()) {
-            return FenceLine::Leaves;
-        }
         let mut rest = content;
-        for _ in 0..self.quotes {
-            match rest.trim_start_matches([' ', '\t']).strip_prefix('>') {
-                Some(after) => rest = after,
-                None => return FenceLine::Leaves,
+        for level in 0..self.depth {
+            if self.quotes & (1 << level) != 0 {
+                let block = IdentifiedBlock::new(rest);
+                if !matches!(block.kind, Kind::Blockquote { .. }) || block.span.end > rest.len() {
+                    return FenceLine::Leaves;
+                }
+                rest = &rest[block.span.end..];
+                continue;
+            }
+            let text = rest.trim_start_matches([' ', '\t']);
+            let indent = base + content.len() - text.len();
+            if indent <= self.cols[usize::from(level)] && !text.trim_matches(is_space).is_empty() {
+                return FenceLine::Leaves;
             }
         }
         let closes = code_fence_line(rest)
