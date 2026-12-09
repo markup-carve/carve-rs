@@ -48,14 +48,18 @@ struct Filter<'a> {
     notes: Vec<(String, Vec<String>)>,
     /// The index in `notes` of the definition being filtered.
     owner: Option<usize>,
+    /// Leaves inline lists alone: only blocks are degraded.
+    blocks_only: bool,
 }
 
 /// The degraded text of inline nodes (C2-H-165).
-pub(super) struct Text<'a> {
+pub(crate) struct Text<'a> {
     pub xrefs: &'a HashMap<String, String>,
     pub smart: bool,
     /// The quote glyphs of a registered `carve.smartQuotes`, as the exporter writes them.
     pub quotes: Option<&'a crate::resolve::plain::QuoteGlyphs>,
+    /// Added to the level a degraded heading writes, when the tree is unshifted.
+    pub heading_shift: u8,
 }
 
 /// What the profile pass gives an export: its losses and the keys of the
@@ -74,11 +78,13 @@ pub type Origins = HashMap<*const Vec<Value>, Vec<usize>>;
 
 /// Degrades, in place, every node of the export's own resolved copy that is
 /// outside `profile`.
+/// With `blocks_only` inline lists are left to the render.
 pub fn apply(
     document: &mut Value,
     profile: Profile,
     text: Text<'_>,
     url_policy: &UrlPolicy,
+    blocks_only: bool,
 ) -> Applied {
     let none = || Applied {
         diagnostics: Vec::new(),
@@ -102,6 +108,7 @@ pub fn apply(
         live: HashSet::new(),
         notes: Vec::new(),
         owner: None,
+        blocks_only,
     };
     filter.node(document, 0);
     let live_notes = Some(live_notes(filter.live, filter.notes));
@@ -198,6 +205,9 @@ impl Filter<'_> {
 
     /// Filters a list in place; it is rebuilt only when a node leaves or degrades.
     fn nodes(&mut self, items: &mut Vec<Value>, depth: usize, axis: Axis) {
+        if self.blocks_only && matches!(axis, Axis::Inline) {
+            return;
+        }
         let block = matches!(axis, Axis::Block);
         let mut replaced: Vec<(usize, Vec<Value>)> = Vec::new();
         for (index, node) in items.iter_mut().enumerate() {
@@ -392,6 +402,7 @@ impl Filter<'_> {
                 "#".repeat(
                     usize::try_from(node.get("level").and_then(Value::as_u64).unwrap_or(1))
                         .unwrap_or(1)
+                        + usize::from(self.text.heading_shift)
                 ),
                 self.text.inlines(children(node), true)
             ),
@@ -758,8 +769,10 @@ mod tests {
                 xrefs: &HashMap::new(),
                 smart: true,
                 quotes: None,
+                heading_shift: 0,
             },
             &crate::options::UrlPolicy::default(),
+            false,
         )
         .diagnostics;
         assert_eq!(diagnostics.len(), 1);

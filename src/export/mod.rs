@@ -22,7 +22,7 @@ mod list_table;
 mod markdown;
 mod markdown_autolinks;
 mod markdown_carriers;
-mod profile;
+pub(crate) mod profile;
 mod terminal;
 mod text;
 pub(crate) mod value;
@@ -358,37 +358,20 @@ fn collect_headings<'r, 'a>(
 /// the count of the others.
 pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
     check_options(target, options)?;
-    // The tree is resolved again on a copy, as a render does: a supplied tree's results are no input.
-    let arena = crate::Arena::new();
-    let mut doc = tree.document().in_arena(&arena);
-    let shift = options.heading_shift.unwrap_or(0);
-    crate::heading_shift::apply(doc.children, shift);
-    let (heading_ids, parse_ids) = export_heading_ids(&doc, tree.resolved_heading_ids());
-    let resolve_opts = crate::options::Options {
-        heading_ids,
-        ..crate::options::Options::default()
-    };
-    let mut expansion_diagnostics = Vec::new();
-    let _snippets = crate::expand_tree(&mut doc, &resolve_opts, &arena, &mut expansion_diagnostics);
     let glyphs = options.glyphs();
-    let text_quotes = options
-        .smart_typography
-        .then_some(glyphs.as_ref())
-        .flatten();
-    let xref_text =
-        crate::resolve::plain::with_text_typography(options.smart_typography, text_quotes, || {
-            let _ = crate::resolve::with_parse_ids(parse_ids, || {
-                crate::resolve_tree_unflattened(&mut doc, &resolve_opts, &arena)
-            });
-            crate::html::xref_targets_with_quotes(
-                &doc,
-                &resolve_opts,
-                glyphs.as_ref(),
-                options.smart_typography,
-            )
-            .into_iter()
-            .collect()
-        });
+    let arena = crate::Arena::new();
+    let Resolved {
+        doc,
+        xref_text,
+        expansion_diagnostics,
+        snippets: _snippets,
+    } = resolved(
+        tree,
+        &arena,
+        options,
+        glyphs.as_ref(),
+        crate::options::Options::default(),
+    );
     let mut value = crate::export_tree_value(&doc).map_err(|e| Error::Write {
         target: target.name().into(),
         message: e.to_string(),
@@ -401,8 +384,10 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
             xrefs: &xref_text,
             smart: options.smart_typography,
             quotes: glyphs.as_ref(),
+            heading_shift: 0,
         },
         &options.url_policy,
+        false,
     );
     let profile_diagnostics = applied.diagnostics;
     let mut x = common::Exporter::new(target, &value, xref_text, options);
@@ -441,6 +426,76 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
         diagnostics,
         suppressed_diagnostics,
     })
+}
+
+/// A resolved copy of `tree` in `arena` with the text of each
+/// cross-reference target. The guard keeps the snippet expansion budget for
+/// the rest of the export.
+struct Resolved<'a> {
+    doc: crate::ast::Document<'a>,
+    xref_text: HashMap<String, String>,
+    expansion_diagnostics: Vec<crate::diagnostic::Diagnostic>,
+    snippets: Option<crate::snippet::expand::Guard>,
+}
+
+fn resolved<'a>(
+    tree: &Tree,
+    arena: &'a crate::Arena,
+    options: &ExportOptions,
+    glyphs: Option<&crate::resolve::plain::QuoteGlyphs>,
+    base: crate::options::Options,
+) -> Resolved<'a> {
+    // The tree is resolved again on a copy, as a render does: a supplied tree's results are no input.
+    let mut doc = tree.document().in_arena(arena);
+    let shift = options.heading_shift.unwrap_or(0);
+    crate::heading_shift::apply(doc.children, shift);
+    let (heading_ids, parse_ids) = export_heading_ids(&doc, tree.resolved_heading_ids());
+    let resolve_opts = crate::options::Options {
+        heading_ids,
+        ..base
+    };
+    let mut expansion_diagnostics = Vec::new();
+    let snippets = crate::expand_tree(&mut doc, &resolve_opts, arena, &mut expansion_diagnostics);
+    let text_quotes = options.smart_typography.then_some(glyphs).flatten();
+    let xref_text =
+        crate::resolve::plain::with_text_typography(options.smart_typography, text_quotes, || {
+            let _ = crate::resolve::with_parse_ids(parse_ids, || {
+                crate::resolve_tree_unflattened(&mut doc, &resolve_opts, arena)
+            });
+            crate::html::xref_targets_with_quotes(
+                &doc,
+                &resolve_opts,
+                glyphs,
+                options.smart_typography,
+            )
+            .into_iter()
+            .collect()
+        });
+    Resolved {
+        doc,
+        xref_text,
+        expansion_diagnostics,
+        snippets,
+    }
+}
+
+/// The text of each cross-reference target of `tree` under render options.
+pub(crate) fn xref_texts(
+    tree: &Tree,
+    opts: &crate::options::Options,
+    quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
+) -> HashMap<String, String> {
+    let arena = crate::Arena::new();
+    // The render's symbols and labels name the caption targets (C2-H-096).
+    let base = opts.clone();
+    resolved(
+        tree,
+        &arena,
+        &ExportOptions::from_render(opts),
+        quotes,
+        base,
+    )
+    .xref_text
 }
 
 /// C2-H-205: keeps the first `max` losses and returns how many it dropped.

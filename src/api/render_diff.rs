@@ -3,6 +3,8 @@
 // expectations are for fixed regexes and Step variants constructed here.
 #![allow(clippy::indexing_slicing, clippy::expect_used)]
 
+mod profile;
+
 use super::{Carve, Error, Options, Tree};
 use finl_unicode::categories::{CharacterCategories, MajorCategory};
 use serde_json::{Value, json};
@@ -34,6 +36,7 @@ struct Diff<'a> {
     old_base: Value,
     next_base: Value,
     opts: &'a Options,
+    old_tasks: profile::OldTasks,
 }
 
 /// Renders the change from `before` to `after` as a safe HTML fragment.
@@ -58,13 +61,20 @@ impl Carve {
         after: &Tree,
         opts: &Options,
     ) -> Result<String, Error> {
-        let old = super::deep_json(&super::encode_tree(&expanded(before, opts)?))
+        let mut old = super::deep_json(&super::encode_tree(&expanded(before, opts)?))
             .map_err(|e| Error::option("before", e.to_string()))?;
-        let next = super::deep_json(&super::encode_tree(&expanded(after, opts)?))
+        let mut next = super::deep_json(&super::encode_tree(&expanded(after, opts)?))
             .map_err(|e| Error::option("after", e.to_string()))?;
         if equal(&old, &next) {
             return self.render_tree(after, opts);
         }
+        let with_notes = children(&old)
+            .iter()
+            .chain(children(&next))
+            .any(|n| kind(n) == "footnote");
+        // C2-H-219: the blocks are compared in the form the profile writes them (C2-H-165).
+        let labels = self.degrade_profile_blocks(&mut next, after, opts)?;
+        let old_labels = self.degrade_profile_blocks(&mut old, before, opts)?;
         let diff = Diff {
             host: self,
             old: &old,
@@ -72,17 +82,23 @@ impl Carve {
             old_base: fragment_base(&old),
             next_base: fragment_base(&next),
             opts,
+            old_tasks: profile::OldTasks::new(old_labels, &old),
         };
         let a = children(&old);
         let b = children(&next);
         let body = diff.document(a, b)?;
-        let notes = diff.notes(before, after)?;
+        let notes = if with_notes {
+            diff.notes(before, after)?
+        } else {
+            String::new()
+        };
         let html = [body, notes]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        Ok(reconcile_live(&html, &self.render_tree(after, opts)?))
+        let html = reconcile_live(&html, &self.render_tree(after, opts)?);
+        Ok(labels.restore(html))
     }
 }
 
@@ -694,13 +710,6 @@ impl Diff<'_> {
     }
 
     fn notes(&self, before: &Tree, after: &Tree) -> Result<String, Error> {
-        if !children(self.old)
-            .iter()
-            .chain(children(self.next))
-            .any(|n| kind(n) == "footnote")
-        {
-            return Ok(String::new());
-        }
         let old = note_section(&self.old_host().render_tree(before, &self.old_options())?);
         let next = note_section(&self.host.render_tree(after, self.opts)?);
         if old == next {
@@ -784,7 +793,11 @@ impl Diff<'_> {
         if let Some(at) = html.find("\n<section role=\"doc-endnotes\"") {
             html.truncate(at);
         }
-        Ok(if deleted { inert(&html) } else { html })
+        Ok(if deleted {
+            self.old_tasks.restore(node, inert(&html))
+        } else {
+            html
+        })
     }
 
     fn inline_fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
@@ -972,7 +985,10 @@ impl Diff<'_> {
     fn list_item(&self, list: &Value, item: &Value, deleted: bool) -> Result<String, Error> {
         let mut one = list.clone();
         one["children"] = json!([item]);
-        let html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
+        let mut html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
+        if deleted {
+            html = self.old_tasks.restore(item, html);
+        }
         let Some(start) = html.find("<li") else {
             return Ok(String::new());
         };
@@ -1079,7 +1095,10 @@ impl Diff<'_> {
     ) -> Result<String, Error> {
         let mut one = list.clone();
         one["children"] = json!([item]);
-        let html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
+        let mut html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
+        if deleted {
+            html = self.old_tasks.restore(item, html);
+        }
         let tag = if kind(item) == "definition_term" {
             "dt"
         } else {
