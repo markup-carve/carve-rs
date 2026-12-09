@@ -1709,6 +1709,21 @@ pub const fn is_inline_node(kind: NodeKind) -> bool {
 }
 
 fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
+    let start = out.len();
+    write_node_into(w, node, flags, out);
+    if let Some(spellings) = w.inline_spellings.as_mut()
+        && w.spelling_ids.contains(&id(node))
+    {
+        spellings.insert(
+            (id(node), flags),
+            out.get(start..).unwrap_or("").to_string(),
+        );
+    }
+}
+
+fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
+    #[cfg(test)]
+    super::INLINE_WRITES.with(|c| c.set(c.get() + 1));
     let spelled = own_into(w, node, flags & !AT_PAIRED_END, out);
     if !spelled {
         out.push_str(&children_only(w, node, flags));

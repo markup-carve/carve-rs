@@ -252,6 +252,11 @@ pub struct Writer<'t> {
     pub strict_pairs: bool,
     /// Emptied child lists, reused by the inline writes so a nested mark allocates none.
     pub kid_lists: Vec<Vec<N<'t>>>,
+    /// While a written map is built, the spelling of each inline node by id and flags, so a level reuses the write
+    /// of the level above instead of writing its subtree again (carve-rs#5718).
+    pub inline_spellings: Option<HashMap<(usize, u32), String>>,
+    /// The nodes whose spellings the map visits; only those are recorded.
+    pub spelling_ids: HashSet<usize>,
     /// C2-I-118: the escapes the comparison placed at once behind capped openers, in the order the rounds would
     /// place them.
     pub capped_runs: Vec<(N<'t>, usize)>,
@@ -384,6 +389,8 @@ impl<'t> Writer<'t> {
             report_behind: false,
             strict_pairs: false,
             kid_lists: Vec::new(),
+            inline_spellings: None,
+            spelling_ids: HashSet::new(),
             capped_runs: Vec::new(),
             group_ids: std::cell::RefCell::default(),
             authored: None,

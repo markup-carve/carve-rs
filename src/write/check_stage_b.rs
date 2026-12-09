@@ -10,7 +10,7 @@ use super::{
 use crate::ast::NodeKind;
 use crate::view::V;
 use crate::write::node::kind;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(super) fn repair<'t>(
     w: &mut Writer<'t>,
@@ -176,9 +176,12 @@ impl<'t> Repair<'_, 't> {
     }
 
     fn nested_opening_brace(&mut self) -> bool {
+        let mut last_texts = LastTexts::default();
         let mut pending = vec![self.node];
         while let Some(node) = pending.pop() {
-            if closing_mark(kind(node)).is_some() && self.opening_brace(node) {
+            if closing_mark(kind(node)).is_some()
+                && self.opening_brace_in(node, last_texts.of(node))
+            {
                 return true;
             }
             pending.extend(children(node).iter());
@@ -208,7 +211,11 @@ impl<'t> Repair<'_, 't> {
 
     /// The last unescaped brace of the node's last text that a braced mark follows, or its closing mark at the end.
     fn opening_brace(&mut self, node: N<'t>) -> bool {
-        let Some(last) = last_text(Some(node)) else {
+        self.opening_brace_in(node, last_text(Some(node)))
+    }
+
+    fn opening_brace_in(&mut self, node: N<'t>, last: Option<N<'t>>) -> bool {
+        let Some(last) = last else {
             return false;
         };
         let value = text(last).as_bytes();
@@ -477,4 +484,33 @@ fn brace_opens(value: &str, at: usize) -> bool {
         .position(|&b| !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-')))
         .unwrap_or(rest.len());
     rest.get(key) == Some(&b'=')
+}
+
+/// The last text below each node of one walk, found once per chain of last children (carve-rs#5718: a lookup per
+/// node walked each chain again, quadratic in the nesting depth).
+#[derive(Default)]
+struct LastTexts<'t> {
+    known: HashMap<usize, Option<N<'t>>>,
+}
+
+impl<'t> LastTexts<'t> {
+    fn of(&mut self, node: N<'t>) -> Option<N<'t>> {
+        let mut chain = Vec::new();
+        let mut at = Some(node);
+        let found = loop {
+            let Some(n) = at else { break None };
+            if let Some(known) = self.known.get(&id(n)) {
+                break *known;
+            }
+            chain.push(id(n));
+            if kind(n) == NodeKind::Text {
+                break Some(n);
+            }
+            at = children(n).last();
+        };
+        for key in chain {
+            self.known.insert(key, found);
+        }
+        found
+    }
 }
