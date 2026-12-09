@@ -94,7 +94,8 @@ fn terminal_hard_break_in_wrapped_cell_is_stable() {
             "|= | < a | < |\n+ \\ | | c |\n",
             "|= \\  | < a | < |\n+ | | c |\n",
         ),
-        ("|= a |\n+ | ba\\  |\n", "|= a |= ba\\  |\n+ | |\n"),
+        // C2-W-067, carve#7898: the fragment stays on the continuation row the record names.
+        ("|= a |\n+ | ba\\  |\n", "|= a |= |\n+ | ba\\  |\n"),
     ] {
         let once = carve.format(input, &opts).unwrap();
         assert_eq!(once, expected, "input: {input:?}");
@@ -126,6 +127,38 @@ fn aligned_wrapped_hard_break_cells_are_fixed_points() {
     opts.align_tables = true;
     for input in ["|= | < a | < |\n+ \\ | | c |\n", "|= a |\n+ | ba\\  |\n"] {
         let once = carve.format(input, &opts).unwrap();
+        assert_eq!(carve.format(&once, &opts).unwrap(), once);
+    }
+}
+
+#[test]
+fn hard_break_ending_a_continuation_fragment_keeps_the_rows_7898() {
+    let carve = Carve::new();
+    let opts = FormatOptions::default();
+    for (input, expected) in [
+        (
+            "|= a |\n+ | ba|= a |\n+ | ba\\  \\  |\n",
+            "|= a |= |= |\n+ | ba | = a |\n+ | ba\\  \\  | |\n",
+        ),
+        (
+            "| a | |\n+ | c |\n+ | d\\ |\n",
+            "| a | |\n+ | c |\n+ | d\\  |\n",
+        ),
+        (
+            "| a | b |\n+ | c\\ |\n+ | d |\n",
+            "| a | b |\n+ | c\\ |\n+ | d |\n",
+        ),
+        (
+            "| a | b |\n+ | \\ |\n+ | d |\n",
+            "| a | b |\n+ | \\ |\n+ | d |\n",
+        ),
+        (
+            "> | a | b |\n> +  z\\  \\  |\n> + ba |\n",
+            "> | a | b |\n> + z\\  \\ | |\n> + ba | |\n",
+        ),
+    ] {
+        let once = carve.format(input, &opts).unwrap();
+        assert_eq!(once, expected, "input: {input:?}");
         assert_eq!(carve.format(&once, &opts).unwrap(), once);
     }
 }
