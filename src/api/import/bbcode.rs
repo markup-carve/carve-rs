@@ -772,7 +772,15 @@ pub(super) fn import(
         }
     }
     let mut all = diagnostics;
+    // The HTML is written here: its whitespace is not the caller's (carve-js `withoutHtmlRanges`).
     for mut entry in imported.diagnostics {
+        if entry.code == "import-whitespace-normalized"
+            && !entry
+                .message
+                .starts_with(crate::import::attrs::VALUE_LINE_BREAK)
+        {
+            continue;
+        }
         entry.range = None;
         all.push(entry);
     }

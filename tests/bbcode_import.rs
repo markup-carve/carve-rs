@@ -441,3 +441,14 @@ fn empty_row_beside_a_cell_row_stays() {
     let imported = import("[table][tr][/tr][tr][td]a[/td][/tr][/table]");
     assert_eq!(imported.source, "||\n| a |\n");
 }
+
+#[test]
+fn whitespace_of_the_written_html_is_not_reported() {
+    let imported = import("[b]a\n\nb[/b]");
+    assert_eq!(imported.source, "*a\nb*\n");
+    assert!(
+        imported.diagnostics.is_empty(),
+        "{:?}",
+        imported.diagnostics
+    );
+}
