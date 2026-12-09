@@ -268,15 +268,38 @@ fn a_style_tag_value_imports_without_a_loss() {
 }
 
 #[test]
-fn unclosed_unknown_tag_remains_literal_without_loss() {
+fn unclosed_unknown_tag_keeps_its_content_and_reports_the_tag() {
+    // test-bbcode-d7c7102d6e (carve-rs#5617, C2-T-077 unknownTag)
     let imported = import("[widget]x");
-    assert!(imported.source.contains("[widget]x"), "{}", imported.source);
-    assert!(
-        imported
+    assert_eq!(imported.source, "x\n");
+    let codes: Vec<&str> = imported
+        .diagnostics
+        .iter()
+        .map(|entry| entry.code.as_str())
+        .collect();
+    assert_eq!(codes, ["import-element-mapped"]);
+}
+
+#[test]
+fn unknown_tags_are_transparent_around_known_tags() {
+    for (input, carve, mapped) in [
+        ("[b][widget]x[/b]", "*x*\n", 1),
+        ("[widget][b]x[/widget][/b]", "*x*\n", 1),
+        ("[widget][quote]x[/quote][/widget]", "> x\n", 1),
+        ("[widget][widget]x[/widget]", "x\n", 2),
+        ("a[/widget]b", "a[/widget]b\n", 0),
+        ("[widget][b]x", "[b]x\n", 1),
+        ("[b][widget]x", "\\[b]\\[widget]x\n", 0),
+    ] {
+        let imported = import(input);
+        assert_eq!(imported.source, carve, "{input}");
+        let count = imported
             .diagnostics
             .iter()
-            .all(|entry| entry.channel.as_str() != "render-loss")
-    );
+            .filter(|entry| entry.code.as_str() == "import-element-mapped")
+            .count();
+        assert_eq!(count, mapped, "{input}: {:?}", imported.diagnostics);
+    }
 }
 
 #[test]

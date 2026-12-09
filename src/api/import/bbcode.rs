@@ -4,6 +4,7 @@ use super::{Built, ImportOptions, Imported, LossOptions, RunExtras, run};
 use crate::api::{Entry, Error, ImportFormat, ImportInputReason};
 use crate::import::Edges;
 use containers::{is_digits, list, list_start, table};
+use std::collections::HashMap;
 
 mod containers;
 mod quote;
@@ -38,6 +39,8 @@ struct Reader {
     root: Vec<Item>,
     stack: Vec<Open>,
     diagnostics: Vec<Entry>,
+    /// Open unknown tags per name; they never enter the stack (carve-js `unknownTag`).
+    unknown: HashMap<String, usize>,
 }
 
 impl Reader {
@@ -105,13 +108,6 @@ impl Reader {
     }
 
     fn record_tag_metadata_losses(&mut self, tag: &Tag) {
-        if !is_known(&tag.name) {
-            self.report_tag_loss(
-                tag,
-                "import-element-mapped",
-                "Unknown BBCode tag; visible content is kept",
-            );
-        }
         if tag.name == "img" && tag.value.is_some() && image_alt(tag).is_none() {
             self.report_tag_loss(
                 tag,
@@ -197,21 +193,37 @@ impl Reader {
     }
 
     /// C2-T-077: an unclosed known opener stays literal with everything after it, nested
-    /// tags included. An unclosed unknown tag around it unwinds as before.
+    /// tags included.
     fn unwind_unclosed(&mut self, input: &str) {
-        if let Some((at, open)) = self
-            .stack
-            .iter()
-            .enumerate()
-            .find(|(_, open)| is_known(&open.tag.name))
-        {
-            let (start, before) = (open.tag.start, open.diagnostics_before);
-            self.stack.truncate(at);
-            self.diagnostics.truncate(before);
-            self.text(input.get(start..).unwrap_or_default());
-        }
-        while !self.stack.is_empty() {
-            self.unwind();
+        let Some(open) = self.stack.first() else {
+            return;
+        };
+        let (start, before) = (open.tag.start, open.diagnostics_before);
+        self.stack.clear();
+        self.diagnostics.truncate(before);
+        self.text(input.get(start..).unwrap_or_default());
+    }
+
+    /// C2-T-077 `unknownTag`: the tag is dropped and its content stays where it is. A closer
+    /// without an open tag of its name stays literal.
+    fn unknown_tag(&mut self, marker: &Marker<'_>, start: usize) {
+        let depth = self.unknown.entry(marker.name.clone()).or_default();
+        if !marker.closing {
+            *depth += 1;
+            let mut entry = loss(
+                "import-element-mapped",
+                &marker.name,
+                "Unknown BBCode tag; visible content is kept",
+            );
+            entry.range = Some(crate::api::SourceRange::new(
+                start,
+                start + marker.spelling.len(),
+            ));
+            self.diagnostics.push(entry);
+        } else if *depth > 0 {
+            *depth -= 1;
+        } else {
+            self.text(marker.spelling);
         }
     }
 
@@ -227,6 +239,10 @@ impl Reader {
                     .is_some_and(|open| open.tag.name == marker.name))
         {
             self.text(marker.spelling);
+            return Ok(());
+        }
+        if !is_known(&marker.name) {
+            self.unknown_tag(marker, start);
             return Ok(());
         }
         if marker.closing {
