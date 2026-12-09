@@ -55,6 +55,7 @@ mod pin_stage3;
 mod profile_captioned_figure_5755;
 mod profile_definitions_4884;
 mod profile_degraded_xref_5738;
+mod profile_nested_degrade_5759;
 mod profile_nesting_6231;
 mod profile_reports_6876;
 mod profile_smart_source_7177;

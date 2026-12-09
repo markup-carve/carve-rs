@@ -130,7 +130,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn degrade_captioned(&mut self, n: &'r Node<'a>, depth: usize) {
         self.profile_loss(n, true);
         let mut paras = Vec::new();
-        degraded_paragraphs(n, &mut paras, 0, self.degrade_cx());
+        degraded_html(n, &mut paras, 0, self.degrade_cx());
         for p in paras.into_iter().filter(|p| !p.is_empty()) {
             self.line(depth, &format!("<p>{p}</p>"));
         }
@@ -140,12 +140,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn degraded_caption(&mut self, caption: &Node<'_>, depth: usize) {
         let mut paras = Vec::new();
         for block in caption.children().into_iter().flatten() {
-            degraded_paragraphs(
-                block,
-                &mut paras,
-                1,
-                self.degrade_cx(),
-            );
+            degraded_html(block, &mut paras, 1, self.degrade_cx());
         }
         for p in paras.into_iter().filter(|p| !p.is_empty()) {
             self.line(depth, &format!("<p>{p}</p>"));
@@ -191,7 +186,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return None;
         }
         let mut paras = Vec::new();
-        degraded_paragraphs(n, &mut paras, 0, self.degrade_cx());
+        degraded_html(n, &mut paras, 0, self.degrade_cx());
         paras.retain(|p| !p.is_empty());
         Some(paras)
     }
@@ -342,10 +337,27 @@ pub(super) fn captioned(n: &Node) -> bool {
     ) && crate::resolve::order::caption_of(n).is_some()
 }
 
+/// A paragraph of a degraded block: its lines of plain text, a hard break
+/// between them (C2-H-165).
+type Para = Vec<String>;
+
 /// The escaped paragraphs a degraded block gives.
+fn degraded_html(n: &Node, out: &mut Vec<String>, depth: usize, cx: Degrade<'_>) {
+    let mut paras = Vec::new();
+    degraded_paragraphs(n, &mut paras, depth, cx);
+    out.extend(paras.iter().map(|lines| {
+        lines
+            .iter()
+            .map(|l| esc::text_str(l))
+            .collect::<Vec<_>>()
+            .join("<br>\n")
+    }));
+}
+
+/// The plain-text paragraphs a degraded block gives.
 fn degraded_paragraphs(
     n: &Node,
-    out: &mut Vec<String>,
+    out: &mut Vec<Para>,
     depth: usize,
     cx: Degrade<'_>,
 ) {
@@ -362,12 +374,12 @@ fn degraded_paragraphs(
 
 fn degraded_body(
     n: &Node,
-    out: &mut Vec<String>,
+    out: &mut Vec<Para>,
     depth: usize,
     cx: Degrade<'_>,
 ) {
     if let Some(text) = degraded_simple_text(n, cx) {
-        out.push(esc::text_str(&text));
+        out.push(vec![text]);
         return;
     }
     let text = match n {
@@ -413,12 +425,12 @@ fn degraded_body(
             None => String::new(),
         },
     };
-    out.push(esc::text_str(&text));
+    out.push(vec![text]);
 }
 
 fn degraded_extension(
     n: &Node,
-    out: &mut Vec<String>,
+    out: &mut Vec<Para>,
     depth: usize,
     cx: Degrade<'_>,
 ) {
@@ -436,14 +448,14 @@ fn degraded_extension(
                 degraded_paragraphs(b, out, depth + 1, cx);
             }
         }
-        Some(c) => out.push(esc::text_str(&cx.inlines(c))),
-        None => out.push(String::new()),
+        Some(c) => out.push(vec![cx.inlines(c)]),
+        None => out.push(vec![String::new()]),
     }
 }
 
 fn degraded_figure(
     n: &Node,
-    out: &mut Vec<String>,
+    out: &mut Vec<Para>,
     depth: usize,
     cx: Degrade<'_>,
 ) {
@@ -455,14 +467,14 @@ fn degraded_figure(
 
 fn degraded_definitions(
     d: &crate::ast::DefinitionList,
-    out: &mut Vec<String>,
+    out: &mut Vec<Para>,
     depth: usize,
     cx: Degrade<'_>,
 ) {
     for c in d.children.iter() {
         match c {
             Node::DefinitionTerm(t) => {
-                out.push(esc::text_str(&cx.inlines(&*t.children)));
+                out.push(vec![cx.inlines(&*t.children)]);
             }
             Node::DefinitionDescription(x) => x
                 .children
@@ -523,38 +535,32 @@ fn is_block(n: &Node) -> bool {
         && !n.type_name().ends_with("_inline")
 }
 
-/// The blocks of a container joined by single spaces.
+/// The blocks of a container joined by single spaces, each hard break of
+/// theirs one space too (C2-H-165).
 fn block_text(children: &[Node], cx: Degrade<'_>) -> String {
-    let mut parts = Vec::new();
+    let mut paras = Vec::new();
     for c in children {
-        let mut p = Vec::new();
-        degraded_paragraphs(c, &mut p, 1, cx);
-        parts.extend(p);
+        degraded_paragraphs(c, &mut paras, 1, cx);
     }
-    parts.retain(|p| !p.is_empty());
-    let joined = parts.join(" ");
-    // The parts are escaped already; the caller escapes again.
-    joined
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&nbsp;", "\u{a0}")
+    let lines: Vec<String> = paras.into_iter().flatten().filter(|l| !l.is_empty()).collect();
+    lines.join(" ")
 }
 
-/// One line per row, cells joined by ` | `, a hard break between the rows.
-fn table_text(t: &crate::ast::Table, cx: Degrade<'_>) -> String {
-    let mut rows = Vec::new();
-    for (r, _) in crate::resolve::table::rows(t) {
-        let cells: Vec<String> = r
-            .children()
-            .into_iter()
-            .flatten()
-            .filter(|c| !matches!(c, Node::TableCell(cell) if cell.span.is_some()))
-            .map(|c| esc::text_str(&block_text(c.children().unwrap_or_default(), cx)))
-            .collect();
-        rows.push(cells.join(" | "));
-    }
-    rows.join("<br>\n")
+/// One line per row, cells joined by ` | `.
+fn table_text(t: &crate::ast::Table, cx: Degrade<'_>) -> Para {
+    crate::resolve::table::rows(t)
+        .into_iter()
+        .map(|(r, _)| {
+            let cells: Vec<String> = r
+                .children()
+                .into_iter()
+                .flatten()
+                .filter(|c| !matches!(c, Node::TableCell(cell) if cell.span.is_some()))
+                .map(|c| block_text(c.children().unwrap_or_default(), cx))
+                .collect();
+            cells.join(" | ")
+        })
+        .collect()
 }
 
 #[cfg(test)]
