@@ -1,23 +1,24 @@
 //! C2-I-089 with C2-I-118: what the note passes of `scan.rs` carry from one
 //! pass to the next, and the own readings of swallowed notes past the cap.
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::hash::{AddrMap, AddrSet};
+use std::collections::VecDeque;
 
 /// C2-I-089: the notes the passes settled.
 #[derive(Default)]
 pub(super) struct Notes {
     /// Starts of notes that closed with a caret pair inside, and their end.
-    pub(super) demote: HashMap<usize, usize>,
+    pub(super) demote: AddrMap<usize, usize>,
     /// Failed notes being retried, rather than notes that closed in the
     /// opener-first pass and therefore may need the tie-break.
-    pub(super) retry: HashSet<usize>,
+    pub(super) retry: AddrSet<usize>,
     /// A failed retry must not be attempted again on a later pass.
-    pub(super) settled: HashSet<usize>,
+    pub(super) settled: AddrSet<usize>,
     /// Starts of `^[` that close only when a caret pair inside opens: text,
     /// and caret pairs before the end open nothing.
-    pub(super) tie: HashMap<usize, usize>,
+    pub(super) tie: AddrMap<usize, usize>,
     /// Notes that closed with no caret pair inside, and their end. Swallowed
     /// by a demoting note, each is read on its own (`OwnReads`).
-    pub(super) closed: HashMap<usize, usize>,
+    pub(super) closed: AddrMap<usize, usize>,
 }
 
 /// What one pass read of the notes.
