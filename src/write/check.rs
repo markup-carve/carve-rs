@@ -22,6 +22,7 @@ mod compare;
 mod escape;
 mod match_chars;
 mod match_nodes;
+mod opener_shape;
 mod probe;
 mod probe_chain;
 mod respell;
@@ -54,6 +55,7 @@ use match_chars::{
     match_characters, parse_ends_in_text, reads_into_closer, repairs_inside,
 };
 use match_nodes::{holds_spelling, match_node, match_text, reads_on, step_over};
+use opener_shape::has_opener_shape;
 use probe::{Site, Takes, probe_escapes};
 pub use probe_chain::count_open_above;
 use probe_chain::{Bracket, ProbeChains, ProbeKinds, advance_probe_chain, oust, probe_round};
@@ -69,8 +71,7 @@ use resync::{
 };
 pub use unheld::{compare_blocks, escape_openers};
 use unheld::{
-    escape_nested_openers, escape_run_opener, escape_run_opener_at, has_opener_shape,
-    lost_or_split, report_unheld,
+    escape_nested_openers, escape_run_opener, escape_run_opener_at, lost_or_split, report_unheld,
 };
 
 fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
