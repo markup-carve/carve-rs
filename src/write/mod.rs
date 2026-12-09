@@ -203,6 +203,7 @@ thread_local! {
     static WRITTEN_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PROBE_SORTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INLINE_BUFFERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static INLINE_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static READ_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 

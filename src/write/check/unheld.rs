@@ -32,10 +32,26 @@ pub(super) struct WrittenMap<'t> {
     spans: HashMap<usize, (usize, usize)>,
 }
 
-/// Nesting past this depth is not mapped: each level writes its subtree again.
+/// Nesting past this depth is not mapped.
 pub(super) const MAP_DEPTH: usize = 64;
 
+/// Maps `nodes` and their descendants. Each node is written once: a level takes its spelling from the write of the
+/// level above (carve-rs#5718: rewriting each subtree per level cost nesting depth times its size).
 pub(super) fn map_written<'t>(
+    w: &mut Writer<'t>,
+    owner: N<'t>,
+    nodes: &[N<'t>],
+    content: &str,
+    range: (usize, usize),
+    at_level: (u32, usize),
+    out: &mut WrittenMap<'t>,
+) {
+    let outer = w.inline_spellings.replace(HashMap::new());
+    map_level(w, owner, nodes, content, range, at_level, out);
+    w.inline_spellings = outer;
+}
+
+fn map_level<'t>(
     w: &mut Writer<'t>,
     owner: N<'t>,
     nodes: &[N<'t>],
@@ -46,7 +62,14 @@ pub(super) fn map_written<'t>(
 ) {
     let mut at = from;
     for &n in nodes {
-        let spelled = super::super::inline::write_inline(w, n, flags);
+        let spelled = match w
+            .inline_spellings
+            .as_mut()
+            .and_then(|s| s.remove(&(id(n), flags)))
+        {
+            Some(spelled) => spelled,
+            None => super::super::inline::write_inline(w, n, flags),
+        };
         if spelled.is_empty() {
             continue;
         }
@@ -73,7 +96,7 @@ pub(super) fn map_written<'t>(
                 if depth < MAP_DEPTH && is_inline_parent(n) {
                     let kids = refs(children(n));
                     let flags = pair_flags(n, flags);
-                    map_written(w, n, &kids, content, (start, end), (flags, depth + 1), out);
+                    map_level(w, n, &kids, content, (start, end), (flags, depth + 1), out);
                 }
             }
         }

@@ -622,3 +622,7 @@ mod resync_break_test;
 #[cfg(test)]
 #[path = "check/tests/caret_link_test.rs"]
 mod caret_link_test;
+
+#[cfg(test)]
+#[path = "check/tests/map_written_once_test.rs"]
+mod map_written_once_test;
