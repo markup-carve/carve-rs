@@ -52,6 +52,7 @@ mod pending_attrs_container_end_6627;
 mod pin_6397;
 mod pin_6398;
 mod pin_stage3;
+mod profile_captioned_figure_5755;
 mod profile_definitions_4884;
 mod profile_degraded_xref_5738;
 mod profile_nesting_6231;

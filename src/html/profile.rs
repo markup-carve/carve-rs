@@ -8,11 +8,17 @@ use crate::tables::ProfileRow;
 
 impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn profile_loss(&mut self, n: &Node, block: bool) {
+        // C2-H-163: a captioned block the profile refuses is reported as its figure.
+        let construct = if block && captioned(n) && self.figure_outside() {
+            "figure"
+        } else {
+            n.type_name()
+        };
         self.losses.push("profile-construct-degraded");
         self.profile_losses.push(super::ProfileLoss {
             pos: n.pos().copied(),
-            construct: n.type_name(),
-            nesting: self.profile_allows_type(n.type_name(), block) && self.exceeds_bound(n),
+            construct,
+            nesting: self.profile_allows_type(construct, block) && self.exceeds_bound(n),
             file: self.file_of(n.pos()),
         });
     }
@@ -102,6 +108,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
             .is_some_and(|m| self.profile_depth + usize::from(profile_container(n)) > m)
     }
 
+    /// Whether a captioned block here degrades instead of rendering its `<figure>`.
+    pub(super) fn figure_outside(&self) -> bool {
+        !self.profile_allows_type("figure", true) || self.past_bound()
+    }
+
     pub(super) fn profile_allows_type(&self, name: &str, block: bool) -> bool {
         self.profile_row()
             .is_none_or(|row| allows(row, name, block))
@@ -172,12 +183,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// The escaped paragraphs a block outside the profile leaves, none when
     /// it leaves no text (C2-H-165); `None` when the block is inside.
     pub(super) fn degraded(&self, n: &Node) -> Option<Vec<String>> {
-        let figure = matches!(
-            n,
-            Node::Paragraph(_) | Node::CodeBlock(_) | Node::BlockQuote(_) | Node::BlockExtension(_)
-        ) && crate::resolve::order::caption_of(n).is_some();
-        if figure {
-            if self.profile_allows_type("figure", true) && !self.past_bound() {
+        if captioned(n) {
+            if !self.figure_outside() {
                 return None;
             }
         } else if matches!(n, Node::Paragraph(_)) || self.profile_allows(n, true) {
@@ -325,6 +332,14 @@ impl Degrade<'_> {
             }
         }
     }
+}
+
+/// A block that renders as a `<figure>` for its caption (C2-H-165).
+pub(super) fn captioned(n: &Node) -> bool {
+    matches!(
+        n,
+        Node::Paragraph(_) | Node::CodeBlock(_) | Node::BlockQuote(_) | Node::BlockExtension(_)
+    ) && crate::resolve::order::caption_of(n).is_some()
 }
 
 /// The escaped paragraphs a degraded block gives.
