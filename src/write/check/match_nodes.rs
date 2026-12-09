@@ -355,9 +355,27 @@ pub(super) fn match_node<'t>(
     }
     repair_comment_closer(w, c, es, at.i, e, a);
     let outer = std::mem::take(&mut c.cut);
+    let asked = c.changes();
     compare_inline(w, c, e, a);
+    // C2-W-125: a content that read on or ended early was repaired inside; behind it the parse is read again next round.
+    if c.changes() > asked && is_bracketed(e) && extent_differs(w, c, e, a) {
+        c.cut = true;
+    }
     c.cut |= outer;
     at.i += 1;
     at.j += 1;
     true
+}
+
+fn is_bracketed(e: N<'_>) -> bool {
+    matches!(
+        kind(e),
+        NodeKind::Link | NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
+    )
+}
+
+/// Whether the parse node `a` spans other bytes than the spelling of `e` it was read from, on one line.
+fn extent_differs<'t>(w: &mut Writer<'t>, c: &Check<'t>, e: N<'t>, a: V<'_>) -> bool {
+    let own = write_inlines(w, &[e], c.flags);
+    span(a).is_some_and(|(start, end)| !own.contains('\n') && end - start != own.len())
 }

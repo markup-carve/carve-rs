@@ -12,6 +12,7 @@ mod writer_attribute_line_feed_6542;
 mod writer_authored_blocks_6848;
 mod writer_authored_quote_markers_5681;
 mod writer_backtick_4744;
+mod writer_backtick_runs_5638;
 mod writer_bare_delimiter_runs_4762;
 mod writer_bare_dot_text_6666;
 mod writer_brace_4747;
