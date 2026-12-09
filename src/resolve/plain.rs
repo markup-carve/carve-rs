@@ -115,13 +115,15 @@ pub fn text_of_with_style(nodes: &[Node], quotes: Option<&QuoteGlyphs>, smart: b
     s
 }
 
-/// The text of each cross-reference target of a render, by target id (C2-H-096).
-pub type XrefTexts = std::collections::HashMap<String, String>;
+/// The text a resolved cross-reference writes inside degraded text (C2-H-096), unescaped.
+pub trait XrefText {
+    fn resolved_text(&self, x: &crate::ast::Xref, href: &str, out: &mut String);
+}
 
 /// C2-H-165: block degradation keeps an image's fallback spelling and a cross-reference's target text (C2-H-096);
 /// with `smart` off smart punctuation is its source (C2-H-078).
 #[must_use]
-pub fn text_of_degraded_block(nodes: &[Node], smart: bool, xrefs: &XrefTexts) -> String {
+pub fn text_of_degraded_block(nodes: &[Node], smart: bool, xrefs: &dyn XrefText) -> String {
     let mut s = String::new();
     for n in nodes {
         node_text(n, Symbols::Nothing, None, smart, &mut s, 0, Some(xrefs));
@@ -136,7 +138,7 @@ fn node_text(
     smart: bool,
     out: &mut String,
     depth: usize,
-    degraded: Option<&XrefTexts>,
+    degraded: Option<&dyn XrefText>,
 ) {
     if depth > crate::resolve::WALK_CAP {
         return;
@@ -195,17 +197,13 @@ fn node_text(
 }
 
 /// An unresolved cross-reference keeps its spelling; a resolved one writes its target's text.
-pub fn xref_text(x: &crate::ast::Xref, xrefs: &XrefTexts, out: &mut String) {
-    match x.href {
-        None => {
-            out.push_str("</#");
-            out.push_str(x.key);
-            out.push('>');
-        }
-        Some(href) => {
-            let id = href.strip_prefix('#').unwrap_or(href);
-            out.push_str(xrefs.get(id).map_or("", String::as_str));
-        }
+pub fn xref_text(x: &crate::ast::Xref, xrefs: &dyn XrefText, out: &mut String) {
+    if let Some(href) = x.href {
+        xrefs.resolved_text(x, href, out);
+    } else {
+        out.push_str("</#");
+        out.push_str(x.key);
+        out.push('>');
     }
 }
 
@@ -216,7 +214,7 @@ fn children_text(
     smart: bool,
     out: &mut String,
     depth: usize,
-    degraded: Option<&XrefTexts>,
+    degraded: Option<&dyn XrefText>,
 ) {
     for c in nodes {
         node_text(c, symbols, quotes, smart, out, depth + 1, degraded);
@@ -230,7 +228,7 @@ fn leaf_text(
     quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
-    degraded: Option<&XrefTexts>,
+    degraded: Option<&dyn XrefText>,
 ) -> bool {
     match n {
         _ if leaf_text_simple(n, quotes, smart, out, degraded) => return true,
@@ -278,7 +276,7 @@ fn leaf_text_simple(
     quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
-    degraded: Option<&XrefTexts>,
+    degraded: Option<&dyn XrefText>,
 ) -> bool {
     match n {
         Node::Text(t) => out.push_str(t.value),

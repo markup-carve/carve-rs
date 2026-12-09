@@ -144,7 +144,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn degrade_cx(&self) -> Degrade<'_> {
         Degrade {
             smart: self.opts.smart_typography,
-            xrefs: &self.xref_text,
+            xrefs: self.xref_labels(),
         }
     }
 
@@ -275,17 +275,17 @@ fn code_spelling(value: &str, out: &mut String) {
 }
 
 /// What a degraded block's text reads besides the nodes: the typography and the
-/// cross-reference texts of the render (C2-H-096, C2-H-165).
+/// cross-reference labels of the render (C2-H-096, C2-H-165).
 #[derive(Clone, Copy)]
 pub(super) struct Degrade<'x> {
     smart: bool,
-    xrefs: &'x crate::resolve::plain::XrefTexts,
+    xrefs: super::XrefLabels<'x>,
 }
 
 impl Degrade<'_> {
     /// C2-H-165: inside a degraded block, childless code and math give their values.
     fn inlines(self, nodes: &[Node]) -> String {
-        crate::resolve::plain::text_of_degraded_block(nodes, self.smart, self.xrefs)
+        crate::resolve::plain::text_of_degraded_block(nodes, self.smart, &self.xrefs)
     }
 
     /// The degraded text of an inline node (C2-H-165), unescaped. Smart punctuation is its source with smart
@@ -298,7 +298,7 @@ impl Degrade<'_> {
             return;
         }
         match n {
-            Node::Xref(x) => crate::resolve::plain::xref_text(x, self.xrefs, out),
+            Node::Xref(x) => crate::resolve::plain::xref_text(x, &self.xrefs, out),
             Node::Symbol(s) => {
                 out.push(':');
                 out.push_str(s.name);

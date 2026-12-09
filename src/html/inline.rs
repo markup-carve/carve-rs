@@ -462,7 +462,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 path: None,
             });
             esc::text(
-                &crate::resolve::plain::text_of_degraded_block(&*l.children, true, &self.xref_text),
+                &crate::resolve::plain::text_of_degraded_block(&*l.children, true, &self.xref_labels()),
                 out,
             );
             return;

@@ -328,18 +328,46 @@ pub(crate) struct Renderer<'r, 'a> {
     node_lists: Vec<Vec<&'r Node<'a>>>,
 }
 
-impl<'r, 'a> Renderer<'r, 'a> {
-    fn xref_label_text(&self, target: &str, display: Option<XrefDisplay>) -> Option<&str> {
-        if self.opts.xref_display
-            && let Some((title, full)) = self.xref_forms.get(target)
-        {
+/// The escaped link text of each resolved cross-reference target, with the title and full forms
+/// `xrefDisplay` selects (C2-H-096).
+#[derive(Clone, Copy)]
+struct XrefLabels<'x> {
+    texts: &'x HashMap<String, String>,
+    forms: Option<&'x HashMap<String, (String, String)>>,
+}
+
+impl<'x> XrefLabels<'x> {
+    fn escaped(self, target: &str, display: Option<XrefDisplay>) -> Option<&'x str> {
+        if let Some((title, full)) = self.forms.and_then(|forms| forms.get(target)) {
             match display {
                 Some(XrefDisplay::Title) => return Some(title),
                 Some(XrefDisplay::Full) => return Some(full),
                 _ => {}
             }
         }
-        self.xref_text.get(target).map(String::as_str)
+        self.texts.get(target).map(String::as_str)
+    }
+}
+
+impl crate::resolve::plain::XrefText for XrefLabels<'_> {
+    fn resolved_text(&self, x: &crate::ast::Xref, href: &str, out: &mut String) {
+        let target = href.strip_prefix('#').unwrap_or(href);
+        if let Some(text) = self.escaped(target, x.display) {
+            esc::unescape_text(text, out);
+        }
+    }
+}
+
+impl<'r, 'a> Renderer<'r, 'a> {
+    fn xref_label_text(&self, target: &str, display: Option<XrefDisplay>) -> Option<&str> {
+        self.xref_labels().escaped(target, display)
+    }
+
+    fn xref_labels(&self) -> XrefLabels<'_> {
+        XrefLabels {
+            texts: &self.xref_text,
+            forms: self.opts.xref_display.then_some(&self.xref_forms),
+        }
     }
 
     fn new(doc: &'r Document<'a>, opts: &'r Options, speller: &'r dyn CanonicalSpeller) -> Self {
