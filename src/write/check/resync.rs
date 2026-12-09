@@ -2,7 +2,9 @@
 
 use super::super::node::{N, children, id, is_break, s, same_type, span, text};
 use super::super::state::Writer;
-use super::{Check, Cursor, compare_written, escape_at, has_no_spelling, with_lost_content};
+use super::{
+    Check, Cursor, RepairProcedure, compare_written, escape_at, has_no_spelling, with_lost_content,
+};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
@@ -219,8 +221,11 @@ pub(super) fn resync_next_line<'t>(
     as_: Arr<'_>,
     at: &mut Cursor,
 ) -> bool {
-    // A failed construct on one line cannot hide the constructs of the next; a failed text can, as in carve-js.
-    if es.get(at.i).is_none_or(|e| kind(*e) == NodeKind::Text) {
+    // Stage B (C2-W-088): a failed construct on one line cannot hide the constructs of the next; a failed text can,
+    // as in carve-js.
+    if c.procedure == RepairProcedure::StageB
+        && es.get(at.i).is_none_or(|e| kind(*e) == NodeKind::Text)
+    {
         return false;
     }
     let mut i = at.i + 1;
