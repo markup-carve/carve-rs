@@ -67,7 +67,7 @@ impl<'t> Repair<'_, 't> {
         self.brace_before_own_attribute()
             || self.brace_at_content_tail()
             || self.nested_opening_brace()
-            || (self.check.inline_context.parsed_text_only && self.opening_brace(self.node))
+            || (self.check.inline_context.parsed.text_only() && self.opening_brace(self.node))
             || (closing_mark(kind(self.node)).is_some_and(|mark| {
                 children(self.node).first().is_some_and(|first| {
                     kind(first) == NodeKind::Text && text(first).as_bytes().first() == Some(&mark)
@@ -77,7 +77,7 @@ impl<'t> Repair<'_, 't> {
 
     /// The last brace of the text run before the node, where the parse holds only text.
     fn brace_in_text_run(&mut self) -> bool {
-        self.check.inline_context.parsed_text_only && self.last_brace_on_line()
+        self.check.inline_context.parsed.text_only() && self.last_brace_on_line()
     }
 
     /// The last brace of the text run before the node: the walk back stops at the first node that is not text, so a
@@ -101,7 +101,7 @@ impl<'t> Repair<'_, 't> {
             .is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
         if reads_past
             || kind(self.node) == NodeKind::Text
-            || !self.check.inline_context.parsed_text_or_breaks
+            || !self.check.inline_context.parsed.text_or_breaks()
         {
             return false;
         }
@@ -115,7 +115,7 @@ impl<'t> Repair<'_, 't> {
         };
         let value = text(before);
         value.ends_with('{')
-            && (self.check.inline_context.parsed_text_only || value.ends_with("{{"))
+            && (self.check.inline_context.parsed.text_only() || value.ends_with("{{"))
             && escape_at(self.w, self.check, before, value.len() - 1)
     }
 

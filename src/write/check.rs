@@ -5,7 +5,9 @@
 //! takes its other spelling (C2-W-005). What neither repairs is a loss.
 
 use super::inline::write_inlines;
-use super::node::{Fields, N, children, has, id, result_fields, s, skipped_in, text, title};
+use super::node::{
+    Fields, N, children, has, id, is_break, result_fields, s, skipped_in, text, title,
+};
 use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -234,11 +236,41 @@ pub struct Check<'t> {
     pub(super) note_scan: Option<(usize, usize, usize)>,
 }
 
+/// What the parse of the inlines under comparison holds.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum ParsedInlines {
+    TextOnly,
+    TextAndBreaks,
+    #[default]
+    Other,
+}
+
+impl ParsedInlines {
+    pub(super) fn of(nodes: Arr<'_>) -> Self {
+        if nodes.iter().all(|node| kind(node) == NodeKind::Text) {
+            Self::TextOnly
+        } else if nodes
+            .iter()
+            .all(|node| kind(node) == NodeKind::Text || is_break(Some(node)))
+        {
+            Self::TextAndBreaks
+        } else {
+            Self::Other
+        }
+    }
+
+    pub(super) fn text_only(self) -> bool {
+        self == Self::TextOnly
+    }
+
+    pub(super) fn text_or_breaks(self) -> bool {
+        self != Self::Other
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct InlineContext {
-    pub(super) parsed_text_only: bool,
-    /// The parse holds only text and line breaks.
-    pub(super) parsed_text_or_breaks: bool,
+    pub(super) parsed: ParsedInlines,
     pub(super) text_note_in_list: bool,
     /// C2-W-088: the parse of the leaf block holds a code span the tree does not; its opener is reported.
     pub(super) unheld_code: bool,
