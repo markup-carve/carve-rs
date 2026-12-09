@@ -233,6 +233,8 @@ pub struct Check<'t> {
 pub(super) struct InlineContext {
     pub(super) parsed_text_only: bool,
     pub(super) text_note_in_list: bool,
+    /// C2-W-088: the parse of the leaf block holds a code span the tree does not; its opener is reported.
+    pub(super) unheld_code: bool,
 }
 
 /// Which comparison a check makes: an ordinary round, or a round of the C2-W-088 kind rescue.

@@ -34,6 +34,10 @@ pub(super) fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i
         if stage_b_table::lose_code_across_closer(w, c, es, i) {
             return false;
         }
+        // A code span the tree lacks is a reported construct; its kind escapes replace the trial chain.
+        if c.inline_context.unheld_code {
+            return false;
+        }
         let before = c.trials.len();
         let respelled = respell_iterative(w, c, es, i);
         let rowless: Vec<_> = c

@@ -45,8 +45,8 @@ fn a_table_cell_reads_its_own_code_spans() {
 fn an_unmatched_run_in_an_autolink_stays_url_text() {
     assert_eq!(
         import("`` <http://a`b> `a` `b`\n", ImportFormat::Gfm),
-        // Stage B keeps the unmatched opening run bare: it forms no code span.
-        "`` [http://a\\`b](http://a`b) `a` `b`\n"
+        // The run's code span crosses the link in the bare parse, so its kind escapes every run (C2-W-088).
+        "\\`\\` [http://a\\`b](http://a`b) `a` `b`\n"
     );
 }
 

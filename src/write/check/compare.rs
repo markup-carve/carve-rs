@@ -1,7 +1,9 @@
 //! Comparing written and read-back inlines and blocks.
 
 use super::super::inline::IN_CELL;
-use super::super::node::{N, caption, children, has, id, is_inline_parent, same_type, text, title};
+use super::super::node::{
+    N, caption, children, descendants, has, id, is_inline_parent, same_type, text, title,
+};
 use super::super::state::Writer;
 use super::{
     Check, Cursor, RepairProcedure, RoundKind, change_form, compare_blocks, compare_inlines,
@@ -457,6 +459,9 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     c.cut = false;
     if is_inline_parent(e) {
         let outer_node = c.stop_node.take();
+        let outer_code = c.inline_context.unheld_code;
+        let stage_b = c.procedure == RepairProcedure::StageB && is_leaf_block(e);
+        c.inline_context.unheld_code = stage_b && code_spans(a) > code_spans(e);
         let expected = refs(children(e));
         compare_inlines(
             w,
@@ -465,10 +470,12 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
             children(a),
             e,
         );
-        // The rounds of the reported escapes only (C2-W-088) keep to the comparison's own reports.
-        if w.report_behind && w.kind_escapes && is_leaf_block(e) {
+        // C2-W-088: Stage B reports every construct the parse holds and the tree does not; the rounds of the
+        // reported escapes only keep to the comparison's own reports.
+        if stage_b || w.report_behind && w.kind_escapes && is_leaf_block(e) {
             report_unheld(w, c, e, a);
         }
+        c.inline_context.unheld_code = outer_code;
         c.stop_node = outer_node.or(c.stop_node);
     } else {
         compare_children(w, c, e, a);
@@ -477,6 +484,12 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     c.span_marks = marks;
     c.flags = flags;
     true
+}
+
+fn code_spans(n: V<'_>) -> usize {
+    let mut nodes = Vec::new();
+    descendants(n, &mut nodes);
+    nodes.iter().filter(|&&n| kind(n) == NodeKind::Code).count()
 }
 
 /// C2-W-088: a block that directly holds inline content, the unit of a kind round.
