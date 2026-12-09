@@ -4,10 +4,11 @@ use super::super::inline::IN_CELL;
 use super::super::node::{N, caption, children, has, id, is_inline_parent, same_type, text, title};
 use super::super::state::Writer;
 use super::{
-    Check, Cursor, RepairProcedure, change_form, compare_blocks, compare_inlines, content_flags,
-    differing_field, ends_line_with_cr, escape_at, escape_line_start, has_other_form, is_blank,
-    lone_brackets, lose_value, match_node, match_text, past_blanks, refs, report_unheld, resync,
-    resync_next_line, scan_lone_brackets, set_anchor, stage_b_table, step_over_lost_text,
+    Check, Cursor, RepairProcedure, RoundKind, change_form, compare_blocks, compare_inlines,
+    content_flags, differing_field, ends_line_with_cr, escape_at, escape_line_start,
+    has_other_form, is_blank, lone_brackets, lose_value, match_node, match_text, past_blanks, refs,
+    report_unheld, resync, resync_next_line, resync_rescue_line, scan_lone_brackets, set_anchor,
+    stage_b_table, step_over_lost_text,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -85,6 +86,29 @@ pub(super) fn behind_box(c: &Check<'_>, es: &[N<'_>]) -> Cursor {
     at
 }
 
+/// Moves the cursor behind a difference to where the run and its parse can be compared again; false where there is
+/// no such place. C2-W-125: behind a content that ended early a difference asks for nothing in this run. A round of the
+/// kind rescue asks again where they align, so that one round repairs every place (C2-W-088, carve#7899).
+fn resume_behind<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    as_: Arr<'_>,
+    at: &mut Cursor,
+) -> bool {
+    if !resync(w, c, es, as_, at)
+        && !step_over_lost_text(es, as_, at)
+        && (c.round != RoundKind::KindRescue || !resync_rescue_line(es, as_, at))
+        && !resync_next_line(w, c, es, as_, at)
+    {
+        return false;
+    }
+    if c.round == RoundKind::KindRescue {
+        c.cut = false;
+    }
+    true
+}
+
 pub(super) fn compare_written<'t>(
     w: &mut Writer<'t>,
     c: &mut Check<'t>,
@@ -97,18 +121,17 @@ pub(super) fn compare_written<'t>(
     let mut at = behind_box(c, es);
     let mut done = false;
     while at.i < es.len() {
-        set_anchor(es, as_, &mut at);
+        // Behind a content that ended early both cursors can stand at a node start without standing at the same byte.
+        if !(c.round == RoundKind::KindRescue && c.cut) {
+            set_anchor(es, as_, &mut at);
+        }
         let Some(&e) = es.get(at.i) else { break };
         let more = if kind(e) == NodeKind::Text {
             match_text(w, c, e, es, as_, &mut at, owner)
         } else {
             match_node(w, c, e, es, as_, &mut at, owner)
         };
-        if !more
-            && !resync(w, c, es, as_, &mut at)
-            && !step_over_lost_text(es, as_, &mut at)
-            && !resync_next_line(w, c, es, as_, &mut at)
-        {
+        if !more && !resume_behind(w, c, es, as_, &mut at) {
             if c.stop_node.is_none() {
                 c.stop_node = Some(e);
             }

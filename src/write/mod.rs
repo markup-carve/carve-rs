@@ -259,6 +259,10 @@ mod capped_run_test;
 mod chain_batch_test;
 
 #[cfg(test)]
+#[path = "tests/rescue_rounds_test.rs"]
+mod rescue_rounds_test;
+
+#[cfg(test)]
 #[path = "tests/capped_probe_test.rs"]
 mod capped_probe_test;
 
