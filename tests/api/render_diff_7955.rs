@@ -79,3 +79,22 @@ fn task_items_whose_degraded_labels_collide_keep_their_own_labels() {
     assert!(labels.contains(&"one two"), "{html}");
     assert_eq!(labels.last(), Some(&"one"), "{html}");
 }
+
+#[test]
+fn a_deleted_task_item_keeps_its_label_after_a_kept_one_that_collides() {
+    let fence = "```";
+    let kept = format!("- [ ] one two\n\n  {fence}\n  c\n  {fence}\n");
+    let gone = format!("- [x] one\n\n  {fence}\n  two c\n  {fence}\n");
+    let opts = profile(Profile::Minimal);
+    let html = diff(
+        &format!("{kept}\npara\n\n{gone}"),
+        &format!("{kept}\npara\n"),
+        &opts,
+    );
+    let labels = html
+        .split("aria-label=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["one two", "one"], "{html}");
+}

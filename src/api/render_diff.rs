@@ -34,6 +34,7 @@ struct Diff<'a> {
     old_base: Value,
     next_base: Value,
     opts: &'a Options,
+    old_tasks: super::render_diff_profile::OldTasks,
 }
 
 /// Renders the change from `before` to `after` as a safe HTML fragment.
@@ -70,10 +71,8 @@ impl Carve {
             .chain(children(&next))
             .any(|n| kind(n) == "footnote");
         // C2-H-219: the blocks are compared in the form the profile writes them (C2-H-165).
-        let labels = super::render_diff_profile::SideLabels {
-            next: self.degrade_profile_blocks(&mut next, after, opts)?,
-            old: self.degrade_profile_blocks(&mut old, before, opts)?,
-        };
+        let labels = self.degrade_profile_blocks(&mut next, after, opts)?;
+        let old_labels = self.degrade_profile_blocks(&mut old, before, opts)?;
         let diff = Diff {
             host: self,
             old: &old,
@@ -81,6 +80,7 @@ impl Carve {
             old_base: fragment_base(&old),
             next_base: fragment_base(&next),
             opts,
+            old_tasks: super::render_diff_profile::OldTasks::new(old_labels, &old),
         };
         let a = children(&old);
         let b = children(&next);
@@ -791,7 +791,11 @@ impl Diff<'_> {
         if let Some(at) = html.find("\n<section role=\"doc-endnotes\"") {
             html.truncate(at);
         }
-        Ok(if deleted { inert(&html) } else { html })
+        Ok(if deleted {
+            self.old_tasks.restore(node, inert(&html))
+        } else {
+            html
+        })
     }
 
     fn inline_fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
@@ -979,7 +983,10 @@ impl Diff<'_> {
     fn list_item(&self, list: &Value, item: &Value, deleted: bool) -> Result<String, Error> {
         let mut one = list.clone();
         one["children"] = json!([item]);
-        let html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
+        let mut html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
+        if deleted {
+            html = self.old_tasks.restore(item, html);
+        }
         let Some(start) = html.find("<li") else {
             return Ok(String::new());
         };
@@ -1086,7 +1093,10 @@ impl Diff<'_> {
     ) -> Result<String, Error> {
         let mut one = list.clone();
         one["children"] = json!([item]);
-        let html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
+        let mut html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
+        if deleted {
+            html = self.old_tasks.restore(item, html);
+        }
         let tag = if kind(item) == "definition_term" {
             "dt"
         } else {

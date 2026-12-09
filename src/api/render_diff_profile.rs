@@ -3,18 +3,13 @@
 
 use super::{Carve, Error, Options, Tree};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 /// The accessible name of each task box of one tree, as the degraded tree
 /// writes it and as its authored blocks give it (C2-H-032), in document order.
 #[derive(Default)]
 pub(super) struct TaskLabels(Vec<(String, String)>);
-
-/// The task labels of the deleted and the kept side of a diff.
-pub(super) struct SideLabels {
-    pub old: TaskLabels,
-    pub next: TaskLabels,
-}
 
 impl Carve {
     /// Degrades `tree`, the value of `source`, in place.
@@ -45,20 +40,50 @@ impl Carve {
     }
 }
 
-impl SideLabels {
-    /// Writes each task box under the name of its authored blocks: a box
-    /// inside a deleted region is the next deleted item of the old tree,
-    /// every other box the next item of the new tree.
+/// The task labels of the old tree, with the index of the first task item
+/// at or after each of its nodes, so a deleted fragment restores its own.
+#[derive(Default)]
+pub(super) struct OldTasks {
+    labels: TaskLabels,
+    first: HashMap<*const Value, usize>,
+}
+
+impl OldTasks {
+    pub(super) fn new(labels: TaskLabels, tree: &Value) -> Self {
+        let mut first = HashMap::new();
+        if !labels.0.is_empty() {
+            index_tasks(tree, &mut first, &mut 0, 0);
+        }
+        Self { labels, first }
+    }
+
+    /// Restores the task boxes of the deleted fragment rendered from `node`.
+    pub(super) fn restore(&self, node: &Value, html: String) -> String {
+        let Some(start) = self.first.get(&std::ptr::from_ref(node)) else {
+            return html;
+        };
+        let mut labels = self.labels.0.iter().skip(*start);
+        replace_labels(&html, |label| {
+            labels
+                .next()
+                .filter(|(from, _)| from == label)
+                .map(|(_, to)| to.clone())
+        })
+    }
+}
+
+impl TaskLabels {
+    /// Writes each task box outside a deleted region under the name of its
+    /// authored blocks; those boxes are the items of the new tree in order.
     pub(super) fn restore(&self, html: String) -> String {
-        if self.old.0.is_empty() && self.next.0.is_empty() {
+        if self.0.is_empty() {
             return html;
         }
+        let mut regions: Vec<bool> = Vec::new();
+        let mut next = self.0.iter();
         let Some(pattern) = MARKS.as_ref() else {
             return html;
         };
-        let mut regions: Vec<bool> = Vec::new();
-        let mut old = self.old.0.iter();
-        let mut next = self.next.0.iter();
         pattern
             .replace_all(&html, |caps: &regex::Captures<'_>| {
                 let Some(label) = caps.get(3) else {
@@ -71,7 +96,7 @@ impl SideLabels {
                     return caps[0].to_string();
                 };
                 let found = if regions.contains(&true) {
-                    old.find(|(from, _)| from == label.as_str())
+                    None
                 } else {
                     next.next().filter(|(from, _)| from == label.as_str())
                 };
@@ -79,6 +104,53 @@ impl SideLabels {
                 format!("{}{to}\"", &caps[2])
             })
             .into_owned()
+    }
+}
+
+fn replace_labels(html: &str, mut label: impl FnMut(&str) -> Option<String>) -> String {
+    let Some(pattern) = MARKS.as_ref() else {
+        return html.to_string();
+    };
+    pattern
+        .replace_all(html, |caps: &regex::Captures<'_>| match caps.get(3) {
+            Some(found) => {
+                let to = label(found.as_str()).unwrap_or_else(|| found.as_str().to_string());
+                format!("{}{to}\"", &caps[2])
+            }
+            None => caps[0].to_string(),
+        })
+        .into_owned()
+}
+
+fn index_tasks(
+    node: &Value,
+    first: &mut HashMap<*const Value, usize>,
+    seen: &mut usize,
+    depth: usize,
+) {
+    if depth > crate::resolve::WALK_CAP {
+        return;
+    }
+    match node {
+        Value::Array(items) => {
+            for item in items {
+                index_tasks(item, first, seen, depth + 1);
+            }
+        }
+        Value::Object(map) => {
+            first.insert(std::ptr::from_ref(node), *seen);
+            if map.get("type").and_then(Value::as_str) == Some("list_item")
+                && map.get("task").is_some_and(|task| !task.is_null())
+            {
+                *seen += 1;
+            }
+            for (key, value) in map {
+                if key != "pos" {
+                    index_tasks(value, first, seen, depth + 1);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
