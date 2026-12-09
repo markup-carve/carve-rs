@@ -4,43 +4,43 @@ use carve::api::{self, Carve, WriteOptions};
 const CASES: &[(&str, &str)] = &[
     (
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"emphasis","children":[{"type":"text","value":"`"}]},{"type":"link","href":"","children":[{"type":"text","value":"`a"}]},{"type":"span","children":[{"type":"text","value":"a ``b` c"}],"attrs":{"classes":["c"]}}]}]}"#,
-        r#"/\`/[\`a]()[a \`\`b\` c]{.c}"#,
+        r"/\`/[\`a]()[a \`\`b\` c]{.c}",
     ),
     (
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"emphasis","children":[{"type":"text","value":"``"}]},{"type":"text","value":"`a"},{"type":"emphasis","children":[{"type":"text","value":"``a`"}]}]}]}"#,
-        r#"/\`\`/\`a{/\`\`a\`/}"#,
+        r"/\`\`/\`a{/\`\`a\`/}",
     ),
     (
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"emphasis","children":[{"type":"text","value":"```a"}]},{"type":"inline_footnote","children":[{"type":"text","value":"`a"}]},{"type":"text","value":"a`"}]}]}"#,
-        r#"/\```a/^[\`a]a\`"#,
+        r"/\```a/^[\`a]a\`",
     ),
     (
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"emphasis","children":[{"type":"text","value":"```a"}]},{"type":"inline_footnote","children":[{"type":"text","value":"a`b"}]},{"type":"text","value":"``a`"}]}]}"#,
-        r#"/\`\`\`a/^[a\`b]\`\`a\`"#,
+        r"/\`\`\`a/^[a\`b]\`\`a\`",
     ),
     (
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"link","href":"","children":[{"type":"text","value":"a``"}]},{"type":"span","children":[{"type":"text","value":"``a"}],"attrs":{"classes":["c"]}},{"type":"emphasis","children":[{"type":"text","value":"a``"}]},{"type":"link","href":"","children":[{"type":"text","value":"a``"}]}]}]}"#,
-        r#"[a\``]()[\``a]{.c}/a\``/[a\``]()"#,
+        r"[a\``]()[\``a]{.c}/a\``/[a\``]()",
     ),
     (
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"span","children":[{"type":"text","value":"a``"}],"attrs":{"classes":["c"]}},{"type":"inline_footnote","children":[{"type":"text","value":"```a"}]},{"type":"link","href":"","children":[{"type":"text","value":"a``"}]}]}]}"#,
-        r#"[a\`\`]{.c}^[\`\``a][a\``]()"#,
+        r"[a\`\`]{.c}^[\`\``a][a\``]()",
     ),
     (
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a```b"},{"type":"emphasis","children":[{"type":"text","value":"`"}]},{"type":"link","href":"","children":[{"type":"text","value":"a`b"}]}]}]}"#,
-        r#"a\```b{/\`/}[a\`b]()"#,
+        r"a\```b{/\`/}[a\`b]()",
     ),
     (
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"inline_footnote","children":[{"type":"text","value":"a``b"}]},{"type":"inline_footnote","children":[{"type":"text","value":"``a`"}]},{"type":"text","value":"```a"}]}]}"#,
-        r#"^[a\`\`b]^[``a`]```a"#,
+        r"^[a\`\`b]^[``a`]```a",
     ),
     (
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"emphasis","children":[{"type":"text","value":"``"}]},{"type":"inline_footnote","children":[{"type":"text","value":"`a``"}]}]}]}"#,
-        r#"/\`\`/^[`a``]"#,
+        r"/\`\`/^[`a``]",
     ),
     (
         r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"link","href":"","children":[{"type":"text","value":"`a```"}]},{"type":"text","value":"`a``"}]}]}"#,
-        r#"[\`a\`\`\`]()\`a\``"#,
+        r"[\`a\`\`\`]()\`a\``",
     ),
 ];
 
