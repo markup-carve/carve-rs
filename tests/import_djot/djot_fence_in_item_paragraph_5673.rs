@@ -24,3 +24,27 @@ fn a_fence_line_after_a_blank_line_still_opens_a_code_block() {
         "- n\n\n  ```\n  code\n  ```\n"
     );
 }
+
+#[test]
+fn a_lazy_line_after_a_closed_fence_and_a_paragraph_stays_in_the_item() {
+    assert_eq!(
+        source("- n\n\n  ```\n  code\n  ```\n  after\nlazy\n"),
+        "- n\n\n  ```\n  code\n  ```\n\n  after\n  lazy\n"
+    );
+}
+
+#[test]
+fn a_nested_fences_closer_opens_nothing_in_the_item() {
+    assert_eq!(
+        source("- : ```\n      code\n      ```\n  p\nlazy\n"),
+        "- :: %%\n  : ```\n      code\n    ```\n\n  p\n  lazy\n"
+    );
+}
+
+#[test]
+fn a_fence_line_that_leaves_the_nested_item_opens_a_fence_in_the_outer_item() {
+    assert_eq!(
+        source("- [ ] : ```\n        code\n      ```\n  p\nlazy\n"),
+        "- [ ] :: %%\n      : ```\n        code\n        ```\n\n  ```\n  p\n  ```\n\nlazy\n"
+    );
+}

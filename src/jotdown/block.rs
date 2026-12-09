@@ -745,9 +745,12 @@ impl<'s> TreeParser<'s> {
                 Kind::Paragraph | Kind::Atom(Blankline)
             )
         });
-        let task_opens_fence = lines
-            .first()
-            .is_some_and(|line| code_fence_line(&self.src[line.clone()]).is_some());
+        // Also a fence behind a nested marker on the first line (`- [ ] : ```).
+        let task_opens_fence = lines.first().is_some_and(|line| {
+            let mut lazy = Lazy::default();
+            lazy.step(&self.src[line.clone()]);
+            lazy.fence.is_some()
+        });
         // update spans, remove indentation / container prefix
         let mut wrapped_attribute_indent = None;
         let mut nested_note_indent = None;
@@ -1308,26 +1311,31 @@ struct Lazy {
     attributes: bool,
     /// An attribute block still unfinished at the end of the line.
     unfinished_attributes: bool,
-    /// The marker and width of a code fence a line opened; its lines are no paragraph text.
-    fence: Option<(u8, usize)>,
+    /// A code fence a line opened, its lines no paragraph text: marker, width, and for a fence
+    /// behind list or note markers the innermost marker's column, which a line must pass to stay in.
+    fence: Option<(u8, usize, Option<usize>)>,
 }
 
 impl Lazy {
     /// Nested markers read on one line; a cap keeps a line of many markers linear.
     const DEPTH: u8 = 16;
 
-    /// Returns whether the line went on in the open paragraph.
-    fn step(&mut self, content: &str) -> bool {
-        self.step_at(content, 0)
+    fn step(&mut self, content: &str) {
+        self.step_at(content, 0);
     }
 
     /// `base` is the column of `content` in the line the container measures.
-    fn step_at(&mut self, mut content: &str, base: usize) -> bool {
-        if let Some((marker, width)) = self.fence {
-            if code_fence_line(content).is_some_and(|(ch, len, empty)| ch == marker && len >= width && empty) {
-                self.fence = None;
+    fn step_at(&mut self, mut content: &str, base: usize) {
+        if let Some((marker, width, col)) = self.fence {
+            let indent = base + content.len() - content.trim_start_matches([' ', '\t']).len();
+            let left = col.is_some_and(|c| indent <= c && !content.trim_matches(is_space).is_empty());
+            if !left {
+                if code_fence_line(content).is_some_and(|(ch, len, empty)| ch == marker && len >= width && empty) {
+                    self.fence = None;
+                }
+                return;
             }
-            return false;
+            self.fence = None;
         }
         let len = content.len();
         let mut depth = 0;
@@ -1338,7 +1346,7 @@ impl Lazy {
                 // A Djot paragraph is never interrupted: the rest of the line is its text.
                 self.attributes = false;
                 self.unfinished_attributes = false;
-                return true;
+                return;
             }
             let block = IdentifiedBlock::new(content);
             match block.kind {
@@ -1363,9 +1371,10 @@ impl Lazy {
         self.para = matches!(kind, Kind::Paragraph).then_some((depth, quotes, col));
         self.heading = matches!(kind, Kind::Heading { .. });
         if let Kind::Fenced { kind: FenceKind::CodeBlock(marker), fence_length, .. } = kind {
-            self.fence = Some((marker, fence_length));
+            // Behind quotes the line must repeat the markers instead; only list and note columns count.
+            let col = (depth > 0 && quotes == 0).then_some(col);
+            self.fence = Some((marker, fence_length, col));
         }
-        false
     }
 
     /// Whether the rest of a line at column `at`, after `depth` markers, goes on in the open
@@ -1797,6 +1806,8 @@ impl<'s> Kind<'s> {
                     if !inside {
                         return false;
                     }
+                    // Keeps the lazy reader's own fence in step, so it closes with this one.
+                    lazy.step(line);
                     if code_fence_line(line).is_some_and(|(ch, len, empty)| {
                         ch == marker && len >= width && empty
                     }) {
@@ -1817,12 +1828,17 @@ impl<'s> Kind<'s> {
                                 && lazy.content_col > 2
                                 && whitespace < lazy.content_col)
                     });
-                let in_paragraph = !under_width_attribute && lazy.step(line);
+                let fence_before = lazy.fence;
+                if !under_width_attribute {
+                    lazy.step(line);
+                }
                 *last_blankline = matches!(next, Self::Atom(Blankline));
                 let inside = *last_blankline || (whitespace > *indent && list_holds) || para;
-                // A fence line that goes on in the item's paragraph is text (djot.js, carve-rs#5673).
+                // Only a line the lazy reader opens a fence on opens one: a fence line in the
+                // paragraph is text, and a nested fence's closer opens nothing (carve-rs#5673).
                 if inside {
-                    *code_fence = code_fence_opener(line).filter(|_| !in_paragraph);
+                    *code_fence = code_fence_opener(line)
+                        .filter(|_| fence_before.is_none() && lazy.fence.is_some());
                 }
                 inside
             }
