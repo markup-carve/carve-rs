@@ -3,12 +3,14 @@
 // expectations are for fixed regexes and Step variants constructed here.
 #![allow(clippy::indexing_slicing, clippy::expect_used)]
 
+mod lcs;
 mod profile;
 
 use super::{Carve, Error, Options, Tree};
 use finl_unicode::categories::{CharacterCategories, MajorCategory};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 const OPEN_INS: &str = "<ins class=\"carve-diff\">";
 const OPEN_DEL: &str = "<del class=\"carve-diff\">";
@@ -187,110 +189,15 @@ fn compatible(a: &Value, b: &Value) -> bool {
     kind(a) == kind(b) && normalized(a, true) == normalized(b, true)
 }
 
-fn scores(old: &[Value], next: &[Value]) -> Vec<u32> {
-    let width = next.len() + 1;
-    let mut scores = vec![0; (old.len() + 1) * width];
-    for i in (0..old.len()).rev() {
-        for j in (0..next.len()).rev() {
-            scores[i * width + j] = if old[i] == next[j] {
-                scores[(i + 1) * width + j + 1] + 1
-            } else {
-                scores[(i + 1) * width + j].max(scores[i * width + j + 1])
-            };
-        }
-    }
-    scores
-}
+/// Pairs within one gap; `None` pairs nothing, so all deletions come before all insertions.
+type CanPair = Option<fn(&Value, &Value) -> bool>;
 
-fn anchors(old: &[Value], next: &[Value]) -> Vec<(usize, usize)> {
-    let old = old.iter().map(|n| normalized(n, false)).collect::<Vec<_>>();
-    let next = next
-        .iter()
-        .map(|n| normalized(n, false))
-        .collect::<Vec<_>>();
-    if old.len().saturating_mul(next.len()) > 4_000_000 {
-        return packed_anchors(&old, &next);
-    }
-    let width = next.len() + 1;
-    let score = scores(&old, &next);
-    let (mut i, mut j) = (0, 0);
-    let mut out = Vec::new();
-    while score[i * width + j] > 0 {
-        let left = score[i * width + j];
-        let mut found = None;
-        for oi in i..old.len() {
-            if score[oi * width + j] < left {
-                break;
-            }
-            for nj in j..next.len() {
-                if old[oi] == next[nj] && score[(oi + 1) * width + nj + 1] == left - 1 {
-                    found = Some((oi, nj));
-                    break;
-                }
-            }
-            if found.is_some() {
-                break;
-            }
-        }
-        let Some((oi, nj)) = found else {
-            break;
-        };
-        out.push((oi, nj));
-        i = oi + 1;
-        j = nj + 1;
-    }
-    out
-}
-
-fn packed_anchors(old: &[Value], next: &[Value]) -> Vec<(usize, usize)> {
-    let width = next.len();
-    let mut directions = vec![0u8; old.len().saturating_mul(width).div_ceil(4)];
-    let mut following = vec![0u32; width + 1];
-    let mut current = vec![0u32; width + 1];
-    for i in (0..old.len()).rev() {
-        let mut can_match_right = false;
-        for j in (0..width).rev() {
-            let diagonal = old[i] == next[j];
-            let value = if diagonal {
-                following[j + 1] + 1
-            } else {
-                following[j].max(current[j + 1])
-            };
-            current[j] = value;
-            let can_match = diagonal || (value == current[j + 1] && can_match_right);
-            let at = i * width + j;
-            directions[at >> 2] |=
-                (if diagonal { 2 } else { u8::from(can_match) }) << ((at & 3) * 2);
-            can_match_right = can_match;
-        }
-        std::mem::swap(&mut following, &mut current);
-    }
-    let (mut i, mut j) = (0, 0);
-    let mut out = Vec::new();
-    while i < old.len() && j < width {
-        let at = i * width + j;
-        match (directions[at >> 2] >> ((at & 3) * 2)) & 3 {
-            2 => {
-                out.push((i, j));
-                i += 1;
-                j += 1;
-            }
-            1 => j += 1,
-            _ => i += 1,
-        }
-    }
-    out
-}
-
-fn gap<'a>(
-    old: &'a [Value],
-    next: &'a [Value],
-    can_pair: impl Fn(&Value, &Value) -> bool,
-) -> Vec<Step<'a>> {
+fn gap<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'a>> {
     let mut out = Vec::new();
     let mut search = 0;
     for a in old {
-        let found = (search..next.len()).find(|&j| can_pair(a, &next[j]));
+        let found =
+            can_pair.and_then(|can_pair| (search..next.len()).find(|&j| can_pair(a, &next[j])));
         if let Some(j) = found {
             for b in &next[search..j] {
                 out.push(Step {
@@ -323,50 +230,27 @@ fn gap<'a>(
     out
 }
 
-fn align<'a>(
-    old: &'a [Value],
-    next: &'a [Value],
-    can_pair: impl Fn(&Value, &Value) -> bool + Copy,
-) -> Vec<Step<'a>> {
+fn align<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'a>> {
+    let keys = |list: &[Value]| {
+        list.iter()
+            .map(|n| normalized(n, false))
+            .collect::<Vec<_>>()
+    };
+    let found = lcs::align(&keys(old), &keys(next));
+    let can_pair = can_pair.filter(|_| found.aligned);
     let mut out = Vec::new();
-    let mut head = 0;
-    while head < old.len() && head < next.len() && equal(&old[head], &next[head]) {
+    let (mut oi, mut ni) = (0, 0);
+    for (o, n) in found.anchors {
+        out.extend(gap(&old[oi..o], &next[ni..n], can_pair));
         out.push(Step {
             kind: Kind::Same,
-            old: Some(&old[head]),
-            next: Some(&next[head]),
-        });
-        head += 1;
-    }
-    let mut tail = 0;
-    while tail < old.len() - head
-        && tail < next.len() - head
-        && equal(&old[old.len() - 1 - tail], &next[next.len() - 1 - tail])
-    {
-        tail += 1;
-    }
-    let old_mid = &old[head..old.len() - tail];
-    let next_mid = &next[head..next.len() - tail];
-    let mut oi = 0;
-    let mut ni = 0;
-    for (o, n) in anchors(old_mid, next_mid) {
-        out.extend(gap(&old_mid[oi..o], &next_mid[ni..n], can_pair));
-        out.push(Step {
-            kind: Kind::Same,
-            old: Some(&old_mid[o]),
-            next: Some(&next_mid[n]),
+            old: Some(&old[o]),
+            next: Some(&next[n]),
         });
         oi = o + 1;
         ni = n + 1;
     }
-    out.extend(gap(&old_mid[oi..], &next_mid[ni..], can_pair));
-    for i in 0..tail {
-        out.push(Step {
-            kind: Kind::Same,
-            old: Some(&old[old.len() - tail + i]),
-            next: Some(&next[next.len() - tail + i]),
-        });
-    }
+    out.extend(gap(&old[oi..], &next[ni..], can_pair));
     out
 }
 
@@ -682,9 +566,12 @@ fn block_marker(kind: Kind, html: &str) -> String {
 
 fn inert(html: &str) -> String {
     // The old region may display its safe classes, but cannot own any live target.
-    let re = regex::Regex::new(r#"\s(?:id|name|data-carve-[\w-]+|data-source-[\w-]+)="[^"]*""#)
-        .expect("fixed regex");
-    re.replace_all(html, "").into_owned()
+    // Compiled once: a deleted text run renders and cleans one fragment per token.
+    static OWNERSHIP: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"\s(?:id|name|data-carve-[\w-]+|data-source-[\w-]+)="[^"]*""#)
+            .expect("fixed regex")
+    });
+    OWNERSHIP.replace_all(html, "").into_owned()
 }
 
 impl Diff<'_> {
@@ -730,7 +617,7 @@ impl Diff<'_> {
         }
         let mut out = Vec::new();
         let mut levels: Vec<i64> = Vec::new();
-        for step in align(old, next, compatible) {
+        for step in align(old, next, Some(compatible)) {
             if let Some(heading) = step.next.filter(|n| kind(n) == "heading") {
                 let html = if step.kind == Kind::New {
                     self.fragment(self.next, heading, false)?
@@ -816,7 +703,7 @@ impl Diff<'_> {
             .collect::<Vec<_>>();
         let mut out = String::new();
         let (mut removed, mut added) = (String::new(), String::new());
-        for step in align(&old, &next, |_, _| false) {
+        for step in align(&old, &next, None) {
             match step.kind {
                 Kind::Same => {
                     out.push_str(&marker(Kind::Old, &removed));
@@ -849,7 +736,7 @@ impl Diff<'_> {
 
     fn inlines(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
         let mut out = String::new();
-        for step in align(old, next, compatible) {
+        for step in align(old, next, Some(compatible)) {
             let html = match step.kind {
                 Kind::Old => marker(
                     Kind::Old,
@@ -892,7 +779,7 @@ impl Diff<'_> {
 
     fn blocks(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
         let mut out = Vec::new();
-        for step in align(old, next, compatible) {
+        for step in align(old, next, Some(compatible)) {
             let html = self.block(step)?;
             if !html.is_empty() {
                 out.push(html);
@@ -1008,7 +895,7 @@ impl Diff<'_> {
             .pointer("/marker/start")
             .and_then(Value::as_i64)
             .unwrap_or(1);
-        for step in align(children(a), children(b), compatible) {
+        for step in align(children(a), children(b), Some(compatible)) {
             let has_next = step.next.is_some();
             if step.kind == Kind::Old {
                 removed = true;
@@ -1114,7 +1001,7 @@ impl Diff<'_> {
     fn definition_list(&self, a: &Value, b: &Value) -> Result<String, Error> {
         let html = self.fragment(self.next, b, false)?;
         let mut parts = Vec::new();
-        for step in align(children(a), children(b), compatible) {
+        for step in align(children(a), children(b), Some(compatible)) {
             let part = match step.kind {
                 Kind::Old => {
                     let old = self.definition_element(a, step.old.expect("old"), true)?;
@@ -1260,7 +1147,7 @@ impl Diff<'_> {
         next_group: &Value,
     ) -> Result<Vec<String>, Error> {
         let mut rows = Vec::new();
-        for step in align(children(old_group), children(next_group), compatible) {
+        for step in align(children(old_group), children(next_group), Some(compatible)) {
             let rendered = match step.kind {
                 Kind::Old => mark_row(
                     &self.row_html(old_table, old_group, step.old.expect("old"), true)?,
@@ -1308,7 +1195,7 @@ impl Diff<'_> {
         }
         let mut cells = Vec::new();
         let (mut oi, mut ni) = (0, 0);
-        for step in align(old_cells, next_cells, compatible) {
+        for step in align(old_cells, next_cells, Some(compatible)) {
             let before = step.old.map_or("", |_| old_parts[oi]);
             let after = step.next.map_or("", |_| next_parts[ni]);
             oi += usize::from(step.old.is_some());
