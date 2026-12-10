@@ -142,7 +142,9 @@ fn names_key<T: JsonTree>(node: &T, keys: &HashSet<String>) -> bool {
 /// note renders in the note list, not in place.
 fn note_numbers<T: JsonTree>(node: &T, numbers: &mut Vec<i64>) {
     if let Some(items) = node.items() {
-        items.iter().for_each(|item| note_numbers(item, numbers));
+        for item in items {
+            note_numbers(item, numbers);
+        }
         return;
     }
     if matches!(
@@ -153,7 +155,9 @@ fn note_numbers<T: JsonTree>(node: &T, numbers: &mut Vec<i64>) {
         return;
     }
     if let Some(entries) = node.entries() {
-        entries.for_each(|(_, value)| note_numbers(value, numbers));
+        for (_, value) in entries {
+            note_numbers(value, numbers);
+        }
     }
 }
 
