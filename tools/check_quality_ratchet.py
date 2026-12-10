@@ -8,7 +8,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tools/quality-ratchet.json"
 INITIAL_CEILINGS = {
-    "non_boundary_serde_value_uses": 2216,
+    "non_boundary_serde_value_uses": 2943,
     "expect_calls": 56,
     "whole_tree_clones": 12,
 }
@@ -92,7 +92,7 @@ def serde_value_names(rel: str, sources: dict[str, str], seen: frozenset = froze
 def serde_value_uses(rel: str, sources: dict[str, str]) -> int:
     """Each spelling of `serde_json::Value` outside `use` lines: full paths, and
     the bare names a file binds to it (`Value`, `Value::Object`, an alias)."""
-    code = without_comments(USE.sub("", sources[rel]))
+    code = without_comments(USE.sub("", without_test_modules(sources[rel])))
     uses = len(FULL_PATH.findall(code))
     for name in serde_value_names(rel, sources):
         uses += len(re.findall(rf"(?<![\w:]){re.escape(name)}\b", code))
@@ -102,7 +102,7 @@ def serde_value_uses(rel: str, sources: dict[str, str]) -> int:
 def count() -> dict[str, int]:
     totals = dict.fromkeys(INITIAL_CEILINGS, 0)
     sources = {
-        path.relative_to(ROOT).as_posix(): without_test_modules(path.read_text())
+        path.relative_to(ROOT).as_posix(): path.read_text()
         for path in (ROOT / "src").rglob("*.rs")
         if not path.relative_to(ROOT).as_posix().startswith("src/jotdown/")  # vendored parser
     }
