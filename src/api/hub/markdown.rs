@@ -98,7 +98,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     control_url::recover_gfm(&arena, root, read, gfm);
     if gfm {
         www_hosts::link(&arena, root, read);
-        text_emails::link(&arena, root, read);
+        text_emails::link(&arena, root, read, &reread.email_keys());
     }
     let shields = mapped_shields(input, read, &shields);
     title_positions::restore(root, read);

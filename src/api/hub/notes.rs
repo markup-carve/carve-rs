@@ -33,6 +33,10 @@ impl Reread<'_> {
         self.keys.escaped_label(text)
     }
 
+    pub(super) fn email_keys(&self) -> [(&str, u8); 4] {
+        self.keys.email_keys()
+    }
+
     /// The text that spells a pipe a table cell decoded in a label.
     pub(super) fn stand_in(&self) -> &str {
         self.keys.label()

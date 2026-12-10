@@ -13,6 +13,12 @@ type Node<'a> = &'a AstNode<'a>;
 
 const SCHEMES: [&str; 2] = ["mailto:", "xmpp:"];
 
+/// A character reference in the scanned text: micromark reads it apart.
+const REFERENCE: u8 = 0;
+/// An escaped `+` in the scanned text: it ends the run, and the address
+/// character it stands for keeps an address from starting after it.
+const PLUS: u8 = 1;
+
 fn local(c: u8) -> bool {
     c.is_ascii_alphanumeric() || b".+_-".contains(&c)
 }
@@ -24,6 +30,9 @@ fn domain(c: u8) -> bool {
 /// The source of `read` as lines.
 struct Source<'s> {
     read: &'s str,
+    /// The reread's stand-in for each escaped character of an email literal
+    /// holding `\\+`; the one for `+` comes first.
+    keys: &'s [(&'s str, u8)],
     starts: Vec<usize>,
 }
 
@@ -39,6 +48,23 @@ impl Source<'_> {
         (start < end && end <= self.read.len()).then_some((start, end))
     }
 
+    /// What the source `range` of a text byte is to the address scan.
+    fn scanned(&self, byte: u8, (from, to): (usize, usize)) -> u8 {
+        let spelled = self.read.get(from..to);
+        if self.byte(from) == Some(b'&') {
+            REFERENCE
+        } else if spelled == Some("\\+") || spelled == self.keys.first().map(|k| k.0) {
+            PLUS
+        } else {
+            byte
+        }
+    }
+
+    /// Whether `raw` holds a stand-in of the reread.
+    fn keyed(&self, raw: &str) -> bool {
+        self.keys.iter().any(|(key, _)| raw.contains(key))
+    }
+
     fn byte(&self, at: usize) -> Option<u8> {
         self.read.as_bytes().get(at).copied()
     }
@@ -50,8 +76,9 @@ impl Source<'_> {
     }
 }
 
-/// A run node: text whose source is that text with backslash escapes other
-/// than `\+`, or an email link comrak made from such text.
+/// A run node: text whose source spells it with backslash escapes,
+/// character references and reread stand-ins, or an email link comrak made
+/// from plain text.
 struct Atom<'a> {
     node: Node<'a>,
     text: String,
@@ -74,11 +101,16 @@ impl Atom<'_> {
 /// The source range of each byte of `text`, read from `raw` at `base`, or
 /// `None` when `raw` spells it otherwise than with escapes and character
 /// references.
-fn escaped_bytes(raw: &str, text: &str, base: usize) -> Option<Vec<(usize, usize)>> {
+fn escaped_bytes(
+    raw: &str,
+    text: &str,
+    base: usize,
+    keys: &[(&str, u8)],
+) -> Option<Vec<(usize, usize)>> {
     let mut bytes = Vec::with_capacity(text.len());
     let (mut at, mut t) = (0, 0);
     while t < text.len() {
-        let (width, len) = spelling(raw.as_bytes(), at, text, t)?;
+        let (width, len) = spelling(raw.as_bytes(), at, text, t, keys)?;
         bytes.extend(std::iter::repeat_n((base + at, base + at + width), len));
         at += width;
         t += len;
@@ -87,14 +119,22 @@ fn escaped_bytes(raw: &str, text: &str, base: usize) -> Option<Vec<(usize, usize
 }
 
 /// How `raw` at `at` spells `text` at `t`: its source width and text length.
-fn spelling(raw: &[u8], at: usize, text: &str, t: usize) -> Option<(usize, usize)> {
+fn spelling(
+    raw: &[u8],
+    at: usize,
+    text: &str,
+    t: usize,
+    keys: &[(&str, u8)],
+) -> Option<(usize, usize)> {
     let b = *text.as_bytes().get(t)?;
     let rest = raw.get(at..)?;
-    if rest.first() == Some(&b'\\')
-        && rest.get(1) == Some(&b)
-        && b.is_ascii_punctuation()
-        && b != b'+'
+    if let Some(&(key, c)) = keys
+        .iter()
+        .find(|(key, _)| rest.starts_with(key.as_bytes()))
     {
+        return (c == b).then_some((key.len(), 1));
+    }
+    if rest.first() == Some(&b'\\') && rest.get(1) == Some(&b) && b.is_ascii_punctuation() {
         return Some((2, 1));
     }
     let tail = text.get(t..)?;
@@ -173,12 +213,18 @@ enum Part {
     Email(usize, usize),
 }
 
-pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: Node<'a>, read: &str) {
+pub(super) fn link<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: Node<'a>,
+    read: &str,
+    keys: &[(&str, u8)],
+) {
     if !read.contains('@') {
         return;
     }
     let source = Source {
         read,
+        keys,
         starts: std::iter::once(0)
             .chain(read.match_indices('\n').map(|(at, _)| at + 1))
             .collect(),
@@ -310,10 +356,11 @@ fn atom<'a>(node: Node<'a>, source: &Source<'_>) -> Option<Atom<'a>> {
     let raw = source.read.get(start..end)?;
     let (text, link) = match &node.data.borrow().value {
         NodeValue::Text(text) => (text.to_string(), false),
-        NodeValue::Link(_) => (comrak_email(node)?.0, true),
+        // The reread linked an address holding `\\+` as a whole.
+        NodeValue::Link(_) if !source.keyed(raw) => (comrak_email(node)?.0, true),
         _ => return None,
     };
-    let bytes = escaped_bytes(raw, &text, range.0)?;
+    let bytes = escaped_bytes(raw, &text, range.0, source.keys)?;
     Some(Atom {
         node,
         text,
@@ -330,9 +377,9 @@ fn runs<'a>(parent: Node<'a>, source: &Source<'_>) -> Vec<Run<'a>> {
         let found = atom(child, source);
         // micromark ends an email literal at a backslash.
         let joins = |a: &Atom<'a>| {
-            atoms
-                .last()
-                .is_none_or(|last| last.end() == a.start() && !(last.link && a.escaped))
+            atoms.last().is_none_or(|last| {
+                last.end() == a.start() && !(a.escaped && micromark_literal(last, source))
+            })
         };
         if !found.as_ref().is_some_and(joins) {
             runs.extend(run(parent, std::mem::take(&mut atoms), Some(child), source));
@@ -376,6 +423,17 @@ fn run<'a>(
     })
 }
 
+/// Whether micromark reads the email link `atom` as a literal of its own:
+/// no address character or `/` stands before it.
+fn micromark_literal(atom: &Atom<'_>, source: &Source<'_>) -> bool {
+    atom.link
+        && atom
+            .start()
+            .checked_sub(1)
+            .and_then(|b| source.byte(b))
+            .is_none_or(|c| !local(c) && c != b'/')
+}
+
 /// The address of cmark-gfm's email scan around the `@` at `at` (carve-js `addressAt`).
 fn address_at(text: &[u8], at: usize) -> Option<(usize, usize)> {
     let mut start = at;
@@ -403,14 +461,14 @@ fn address_at(text: &[u8], at: usize) -> Option<(usize, usize)> {
 }
 
 /// The parts cmark-gfm reads in the run: each address, with a `mailto:`
-/// before it that no address character opens. A character reference ends
-/// an address, as micromark reads it apart from the text around it.
+/// before it that no address character opens. A character reference or an
+/// escaped `+` ends an address, as carve-js reads them apart from the run.
 fn parts(run: &Run<'_>, source: &Source<'_>) -> Vec<Part> {
     let scan: Vec<u8> = run
         .text
         .bytes()
         .zip(&run.bytes)
-        .map(|(b, &(from, to))| if to - from > 2 { 0 } else { b })
+        .map(|(b, &range)| source.scanned(b, range))
         .collect();
     let mut parts = Vec::new();
     let mut from = 0;
@@ -420,6 +478,7 @@ fn parts(run: &Run<'_>, source: &Source<'_>) -> Vec<Part> {
             continue;
         };
         if start < from
+            || start.checked_sub(1).and_then(|b| scan.get(b)) == Some(&PLUS)
             || start == 0 && !run.open_before
             || end == scan.len() && !run.open_after
             || www_owns(run, source, start, end)

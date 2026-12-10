@@ -67,6 +67,9 @@ const CASES: &[(&str, &str)] = &[
         "x\n/mailto:[a@x.com](mailto:a@x.com)/\n",
     ),
     ("**_mailto:+@c.d_**", "*/mailto:[+\\@c.d](mailto:+@c.d)/*\n"),
+    ("**9x\\@ex-a.org\\_**", "*9x@ex-a.org_*\n"),
+    ("\\_aBc@c.d\\_ x", "\\_aBc@c.d_ x\n"),
+    ("x \\+.@x.com*", "x [+.\\@x.com](mailto:+.@x.com)*\n"),
 ];
 
 #[test]
