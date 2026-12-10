@@ -177,6 +177,18 @@ impl<'r, 'a> Order<'r, 'a> {
         o
     }
 
+    /// Walks the nodes of one slot; `ctx.panel` says whether the holder is a
+    /// figure group, whose panel children take the panel flag.
+    fn walk_list(&mut self, part: &'r [Node<'a>], defs: &Defs<'r, 'a, '_>, ctx: Ctx, depth: usize) {
+        for c in part {
+            let ctx = Ctx {
+                panel: ctx.panel && is_panel(c),
+                ..ctx
+            };
+            self.walk(c, defs, ctx, depth);
+        }
+    }
+
     fn walk(&mut self, n: &'r Node<'a>, defs: &Defs<'r, 'a, '_>, ctx: Ctx, depth: usize) {
         if depth > crate::resolve::WALK_CAP {
             return;
@@ -232,19 +244,17 @@ impl<'r, 'a> Order<'r, 'a> {
                     | Node::BlockExtension(_)
                     | Node::FigureGroup(_)
             ) && caption_marked(n));
-        {
-            for c in slots(n) {
-                let panel = group && is_panel(c);
-                self.walk(
-                    c,
-                    defs,
-                    Ctx {
-                        panel,
-                        in_marked_figure: marked,
-                        note: ctx.note,
-                    },
-                    depth + 1,
-                );
+        let inner = Ctx {
+            panel: group,
+            in_marked_figure: marked,
+            note: ctx.note,
+        };
+        for part in slot_lists(n) {
+            self.walk_list(part, defs, inner, depth + 1);
+        }
+        if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
+            for slot in super::view::rendered_slots(n) {
+                self.walk_list(slot.nodes, defs, inner, depth + 1);
             }
         }
         self.gather_columns(n, depth, ctx.note);
@@ -403,12 +413,11 @@ pub fn mark_of<'r, 'a>(caption: &'r Node<'a>) -> Option<(&'r Node<'a>, &'r [Node
 }
 
 /// The child slots of a node in resolution order: title, children, caption,
-/// the slots that only some types have, then the named slots of an
-/// extension node whose rendered view resolution visits (C2-X-032).
+/// then the slots that only some types have. Resolution walks the named
+/// slots of a rendered extension node after these ([`super::view`]).
 pub fn slots<'r, 'a>(n: &'r Node<'a>) -> impl Iterator<Item = &'r Node<'a>> {
     let [title, main, caption, a, b] = slot_lists(n);
-    let named = super::view::rendered_slots(n).iter().flat_map(|s| &*s.nodes);
-    title.iter().chain(main).chain(caption).chain(a).chain(b).chain(named)
+    title.iter().chain(main).chain(caption).chain(a).chain(b)
 }
 
 /// The slots of [`slots`] as lists, in the same order.

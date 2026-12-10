@@ -176,21 +176,42 @@ pub fn details(_options: DetailsOptions) -> Bundle {
 
 struct SpoilerInline(bool);
 
-impl JsonRenderer for SpoilerInline {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        // Hiding means nothing offline, so static output is revealed.
-        let base: &[&str] = if self.0 {
+impl SpoilerInline {
+    /// Hiding means nothing offline, so static output is revealed.
+    const fn classes(&self) -> &'static [&'static str] {
+        if self.0 {
             &["spoiler", "spoiler-revealed"]
         } else {
             &["spoiler"]
-        };
-        // C2-X-064: the content is in `children`, which resolution visits (C2-X-032).
+        }
+    }
+}
+
+// C2-X-064: the content is in `children`, which resolution visits (C2-X-032).
+impl JsonRenderer for SpoilerInline {
+    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
         let content = node.get("children").cloned().unwrap_or_else(|| json!([]));
         Ok(format!(
             "<span{}>{}</span>",
-            attrs_with(node, base, cx),
+            attrs_with(node, self.classes(), cx),
             cx.render_inlines_json(&content)?
         ))
+    }
+
+    fn render_typed(
+        &self,
+        node: &crate::ast::Node<'_>,
+        cx: &RenderContext<'_>,
+    ) -> Option<Result<String, Error>> {
+        let crate::ast::Node::InlineExtension(node) = node else {
+            return None;
+        };
+        let parts = super::Parts::of(node.attrs).with_classes(self.classes());
+        Some(Ok(format!(
+            "<span{}>{}</span>",
+            cx.write_parts(&parts, node.pos.as_ref()),
+            cx.render_inline_nodes(node.children)
+        )))
     }
 }
 

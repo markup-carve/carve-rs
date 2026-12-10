@@ -21,11 +21,18 @@ impl Renderers {
     }
 }
 
+/// The renderers of a render and, per resolve, the extension nodes that stand
+/// in a slot of a rendered node, whose renderer writes their views (a tab in
+/// `tabs`). The core writes any other extension node without a renderer by
+/// its fallback, so only slot members inherit the rendered view.
+pub(crate) struct Scope {
+    renderers: Rc<Renderers>,
+    held: RefCell<AddrSet<usize>>,
+}
+
 thread_local! {
     static RENDERERS: RefCell<Option<Rc<Renderers>>> = const { RefCell::new(None) };
-    /// The addresses of the extension nodes whose rendered view the current
-    /// resolve visits.
-    static RENDERED: RefCell<Option<Rc<AddrSet<usize>>>> = const { RefCell::new(None) };
+    static SCOPE: RefCell<Option<Rc<Scope>>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` with `renderers` as the renderers of the render.
@@ -35,40 +42,17 @@ pub(crate) fn with_renderers<T>(renderers: Renderers, f: impl FnOnce() -> T) -> 
     f()
 }
 
-/// Marks the extension nodes of `nodes` that take their rendered view until
-/// the guard drops.
-pub(crate) fn mark(nodes: &[Node<'_>]) -> crate::scoped::Restore<Option<Rc<AddrSet<usize>>>> {
-    let set = RENDERERS.with(|r| r.borrow().clone()).map(|renderers| {
-        let mut set = AddrSet::default();
-        walk(nodes, &renderers, false, &mut set, 1);
-        Rc::new(set)
+/// Opens the view scope of one resolve or clear pass, until the guard drops.
+/// Every walk of the pass goes from a node to its slots, so a slot member is
+/// held before it is visited.
+pub(crate) fn scope() -> crate::scoped::Restore<Option<Rc<Scope>>> {
+    let scope = RENDERERS.with(|r| r.borrow().clone()).map(|renderers| {
+        Rc::new(Scope {
+            renderers,
+            held: RefCell::new(AddrSet::default()),
+        })
     });
-    crate::scoped::replace(&RENDERED, set)
-}
-
-/// `held`: `nodes` are a slot of a rendered extension node, whose renderer
-/// writes the views of the extension nodes it holds there (a tab in `tabs`);
-/// the core writes any other extension node without a renderer by its fallback.
-fn walk(nodes: &[Node<'_>], renderers: &Renderers, held: bool, set: &mut AddrSet<usize>, depth: usize) {
-    if depth > super::WALK_CAP {
-        return;
-    }
-    for n in nodes {
-        match Parts::of(n) {
-            Some(parts) if held || renderers.takes(parts.name, parts.version) => {
-                set.insert(super::order::addr(n));
-                walk(parts.children, renderers, false, set, depth + 1);
-                for slot in parts.slots {
-                    walk(slot.nodes, renderers, true, set, depth + 1);
-                }
-            }
-            _ => {
-                for part in super::order::slot_lists(n) {
-                    walk(part, renderers, false, set, depth + 1);
-                }
-            }
-        }
-    }
+    crate::scoped::replace(&SCOPE, scope)
 }
 
 /// A qualified extension node that is not a captioned fence, whose children
@@ -76,7 +60,6 @@ fn walk(nodes: &[Node<'_>], renderers: &Renderers, held: bool, set: &mut AddrSet
 struct Parts<'r, 'a> {
     name: &'a str,
     version: Option<&'a str>,
-    children: &'r [Node<'a>],
     slots: &'r [ExtensionSlot<'a>],
 }
 
@@ -86,13 +69,11 @@ impl<'r, 'a> Parts<'r, 'a> {
             Node::BlockExtension(x) if super::order::captioned_fence(n).is_none() => Some(Self {
                 name: x.name,
                 version: Some(x.version),
-                children: x.children,
                 slots: x.slots.as_deref().unwrap_or_default(),
             }),
             Node::InlineExtension(x) if x.name.contains('.') => Some(Self {
                 name: x.name,
                 version: x.version,
-                children: x.children,
                 slots: x.slots.as_deref().unwrap_or_default(),
             }),
             _ => None,
@@ -102,35 +83,41 @@ impl<'r, 'a> Parts<'r, 'a> {
 
 /// Whether resolution visits the rendered view of `n`.
 pub(crate) fn rendered(n: &Node<'_>) -> bool {
-    RENDERED.with(|set| {
-        set.borrow()
-            .as_ref()
-            .is_some_and(|set| set.contains(&super::order::addr(n)))
+    let Some(parts) = Parts::of(n) else {
+        return false;
+    };
+    SCOPE.with(|scope| {
+        scope.borrow().as_ref().is_some_and(|scope| {
+            scope.renderers.takes(parts.name, parts.version)
+                || scope.held.borrow().contains(&super::order::addr(n))
+        })
     })
 }
 
-/// The slots of `n` when resolution visits its rendered view.
+/// The slots of `n` when resolution visits its rendered view; the extension
+/// nodes in them take their rendered view as well.
 pub(crate) fn rendered_slots<'r, 'a>(n: &'r Node<'a>) -> &'r [ExtensionSlot<'a>] {
-    let slots = match n {
-        Node::BlockExtension(x) => x.slots.as_deref(),
-        Node::InlineExtension(x) => x.slots.as_deref(),
-        _ => None,
-    };
-    match slots {
-        Some(slots) if rendered(n) => slots,
-        _ => &[],
+    let slots = Parts::of(n).map_or(&[][..], |parts| parts.slots);
+    if slots.is_empty() || !rendered(n) {
+        return &[];
     }
+    SCOPE.with(|scope| {
+        if let Some(scope) = scope.borrow().as_ref() {
+            let mut held = scope.held.borrow_mut();
+            for c in slots.iter().flat_map(|slot| &*slot.nodes) {
+                if Parts::of(c).is_some() {
+                    held.insert(super::order::addr(c));
+                }
+            }
+        }
+    });
+    slots
 }
 
 /// Calls `f` on each node in the slots of `n` when resolution visits its
 /// rendered view; `for_each_child_mut` reaches its children already.
 pub(crate) fn for_each_slot_node_mut<'a>(n: &mut Node<'a>, f: &mut dyn FnMut(&mut Node<'a>)) {
-    let has_slots = match n {
-        Node::BlockExtension(x) => x.slots.is_some(),
-        Node::InlineExtension(x) => x.slots.is_some(),
-        _ => false,
-    };
-    if !has_slots || !rendered(n) {
+    if rendered_slots(n).is_empty() {
         return;
     }
     let slots = match n {
