@@ -252,14 +252,18 @@ fn flatten_plain_reference(
     else {
         return;
     };
-    events[start] = (
-        Event::Str(super::djot_plain_text::decode(prefix).into()),
-        opening,
-    );
-    events[end] = (
-        Event::Str(super::djot_plain_text::decode(suffix).into()),
-        closing,
-    );
+    if let Some(slot) = events.get_mut(start) {
+        *slot = (
+            Event::Str(super::djot_plain_text::decode(prefix).into()),
+            opening,
+        );
+    }
+    if let Some(slot) = events.get_mut(end) {
+        *slot = (
+            Event::Str(super::djot_plain_text::decode(suffix).into()),
+            closing,
+        );
+    }
 }
 
 /// The losses of the references in an image whose events give way to its alt text.
