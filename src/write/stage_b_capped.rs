@@ -38,11 +38,18 @@ impl<'t> Runs<'t> {
             .escapes
             .iter()
             .map(|&(node, opener)| {
-                let stop = failed
+                let recorded = failed
                     .capped
                     .iter()
                     .find(|(e, at, _)| id(*e) == id(node) && *at == opener)
                     .map_or(0, |(_, _, stop)| *stop);
+                // A run ends at the next opener the round asks for in its text, so no two runs share an escape.
+                let stop = failed
+                    .escapes
+                    .iter()
+                    .filter(|(e, at)| id(*e) == id(node) && *at > opener)
+                    .map(|(_, at)| *at)
+                    .fold(recorded, usize::min);
                 let value = text(node).as_bytes();
                 let held = w.escapes_of(node);
                 let behind = (opener + 1..stop.min(value.len()))
@@ -133,6 +140,8 @@ pub(super) enum Ahead {
     Moved,
     /// Nothing changed; the round adds what it asks as usual.
     Stayed,
+    /// A trial ran out of the repair budget, which refused the group.
+    Refused,
 }
 
 /// The jump state of one kind rescue. After a jump that did not hold, the next attempts wait twice as many rounds,
@@ -183,22 +192,19 @@ impl Skip {
                 break;
             }
             runs.place(w, good, to);
-            if let Some(parsed) = trial(w, at, round) {
-                if round.equal {
-                    let keep = first_read_back(w, at, round, &runs, good, to);
-                    runs.place(w, to, keep);
-                    if trial(w, at, round).is_none() || !round.equal {
-                        // Not monotone after all: the jump's own end reads back.
-                        runs.place(w, keep, to);
-                        let _ = trial(w, at, round);
-                    }
-                    return Ahead::Kept;
+            let Some(parsed) = trial(w, at, round) else {
+                return Ahead::Refused;
+            };
+            if round.equal {
+                match settle(w, at, round, &runs, good, to) {
+                    Ahead::Stayed => break,
+                    settled => return settled,
                 }
-                if runs.asks_round(w, group, &parsed, round, to) {
-                    good = to;
-                    step *= 2;
-                    continue;
-                }
+            }
+            if runs.asks_round(w, group, &parsed, round, to) {
+                good = to;
+                step *= 2;
+                continue;
             }
             runs.place(w, to, good);
             step = (to - good) / 2;
@@ -214,6 +220,33 @@ impl Skip {
         self.backoff = 1;
         Ahead::Moved
     }
+}
+
+/// Keeps the first round count in `good + 1..=to` that reads back, where `to` does, once a trial with it has read
+/// back. Where none does after all, the escapes go back to rounds `..good`.
+fn settle<'t>(
+    w: &mut Writer<'t>,
+    at: (N<'t>, Arr<'t>, bool),
+    round: &mut Round<'_>,
+    runs: &Runs<'t>,
+    good: usize,
+    to: usize,
+) -> Ahead {
+    let Some(keep) = first_read_back(w, at, round, runs, good, to) else {
+        return Ahead::Refused;
+    };
+    for count in [keep, to] {
+        runs.place(w, to, count);
+        if trial(w, at, round).is_none() {
+            return Ahead::Refused;
+        }
+        if round.equal {
+            return Ahead::Kept;
+        }
+        runs.place(w, count, to);
+    }
+    runs.place(w, to, good);
+    Ahead::Stayed
 }
 
 /// Writes the group with the placed escapes and compares its parse; `None` where it may not be parsed. Whether it
@@ -236,7 +269,7 @@ fn trial<'t>(
 }
 
 /// The first round count in `good + 1..=to` with which the group reads back, where `to` does and `good` does not;
-/// the escapes of rounds `..to` are placed on entry and on return.
+/// the escapes of rounds `..to` are placed on entry and on return. `None` where a trial ran out of the budget.
 fn first_read_back<'t>(
     w: &mut Writer<'t>,
     at: (N<'t>, Arr<'t>, bool),
@@ -244,18 +277,19 @@ fn first_read_back<'t>(
     runs: &Runs<'t>,
     good: usize,
     to: usize,
-) -> usize {
+) -> Option<usize> {
     let (mut low, mut high, mut placed) = (good + 1, to, to);
     while low < high {
         let middle = low + (high - low) / 2;
         runs.place(w, placed, middle);
         placed = middle;
-        if trial(w, at, round).is_some() && round.equal {
+        trial(w, at, round)?;
+        if round.equal {
             high = middle;
         } else {
             low = middle + 1;
         }
     }
     runs.place(w, placed, to);
-    high
+    Some(high)
 }

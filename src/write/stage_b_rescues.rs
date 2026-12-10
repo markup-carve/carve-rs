@@ -320,6 +320,7 @@ fn kind_rescue<'t>(
             capped::Ahead::Kept => return KindRescue::Kept,
             capped::Ahead::Moved => continue,
             capped::Ahead::Stayed => {}
+            capped::Ahead::Refused => return KindRescue::Refused,
         }
         if !add_requested(w, group, &failed, round.last) {
             break;
