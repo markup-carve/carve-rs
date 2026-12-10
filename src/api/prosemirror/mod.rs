@@ -20,6 +20,7 @@
 // ProseMirror and Tiptap are product names, not code.
 #![allow(clippy::doc_markdown)]
 
+mod depth;
 mod kit;
 mod legacy;
 mod render;
@@ -638,11 +639,16 @@ fn with_document<T>(
 ) -> Result<T, ProseMirrorError> {
     match doc {
         ProseMirrorInput::Json(json) => {
+            depth::check_text(json)?;
             let decoded = super::deep_json(json)
                 .map_err(|e| ProseMirrorError::document("", format!("ProseMirror JSON: {e}")))?;
+            depth::check_value(&decoded)?;
             then(&decoded)
         }
-        ProseMirrorInput::Value(value) => then(value),
+        ProseMirrorInput::Value(value) => {
+            depth::check_value(value)?;
+            then(value)
+        }
     }
 }
 

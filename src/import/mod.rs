@@ -32,7 +32,7 @@ use value::{Map, Value, arr, obj};
 
 /// C2-A-171: the deepest foreign tree read; a list and its item take two
 /// levels per block level, and inline content nests below.
-const MAX_FOREIGN_DEPTH: usize = 2 * 200 + 200 + 16;
+pub(crate) const MAX_FOREIGN_DEPTH: usize = 2 * 200 + 200 + 16;
 /// C2-B-190, C2-I-118: the block and inline nesting a reader accepts.
 const MAX_NESTING: usize = 200;
 
