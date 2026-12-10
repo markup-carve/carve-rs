@@ -58,6 +58,12 @@ struct Definition {
     inline: bool,
 }
 
+struct DefinitionScan {
+    definitions: Vec<Definition>,
+    assessed: Vec<(usize, usize, String)>,
+    colliding_keys: HashSet<String>,
+}
+
 impl Evidence {
     /// The sources of the allowed reference definitions, first of each label.
     pub(super) fn definition_sources(&self) -> Vec<String> {
@@ -159,10 +165,10 @@ pub(super) fn collect<'a>(
     if gfm {
         evidence.notes = note_labels(noted.unwrap_or(root), &lines);
     }
-    let (definitions, assessed, colliding_keys) = sets.scan(&lines, gfm);
-    evidence.definitions = definitions;
-    evidence.assessed = assessed;
-    evidence.colliding_keys = colliding_keys;
+    let scan = sets.scan(&lines, gfm);
+    evidence.definitions = scan.definitions;
+    evidence.assessed = scan.assessed;
+    evidence.colliding_keys = scan.colliding_keys;
     if let Some(noted) = noted {
         evidence.note_blocks = note_blocks(noted, &lines);
     }
@@ -373,11 +379,7 @@ fn scan_definitions(
     text_lines: &HashSet<usize>,
     literal_lines: &HashSet<usize>,
     gfm: bool,
-) -> (
-    Vec<Definition>,
-    Vec<(usize, usize, String)>,
-    HashSet<String>,
-) {
+) -> DefinitionScan {
     let mut definitions = Vec::new();
     let mut assessed = Vec::new();
     let mut seen = HashSet::new();
@@ -423,7 +425,11 @@ fn scan_definitions(
             colliding_keys.insert(label_key(&unescape(&definition.key)));
         }
     }
-    (definitions, assessed, colliding_keys)
+    DefinitionScan {
+        definitions,
+        assessed,
+        colliding_keys,
+    }
 }
 
 /// `text` after the quote, list and note markers that open it. `CommonMark` reads
