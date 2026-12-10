@@ -4,7 +4,7 @@
 use super::check::exhausted;
 use super::node::{N, children, has, id, span};
 use super::state::Writer;
-use super::{GroupReads, blocks, node, reads_as, reset_lines, scope, written_text};
+use super::{GroupReads, blocks, group_source, node, reads_as, reset_lines, scope, written_text};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
@@ -108,6 +108,7 @@ pub(super) fn take_authored_blocks<'t>(
     let mut tested = None;
     if authored_reads_back(w, (group, first), &failing, &mut tested, cache)
         || authored_reads_back(w, (group, first), &rest, &mut tested, cache)
+        || authored_group_reads_back(w, (group, first), cache)
     {
         w.sp.losses.truncate(reported);
     } else {
@@ -149,6 +150,89 @@ pub(super) fn authored_reads_back<'t>(
         }
     }
     false
+}
+
+/// C2-W-088 (carve-js `authoredGroupReadsBack`): where no state of authored leaf content reads back, as where a
+/// lazy line keeps no container prefix the content can carry, the group takes its whole authored source. A line
+/// keeps the written spelling where only one blank run differs. True when it reads back; its lines stay written.
+fn authored_group_reads_back<'t>(
+    w: &mut Writer<'t>,
+    (group, first): (Arr<'t>, bool),
+    cache: GroupReads<'_>,
+) -> bool {
+    let Some(authored) = authored_group_source(w, group) else {
+        return false;
+    };
+    let lines: Vec<&str> = authored
+        .strip_suffix('\n')
+        .unwrap_or(&authored)
+        .split('\n')
+        .collect();
+    let previous = std::mem::take(&mut w.lines);
+    let same_count = lines.len() == previous.len();
+    w.lines = lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| {
+            let written = same_count.then(|| previous.get(at)).flatten();
+            authored_group_line(line, written.map(String::as_str))
+        })
+        .collect();
+    let text = group_source(w, first);
+    cache.read(w, text, |w, doc| reads_as(w, group, doc))
+}
+
+/// The source of `group` from its first byte to its last, with CRLF read as LF; `None` where a CR would end a line
+/// (C2-W-016).
+fn authored_group_source(w: &Writer<'_>, group: Arr<'_>) -> Option<String> {
+    let start = span(group.first()?)?.0;
+    let end = span(group.last()?)?.1;
+    if end <= start {
+        return None;
+    }
+    let authored = w.authored.as_deref()?.get(start..end)?.replace("\r\n", "\n");
+    (!ends_line_in_lone_cr(&authored)).then_some(authored)
+}
+
+/// One line of an authored group beside the line the writer wrote at its place, if the counts agree.
+fn authored_group_line(line: &str, written: Option<&str>) -> String {
+    let blanks = [' ', '\t'];
+    if let Some(written) = written {
+        let core = written.trim_end_matches(blanks);
+        // The written line keeps meaningful verbatim blanks at its end.
+        if core.len() < written.len() && line.trim_end_matches(blanks).ends_with(core) {
+            return line.to_string();
+        }
+    }
+    let trimmed = without_trailing_blanks(line);
+    let Some(written) = written else {
+        return trimmed;
+    };
+    let mismatch = trimmed
+        .char_indices()
+        .zip(written.chars())
+        .find(|((_, a), b)| a != b)
+        .map_or(trimmed.len().min(written.len()), |((at, _), _)| at);
+    if mismatch == 0 {
+        return trimmed;
+    }
+    let tail = |s: &str| s.get(mismatch..).unwrap_or("").trim_start_matches(blanks).to_string();
+    if tail(&trimmed) == tail(written) {
+        written.to_string()
+    } else {
+        trimmed
+    }
+}
+
+/// `line` without its trailing blanks, except one behind an odd run of backslashes, the hard-break spelling.
+fn without_trailing_blanks(line: &str) -> String {
+    let core = line.trim_end_matches([' ', '\t']);
+    let slashes = core.len() - core.trim_end_matches('\\').len();
+    if core.len() < line.len() && slashes % 2 == 1 {
+        format!("{core} ")
+    } else {
+        core.to_string()
+    }
 }
 
 /// The leaf blocks of `group` in document order that can be written as authored and hold a node of `lost` or stand

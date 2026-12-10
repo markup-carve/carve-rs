@@ -148,10 +148,23 @@ pub(super) fn resync<'t>(
             return true;
         }
         // The node alone, not as a list of one (C2-W-088, C2-W-090).
-        offset += super::super::inline::write_inline(w, e, c.flags).len();
+        let own = super::super::inline::write_inline(w, e, c.flags);
+        // Container prefixes on later lines would stand between the offsets.
+        if own.contains('\n') && !spelled_at(c, offset, &own) {
+            return false;
+        }
+        offset += own.len();
         k += 1;
     }
     false
+}
+
+/// Whether the written source of `c` holds `spelled` at byte `offset`.
+fn spelled_at(c: &Check<'_>, offset: usize, spelled: &str) -> bool {
+    c.source
+        .as_deref()
+        .and_then(|source| source.as_bytes().get(offset..offset + spelled.len()))
+        .is_some_and(|bytes| bytes == spelled.as_bytes())
 }
 
 /// A paragraph can drop leading indentation of one supplied text while its
