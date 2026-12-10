@@ -70,7 +70,7 @@ impl<'de> de::Deserializer<'de> for Value {
             Self::Array(values) => {
                 visitor.visit_seq(de::value::SeqDeserializer::new(values.into_iter()))
             }
-            Self::Object(Map(mut entries)) => {
+            Self::Object(Map(mut entries, _)) => {
                 // A node's `type` goes first, so `Node` streams its fields without a buffer.
                 if let Some(at) = entries.iter().position(|(k, _)| k.as_str() == "type")
                     && let Some(head) = entries.get_mut(..=at)

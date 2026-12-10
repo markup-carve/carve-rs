@@ -3,9 +3,9 @@
 use super::super::super::node::{N, children, id, is_inline_parent};
 use super::super::super::state::Writer;
 use super::MAP_DEPTH;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{AddrMap, AddrSet};
 
-pub(super) type SavedSpellings = (Option<HashMap<(usize, u32), String>>, HashSet<usize>);
+pub(super) type SavedSpellings = (Option<AddrMap<(usize, u32), String>>, AddrSet<usize>);
 
 /// Starts recording the spellings of the nodes a map of `nodes` from `depth` visits.
 pub(super) fn record_spellings(
@@ -13,7 +13,7 @@ pub(super) fn record_spellings(
     nodes: &[N<'_>],
     depth: usize,
 ) -> SavedSpellings {
-    let outer = w.inline_spellings.replace(HashMap::new());
+    let outer = w.inline_spellings.replace(AddrMap::default());
     let outer_ids = std::mem::replace(&mut w.spelling_ids, visited_ids(nodes, depth));
     (outer, outer_ids)
 }
@@ -39,8 +39,8 @@ pub(super) fn find_spelled(
 
 /// The nodes a map from `depth` visits: only their spellings are recorded, so the record holds at most
 /// `MAP_DEPTH` copies of the paragraph.
-fn visited_ids(nodes: &[N<'_>], depth: usize) -> HashSet<usize> {
-    let mut ids = HashSet::new();
+fn visited_ids(nodes: &[N<'_>], depth: usize) -> AddrSet<usize> {
+    let mut ids = AddrSet::default();
     let mut pending: Vec<(N<'_>, usize)> = nodes.iter().map(|&n| (n, depth)).collect();
     while let Some((n, at)) = pending.pop() {
         ids.insert(id(n));

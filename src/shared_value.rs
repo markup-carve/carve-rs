@@ -5,7 +5,10 @@
 use std::borrow::Cow;
 mod de;
 mod from;
+mod projection;
 pub(crate) use de::{KeySeed, document as decode_document};
+pub(crate) use projection::Field;
+use projection::Projection;
 
 /// An object key; the schema's field names are static, no allocation.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -173,16 +176,48 @@ fn same_key(stored: &str, key: &str) -> bool {
 }
 
 /// An object: entries sorted by key, each key once.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Map(Vec<(Key, Value)>);
+#[derive(Clone, Debug)]
+pub(crate) struct Map(Vec<(Key, Value)>, Option<Projection>);
+
+impl PartialEq for Map {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Default for Map {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Map {
     pub(crate) const fn new() -> Self {
-        Self(Vec::new())
+        Self(Vec::new(), None)
     }
 
     pub(crate) fn with_capacity(n: usize) -> Self {
-        Self(Vec::with_capacity(n))
+        Self(Vec::with_capacity(n), None)
+    }
+
+    pub(crate) fn from_entries(entries: Vec<(Key, Value)>) -> Self {
+        Self(entries, None)
+    }
+
+    fn prepare(&mut self) {
+        for (_, value) in &mut self.0 {
+            value.prepare_projection();
+        }
+        self.1 = (self.0.len() < usize::from(u8::MAX)).then(|| Projection::of(&self.0));
+    }
+
+    #[inline]
+    pub(crate) fn kind(&self) -> crate::ast::NodeKind {
+        if let Some(projection) = self.1 {
+            projection.kind()
+        } else {
+            crate::ast::NodeKind::from_name(self.get("type").and_then(Value::as_str).unwrap_or(""))
+        }
     }
 
     /// Room for one more entry: most nodes hold two or three keys, where `Vec` would start at four.
@@ -198,6 +233,7 @@ impl Map {
 
     /// Sets `key`, giving back the value it replaced.
     pub(crate) fn insert(&mut self, key: Key, value: Value) -> Option<Value> {
+        self.1 = None;
         if self.0.last().is_none_or(|(last, _)| *last < key) {
             self.grow();
             self.0.push((key, value));
@@ -215,6 +251,7 @@ impl Map {
 
     /// Adds `key` after any entry with the same key, for a buffer whose reader judges duplicates.
     pub(crate) fn insert_repeat(&mut self, key: Key, value: Value) {
+        self.1 = None;
         let at = if self.0.last().is_none_or(|(last, _)| *last <= key) {
             self.0.len()
         } else {
@@ -226,6 +263,7 @@ impl Map {
 
     /// Appends `key`, which sorts after every key the map holds.
     pub(crate) fn push_last(&mut self, key: Key, value: Value) {
+        self.1 = None;
         debug_assert!(self.0.last().is_none_or(|(last, _)| *last < key));
         self.grow();
         self.0.push((key, value));
@@ -233,6 +271,7 @@ impl Map {
 
     /// Removes the last entry where its key is `key`.
     pub(crate) fn remove_last(&mut self, key: &str) {
+        self.1 = None;
         if self.0.last().is_some_and(|(last, _)| last.as_str() == key) {
             self.0.pop();
         }
@@ -248,7 +287,16 @@ impl Map {
         self.0.iter().position(|(k, _)| same_key(k.as_str(), key))
     }
 
+    #[inline]
     pub(crate) fn get(&self, key: &str) -> Option<&Value> {
+        if let Some(projection) = self.1
+            && let Some(field) = Field::of(key)
+        {
+            return projection
+                .offset(field)
+                .and_then(|at| self.0.get(at))
+                .map(|(_, value)| value);
+        }
         if self.0.len() > 16 {
             return self
                 .find(key)
@@ -273,7 +321,20 @@ impl Map {
         None
     }
 
+    #[inline]
+    pub(crate) fn get_field(&self, field: Field) -> Option<&Value> {
+        if let Some(projection) = self.1 {
+            projection
+                .offset(field)
+                .and_then(|at| self.0.get(at))
+                .map(|(_, value)| value)
+        } else {
+            self.get(field.name())
+        }
+    }
+
     pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        self.1 = None;
         if self.0.len() > 16 {
             let at = self.find(key).ok()?;
             return self.0.get_mut(at).map(|(_, value)| value);
@@ -287,6 +348,7 @@ impl Map {
     }
 
     pub(crate) fn remove(&mut self, key: &str) -> Option<Value> {
+        self.1 = None;
         let at = self.position(key)?;
         Some(self.0.remove(at).1)
     }
@@ -297,6 +359,7 @@ impl Map {
         key: Key,
         make: impl FnOnce() -> Value,
     ) -> Option<&mut Value> {
+        self.1 = None;
         let at = match self.find(&key) {
             Ok(at) => at,
             Err(at) => {
@@ -324,6 +387,7 @@ impl Map {
     }
 
     pub(crate) fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = (&Key, &mut Value)> {
+        self.1 = None;
         self.0.iter_mut().map(|(k, v)| (&*k, v))
     }
 
@@ -332,6 +396,7 @@ impl Map {
     }
 
     pub(crate) fn values_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Value> {
+        self.1 = None;
         self.0.iter_mut().map(|(_, v)| v)
     }
 
@@ -422,6 +487,19 @@ impl Index for usize {
 }
 
 impl Value {
+    /// Prepare immutable field and kind reads after the importer has finished mutating its tree.
+    pub(crate) fn prepare_projection(&mut self) {
+        match self {
+            Self::Object(map) => map.prepare(),
+            Self::Array(items) => {
+                for value in items {
+                    value.prepare_projection();
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn get<I: Index>(&self, at: I) -> Option<&Self> {
         at.of(self)
     }
@@ -660,6 +738,32 @@ pub(crate) use arr;
 #[cfg(test)]
 mod tests {
     use super::{Key, Map, Value};
+    use crate::ast::NodeKind;
+
+    #[test]
+    fn projected_fields_and_kind_follow_mutation() {
+        let mut map = Map::new();
+        map.insert(Key::of("type"), Value::from("text"));
+        map.insert(Key::of("value"), Value::from("first"));
+        map.prepare();
+        assert_eq!(map.kind(), NodeKind::Text);
+        assert_eq!(map.get("value").and_then(Value::as_str), Some("first"));
+        assert!(map.get("children").is_none());
+
+        if let Some(value) = map.get_mut("type") {
+            *value = Value::from("paragraph");
+        }
+        map.insert(Key::of("children"), Value::Array(Vec::new()));
+        map.prepare();
+        assert_eq!(map.kind(), NodeKind::Paragraph);
+        assert!(map.get("children").is_some());
+        assert_eq!(
+            map.remove("value")
+                .and_then(|v| v.as_str().map(str::to_owned)),
+            Some("first".into())
+        );
+        assert!(map.get("value").is_none());
+    }
 
     #[test]
     fn known_keys_are_sorted() {

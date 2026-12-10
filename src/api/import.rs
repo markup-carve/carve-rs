@@ -308,7 +308,7 @@ impl super::Carve {
 
     fn finish_import(
         &self,
-        imported: Built,
+        mut imported: Built,
         opts: &ImportOptions,
         limits: &LossOptions,
         assessed: Vec<super::hub::assess::Assessed>,
@@ -325,6 +325,7 @@ impl super::Carve {
                 .collect(),
             ..crate::write::Settings::default()
         };
+        imported.tree.prepare_projection();
         let facts = imported
             .facts
             .unwrap_or_else(|| crate::write::JsonFacts::of_imported(&imported.tree));
