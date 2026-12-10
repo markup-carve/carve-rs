@@ -4,7 +4,8 @@
 use super::super::inline::write_inlines;
 use super::super::node::{N, children, id, is_break};
 use super::super::state::Writer;
-use super::probe_chain::{add_probe_escape, isolated_probe_writer};
+use super::probe::probe_spelling;
+use super::probe_chain::add_probe_escape;
 use super::{
     Check, Chunk, RepairProcedure, RoundKind, compare::is_leaf_block, compare_inlines, escape_at,
     escape_line_start, pos_field,
@@ -61,7 +62,8 @@ pub(super) fn repair_opened_line<'t>(
         }
     }
     let line_escapes = &proposed.unwrap_or(c).line_escapes;
-    let mut sp = w.sp.clone();
+    // The line's own spelling only, as the probes of C2-W-125 take it: a copy of the document's would cost its size.
+    let mut sp = probe_spelling(w, line);
     let mut escaped = false;
     for &node in line.iter().filter(|n| kind(**n) == NodeKind::Text) {
         for &(_, at) in line_escapes.iter().filter(|(n, _)| *n == id(node)) {
@@ -72,11 +74,10 @@ pub(super) fn repair_opened_line<'t>(
     if !escaped {
         return;
     }
-    let mut probe_writer = isolated_probe_writer(w, &sp);
-    let chunk = Chunk::new(format!(
-        "{}\n",
-        write_inlines(&mut probe_writer, line, c.flags)
-    ));
+    std::mem::swap(&mut w.sp, &mut sp);
+    let written = write_inlines(w, line, c.flags);
+    std::mem::swap(&mut w.sp, &mut sp);
+    let chunk = Chunk::new(format!("{written}\n"));
     let parsed = chunk.parse(w);
     let Some(block) = children(parsed)
         .single()
