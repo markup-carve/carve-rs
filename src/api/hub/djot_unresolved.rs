@@ -200,7 +200,7 @@ fn rewrite(
             let reference = events
                 .get(index..=close)
                 .and_then(|node| spelling(node, image, &tag, input));
-            if reference.as_ref().is_some_and(|r| r.plain_text) && around.images == 0 {
+            if !image && reference.as_ref().is_some_and(|r| r.plain_text) && around.images == 0 {
                 flatten_plain_reference(events, input, index..=close);
                 index += 1;
                 continue;

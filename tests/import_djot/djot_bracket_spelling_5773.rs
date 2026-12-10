@@ -46,3 +46,9 @@ fn nested_destination_keeps_literal_backslashes() {
 fn nested_destination_keeps_first_label_markup() {
     assert_eq!(imported("[*a*][[l](u)]\n"), "\\[*a*]\\[\\[l](u)]\n");
 }
+
+#[test]
+fn nested_image_reference_keeps_plain_alt_text() {
+    assert_eq!(imported("![*a*][[l](u)]\n"), "!\\[a]\\[\\[l](u)]\n");
+    assert_eq!(imported("![`a`][[l](u)]\n"), "!\\[a]\\[\\[l](u)]\n");
+}
