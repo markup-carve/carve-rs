@@ -42,7 +42,8 @@ pub(super) fn resume_ended_leaf<'t>(
     let (Some(start), Some(end)) = (pos_field(a, "startLine"), pos_field(a, "endLine")) else {
         return;
     };
-    // Only a parse with fewer lines than the tree paragraph's breaks ended early; others need no walk.
+    // Only a parse with fewer lines than the tree paragraph's breaks ended early; others need no walk. The breaks
+    // alone, as carve-js counts them: the line endings inside a code span or image alt do not count.
     let breaks = children(e).iter().filter(|n| is_break(Some(*n))).count();
     if i64::try_from(breaks).unwrap_or(i64::MAX) <= end - start {
         return;
@@ -63,7 +64,8 @@ fn resume_lines<'t>(
     if c.procedure != RepairProcedure::StageB || kind(e) != NodeKind::Paragraph {
         return;
     }
-    let source = c.source.take().unwrap_or_default();
+    // A copy: the comparison below resyncs on `c.source` too.
+    let source = c.source.clone().unwrap_or_default();
     let mut lines = LineStarts::new(roots, &source);
     let nodes = refs(children(e));
     let flags = c.flags;
@@ -87,7 +89,6 @@ fn resume_lines<'t>(
             Line::Other => {}
         }
     }
-    c.source = Some(source);
 }
 
 /// The line at `nodes[from]` opened a block in the parse; its opener takes the escape unless it holds one.
