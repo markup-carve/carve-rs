@@ -1,7 +1,8 @@
 //! Restore editor pointers on typed callback children.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::node::AST_CHILD_FIELDS;
@@ -12,6 +13,8 @@ type Items = [Value];
 #[derive(Default)]
 pub(super) struct PointerOrigins {
     returned: Vec<(Node, Node, bool)>,
+    exact: BTreeMap<String, VecDeque<usize>>,
+    unique: BTreeMap<String, usize>,
 }
 
 impl PointerOrigins {
@@ -21,49 +24,71 @@ impl PointerOrigins {
 
     pub(super) fn restore(&mut self, node: &mut Node) {
         let ambiguous = self.ambiguous_types(node);
-        self.restore_exact(node, &ambiguous);
+        self.index_exact(&ambiguous);
+        self.restore_exact(node);
         let remaining = self.remaining_types();
         let mut candidates = BTreeMap::new();
         ast_children(node, &mut |child| {
             count_unmatched(child, &remaining, &mut candidates);
         });
+        self.index_unique(&remaining);
         ast_children_mut(node, &mut |child| {
-            self.restore_ordered(child, &remaining, &candidates);
+            self.restore_ordered(child, &candidates);
         });
     }
 
+    fn index_exact(&mut self, ambiguous: &BTreeSet<String>) {
+        self.exact.clear();
+        for (index, (clean, _, _)) in self.returned.iter().enumerate() {
+            if clean
+                .get("type")
+                .and_then(|value| value.as_str())
+                .is_some_and(|kind| ambiguous.contains(kind))
+            {
+                continue;
+            }
+            if let Some(key) = json_key(clean) {
+                self.exact.entry(key).or_default().push_back(index);
+            }
+        }
+    }
+
     fn ambiguous_types(&self, node: &Node) -> BTreeSet<String> {
+        let mut expected = BTreeMap::new();
+        let mut kinds = BTreeMap::new();
         let mut ambiguous = BTreeSet::new();
         for (clean, _, _) in &self.returned {
             let Some(name) = clean.get("type").and_then(|value| value.as_str()) else {
                 continue;
             };
-            let originals = self
-                .returned
-                .iter()
-                .filter(|(other, _, _)| other == clean)
-                .count();
-            if count_exact(node, clean) != originals {
+            let Some(key) = json_key(clean) else {
                 ambiguous.insert(name.to_string());
+                continue;
+            };
+            *expected.entry(key.clone()).or_insert(0usize) += 1;
+            kinds.insert(key, name.to_string());
+        }
+        let mut actual = BTreeMap::new();
+        count_exact_keys(node, &expected, &mut actual);
+        for (key, count) in expected {
+            if actual.get(&key) != Some(&count)
+                && let Some(kind) = kinds.get(&key)
+            {
+                ambiguous.insert(kind.clone());
             }
         }
         ambiguous
     }
 
-    fn restore_exact(&mut self, node: &mut Node, ambiguous: &BTreeSet<String>) {
-        if let Some((clean, raw, used)) = self.returned.iter_mut().find(|(clean, _, used)| {
-            !*used
-                && node == clean
-                && !clean
-                    .get("type")
-                    .and_then(|value| value.as_str())
-                    .is_some_and(|name| ambiguous.contains(name))
-        }) {
+    fn restore_exact(&mut self, node: &mut Node) {
+        if let Some(index) = json_key(node).and_then(|key| self.exact.get_mut(&key)?.pop_front())
+            && let Some((clean, raw, used)) = self.returned.get_mut(index)
+        {
             *used = true;
             overlay(node, clean, raw);
             return;
         }
-        ast_children_mut(node, &mut |child| self.restore_exact(child, ambiguous));
+        ast_children_mut(node, &mut |child| self.restore_exact(child));
     }
 
     fn remaining_types(&self) -> BTreeMap<String, usize> {
@@ -76,29 +101,35 @@ impl PointerOrigins {
         counts
     }
 
-    fn restore_ordered(
-        &mut self,
-        node: &mut Node,
-        remaining: &BTreeMap<String, usize>,
-        candidates: &BTreeMap<String, usize>,
-    ) {
+    fn index_unique(&mut self, remaining: &BTreeMap<String, usize>) {
+        self.unique.clear();
+        for (index, (clean, _, used)) in self.returned.iter().enumerate() {
+            if *used {
+                continue;
+            }
+            if let Some(kind) = clean.get("type").and_then(|value| value.as_str())
+                && remaining.get(kind) == Some(&1)
+            {
+                self.unique.insert(kind.to_string(), index);
+            }
+        }
+    }
+
+    fn restore_ordered(&mut self, node: &mut Node, candidates: &BTreeMap<String, usize>) {
         if node.contains_key("$pointer") {
             return;
         }
-        let name = node.get("type").and_then(|value| value.as_str());
-        if let Some((clean, raw, used)) = self.returned.iter_mut().find(|(clean, _, used)| {
-            !*used
-                && clean.get("type").and_then(|value| value.as_str()) == name
-                && name.is_some_and(|kind| {
-                    remaining.get(kind) == Some(&1) && candidates.get(kind) == Some(&1)
-                })
-        }) {
+        if let Some(name) = node.get("type").and_then(|value| value.as_str())
+            && candidates.get(name) == Some(&1)
+            && let Some(index) = self.unique.remove(name)
+            && let Some((clean, raw, used)) = self.returned.get_mut(index)
+        {
             *used = true;
             overlay(node, clean, raw);
             return;
         }
         ast_children_mut(node, &mut |child| {
-            self.restore_ordered(child, remaining, candidates);
+            self.restore_ordered(child, candidates);
         });
     }
 }
@@ -120,10 +151,21 @@ fn count_unmatched(
     ast_children(node, &mut |child| count_unmatched(child, remaining, counts));
 }
 
-fn count_exact(node: &Node, clean: &Node) -> usize {
-    let mut total = usize::from(node == clean);
-    ast_children(node, &mut |child| total += count_exact(child, clean));
-    total
+fn json_key(value: &impl Serialize) -> Option<String> {
+    serde_json::to_string(value).ok()
+}
+
+fn count_exact_keys(
+    node: &Node,
+    expected: &BTreeMap<String, usize>,
+    actual: &mut BTreeMap<String, usize>,
+) {
+    if let Some(key) = json_key(node)
+        && expected.contains_key(&key)
+    {
+        *actual.entry(key).or_default() += 1;
+    }
+    ast_children(node, &mut |child| count_exact_keys(child, expected, actual));
 }
 
 fn ast_children(node: &Node, visit: &mut impl FnMut(&Node)) {
@@ -244,6 +286,12 @@ fn pair_indices(children: &Items, clean: &Items) -> Vec<Option<usize>> {
     let mut used = vec![false; clean.len()];
     let mut pairs = vec![None; children.len()];
     let ambiguous = ambiguous_pair_kinds(children, clean);
+    let mut originals: BTreeMap<String, VecDeque<usize>> = BTreeMap::new();
+    for (index, original) in clean.iter().enumerate() {
+        if let Some(key) = json_key(original) {
+            originals.entry(key).or_default().push_back(index);
+        }
+    }
     for (child, pair) in children.iter().zip(&mut pairs) {
         if child
             .as_object()
@@ -253,10 +301,7 @@ fn pair_indices(children: &Items, clean: &Items) -> Vec<Option<usize>> {
         {
             continue;
         }
-        if let Some((index, _)) = clean
-            .iter()
-            .enumerate()
-            .find(|(index, original)| used.get(*index) == Some(&false) && *original == child)
+        if let Some(index) = json_key(child).and_then(|key| originals.get_mut(&key)?.pop_front())
             && let Some(flag) = used.get_mut(index)
         {
             *flag = true;
@@ -268,52 +313,49 @@ fn pair_indices(children: &Items, clean: &Items) -> Vec<Option<usize>> {
 }
 
 fn ambiguous_pair_kinds(children: &Items, clean: &Items) -> BTreeSet<String> {
-    let mut seen = BTreeSet::new();
-    let mut ambiguous = BTreeSet::new();
-    for original in clean {
-        let Some(kind) = original
+    let original_counts = value_counts_by_kind(clean);
+    let current_counts = value_counts_by_kind(children);
+    original_counts
+        .into_iter()
+        .filter(|(kind, counts)| {
+            counts.values().sum::<usize>() > 1 && current_counts.get(kind) != Some(counts)
+        })
+        .map(|(kind, _)| kind)
+        .collect()
+}
+
+fn value_counts_by_kind(items: &Items) -> BTreeMap<String, BTreeMap<String, usize>> {
+    let mut counts = BTreeMap::new();
+    for item in items {
+        let Some(kind) = item
             .as_object()
             .and_then(|node| node.get("type"))
             .and_then(|value| value.as_str())
         else {
             continue;
         };
-        if !seen.insert(kind.to_string()) {
-            continue;
-        }
-        let peers: Vec<_> = clean
-            .iter()
-            .filter(|value| {
-                value
-                    .as_object()
-                    .and_then(|node| node.get("type"))
-                    .and_then(|value| value.as_str())
-                    == Some(kind)
-            })
-            .collect();
-        if peers.len() > 1
-            && peers.iter().any(|peer| {
-                clean.iter().filter(|item| *item == *peer).count()
-                    != children.iter().filter(|item| *item == *peer).count()
-            })
-        {
-            ambiguous.insert(kind.to_string());
+        if let Some(key) = json_key(item) {
+            *counts
+                .entry(kind.to_string())
+                .or_insert_with(BTreeMap::new)
+                .entry(key)
+                .or_insert(0usize) += 1;
         }
     }
-    ambiguous
+    counts
 }
 
 fn pair_changed(children: &Items, clean: &Items, used: &mut [bool], pairs: &mut [Option<usize>]) {
-    let mut originals = BTreeMap::new();
+    let mut originals: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     let mut candidates = BTreeMap::new();
-    for (original, used) in clean.iter().zip(used.iter()) {
-        if !*used
+    for (index, original) in clean.iter().enumerate() {
+        if used.get(index) == Some(&false)
             && let Some(name) = original
                 .as_object()
                 .and_then(|node| node.get("type"))
                 .and_then(|value| value.as_str())
         {
-            *originals.entry(name).or_insert(0usize) += 1;
+            originals.entry(name).or_default().push(index);
         }
     }
     for (child, pair) in children.iter().zip(pairs.iter()) {
@@ -330,21 +372,24 @@ fn pair_changed(children: &Items, clean: &Items, used: &mut [bool], pairs: &mut 
         if pair.is_some() {
             continue;
         }
-        let name = child
+        let Some(name) = child
             .as_object()
             .and_then(|node| node.get("type"))
-            .and_then(|value| value.as_str());
-        if let Some((index, _)) = clean.iter().enumerate().find(|(index, original)| {
-            used.get(*index) == Some(&false)
-                && original
-                    .as_object()
-                    .and_then(|node| node.get("type"))
-                    .and_then(|value| value.as_str())
-                    == name
-                && name.is_some_and(|kind| {
-                    originals.get(kind) == Some(&1) && candidates.get(kind) == Some(&1)
-                })
-        }) && let Some(flag) = used.get_mut(index)
+            .and_then(|value| value.as_str())
+        else {
+            continue;
+        };
+        if candidates.get(name) != Some(&1) {
+            continue;
+        }
+        let Some(indices) = originals.get(name) else {
+            continue;
+        };
+        if indices.len() != 1 {
+            continue;
+        }
+        if let Some(index) = indices.first().copied()
+            && let Some(flag) = used.get_mut(index)
         {
             *flag = true;
             *pair = Some(index);
