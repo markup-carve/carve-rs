@@ -41,13 +41,33 @@ pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
         .iter()
         .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'`'));
     let reported_in: HashSet<usize> = check.constructs.iter().map(|(n, _)| id(*n)).collect();
+    let braced_in: HashSet<usize> = check
+        .constructs
+        .iter()
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'{'))
+        .map(|(node, _)| id(*node))
+        .collect();
+    let marked_in: HashSet<usize> = check
+        .constructs
+        .iter()
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) != Some(&b'{'))
+        .map(|(node, _)| id(*node))
+        .collect();
     for ((node, at), owner) in check.behind.clone() {
         let backtick = check.escapes.iter().any(|(entry, offset)| {
             id(*entry) == node && *offset == at && text(*entry).as_bytes().get(at) == Some(&b'`')
         });
         // A kind reported elsewhere, such as a line kind on another line, leaves the node missing: its case-six
         // escape stays (carve-js#6456). Only a kind that opens inside the node repairs it in bulk (carve#7701).
-        if (!tick_construct || !backtick) && holds_text(owner, &reported_in) {
+        // A mark opened inside a deletion does not repair the deletion's later closer.
+        // Only a braced opener there can change which `-}` closes that deletion.
+        let fixes_deletion = holds_text(owner, &braced_in) && !holds_text(owner, &marked_in);
+        let fixes_owner = if kind(owner) == NodeKind::Delete {
+            fixes_deletion
+        } else {
+            holds_text(owner, &reported_in)
+        };
+        if (!tick_construct || !backtick) && fixes_owner {
             check.drop_escapes(node, at);
         }
     }

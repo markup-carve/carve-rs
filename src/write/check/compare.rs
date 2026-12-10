@@ -143,10 +143,9 @@ pub(super) fn compare_written<'t>(
         }
     }
     if !done && at.j < as_.len() {
-        // C2-W-005: the content read on past its end, as its closer paired later. The kind rounds leave it unread;
-        // the rounds of the reported openers take the braced form rather than lose the node.
-        if !w.kind_escapes
-            && matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong)
+        // C2-W-005, C2-W-069: the content read on past its end, as its closer paired later.
+        // The paired node takes its braced form in every round, including kind rounds.
+        if matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong)
             && has_other_form(w, c, owner)
         {
             change_form(c, owner);
