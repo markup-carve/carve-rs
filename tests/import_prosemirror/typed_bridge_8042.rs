@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use carve::api::ast;
+use carve::api::extension::{Extension, ExtensionDeclaration};
 use carve::api::prosemirror::{
     Callback, Declared, Mapping, Placement, PmNode, ProseMirrorOptions, from_prosemirror,
     to_prosemirror,
@@ -405,4 +406,42 @@ fn callback_keeps_pointer_named_data_in_extension_payloads() {
         }}}
     ]}]});
     from_prosemirror(&Carve::new(), &doc, &options).expect("preserve payload data");
+}
+
+#[test]
+fn callback_slot_children_keep_editor_pointers() {
+    let to_tree: carve::api::prosemirror::ToTree = Arc::new(|node, ctx| {
+        let children = ctx.blocks(node.content.as_deref().unwrap_or(&[]))?;
+        let mut slots = ast::ExtensionSlots::new();
+        slots.insert("body", children);
+        let mut extension = ast::BlockExtension::default();
+        extension.name = "example.widget".into();
+        extension.version = "1".into();
+        extension.slots = Some(slots);
+        Ok(ast::Node::BlockExtension(Box::new(extension)))
+    });
+    let from_tree: carve::api::prosemirror::FromTree = Arc::new(|_, _| Ok(None));
+    let mut mapping = Mapping::default();
+    mapping
+        .nodes
+        .push(("slotHost".into(), Callback::new(to_tree, from_tree).into()));
+    let mut options = ProseMirrorOptions::default();
+    options.mapping = mapping;
+    let mut declaration = ExtensionDeclaration::new("example.widget", "1");
+    declaration.required = true;
+    declaration.slots = vec!["body".into()];
+    let mut carve = Carve::new();
+    carve
+        .register_extension(Extension::new(declaration))
+        .expect("register extension");
+    let doc = json!({"type":"doc","attrs":{"carve":{"extensions":[{
+        "name":"example.widget","version":"1","required":true,"slots":["body"]
+    }]}},"content":[{"type":"slotHost","content":[{
+        "type":"paragraph","content":[{"type":"text","text":"slot"}]
+    }]}]});
+    let saved = from_prosemirror(&carve, &doc, &options).expect("save slot child");
+    assert_eq!(
+        saved.pointer_for("/children/0/slots/body/0"),
+        Some("/content/0/content/0")
+    );
 }

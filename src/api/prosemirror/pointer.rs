@@ -223,6 +223,30 @@ fn ast_children_mut(node: &mut Node, visit: &mut impl FnMut(&mut Node)) {
     }
 }
 
+pub(super) fn ast_children_with_paths_mut(
+    node: &mut Node,
+    path: &str,
+    visit: &mut impl FnMut(&mut Value, String),
+) {
+    for key in AST_CHILD_FIELDS {
+        if let Some(value) = node.get_mut(*key) {
+            visit(value, format!("{path}/{key}"));
+        }
+    }
+    if let Some(slots) = node.get_mut("slots").and_then(Value::as_object_mut) {
+        for (name, value) in slots {
+            visit(value, format!("{path}/slots/{name}"));
+        }
+    }
+    if let Some(children) = node
+        .get_mut("locator")
+        .and_then(Value::as_object_mut)
+        .and_then(|locator| locator.get_mut("children"))
+    {
+        visit(children, format!("{path}/locator/children"));
+    }
+}
+
 fn visit_ast_value_mut(value: &mut Value, visit: &mut impl FnMut(&mut Node)) {
     if let Some(child) = value.as_object_mut() {
         visit(child);

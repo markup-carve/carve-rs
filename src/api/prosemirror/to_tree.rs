@@ -10,7 +10,7 @@ use super::kit::{
 };
 use super::legacy::Spelled;
 use super::node::{ast_from_map, ast_to_map, pm_from_map, pm_to_map};
-use super::pointer::PointerOrigins;
+use super::pointer::{PointerOrigins, ast_children_with_paths_mut};
 use super::to_tree_helpers::{
     Leaf, POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content,
     covered, filled, find, fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs,
@@ -103,21 +103,19 @@ impl Saver {
             self.pointers
                 .insert(path.to_string(), str_of(Some(&pointer)));
         }
-        for (key, value) in map.iter_mut() {
-            match value {
-                Value::Object(inner) => {
-                    if inner.get("type").is_some_and(Value::is_string) {
-                        self.strip(value, &format!("{path}/{key}"));
-                    }
+        ast_children_with_paths_mut(map, path, &mut |value, child_path| {
+            self.strip_child(value, &child_path);
+        });
+    }
+
+    fn strip_child(&mut self, value: &mut Value, path: &str) {
+        if value.get("type").and_then(|kind| kind.as_str()).is_some() {
+            self.strip(value, path);
+        } else if let Some(children) = value.as_array_mut() {
+            for (index, child) in children.iter_mut().enumerate() {
+                if child.get("type").and_then(|kind| kind.as_str()).is_some() {
+                    self.strip(child, &format!("{path}/{index}"));
                 }
-                Value::Array(items) => {
-                    for (index, item) in items.iter_mut().enumerate() {
-                        if item.get("type").is_some_and(Value::is_string) {
-                            self.strip(item, &format!("{path}/{key}/{index}"));
-                        }
-                    }
-                }
-                _ => {}
             }
         }
     }
