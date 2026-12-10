@@ -304,11 +304,32 @@ pub(super) fn parse_ends_in_text<'t>(
     if at.vi == 0 && at.i > 0 && is_break(prev) {
         escape_line_start(w, c, es, opener_line(es, at.i), owner);
     } else if closing_mark(kind(owner)).is_some() {
-        closed_early(w, c, es, at.i, at.vi, owner);
+        closed_early_in_text(w, c, es, at, owner);
     } else {
         c.losses.push((owner, None));
     }
     false
+}
+
+/// `closed_early`, keeping where the text starts in the parse when its own closer took the backslash (C2-W-088).
+fn closed_early_in_text<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    at: &Cursor,
+    owner: N<'t>,
+) {
+    let placed = c.escapes.len();
+    closed_early(w, c, es, at.i, at.vi, owner);
+    let Some(&(node, offset)) = c.escapes.last().filter(|_| c.escapes.len() > placed) else {
+        return;
+    };
+    if es.get(at.i).is_some_and(|t| id(*t) == id(node))
+        && c.closers.contains(&(id(node), offset))
+        && at.anchor == Some(at.i)
+    {
+        c.text_starts.insert(id(node), (at.anchor_byte, c.flags));
+    }
 }
 
 /// Whether this round escapes in the content of `node`: a bracket of C2-W-125, or the opener of a
