@@ -9,24 +9,23 @@ pub(super) struct FragmentContext {
 }
 
 impl FragmentContext {
-    pub(super) fn new(full: &Value) -> Self {
-        let mut base = full.clone();
+    pub(super) fn new(mut base: Value) -> Self {
         let mut notes = HashMap::new();
-        let kept: Vec<_> = children(full)
+        if children(&base)
             .iter()
-            .filter_map(|definition| {
-                if kind(definition) != "footnote" {
-                    return Some(definition.clone());
+            .any(|definition| kind(definition) == "footnote")
+            && let Some(kept) = base
+                .get_mut("children")
+                .and_then(|value| value.as_array_mut())
+        {
+            for definition in std::mem::take(kept) {
+                if kind(&definition) != "footnote" {
+                    kept.push(definition);
+                } else if let Some(key) = definition.get("key").and_then(|value| value.as_str()) {
+                    notes.entry(key.to_string()).or_insert(definition);
                 }
-                if let Some(key) = definition.get("key").and_then(|value| value.as_str()) {
-                    notes
-                        .entry(key.to_string())
-                        .or_insert_with(|| definition.clone());
-                }
-                None
-            })
-            .collect();
-        base["children"] = kept.into();
+            }
+        }
         Self { base, notes }
     }
 
