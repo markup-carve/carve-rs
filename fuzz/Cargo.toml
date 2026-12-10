@@ -86,3 +86,17 @@ path = "fuzz_targets/safety.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "bbcode"
+path = "fuzz_targets/bbcode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "prosemirror"
+path = "fuzz_targets/prosemirror.rs"
+test = false
+doc = false
+bench = false
