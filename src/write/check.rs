@@ -6,7 +6,7 @@
 
 use super::inline::write_inlines;
 use super::node::{
-    Fields, N, children, has, id, is_break, result_fields, s, skipped_in, text, title,
+    Fields, N, children, has, id, is_break, pos_field, result_fields, s, skipped_in, text, title,
 };
 use super::state::Writer;
 use crate::ast::NodeKind;
@@ -67,7 +67,7 @@ use respell::{
 };
 use resync::{
     compare_inlines, repair_comment_closer, resync, resync_next_line, resync_rescue_line,
-    set_anchor, step_over_lost_text,
+    set_anchor, step_over_lost_text, written_newlines,
 };
 pub use unheld::{compare_blocks, escape_openers};
 use unheld::{
@@ -170,6 +170,8 @@ pub struct Check<'t> {
     /// The group comparison uses the ordered Stage B repair procedure.
     pub procedure: RepairProcedure,
     pub(super) inline_context: InlineContext,
+    /// The non-text nodes of the parse under comparison by the lines they span, or None without positions.
+    pub(super) parsed_lines: Option<Vec<ParsedSpan>>,
     pub escapes: Vec<(N<'t>, usize)>,
     /// The entries of `escapes` by node, kept with it by `add_escape` and `drop_escape`.
     pub(super) escaped: AddrMap<usize, usize>,
@@ -266,6 +268,42 @@ impl ParsedInlines {
 
     pub(super) fn text_or_breaks(self) -> bool {
         self != Self::Other
+    }
+}
+
+/// A non-text node of a parsed inline list: its first and last line, counted from the list's first line.
+#[derive(Clone, Copy)]
+pub(super) struct ParsedSpan {
+    start: i64,
+    end: i64,
+    is_break: bool,
+}
+
+impl ParsedSpan {
+    /// The spans of the non-text nodes of `nodes`, or None where one has no position.
+    pub(super) fn of(nodes: Arr<'_>) -> Option<Vec<Self>> {
+        let base = nodes.get(0).and_then(|n| pos_field(n, "startLine"))?;
+        let mut spans = Vec::new();
+        for n in nodes.iter().filter(|n| kind(*n) != NodeKind::Text) {
+            let start = pos_field(n, "startLine")? - base;
+            let end = pos_field(n, "endLine")? - base;
+            spans.push(Self {
+                start,
+                end,
+                is_break: is_break(Some(n)),
+            });
+        }
+        Some(spans)
+    }
+
+    /// What the parse holds on the lines `start..=end`.
+    pub(super) fn on_lines(spans: &[Self], start: i64, end: i64) -> ParsedInlines {
+        let mut held = spans.iter().filter(|s| s.start <= end && s.end >= start);
+        match held.clone().all(|s| s.is_break) {
+            true if held.next().is_none() => ParsedInlines::TextOnly,
+            true => ParsedInlines::TextAndBreaks,
+            false => ParsedInlines::Other,
+        }
     }
 }
 

@@ -1,11 +1,12 @@
 //! Ordered, parse-free repairs for a missing Stage B inline node (C2-W-125).
 
 use super::{
-    Check, N, RoundKind, Writer, children, closing_mark, escape_after, escape_at,
-    escape_attribute_key, escape_before, escape_before_extension, escape_closer_before_brace,
-    escape_in_content, escape_key_caret, escape_lone_bracket, escape_owner_mark, escape_text_note,
-    id, is_escaped, last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at,
-    texts_below, write_inlines, written_texts_below,
+    Check, N, ParsedInlines, ParsedSpan, RoundKind, Writer, children, closing_mark, escape_after,
+    escape_at, escape_attribute_key, escape_before, escape_before_extension,
+    escape_closer_before_brace, escape_in_content, escape_key_caret, escape_lone_bracket,
+    escape_owner_mark, escape_text_note, id, is_escaped, last_text, lost_or_split, reads_on, s,
+    scan_lone_brackets, text, text_at, texts_below, write_inlines, written_newlines,
+    written_texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::V;
@@ -79,7 +80,7 @@ impl<'t> Repair<'_, 't> {
     /// The last brace of the text run before the node, where the parse holds only text. Across line breaks only a
     /// brace glued before the node comes first; the others wait for `brace_across_breaks` (carve-rs#5709).
     fn brace_in_text_run(&mut self) -> bool {
-        let parsed = &self.check.inline_context.parsed;
+        let parsed = self.parsed_on_lines();
         if parsed.text_only() {
             return self.last_brace_on_line();
         }
@@ -115,11 +116,36 @@ impl<'t> Repair<'_, 't> {
             .is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
         if reads_past
             || kind(self.node) == NodeKind::Text
-            || !self.check.inline_context.parsed.text_or_breaks()
+            || !self.parsed_on_lines().text_or_breaks()
         {
             return false;
         }
         self.last_brace_on_line()
+    }
+
+    /// The parse of the lines the node spans: the brace row one looks for stands on its first line, so a construct
+    /// on another line of the leaf takes no part. A rescue round keeps the parse of the whole list.
+    fn parsed_on_lines(&mut self) -> ParsedInlines {
+        let whole = self.check.inline_context.parsed;
+        if self.check.round == RoundKind::KindRescue || whole != ParsedInlines::Other {
+            return whole;
+        }
+        let Some(spans) = self.check.parsed_lines.take() else {
+            return whole;
+        };
+        let flags = self.check.flags;
+        let before = self.nodes.get(..self.index).unwrap_or_default();
+        let start: usize = before
+            .iter()
+            .map(|n| written_newlines(self.w, flags, *n))
+            .sum();
+        let end = start + written_newlines(self.w, flags, self.node);
+        let held = i64::try_from(start)
+            .ok()
+            .zip(i64::try_from(end).ok())
+            .map_or(whole, |(s, e)| ParsedSpan::on_lines(&spans, s, e));
+        self.check.parsed_lines = Some(spans);
+        held
     }
 
     /// A brace that ends the last text before the node, glued to another brace where the parse holds more than text.
@@ -129,7 +155,7 @@ impl<'t> Repair<'_, 't> {
         };
         let value = text(before);
         value.ends_with('{')
-            && (self.check.inline_context.parsed.text_only() || value.ends_with("{{"))
+            && (self.parsed_on_lines().text_only() || value.ends_with("{{"))
             && escape_at(self.w, self.check, before, value.len() - 1)
     }
 
