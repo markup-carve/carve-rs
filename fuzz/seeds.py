@@ -80,6 +80,8 @@ for i, s in enumerate(carve):
 put("fmt", deferred_fmt)
 # carve#7465: a terminal hard break in a continued header cell must be a fixed point.
 put("fmt", (root / "fuzz/fixtures/header-hard-break-7465").read_bytes())
+# carve-rs#5816: bracket runs past the inline depth cap, split across lines, before links and images (GFM import).
+put("import", (root / "fuzz/fixtures/import-capped-5816").read_bytes())
 for s in html:
     put("import", b"\x00" + s.encode())
 for s in markdown:

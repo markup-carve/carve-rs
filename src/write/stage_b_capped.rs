@@ -46,7 +46,7 @@ impl<'t> Runs<'t> {
                 let value = text(node).as_bytes();
                 let held = w.escapes_of(node);
                 let behind = (opener + 1..stop.min(value.len()))
-                    .filter(|&at| value[at] == b'[' && held.binary_search(&at).is_err());
+                    .filter(|&at| value.get(at) == Some(&b'[') && held.binary_search(&at).is_err());
                 (node, std::iter::once(opener).chain(behind).collect())
             })
             .collect();
@@ -187,7 +187,11 @@ impl Skip {
                 if round.equal {
                     let keep = first_read_back(w, at, round, &runs, good, to);
                     runs.place(w, to, keep);
-                    let _ = trial(w, at, round);
+                    if trial(w, at, round).is_none() || !round.equal {
+                        // Not monotone after all: the jump's own end reads back.
+                        runs.place(w, keep, to);
+                        let _ = trial(w, at, round);
+                    }
                     return Ahead::Kept;
                 }
                 if runs.asks_round(w, group, &parsed, round, to) {
