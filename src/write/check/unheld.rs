@@ -2,6 +2,7 @@
 
 use super::super::node::{N, caption, children, has, id, is_break, is_inline_parent, span, text};
 use super::super::state::{PLACE_COLUMNS, Writer};
+use super::across::interrupts_paragraph;
 use super::opened_line::repair_opened_line;
 use super::opener_shape::{has_opener_shape, is_pending, nested_opener};
 use super::resume::{resume_ended_leaf, resume_leaf_line};
@@ -266,6 +267,8 @@ pub(super) struct Starts {
     paragraph_lines: HashMap<i64, ParagraphStart>,
     /// The lines a text of the parse starts with a brace.
     brace_lines: AddrSet<i64>,
+    /// The lines that start a line of a line block, which opened on an earlier line.
+    line_block_lines: AddrSet<i64>,
 }
 
 /// Where a paragraph of the parse starts.
@@ -306,6 +309,10 @@ impl Starts {
     }
 
     fn read_block(&mut self, block: V<'_>, line: i64, col: i64, container: i64, in_cell: bool) {
+        if kind(block) == NodeKind::Line {
+            self.line_block_lines.insert(line);
+            return;
+        }
         // A paragraph created under a div can begin at an attachment marker
         // after earlier fence repairs. That marker still needs its own
         // line escape when the surrounding div is rewritten (CC-1565).
@@ -676,7 +683,21 @@ impl OpenerLines<'_> {
         }
     }
 
-    fn visit<'t>(&mut self, w: &Writer<'t>, c: &mut Check<'t>, nodes: &[N<'t>], owner: N<'t>) {
+    /// C2-W-092: a line of a line block has no opener of its own; it is one only where it would interrupt the
+    /// paragraph the tree holds, as a fence run or a table row does, and a list marker at the top level does not.
+    fn interrupts_as_line<'t>(
+        &self,
+        w: &mut Writer<'t>,
+        c: &Check<'t>,
+        nodes: &[N<'t>],
+        from: usize,
+    ) -> bool {
+        self.starts.line_block_lines.contains(&self.line)
+            && has_opener_shape(nodes, from)
+            && interrupts_paragraph(w, c, nodes, from)
+    }
+
+    fn visit<'t>(&mut self, w: &mut Writer<'t>, c: &mut Check<'t>, nodes: &[N<'t>], owner: N<'t>) {
         for (at, &node) in nodes.iter().enumerate() {
             if has(node, "children") {
                 self.visit(w, c, &refs(children(node)), owner);
@@ -699,7 +720,8 @@ impl OpenerLines<'_> {
                     self.line,
                     self.first_line,
                     nodes.get(at + 1).copied(),
-                ))
+                )
+                || self.interrupts_as_line(w, c, nodes, at + 1))
                 && has_opener_shape(nodes, at + 1)
                 && !is_pending(c, nodes, at + 1)
             {
@@ -712,7 +734,7 @@ impl OpenerLines<'_> {
 }
 
 pub(super) fn escape_opener_lines<'t>(
-    w: &Writer<'t>,
+    w: &mut Writer<'t>,
     c: &mut Check<'t>,
     e: N<'t>,
     place: usize,
@@ -735,7 +757,7 @@ pub(super) fn escape_opener_lines<'t>(
 }
 
 /// After a block read back as another block, finds the other lines of the group that opened a block (C2-W-092).
-pub fn escape_openers<'t>(w: &Writer<'t>, c: &mut Check<'t>, parsed: V<'_>, offset: i64) {
+pub fn escape_openers<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, parsed: V<'_>, offset: i64) {
     if !c.misaligned {
         return;
     }

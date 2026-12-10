@@ -3,6 +3,7 @@
 
 use super::super::node::{N, children, is_break, pos_field};
 use super::super::state::Writer;
+use super::across::interrupts_paragraph;
 use super::opened_line::{repair_content_line, repair_opened_line};
 use super::{
     Check, RepairProcedure, compare::attribute_line, compare::is_leaf_block, compare_inlines,
@@ -77,7 +78,10 @@ fn resume_lines<'t>(
         }
         let rest = nodes.get(k + 1..).unwrap_or_default();
         match lines.at(line) {
-            Line::Opener => {
+            // C2-W-092: a line of a line block opened above has no opener of its own; it is one where it would
+            // interrupt `e`.
+            Line::OfLineBlock if !interrupts_paragraph(w, c, &nodes, k + 1) => {}
+            Line::Opener | Line::OfLineBlock => {
                 escape_opened_line(w, c, &nodes, k + 1, e);
                 repair_opened_line(w, c, rest, e, lines.opened, None);
             }
@@ -113,6 +117,8 @@ enum Line<'a> {
     Inlines(Arr<'a>),
     /// Another block starts on the line.
     Opener,
+    /// A line of a line block starts on the line.
+    OfLineBlock,
     /// A block has its own opener on the line, below attribute lines.
     Content,
     Other,
@@ -196,7 +202,11 @@ impl<'a, 's> LineStarts<'a, 's> {
         self.opener_below = self.opener_line(block);
         self.opened = Some(block);
         self.next();
-        Line::Opener
+        if kind(block) == NodeKind::Line {
+            Line::OfLineBlock
+        } else {
+            Line::Opener
+        }
     }
 
     /// The line below attribute lines where `block` has its own opener, or 0: the first of its lines in the source
