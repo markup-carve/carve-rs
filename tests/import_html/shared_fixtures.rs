@@ -312,30 +312,20 @@ fn shared_html_import_cases() {
         .expect("fixture run");
 }
 
+/// `(format, fixture id, cause)`: fixtures the pinned manifest expects carve-rs to pass that wait for a carve-rs
+/// port; the gate fails once one passes, so the port drops its entry.
+const HELD_BEHIND_PIN: &[(&str, &str, &str)] = &[(
+    "gfm",
+    "test-gfm-7433b3af55",
+    "carve#7975 carve-rs line, carve-rs#5792",
+)];
+
 /// Holds of the pinned manifest that carve-rs passes ahead of the pin, with the carve PR that retires them. Once the
 /// pin carries that PR the id is no longer held, and the run asks to drop it here.
 const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
-    ("test-gfm-213a7226a1", "carve#7970"),
-    ("test-gfm-250d70dbd7", "carve#7970"),
-    ("test-gfm-560062eff0", "carve#7970"),
-    ("test-gfm-6085ec65a6", "carve#7970"),
-    ("test-commonmark-426a5b1327", "carve#7970"),
-    ("test-commonmark-ac512b72f0", "carve#7970"),
-    ("ticket-carve-rs-5340", "carve#7970"),
-    ("ticket-carve-rs-5377", "carve#7970"),
     ("test-bbcode-ad97b70dc2", "carve#7833"),
-    ("test-bbcode-0c9e55b7f4", "carve#7969"),
-    ("test-bbcode-1cddcb5f2d", "carve#7969"),
-    ("test-bbcode-6b8d9fae5b", "carve#7969"),
-    ("test-bbcode-d7c7102d6e", "carve#7969"),
-    ("test-bbcode-d74b7e1cff", "carve#7969"),
-    ("test-djot-4d97484306", "carve#7972"),
     ("test-djot-a38e6e53f5", "carve#7930"),
     ("test-djot-ffd3c002e7", "carve#7930"),
-    ("test-gfm-1e7fcf111f", "carve#7986"),
-    ("test-gfm-30ddab73b3", "carve#7986"),
-    ("test-gfm-ae7fd75711", "carve#7986"),
-    ("test-gfm-c26c5ac9bc", "carve#7986"),
     ("ticket-carve-7833-hr-in-strong", "carve#7833"),
     ("ticket-carve-7833-inline-inside-flattened", "carve#7833"),
     ("ticket-carve-7833-link-host", "carve#7833"),
@@ -345,15 +335,9 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-7833-strict-allowed", "carve#7833"),
     ("ticket-carve-7833-style-host", "carve#7833"),
     ("ticket-carve-7833-two-inline-hosts", "carve#7833"),
-    ("ticket-carve-rs-5375", "carve#7986"),
-    ("ticket-carve-rs-5375-empty-note", "carve#7986"),
-    ("ticket-carve-rs-5388", "carve#7986"),
     ("test-gfm-d7b936bd7b", "carve-rs#5346 hold retirement"),
     ("ticket-carve-rs-5346", "carve-rs#5346 hold retirement"),
     ("ticket-carve-rs-5348", "carve-rs#5348 hold retirement"),
-    ("test-gfm-5eebcfcfbb", "carve#8003"),
-    ("test-gfm-ca056edbe9", "carve#8003"),
-    ("test-gfm-f9f1ad40ca", "carve#8003"),
     ("ticket-carve-7872", "carve#7872 rs expected-fail entry"),
     (
         "ticket-carve-7872-words",
@@ -399,6 +383,12 @@ fn run_shared_import_cases() {
                     .iter()
                     .any(|(retired, _)| retired == id)
             })
+            .chain(
+                HELD_BEHIND_PIN
+                    .iter()
+                    .filter(|(format, _, _)| format == name)
+                    .map(|(_, id, _)| *id),
+            )
             .collect();
         let mut gate = Gate::by_id(&format!("shared {name} import"), &held);
         let mut seen = BTreeSet::new();

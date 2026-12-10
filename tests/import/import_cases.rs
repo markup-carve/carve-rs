@@ -56,7 +56,7 @@ const WITH_CARVE_CLAUSE: &[&str] = &[
     "CC-2914", "CC-2915", "CC-2916", "CC-2917", "CC-2934", "CC-2935", "CC-2936", "CC-2922",
     "CC-2923", "CC-2924", "CC-2925", "CC-2926", "CC-2927", "CC-2928", "CC-2948", "CC-2949",
     "CC-2950", "CC-2951", "CC-2979", "CC-2980", "CC-2981", "CC-3281", "CC-3282", "CC-3283",
-    "CC-3284", "CC-3285", "CC-3286", "CC-3287",
+    "CC-3284", "CC-3285", "CC-3286", "CC-3287", "CC-3535", "CC-3536",
 ];
 
 fn load(name: &str) -> Value {
@@ -89,6 +89,7 @@ fn options(v: &Value) -> Result<ImportOptions, Error> {
             .unwrap_or_default();
         value.list_table = v["listTable"].as_bool().unwrap_or(false);
         value.math = v["math"].as_bool().unwrap_or(false);
+        value.max_depth = v["maxDepth"].as_u64().and_then(|n| usize::try_from(n).ok());
         value.labels = v["labels"]
             .as_object()
             .map(|map| {
