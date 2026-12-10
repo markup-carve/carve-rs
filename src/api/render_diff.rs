@@ -73,9 +73,11 @@ impl Carve {
         after: &Tree,
         opts: &Options,
     ) -> Result<String, Error> {
-        let mut old = super::deep_json(&super::encode_tree(&expanded(before, opts)?))
+        let before_tree = expanded(before, opts)?;
+        let after_tree = expanded(after, opts)?;
+        let mut old = super::deep_json(&super::encode_tree(&before_tree))
             .map_err(|e| Error::option("before", e.to_string()))?;
-        let mut next = super::deep_json(&super::encode_tree(&expanded(after, opts)?))
+        let mut next = super::deep_json(&super::encode_tree(&after_tree))
             .map_err(|e| Error::option("after", e.to_string()))?;
         if equal(&old, &next) {
             return self.render_tree(after, opts);
@@ -85,8 +87,8 @@ impl Carve {
             .chain(children(&next))
             .any(|n| kind(n) == "footnote");
         // C2-H-096: fragments resolve against the authored trees, as the profile degrades after resolution.
-        let old_facts = self.fragment_facts(&old, opts)?;
-        let next_facts = self.fragment_facts(&next, opts)?;
+        let old_facts = self.fragment_facts(&before_tree, opts);
+        let next_facts = self.fragment_facts(&after_tree, opts);
         // C2-H-219: the blocks are compared in the form the profile writes them (C2-H-165).
         let labels = self.degrade_profile_blocks(&mut next, after, opts)?;
         let old_labels = self.degrade_profile_blocks(&mut old, before, opts)?;
