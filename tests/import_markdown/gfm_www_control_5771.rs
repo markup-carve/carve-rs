@@ -43,3 +43,10 @@ fn an_escaped_ampersand_before_the_host_stays_literal() {
         "&amp; [www.xy\u{7f}\\\\+](http://www.xy%7F\\+)\n"
     );
 }
+
+#[test]
+fn an_escaped_entity_after_the_host_stays_literal() {
+    let output = imported("www.foo\\&copy;\n");
+    assert!(output.starts_with("[www.foo"));
+    assert!(output.ends_with("&copy;\n"), "{output:?}");
+}

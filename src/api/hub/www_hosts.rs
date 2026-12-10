@@ -171,7 +171,7 @@ fn split<'a>(
                     decode_source(
                         &text[from..to],
                         preserve_escapes,
-                        escaped_prefix && from == 0,
+                        escaped_before(text, from, escaped_prefix),
                     )
                     .into(),
                 ),
@@ -185,7 +185,11 @@ fn split<'a>(
         if done < from {
             node.insert_before(text_node(done, from, false));
         }
-        let span = decode_source(&text[from..to], true, escaped_prefix && from == 0);
+        let span = decode_source(
+            &text[from..to],
+            true,
+            escaped_before(text, from, escaped_prefix),
+        );
         let link = arena.alloc(
             comrak::nodes::Ast::new_with_sourcepos(
                 NodeValue::Link(Box::new(NodeLink::new(
@@ -204,6 +208,15 @@ fn split<'a>(
         node.insert_before(text_node(done, text.len(), false));
     }
     node.detach();
+}
+
+fn escaped_before(raw: &str, at: usize, escaped_prefix: bool) -> bool {
+    let run = raw.as_bytes()[..at]
+        .iter()
+        .rev()
+        .take_while(|&&b| b == b'\\')
+        .count();
+    (run == at && escaped_prefix) ^ (run % 2 == 1)
 }
 
 /// Comrak's text value decodes entities and punctuation escapes. A recovered
