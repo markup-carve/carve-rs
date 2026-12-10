@@ -752,24 +752,50 @@ impl<'r, 'a> Renderer<'r, 'a> {
         for (id, text, title) in
             target_texts(&self.order, self.opts, quotes, self.opts.smart_typography)
         {
-            if self.opts.xref_display {
-                if let Entry::Vacant(slot) = self.xref_text.entry(id.clone()) {
-                    if let Some(title) = title {
-                        let full = if title.is_empty() {
-                            text.clone()
-                        } else {
-                            format!("{text}: {title}")
-                        };
-                        self.xref_forms
-                            .insert(id, (esc::text_str(&title), esc::text_str(&full)));
-                    }
-                    slot.insert(esc::text_str(&text));
-                }
-            } else {
-                self.xref_text
-                    .entry(id)
-                    .or_insert_with(|| esc::text_str(&text));
+            self.add_target(id, &text, title);
+        }
+        // A diff fragment's own targets come first, as a transform may have changed them.
+        if let Some(facts) = crate::resolve::fragment::current() {
+            self.fragment_targets(&facts);
+        }
+    }
+
+    /// C2-H-219: a diff fragment reads the targets its cross-references name from its whole tree.
+    fn fragment_targets(&mut self, facts: &crate::resolve::fragment::Facts) {
+        let ids: Vec<String> = self
+            .order
+            .visits
+            .iter()
+            .filter_map(|v| match v.node {
+                Node::Xref(x) => x.href.map(|href| href.strip_prefix('#').unwrap_or(href).to_string()),
+                _ => None,
+            })
+            .collect();
+        for id in ids {
+            if let Some((text, title)) = facts.target_text(&id) {
+                self.add_target(id, text, title.clone());
             }
+        }
+    }
+
+    fn add_target(&mut self, id: String, text: &str, title: Option<String>) {
+        if self.opts.xref_display {
+            if let Entry::Vacant(slot) = self.xref_text.entry(id.clone()) {
+                if let Some(title) = title {
+                    let full = if title.is_empty() {
+                        text.to_string()
+                    } else {
+                        format!("{text}: {title}")
+                    };
+                    self.xref_forms
+                        .insert(id, (esc::text_str(&title), esc::text_str(&full)));
+                }
+                slot.insert(esc::text_str(text));
+            }
+        } else {
+            self.xref_text
+                .entry(id)
+                .or_insert_with(|| esc::text_str(text));
         }
     }
 
@@ -1005,6 +1031,15 @@ pub(crate) fn xref_targets_with_quotes(
         texts.entry(id).or_insert(text);
     }
     texts
+}
+
+/// The targets of a resolved document in order, before the first-wins rule.
+pub(crate) fn document_target_texts(
+    doc: &Document<'_>,
+    opts: &Options,
+    quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
+) -> Vec<(String, String, Option<String>)> {
+    target_texts(&Order::build(doc), opts, quotes, opts.smart_typography)
 }
 
 /// The targets in document order, before the first-wins rule.

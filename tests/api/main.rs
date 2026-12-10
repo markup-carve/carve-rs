@@ -24,6 +24,7 @@ mod include_region_7844;
 mod incremental_error_kinds;
 mod node_decode_routes_5520;
 mod render_diff_5715;
+mod render_diff_5725;
 mod render_diff_6274;
 mod render_diff_7953;
 mod render_diff_7954;

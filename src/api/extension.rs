@@ -206,7 +206,7 @@ pub(crate) enum TransformSlot {
 impl TransformSlot {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         match self {
-            Self::Host(t) => t.transform(view),
+            Self::Host(t) => crate::resolve::fragment::suspended(|| t.transform(view)),
             Self::Engine(t) => t.transform(view),
         }
     }

@@ -234,8 +234,12 @@ impl CodeBlockRenderer {
         Self(std::sync::Arc::new(render))
     }
 
-    pub(crate) fn call(&self, node: &crate::ast::owned::CodeBlock, default_html: &str) -> Option<String> {
-        (self.0)(&CodeBlockRequest { node, default_html })
+    pub(crate) fn call(
+        &self,
+        node: &crate::ast::owned::CodeBlock,
+        default_html: &str,
+    ) -> Option<String> {
+        crate::resolve::fragment::suspended(|| (self.0)(&CodeBlockRequest { node, default_html }))
     }
 }
 
@@ -339,7 +343,7 @@ impl SocialResolver {
     }
 
     pub(crate) fn call(&self, request: &SocialRequest<'_>) -> Option<String> {
-        (self.0)(request)
+        crate::resolve::fragment::suspended(|| (self.0)(request))
     }
 }
 

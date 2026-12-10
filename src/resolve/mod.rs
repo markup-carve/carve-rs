@@ -6,6 +6,7 @@
 //! then written in one mutable pass.
 
 pub mod files;
+pub(crate) mod fragment;
 pub mod order;
 pub mod plain;
 pub mod slug;
@@ -221,6 +222,7 @@ fn compute<'a>(
     });
     let (ids, needs) = heading_ids(&all, &order, opts.heading_ids, &mut res, arena, dups);
     let captions = caption_numbers(&order, opts, &mut res);
+    fragment::renumber(&order, opts, &mut res);
     let mut index = Index::new(doc, &order, &ids, &captions, needs);
     index.files = files;
     for n in all {
@@ -594,6 +596,8 @@ struct Index<'a, 'f> {
     heading_ids: Vec<&'a str>,
     heading_by_text: HashMap<String, usize>,
     targets: HashMap<String, &'a str>,
+    /// The facts of the whole tree of a diff fragment, read in place of the tables above.
+    facts: Option<std::rc::Rc<fragment::Facts>>,
 }
 
 impl<'a> Index<'a, '_> {
@@ -617,6 +621,8 @@ impl<'a> Index<'a, '_> {
                 _ => {}
             }
         }
+        // C2-H-219: a diff fragment looks its targets up in the facts of its whole tree first.
+        let facts = fragment::current();
         let (heading_ids, heading_by_text, targets) = lookups(order, ids, owners, needs);
         Index {
             files: None,
@@ -625,6 +631,7 @@ impl<'a> Index<'a, '_> {
             heading_ids,
             heading_by_text,
             targets,
+            facts,
         }
     }
 
@@ -648,7 +655,14 @@ impl<'a> Index<'a, '_> {
                 }
             }
             Node::Xref(x) => {
-                if let Some(id) = self.targets.get(&nfc(x.key)) {
+                let key = nfc(x.key);
+                // A target a transform added to the fragment is not in the facts.
+                let id = self
+                    .facts
+                    .as_ref()
+                    .and_then(|facts| facts.target(&key))
+                    .or_else(|| self.targets.get(&key).copied());
+                if let Some(id) = id {
                     res.insert(a, Res::Href(arena.str(&format!("#{id}"))));
                 }
             }
@@ -675,9 +689,10 @@ impl<'a> Index<'a, '_> {
         }
     }
 
-    fn heading_target(&self, key: &str, arena: &Arena) -> Option<&'a str> {
+    fn heading_target(&self, key: &str, arena: &'a Arena) -> Option<&'a str> {
         // The key is parsed as inline content only to look it up, so without a heading nothing is read.
-        if self.heading_by_text.is_empty() {
+        let any = !self.heading_by_text.is_empty() || self.facts.as_ref().is_some_and(|f| f.has_headings());
+        if !any {
             return None;
         }
         let plain_key = if key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ') {
@@ -687,6 +702,9 @@ impl<'a> Index<'a, '_> {
         };
         if plain_key.is_empty() {
             return None;
+        }
+        if let Some(id) = self.facts.as_ref().and_then(|f| f.heading(plain_key.as_ref())) {
+            return Some(arena.str(id));
         }
         self.heading_by_text
             .get(plain_key.as_ref())
