@@ -36,4 +36,8 @@ fn nested_destination_keeps_verbatim_backslash() {
 fn nested_destination_keeps_literal_backslashes() {
     assert_eq!(imported("[a][[l](u\\)v)]\n"), "\\[a]\\[\\[l](u\\\\)v)]\n");
     assert_eq!(imported("[a][[l](u\\*v)]\n"), "\\[a]\\[\\[l](u\\\\*v)]\n");
+    assert_eq!(
+        imported("[a][[l](u) x\\ y]\n"),
+        "\\[a]\\[\\[l](u) x\\\\ y]\n"
+    );
 }

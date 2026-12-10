@@ -49,7 +49,7 @@ impl<'a> PlainReferenceDecoder<'a> {
         } else if self
             .chars
             .peek()
-            .is_some_and(|next| next.is_ascii_punctuation() || *next == ' ')
+            .is_some_and(|next| next.is_ascii_punctuation())
         {
             if let Some(next) = self.chars.next() {
                 self.text.push(next);
