@@ -443,7 +443,12 @@ impl JsonRenderer for Swatch {
             .unwrap_or("");
         if safe_color(value).is_none() {
             // C2-X-035: the fallback of a node with attributes stands in a span that carries them.
-            let fallback = cx.render_inlines_json(node.get("fallback").unwrap_or(&Value::Null))?;
+            // The value slot holds the same content and is the view resolution visits (C2-X-032).
+            let content = node
+                .pointer("/slots/value")
+                .or_else(|| node.get("fallback"))
+                .unwrap_or(&Value::Null);
+            let fallback = cx.render_inlines_json(content)?;
             return Ok(match node.get("attrs") {
                 None | Some(Value::Null) => fallback,
                 Some(_) => format!("<span{}>{fallback}</span>", cx.attributes_json(node)),

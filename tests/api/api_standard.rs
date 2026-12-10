@@ -325,6 +325,29 @@ fn an_unrendered_extension_in_rendered_children_resolves_its_fallback() {
     );
 }
 
+/// C2-X-032 (carve#8009 review): an invalid swatch writes its `value` slot,
+/// the view resolution visits, so a reference stored unresolved in it links.
+#[test]
+fn an_invalid_swatch_writes_its_resolved_value_slot() {
+    let tree: Value = serde_json::from_str(r#"{"astVersion": "3.0", "children": [{"children": [{"type": "text", "value": "a "}, {"children": [], "fallback": [{"type": "text", "value": "x "}, {"children": [{"type": "text", "value": "k"}], "key": "k", "namespace": "link", "refForm": "shortcut", "type": "link"}], "name": "carve.colorSwatch", "props": {"value": "x k"}, "slots": {"value": [{"type": "text", "value": "x "}, {"children": [{"type": "text", "value": "k"}], "key": "k", "namespace": "link", "refForm": "shortcut", "type": "link"}]}, "source": {"body": "x [k]", "form": "inline", "name": "color"}, "type": "inline_extension", "version": "1"}, {"type": "text", "value": " b"}], "type": "paragraph"}, {"href": "/url", "key": "k", "namespace": "link", "type": "link_reference_definition"}], "extensions": [{"name": "carve.colorSwatch", "required": false, "slots": ["value"], "version": "1"}], "srcByteLength": 29, "stages": ["referenceResolution", "tableAlignment"], "type": "document"}"#).unwrap_or_default();
+    let case = json!({"id": "swatch", "tree": tree,
+        "options": {"extensions": ["carve.colorSwatch"], "renderers": {"carve.colorSwatch": "standard"}},
+        "expected": {"html": "<p>a x <a href=\"/url\">k</a> b</p>"}});
+    assert_eq!(check(&case), None);
+}
+
+/// C2-N-053 (carve#8009 review): a reference in a rendered tab slot of an
+/// included file resolves against that file's definitions.
+#[test]
+fn a_rendered_slot_of_an_included_file_keeps_its_file_scope() {
+    let case = json!({"id": "included tab",
+        "input": "A [k].\n\n{{ b.crv }}\n\n[k]: /parent\n",
+        "files": {"b.crv": {"text": ":::: tabs\n::: tab \"T\"\nIn [k].\n:::\n::::\n\n[k]: /included\n"}},
+        "options": {"extensions": ["carve.tabs"], "renderers": {"carve.tabs": "standard"}},
+        "expected": {"htmlIncludes": "In <a href=\"/included\">k</a>"}});
+    assert_eq!(check(&case), None);
+}
+
 const TABS: &str = ":::: tabs\n::: tab \"A\"\nSome *x*\n:::\n\n::: tab \"B\"\n- y\n:::\n::::\n";
 
 fn assert_clean(how: &str, written: &api::WriteResult) {

@@ -72,6 +72,8 @@ impl<'a> Files<'a> {
             sources,
             ..Files::default()
         };
+        // C2-X-032: the same view of each extension node that resolution visits.
+        let _view = super::view::scope();
         let mut later = Vec::new();
         f.add(&*doc.children, None, None, None, &mut later);
         // C2-N-092: a snippet copy that stands before the include of its definition.
@@ -189,6 +191,11 @@ impl<'a> Files<'a> {
         }
         for c in super::order::slots(n) {
             self.walk(c, file, depth + 1, later);
+        }
+        if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
+            for c in super::view::rendered_slots(n).iter().flat_map(|s| &*s.nodes) {
+                self.walk(c, file, depth + 1, later);
+            }
         }
     }
 
