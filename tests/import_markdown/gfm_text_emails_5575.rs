@@ -70,7 +70,22 @@ const CASES: &[(&str, &str)] = &[
     ("**9x\\@ex-a.org\\_**", "*9x@ex-a.org_*\n"),
     ("\\_aBc@c.d\\_ x", "\\_aBc@c.d_ x\n"),
     ("x \\+.@x.com*", "x [+.\\@x.com](mailto:+.@x.com)*\n"),
+    ("a www._ x", "a [www](http://www)._ x\n"),
+    ("*www.*", "/[www](http://www)./\n"),
+    ("[ www._ x", "[ www._ x\n"),
+    ("x www.] x", "x [www](http://www).] x\n"),
+    ("[ www.a x", "[ www.a x\n"),
+    ("[a] www._", "[a] [www](http://www)._\n"),
 ];
+
+/// carve-js reads `www.\@x.com` as a www literal; the email pass leaves the
+/// address to it.
+#[test]
+fn an_escaped_address_after_www_is_no_email() {
+    for source in ["www.\\@x.com", "a WWW.\\@x.com", "(www.\\_a@x.com"] {
+        assert!(!import(source).contains("mailto:"), "{source:?}");
+    }
+}
 
 #[test]
 fn text_runs_link_as_cmark_gfm_reads_them() {

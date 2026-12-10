@@ -71,7 +71,12 @@ fn ends_block(node: &AstNode<'_>) -> bool {
 /// whose source is `read[start..start + len]`. micromark also takes `www`
 /// alone as the domain where no label follows, short of the block's end.
 fn spans(read: &str, start: usize, len: usize, last: bool) -> Vec<(usize, usize)> {
-    let bytes = read.as_bytes();
+    let node = Node {
+        read,
+        start,
+        len,
+        last,
+    };
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(at) = read
@@ -80,43 +85,103 @@ fn spans(read: &str, start: usize, len: usize, last: bool) -> Vec<(usize, usize)
     {
         let i = from + at;
         from = i + 4;
-        let before = (start + i)
+        if let Some(end) = node.span_end(i) {
+            found.push((i, end - start));
+            from = end - start;
+        }
+    }
+    found
+}
+
+/// A text node whose source is `read[start..start + len]`; `last` when no
+/// inline follows it in its block.
+struct Node<'r> {
+    read: &'r str,
+    start: usize,
+    len: usize,
+    last: bool,
+}
+
+impl Node<'_> {
+    /// The source end of the link a `www.` at text offset `i` opens.
+    fn span_end(&self, i: usize) -> Option<usize> {
+        let (read, at) = (self.read, self.start + i);
+        let before = at
             .checked_sub(1)
-            .and_then(|b| bytes.get(b).copied());
-        if before.is_some_and(|b| !b.is_ascii_whitespace() && !b"*_~([".contains(&b)) {
-            continue;
+            .and_then(|b| read.as_bytes().get(b).copied());
+        if before.is_some_and(|b| !b.is_ascii_whitespace() && !b"*_~([".contains(&b))
+            || unclosed_bracket(read.as_bytes().get(self.start..at)?)
+        {
+            return None;
         }
-        let host_start = start + i + 4;
-        let host_len: usize = read[host_start..]
-            .chars()
-            .take_while(|&c| c == '_' || !host_boundary(c))
-            .map(char::len_utf8)
-            .sum();
-        let host = &read[host_start..host_start + host_len];
-        let second_label = read[host_start + host_len..]
-            .strip_prefix('.')
-            .and_then(|rest| rest.chars().next())
-            .is_some_and(|c| c == '_' || !host_boundary(c));
-        let bare = host.is_empty() && !(last && host_start == start + len);
-        if host.contains('_') || second_label || host.is_empty() && !bare {
-            continue;
+        let host_start = at + 4;
+        let (host, second_label) = host(read.get(host_start..)?);
+        let bare = self.bare(host, host_start, before)?;
+        if second_label || !bare && host.contains('_') {
+            return None;
         }
-        let extent = read[start + i..]
+        let extent = read[at..]
             .find(|c: char| c.is_ascii_whitespace())
-            .map_or(read.len(), |e| start + i + e);
-        let end = trim(&read[start + i..extent]) + start + i;
+            .map_or(read.len(), |e| at + e);
+        let mut end = trim(&read[at..extent]) + at;
+        // micromark trails a `]` off a path that follows no host.
+        while bare && read[..end].ends_with(']') {
+            end = trim(&read[at..end - 1]) + at;
+        }
         let floor = if bare {
             host_start - 1
         } else {
-            host_start + host_len
+            host_start + host.len()
         };
-        if end < floor || end > start + len {
-            continue;
-        }
-        found.push((i, end - start));
-        from = end - start;
+        (floor..=self.start + self.len)
+            .contains(&end)
+            .then_some(end)
     }
-    found
+
+    /// Whether a host of `_` alone, which micromark trails off, leaves `www`
+    /// as the domain; `None` where micromark links nothing. It refuses an
+    /// empty host only where the block ends right after `www.`.
+    fn bare(&self, host: &str, host_start: usize, before: Option<u8>) -> Option<bool> {
+        if !host.bytes().all(|b| b == b'_') {
+            return Some(false);
+        }
+        let closes = self.read[host_start..]
+            .chars()
+            .next()
+            .is_none_or(char::is_whitespace);
+        let ends = self.last && host_start == self.start + self.len && closes;
+        (before != Some(b'[') && !ends).then_some(true)
+    }
+}
+
+/// The host label at the start of `rest`, and whether a second label follows.
+fn host(rest: &str) -> (&str, bool) {
+    let len: usize = rest
+        .chars()
+        .take_while(|&c| c == '_' || !host_boundary(c))
+        .map(char::len_utf8)
+        .sum();
+    let second = rest[len..]
+        .strip_prefix('.')
+        .and_then(|r| r.chars().next())
+        .is_some_and(|c| c == '_' || !host_boundary(c));
+    (&rest[..len], second)
+}
+
+/// Whether `text` leaves a `[` open: comrak and micromark link no `www.`
+/// after it.
+fn unclosed_bracket(text: &[u8]) -> bool {
+    let mut depth = 0usize;
+    let mut escaped = false;
+    for &b in text {
+        match b {
+            b'[' if !escaped => depth += 1,
+            b']' if !escaped => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        escaped = b == b'\\' && !escaped;
+    }
+    depth > 0
 }
 
 fn host_boundary(ch: char) -> bool {
