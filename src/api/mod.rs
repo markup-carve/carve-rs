@@ -199,9 +199,11 @@ pub enum Input<'a> {
     Bytes(&'a [u8]),
 }
 
-/// Source facts available to a render from text, absent for a supplied tree.
+/// The arena of the rendered tree, and source facts available to a render
+/// from text, absent for a supplied tree.
 #[derive(Clone, Copy)]
 struct RenderInput<'a> {
+    arena: &'a crate::Arena,
     shift_override: Option<&'a crate::heading_shift::Found>,
     source: Option<&'a str>,
 }

@@ -169,7 +169,7 @@ pub fn render_tree(tree: &ast::owned::Document, opts: &Options) -> Result<String
     heading_shift::apply(doc.children, opts.heading_shift);
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut Vec::new());
     let files = resolve_tree(&mut doc, opts, &arena);
-    let parts = html::render_tree_parts(&doc, opts, files.as_ref(), None, None, None);
+    let parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
     let html = parts.html;
     let losses = unallowed(parts.losses, opts);
     if opts.strict_losses && !losses.is_empty() {
@@ -191,7 +191,7 @@ pub fn render_tree_with_diagnostics(
     let mut expanded = Vec::new();
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut expanded);
     let files = resolve_tree(&mut doc, opts, &arena);
-    let mut parts = html::render_tree_parts(&doc, opts, files.as_ref(), None, None, None);
+    let mut parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
     let losses = unallowed(std::mem::take(&mut parts.losses), opts);
     let lost = !losses.is_empty();
     let mut diagnostics = expanded;
@@ -317,6 +317,7 @@ fn resolve_unflattened_kept<'a>(
 /// are not refused here; the caller applies `strictLosses`.
 pub(crate) fn render_arena_hooked<'a>(
     doc: &ast::Document<'a>,
+    arena: &Arena,
     opts: &Options,
     files: Option<&resolve::files::Files<'a>>,
     hook: &dyn html::ExtensionHook,
@@ -325,6 +326,7 @@ pub(crate) fn render_arena_hooked<'a>(
 ) -> Rendered {
     let mut parts = html::render_tree_parts(
         doc,
+        arena,
         opts,
         files,
         Some(hook),
@@ -1123,7 +1125,14 @@ fn render_parts_once(
         }
         let src = source::Source::new(input);
         let (out, mut losses) =
-            html::render_files(&doc, opts, src.text(), &files, Some(&mut details.losses));
+            html::render_files(
+                &doc,
+                arena,
+                opts,
+                src.text(),
+                &files,
+                Some(&mut details.losses),
+            );
         details.locate_losses(doc.children, Some(&files));
         details.record_chains(&files);
         losses.extend(extra);
@@ -1133,6 +1142,7 @@ fn render_parts_once(
         let src = source::Source::new(input);
         html::render_mapped_source(
             &doc,
+            Some(arena),
             opts,
             src.render_view(),
             ordered,
@@ -1143,6 +1153,7 @@ fn render_parts_once(
         let key_values = input.contains('{');
         html::render_source(
             &doc,
+            Some(arena),
             opts,
             input,
             ordered,

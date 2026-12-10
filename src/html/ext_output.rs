@@ -44,6 +44,7 @@ pub(crate) trait ExtensionHook {
     fn render_node(
         &self,
         _node: &crate::ast::Node<'_>,
+        _origin: &super::NodeOrigin<'_, '_>,
         _block: bool,
         _depth: usize,
         _captioned: bool,

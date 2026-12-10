@@ -69,6 +69,7 @@ impl crate::html::ExtensionHook for Host<'_> {
     fn render_node(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         block: bool,
         depth: usize,
         captioned: bool,
@@ -88,7 +89,7 @@ impl crate::html::ExtensionHook for Host<'_> {
         };
         let cx = self.context(block, depth, captioned);
         Some(Some(
-            self.checked(name, renderer.render_arena(node, &cx), trusted_raw)
+            self.checked(name, renderer.render_arena(node, origin, &cx), trusted_raw)
                 .map(|output| self.hooked(output)),
         ))
     }

@@ -85,6 +85,7 @@ pub(crate) trait ArenaRenderer: Send + Sync {
     fn render_arena(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error>;
 
@@ -94,7 +95,11 @@ pub(crate) trait ArenaRenderer: Send + Sync {
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
         let arena = crate::Arena::new();
-        self.render_arena(&node.in_arena(&arena), cx)
+        let origin = crate::html::NodeOrigin {
+            arena: Some(&arena),
+            files: None,
+        };
+        self.render_arena(&node.in_arena(&arena), &origin, cx)
     }
 }
 
@@ -104,9 +109,10 @@ impl ArenaRenderer for HostRenderer {
     fn render_arena(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
-        self.0.render(&node.owned(), cx)
+        self.0.render(&origin.node(node), cx)
     }
 
     fn render_owned(
@@ -136,6 +142,7 @@ impl<T: JsonRenderer> ArenaRenderer for T {
     fn render_arena(
         &self,
         node: &crate::ast::Node<'_>,
+        _origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
         if let Some(result) = JsonRenderer::render_typed(self, node, cx) {
@@ -676,6 +683,7 @@ impl<'a> Host<'a> {
         let files = crate::resolve_kept(&mut doc, self.opts, &arena);
         crate::html::render_body_parts(
             &doc,
+            &arena,
             self.opts,
             files.as_ref(),
             Some(self),
