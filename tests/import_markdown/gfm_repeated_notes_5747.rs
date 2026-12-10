@@ -90,3 +90,31 @@ fn a_repeated_definition_in_a_list_item_is_assessed() {
         ])
     );
 }
+
+#[test]
+fn the_note_read_keeps_repaired_constructs() {
+    let (_, found) = assessed("[^n]\n\n[^n]: a\n\n[^n]: b\n\nwww.foo\n");
+    assert_eq!(
+        found,
+        rows(&[
+            ("markdown-paragraph", 1, "preserved"),
+            ("markdown-gfm-footnote-call", 1, "preserved"),
+            ("markdown-gfm-footnote-definition", 3, "degraded"),
+            ("markdown-paragraph", 3, "preserved"),
+            ("markdown-gfm-footnote-definition", 5, "degraded"),
+            ("markdown-paragraph", 5, "preserved"),
+            ("markdown-paragraph", 7, "preserved"),
+            ("markdown-literal-autolink", 7, "normalized"),
+        ])
+    );
+    let (_, found) = assessed("[^n]: a\n\nwww.foo\n");
+    assert_eq!(
+        found,
+        rows(&[
+            ("markdown-gfm-footnote-definition", 1, "preserved"),
+            ("markdown-paragraph", 1, "preserved"),
+            ("markdown-paragraph", 3, "preserved"),
+            ("markdown-literal-autolink", 3, "normalized"),
+        ])
+    );
+}

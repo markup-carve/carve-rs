@@ -93,15 +93,8 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
             "Foreign input exceeds the nesting limit of 200 levels",
         ));
     }
-    list_cap::graft(&arena, root, read, &options);
-    control_url::drop_control_autolinks(&arena, root, read);
-    control_url::recover_gfm(&arena, root, read, gfm);
-    if gfm {
-        www_hosts::link(&arena, root, read);
-    }
+    repair_read(&arena, root, read, &options, gfm);
     let shields = mapped_shields(input, read, &shields);
-    title_positions::restore(root, read);
-    caret_images::restore(root, read);
     flatten_nested_links(&arena, root, read);
     drop_repeated_notes(root);
     keep_image_notes(&arena, root, read);
@@ -221,6 +214,25 @@ pub(super) fn restore_numeric_evidence(sink: &mut Sink, repair: Option<&numeric_
     }
 }
 
+/// The constructs comrak reads apart from micromark and cmark-gfm, restored in a
+/// fresh read of `read`; every tree the import reads or assesses needs them.
+fn repair_read<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    read: &str,
+    options: &comrak::Options<'_>,
+    gfm: bool,
+) {
+    list_cap::graft(arena, root, read, options);
+    control_url::drop_control_autolinks(arena, root, read);
+    control_url::recover_gfm(arena, root, read, gfm);
+    if gfm {
+        www_hosts::link(arena, root, read);
+    }
+    title_positions::restore(root, read);
+    caret_images::restore(root, read);
+}
+
 /// Trees with every note definition in its place, read only where `root` misses one.
 #[derive(Default)]
 pub(super) struct NoteTrees<'a> {
@@ -259,7 +271,7 @@ pub(super) fn note_trees<'a>(
     let mut options = options.clone();
     options.parse.leave_footnote_definitions = true;
     let noted = comrak::parse_document(arena, read, &options);
-    title_positions::restore(noted, read);
+    repair_read(arena, noted, read, &options, true);
     NoteTrees {
         uncalled: uncalled.then_some(noted),
         authored: Some(noted),
