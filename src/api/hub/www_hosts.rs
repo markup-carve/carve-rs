@@ -46,16 +46,31 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         if read.get(start..start + text.len()) != Some(text.as_str()) {
             continue;
         }
-        let spans = spans(read, start, text.len());
+        let spans = spans(read, start, text.len(), ends_block(node));
         if !spans.is_empty() {
             split(arena, node, &text, pos, &spans);
         }
     }
 }
 
+/// Whether no inline follows `node` in its block.
+fn ends_block(node: &AstNode<'_>) -> bool {
+    let mut at = node;
+    loop {
+        if at.next_sibling().is_some() {
+            return false;
+        }
+        match at.parent() {
+            Some(parent) if !parent.data.borrow().value.block() => at = parent,
+            _ => return true,
+        }
+    }
+}
+
 /// The `(from, to)` text offsets of each one-label `www.` link in the node
-/// whose source is `read[start..start + len]`.
-fn spans(read: &str, start: usize, len: usize) -> Vec<(usize, usize)> {
+/// whose source is `read[start..start + len]`. micromark also takes `www`
+/// alone as the domain where no label follows, short of the block's end.
+fn spans(read: &str, start: usize, len: usize, last: bool) -> Vec<(usize, usize)> {
     let bytes = read.as_bytes();
     let mut found = Vec::new();
     let mut from = 0;
@@ -82,14 +97,20 @@ fn spans(read: &str, start: usize, len: usize) -> Vec<(usize, usize)> {
             .strip_prefix('.')
             .and_then(|rest| rest.chars().next())
             .is_some_and(|c| c == '_' || !host_boundary(c));
-        if host.is_empty() || host.contains('_') || second_label {
+        let bare = host.is_empty() && !(last && host_start == start + len);
+        if host.contains('_') || second_label || host.is_empty() && !bare {
             continue;
         }
         let extent = read[start + i..]
             .find(|c: char| c.is_ascii_whitespace())
             .map_or(read.len(), |e| start + i + e);
         let end = trim(&read[start + i..extent]) + start + i;
-        if end < host_start + host_len || end > start + len {
+        let floor = if bare {
+            host_start - 1
+        } else {
+            host_start + host_len
+        };
+        if end < floor || end > start + len {
             continue;
         }
         found.push((i, end - start));

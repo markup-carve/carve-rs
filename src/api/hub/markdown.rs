@@ -9,7 +9,7 @@ use super::{
     mark_tight, markdown_body_options, node_id, note_definition_labels, numeric_refs,
     orphan_thematic, paired_abbreviation_tags, placeholder, read_document, recovery,
     reference_tasks, rewrite_math, scope_task, semantic_tags, split_frontmatter, tabbed_break,
-    title_positions, www_hosts,
+    text_emails, title_positions, www_hosts,
 };
 
 /// `CommonMark` has no notes, so only a definition, an autolink or an empty title
@@ -98,6 +98,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     control_url::recover_gfm(&arena, root, read, gfm);
     if gfm {
         www_hosts::link(&arena, root, read);
+        text_emails::link(&arena, root, read);
     }
     let shields = mapped_shields(input, read, &shields);
     title_positions::restore(root, read);

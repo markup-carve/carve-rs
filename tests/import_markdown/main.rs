@@ -37,6 +37,7 @@ mod gfm_reference_spelling_7445;
 mod gfm_references_7070;
 mod gfm_table_ends_delimiters;
 mod gfm_table_labels_7386;
+mod gfm_text_emails_5575;
 mod gfm_uncalled_notes_5347;
 mod import_commonmark_link_forms_7258;
 mod import_gfm_abbreviation_expansion_7123;
