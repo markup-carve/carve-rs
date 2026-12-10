@@ -173,6 +173,21 @@ fn an_item_that_cannot_interrupt_continues_the_paragraph_5733() -> Result<(), Er
             json!({"from": "markdown", "attributes": true}),
             "> . {.c}\n>\n> para\n> 2. b\n",
         ),
+        (
+            "1. {.c}\npara\n2. # h\n   more\n",
+            json!({"from": "markdown", "attributes": true}),
+            ". {.c}\n\npara\n2. # h\nmore\n",
+        ),
+        (
+            "1. {.c}\npara\n2. > q\n   > r\n",
+            json!({"from": "markdown", "attributes": true}),
+            ". {.c}\n\npara\n2. > q\n\n> r\n",
+        ),
+        (
+            "> 1. {.c}\n> para\n> 2. > q\n> para2\n",
+            json!({"from": "markdown", "attributes": true}),
+            "> . {.c}\n>\n> para\n> 2. > q\n> para2\n",
+        ),
     ] {
         assert_eq!(import(input, &options)?, expected, "{input:?}");
     }

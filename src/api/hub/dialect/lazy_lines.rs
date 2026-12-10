@@ -168,13 +168,40 @@ impl<'a, 's> Continued<'a, 's> {
         let Some(first) = item.first_child() else {
             return Some((marker, Lead::Empty));
         };
-        let lead = inline_lead(first).or_else(|| {
+        let quotes = item
+            .ancestors()
+            .filter(|node| matches!(node.data.borrow().value, NodeValue::BlockQuote))
+            .count();
+        let lead = inline_lead(first, |line| self.quoted(line, quotes)).or_else(|| {
             // Any other block alone on the marker line is its source text.
             let single = item.data.borrow().sourcepos;
             (first.next_sibling().is_none() && single.end.line == single.start.line)
                 .then(|| Lead::Raw(rest.trim().to_owned()))
         })?;
         Some((marker, lead))
+    }
+
+    /// Whether source line `line` (1-based) carries a `>` marker after its indentation and the markers of the
+    /// quotes around the item.
+    /// `quotes` is the number of quotes around the item, whose markers come first.
+    fn quoted(&self, line: usize, quotes: usize) -> bool {
+        let (read, starts) = self.source;
+        let Some(text) = line
+            .checked_sub(1)
+            .and_then(|index| starts.get(index))
+            .and_then(|&at| read.get(at..))
+        else {
+            return false;
+        };
+        let mut cursor = Cursor {
+            line: text,
+            at: 0,
+            column: 0,
+        };
+        (0..quotes).all(|_| cursor.quote())
+            && text
+                .get(cursor.at..)
+                .is_some_and(|rest| rest.trim_start_matches([' ', '\t']).starts_with('>'))
     }
 
     /// The marker of `item` as written and the rest of its line.
@@ -212,12 +239,35 @@ impl<'a, 's> Continued<'a, 's> {
                 open.append(text(format!("{marker} {raw}")));
                 item.children().for_each(comrak::arena_tree::Node::detach);
             }
+            Lead::QuoteHead(paragraph, lines) => {
+                open.append(text(format!("{marker} > ")));
+                move_lines(paragraph, open, lines);
+                // The quote now starts on its first line with a `>`.
+                let head = item.data.borrow().sourcepos.start.line;
+                end.line = head + lines - 1;
+                for node in [Some(paragraph), paragraph.parent()].into_iter().flatten() {
+                    node.data.borrow_mut().sourcepos.start.line = head + lines;
+                }
+                if paragraph.first_child().is_none() {
+                    paragraph.detach();
+                }
+            }
             Lead::Inlines(lead, holder) => {
                 open.append(text(format!("{marker} {lead}")));
                 move_children(holder, open);
                 end = holder.data.borrow().sourcepos.end;
                 item.first_child().inspect(|first| first.detach());
             }
+        }
+        // A paragraph on the next line, after a heading lead, is more text of the same lines.
+        if let Some(next) = item.first_child().filter(|&next| {
+            matches!(next.data.borrow().value, NodeValue::Paragraph)
+                && next.data.borrow().sourcepos.start.line == end.line + 1
+        }) {
+            open.append(self.arena.alloc(NodeValue::SoftBreak.into()));
+            move_children(next, open);
+            end = next.data.borrow().sourcepos.end;
+            next.detach();
         }
         open.data.borrow_mut().sourcepos.end = end;
         let blocks: Vec<_> = item.children().collect();
@@ -243,22 +293,48 @@ impl<'a, 's> Continued<'a, 's> {
 }
 
 /// The lead of a first block whose inlines read as paragraph text: a paragraph, an open ATX heading, or a quote of
-/// one paragraph.
-fn inline_lead(first: Node<'_>) -> Option<Lead<'_>> {
+/// one paragraph whose later lines carry no `>` (`quoted` tells by source line).
+fn inline_lead(first: Node<'_>, quoted: impl Fn(usize) -> bool) -> Option<Lead<'_>> {
     match &first.data.borrow().value {
         NodeValue::Paragraph => Some(Lead::Inlines(String::new(), first)),
         NodeValue::Heading(heading) if !heading.setext && !heading.closed => Some(Lead::Inlines(
             format!("{} ", "#".repeat(heading.level.into())),
             first,
         )),
-        NodeValue::BlockQuote => first
-            .first_child()
-            .filter(|inner| {
-                inner.next_sibling().is_none()
-                    && matches!(inner.data.borrow().value, NodeValue::Paragraph)
-            })
-            .map(|inner| Lead::Inlines("> ".to_owned(), inner)),
+        NodeValue::BlockQuote => {
+            let inner = first
+                .first_child()
+                .filter(|inner| matches!(inner.data.borrow().value, NodeValue::Paragraph))?;
+            let pos = inner.data.borrow().sourcepos;
+            match (pos.start.line + 1..=pos.end.line).find(|&line| quoted(line)) {
+                None if inner.next_sibling().is_none() => {
+                    Some(Lead::Inlines("> ".to_owned(), inner))
+                }
+                // Other blocks of the quote stay in it, after the paragraph's lines.
+                None => Some(Lead::QuoteHead(inner, pos.end.line - pos.start.line + 1)),
+                Some(line) => Some(Lead::QuoteHead(inner, line - pos.start.line)),
+            }
+        }
         _ => None,
+    }
+}
+
+/// Moves the inlines of `paragraph` before its `lines`-th line break to the end of `open`; the break goes too.
+fn move_lines<'a>(paragraph: Node<'a>, open: Node<'a>, lines: usize) {
+    let mut breaks = 0;
+    for node in paragraph.children().collect::<Vec<_>>() {
+        let line_end = matches!(
+            node.data.borrow().value,
+            NodeValue::SoftBreak | NodeValue::LineBreak
+        );
+        node.detach();
+        if line_end {
+            breaks += 1;
+            if breaks == lines {
+                return;
+            }
+        }
+        open.append(node);
     }
 }
 
@@ -267,6 +343,9 @@ enum Lead<'a> {
     Empty,
     /// The inlines of this node, after this text.
     Inlines(String, Node<'a>),
+    /// The lines of this quote paragraph before the given count, after `> `: a later line with its own `>` stays in
+    /// the quote.
+    QuoteHead(Node<'a>, usize),
     /// Its source text.
     Raw(String),
 }
