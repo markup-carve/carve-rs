@@ -165,3 +165,32 @@ fn the_rest_of_the_document_is_assessed_from_the_import_read() {
         "{found:?}"
     );
 }
+
+#[test]
+fn a_kept_note_inside_a_dropped_one_is_assessed_once() {
+    let (_, found) = assessed("[^n]\n\n[^n]: a\n\n[^n]: [^m]: x\n\n[^m]\n");
+    assert_eq!(
+        found,
+        rows(&[
+            ("markdown-paragraph", 1, "preserved"),
+            ("markdown-gfm-footnote-call", 1, "preserved"),
+            ("markdown-gfm-footnote-definition", 3, "degraded"),
+            ("markdown-paragraph", 3, "preserved"),
+            ("markdown-gfm-footnote-definition", 5, "degraded"),
+            ("markdown-gfm-footnote-definition", 5, "degraded"),
+            ("markdown-paragraph", 5, "preserved"),
+            ("markdown-paragraph", 7, "preserved"),
+            ("markdown-gfm-footnote-call", 7, "preserved"),
+        ])
+    );
+}
+
+#[test]
+fn a_dropped_note_inside_a_kept_one_inside_a_dropped_one_is_assessed() {
+    let (_, found) = assessed("[^n][^m][^k]\n\n- [^n]: [^k]: *e*\n\n[^n]: [^m]: [^k]: y\n");
+    let notes = found
+        .iter()
+        .filter(|(code, line, _)| code == "markdown-gfm-footnote-definition" && *line == 5)
+        .count();
+    assert_eq!(notes, 3, "{found:?}");
+}

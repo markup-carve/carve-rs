@@ -310,14 +310,25 @@ fn repeated_notes<'a>(
         .map(start)
         .collect();
     let noted = note_read(arena, read, options);
-    let mut dropped: Vec<comrak::nodes::Node<'a>> = Vec::new();
-    for node in noted.descendants() {
-        let inside = dropped
-            .last()
-            .is_some_and(|&d| node.ancestors().any(|a| a.same_node(d)));
-        if !inside && is_note(node) && !kept.contains(&start(node)) {
-            dropped.push(node);
-        }
+    // A dropped definition is assessed on its own, without the definitions in it that
+    // `root` keeps; one inside a kept definition is a dropped root of its own.
+    let dropped: Vec<_> = noted
+        .descendants()
+        .filter(|&n| is_note(n) && !kept.contains(&start(n)))
+        .filter(|n| {
+            n.ancestors()
+                .skip(1)
+                .find(|&a| is_note(a))
+                .is_none_or(|a| kept.contains(&start(a)))
+        })
+        .collect();
+    let retained: Vec<_> = dropped
+        .iter()
+        .flat_map(|d| d.descendants().skip(1))
+        .filter(|&n| is_note(n) && kept.contains(&start(n)))
+        .collect();
+    for node in retained {
+        node.detach();
     }
     dropped
 }
