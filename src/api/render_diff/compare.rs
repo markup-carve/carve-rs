@@ -116,7 +116,7 @@ impl ChangedDefinitions {
     }
 
     /// Whether an anchored pair may render differently through a changed definition.
-    fn used_by<T: JsonTree>(&self, old: &T, next: &T) -> bool {
+    pub(super) fn used_by<T: JsonTree>(&self, old: &T, next: &T) -> bool {
         self.0
             .as_ref()
             .is_none_or(|keys| !keys.is_empty() && (names_key(old, keys) || names_key(next, keys)))
@@ -243,7 +243,7 @@ impl Diff<'_> {
         })
     }
 
-    /// An anchored inline: the after side, or the whole inline replaced when its render changed.
+    /// An anchored inline: reuse the after render that tests an anchored pair.
     pub(super) fn same_inline(&self, step: Step<'_>) -> Result<String, Error> {
         let inline = |source: Source, node: &Value| {
             let doc = if source == Source::Next {
@@ -256,13 +256,21 @@ impl Diff<'_> {
         let (Some(old), Some(next)) = (step.old, step.next) else {
             return Ok(String::new());
         };
-        if self.settled(step, inline)?.kind == Kind::Same {
-            return inline(Source::Next, next);
+        let after = inline(Source::Next, next)?;
+        if !results_differ(old, next) && !self.changed.used_by(old, next) {
+            return Ok(after);
+        }
+        let before = inline(Source::LiveOld, old)?;
+        if same_rendered(
+            &number_notes(old, before),
+            &number_notes(next, after.clone()),
+        ) {
+            return Ok(after);
         }
         Ok(format!(
             "{}{}",
             marker(Kind::Old, &inline(Source::Deleted, old)?),
-            marker(Kind::New, &inline(Source::Next, next)?)
+            marker(Kind::New, &after)
         ))
     }
 }
