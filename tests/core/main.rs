@@ -59,6 +59,7 @@ mod profile_nested_degrade_5759;
 mod profile_nesting_6231;
 mod profile_reports_6876;
 mod profile_smart_source_7177;
+mod profile_xref_budget_7990;
 mod quote_dropped_raw_5114;
 mod quote_glyph_ports_7082_7091_7095;
 mod quoted_title_7332;

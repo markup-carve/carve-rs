@@ -516,8 +516,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return None;
         }
         // C2-H-165 with C2-H-006: a block a profile degrades is a paragraph.
-        if let Some([p]) = self.degraded(only).as_deref() {
+        if self.degraded(only).is_some_and(|paras| paras.len() == 1) {
             self.profile_loss(only, true);
+            let p = self.degraded_written(only).unwrap_or_default().concat();
             return Some(format!("{open}<p>{p}</p></blockquote>"));
         }
         match only {
@@ -657,7 +658,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         }
         // C2-H-165 with C2-H-007: a block a profile degrades is paragraphs.
-        if let Some(paras) = self.degraded(first) {
+        if let Some(paras) = self.degraded_written(first) {
             self.profile_loss(first, true);
             let mut it = paras.iter();
             let head = it.next().map_or_else(String::new, |p| {

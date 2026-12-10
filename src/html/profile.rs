@@ -127,7 +127,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// text behind the mark of its kind.
     pub(super) fn degrade_block(&mut self, n: &'r Node<'a>, depth: usize) {
         self.profile_loss(n, true);
-        for p in self.degraded(n).unwrap_or_default() {
+        for p in self.degraded_written(n).unwrap_or_default() {
             self.line(depth, &format!("<p>{p}</p>"));
         }
     }
@@ -135,7 +135,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn degrade_captioned(&mut self, n: &'r Node<'a>, depth: usize) {
         self.profile_loss(n, true);
         let mut paras = Vec::new();
-        degraded_html(n, &mut paras, 0, self.degrade_cx());
+        degraded_html(n, &mut paras, 0, self.written_cx());
+        self.report_derived();
         for p in paras.into_iter().filter(|p| !p.is_empty()) {
             self.line(depth, &format!("<p>{p}</p>"));
         }
@@ -145,17 +146,27 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn degraded_caption(&mut self, caption: &Node<'_>, depth: usize) {
         let mut paras = Vec::new();
         for block in caption.children().into_iter().flatten() {
-            degraded_html(block, &mut paras, 1, self.degrade_cx());
+            degraded_html(block, &mut paras, 1, self.written_cx());
         }
+        self.report_derived();
         for p in paras.into_iter().filter(|p| !p.is_empty()) {
             self.line(depth, &format!("<p>{p}</p>"));
         }
     }
 
+    /// The context that measures degraded text: it draws nothing on the budget.
     fn degrade_cx(&self) -> Degrade<'_> {
         Degrade {
             smart: self.opts.smart_typography,
             xrefs: self.xref_labels(),
+        }
+    }
+
+    /// The context of degraded text that is written: its cross-reference labels draw on the budget (C2-H-201).
+    fn written_cx(&self) -> Degrade<'_> {
+        Degrade {
+            smart: self.opts.smart_typography,
+            xrefs: self.charged_xref_labels(),
         }
     }
 
@@ -183,6 +194,17 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// The escaped paragraphs a block outside the profile leaves, none when
     /// it leaves no text (C2-H-165); `None` when the block is inside.
     pub(super) fn degraded(&self, n: &Node) -> Option<Vec<String>> {
+        self.degraded_with(n, self.degrade_cx())
+    }
+
+    /// [`Self::degraded`] for paragraphs that are written: their cross-reference labels draw on the budget.
+    pub(super) fn degraded_written(&mut self, n: &Node) -> Option<Vec<String>> {
+        let paras = self.degraded_with(n, self.written_cx());
+        self.report_derived();
+        paras
+    }
+
+    fn degraded_with(&self, n: &Node, cx: Degrade<'_>) -> Option<Vec<String>> {
         if captioned(n) {
             if !self.figure_outside() {
                 return None;
@@ -191,7 +213,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return None;
         }
         let mut paras = Vec::new();
-        degraded_html(n, &mut paras, 0, self.degrade_cx());
+        degraded_html(n, &mut paras, 0, cx);
         paras.retain(|p| !p.is_empty());
         Some(paras)
     }
@@ -202,12 +224,19 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if let Node::Xref(x) = n {
             let target = x.href.and_then(|href| href.strip_prefix('#'));
             if let Some(text) = target.and_then(|id| self.xref_label_text(id, x.display)) {
-                out.push_str(text);
+                // C2-H-201: past the budget the degraded text is the key.
+                if self.derived.charge(text.len(), n, |pos| self.file_of(pos)) {
+                    out.push_str(text);
+                } else {
+                    esc::text(x.key, out);
+                }
+                self.report_derived();
                 return;
             }
         }
         let mut s = String::new();
-        self.degrade_cx().inline_plain(n, &mut s, 0);
+        self.written_cx().inline_plain(n, &mut s, 0);
+        self.report_derived();
         esc::text(&s, out);
     }
 }
@@ -305,7 +334,7 @@ impl Degrade<'_> {
             return;
         }
         match n {
-            Node::Xref(x) => crate::resolve::plain::xref_text(x, &self.xrefs, out),
+            Node::Xref(x) => crate::resolve::plain::xref_text(n, x, &self.xrefs, out),
             Node::Symbol(s) => {
                 out.push(':');
                 out.push_str(s.name);

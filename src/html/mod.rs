@@ -6,6 +6,7 @@ pub(crate) use fragments::{IndependentFragments, render_block_fragments};
 pub mod attrs;
 mod block;
 mod code_block_callback;
+mod derived;
 pub mod esc;
 pub(crate) mod ext_output;
 pub(crate) use ext_output::{ExtensionHook, Hooked};
@@ -27,6 +28,7 @@ use crate::resolve::order::{Order, addr, caption_of, is_panel, mark_of};
 use crate::resolve::{label_key, plain, slug};
 use crate::source::SourceView;
 use attrs::{El, Filter};
+use derived::DerivedBudget;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
@@ -51,7 +53,7 @@ pub(crate) fn render_with_details(
 ) -> (String, Vec<&'static str>, Option<usize>) {
     let mut r = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
     r.document();
-    (r.out, r.losses, r.derived_failure)
+    (r.out, r.losses, r.derived.failure())
 }
 
 /// [`render_with_details`] of a supplied tree, with the files of its
@@ -105,7 +107,7 @@ pub(crate) fn render_body_parts<'a>(
     TreeParts {
         html: r.out,
         losses: r.losses,
-        derived: r.derived_failure,
+        derived: r.derived.failure(),
         derived_budget: r.derived_loss.map(|d| d.budget),
         extension_nodes: r.extension_loss_nodes,
         destinations: r.destination_losses,
@@ -307,12 +309,11 @@ pub(crate) struct Renderer<'r, 'a> {
     hidden_heading_ids: HashSet<&'a str>,
     xref_text: HashMap<String, String>,
     xref_forms: HashMap<String, (String, String)>,
-    derived_remaining: usize,
-    derived_exhausted: bool,
+    derived: DerivedBudget,
     /// The budget the render started with, for the `derived-text-budget` message.
     derived_budget: usize,
+    /// Set once `derived-text-budget` is in `losses`.
     derived_loss: Option<DerivedLoss>,
-    derived_failure: Option<usize>,
     adm_ids: AddrMap<usize, String>,
     /// The top-level `footnotes` directive that places the section (C2-H-093).
     placing: Option<usize>,
@@ -362,6 +363,10 @@ pub(crate) struct Renderer<'r, 'a> {
 struct XrefLabels<'x> {
     texts: &'x HashMap<String, String>,
     forms: Option<&'x HashMap<String, (String, String)>>,
+    /// C2-H-201: the budget a written degraded label draws on; `None` where the text is only measured.
+    budget: Option<&'x DerivedBudget>,
+    /// The included files, which name the file of a label past the budget.
+    files: Option<&'x crate::resolve::files::Files<'x>>,
 }
 
 impl<'x> XrefLabels<'x> {
@@ -378,10 +383,18 @@ impl<'x> XrefLabels<'x> {
 }
 
 impl crate::resolve::plain::XrefText for XrefLabels<'_> {
-    fn resolved_text(&self, x: &crate::ast::Xref, href: &str, out: &mut String) {
+    fn resolved_text(&self, n: &Node, x: &crate::ast::Xref, href: &str, out: &mut String) {
         let target = href.strip_prefix('#').unwrap_or(href);
         if let Some(text) = self.escaped(target, x.display) {
-            esc::unescape_text(text, out);
+            let file_of = |pos: Option<&crate::ast::Pos>| {
+                let files = self.files?;
+                files.file_of_pos(pos?).map(str::to_string)
+            };
+            if self.budget.is_some_and(|budget| !budget.charge(text.len(), n, file_of)) {
+                out.push_str(x.key);
+            } else {
+                esc::unescape_text(text, out);
+            }
         }
     }
 }
@@ -395,6 +408,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         XrefLabels {
             texts: &self.xref_text,
             forms: self.opts.xref_display.then_some(&self.xref_forms),
+            budget: None,
+            files: None,
         }
     }
 
@@ -473,11 +488,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
             hidden_heading_ids,
             xref_text: HashMap::new(),
             xref_forms: HashMap::new(),
-            derived_remaining: derived_budget,
-            derived_exhausted: false,
+            derived: DerivedBudget::new(derived_budget),
             derived_budget,
             derived_loss: None,
-            derived_failure: None,
             adm_ids: AddrMap::default(),
             placing: None,
             pending: String::new(),
@@ -508,12 +521,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
         };
         // C2-N-094: the snippet copies drew on the budget first; the renderer goes on from what they left.
         if let Some(b) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {
-            r.derived_remaining = b.left;
-            r.derived_exhausted = b.reported;
+            r.derived.remaining.set(b.left);
+            r.derived.exhausted.set(b.reported);
             r.derived_budget = b.bytes;
             r.snippets = opts.roundtrip.then_some(None);
         } else if let Some(lowered) = crate::snippet::expand::test_derived_bytes() {
-            r.derived_remaining = lowered;
+            r.derived.remaining.set(lowered);
             r.derived_budget = lowered;
         }
         r.index();
@@ -597,24 +610,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 attrs: d.attrs,
                 lang: d.lang,
             })
-    }
-
-    fn charge_derived(&mut self, bytes: usize, node: &Node<'_>) -> bool {
-        if bytes <= self.derived_remaining {
-            self.derived_remaining -= bytes;
-            return true;
-        }
-        if !self.derived_exhausted {
-            self.losses.push("derived-text-budget");
-            self.derived_exhausted = true;
-            self.derived_failure = Some(addr(node));
-            self.derived_loss = Some(DerivedLoss {
-                pos: node.pos().copied(),
-                file: self.file_of(node.pos()),
-                budget: self.derived_budget,
-            });
-        }
-        false
     }
 
     /// C2-H-215: the carriers of the expanded snippet use `n` stands for, under `roundtrip`.

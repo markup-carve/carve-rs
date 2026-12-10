@@ -462,9 +462,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 path: None,
             });
             esc::text(
-                &crate::resolve::plain::text_of_degraded_block(&*l.children, true, &self.xref_labels()),
+                &crate::resolve::plain::text_of_degraded_block(&*l.children, true, &self.charged_xref_labels()),
                 out,
             );
+            self.report_derived();
             return;
         }
         self.anchor(n, l, href, out);
