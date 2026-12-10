@@ -300,6 +300,31 @@ fn the_tabs_renderer_resolves_the_slots_of_a_supplied_tree() {
     }
 }
 
+/// C2-X-032: an extension node without a renderer inside the `children` of
+/// a rendered spoiler is written by its fallback, so resolution visits that
+/// fallback, not its own children.
+#[test]
+fn an_unrendered_extension_in_rendered_children_resolves_its_fallback() {
+    let link = json!({"type": "link", "key": "k", "namespace": "link", "refForm": "shortcut",
+        "children": [{"type": "text", "value": "k"}]});
+    let other = json!({"type": "inline_extension", "name": "x.other", "version": "1",
+        "children": [], "fallback": [link]});
+    let tree = json!({"type": "document", "astVersion": "3.0",
+        "extensions": [
+            {"name": "carve.spoiler", "version": "1", "required": false, "slots": []},
+            {"name": "x.other", "version": "1", "required": false, "slots": []}],
+        "children": [
+            {"type": "paragraph", "children": [{"type": "inline_extension", "name": "carve.spoiler",
+                "version": "1", "children": [other], "fallback": []}]},
+            {"type": "link_reference_definition", "key": "k", "namespace": "link", "href": "/url"}]});
+    let out = call(&json!({"call": "render", "tree": tree,
+        "options": {"extensions": ["carve.spoiler"], "renderers": {"carve.spoiler": "standard"}}}));
+    assert_eq!(
+        out["ok"]["html"], "<p><span class=\"spoiler\"><a href=\"/url\">k</a></span></p>",
+        "{out}"
+    );
+}
+
 const TABS: &str = ":::: tabs\n::: tab \"A\"\nSome *x*\n:::\n\n::: tab \"B\"\n- y\n:::\n::::\n";
 
 fn assert_clean(how: &str, written: &api::WriteResult) {

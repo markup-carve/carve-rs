@@ -1,6 +1,6 @@
 //! The view of an extension node that resolution visits (C2-X-032): its
 //! `children` and slots when a renderer of the render's channel is
-//! registered for it or for an extension node whose view holds it, and its
+//! registered for it or for an extension node whose slots hold it, and its
 //! fallback otherwise. Outside a host render no renderer is known, so every
 //! extension node takes its fallback, as `parse` does.
 
@@ -46,6 +46,9 @@ pub(crate) fn mark(nodes: &[Node<'_>]) -> crate::scoped::Restore<Option<Rc<AddrS
     crate::scoped::replace(&RENDERED, set)
 }
 
+/// `held`: `nodes` are a slot of a rendered extension node, whose renderer
+/// writes the views of the extension nodes it holds there (a tab in `tabs`);
+/// the core writes any other extension node without a renderer by its fallback.
 fn walk(nodes: &[Node<'_>], renderers: &Renderers, held: bool, set: &mut AddrSet<usize>, depth: usize) {
     if depth > super::WALK_CAP {
         return;
@@ -54,15 +57,14 @@ fn walk(nodes: &[Node<'_>], renderers: &Renderers, held: bool, set: &mut AddrSet
         match Parts::of(n) {
             Some(parts) if held || renderers.takes(parts.name, parts.version) => {
                 set.insert(super::order::addr(n));
-                walk(parts.children, renderers, true, set, depth + 1);
+                walk(parts.children, renderers, false, set, depth + 1);
                 for slot in parts.slots {
                     walk(slot.nodes, renderers, true, set, depth + 1);
                 }
             }
-            parts => {
-                let inner = held && parts.is_none();
+            _ => {
                 for part in super::order::slot_lists(n) {
-                    walk(part, renderers, inner, set, depth + 1);
+                    walk(part, renderers, false, set, depth + 1);
                 }
             }
         }
@@ -109,12 +111,13 @@ pub(crate) fn rendered(n: &Node<'_>) -> bool {
 
 /// The slots of `n` when resolution visits its rendered view.
 pub(crate) fn rendered_slots<'r, 'a>(n: &'r Node<'a>) -> &'r [ExtensionSlot<'a>] {
-    if !rendered(n) {
-        return &[];
-    }
-    match n {
-        Node::BlockExtension(x) => x.slots.as_deref().unwrap_or_default(),
-        Node::InlineExtension(x) => x.slots.as_deref().unwrap_or_default(),
+    let slots = match n {
+        Node::BlockExtension(x) => x.slots.as_deref(),
+        Node::InlineExtension(x) => x.slots.as_deref(),
+        _ => None,
+    };
+    match slots {
+        Some(slots) if rendered(n) => slots,
         _ => &[],
     }
 }
@@ -122,7 +125,12 @@ pub(crate) fn rendered_slots<'r, 'a>(n: &'r Node<'a>) -> &'r [ExtensionSlot<'a>]
 /// Calls `f` on each node in the slots of `n` when resolution visits its
 /// rendered view; `for_each_child_mut` reaches its children already.
 pub(crate) fn for_each_slot_node_mut<'a>(n: &mut Node<'a>, f: &mut dyn FnMut(&mut Node<'a>)) {
-    if !rendered(n) {
+    let has_slots = match n {
+        Node::BlockExtension(x) => x.slots.is_some(),
+        Node::InlineExtension(x) => x.slots.is_some(),
+        _ => false,
+    };
+    if !has_slots || !rendered(n) {
         return;
     }
     let slots = match n {
