@@ -113,7 +113,7 @@ impl<T: WireSer> WireSer for Vec<T> {
 
 impl<T: Wire> Wire for Vec<T> {
     fn de<'de, D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        d.deserialize_seq(SeqOf(Vec::with_capacity, PhantomData))
+        d.deserialize_seq(SeqOf(Vec::with_capacity, Vec::push, PhantomData))
     }
 }
 
@@ -131,18 +131,18 @@ impl WireSer for Children {
 
 impl Wire for Children {
     fn de<'de, D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        d.deserialize_seq(SeqOf(Children::with_capacity, PhantomData))
+        d.deserialize_seq(SeqOf(Children::with_capacity, Children::push, PhantomData))
     }
 }
 
 /// Reads a sequence of wire values into a collection made with a capacity.
-struct SeqOf<F, T>(F, PhantomData<T>);
+struct SeqOf<F, P, T>(F, P, PhantomData<T>);
 
-impl<'de, C, T, F> Visitor<'de> for SeqOf<F, T>
+impl<'de, C, T, F, P> Visitor<'de> for SeqOf<F, P, T>
 where
-    C: Extend<T>,
     T: Wire,
     F: FnOnce(usize) -> C,
+    P: Fn(&mut C, T),
 {
     type Value = C;
 
@@ -153,7 +153,7 @@ where
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<C, A::Error> {
         let mut out = (self.0)(seq.size_hint().unwrap_or(0).min(4096));
         while let Some(De(v)) = seq.next_element::<De<T>>()? {
-            out.extend(std::iter::once(v));
+            (self.1)(&mut out, v);
         }
         Ok(out)
     }

@@ -621,7 +621,7 @@ impl TokenSink for Located {
             (Current::Chars(..), held) => held,
             _ => None,
         });
-        if t.current.get() != Current::None {
+        if t.current.get() != Current::None && !self.text_kept_stack() {
             self.settle();
         }
         t.current.set(Current::None);
@@ -640,6 +640,19 @@ impl TokenSink for Located {
 }
 
 impl Located {
+    /// A character token that created and popped nothing leaves the stack as it was: the tree
+    /// builder changes the stack for text only by creating elements or through `pop`.
+    fn text_kept_stack(&self) -> bool {
+        let t = &self.t;
+        let kept = matches!(t.current.get(), Current::Chars(..))
+            && t.created.borrow().is_empty()
+            && t.adoption_copies.get() == 0
+            && !t.misplaced.get()
+            && t.stack.borrow().none_popped();
+        debug_assert!(!kept || self.current_node() == t.stack.borrow().peek());
+        kept
+    }
+
     /// After a token: locate the elements it created and end the ones it popped.
     fn settle(&self) {
         let t = &self.t;
