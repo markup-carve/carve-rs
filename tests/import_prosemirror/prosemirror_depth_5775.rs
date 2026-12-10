@@ -135,3 +135,12 @@ fn the_caller_stack_does_not_bound_the_accepted_depth() {
     assert!(import_json(&with_attribute(&arrays)).is_ok());
     assert!(too_deep(&import_json(&quotes(613))));
 }
+
+#[test]
+fn content_keys_in_attributes_do_not_count_as_nodes() {
+    let mut value = "{}".to_string();
+    for _ in 0..700 {
+        value = format!(r#"{{"content":[{value}]}}"#);
+    }
+    assert!(import_json(&with_attribute(&value)).is_ok());
+}

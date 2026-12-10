@@ -27,23 +27,24 @@ pub(super) fn check_text(json: &str) -> Result<(), Error> {
     }
 }
 
-/// Refuses a document whose nodes or JSON nest past the bound. Only the
-/// `content` arrays nest nodes; objects in attributes and marks do not.
+/// Refuses a document whose nodes or JSON nest past the bound. Nodes nest
+/// only through the `content` arrays of nodes; attributes and marks hold
+/// values, not nodes, whatever their keys.
 pub(super) fn check_value(doc: &Value) -> Result<(), Error> {
-    // (value, JSON depth, node depth)
-    let mut pending = vec![(doc, 1usize, 1usize)];
-    while let Some((value, json, nodes)) = pending.pop() {
-        if json > MAX_JSON_DEPTH {
+    // (value, JSON depth, node depth, on the node path)
+    let mut pending = vec![(doc, 1usize, 1usize, true)];
+    while let Some((value, json, nodes, node)) = pending.pop() {
+        if json > MAX_JSON_DEPTH || nodes > MAX_NODE_DEPTH {
             return Err(too_deep());
         }
         match value {
-            Value::Array(items) => pending.extend(items.iter().map(|v| (v, json + 1, nodes))),
+            Value::Array(items) => {
+                pending.extend(items.iter().map(|v| (v, json + 1, nodes, node)));
+            }
             Value::Object(map) => {
-                if nodes > MAX_NODE_DEPTH {
-                    return Err(too_deep());
-                }
                 for (key, v) in map {
-                    pending.push((v, json + 1, nodes + usize::from(key == "content")));
+                    let content = node && key == "content";
+                    pending.push((v, json + 1, nodes + usize::from(content), content));
                 }
             }
             _ => {}
