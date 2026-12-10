@@ -1,0 +1,47 @@
+//! carve#7973-7976: the Stage B bare comparison covers the lines of a paragraph that opened a block in the bare
+//! parse, and C2-W-125 row one looks at the parse of the repaired node's own lines (C2-W-088, as carve-js).
+
+use carve::api::{Carve, FormatOptions};
+
+fn assert_formats(cases: &[(&str, &str)]) {
+    for &(source, expected) in cases {
+        let carve = Carve::new();
+        let result = carve
+            .format_with_diagnostics(source, &FormatOptions::default())
+            .unwrap();
+        assert_eq!(result.source, expected, "{source:?}");
+        let again = carve
+            .format_with_diagnostics(expected, &FormatOptions::default())
+            .unwrap();
+        assert_eq!(again.source, expected, "{expected:?} is not stable");
+    }
+}
+
+/// carve#7973: the comparison goes on below a line that opened a block, so a later line keeps its bulk escape.
+#[test]
+fn the_bare_comparison_goes_on_below_an_opened_line() {
+    let same = [
+        "\\# h\nx #a\\-é\n\\# h\n",
+        "\\# h\nx \\{#a} z\n\\# h\n",
+        "\\# h\nx @a\\-b\nx @a\\-b\n\\# h\n",
+        "- \\# h\n  x #a\\-é\n  \\# h\n",
+        "\\> q\nx #a\\-é\n\\> q\n",
+        "\\::: n\nx #a\\-é\n\\: d\n",
+        "x #a\\-é\n\\::: n\nx #a\\-é\n\\: d\n",
+        "x @a\\-b\n\\::: n\nx @a\\-b\n\\: d\n",
+    ];
+    let cases: Vec<_> = same.iter().map(|s| (*s, *s)).collect();
+    assert_formats(&cases);
+}
+
+/// carve#7974: a construct on another line of the paragraph does not keep the brace before a tag from row one.
+#[test]
+fn row_one_looks_at_the_lines_of_the_node() {
+    assert_formats(&[
+        ("x \\{#a} z\n\\# h #b\\-c\n", "x \\{#a} z\n# h #b\\-c\n"),
+        (
+            "x \\{#a} z\n\\[^a]: n\nx \\{#a} z\n\\# h\n",
+            "x \\{#a} z\n\\[^a]: n\nx \\{#a} z\n# h\n",
+        ),
+    ]);
+}

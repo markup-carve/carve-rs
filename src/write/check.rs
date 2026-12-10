@@ -26,6 +26,7 @@ mod opener_shape;
 mod probe;
 mod probe_chain;
 mod respell;
+mod resume;
 mod resync;
 #[path = "check_stage_b.rs"]
 mod stage_b_table;

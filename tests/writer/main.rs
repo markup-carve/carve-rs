@@ -110,6 +110,7 @@ mod writer_snippet_hard_break_5325;
 mod writer_span_closer_4741;
 mod writer_span_marks;
 mod writer_stage_b_forest;
+mod writer_stage_b_opened_lines_7973;
 mod writer_table_comment_typed_opener_7367;
 mod writer_table_nul_wrap_6677;
 mod writer_tag_brace_row_one_5711;
