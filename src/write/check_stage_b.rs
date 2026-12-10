@@ -62,7 +62,12 @@ impl<'t> Repair<'_, 't> {
         let after = text_at(self.nodes, self.index + 1);
         let reads_past =
             after.is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
-        if !reads_past && (self.brace_in_text_run() || self.brace_ending(before)) {
+        if !reads_past
+            && (self.brace_in_text_run()
+                || (matches!(kind(self.node), NodeKind::Tag | NodeKind::Mention)
+                    && self.brace_across_breaks())
+                || self.brace_ending(before))
+        {
             return true;
         }
         self.brace_before_own_attribute()
@@ -77,8 +82,8 @@ impl<'t> Repair<'_, 't> {
             }) && self.opening_brace(self.node))
     }
 
-    /// The last brace of the text run before the node, where the parse holds only text. Across line breaks only a
-    /// brace glued before the node comes first; the others wait for `brace_across_breaks` (carve-rs#5709).
+    /// The last brace of the text run before the node, where the parse holds only text. A parse with line breaks
+    /// uses the line-local row-one repair below before trying a later repair row.
     fn brace_in_text_run(&mut self) -> bool {
         let parsed = self.parsed_on_lines();
         if parsed.text_only() {
@@ -146,7 +151,7 @@ impl<'t> Repair<'_, 't> {
         false
     }
 
-    /// Row one across the lines of the leaf block, where no other row placed a backslash.
+    /// Row one across the lines of the leaf block, before any later repair row places a backslash.
     fn brace_across_breaks(&mut self) -> bool {
         let reads_past = text_at(self.nodes, self.index + 1)
             .is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
