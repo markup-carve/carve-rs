@@ -281,6 +281,41 @@ impl Registry {
             .map(|e| e.declaration.clone())
     }
 
+    /// The extensions with a renderer in the channel of `opts.mode`, the
+    /// standard renderers of `standard` among them, and the extension axes
+    /// the profile admits (C2-X-032, C2-H-163).
+    pub(crate) fn rendered_in(
+        &self,
+        opts: &Options,
+        standard: super::standard::Standard,
+    ) -> crate::resolve::view::Renderers {
+        let channel = Channel::of(opts.mode);
+        let mut names: Vec<(String, String)> = self
+            .list
+            .iter()
+            .filter(|e| e.renderers.iter().any(|(c, _)| *c == channel))
+            .map(|e| (e.declaration.name.clone(), e.declaration.version.clone()))
+            .collect();
+        let standard_names = [
+            ("carve.tabs", standard.tabs_renderer),
+            ("carve.imgFence.img", standard.renders("carve.imgFence.img")),
+            (
+                "carve.imgFence.image",
+                standard.renders("carve.imgFence.image"),
+            ),
+        ];
+        for (name, on) in standard_names {
+            if on {
+                names.push((name.to_string(), "1".to_string()));
+            }
+        }
+        crate::resolve::view::Renderers {
+            names,
+            block: crate::html::profile::admits(opts.profile, "block_extension", true),
+            inline: crate::html::profile::admits(opts.profile, "inline_extension", false),
+        }
+    }
+
     /// Whether the extension of this name and version has a renderer.
     pub(crate) fn renders(&self, d: &ExtensionDeclaration) -> bool {
         self.list.iter().any(|e| {

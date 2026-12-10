@@ -22583,7 +22583,7 @@
     "C2-X-009",
     "C2-X-024"
    ],
-   "why": "C2-X-009: The div matcher receives that name, the quoted title, the bracket label, parsed attributes and parsed body blocks. C2-X-024: A source transform carries a `source` record with `form`, `name`, canonical `body` text, and any quoted title or bracket label, plus the core node's attributes on the extension node.",
+   "why": "C2-X-009: The div matcher receives that name, the quoted title, the bracket label, parsed attributes and parsed body blocks, and also the claimed core node itself, read-only, and its source record (C2-X-024), which the extension node it makes may keep as its `source`. C2-X-024: A source transform carries a `source` record with `form`, `name`, canonical `body` text, and any quoted title or bracket label, plus the core node's attributes on the extension node.",
    "summary": "the attributes of the claimed tabs div move to the extension node and stay out of the source body",
    "kind": "parse",
    "input": "{#t}\n:::: tabs\n::: tab \"A\"\nx\n:::\n::::\n",
@@ -127860,6 +127860,1101 @@
    "carve": "x\n\\:::\n\\{.c}\nv\n",
    "diagnostics": [],
    "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3505",
+  "clauses": [
+   "C2-I-089"
+  ],
+  "why": "C2-I-089: Unclosed, the two characters are text. A note that would close only because a caret pair inside it opens is text, and that caret pair is an ordinary bracket.",
+  "summary": "a note that closes behind an unclosed ^[ forms, its inner caret pair an ordinary bracket",
+  "kind": "render",
+  "input": "^[^[^[][[]][^[]]",
+  "options": {},
+  "expected": {
+   "html": "<p>^[<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>[^[]]</p>\n<section role=\"doc-endnotes\" aria-label=\"Footnotes\">\n  <hr>\n  <ol>\n    <li id=\"fn1\">\n      <p>^[][[]<a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a></p>\n    </li>\n  </ol>\n</section>"
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3506",
+  "clauses": [
+   "C2-I-089"
+  ],
+  "why": "C2-I-089: Unclosed, the two characters are text. A note that would close only because a caret pair inside it opens is text, and that caret pair is an ordinary bracket.",
+  "summary": "a later ^[ behind ^[ openers that never close opens a note that closes",
+  "kind": "render",
+  "input": "^[^[[^[[]]^[]",
+  "options": {},
+  "expected": {
+   "html": "<p>^[^[[^[[]]<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\" aria-label=\"Footnotes\">\n  <hr>\n  <ol>\n    <li id=\"fn1\">\n      <p><a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a></p>\n    </li>\n  </ol>\n</section>"
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3504",
+  "clauses": [
+   "C2-I-118",
+   "C2-I-089"
+  ],
+  "why": "C2-I-118: Every opening bracket, `^[`, extension bracket and delimiter opener that was pushed and is not yet closed or removed counts one, whether or not it later forms a construct.",
+  "summary": "a note that closes past the depth cap forms: after 101 ^[* units, x*]] closes notes 100 and 99, and note 99 is the footnote",
+  "kind": "render",
+  "input": "^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*x*]]",
+  "options": {},
+  "expected": {
+   "html": "<p>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\" aria-label=\"Footnotes\">\n  <hr>\n  <ol>\n    <li id=\"fn1\">\n      <p><strong>^[</strong>^[*x*]<a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a></p>\n    </li>\n  </ol>\n</section>"
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3509",
+  "clauses": [
+   "C2-W-088"
+  ],
+  "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report.",
+  "summary": "both brace lines above a list take the brace line kind the bare parse reports (carve#7936 shape D)",
+  "kind": "format",
+  "input": "x\n\\| a |\n\\{.c}\n\\{.d}\n- w\n",
+  "options": {},
+  "expected": {
+   "carve": "x\n\\| a |\n\\{.c}\n\\{.d}\n\\- w\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3510",
+  "clauses": [
+   "C2-I-035",
+   "C2-W-088"
+  ],
+  "why": "C2-I-035: One that attaches to nothing is printed as written: nothing inside it is transformed, smart quotes included. C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report.",
+  "summary": "an attribute line below a braced span below an escaped fence pair stays bare (carve#7936 shape E)",
+  "kind": "format",
+  "input": "\\::: c\n\\:::\n\\{-a-}\n\\{.e}\n",
+  "options": {},
+  "expected": {
+   "carve": "\\::: c\n\\:::\n\\{-a-}\n{.e}\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3511",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-146"
+  ],
+  "why": "C2-W-088: For every kind reported in a leaf block, escape every potential opener of that kind in that block, including those the bare parse did not report. C2-W-146: Where one of them reports a pair whose opening run is text the procedure wrote, each mark of that opening run takes a backslash, and both tests run again.",
+  "summary": "a braced highlight below an escaped fence pair keeps the equals escape of the bare pair rule (carve#7936 shape C)",
+  "kind": "format",
+  "input": "\\::: c\n\\:::\n\\{=x=}\n",
+  "options": {},
+  "expected": {
+   "carve": "\\::: c\n\\:::\n\\{\\=x=}\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3512",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early C2-W-125: Six: where a text character directly behind a node would lengthen that node, it gets the backslash ... a tag `#a` followed by the text `-é` is written `#a\\-é`.",
+  "summary": "a row-six escape behind a tag stays beside a colon line kind on another line (carve-js#6456)",
+  "kind": "format",
+  "input": ":\nx #a\\-é\n\\:::\n",
+  "options": {},
+  "expected": {
+   "carve": "\\:\nx #a\\-é\n\\:::\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3513",
+  "clauses": [
+   "C2-W-125"
+  ],
+  "why": "C2-W-125: One: a bare opening brace that reads on into a later construct of the tree gets the backslash ... of several braces it is the one glued before the construct ... case six wins only when cases one through five do not apply.",
+  "summary": "a brace glued before a tag on a later paragraph line takes row one, not a closer escape (carve#7959)",
+  "kind": "format",
+  "input": "x\n\\{#id}\n",
+  "options": {},
+  "expected": {
+   "carve": "x\n\\{#id}\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3514",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early C2-W-125: One: a bare opening brace that reads on into a later construct of the tree gets the backslash ... of several braces it is the one glued before the construct ... If distinct repairs affect distinct stretches, place all their backslashes in the same candidate.",
+  "summary": "a brace glued before a tag below a bare colon line keeps row one beside the colon line kind (carve#7959)",
+  "kind": "format",
+  "input": ":\n\\{#id}\n\\:::\n",
+  "options": {},
+  "expected": {
+   "carve": "\\:\n\\{#id}\n\\:::\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3515",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: This comparison, like the verify comparison, covers the whole group: behind a difference it goes on from the next line of the leaf block where the parse and the tree start the same node again. ... For every kind reported in a leaf block, escape every potential opener of that kind in that block ... for a line kind, the start of each line with that first character or delimiter ... In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early",
+  "summary": "a later heading line keeps its bulk escape beside a row-six tag below the line that opened the heading (carve-js#6458)",
+  "kind": "format",
+  "input": "\\# h\nx #a\\-é\n\\# h\n",
+  "options": {},
+  "expected": {
+   "carve": "\\# h\nx #a\\-é\n\\# h\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3516",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: This comparison, like the verify comparison, covers the whole group: behind a difference it goes on from the next line of the leaf block where the parse and the tree start the same node again. ... For every kind reported in a leaf block, escape every potential opener of that kind in that block ... for a line kind, the start of each line with that first character or delimiter ... In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early",
+  "summary": "a div line on a later paragraph line reports its colon kind and the comparison goes on below it (carve-js#6458)",
+  "kind": "format",
+  "input": "x @a\\-b\n\\::: n\nx @a\\-b\n\\: d\n",
+  "options": {},
+  "expected": {
+   "carve": "x @a\\-b\n\\::: n\nx @a\\-b\n\\: d\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3517",
+  "clauses": [
+   "C2-W-125"
+  ],
+  "why": "C2-W-125: One: a bare opening brace that reads on into a later construct of the tree gets the backslash ... of several braces it is the one glued before the construct ... case six wins only when cases one through five do not apply.",
+  "summary": "a brace glued before a tag takes row one when a tag stands on a later line of the paragraph (carve-js#6458)",
+  "kind": "format",
+  "input": "x \\{#a} z\n\\# h #b\\-c\n",
+  "options": {},
+  "expected": {
+   "carve": "x \\{#a} z\n# h #b\\-c\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3518",
+  "clauses": [
+   "C2-W-125"
+  ],
+  "why": "C2-W-125: One: a bare opening brace that reads on into a later construct of the tree gets the backslash ... of several braces it is the one glued before the construct, or else the last one inside the construct before its own attribute block, or else the nearest before it. ... For each missing node or overlapping stretch, use the first applicable case in this order; case six wins only when cases one through five do not apply.",
+  "summary": "two tags in one text brace are one stretch: row one escapes the brace, not the closer (carve#7960)",
+  "kind": "format",
+  "input": "\\{#id #b}\n",
+  "options": {},
+  "expected": {
+   "carve": "\\{#id #b}\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3519",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: A block opener at the start of a line has a line kind: its first character ... A block opener behind another block's marker on the same line and a C2-W-125 backslash take their own escape and give no kind. For every kind reported in a leaf block, escape every potential opener of that kind in that block",
+  "summary": "a brace line the paragraph claims reports its own brace kind below a tag brace line (carve#7961)",
+  "kind": "format",
+  "input": "\\{#i}\n\\{.d}\nx\n",
+  "options": {},
+  "expected": {
+   "carve": "\\{#i}\n\\{.d}\nx\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3520",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: A block opener at the start of a line has a line kind: its first character ... A block opener behind another block's marker on the same line and a C2-W-125 backslash take their own escape and give no kind. For every kind reported in a leaf block, escape every potential opener of that kind in that block",
+  "summary": "a brace line the div claims reports its own brace kind below a tag brace line (carve#7961)",
+  "kind": "format",
+  "input": "\\{#i}\n\\{.d}\n\\:::\n",
+  "options": {},
+  "expected": {
+   "carve": "\\{#i}\n\\{.d}\n\\:::\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3521",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: This comparison, like the verify comparison, covers the whole group: behind a difference it goes on from the next line of the leaf block where the parse and the tree start the same node again. ... For every kind reported in a leaf block, escape every potential opener of that kind in that block",
+  "summary": "the comparison goes on behind a mention lengthened by a name character and reports the colon fence (carve#7962)",
+  "kind": "format",
+  "input": ":\nx @a\\_\n\\:::\n",
+  "options": {},
+  "expected": {
+   "carve": "\\:\nx @a\\_\n\\:::\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3522",
+  "clauses": [
+   "C2-W-125",
+   "C2-W-088"
+  ],
+  "why": "C2-W-125: One: a bare opening brace that reads on into a later construct of the tree gets the backslash ... of several braces it is the one glued before the construct, or else the last one inside the construct before its own attribute block, or else the nearest before it. ... For each missing node or overlapping stretch, use the first applicable case in this order; case six wins only when cases one through five do not apply.",
+  "summary": "a tag line taken as an attribute line takes row one on its brace; the mention line below reads back bare (carve#7961)",
+  "kind": "format",
+  "input": "\\{#i}\n\\{@m #n}\nx\n",
+  "options": {},
+  "expected": {
+   "carve": "\\{#i}\n{@m #n}\nx\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3523",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: This comparison, like the verify comparison, covers the whole group: behind a difference it goes on from the next line of the leaf block where the parse and the tree start the same node again. ... For every kind reported in a leaf block, escape every potential opener of that kind in that block",
+  "summary": "the comparison goes on behind a tag lengthened by a name character and reports the colon fence (carve#7962)",
+  "kind": "format",
+  "input": ":\n#a\\_ y\n\\:::\n",
+  "options": {},
+  "expected": {
+   "carve": "\\:\n#a\\_ y\n\\:::\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3524",
+  "clauses": [
+   "C2-H-201",
+   "C2-H-165"
+  ],
+  "why": "C2-H-201: A resolved cross-reference that a profile degrades (C2-H-165), on its own or inside a degraded node, draws on it in the same way, where its text is written: past the budget its degraded text is its key, as plain text. C2-H-165: a resolved `xref` as the text it writes in its link (C2-H-096)",
+  "summary": "under comment a degraded cross-reference past the budget writes its key and reports the budget once (carve#7990)",
+  "kind": "render",
+  "input": "{#h}\n= ABC\n\n</#h> </#h>\n",
+  "options": {
+   "profile": "comment"
+  },
+  "host": {
+   "limits": {
+    "derivedTextBytes": 3
+   }
+  },
+  "expected": {
+   "html": "<p># ABC</p>\n<p>ABC h</p>",
+   "diagnostics": [
+    {
+     "code": "profile-construct-degraded",
+     "line": 1,
+     "column": 1,
+     "channel": "render-loss",
+     "severity": "warning"
+    },
+    {
+     "code": "profile-construct-degraded",
+     "line": 4,
+     "column": 1,
+     "channel": "render-loss",
+     "severity": "warning"
+    },
+    {
+     "code": "derived-text-budget",
+     "line": 4,
+     "column": 7,
+     "channel": "render-loss",
+     "severity": "warning"
+    },
+    {
+     "code": "profile-construct-degraded",
+     "line": 4,
+     "column": 7,
+     "channel": "render-loss",
+     "severity": "warning"
+    }
+   ],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3525",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early, and to nodes that the proposed bulk escapes would change. ... Every row places here what it places in a round of the kind rescue; no placement waits for a later round.",
+  "summary": "a row-six repair on the line that opened a heading joins the bulk candidate, so a later heading line keeps its bulk escape (carve#7975)",
+  "kind": "format",
+  "input": "\\# h #b\\-c\nx \\{#a} z\n\\# h #b\\-c\n",
+  "options": {},
+  "expected": {
+   "carve": "\\# h #b\\-c\nx \\{#a} z\n\\# h #b\\-c\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3526",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early, and to nodes that the proposed bulk escapes would change. ... Every row places here what it places in a round of the kind rescue; no placement waits for a later round.",
+  "summary": "a row-six repair on a line that opened a div, whose content the bare parse reads as attributes, joins the bulk candidate (carve#7975)",
+  "kind": "format",
+  "input": "\\::: h #b\\-c\n\\: d\n",
+  "options": {},
+  "expected": {
+   "carve": "\\::: h #b\\-c\n\\: d\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3527",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-125"
+  ],
+  "why": "C2-W-088: In the same candidate, apply the nine ordered C2-W-125 repair rows once to tree nodes the bare parse missed or ended early, and to nodes that the proposed bulk escapes would change. ... Every row places here what it places in a round of the kind rescue; no placement waits for a later round.",
+  "summary": "a row-six repair on the content line of a heading below an attribute line joins the bulk candidate (carve#7975)",
+  "kind": "format",
+  "input": "\\# h\n\\{#a}\n\\# h #b\\-c\n",
+  "options": {},
+  "expected": {
+   "carve": "\\# h\n\\{#a}\n\\# h #b\\-c\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3528",
+  "clauses": [
+   "C2-W-125"
+  ],
+  "why": "C2-W-125: One: a bare opening brace that reads on into a later construct of the tree gets the backslash ... For each missing node or overlapping stretch, use the first applicable case in this order; case six wins only when cases one through five do not apply.",
+  "summary": "a line-start brace before a tag takes row one and no closer escape beside a colon line (carve#7976)",
+  "kind": "format",
+  "input": "\\{#a}\n\\: d\n\\{#a}\n",
+  "options": {},
+  "expected": {
+   "carve": "\\{#a}\n: d\n\\{#a}\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3529",
+  "clauses": [
+   "C2-H-165",
+   "C2-H-096"
+  ],
+  "why": "C2-H-165: Inside a block that is degraded as a whole, the plain text is that of C2-H-143 for every node except an image, which keeps `[img: ALT]`, and a `raw_inline`, an `xref` and a `symbol`, which give the text of the inline forms, so a node with no children writes the same text at both levels.",
+  "summary": "a resolved cross-reference inside a definition list the profile degrades writes its target's text (carve-rs#5738)",
+  "kind": "render",
+  "input": ":: t\n: See </#e1> new\n\n{#e1}\n$$`E=mc^2`\n^ Equation #: Mass\n",
+  "options": {
+   "profile": "comment"
+  },
+  "expected": {
+   "html": "<p>t</p>\n<p>See Equation 1 new</p>\n<p>E=mc^2</p>\n<p>Equation 1: Mass</p>"
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3530",
+  "clauses": [
+   "C2-I-118",
+   "C2-I-089"
+  ],
+  "why": "C2-I-118: The depth of an opener is the number of entries open on the bracket stack and the delimiter stack together when the opener is read. ... An opener read while 200 entries are open is text: it is not pushed and takes part in no pairing, and the scan goes on behind it. ... A later closer pairs as if that opener were not there, so a closing bracket pairs with the nearest pushed bracket or is text when there is none",
+  "summary": "past the depth cap, a `]` that closes no bracket keeps the open entries, so a trailing `^[` forms no note (carve-rs#5730)",
+  "kind": "render",
+  "input": "*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[*^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[[[^1]]/[^]*^[*/[]\n",
+  "options": {},
+  "expected": {
+   "html": "<p><strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[<strong>^[</strong>^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a><em>[^]<strong>^[</strong></em>[]</p>\n<section role=\"doc-endnotes\" aria-label=\"Footnotes\">\n  <hr>\n  <ol>\n    <li id=\"fn1\">\n      <p>^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[^[[[^1]<a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a></p>\n    </li>\n  </ol>\n</section>"
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3534",
+  "clauses": [
+   "C2-M-114",
+   "C2-T-080"
+  ],
+  "why": "C2-M-114: An import with an element deeper than `maxDepth` is refused in the same way. The error names the option and the caller's value (C2-T-080).",
+  "summary": "a caller depth budget refuses an element one level too deep and names maxDepth and its value (carve#8001)",
+  "kind": "import",
+  "html": "<blockquote><p>x</p></blockquote>",
+  "options": {
+   "maxDepth": 1
+  },
+  "expected": {
+   "refusal": {
+    "error": "ImportLimitError",
+    "from": "html",
+    "option": "maxDepth",
+    "limit": 1
+   }
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3535",
+  "clauses": [
+   "C2-M-114"
+  ],
+  "why": "C2-M-114: The caller may also set `maxDepth`, a nonnegative count of element levels: an element of the body's top level stands at level 1 and an element inside another one level deeper; `<html>`, `<head>` and `<body>` take no level, and text and comments have none.",
+  "summary": "a caller depth budget equal to the deepest element level imports the input (carve#8001)",
+  "kind": "import",
+  "html": "<blockquote><p>x</p></blockquote>",
+  "options": {
+   "maxDepth": 2
+  },
+  "expected": {
+   "carve": "> x\n"
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3536",
+  "clauses": [
+   "C2-M-114"
+  ],
+  "why": "C2-M-114: The caller may also set `maxDepth`, a nonnegative count of element levels: an element of the body's top level stands at level 1 and an element inside another one level deeper; `<html>`, `<head>` and `<body>` take no level, and text and comments have none.",
+  "summary": "html, head and body take no level under a caller depth budget (carve#8001)",
+  "kind": "import",
+  "html": "<!doctype html><html><head><title>t</title></head><body><p>x</p></body></html>",
+  "options": {
+   "maxDepth": 1
+  },
+  "expected": {
+   "carve": "x\n"
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3531",
+  "clauses": [
+   "C2-W-069",
+   "C2-W-088"
+  ],
+  "why": "C2-W-088: The bare text gives each emphasis and strong its C2-W-069 form: where that parse shows a bare pair's own delimiter in its content pairing, or its content reading on past it, write that pair braced and parse the bare text again, and take that parse as the bare parse where it reads back or still reports a kind or asks for a form; otherwise the pair stays unbraced and the first parse stands.",
+  "summary": "an emphasis behind a strong whose bare form closes early stays bare: the bare parse holds it (carve-js#6462)",
+  "kind": "format",
+  "input": "{*a*/*} /b/\n",
+  "options": {},
+  "expected": {
+   "carve": "{*a*/*} /b/\n"
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3532",
+  "clauses": [
+   "C2-W-069",
+   "C2-W-088"
+  ],
+  "why": "C2-W-088: The bare text gives each emphasis and strong its C2-W-069 form: where that parse shows a bare pair's own delimiter in its content pairing, or its content reading on past it, write that pair braced and parse the bare text again, and take that parse as the bare parse where it reads back or still reports a kind or asks for a form; otherwise the pair stays unbraced and the first parse stands.",
+  "summary": "in a quote, an emphasis behind a strong whose bare form closes early stays bare (carve-js#6462)",
+  "kind": "format",
+  "input": "> {*a*/*} /b*/+\n",
+  "options": {},
+  "expected": {
+   "carve": "> {*a*/*} /b*/+\n"
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3533",
+  "clauses": [
+   "C2-W-069",
+   "C2-W-088"
+  ],
+  "why": "C2-W-088: The bare text gives each emphasis and strong its C2-W-069 form: where that parse shows a bare pair's own delimiter in its content pairing, or its content reading on past it, write that pair braced and parse the bare text again, and take that parse as the bare parse where it reads back or still reports a kind or asks for a form; otherwise the pair stays unbraced and the first parse stands.",
+  "summary": "in a quote in an item, a strong behind an emphasis whose bare form closes early stays bare (carve-js#6462)",
+  "kind": "format",
+  "input": "- > {/a/*/} *b* c\n",
+  "options": {},
+  "expected": {
+   "carve": "- > {/a/*/} *b* c\n"
+  },
+  "from": []
+ },
+  {
+  "id": "CC-3537",
+  "clauses": [
+   "C2-X-011",
+   "C2-X-024"
+  ],
+  "why": "C2-X-011: The fence matcher receives that language, the title, the bracket label, parsed attributes and the code text value, and also the claimed core node itself, read-only, and its source record (C2-X-024), which the extension node it makes may keep as its `source`. C2-X-024: Where the fallback is the claimed core node, it is that node without these attributes, which the extension node holds",
+  "summary": "a claimed math fence keeps the claimed code block, without its attributes, as its fallback and its source spelling as `source` (carve#8002)",
+  "kind": "parse",
+  "input": "{#m .wide}\n``` math \"Area *of* a circle\"\nA = \\pi r^2\n```\n",
+  "options": {
+   "extensions": [
+    "carve.mathBlock"
+   ]
+  },
+  "expected": {
+   "children": [
+    {
+     "type": "block_extension",
+     "name": "carve.mathBlock",
+     "version": "1",
+     "children": [],
+     "payload": [
+      {
+       "format": "application/x-tex",
+       "value": "A = \\pi r^2\n"
+      }
+     ],
+     "fallback": [
+      {
+       "type": "code_block",
+       "value": "A = \\pi r^2\n",
+       "syntax": "math",
+       "title": [
+        {
+         "type": "text",
+         "value": "Area *of* a circle"
+        }
+       ]
+      }
+     ],
+     "source": {
+      "form": "fence",
+      "name": "math",
+      "body": "A = \\pi r^2\n",
+      "title": "Area *of* a circle"
+     },
+     "attrs": {
+      "id": "m",
+      "classes": [
+       "wide"
+      ]
+     }
+    }
+   ]
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3542",
+  "clauses": [
+   "C2-X-064",
+   "C2-A-122"
+  ],
+  "why": "C2-X-064: The `carve.spoiler` node holds the bracket content in `children`, which its renderer writes, and a copy of it in its fallback, so resolution visits the content on every path (C2-X-032, C2-A-122).",
+  "summary": "the inline spoiler holds its content in `children` and a copy in its fallback (carve#8009, replaces the tree of carve#6983)",
+  "kind": "parse",
+  "input": "A :spoiler[secret] word.\n",
+  "options": {
+   "extensions": [
+    "carve.spoiler",
+    "carve.spoilerBlock"
+   ]
+  },
+  "expected": {
+   "children": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "value": "A "
+      },
+      {
+       "type": "inline_extension",
+       "name": "carve.spoiler",
+       "version": "1",
+       "children": [
+        {
+         "type": "text",
+         "value": "secret"
+        }
+       ],
+       "fallback": [
+        {
+         "type": "text",
+         "value": "secret"
+        }
+       ],
+       "source": {
+        "form": "inline",
+        "name": "spoiler",
+        "body": "secret"
+       }
+      },
+      {
+       "type": "text",
+       "value": " word."
+      }
+     ]
+    }
+   ]
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3543",
+  "clauses": [
+   "C2-X-064",
+   "C2-X-032"
+  ],
+  "why": "C2-X-064: The `carve.spoiler` node holds the bracket content in `children`, which its renderer writes, and a copy of it in its fallback, so resolution visits the content on every path (C2-X-032, C2-A-122). C2-X-032: Resolution visits one view of an extension node: its `children` and named slots when a renderer is registered in the selected mode's channel (C2-X-033, C2-X-052) for its name and version or for an extension node whose slots hold it, and the profile admits the node (C2-H-163), and its fallback otherwise.",
+  "summary": "a reference link in a top-level inline spoiler writes the link from source (carve#8009)",
+  "kind": "render",
+  "input": "A :spoiler[hi [k]] b.\n\n[k]: /url\n",
+  "options": {
+   "extensions": [
+    "carve.spoiler",
+    "carve.spoilerBlock"
+   ],
+   "renderers": {
+    "carve.spoiler": "standard",
+    "carve.spoilerBlock": "standard"
+   }
+  },
+  "expected": {
+   "html": "<p>A <span class=\"spoiler\">hi <a href=\"/url\">k</a></span> b.</p>"
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3544",
+  "clauses": [
+   "C2-X-064",
+   "C2-X-032"
+  ],
+  "why": "C2-X-064: The `carve.spoiler` node holds the bracket content in `children`, which its renderer writes, and a copy of it in its fallback, so resolution visits the content on every path (C2-X-032, C2-A-122). C2-X-032: Resolution visits one view of an extension node: its `children` and named slots when a renderer is registered in the selected mode's channel (C2-X-033, C2-X-052) for its name and version or for an extension node whose slots hold it, and the profile admits the node (C2-H-163), and its fallback otherwise.",
+  "summary": "a reference link in a top-level inline spoiler writes the link from a parsed tree whose `children` are unresolved (carve#8009)",
+  "kind": "render",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "extensions": [
+    {
+     "name": "carve.spoiler",
+     "required": false,
+     "slots": [],
+     "version": "1"
+    }
+   ],
+   "children": [
+    {
+     "type": "paragraph",
+     "children": [
+      {
+       "type": "text",
+       "value": "A "
+      },
+      {
+       "type": "inline_extension",
+       "name": "carve.spoiler",
+       "version": "1",
+       "source": {
+        "name": "spoiler",
+        "body": "hi [k]",
+        "form": "inline"
+       },
+       "children": [
+        {
+         "type": "text",
+         "value": "hi "
+        },
+        {
+         "type": "link",
+         "key": "k",
+         "namespace": "link",
+         "refForm": "shortcut",
+         "children": [
+          {
+           "type": "text",
+           "value": "k"
+          }
+         ]
+        }
+       ],
+       "fallback": [
+        {
+         "type": "text",
+         "value": "hi "
+        },
+        {
+         "type": "link",
+         "key": "k",
+         "namespace": "link",
+         "refForm": "shortcut",
+         "href": "/url",
+         "children": [
+          {
+           "type": "text",
+           "value": "k"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "value": " b."
+      }
+     ]
+    },
+    {
+     "type": "link_reference_definition",
+     "key": "k",
+     "namespace": "link",
+     "href": "/url"
+    }
+   ]
+  },
+  "options": {
+   "extensions": [
+    "carve.spoiler",
+    "carve.spoilerBlock"
+   ],
+   "renderers": {
+    "carve.spoiler": "standard",
+    "carve.spoilerBlock": "standard"
+   }
+  },
+  "expected": {
+   "html": "<p>A <span class=\"spoiler\">hi <a href=\"/url\">k</a></span> b.</p>"
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3545",
+  "clauses": [
+   "C2-X-064",
+   "C2-X-032"
+  ],
+  "why": "C2-X-064: The `carve.spoiler` node holds the bracket content in `children`, which its renderer writes, and a copy of it in its fallback, so resolution visits the content on every path (C2-X-032, C2-A-122). C2-X-032: Resolution visits one view of an extension node: its `children` and named slots when a renderer is registered in the selected mode's channel (C2-X-033, C2-X-052) for its name and version or for an extension node whose slots hold it, and the profile admits the node (C2-H-163), and its fallback otherwise.",
+  "summary": "a reference link in an inline spoiler inside a tab slot writes the link from source (carve#8009)",
+  "kind": "render",
+  "input": ":::: tabs\n::: tab \"One\"\n:spoiler[hi [k]]\n:::\n::::\n\n[k]: /url\n",
+  "options": {
+   "extensions": [
+    "carve.tabs",
+    "carve.spoiler",
+    "carve.spoilerBlock"
+   ],
+   "renderers": {
+    "carve.tabs": "standard",
+    "carve.spoiler": "standard",
+    "carve.spoilerBlock": "standard"
+   }
+  },
+  "expected": {
+   "html": "<div class=\"tabs\" role=\"group\" aria-label=\"Tabs\"><input type=\"radio\" name=\"tabs-1\" id=\"tabs-1-0\" checked><label for=\"tabs-1-0\">One</label><div class=\"tab-panel\" role=\"group\" aria-label=\"One\"><p><span class=\"spoiler\">hi <a href=\"/url\">k</a></span></p></div></div>"
+  },
+  "from": []
+ },
+ {
+  "id": "CC-3546",
+  "clauses": [
+   "C2-X-064",
+   "C2-X-032"
+  ],
+  "why": "C2-X-064: The `carve.spoiler` node holds the bracket content in `children`, which its renderer writes, and a copy of it in its fallback, so resolution visits the content on every path (C2-X-032, C2-A-122). C2-X-032: Resolution visits one view of an extension node: its `children` and named slots when a renderer is registered in the selected mode's channel (C2-X-033, C2-X-052) for its name and version or for an extension node whose slots hold it, and the profile admits the node (C2-H-163), and its fallback otherwise.",
+  "summary": "a reference link in an inline spoiler inside a tab slot writes the link from a parsed tree whose `children` are unresolved (carve#8009)",
+  "kind": "render",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "extensions": [
+    {
+     "name": "carve.spoiler",
+     "required": false,
+     "slots": [],
+     "version": "1"
+    },
+    {
+     "name": "carve.tab",
+     "required": false,
+     "slots": [
+      "title",
+      "body"
+     ],
+     "version": "1"
+    },
+    {
+     "name": "carve.tabs",
+     "required": false,
+     "slots": [
+      "tabs"
+     ],
+     "version": "1"
+    }
+   ],
+   "children": [
+    {
+     "type": "block_extension",
+     "name": "carve.tabs",
+     "version": "1",
+     "source": {
+      "name": "tabs",
+      "body": "::: tab \"One\"\n:spoiler[hi [k]]\n:::\n",
+      "form": "div"
+     },
+     "children": [],
+     "fallback": [
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "strong",
+         "children": [
+          {
+           "type": "text",
+           "value": "One"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "type": "paragraph",
+       "children": [
+        {
+         "type": "span",
+         "attrs": {
+          "classes": [
+           "ext-spoiler"
+          ]
+         },
+         "children": [
+          {
+           "type": "text",
+           "value": "hi "
+          },
+          {
+           "type": "link",
+           "key": "k",
+           "namespace": "link",
+           "refForm": "shortcut",
+           "href": "/url",
+           "children": [
+            {
+             "type": "text",
+             "value": "k"
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "slots": {
+      "tabs": [
+       {
+        "type": "block_extension",
+        "name": "carve.tab",
+        "version": "1",
+        "source": {
+         "name": "tab",
+         "body": ":spoiler[hi [k]]\n",
+         "form": "div",
+         "title": "One"
+        },
+        "children": [],
+        "fallback": [
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "strong",
+            "children": [
+             {
+              "type": "text",
+              "value": "One"
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "type": "paragraph",
+          "children": [
+           {
+            "type": "span",
+            "attrs": {
+             "classes": [
+              "ext-spoiler"
+             ]
+            },
+            "children": [
+             {
+              "type": "text",
+              "value": "hi "
+             },
+             {
+              "type": "link",
+              "key": "k",
+              "namespace": "link",
+              "refForm": "shortcut",
+              "href": "/url",
+              "children": [
+               {
+                "type": "text",
+                "value": "k"
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         }
+        ],
+        "slots": {
+         "body": [
+          {
+           "type": "paragraph",
+           "children": [
+            {
+             "type": "inline_extension",
+             "name": "carve.spoiler",
+             "version": "1",
+             "source": {
+              "name": "spoiler",
+              "body": "hi [k]",
+              "form": "inline"
+             },
+             "children": [
+              {
+               "type": "text",
+               "value": "hi "
+              },
+              {
+               "type": "link",
+               "key": "k",
+               "namespace": "link",
+               "refForm": "shortcut",
+               "children": [
+                {
+                 "type": "text",
+                 "value": "k"
+                }
+               ]
+              }
+             ],
+             "fallback": [
+              {
+               "type": "text",
+               "value": "hi "
+              },
+              {
+               "type": "link",
+               "key": "k",
+               "namespace": "link",
+               "refForm": "shortcut",
+               "href": "/url",
+               "children": [
+                {
+                 "type": "text",
+                 "value": "k"
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          }
+         ],
+         "title": [
+          {
+           "type": "text",
+           "value": "One"
+          }
+         ]
+        }
+       }
+      ]
+     }
+    },
+    {
+     "type": "link_reference_definition",
+     "key": "k",
+     "namespace": "link",
+     "href": "/url"
+    }
+   ]
+  },
+  "options": {
+   "extensions": [
+    "carve.tabs",
+    "carve.spoiler",
+    "carve.spoilerBlock"
+   ],
+   "renderers": {
+    "carve.tabs": "standard",
+    "carve.spoiler": "standard",
+    "carve.spoilerBlock": "standard"
+   }
+  },
+  "expected": {
+   "html": "<div class=\"tabs\" role=\"group\" aria-label=\"Tabs\"><input type=\"radio\" name=\"tabs-1\" id=\"tabs-1-0\" checked><label for=\"tabs-1-0\">One</label><div class=\"tab-panel\" role=\"group\" aria-label=\"One\"><p><span class=\"spoiler\">hi <a href=\"/url\">k</a></span></p></div></div>"
   },
   "from": []
  }

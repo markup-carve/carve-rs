@@ -10,6 +10,7 @@ pub mod order;
 pub mod plain;
 pub mod slug;
 pub mod table;
+pub(crate) mod view;
 
 use crate::Arena;
 use crate::ast::{Document, Node, TableColumnResolvedAlign};
@@ -64,6 +65,7 @@ pub fn resolve<'a>(doc: &mut Document<'a>, opts: &Options, arena: &'a Arena) {
 
 /// C2-A-135: a supplied tree's resolution results are never render inputs.
 pub fn clear_results(doc: &mut Document<'_>) {
+    let _view = view::scope();
     doc.stages = None;
     for node in doc.children.iter_mut() {
         clear_node(node, 1);
@@ -112,6 +114,9 @@ fn clear_node(node: &mut Node<'_>, depth: usize) {
     clear_inline_result(node);
     clear_block_result(node);
     node.for_each_child_mut(&mut |child| clear_node(child, depth + 1));
+    if matches!(node, Node::BlockExtension(_) | Node::InlineExtension(_)) {
+        view::for_each_slot_node_mut(node, &mut |child| clear_node(child, depth + 1));
+    }
 }
 
 fn clear_inline_result(node: &mut Node<'_>) {
@@ -171,6 +176,7 @@ pub(crate) fn resolve_files<'a>(
     files: Option<&files::Files<'a>>,
     dups: &mut Vec<Duplicate>,
 ) -> bool {
+    let _view = view::scope();
     let (results, ordered) = compute(doc, opts, arena, files, dups);
     // C2-I-098: resolution may refill a copy the inline pass omitted. Keep
     // the resolved tree within one parse-wide budget in document order.
@@ -297,6 +303,11 @@ pub(crate) fn every_node<'r, 'a>(nodes: &'r [Node<'a>], out: &mut Vec<&'r Node<'
         };
         for c in order::slots(n).chain(columns) {
             every_node(std::slice::from_ref(c), out, depth + 1);
+        }
+        if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
+            for slot in view::rendered_slots(n) {
+                every_node(slot.nodes, out, depth + 1);
+            }
         }
     }
 }
@@ -738,6 +749,9 @@ fn apply<'a>(n: &mut Node<'a>, res: &AddrMap<usize, Res<'a>>, remaining: &mut us
         }
     }
     n.for_each_child_mut(&mut |c| apply(c, res, remaining, depth + 1));
+    if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
+        view::for_each_slot_node_mut(n, &mut |c| apply(c, res, remaining, depth + 1));
+    }
 }
 
 /// The node types `set` writes.

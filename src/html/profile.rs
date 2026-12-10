@@ -248,6 +248,14 @@ pub(super) fn profile_container(n: &Node) -> bool {
     )
 }
 
+/// Whether `profile` admits the node type `ty` on its axis (C2-H-163).
+pub(crate) fn admits(profile: crate::options::Profile, ty: &str, block: bool) -> bool {
+    crate::tables::PROFILES
+        .iter()
+        .find(|row| row.name == profile.name())
+        .is_none_or(|row| allows(row, ty, block))
+}
+
 fn allows(row: &ProfileRow, ty: &str, block: bool) -> bool {
     let (deny, allow) = if block {
         (row.denied_block, row.allowed_block)

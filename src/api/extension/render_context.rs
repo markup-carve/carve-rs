@@ -256,6 +256,18 @@ impl RenderContext<'_> {
         })
     }
 
+    /// The standard renderers' inline HTML of typed nodes.
+    pub(crate) fn render_inline_nodes(&self, nodes: &[ArenaNode<'_>]) -> String {
+        let paragraph = Node::Paragraph(Box::new(crate::ast::owned::Paragraph {
+            children: nodes.iter().map(ArenaNode::owned).collect(),
+            ..Default::default()
+        }));
+        let html = self.host.render_nodes(&[paragraph]);
+        html.strip_prefix("<p>")
+            .and_then(|h| h.strip_suffix("</p>"))
+            .map_or_else(|| html.clone(), str::to_string)
+    }
+
     /// The standard renderers' inline HTML of interchange values.
     pub(crate) fn render_inlines_json(&self, nodes: &Value) -> Result<String, Error> {
         let paragraph = Value::Array(vec![serde_json::json!({

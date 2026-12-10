@@ -265,6 +265,89 @@ fn the_tabs_renderer_reads_a_supplied_tree() {
     assert_eq!(out["ok"]["diagnostics"], json!([]));
 }
 
+/// C2-X-032, C2-A-135 (carve#8009): a render resolves the slots of a node
+/// its renderer writes, so a reference link stored unresolved in a tab slot
+/// writes the link, and a stale `href` there is overwritten.
+#[test]
+fn the_tabs_renderer_resolves_the_slots_of_a_supplied_tree() {
+    let tree = |href: Option<&str>| {
+        let mut link = json!({"type": "link", "key": "k", "namespace": "link", "refForm": "shortcut",
+            "children": [{"type": "text", "value": "k"}]});
+        if let Some(href) = href {
+            link["href"] = href.into();
+        }
+        let body = json!([{"type": "paragraph", "children": [link]}]);
+        let tab = json!({"type": "block_extension", "name": "carve.tab", "version": "1", "children": [],
+            "slots": {"title": [{"type": "text", "value": "A"}], "body": body},
+            "fallback": [{"type": "paragraph", "children": [{"type": "strong", "children": [{"type": "text", "value": "A"}]}]}]});
+        json!({"type": "document", "astVersion": "3.0",
+            "extensions": [
+                {"name": "carve.tab", "version": "1", "required": false, "slots": ["title", "body"]},
+                {"name": "carve.tabs", "version": "1", "required": false, "slots": ["tabs"]}],
+            "children": [
+                {"type": "block_extension", "name": "carve.tabs", "version": "1", "children": [],
+                    "slots": {"tabs": [tab]}, "fallback": []},
+                {"type": "link_reference_definition", "key": "k", "namespace": "link", "href": "/url"}]})
+    };
+    for href in [None, Some("/stale")] {
+        let out = call(&json!({"call": "render", "tree": tree(href),
+            "options": {"extensions": ["carve.tabs"], "renderers": {"carve.tabs": "standard"}}}));
+        let html = out["ok"]["html"].as_str().unwrap_or_default();
+        assert!(
+            html.contains("<p><a href=\"/url\">k</a></p>"),
+            "{href:?}: {out}"
+        );
+    }
+}
+
+/// C2-X-032: an extension node without a renderer inside the `children` of
+/// a rendered spoiler is written by its fallback, so resolution visits that
+/// fallback, not its own children.
+#[test]
+fn an_unrendered_extension_in_rendered_children_resolves_its_fallback() {
+    let link = json!({"type": "link", "key": "k", "namespace": "link", "refForm": "shortcut",
+        "children": [{"type": "text", "value": "k"}]});
+    let other = json!({"type": "inline_extension", "name": "x.other", "version": "1",
+        "children": [], "fallback": [link]});
+    let tree = json!({"type": "document", "astVersion": "3.0",
+        "extensions": [
+            {"name": "carve.spoiler", "version": "1", "required": false, "slots": []},
+            {"name": "x.other", "version": "1", "required": false, "slots": []}],
+        "children": [
+            {"type": "paragraph", "children": [{"type": "inline_extension", "name": "carve.spoiler",
+                "version": "1", "children": [other], "fallback": []}]},
+            {"type": "link_reference_definition", "key": "k", "namespace": "link", "href": "/url"}]});
+    let out = call(&json!({"call": "render", "tree": tree,
+        "options": {"extensions": ["carve.spoiler"], "renderers": {"carve.spoiler": "standard"}}}));
+    assert_eq!(
+        out["ok"]["html"], "<p><span class=\"spoiler\"><a href=\"/url\">k</a></span></p>",
+        "{out}"
+    );
+}
+
+/// C2-X-032 (carve#8009 review): an invalid swatch writes its `value` slot,
+/// the view resolution visits, so a reference stored unresolved in it links.
+#[test]
+fn an_invalid_swatch_writes_its_resolved_value_slot() {
+    let tree: Value = serde_json::from_str(r#"{"astVersion": "3.0", "children": [{"children": [{"type": "text", "value": "a "}, {"children": [], "fallback": [{"type": "text", "value": "x "}, {"children": [{"type": "text", "value": "k"}], "key": "k", "namespace": "link", "refForm": "shortcut", "type": "link"}], "name": "carve.colorSwatch", "props": {"value": "x k"}, "slots": {"value": [{"type": "text", "value": "x "}, {"children": [{"type": "text", "value": "k"}], "key": "k", "namespace": "link", "refForm": "shortcut", "type": "link"}]}, "source": {"body": "x [k]", "form": "inline", "name": "color"}, "type": "inline_extension", "version": "1"}, {"type": "text", "value": " b"}], "type": "paragraph"}, {"href": "/url", "key": "k", "namespace": "link", "type": "link_reference_definition"}], "extensions": [{"name": "carve.colorSwatch", "required": false, "slots": ["value"], "version": "1"}], "srcByteLength": 29, "stages": ["referenceResolution", "tableAlignment"], "type": "document"}"#).unwrap_or_default();
+    let case = json!({"id": "swatch", "tree": tree,
+        "options": {"extensions": ["carve.colorSwatch"], "renderers": {"carve.colorSwatch": "standard"}},
+        "expected": {"html": "<p>a x <a href=\"/url\">k</a> b</p>"}});
+    assert_eq!(check(&case), None);
+}
+
+/// C2-N-053 (carve#8009 review): a reference in a rendered tab slot of an
+/// included file resolves against that file's definitions.
+#[test]
+fn a_rendered_slot_of_an_included_file_keeps_its_file_scope() {
+    let case = json!({"id": "included tab",
+        "input": "A [k].\n\n{{ b.crv }}\n\n[k]: /parent\n",
+        "files": {"b.crv": {"text": ":::: tabs\n::: tab \"T\"\nIn [k].\n:::\n::::\n\n[k]: /included\n"}},
+        "options": {"extensions": ["carve.tabs"], "renderers": {"carve.tabs": "standard"}},
+        "expected": {"htmlIncludes": "In <a href=\"/included\">k</a>"}});
+    assert_eq!(check(&case), None);
+}
+
 const TABS: &str = ":::: tabs\n::: tab \"A\"\nSome *x*\n:::\n\n::: tab \"B\"\n- y\n:::\n::::\n";
 
 fn assert_clean(how: &str, written: &api::WriteResult) {

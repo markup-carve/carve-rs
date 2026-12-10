@@ -242,10 +242,8 @@ fn loss_problems(expected: &Expected, imported: api::Imported) -> Vec<String> {
 
 /// Pinned fixtures whose expected bytes a later fix moved, as carve-js and carve main already have them. Each entry
 /// gives the bytes that replace the pinned `carve` and drops its losses; drop the entry once the fixture at the pin
-/// agrees. carve#7975 (carve#7998): the dash runs on the line that opened the table repair in the bulk candidate, so
-/// line one keeps its `|` escape, as in 0.2.0.
-const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] =
-    &[("test-gfm-7433b3af55", "\\| a | b\n\\| -\\-- | -\\-- |\n")];
+/// agrees.
+const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[];
 
 fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
     if let Some((_, carve)) = CORRECTED_AHEAD_OF_PIN.iter().find(|(id, _)| *id == case.id) {
@@ -315,27 +313,9 @@ fn shared_html_import_cases() {
 /// Holds of the pinned manifest that carve-rs passes ahead of the pin, with the carve PR that retires them. Once the
 /// pin carries that PR the id is no longer held, and the run asks to drop it here.
 const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
-    ("test-gfm-213a7226a1", "carve#7970"),
-    ("test-gfm-250d70dbd7", "carve#7970"),
-    ("test-gfm-560062eff0", "carve#7970"),
-    ("test-gfm-6085ec65a6", "carve#7970"),
-    ("test-commonmark-426a5b1327", "carve#7970"),
-    ("test-commonmark-ac512b72f0", "carve#7970"),
-    ("ticket-carve-rs-5340", "carve#7970"),
-    ("ticket-carve-rs-5377", "carve#7970"),
     ("test-bbcode-ad97b70dc2", "carve#7833"),
-    ("test-bbcode-0c9e55b7f4", "carve#7969"),
-    ("test-bbcode-1cddcb5f2d", "carve#7969"),
-    ("test-bbcode-6b8d9fae5b", "carve#7969"),
-    ("test-bbcode-d7c7102d6e", "carve#7969"),
-    ("test-bbcode-d74b7e1cff", "carve#7969"),
-    ("test-djot-4d97484306", "carve#7972"),
     ("test-djot-a38e6e53f5", "carve#7930"),
     ("test-djot-ffd3c002e7", "carve#7930"),
-    ("test-gfm-1e7fcf111f", "carve#7986"),
-    ("test-gfm-30ddab73b3", "carve#7986"),
-    ("test-gfm-ae7fd75711", "carve#7986"),
-    ("test-gfm-c26c5ac9bc", "carve#7986"),
     ("ticket-carve-7833-hr-in-strong", "carve#7833"),
     ("ticket-carve-7833-inline-inside-flattened", "carve#7833"),
     ("ticket-carve-7833-link-host", "carve#7833"),
@@ -345,15 +325,9 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-7833-strict-allowed", "carve#7833"),
     ("ticket-carve-7833-style-host", "carve#7833"),
     ("ticket-carve-7833-two-inline-hosts", "carve#7833"),
-    ("ticket-carve-rs-5375", "carve#7986"),
-    ("ticket-carve-rs-5375-empty-note", "carve#7986"),
-    ("ticket-carve-rs-5388", "carve#7986"),
     ("test-gfm-d7b936bd7b", "carve-rs#5346 hold retirement"),
     ("ticket-carve-rs-5346", "carve-rs#5346 hold retirement"),
     ("ticket-carve-rs-5348", "carve-rs#5348 hold retirement"),
-    ("test-gfm-5eebcfcfbb", "carve#8003"),
-    ("test-gfm-ca056edbe9", "carve#8003"),
-    ("test-gfm-f9f1ad40ca", "carve#8003"),
     ("ticket-carve-7872", "carve#7872 rs expected-fail entry"),
     (
         "ticket-carve-7872-words",
