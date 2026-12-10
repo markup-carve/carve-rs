@@ -40,6 +40,33 @@ const CASES: &[(&str, &str)] = &[
     ("*x*\\_a@b.c", "/x/[_a@b.c](mailto:_a@b.c)\n"),
     ("a\\\\b@c.d", "a\\\\[b@c.d](mailto:b@c.d)\n"),
     ("<a@b.c>", "<a@b.c>\n"),
+    ("[xmpp:a@b.c](xmpp:a@b.c)", "[xmpp:a@b.c](xmpp:a@b.c)\n"),
+    ("<xmpp:a@b.c>", "<xmpp:a@b.c>\n"),
+    ("`c`\\+xBcx\\@ex-a.org.", "`c`+xBcx@ex-a.org.\n"),
+    ("_a_\\-\\@x.com", "/a/-\\@x.com\n"),
+    (
+        "*see a9@ex-a.org\\_*",
+        "/see [a9@ex-a.org](mailto:a9@ex-a.org)_/\n",
+    ),
+    (
+        "xmpp:9\\+99@q.r.st)",
+        "xmpp:[9+99@q.r.st](mailto:9+99@q.r.st))\n",
+    ),
+    (
+        "&#x61;Bc9@ex-a.org*",
+        "a[Bc9@ex-a.org](mailto:Bc9@ex-a.org)*\n",
+    ),
+    ("&amp;b@c.d", "&[b@c.d](mailto:b@c.d)\n"),
+    (
+        "| mailto:_Bc.\\@c.d&amp; |\n|---|\n",
+        "|= [mailto:_Bc.\\@c.d](mailto:_Bc.@c.d)& |\n",
+    ),
+    ("~~&#x61;\\-a@c.d`c`~~", "{-a[-a@c.d](mailto:-a@c.d)`c`-}\n"),
+    (
+        "x\n_mailto:a\\@x.com_",
+        "x\n/mailto:[a@x.com](mailto:a@x.com)/\n",
+    ),
+    ("**_mailto:+@c.d_**", "*/mailto:[+\\@c.d](mailto:+@c.d)/*\n"),
 ];
 
 #[test]

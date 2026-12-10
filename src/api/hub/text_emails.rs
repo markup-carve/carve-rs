@@ -58,6 +58,7 @@ struct Atom<'a> {
     /// The source range of each byte of `text`: two bytes for an escape.
     bytes: Vec<(usize, usize)>,
     link: bool,
+    escaped: bool,
 }
 
 impl Atom<'_> {
@@ -71,24 +72,88 @@ impl Atom<'_> {
 }
 
 /// The source range of each byte of `text`, read from `raw` at `base`, or
-/// `None` when `raw` spells it otherwise than with escapes.
+/// `None` when `raw` spells it otherwise than with escapes and character
+/// references.
 fn escaped_bytes(raw: &str, text: &str, base: usize) -> Option<Vec<(usize, usize)>> {
-    let raw = raw.as_bytes();
     let mut bytes = Vec::with_capacity(text.len());
-    let mut at = 0;
-    for &b in text.as_bytes() {
-        let escape = raw.get(at) == Some(&b'\\')
-            && raw.get(at + 1) == Some(&b)
-            && b.is_ascii_punctuation()
-            && b != b'+';
-        let width = if escape { 2 } else { 1 };
-        if !escape && raw.get(at) != Some(&b) {
-            return None;
-        }
-        bytes.push((base + at, base + at + width));
+    let (mut at, mut t) = (0, 0);
+    while t < text.len() {
+        let (width, len) = spelling(raw.as_bytes(), at, text, t)?;
+        bytes.extend(std::iter::repeat_n((base + at, base + at + width), len));
         at += width;
+        t += len;
     }
     (at == raw.len()).then_some(bytes)
+}
+
+/// How `raw` at `at` spells `text` at `t`: its source width and text length.
+fn spelling(raw: &[u8], at: usize, text: &str, t: usize) -> Option<(usize, usize)> {
+    let b = *text.as_bytes().get(t)?;
+    let rest = raw.get(at..)?;
+    if rest.first() == Some(&b'\\')
+        && rest.get(1) == Some(&b)
+        && b.is_ascii_punctuation()
+        && b != b'+'
+    {
+        return Some((2, 1));
+    }
+    let tail = text.get(t..)?;
+    match reference(rest).filter(|&(w, _)| {
+        rest.get(..w)
+            .is_some_and(|r| !tail.as_bytes().starts_with(r))
+    }) {
+        Some((width, Some(c))) => tail.starts_with(c).then_some((width, c.len_utf8())),
+        // A named reference reads as one or two characters: the width after
+        // which the source goes on spelling the text.
+        Some((width, None)) => tail
+            .char_indices()
+            .map(|(i, c)| i + c.len_utf8())
+            .take(2)
+            .find(|&len| {
+                t + len == text.len() && at + width == raw.len()
+                    || plain(raw, at + width, text, t + len)
+            })
+            .map(|len| (width, len)),
+        None => (rest.first() == Some(&b)).then_some((1, 1)),
+    }
+}
+
+/// Whether `raw` at `at` spells `text` at `t` with a plain byte or an escape.
+fn plain(raw: &[u8], at: usize, text: &str, t: usize) -> bool {
+    let (Some(&b), Some(&r)) = (text.as_bytes().get(t), raw.get(at)) else {
+        return false;
+    };
+    r == b || r == b'\\' && raw.get(at + 1) == Some(&b) || r == b'&'
+}
+
+/// The width of the character reference `raw` opens with, and the
+/// character a numeric one stands for.
+fn reference(raw: &[u8]) -> Option<(usize, Option<char>)> {
+    let end = raw.iter().take(34).position(|&b| b == b';')?;
+    let numeric = |digits: &[u8], radix: u32, most: usize| {
+        let valid = (1..=most).contains(&digits.len()) && digits.iter().all(u8::is_ascii_hexdigit);
+        let value = u32::from_str_radix(std::str::from_utf8(digits).ok()?, radix).ok()?;
+        valid.then(|| {
+            Some(
+                char::from_u32(value)
+                    .filter(|&c| c != '\0')
+                    .unwrap_or('\u{fffd}'),
+            )
+        })
+    };
+    let read = match raw.get(..end)? {
+        [b'&', b'#', b'x' | b'X', hex @ ..] => numeric(hex, 16, 6)?,
+        [b'&', b'#', digits @ ..] => numeric(digits, 10, 7)?,
+        [b'&', first, name @ ..]
+            if first.is_ascii_alphabetic()
+                && !name.is_empty()
+                && name.iter().all(u8::is_ascii_alphanumeric) =>
+        {
+            None
+        }
+        _ => return None,
+    };
+    Some((end + 1, read))
 }
 
 /// A run of atoms, read as one text node.
@@ -131,7 +196,7 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: Node<'a>, read: &str)
     for parent in parents {
         split_schemes(arena, parent, &source);
         for run in runs(parent, &source) {
-            let parts = parts(&run);
+            let parts = parts(&run, &source);
             if parts != current(&run) {
                 rebuild(arena, &run, &parts, &source);
             }
@@ -197,6 +262,10 @@ fn split_schemes<'a>(arena: &'a comrak::Arena<'a>, parent: Node<'a>, source: &So
         let Some((start, _)) = source.range(pos) else {
             continue;
         };
+        // An authored `[..](..)` or `<..>` link keeps its destination.
+        if matches!(source.byte(start), Some(b'[' | b'<')) {
+            continue;
+        }
         let cut = at + scheme.len();
         let head = source.pos(pos.start.line, start, start + cut);
         let prefix = NodeValue::Text(text[..cut].to_owned().into());
@@ -223,8 +292,22 @@ fn split_schemes<'a>(arena: &'a comrak::Arena<'a>, parent: Node<'a>, source: &So
 }
 
 fn atom<'a>(node: Node<'a>, source: &Source<'_>) -> Option<Atom<'a>> {
-    let range = source.range(node.data.borrow().sourcepos)?;
-    let raw = source.read.get(range.0..range.1)?;
+    let (mut start, end) = source.range(node.data.borrow().sourcepos)?;
+    // comrak starts a text node that opens with an escape after its backslash.
+    let slashes = source
+        .read
+        .as_bytes()
+        .get(..start)?
+        .iter()
+        .rev()
+        .take_while(|&&b| b == b'\\')
+        .count();
+    let escaped = slashes % 2 == 1;
+    if escaped {
+        start -= 1;
+    }
+    let range = (start, end);
+    let raw = source.read.get(start..end)?;
     let (text, link) = match &node.data.borrow().value {
         NodeValue::Text(text) => (text.to_string(), false),
         NodeValue::Link(_) => (comrak_email(node)?.0, true),
@@ -236,6 +319,7 @@ fn atom<'a>(node: Node<'a>, source: &Source<'_>) -> Option<Atom<'a>> {
         text,
         bytes,
         link,
+        escaped,
     })
 }
 
@@ -244,7 +328,12 @@ fn runs<'a>(parent: Node<'a>, source: &Source<'_>) -> Vec<Run<'a>> {
     let mut atoms: Vec<Atom<'a>> = Vec::new();
     for child in parent.children() {
         let found = atom(child, source);
-        let joins = |a: &Atom<'a>| atoms.last().is_none_or(|last| last.end() == a.start());
+        // micromark ends an email literal at a backslash.
+        let joins = |a: &Atom<'a>| {
+            atoms
+                .last()
+                .is_none_or(|last| last.end() == a.start() && !(last.link && a.escaped))
+        };
         if !found.as_ref().is_some_and(joins) {
             runs.extend(run(parent, std::mem::take(&mut atoms), Some(child), source));
         }
@@ -314,25 +403,33 @@ fn address_at(text: &[u8], at: usize) -> Option<(usize, usize)> {
 }
 
 /// The parts cmark-gfm reads in the run: each address, with a `mailto:`
-/// before it that no address character opens.
-fn parts(run: &Run<'_>) -> Vec<Part> {
-    let text = run.text.as_bytes();
+/// before it that no address character opens. A character reference ends
+/// an address, as micromark reads it apart from the text around it.
+fn parts(run: &Run<'_>, source: &Source<'_>) -> Vec<Part> {
+    let scan: Vec<u8> = run
+        .text
+        .bytes()
+        .zip(&run.bytes)
+        .map(|(b, &(from, to))| if to - from > 2 { 0 } else { b })
+        .collect();
     let mut parts = Vec::new();
     let mut from = 0;
-    for (at, _) in run.text.match_indices('@') {
-        let Some((mut start, end)) = address_at(text, at) else {
+    let ats = scan.iter().enumerate().filter(|&(_, &b)| b == b'@');
+    for (at, _) in ats {
+        let Some((mut start, end)) = address_at(&scan, at) else {
             continue;
         };
-        if start < from || start == 0 && !run.open_before || end == text.len() && !run.open_after {
+        if start < from
+            || start == 0 && !run.open_before
+            || end == scan.len() && !run.open_after
+            || www_owns(run, source, start, end)
+        {
             continue;
         }
-        if let Some(scheme) = start.checked_sub(7).filter(|&s| {
-            s >= from
-                && run.text.get(s..start) == Some("mailto:")
-                && s.checked_sub(1)
-                    .and_then(|b| text.get(b))
-                    .is_none_or(|&c| !local(c))
-        }) {
+        if let Some(scheme) = start
+            .checked_sub(7)
+            .filter(|&s| s >= from && scheme_opens(run, source, s))
+        {
             start = scheme;
         }
         if start > from {
@@ -341,10 +438,41 @@ fn parts(run: &Run<'_>) -> Vec<Part> {
         parts.push(Part::Email(start, end));
         from = end;
     }
-    if from < text.len() {
-        parts.push(Part::Text(from, text.len()));
+    if from < scan.len() {
+        parts.push(Part::Text(from, scan.len()));
     }
     parts
+}
+
+/// Whether an authored `mailto:` at `s`, which no address character opens,
+/// goes with the address after it.
+fn scheme_opens(run: &Run<'_>, source: &Source<'_>, s: usize) -> bool {
+    let Some(&(at, _)) = run.bytes.get(s) else {
+        return false;
+    };
+    source.read.get(at..at + 7) == Some("mailto:")
+        && run.bytes.get(s + 6).is_some_and(|&(_, to)| to == at + 7)
+        && at
+            .checked_sub(1)
+            .and_then(|b| source.byte(b))
+            .is_none_or(|c| !local(c))
+}
+
+/// micromark reads an escape after a literal `www.` into a www literal,
+/// which goes before an email.
+fn www_owns(run: &Run<'_>, source: &Source<'_>, start: usize, end: usize) -> bool {
+    let (Some(&(from, _)), Some(&(_, to))) = (run.bytes.get(start), run.bytes.get(end - 1)) else {
+        return false;
+    };
+    let opens = source
+        .read
+        .get(from..from + 4)
+        .is_some_and(|s| s.eq_ignore_ascii_case("www."));
+    let boundary = from
+        .checked_sub(1)
+        .and_then(|b| source.byte(b))
+        .is_none_or(|c| c.is_ascii_whitespace() || b"(*_[]~".contains(&c));
+    opens && boundary && source.read[from..to].contains('\\')
 }
 
 /// The parts the run holds now, its adjacent text atoms as one.
