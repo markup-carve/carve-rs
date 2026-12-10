@@ -265,6 +265,41 @@ fn the_tabs_renderer_reads_a_supplied_tree() {
     assert_eq!(out["ok"]["diagnostics"], json!([]));
 }
 
+/// C2-X-032, C2-A-135 (carve#8009): a render resolves the slots of a node
+/// its renderer writes, so a reference link stored unresolved in a tab slot
+/// writes the link, and a stale `href` there is overwritten.
+#[test]
+fn the_tabs_renderer_resolves_the_slots_of_a_supplied_tree() {
+    let tree = |href: Option<&str>| {
+        let mut link = json!({"type": "link", "key": "k", "namespace": "link", "refForm": "shortcut",
+            "children": [{"type": "text", "value": "k"}]});
+        if let Some(href) = href {
+            link["href"] = href.into();
+        }
+        let body = json!([{"type": "paragraph", "children": [link]}]);
+        let tab = json!({"type": "block_extension", "name": "carve.tab", "version": "1", "children": [],
+            "slots": {"title": [{"type": "text", "value": "A"}], "body": body},
+            "fallback": [{"type": "paragraph", "children": [{"type": "strong", "children": [{"type": "text", "value": "A"}]}]}]});
+        json!({"type": "document", "astVersion": "3.0",
+            "extensions": [
+                {"name": "carve.tab", "version": "1", "required": false, "slots": ["title", "body"]},
+                {"name": "carve.tabs", "version": "1", "required": false, "slots": ["tabs"]}],
+            "children": [
+                {"type": "block_extension", "name": "carve.tabs", "version": "1", "children": [],
+                    "slots": {"tabs": [tab]}, "fallback": []},
+                {"type": "link_reference_definition", "key": "k", "namespace": "link", "href": "/url"}]})
+    };
+    for href in [None, Some("/stale")] {
+        let out = call(&json!({"call": "render", "tree": tree(href),
+            "options": {"extensions": ["carve.tabs"], "renderers": {"carve.tabs": "standard"}}}));
+        let html = out["ok"]["html"].as_str().unwrap_or_default();
+        assert!(
+            html.contains("<p><a href=\"/url\">k</a></p>"),
+            "{href:?}: {out}"
+        );
+    }
+}
+
 const TABS: &str = ":::: tabs\n::: tab \"A\"\nSome *x*\n:::\n\n::: tab \"B\"\n- y\n:::\n::::\n";
 
 fn assert_clean(how: &str, written: &api::WriteResult) {

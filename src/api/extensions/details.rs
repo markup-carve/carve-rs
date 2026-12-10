@@ -64,7 +64,7 @@ fn claim_spoiler(claim: &Claim<'_>) -> Option<Value> {
         "type": "inline_extension",
         "name": "carve.spoiler",
         "version": "1",
-        "children": [],
+        "children": children.clone(),
         "fallback": children,
     }))
 }
@@ -184,7 +184,8 @@ impl JsonRenderer for SpoilerInline {
         } else {
             &["spoiler"]
         };
-        let content = node.get("fallback").cloned().unwrap_or_else(|| json!([]));
+        // C2-X-064: the content is in `children`, which resolution visits (C2-X-032).
+        let content = node.get("children").cloned().unwrap_or_else(|| json!([]));
         Ok(format!(
             "<span{}>{}</span>",
             attrs_with(node, base, cx),

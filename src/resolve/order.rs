@@ -232,8 +232,8 @@ impl<'r, 'a> Order<'r, 'a> {
                     | Node::BlockExtension(_)
                     | Node::FigureGroup(_)
             ) && caption_marked(n));
-        for part in slot_lists(n) {
-            for c in part {
+        {
+            for c in slots(n) {
                 let panel = group && is_panel(c);
                 self.walk(
                     c,
@@ -403,10 +403,12 @@ pub fn mark_of<'r, 'a>(caption: &'r Node<'a>) -> Option<(&'r Node<'a>, &'r [Node
 }
 
 /// The child slots of a node in resolution order: title, children, caption,
-/// then the slots that only some types have.
+/// the slots that only some types have, then the named slots of an
+/// extension node whose rendered view resolution visits (C2-X-032).
 pub fn slots<'r, 'a>(n: &'r Node<'a>) -> impl Iterator<Item = &'r Node<'a>> {
     let [title, main, caption, a, b] = slot_lists(n);
-    title.iter().chain(main).chain(caption).chain(a).chain(b)
+    let named = super::view::rendered_slots(n).iter().flat_map(|s| &*s.nodes);
+    title.iter().chain(main).chain(caption).chain(a).chain(b).chain(named)
 }
 
 /// The slots of [`slots`] as lists, in the same order.
@@ -420,14 +422,7 @@ pub fn slot_lists<'r, 'a>(n: &'r Node<'a>) -> [&'r [Node<'a>]; 5] {
         _ => None,
     }
     .unwrap_or_default();
-    let main: &[Node<'a>] = match n {
-        Node::BlockExtension(x) if captioned_fence(n).is_some() => &*x.children,
-        Node::BlockExtension(x) => &*x.fallback,
-        Node::InlineExtension(x) if x.name.contains('.') => {
-            x.fallback.as_deref().unwrap_or_default()
-        }
-        _ => n.children().unwrap_or_default(),
-    };
+    let main = main_list(n);
     let (a, b): (&[Node<'a>], &[Node<'a>]) = match n {
         Node::Image(x) => (x.long_description.as_deref().unwrap_or_default(), &[]),
         Node::Ruby(x) => (&*x.pairs, &[]),
@@ -436,6 +431,21 @@ pub fn slot_lists<'r, 'a>(n: &'r Node<'a>) -> [&'r [Node<'a>]; 5] {
     };
     let caption = caption_of(n).map_or(&[][..], std::slice::from_ref);
     [title, main, caption, a, b]
+}
+
+/// The children of a node, or the view of an extension node that resolution
+/// visits (C2-X-032).
+fn main_list<'r, 'a>(n: &'r Node<'a>) -> &'r [Node<'a>] {
+    match n {
+        Node::BlockExtension(x) if captioned_fence(n).is_some() => &*x.children,
+        Node::BlockExtension(x) if super::view::rendered(n) => &*x.children,
+        Node::BlockExtension(x) => &*x.fallback,
+        Node::InlineExtension(x) if super::view::rendered(n) => &*x.children,
+        Node::InlineExtension(x) if x.name.contains('.') => {
+            x.fallback.as_deref().unwrap_or_default()
+        }
+        _ => n.children().unwrap_or_default(),
+    }
 }
 
 #[cfg(test)]

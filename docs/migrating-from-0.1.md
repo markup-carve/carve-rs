@@ -813,3 +813,23 @@ and reports the `scope` it cannot spell. Two cases still fail the file: any loss
 ### Writer escapes follow the Stage B procedure
 
 `carve fmt`, `Carve::format` and tree writes place escapes by the Stage B procedure of C2-W-088, so some inputs get different escapes than 0.2.0 wrote. The output still parses to the same tree and `fmt` stays idempotent. If CI runs `carve fmt --check`, pin the exact crate version, run `carve fmt --write` once after the upgrade, and commit that rewrite on its own.
+
+### The inline spoiler holds its content in `children` (carve#8009)
+
+The `carve.spoiler` node keeps the bracket content in `children`, which its standard renderer writes, and a copy in its fallback (C2-X-064). In 0.2.0 its `children` were empty and the renderer wrote the fallback.
+
+Before:
+
+```json
+{"type":"inline_extension","name":"carve.spoiler","version":"1","children":[],"fallback":[{"type":"text","value":"secret"}]}
+```
+
+After:
+
+```json
+{"type":"inline_extension","name":"carve.spoiler","version":"1","children":[{"type":"text","value":"secret"}],"fallback":[{"type":"text","value":"secret"}]}
+```
+
+A render with registered renderers now resolves the view each extension node writes (C2-X-032): `children` and slots where a renderer of the mode's channel is registered for the node or for an extension node that holds it, the fallback otherwise. A reference link inside a spoiler, or in the slot of a tab, writes the link from source and from a parsed or decoded tree, even when the tree stores it unresolved. A heading that holds a spoiler takes its generated id from the spoiler text (C2-H-143): `# :spoiler[secret]` gets the id `secret`, where 0.2.0 gave `s`.
+
+A stored 0.2.0 tree with empty `children` still decodes; its spoiler renders empty with the renderer registered. Parse the source again, or copy the fallback into `children`. Code that read the spoiler text from `fallback` keeps working.

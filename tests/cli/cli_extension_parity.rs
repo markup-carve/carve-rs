@@ -114,10 +114,11 @@ fn heading_slug_ignores_inline_extension_fallback() {
     assert_eq!(
         tree["children"],
         json!([{
-            "type": "heading", "level": 1, "generatedId": "s", "children": [{
+            "type": "heading", "level": 1, "generatedId": "secret", "children": [{
                 "type": "inline_extension", "name": "carve.spoiler", "version": "1",
                 "source": {"form": "inline", "name": "spoiler", "body": "secret"},
-                "children": [], "fallback": [{"type": "text", "value": "secret"}]
+                "children": [{"type": "text", "value": "secret"}],
+                "fallback": [{"type": "text", "value": "secret"}]
             }]
         }])
     );
@@ -133,11 +134,13 @@ fn claimed_heading_re_resolves_references() {
             r#"["carve.spoiler"]"#,
             "-",
         ],
-        "# :spoiler[secret]\n\n[secret][] and </#s>\n",
+        "# :spoiler[secret]\n\n[secret][] and </#secret>\n",
     );
     assert!(stderr.is_empty(), "{stderr}");
     let tree: Value = serde_json::from_str(&ast).unwrap();
-    assert_eq!(tree["children"][0]["generatedId"], "s");
-    assert!(tree["children"][1]["children"][0].get("href").is_none());
-    assert_eq!(tree["children"][1]["children"][2]["href"], "#s");
+    assert_eq!(tree["children"][0]["generatedId"], "secret");
+    // C2-H-143: the claimed spoiler gives the text of its children, so the
+    // heading keeps the id and the implicit reference of the core span.
+    assert_eq!(tree["children"][1]["children"][0]["href"], "#secret");
+    assert_eq!(tree["children"][1]["children"][2]["href"], "#secret");
 }

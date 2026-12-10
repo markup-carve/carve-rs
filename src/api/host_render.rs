@@ -129,10 +129,15 @@ impl Carve {
         if self.plain() {
             return render_with_diagnostics(input, opts);
         }
-        crate::resolve::plain::with_text_typography(
-            opts.smart_typography,
-            self.text_quotes(opts),
-            || self.render_extended(input, opts, refuse_loss),
+        crate::resolve::view::with_renderers(
+            self.extensions.rendered_in(opts.mode, self.standard),
+            || {
+                crate::resolve::plain::with_text_typography(
+                    opts.smart_typography,
+                    self.text_quotes(opts),
+                    || self.render_extended(input, opts, refuse_loss),
+                )
+            },
         )
     }
 
@@ -385,10 +390,15 @@ impl Carve {
         source: Option<&str>,
     ) -> Result<Rendered, Error> {
         options::validate_render_options(opts)?;
-        crate::resolve::plain::with_text_typography(
-            opts.smart_typography,
-            self.text_quotes(opts),
-            || self.render_view_quoted(tree, opts, refuse_loss, source),
+        crate::resolve::view::with_renderers(
+            self.extensions.rendered_in(opts.mode, self.standard),
+            || {
+                crate::resolve::plain::with_text_typography(
+                    opts.smart_typography,
+                    self.text_quotes(opts),
+                    || self.render_view_quoted(tree, opts, refuse_loss, source),
+                )
+            },
         )
     }
 
