@@ -134,3 +134,34 @@ fn the_note_read_flattens_nested_links_as_the_import_does() {
         assert_eq!(links, ["preserved"], "{input:?}");
     }
 }
+
+#[test]
+fn the_rest_of_the_document_is_assessed_from_the_import_read() {
+    // A task box over a matching definition, beside a repeated note.
+    let (_, found) = assessed("[^n]\n\n[^n]: a\n\n[^n]: b\n\n- [x] task\n\n[x]: /u\n");
+    assert_eq!(
+        found,
+        rows(&[
+            ("markdown-paragraph", 1, "preserved"),
+            ("markdown-gfm-footnote-call", 1, "preserved"),
+            ("markdown-gfm-footnote-definition", 3, "degraded"),
+            ("markdown-paragraph", 3, "preserved"),
+            ("markdown-gfm-footnote-definition", 5, "degraded"),
+            ("markdown-paragraph", 5, "preserved"),
+            ("markdown-list-unordered", 7, "preserved"),
+            ("markdown-paragraph", 7, "preserved"),
+            ("markdown-definition", 9, "normalized"),
+        ])
+    );
+    // The same task box in an uncalled note and in a dropped one.
+    let (_, found) = assessed("[^q]: - [x] task\n\n[x]: /u\n");
+    assert!(
+        found.iter().all(|(code, _, _)| code != "markdown-link"),
+        "{found:?}"
+    );
+    let (_, found) = assessed("[^n]\n\n[^n]: a\n\n[^n]: - [x] task\n\n[x]: /u\n");
+    assert!(
+        found.iter().all(|(code, _, _)| code != "markdown-link"),
+        "{found:?}"
+    );
+}
