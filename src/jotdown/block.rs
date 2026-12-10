@@ -71,7 +71,7 @@ pub enum Atom {
 pub enum Leaf<'s> {
     Paragraph,
     Heading {
-        level: u16,
+        level: u32,
         has_section: bool,
         pos: u32,
     },
@@ -558,7 +558,7 @@ impl<'s> TreeParser<'s> {
                 Kind::AttributeLines { .. } => Block::Atom(Attributes),
                 Kind::Paragraph => Block::Leaf(Paragraph),
                 Kind::Heading { level } => Block::Leaf(Heading {
-                    level: level.try_into().unwrap(),
+                    level: u32::try_from(level).unwrap_or(u32::MAX),
                     has_section: top_level,
                     pos: span_start.start as u32,
                 }),
