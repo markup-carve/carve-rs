@@ -7,6 +7,7 @@ use super::enclosing::enclosing;
 use comrak::nodes::{AstNode, NodeValue, Sourcepos};
 
 mod cell_labels;
+mod escaped_email;
 pub(super) mod isolate;
 pub(super) mod pipes;
 mod quote_cap;
@@ -18,6 +19,8 @@ pub(super) struct Keys {
     chars: [String; 3],
     /// The pipe of a label that a table cell decodes (carve-rs#5346).
     label: String,
+    /// Nothing: it keeps comrak from reading a bracketed address as a pointy autolink.
+    void: String,
 }
 
 const ESCAPED: [u8; 3] = *b".-_";
@@ -29,6 +32,7 @@ impl Keys {
             chars: ["dot", "dash", "low"].map(|name| format!("{marker}{name}")),
             // Punctuation at both ends flanks emphasis as the pipe does.
             label: format!("\u{203d}{marker}pipe\u{203d}"),
+            void: format!("{marker}void"),
         }
     }
 
@@ -44,8 +48,8 @@ impl Keys {
         gfm: bool,
         pipe: Option<char>,
     ) -> Option<String> {
-        // CommonMark has no extended email autolink to read the escaped plus into.
-        let email = gfm && input.contains("\\+") && input.contains('@');
+        // CommonMark has no extended email autolink to read an escape into.
+        let email = gfm && input.contains('@') && has_email_escape(input);
         // carve-js caps quotes in GFM only; CommonMark refuses the deeper tree.
         let deep = gfm && quote_cap::may_reach(input);
         let pipe = pipe.filter(|_| gfm);
@@ -61,7 +65,9 @@ impl Keys {
             quote_cap::edits(input, &starts, root, &mut edits);
         }
         if email {
-            email_edits(input, &text_runs(&starts, root, input), &mut edits);
+            let runs = text_runs(&starts, root, input);
+            email_edits(input, &runs, &mut edits);
+            escaped_email::edits(input, &runs, &mut edits);
         }
         self.apply(input, edits)
     }
@@ -81,6 +87,7 @@ impl Keys {
                 Edit::Char(n) => self.chars.get(n).map_or("", String::as_str),
                 Edit::Drop => "",
                 Edit::Label => &self.label,
+                Edit::Void => &self.void,
                 Edit::Insert(text) => text,
             });
             at = end;
@@ -108,7 +115,7 @@ impl Keys {
                     false
                 }
                 NodeValue::Link(link) | NodeValue::Image(link) => {
-                    let email = link.url.contains(&self.email);
+                    let email = self.keyed(&link.url);
                     if let Some(settled) = self.read_back(&link.url) {
                         link.url = settled;
                     }
@@ -130,13 +137,22 @@ impl Keys {
 }
 
 impl Keys {
+    fn keyed(&self, text: &str) -> bool {
+        [&self.email, &self.void]
+            .into_iter()
+            .chain(&self.chars)
+            .any(|key| text.contains(key.as_str()))
+    }
+
     /// `text` with every key turned back into its character.
     pub(super) fn read_back(&self, text: &str) -> Option<String> {
-        let mut keys = [&self.email, &self.label].into_iter().chain(&self.chars);
-        if !keys.any(|k| text.contains(k.as_str())) {
+        if !self.keyed(text) && !text.contains(self.label.as_str()) {
             return None;
         }
-        let mut out = text.replace(&self.email, "+").replace(&self.label, "|");
+        let mut out = text
+            .replace(&self.email, "+")
+            .replace(&self.label, "|")
+            .replace(&self.void, "");
         for (key, ch) in self.chars.iter().zip(ESCAPED) {
             out = out.replace(key, std::str::from_utf8(&[ch]).unwrap_or_default());
         }
@@ -190,12 +206,20 @@ pub(super) enum Edit {
     Email,
     /// An escaped character of an email literal, by its index in [`ESCAPED`].
     Char(usize),
-    /// The backslash of an escaped `<` that opens such an email.
+    /// The backslash of an escaped `<` that opens such an email, or of an escaped `.` or `-` in its domain.
     Drop,
+    /// Nothing, put in front of a bracketed address (carve-rs#5732).
+    Void,
     /// Text put in front of a quote marker past the container cap (carve#7114).
     Insert(&'static str),
     /// The pipe of a label a table cell decodes, with the backslash it drops.
     Label,
+}
+
+fn has_email_escape(input: &str) -> bool {
+    ["\\+", "\\.", "\\-", "\\_"]
+        .iter()
+        .any(|escape| input.contains(escape))
 }
 
 pub(super) fn line_starts(input: &str) -> Vec<usize> {
