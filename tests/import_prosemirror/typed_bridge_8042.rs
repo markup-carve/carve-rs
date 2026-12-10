@@ -169,6 +169,9 @@ fn poll_options() -> ProseMirrorOptions {
         }
         if let Some(ast::Node::BlockQuote(quote)) = children.first_mut() {
             quote.id = Some("edited".into());
+            if quote.children.len() == 2 {
+                quote.children.reverse();
+            }
         }
         let mut attrs = ast::Attrs::default();
         attrs.classes = vec!["poll".into()];
@@ -270,5 +273,24 @@ fn callback_children_keep_editor_pointers() {
         matches!(from_prosemirror(&carve, &malformed, &options), Err(Error::ProseMirror {
         pointer, ..
     }) if pointer == "/content/0")
+    );
+}
+
+#[test]
+fn callback_reordered_descendants_keep_editor_pointers() {
+    let doc = json!({"type":"doc","content":[{"type":"poll","content":[
+        {"type":"blockquote","content":[
+            {"type":"paragraph","content":[{"type":"text","text":"first"}]},
+            {"type":"paragraph","content":[{"type":"text","text":"second"}]}
+        ]}
+    ]}]});
+    let report = from_prosemirror(&Carve::new(), &doc, &poll_options()).expect("reordered child");
+    assert_eq!(
+        report.pointer_for("/children/0/children/0/children/0"),
+        Some("/content/0/content/0/content/1")
+    );
+    assert_eq!(
+        report.pointer_for("/children/0/children/0/children/1"),
+        Some("/content/0/content/0/content/0")
     );
 }

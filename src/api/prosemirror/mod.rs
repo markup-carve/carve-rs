@@ -350,7 +350,7 @@ fn declared_entry(kind: &str, name: &str, entry: &Value) -> Result<MappingEntry,
     };
     let position = entry
         .get("as")
-        .and_then(Value::as_str)
+        .and_then(|value| value.as_str())
         .and_then(Placement::of_tree_type)
         .filter(|p| kind == "nodes" || *p == Placement::Inline);
     let class = entry.get("class").and_then(Value::as_str);

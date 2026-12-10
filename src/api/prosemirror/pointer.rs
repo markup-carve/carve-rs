@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 type Node = Map<String, Value>;
+type Items = [Value];
 
 #[derive(Default)]
 pub(super) struct PointerOrigins {
@@ -29,13 +30,13 @@ impl PointerOrigins {
     }
 
     fn restore_exact(&mut self, node: &mut Node) {
-        if let Some((_, raw, used)) = self
+        if let Some((clean, raw, used)) = self
             .returned
             .iter_mut()
             .find(|(clean, _, used)| !*used && node == clean)
         {
             *used = true;
-            overlay(node, raw);
+            overlay(node, clean, raw);
             return;
         }
         for value in node.values_mut() {
@@ -74,13 +75,13 @@ impl PointerOrigins {
                 return;
             }
             let name = node.get("type").and_then(|value| value.as_str());
-            if let Some((_, raw, used)) = self.returned.iter_mut().find(|(clean, _, used)| {
+            if let Some((clean, raw, used)) = self.returned.iter_mut().find(|(clean, _, used)| {
                 !*used
                     && clean.get("type").and_then(|value| value.as_str()) == name
                     && name.is_some_and(|kind| remaining.get(kind) == candidates.get(kind))
             }) {
                 *used = true;
-                overlay(node, raw);
+                overlay(node, clean, raw);
                 return;
             }
             for child in node.values_mut() {
@@ -119,20 +120,103 @@ fn count_unmatched(
     }
 }
 
-fn overlay(node: &mut Node, raw: &Node) {
+fn overlay(node: &mut Node, clean: &Node, raw: &Node) {
     if let Some(pointer) = raw.get("$pointer") {
         node.insert("$pointer".into(), pointer.clone());
     }
     for (key, value) in node {
-        let Some(origin) = raw.get(key) else { continue };
-        if let (Some(child), Some(origin)) = (value.as_object_mut(), origin.as_object()) {
-            overlay(child, origin);
-        } else if let (Some(children), Some(origins)) = (value.as_array_mut(), origin.as_array()) {
-            for (child, origin) in children.iter_mut().zip(origins) {
-                if let (Some(child), Some(origin)) = (child.as_object_mut(), origin.as_object()) {
-                    overlay(child, origin);
-                }
-            }
+        let (Some(original), Some(origin)) = (clean.get(key), raw.get(key)) else {
+            continue;
+        };
+        if let (Some(child), Some(original), Some(origin)) = (
+            value.as_object_mut(),
+            original.as_object(),
+            origin.as_object(),
+        ) {
+            overlay(child, original, origin);
+        } else if let (Some(children), Some(originals), Some(origins)) =
+            (value.as_array_mut(), original.as_array(), origin.as_array())
+        {
+            overlay_array(children, originals, origins);
+        }
+    }
+}
+
+fn overlay_array(children: &mut Items, clean: &Items, raw: &Items) {
+    let pairs = pair_indices(children, clean);
+    for (child, index) in children.iter_mut().zip(pairs) {
+        let Some(index) = index else { continue };
+        if let (Some(child), Some(original), Some(origin)) = (
+            child.as_object_mut(),
+            clean.get(index).and_then(|value| value.as_object()),
+            raw.get(index).and_then(|value| value.as_object()),
+        ) {
+            overlay(child, original, origin);
+        }
+    }
+}
+
+fn pair_indices(children: &Items, clean: &Items) -> Vec<Option<usize>> {
+    let mut used = vec![false; clean.len()];
+    let mut pairs = vec![None; children.len()];
+    for (child, pair) in children.iter().zip(&mut pairs) {
+        if let Some((index, _)) = clean
+            .iter()
+            .enumerate()
+            .find(|(index, original)| used.get(*index) == Some(&false) && *original == child)
+            && let Some(flag) = used.get_mut(index)
+        {
+            *flag = true;
+            *pair = Some(index);
+        }
+    }
+    pair_changed(children, clean, &mut used, &mut pairs);
+    pairs
+}
+
+fn pair_changed(children: &Items, clean: &Items, used: &mut [bool], pairs: &mut [Option<usize>]) {
+    let mut originals = BTreeMap::new();
+    let mut candidates = BTreeMap::new();
+    for (original, used) in clean.iter().zip(used.iter()) {
+        if !*used
+            && let Some(name) = original
+                .as_object()
+                .and_then(|node| node.get("type"))
+                .and_then(|value| value.as_str())
+        {
+            *originals.entry(name).or_insert(0usize) += 1;
+        }
+    }
+    for (child, pair) in children.iter().zip(pairs.iter()) {
+        if pair.is_none()
+            && let Some(name) = child
+                .as_object()
+                .and_then(|node| node.get("type"))
+                .and_then(|value| value.as_str())
+        {
+            *candidates.entry(name).or_insert(0usize) += 1;
+        }
+    }
+    for (child, pair) in children.iter().zip(pairs.iter_mut()) {
+        if pair.is_some() {
+            continue;
+        }
+        let name = child
+            .as_object()
+            .and_then(|node| node.get("type"))
+            .and_then(|value| value.as_str());
+        if let Some((index, _)) = clean.iter().enumerate().find(|(index, original)| {
+            used.get(*index) == Some(&false)
+                && original
+                    .as_object()
+                    .and_then(|node| node.get("type"))
+                    .and_then(|value| value.as_str())
+                    == name
+                && name.is_some_and(|kind| originals.get(kind) == candidates.get(kind))
+        }) && let Some(flag) = used.get_mut(index)
+        {
+            *flag = true;
+            *pair = Some(index);
         }
     }
 }
