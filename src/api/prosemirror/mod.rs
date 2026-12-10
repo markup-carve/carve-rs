@@ -644,11 +644,11 @@ fn with_document<T: Send>(
         ProseMirrorInput::Json(json) => {
             let decoded = super::deep_json(json)
                 .map_err(|e| ProseMirrorError::document("", format!("ProseMirror JSON: {e}")))?;
-            depth::check_value(&decoded)?;
+            depth::check_value(&ProseMirrorInput::Value(&decoded))?;
             then(&decoded)
         }
         ProseMirrorInput::Value(value) => {
-            depth::check_value(value)?;
+            depth::check_value(&ProseMirrorInput::Value(value))?;
             then(value)
         }
     };
