@@ -133,7 +133,12 @@ fn cell_labels<'a>(
         let Some((start, end)) = span(starts, data.sourcepos, len) else {
             continue;
         };
-        let code = spans_of(cell, starts, len, |v| matches!(v, NodeValue::Code(_)));
+        let code = spans_of(cell, starts, len, |v| {
+            matches!(
+                v,
+                NodeValue::Code(_) | NodeValue::HtmlInline(_) | NodeValue::Math(_)
+            )
+        });
         let text = input.get(start..end).unwrap_or_default();
         for (at, _) in text.match_indices('[') {
             let open = start + at;

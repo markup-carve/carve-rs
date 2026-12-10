@@ -60,6 +60,11 @@ const CASES: &[(&str, &str)] = &[
         "[c\\|d]: /e\n\n| `[c\\\\|d]` | [c\\\\|d](/z) |\n|---|---|\n",
         "|= `[c\\|d]` |= [c\\|d](/z) |\n\n[c|d]: /e\n",
     ),
+    // A bracket in raw HTML is no label.
+    (
+        "[c\\|d]: /e\n\n| <span title=\"[c\\\\|d]\">x</span> [c\\\\|d] |\n|---|\n",
+        "|= `<span title=\"[c\\|d]\">`{=html}x`</span>`{=html} [c\\|d](/e) |\n\n[c|d]: /e\n",
+    ),
 ];
 
 #[test]
