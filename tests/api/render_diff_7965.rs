@@ -110,3 +110,16 @@ fn renumbered_notes_are_marked_with_their_old_numbers() {
          <p>C<del class=\"carve-diff\"><a href=\"#fn2\" role=\"doc-noteref\"><sup>2</sup></a></del><ins class=\"carve-diff\"><a id=\"fnref3\" href=\"#fn3\" role=\"doc-noteref\"><sup>3</sup></a></ins> <del class=\"carve-diff\">d</del><ins class=\"carve-diff\">e</ins>.</p>",
     );
 }
+
+#[test]
+fn a_renumbered_note_with_attributes_is_marked() {
+    let html = diff(
+        "A[^a]{.c}.\n\n[^a]: x\n",
+        "New[^z].\n\nA[^a]{.c}.\n\n[^z]: z\n[^a]: x\n",
+        &Options::default(),
+    );
+    assert!(
+        html.contains("<p>A<del class=\"carve-diff\"><a href=\"#fn1\" role=\"doc-noteref\" class=\"c\"><sup>1</sup></a></del><ins class=\"carve-diff\">"),
+        "{html}"
+    );
+}

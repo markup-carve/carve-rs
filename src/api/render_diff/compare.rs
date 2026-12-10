@@ -136,7 +136,7 @@ fn note_numbers(node: &Value, numbers: &mut Vec<i64>) {
 pub(super) fn number_notes(node: &Value, html: String) -> String {
     static NOTE_REF: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
-            r##"<a ((?:id="[^"]*" )?)href="#fn(\d+)" role="doc-noteref"><sup>(\d+)</sup></a>"##,
+            r##"<a ([^>]*?)href="#fn(\d+)"([^>]*\brole="doc-noteref"[^>]*)><sup>(\d+)</sup></a>"##,
         )
         .expect("fixed note reference regex")
     });
@@ -151,9 +151,9 @@ pub(super) fn number_notes(node: &Value, html: String) -> String {
             let number = numbers.get(at);
             at += 1;
             match number {
-                Some(n) if caps[2] == caps[3] => format!(
-                    r##"<a {}href="#fn{n}" role="doc-noteref"><sup>{n}</sup></a>"##,
-                    &caps[1]
+                Some(n) if caps[2] == caps[4] => format!(
+                    r##"<a {}href="#fn{n}"{}><sup>{n}</sup></a>"##,
+                    &caps[1], &caps[3]
                 ),
                 _ => caps[0].to_string(),
             }
