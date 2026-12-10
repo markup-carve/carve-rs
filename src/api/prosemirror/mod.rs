@@ -563,7 +563,7 @@ pub fn to_prosemirror(tree: &Tree, options: &ProseMirrorOptions) -> Result<Prose
             blanked,
         })
     })()
-    .map_err(Error::as_prosemirror_render)
+    .map_err(Error::into_prosemirror_render)
 }
 
 /// The checked tree of a ProseMirror document, with the report: origins,

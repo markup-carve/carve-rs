@@ -191,7 +191,7 @@ impl Error {
         }
     }
 
-    pub(crate) fn as_prosemirror_render(self) -> Self {
+    pub(crate) fn into_prosemirror_render(self) -> Self {
         match self {
             Self::ProseMirror {
                 pointer,
