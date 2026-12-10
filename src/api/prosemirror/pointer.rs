@@ -24,15 +24,11 @@ impl PointerOrigins {
         self.restore_exact(node, &ambiguous);
         let remaining = self.remaining_types();
         let mut candidates = BTreeMap::new();
-        ast_arrays(node, &mut |children| {
-            for value in children {
-                count_unmatched(value, &remaining, &mut candidates);
-            }
+        ast_children(node, &mut |child| {
+            count_unmatched(child, &remaining, &mut candidates);
         });
-        ast_arrays_mut(node, &mut |children| {
-            for value in children {
-                self.restore_ordered(value, &remaining, &candidates);
-            }
+        ast_children_mut(node, &mut |child| {
+            self.restore_ordered(child, &remaining, &candidates);
         });
     }
 
@@ -67,21 +63,7 @@ impl PointerOrigins {
             overlay(node, clean, raw);
             return;
         }
-        ast_arrays_mut(node, &mut |children| {
-            for value in children {
-                self.visit_exact(value, ambiguous);
-            }
-        });
-    }
-
-    fn visit_exact(&mut self, value: &mut Value, ambiguous: &BTreeSet<String>) {
-        if let Some(node) = value.as_object_mut() {
-            self.restore_exact(node, ambiguous);
-        } else if let Some(children) = value.as_array_mut() {
-            for child in children {
-                self.visit_exact(child, ambiguous);
-            }
-        }
+        ast_children_mut(node, &mut |child| self.restore_exact(child, ambiguous));
     }
 
     fn remaining_types(&self) -> BTreeMap<String, usize> {
@@ -96,105 +78,90 @@ impl PointerOrigins {
 
     fn restore_ordered(
         &mut self,
-        value: &mut Value,
+        node: &mut Node,
         remaining: &BTreeMap<String, usize>,
         candidates: &BTreeMap<String, usize>,
     ) {
-        if let Some(node) = value.as_object_mut() {
-            if node.contains_key("$pointer") {
-                return;
-            }
-            let name = node.get("type").and_then(|value| value.as_str());
-            if let Some((clean, raw, used)) = self.returned.iter_mut().find(|(clean, _, used)| {
-                !*used
-                    && clean.get("type").and_then(|value| value.as_str()) == name
-                    && name.is_some_and(|kind| {
-                        remaining.get(kind) == Some(&1) && candidates.get(kind) == Some(&1)
-                    })
-            }) {
-                *used = true;
-                overlay(node, clean, raw);
-                return;
-            }
-            ast_arrays_mut(node, &mut |children| {
-                for child in children {
-                    self.restore_ordered(child, remaining, candidates);
-                }
-            });
-        } else if let Some(children) = value.as_array_mut() {
-            for child in children {
-                self.restore_ordered(child, remaining, candidates);
-            }
+        if node.contains_key("$pointer") {
+            return;
         }
+        let name = node.get("type").and_then(|value| value.as_str());
+        if let Some((clean, raw, used)) = self.returned.iter_mut().find(|(clean, _, used)| {
+            !*used
+                && clean.get("type").and_then(|value| value.as_str()) == name
+                && name.is_some_and(|kind| {
+                    remaining.get(kind) == Some(&1) && candidates.get(kind) == Some(&1)
+                })
+        }) {
+            *used = true;
+            overlay(node, clean, raw);
+            return;
+        }
+        ast_children_mut(node, &mut |child| {
+            self.restore_ordered(child, remaining, candidates);
+        });
     }
 }
 
 fn count_unmatched(
-    value: &Value,
+    node: &Node,
     remaining: &BTreeMap<String, usize>,
     counts: &mut BTreeMap<String, usize>,
 ) {
-    if let Some(node) = value.as_object() {
-        if node.contains_key("$pointer") {
-            return;
-        }
-        if let Some(name) = node.get("type").and_then(|value| value.as_str())
-            && remaining.contains_key(name)
-        {
-            *counts.entry(name.to_string()).or_default() += 1;
-            return;
-        }
-        ast_arrays(node, &mut |children| {
-            for child in children {
-                count_unmatched(child, remaining, counts);
-            }
-        });
-    } else if let Some(children) = value.as_array() {
-        for child in children {
-            count_unmatched(child, remaining, counts);
-        }
+    if node.contains_key("$pointer") {
+        return;
     }
+    if let Some(name) = node.get("type").and_then(|value| value.as_str())
+        && remaining.contains_key(name)
+    {
+        *counts.entry(name.to_string()).or_default() += 1;
+        return;
+    }
+    ast_children(node, &mut |child| count_unmatched(child, remaining, counts));
 }
 
 fn count_exact(node: &Node, clean: &Node) -> usize {
     let mut total = usize::from(node == clean);
-    ast_arrays(node, &mut |children| {
-        for child in children {
-            if let Some(child) = child.as_object() {
-                total += count_exact(child, clean);
-            }
-        }
-    });
+    ast_children(node, &mut |child| total += count_exact(child, clean));
     total
 }
 
-fn ast_arrays(node: &Node, visit: &mut impl FnMut(&Items)) {
+fn ast_children(node: &Node, visit: &mut impl FnMut(&Node)) {
     for key in AST_CHILD_FIELDS {
-        if let Some(children) = node.get(*key).and_then(|value| value.as_array()) {
-            visit(children);
+        if let Some(value) = node.get(*key) {
+            visit_ast_value(value, visit);
         }
     }
     if let Some(slots) = node.get("slots").and_then(|value| value.as_object()) {
         for value in slots.values() {
-            if let Some(children) = value.as_array() {
-                visit(children);
-            }
+            visit_ast_value(value, visit);
         }
     }
-    if let Some(children) = node
+    if let Some(value) = node
         .get("locator")
         .and_then(|value| value.as_object())
         .and_then(|locator| locator.get("children"))
-        .and_then(|value| value.as_array())
     {
-        visit(children);
+        visit_ast_value(value, visit);
     }
 }
 
-fn ast_arrays_mut(node: &mut Node, visit: &mut impl FnMut(&mut Items)) {
+fn visit_ast_value(value: &Value, visit: &mut impl FnMut(&Node)) {
+    if let Some(child) = value.as_object() {
+        visit(child);
+    } else if let Some(children) = value.as_array() {
+        for child in children {
+            if let Some(child) = child.as_object() {
+                visit(child);
+            }
+        }
+    }
+}
+
+fn ast_children_mut(node: &mut Node, visit: &mut impl FnMut(&mut Node)) {
     for key in AST_CHILD_FIELDS {
-        if let Some(children) = node.get_mut(*key).and_then(|value| value.as_array_mut()) {
-            visit(children);
+        if let Some(value) = node.get_mut(*key) {
+            visit_ast_value_mut(value, visit);
         }
     }
     if let Some(slots) = node
@@ -202,18 +169,27 @@ fn ast_arrays_mut(node: &mut Node, visit: &mut impl FnMut(&mut Items)) {
         .and_then(|value| value.as_object_mut())
     {
         for value in slots.values_mut() {
-            if let Some(children) = value.as_array_mut() {
-                visit(children);
-            }
+            visit_ast_value_mut(value, visit);
         }
     }
-    if let Some(children) = node
+    if let Some(value) = node
         .get_mut("locator")
         .and_then(|value| value.as_object_mut())
         .and_then(|locator| locator.get_mut("children"))
-        .and_then(|value| value.as_array_mut())
     {
-        visit(children);
+        visit_ast_value_mut(value, visit);
+    }
+}
+
+fn visit_ast_value_mut(value: &mut Value, visit: &mut impl FnMut(&mut Node)) {
+    if let Some(child) = value.as_object_mut() {
+        visit(child);
+    } else if let Some(children) = value.as_array_mut() {
+        for child in children {
+            if let Some(child) = child.as_object_mut() {
+                visit(child);
+            }
+        }
     }
 }
 
@@ -422,6 +398,21 @@ mod tests {
             Value::Object(out)
                 .pointer("/payload/0/value/$pointer")
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn singular_caption_child_keeps_its_editor_pointer() {
+        let clean = json!({"type":"paragraph","children":[{"type":"text","value":"caption"}]});
+        let mut origins = PointerOrigins::default();
+        origins.remember(object(clean.clone()), object(json!({
+            "type":"paragraph","$pointer":"/content/0","children":[{"type":"text","value":"caption"}]
+        })));
+        let mut out = object(json!({"type":"figure_group","caption":clean}));
+        origins.restore(&mut out);
+        assert_eq!(
+            Value::Object(out).pointer("/caption/$pointer"),
+            Some(&json!("/content/0"))
         );
     }
 
