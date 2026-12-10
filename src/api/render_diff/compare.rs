@@ -171,15 +171,15 @@ fn note_numbers<T: JsonTree>(node: &T, numbers: &mut Vec<i64>) {
 /// A fragment numbers its note references from 1; each takes the number it has in the document
 /// of `node` instead.
 pub(super) fn number_notes(node: &Value, html: String) -> String {
-    if !html.contains("role=\"doc-noteref\"") {
-        return html;
-    }
     static NOTE_REF: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
             r##"<a ([^>]*?)href="#fn(\d+)"([^>]*\brole="doc-noteref"[^>]*)><sup>(\d+)</sup></a>"##,
         )
         .expect("fixed note reference regex")
     });
+    if !html.contains("role=\"doc-noteref\"") {
+        return html;
+    }
     let mut numbers = Vec::new();
     note_numbers(node, &mut numbers);
     if numbers.is_empty() {
