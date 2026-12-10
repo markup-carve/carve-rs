@@ -120,8 +120,11 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         None
     };
     if wants_reference_scan(read, gfm) {
-        sink.references = super::super::gfm::collect(root, noted, read, &shields, gfm);
+        sink.references =
+            super::super::gfm::collect(root, noted, read, &shields, gfm, Some(reread.stand_in()));
         if reread.text.is_some() {
+            sink.references
+                .read_back_sources(|text| reread.escaped_label(text));
             sink.references.read_back(|text| reread.read_back(text));
         }
     }

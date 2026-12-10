@@ -3,6 +3,7 @@ mod cli_stdin;
 // Integration tests grouped by area to share one Cargo test executable.
 mod gfm_admonition_carriers_7217;
 mod gfm_assessments_7059;
+mod gfm_cell_link_pipes_5346_5348;
 mod gfm_cell_note_escaped_pipe_7255;
 mod gfm_comment_labels_7479;
 mod gfm_comment_nested_list_7527;

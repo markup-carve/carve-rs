@@ -6,6 +6,13 @@ use comrak::nodes::{Node, NodeValue, Sourcepos};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 
+mod cell_keys;
+mod lines;
+
+use cell_keys::CellKeys;
+use lines::LineSets;
+pub(super) use lines::definition_labels;
+
 type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
 
 #[derive(Default)]
@@ -61,6 +68,16 @@ impl Evidence {
             .collect()
     }
 
+    /// Applies `back` to the definition sources only, which keep escapes
+    /// that their keys decode.
+    pub(super) fn read_back_sources(&mut self, back: impl Fn(&str) -> Option<String>) {
+        for definition in &mut self.definitions {
+            if let Some(value) = back(&definition.source) {
+                definition.source = value;
+            }
+        }
+    }
+
     /// Applies `back` to every text the scan took from the source.
     pub(super) fn read_back(&mut self, back: impl Fn(&str) -> Option<String>) {
         let apply = |text: &mut String| {
@@ -88,6 +105,10 @@ impl Evidence {
         for text in self.notes.iter_mut().chain(&mut self.note_blocks) {
             apply(text);
         }
+        // A key the source spelled with a stand-in can repeat a scanned one.
+        let mut seen = HashSet::new();
+        self.definitions
+            .retain(|definition| seen.insert(case_fold(&definition.key)));
         for (_, _, href) in &mut self.assessed {
             apply(href);
         }
@@ -119,6 +140,7 @@ pub(super) fn collect<'a>(
     source: &str,
     shields: &[usize],
     gfm: bool,
+    stand_in: Option<&str>,
 ) -> Evidence {
     let mut evidence = Evidence::default();
     let mut starts = vec![0];
@@ -128,35 +150,15 @@ pub(super) fn collect<'a>(
         }
     }
     let lines: Vec<_> = source.lines().collect();
-    let mut code_lines = HashSet::new();
-    let mut literal_lines = HashSet::new();
-    let mut note_lines = HashSet::new();
-    for node in noted.unwrap_or(root).descendants() {
-        let data = node.data.borrow();
-        if matches!(
-            data.value,
-            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) | NodeValue::Code(_)
-        ) {
-            code_lines.extend(data.sourcepos.start.line..=data.sourcepos.end.line);
-        }
-        if matches!(data.value, NodeValue::FootnoteDefinition(_)) {
-            note_lines.insert(data.sourcepos.start.line);
-        }
-        if let NodeValue::Text(text) = &data.value {
-            mark_literal_lines(text, data.sourcepos, &lines, &mut literal_lines);
-        }
-    }
+    let sets = LineSets::of(noted.unwrap_or(root), &lines);
+    let cells = CellKeys::of(root, source, &starts, stand_in);
     evidence.media = outer_media(root)
-        .filter_map(|outer| media_entry(&outer, source, &starts, shields))
+        .filter_map(|outer| media_entry(&outer, source, &starts, shields, &cells))
         .collect();
-    let text_lines = literal_lines.clone();
-    // A definition continues on none of these lines.
-    literal_lines.extend(code_lines.iter().chain(&note_lines));
     if gfm {
         evidence.notes = note_labels(noted.unwrap_or(root), &lines);
     }
-    let (definitions, assessed) =
-        scan_definitions(&lines, &code_lines, &text_lines, &literal_lines, gfm);
+    let (definitions, assessed) = sets.scan(&lines, gfm);
     evidence.definitions = definitions;
     evidence.assessed = assessed;
     if let Some(noted) = noted {
@@ -261,6 +263,7 @@ fn media_entry(
     source: &str,
     starts: &[usize],
     shields: &[usize],
+    cells: &CellKeys<'_>,
 ) -> Option<Media> {
     let node = outer.node;
     let data = node.data.borrow();
@@ -272,7 +275,7 @@ fn media_entry(
     let raw = node_source(source, starts, data.sourcepos)?;
     let label = visible_label(node);
     let autolink = kind == "link" && spelled_as_autolink(raw, &label);
-    let (key, form) = if outer.in_cell && cell_pipe_key(raw) {
+    let (key, form) = if outer.in_cell && cells.inline(raw) {
         (None, None)
     } else {
         reference_form_at(
@@ -446,13 +449,6 @@ fn thematic_break(text: &str) -> bool {
     marks.len() >= 3
         && matches!(marks.first(), Some('-' | '*' | '_'))
         && marks.iter().all(|&c| Some(&c) == marks.first())
-}
-
-/// A cell reference whose key holds an escaped pipe, which the cell decodes
-/// before the reference resolves; it is written inline, as 0.1 wrote it
-/// (carve#7422).
-fn cell_pipe_key(raw: &str) -> bool {
-    authored_reference(raw).is_some_and(|(key, _)| key.contains("\\|"))
 }
 
 /// The marker and length of a fence opener.
@@ -809,7 +805,7 @@ fn continued_title(source: &str, starts: &[usize], pos: Sourcepos, raw: &str, hr
 }
 
 /// The authored key of a reference and its form.
-fn authored_reference(raw: &str) -> Option<(&str, &'static str)> {
+pub(super) fn authored_reference(raw: &str) -> Option<(&str, &'static str)> {
     let text = raw.strip_prefix('!').unwrap_or(raw);
     if !text.starts_with('[') || !text.ends_with(']') {
         return None;
@@ -1379,7 +1375,7 @@ pub(super) fn restore_expansion_references(children: &mut [Value], source: &str)
     let arena = comrak::Arena::new();
     let options = super::hub::markdown_options(source, true);
     let root = comrak::parse_document(&arena, source, &options);
-    let evidence = collect(root, None, source, &[], true);
+    let evidence = collect(root, None, source, &[], true, None);
     let keys: HashMap<String, &str> = evidence
         .definitions
         .iter()

@@ -27,6 +27,16 @@ impl Reread<'_> {
             (keyed, None) => keyed,
         }
     }
+
+    /// `text` with the pipe of each label spelled escaped, as a definition source spells it.
+    pub(super) fn escaped_label(&self, text: &str) -> Option<String> {
+        self.keys.escaped_label(text)
+    }
+
+    /// The text that spells a pipe a table cell decoded in a label.
+    pub(super) fn stand_in(&self) -> &str {
+        self.keys.label()
+    }
 }
 
 pub(super) fn read_document<'a>(
@@ -72,7 +82,7 @@ pub(super) fn read_document<'a>(
     };
     let first = tilde.as_deref().unwrap_or(first);
     let keys = reread::Keys::new(marker);
-    let second = keys.rewrite(first, root, gfm);
+    let second = keys.rewrite(first, root, gfm, pipes.as_ref().map(|&(_, key)| key));
     if let Some(text) = &second {
         root = comrak::parse_document(arena, text, options);
     }
