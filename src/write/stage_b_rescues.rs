@@ -6,7 +6,7 @@ use super::super::state::Writer;
 use super::super::{
     GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds, reset_lines,
 };
-use super::{brackets, may_parse};
+use super::{brackets, capped, may_parse};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
@@ -303,6 +303,7 @@ fn kind_rescue<'t>(
     for node in &seed.forms {
         w.add_form(id(*node));
     }
+    let mut skip = capped::Skip::new(brackets::reaches_cap(group));
     loop {
         reset_lines(w);
         blocks::write_blocks(w, group, "", 0, false);
@@ -315,6 +316,11 @@ fn kind_rescue<'t>(
         if round.equal {
             return KindRescue::Kept;
         }
+        match skip.ahead(w, (doc, group, first), round, &failed) {
+            capped::Ahead::Kept => return KindRescue::Kept,
+            capped::Ahead::Moved => continue,
+            capped::Ahead::Stayed => {}
+        }
         if !add_requested(w, group, &failed, round.last) {
             break;
         }
@@ -325,7 +331,7 @@ fn kind_rescue<'t>(
 
 /// Adds the repairs, forms and kinds a failed rescue parse asks for; false where it asks for nothing the candidate
 /// lacks. A kind it reports newly is escaped at every potential opener of its leaf block (carve-js#6427).
-fn add_requested<'t>(
+pub(super) fn add_requested<'t>(
     w: &mut Writer<'t>,
     group: Arr<'t>,
     failed: &Check<'t>,

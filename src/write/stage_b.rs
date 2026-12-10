@@ -17,6 +17,8 @@ pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
 
 #[path = "stage_b_brackets.rs"]
 mod brackets;
+#[path = "stage_b_capped.rs"]
+mod capped;
 #[path = "stage_b_forest.rs"]
 mod forest;
 #[path = "stage_b_rescues.rs"]
