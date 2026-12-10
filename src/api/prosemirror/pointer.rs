@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
+use super::node::AST_CHILD_FIELDS;
+
 type Node = Map<String, Value>;
 type Items = [Value];
 
@@ -123,10 +125,21 @@ fn count_unmatched(
 }
 
 fn overlay(node: &mut Node, clean: &Node, raw: &Node) {
+    overlay_scoped(node, clean, raw, false);
+}
+
+fn overlay_scoped(node: &mut Node, clean: &Node, raw: &Node, wrapper: bool) {
     if let Some(pointer) = raw.get("$pointer") {
         node.insert("$pointer".into(), pointer.clone());
     }
     for (key, value) in node {
+        if !wrapper
+            && !AST_CHILD_FIELDS.contains(&key.as_str())
+            && key != "slots"
+            && key != "locator"
+        {
+            continue;
+        }
         let (Some(original), Some(origin)) = (clean.get(key), raw.get(key)) else {
             continue;
         };
@@ -135,7 +148,7 @@ fn overlay(node: &mut Node, clean: &Node, raw: &Node) {
             original.as_object(),
             origin.as_object(),
         ) {
-            overlay(child, original, origin);
+            overlay_scoped(child, original, origin, key == "slots" || key == "locator");
         } else if let (Some(children), Some(originals), Some(origins)) =
             (value.as_array_mut(), original.as_array(), origin.as_array())
         {
@@ -222,5 +235,48 @@ fn pair_changed(children: &Items, clean: &Items, used: &mut [bool], pairs: &mut 
             *flag = true;
             *pair = Some(index);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::overlay;
+
+    #[test]
+    fn overlay_does_not_restore_pointer_named_extension_data() {
+        let clean = json!({
+            "type":"block_extension", "payload":[{"value":{"$pointer":"old"}}],
+            "children":[{"type":"text","text":"body"}]
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+        let raw = json!({
+            "type":"block_extension", "$pointer":"/content/0",
+            "payload":[{"value":{"$pointer":"old"}}],
+            "children":[{"type":"text","text":"body","$pointer":"/content/0/content/0"}]
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+        let mut changed = json!({
+            "type":"block_extension", "payload":[{"value":{"$pointer":"edited"}}],
+            "children":[{"type":"text","text":"body"}]
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+        overlay(&mut changed, &clean, &raw);
+        let changed = Value::Object(changed);
+        assert_eq!(
+            changed.pointer("/payload/0/value/$pointer"),
+            Some(&json!("edited"))
+        );
+        assert_eq!(
+            changed.pointer("/children/0/$pointer"),
+            Some(&json!("/content/0/content/0"))
+        );
     }
 }

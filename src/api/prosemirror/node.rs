@@ -40,26 +40,29 @@ pub(super) fn ast_from_value(value: Value) -> Result<ast::Node, Error> {
         .map_err(|error| Error::prosemirror_document("", format!("tree node: {error}")))
 }
 
+/// AST node fields that hold child nodes; arbitrary extension data is excluded.
+pub(super) const AST_CHILD_FIELDS: &[&str] = &[
+    "children",
+    "caption",
+    "title",
+    "short",
+    "prefix",
+    "suffix",
+    "fallback",
+    "base",
+    "annotation",
+    "columns",
+    "pairs",
+    "longDescription",
+];
+
 fn strip_editor_pointer(value: &mut Value) {
     let Some(node) = value.as_object_mut() else {
         return;
     };
     node.remove("$pointer");
-    for key in [
-        "children",
-        "caption",
-        "title",
-        "short",
-        "prefix",
-        "suffix",
-        "fallback",
-        "base",
-        "annotation",
-        "columns",
-        "pairs",
-        "longDescription",
-    ] {
-        if let Some(children) = node.get_mut(key) {
+    for key in AST_CHILD_FIELDS {
+        if let Some(children) = node.get_mut(*key) {
             strip_nodes(children);
         }
     }
