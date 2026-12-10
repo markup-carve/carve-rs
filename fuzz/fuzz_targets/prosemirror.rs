@@ -20,5 +20,5 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let _ = carve.write_with_diagnostics(&imported.tree, &WriteOptions::default());
-    let _ = to_prosemirror(&carve, &imported.tree, &options);
+    let _ = to_prosemirror(&imported.tree, &options);
 });
