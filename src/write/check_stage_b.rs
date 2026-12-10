@@ -1,11 +1,12 @@
 //! Ordered, parse-free repairs for a missing Stage B inline node (C2-W-125).
 
 use super::{
-    Check, N, RoundKind, Writer, children, closing_mark, escape_after, escape_at,
-    escape_attribute_key, escape_before, escape_before_extension, escape_closer_before_brace,
-    escape_in_content, escape_key_caret, escape_lone_bracket, escape_owner_mark, escape_text_note,
-    id, is_escaped, last_text, lost_or_split, reads_on, s, scan_lone_brackets, text, text_at,
-    texts_below, write_inlines, written_texts_below,
+    Check, N, ParsedInlines, ParsedSpan, RoundKind, Writer, children, closing_mark, escape_after,
+    escape_at, escape_attribute_key, escape_before, escape_before_extension,
+    escape_closer_before_brace, escape_in_content, escape_key_caret, escape_lone_bracket,
+    escape_owner_mark, escape_text_note, id, is_break, is_escaped, last_text, lost_or_split,
+    reads_on, s, scan_lone_brackets, text, text_at, texts_below, write_inlines, written_newlines,
+    written_texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::V;
@@ -79,7 +80,7 @@ impl<'t> Repair<'_, 't> {
     /// The last brace of the text run before the node, where the parse holds only text. Across line breaks only a
     /// brace glued before the node comes first; the others wait for `brace_across_breaks` (carve-rs#5709).
     fn brace_in_text_run(&mut self) -> bool {
-        let parsed = &self.check.inline_context.parsed;
+        let parsed = self.parsed_on_lines();
         if parsed.text_only() {
             return self.last_brace_on_line();
         }
@@ -88,25 +89,61 @@ impl<'t> Repair<'_, 't> {
             .checked_sub(1)
             .and_then(|at| text_at(self.nodes, at))
             .is_some_and(|before| text(before).ends_with('{'));
-        glued
-            && kind(self.node) != NodeKind::Text
-            && parsed.text_or_breaks()
-            && self.last_brace_on_line()
+        let across = kind(self.node) != NodeKind::Text && parsed.text_or_breaks();
+        // Past another node, a brace this round already escaped reads on into this one too: one overlapping
+        // stretch, which needs no row of its own across line breaks either (carve-js#6468).
+        across
+            && (if glued {
+                self.last_brace_on_line()
+            } else {
+                self.escaped_brace_past_node()
+            })
     }
 
-    /// The last brace of the text run before the node: the walk back stops at the first node that is not text, so a
-    /// line break ends it.
+    /// The nearest brace before the node on its line stands past another node and this round escaped it.
+    fn escaped_brace_past_node(&self) -> bool {
+        let before = self.nodes.get(..self.index).unwrap_or_default();
+        let mut crossed = false;
+        for &node in before.iter().rev() {
+            if is_break(Some(node)) {
+                break;
+            }
+            if kind(node) != NodeKind::Text {
+                crossed = true;
+            } else if let Some(brace) = text(node).rfind('{') {
+                return crossed && is_escaped(self.w, self.check, node, brace);
+            }
+        }
+        false
+    }
+
+    /// Row one: the nearest brace before the node on its line. Past another node, only a brace this round already
+    /// escaped reads on into both, one overlapping stretch (carve-js#6468).
     fn last_brace_on_line(&mut self) -> bool {
         let before = self.nodes.get(..self.index).unwrap_or_default();
-        let Some((node, brace)) = before
-            .iter()
-            .rev()
-            .take_while(|node| kind(**node) == NodeKind::Text)
-            .find_map(|&node| text(node).rfind('{').map(|brace| (node, brace)))
-        else {
-            return false;
-        };
-        escape_at(self.w, self.check, node, brace)
+        let mut crossed = false;
+        for (k, &node) in before.iter().enumerate().rev() {
+            if is_break(Some(node)) {
+                break;
+            }
+            if kind(node) != NodeKind::Text {
+                crossed = true;
+                continue;
+            }
+            let Some(brace) = text(node).rfind('{') else {
+                continue;
+            };
+            if crossed {
+                return is_escaped(self.w, self.check, node, brace);
+            }
+            let placed = escape_at(self.w, self.check, node, brace);
+            // C2-W-088: the backslash of a line-start brace that reads on into the line's inline node gives no kind.
+            if placed && brace == 0 && (k == 0 || is_break(before.get(k - 1).copied())) {
+                self.check.text_braces.insert((id(node), 0));
+            }
+            return placed;
+        }
+        false
     }
 
     /// Row one across the lines of the leaf block, where no other row placed a backslash.
@@ -115,11 +152,63 @@ impl<'t> Repair<'_, 't> {
             .is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
         if reads_past
             || kind(self.node) == NodeKind::Text
-            || !self.check.inline_context.parsed.text_or_breaks()
+            || !self.parsed_on_lines().text_or_breaks()
         {
             return false;
         }
         self.last_brace_on_line()
+    }
+
+    /// The line each node of the list starts on, counted once per list: counting again for every repair would
+    /// write the nodes before it each time.
+    fn line_starts(&mut self) -> &[usize] {
+        let key = (
+            self.nodes.as_ptr() as usize,
+            self.nodes.len(),
+            self.nodes.first().map_or(0, |n| id(*n)),
+        );
+        if self
+            .check
+            .node_lines
+            .as_ref()
+            .is_none_or(|(k, _)| *k != key)
+        {
+            let flags = self.check.flags;
+            let mut starts = Vec::with_capacity(self.nodes.len() + 1);
+            let mut line = 0;
+            starts.push(line);
+            for &node in self.nodes {
+                line += written_newlines(self.w, flags, node);
+                starts.push(line);
+            }
+            self.check.node_lines = Some((key, starts));
+        }
+        self.check
+            .node_lines
+            .as_ref()
+            .map_or(&[], |(_, starts)| starts.as_slice())
+    }
+
+    /// The parse of the lines the node spans: the brace row one looks for stands on its first line, so a construct
+    /// on another line of the leaf takes no part. A rescue round keeps the parse of the whole list.
+    fn parsed_on_lines(&mut self) -> ParsedInlines {
+        let whole = self.check.inline_context.parsed;
+        if self.check.round == RoundKind::KindRescue || whole != ParsedInlines::Other {
+            return whole;
+        }
+        let Some(spans) = self.check.parsed_lines.take() else {
+            return whole;
+        };
+        let index = self.index;
+        let starts = self.line_starts();
+        let start = starts.get(index).copied().unwrap_or(0);
+        let end = starts.get(index + 1).copied().unwrap_or(start);
+        let held = i64::try_from(start)
+            .ok()
+            .zip(i64::try_from(end).ok())
+            .map_or(whole, |(s, e)| ParsedSpan::on_lines(&spans, s, e));
+        self.check.parsed_lines = Some(spans);
+        held
     }
 
     /// A brace that ends the last text before the node, glued to another brace where the parse holds more than text.
@@ -129,7 +218,7 @@ impl<'t> Repair<'_, 't> {
         };
         let value = text(before);
         value.ends_with('{')
-            && (self.check.inline_context.parsed.text_only() || value.ends_with("{{"))
+            && (self.parsed_on_lines().text_only() || value.ends_with("{{"))
             && escape_at(self.w, self.check, before, value.len() - 1)
     }
 

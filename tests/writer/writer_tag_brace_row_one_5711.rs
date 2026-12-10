@@ -77,11 +77,9 @@ fn a_brace_the_parse_holds_as_text_reports_no_line_kind() {
             "- x\n  \\:::\n  \\{#i}\n  {.d}\n",
         ),
         ("x\n\\::: c\n\\{#i}\n\\{.d}\n", "x\n\\::: c\n\\{#i}\n{.d}\n"),
-        // The attribute line claims the paragraph below it, so its brace reports the line kind.
-        (
-            "x\n\\:::\n\\{#i}\n\\{.d} z\n",
-            "x\n\\:::\n\\{#i}\n\\{.d} z\n",
-        ),
+        // The tag line's brace takes the row-one backslash, which gives no kind, so the text brace below stays
+        // bare (C2-W-088, carve-js main).
+        ("x\n\\:::\n\\{#i}\n\\{.d} z\n", "x\n\\:::\n\\{#i}\n{.d} z\n"),
     ]);
 }
 

@@ -240,10 +240,12 @@ fn loss_problems(expected: &Expected, imported: api::Imported) -> Vec<String> {
     problems
 }
 
-/// Pinned fixtures whose expected bytes the ruling on carve#7872 (option B) moved: the kind rescue of C2-W-088 writes
-/// them without loss, as carve-js does. Each entry gives the bytes that replace the pinned `carve` and drops its
-/// losses; drop the entry once the fixture at the pin agrees.
-const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[];
+/// Pinned fixtures whose expected bytes a later fix moved, as carve-js and carve main already have them. Each entry
+/// gives the bytes that replace the pinned `carve` and drops its losses; drop the entry once the fixture at the pin
+/// agrees. carve#7975 (carve#7998): the dash runs on the line that opened the table repair in the bulk candidate, so
+/// line one keeps its `|` escape, as in 0.2.0.
+const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] =
+    &[("test-gfm-7433b3af55", "\\| a | b\n\\| -\\-- | -\\-- |\n")];
 
 fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
     if let Some((_, carve)) = CORRECTED_AHEAD_OF_PIN.iter().find(|(id, _)| *id == case.id) {

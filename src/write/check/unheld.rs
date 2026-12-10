@@ -2,7 +2,9 @@
 
 use super::super::node::{N, caption, children, has, id, is_break, is_inline_parent, span, text};
 use super::super::state::{PLACE_COLUMNS, Writer};
+use super::opened_line::repair_opened_line;
 use super::opener_shape::{has_opener_shape, is_pending, nested_opener};
+use super::resume::{resume_ended_leaf, resume_leaf_line};
 use super::{
     Check, Chunk, closing_mark, compare_block, escape_at, escape_line_start, exhausted,
     missing_block, opener_offsets, opener_shift, reads_into_closer, refs, run_offset, text_at,
@@ -768,10 +770,14 @@ pub fn compare_blocks<'t>(
     owner: N<'t>,
 ) {
     let before = c.changes();
-    for (e, a) in es.iter().zip(as_) {
+    for (at, (e, a)) in es.iter().zip(as_).enumerate() {
         if !compare_block(w, c, e, a) {
-            return;
+            if kind(a) != NodeKind::Paragraph {
+                repair_opened_line(w, c, &refs(children(e)), e, Some(a), None);
+            }
+            return resume_leaf_line(w, c, e, as_, at);
         }
+        resume_ended_leaf(w, c, e, as_, at);
     }
     if es.len() == as_.len() || c.changes() > before || es.iter().any(|e| lost_or_split(w, e)) {
         return;
