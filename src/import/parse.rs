@@ -40,6 +40,10 @@ struct Tracker {
     last_end: Cell<usize>,
     /// Next literal byte in the current character token not assigned to a text node.
     char_cursor: Cell<usize>,
+    /// Character tokens the tree builder held back (table text): the token that flushes them inserts their text.
+    held_chars: Cell<Option<(usize, usize)>>,
+    /// The current character token reached a text node.
+    chars_placed: Cell<bool>,
     current: Cell<Current>,
     current_name: RefCell<Option<LocalName>>,
     stack: RefCell<OpenStack>,
@@ -65,6 +69,14 @@ impl Tracker {
         let (_, end, _) = self.chunk.get();
         let left = self.queue.peek_front_chunk_mut().map_or(0, |c| c.len());
         end.saturating_sub(left)
+    }
+
+    /// Where text inserted during the current token lies: in held-back character tokens, if any.
+    fn text_span(&self) -> Option<(usize, usize)> {
+        match self.current.get() {
+            Current::Chars(..) | Current::None => self.current_span(),
+            _ => self.held_chars.get().or_else(|| self.current_span()),
+        }
     }
 
     fn current_span(&self) -> Option<(usize, usize)> {
@@ -230,7 +242,8 @@ impl Sink {
 
     /// The located token reaches the text node `id`: its span starts at the first and ends at the last.
     fn text(&self, id: Id) {
-        let Some((start, end)) = self.t.current_span() else {
+        self.t.chars_placed.set(true);
+        let Some((start, end)) = self.t.text_span() else {
             return;
         };
         if let Some(n) = self.nodes.borrow_mut().get_mut(id) {
@@ -576,12 +589,25 @@ impl TokenSink for Located {
             }
             Token::ParseError(_) => {}
         }
+        let held = t.held_chars.get();
+        let is_chars = matches!(t.current.get(), Current::Chars(..));
+        if let (Some((start, _)), false) = (held, is_chars) {
+            t.char_cursor.set(start);
+        }
+        t.chars_placed.set(false);
         // C2-M-003: U+0000 in text is U+FFFD, where the tree builder drops it in body text.
         let token = match token {
             Token::NullCharacterToken => Token::CharacterTokens(StrTendril::from_slice("\u{fffd}")),
             other => other,
         };
         let result = self.tb.process_token(token, line);
+        t.held_chars.set(match (t.current.get(), held) {
+            (Current::Chars(start, end), held) if !t.chars_placed.get() => {
+                Some(held.map_or((start, end), |(s, e)| (s.min(start), e.max(end))))
+            }
+            (Current::Chars(..), held) => held,
+            _ => None,
+        });
         if t.current.get() != Current::None {
             self.settle();
         }
@@ -861,6 +887,8 @@ fn tracker(input: &str) -> Rc<Tracker> {
         tag_start: Cell::new(None),
         last_end: Cell::new(0),
         char_cursor: Cell::new(0),
+        held_chars: Cell::new(None),
+        chars_placed: Cell::new(false),
         current: Cell::new(Current::None),
         current_name: RefCell::new(None),
         stack: RefCell::new(OpenStack::default()),

@@ -315,17 +315,19 @@ fn append_text(
 
 fn math_append_soft(out: &mut Vec<(Value, Id)>, child: Value, source: Id) -> Option<Id> {
     let mut changed = None;
-    if let Some((previous, previous_source)) = out.last_mut()
+    // The texts are not joined yet: trim each one the line ending follows, nearest first.
+    while let Some((previous, previous_source)) = out.last_mut()
         && ty(previous) == "text"
     {
         let value = str_of(previous).trim_end_matches(horizontal).to_string();
         if value != str_of(previous) {
             set_str(previous, value);
-            changed = Some(*previous_source);
+            changed = changed.or(Some(*previous_source));
         }
-        if str_of(previous).is_empty() {
-            out.pop();
+        if !str_of(previous).is_empty() {
+            break;
         }
+        out.pop();
     }
     if out.last().is_some_and(|(value, _)| is_break(Some(value))) {
         return changed.or(Some(source));
@@ -540,14 +542,14 @@ impl Cx {
         };
         // A text names its own HTML text node; the edge keys name the element it came through.
         let first_source = children.first().and_then(|v| {
-            (ty(v) == "text")
+            matches!(ty(v), "text" | "soft_break")
                 .then(|| self.text_leading_source(v))
                 .flatten()
                 .or_else(|| source_id(v, SOURCE_LEADING))
         });
         let last = children.last();
         let last_source = last.and_then(|v| {
-            (ty(v) == "text")
+            matches!(ty(v), "text" | "soft_break")
                 .then(|| self.text_trailing_source(v))
                 .flatten()
                 .or_else(|| source_id(v, SOURCE_TRAILING))
@@ -1314,8 +1316,9 @@ impl Cx {
         let mut sourced = Vec::new();
         while let Some(next) = pending.pop() {
             if self.dom.is_text(next) {
+                let index = self.new_text_source(next, next);
                 sourced.extend(
-                    soft_text(self.dom.text(next))
+                    sourced_soft_text(self.dom.text(next), Some(&index))
                         .into_iter()
                         .map(|v| (v, next)),
                 );
@@ -1343,7 +1346,7 @@ impl Cx {
                 "HTML whitespace around a line ending removed",
             );
         }
-        coalesce(out.into_iter().map(|(value, _)| value).collect())
+        self.coalesce_sourced(out.into_iter().map(|(value, _)| value).collect())
     }
 
     fn ruby_base(&mut self, id: Id) -> Vec<Value> {
