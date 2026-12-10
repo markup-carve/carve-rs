@@ -4,8 +4,8 @@ use super::{
     Check, N, ParsedInlines, ParsedSpan, RoundKind, Writer, children, closing_mark, escape_after,
     escape_at, escape_attribute_key, escape_before, escape_before_extension,
     escape_closer_before_brace, escape_in_content, escape_key_caret, escape_lone_bracket,
-    escape_owner_mark, escape_text_note, id, is_escaped, last_text, lost_or_split, reads_on, s,
-    scan_lone_brackets, text, text_at, texts_below, write_inlines, written_newlines,
+    escape_owner_mark, escape_text_note, id, is_break, is_escaped, last_text, lost_or_split,
+    reads_on, s, scan_lone_brackets, text, text_at, texts_below, write_inlines, written_newlines,
     written_texts_below,
 };
 use crate::ast::NodeKind;
@@ -95,19 +95,29 @@ impl<'t> Repair<'_, 't> {
             && self.last_brace_on_line()
     }
 
-    /// The last brace of the text run before the node: the walk back stops at the first node that is not text, so a
-    /// line break ends it.
+    /// Row one: the nearest brace before the node on its line. Past another node, only a brace this round already
+    /// escaped reads on into both, one overlapping stretch (carve-js#6468).
     fn last_brace_on_line(&mut self) -> bool {
         let before = self.nodes.get(..self.index).unwrap_or_default();
-        let Some((node, brace)) = before
-            .iter()
-            .rev()
-            .take_while(|node| kind(**node) == NodeKind::Text)
-            .find_map(|&node| text(node).rfind('{').map(|brace| (node, brace)))
-        else {
-            return false;
-        };
-        escape_at(self.w, self.check, node, brace)
+        let mut crossed = false;
+        for &node in before.iter().rev() {
+            if is_break(Some(node)) {
+                break;
+            }
+            if kind(node) != NodeKind::Text {
+                crossed = true;
+                continue;
+            }
+            let Some(brace) = text(node).rfind('{') else {
+                continue;
+            };
+            return if crossed {
+                is_escaped(self.w, self.check, node, brace)
+            } else {
+                escape_at(self.w, self.check, node, brace)
+            };
+        }
+        false
     }
 
     /// Row one across the lines of the leaf block, where no other row placed a backslash.

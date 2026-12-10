@@ -70,3 +70,30 @@ fn an_opened_line_repairs_in_the_bulk_candidate() {
     let cases: Vec<_> = same.iter().map(|s| (*s, *s)).collect();
     assert_formats(&cases);
 }
+
+/// carve#7976, carve#7960: row one walks back over the inline nodes of the line, and a tag brace line the bare parse
+/// read as an attribute line takes the row-one backslash, which gives no kind (C2-W-088, carve-js#6468).
+#[test]
+fn row_one_covers_every_tag_of_a_text_brace() {
+    assert_formats(&[
+        ("\\{#a}\n\\: d\n\\{#a}\n", "\\{#a}\n: d\n\\{#a}\n"),
+        ("\\{#id #b}\n", "\\{#id #b}\n"),
+        ("a \\{#id #b} z\n", "a \\{#id #b} z\n"),
+        ("> \\{#i #j}\n", "> \\{#i #j}\n"),
+        ("\\{#i @m #j}\n", "{#i @m #j}\n"),
+        ("\\{#i}\n\\{.d}\nx\n", "\\{#i}\n\\{.d}\nx\n"),
+        ("\\{#i}\n\\{.d}\n\\:::\n", "\\{#i}\n\\{.d}\n\\:::\n"),
+        (
+            "\\{#i}\n\\{k=v}\n\\{.e}\nx\n",
+            "\\{#i}\n\\{k=v}\n\\{.e}\nx\n",
+        ),
+        ("> \\{#i}\n> \\{.d}\n> x\n", "> \\{#i}\n> \\{.d}\n> x\n"),
+        ("- \\{#i}\n  \\{.d}\n  x\n", "- \\{#i}\n  \\{.d}\n  x\n"),
+        ("\\{#i}\n\\{@m #n}\nx\n", "\\{#i}\n{@m #n}\nx\n"),
+        ("\\{#i}\n\\{#d}\nx\n", "\\{#i}\n\\{#d}\nx\n"),
+        ("\\{#i}\n\\{.d}\n", "\\{#i}\n{.d}\n"),
+        // carve#7962: the comparison goes on past a lengthened mention or tag.
+        (":\nx @a\\_\n\\:::\n", "\\:\nx @a\\_\n\\:::\n"),
+        (":\n#a\\_ y\n\\:::\n", "\\:\n#a\\_ y\n\\:::\n"),
+    ]);
+}

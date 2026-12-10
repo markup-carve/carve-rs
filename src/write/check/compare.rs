@@ -1,8 +1,9 @@
 //! Comparing written and read-back inlines and blocks.
 
-use super::super::inline::IN_CELL;
+use super::super::inline::{IN_CELL, write_inlines};
 use super::super::node::{
-    N, caption, children, descendants, has, id, is_inline_parent, same_type, text, title,
+    N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field, same_type,
+    text, title,
 };
 use super::super::state::Writer;
 use super::{
@@ -369,7 +370,7 @@ pub(super) fn attribute_line(value: &str) -> bool {
 }
 
 pub(super) fn report_consumed_attribute_line<'t>(
-    w: &Writer<'t>,
+    w: &mut Writer<'t>,
     c: &mut Check<'t>,
     e: N<'t>,
     a: V<'_>,
@@ -385,11 +386,11 @@ pub(super) fn report_consumed_attribute_line<'t>(
     let (Some(first), Some(second)) = (content.get(0), content.get(1)) else {
         return 0;
     };
-    if kind(first) != NodeKind::Text || kind(second) != NodeKind::SoftBreak {
-        return 0;
-    }
-    if !attribute_line(text(first)) {
-        return 0;
+    if kind(first) != NodeKind::Text
+        || kind(second) != NodeKind::SoftBreak
+        || !attribute_line(text(first))
+    {
+        return escape_attribute_lines(w, c, e, a);
     }
     escape_line_start(w, c, &refs(content), 0, e);
     // The parse took these text and break nodes as block attributes. Compare only the
@@ -405,6 +406,50 @@ pub(super) fn report_consumed_attribute_line<'t>(
         from += 2;
     }
     from
+}
+
+/// C2-W-088, C2-W-125: the bare parse read the leading lines of paragraph `e` as attribute lines of its parse `a`,
+/// the first of them holding an inline node. On a line that holds one, the line-start brace reads on into it and
+/// takes the row-one backslash, which gives no kind; the first line of plain text reports its line kind `{`.
+/// Returns the number of children those lines span, which the comparison skips.
+fn escape_attribute_lines<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) -> usize {
+    let first_line = children(a).first().and_then(|n| pos_field(n, "startLine"));
+    let lines = first_line
+        .zip(pos_field(a, "startLine"))
+        .map_or(0, |(f, s)| f - s);
+    if c.procedure != RepairProcedure::StageB || lines <= 0 {
+        return 0;
+    }
+    let nodes = refs(children(e));
+    let (mut start, mut line, mut reported) = (0, 0, false);
+    for (at, &node) in nodes.iter().enumerate() {
+        if line >= lines {
+            break;
+        }
+        if !is_break(Some(node)) {
+            continue;
+        }
+        let Some(&first) = nodes.get(start).filter(|f| kind(**f) == NodeKind::Text) else {
+            return 0;
+        };
+        let written = write_inlines(w, nodes.get(start..at).unwrap_or_default(), c.flags);
+        if !text(first).starts_with('{') || !attribute_line(written.trim_end_matches([' ', '\t'])) {
+            return 0;
+        }
+        if at == start + 1 && !reported {
+            escape_line_start(w, c, &nodes, start, e);
+            if let Some(&last) = c.escapes.last().filter(|(n, _)| id(*n) == id(first)) {
+                c.constructs.push(last);
+            }
+            reported = true;
+        } else if escape_at(w, c, first, 0) {
+            // Row one: the brace reads on into the line's inline node, which gives no kind.
+            c.text_braces.insert((id(first), 0));
+        }
+        start = at + 1;
+        line += 1;
+    }
+    start
 }
 
 /// C2-B-046: the parse read a task box at the start of the item `e`, which has none. The opening bracket of its text
