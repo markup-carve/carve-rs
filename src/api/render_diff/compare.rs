@@ -172,7 +172,31 @@ pub(super) enum Source {
 
 /// Whether two nodes differ in a result field, which C2-A-161 does not compare.
 pub(super) fn results_differ(a: &Value, b: &Value) -> bool {
-    normalized(a, Compared::Resolved) != normalized(b, Compared::Resolved)
+    !resolved_equal(a, b)
+}
+
+/// Compare resolved fields without rebuilding both subtrees for every anchored step.
+fn resolved_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Array(left), Value::Array(right)) => {
+            left.len() == right.len() && left.iter().zip(right).all(|(x, y)| resolved_equal(x, y))
+        }
+        (Value::Object(left), Value::Object(right)) => {
+            let kept =
+                |key: &str| !matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId");
+            left.keys().filter(|key| kept(key)).count()
+                == right.keys().filter(|key| kept(key)).count()
+                && left
+                    .iter()
+                    .filter(|(key, _)| kept(key))
+                    .all(|(key, value)| {
+                        right
+                            .get(key)
+                            .is_some_and(|other| resolved_equal(value, other))
+                    })
+        }
+        _ => a == b,
+    }
 }
 
 fn same_rendered(before: &str, after: &str) -> bool {
