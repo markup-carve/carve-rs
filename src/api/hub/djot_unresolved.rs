@@ -7,7 +7,7 @@ use crate::jotdown::{
 };
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 type Spanned<'s> = (Event<'s>, Range<usize>);
 
@@ -200,6 +200,14 @@ fn rewrite(
             let reference = events
                 .get(index..=close)
                 .and_then(|node| spelling(node, image, &tag, input));
+            if !image && reference.as_ref().is_some_and(|r| r.plain_text) && around.images == 0 {
+                flatten_plain_reference(events, input, index..=close);
+                if let Some(&link) = around.links.last() {
+                    around.textual.insert(link);
+                }
+                index += 1;
+                continue;
+            }
             if (!image || reference.is_some()) && !reference.as_ref().is_some_and(|r| r.plain_text)
             {
                 losses.push(image);
@@ -224,6 +232,41 @@ fn rewrite(
         index += 1;
     }
     around.textual
+}
+
+/// A nested destination makes the outer reference brackets literal. Keep the
+/// first label's parsed inline events and flatten only the outer delimiters.
+fn flatten_plain_reference(
+    events: &mut Vec<Spanned<'_>>,
+    input: &str,
+    node: RangeInclusive<usize>,
+) {
+    let start = *node.start();
+    let end = *node.end();
+    let Some((_, first)) = events.get(start) else {
+        return;
+    };
+    let Some((_, last)) = events.get(end) else {
+        return;
+    };
+    let opening = first.clone();
+    let closing = last.clone();
+    let (Some(prefix), Some(suffix)) = (input.get(opening.clone()), input.get(closing.clone()))
+    else {
+        return;
+    };
+    if let Some(slot) = events.get_mut(start) {
+        *slot = (
+            Event::Str(super::djot_plain_text::decode(prefix).into()),
+            opening,
+        );
+    }
+    if let Some(slot) = events.get_mut(end) {
+        *slot = (
+            Event::Str(super::djot_plain_text::decode(suffix).into()),
+            closing,
+        );
+    }
 }
 
 /// The losses of the references in an image whose events give way to its alt text.

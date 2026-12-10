@@ -21,6 +21,7 @@ pub(super) mod djot_line_ends;
 mod djot_note_attrs;
 mod djot_note_slots;
 pub(super) mod djot_notes;
+mod djot_plain_text;
 mod djot_space;
 mod djot_unresolved;
 mod djot_whitespace_loss;
