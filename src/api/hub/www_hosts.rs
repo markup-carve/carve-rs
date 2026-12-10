@@ -156,10 +156,10 @@ fn split<'a>(
     let line = pos.start.line;
     let column = |offset: usize| pos.start.column + offset;
     let at = |from: usize, to: usize| Sourcepos::from((line, column(from), line, column(to) - 1));
-    let text_node = |from: usize, to: usize| {
+    let text_node = |from: usize, to: usize, preserve_escapes| {
         arena.alloc(
             comrak::nodes::Ast::new_with_sourcepos(
-                NodeValue::Text(text[from..to].to_owned().into()),
+                NodeValue::Text(decode_source(&text[from..to], preserve_escapes).into()),
                 at(from, to),
             )
             .into(),
@@ -168,9 +168,9 @@ fn split<'a>(
     let mut done = 0;
     for &(from, to) in spans {
         if done < from {
-            node.insert_before(text_node(done, from));
+            node.insert_before(text_node(done, from, false));
         }
-        let span = &text[from..to];
+        let span = decode_source(&text[from..to], true);
         let link = arena.alloc(
             comrak::nodes::Ast::new_with_sourcepos(
                 NodeValue::Link(Box::new(NodeLink::new(
@@ -181,12 +181,38 @@ fn split<'a>(
             )
             .into(),
         );
-        link.append(text_node(from, to));
+        link.append(text_node(from, to, true));
         node.insert_before(link);
         done = to;
     }
     if done < text.len() {
-        node.insert_before(text_node(done, text.len()));
+        node.insert_before(text_node(done, text.len(), false));
     }
     node.detach();
+}
+
+/// Comrak's text value decodes entities and punctuation escapes. A recovered
+/// link keeps authored backslashes so the writer can spell its label and URL.
+fn decode_source(raw: &str, preserve_escapes: bool) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut at = 0;
+    while let Some(ch) = raw.get(at..).and_then(|rest| rest.chars().next()) {
+        if ch == '&'
+            && let Some((decoded, end)) = super::character_reference(raw, at)
+        {
+            out.push_str(&decoded);
+            at = end;
+        } else if ch == '\\'
+            && !preserve_escapes
+            && let Some(next) = raw.as_bytes().get(at + 1)
+            && next.is_ascii_punctuation()
+        {
+            out.push(char::from(*next));
+            at += 2;
+        } else {
+            out.push(ch);
+            at += ch.len_utf8();
+        }
+    }
+    out
 }

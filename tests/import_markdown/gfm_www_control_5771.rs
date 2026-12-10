@@ -27,3 +27,11 @@ fn a_www_host_with_control_and_escaped_suffix_keeps_its_link() {
         assert_eq!(imported(input), expected, "{input:?}");
     }
 }
+
+#[test]
+fn an_entity_before_the_escaped_host_stays_decoded() {
+    assert_eq!(
+        imported("&amp; www.xy\u{7f}\\+\n"),
+        "& [www.xy\u{7f}\\\\+](http://www.xy%7F\\+)\n"
+    );
+}
