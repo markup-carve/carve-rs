@@ -12,13 +12,13 @@ impl FragmentContext {
     pub(super) fn new(full: &Value) -> Self {
         let mut base = full.clone();
         let mut notes = HashMap::new();
-        let kept = children(full)
+        let kept: Vec<_> = children(full)
             .iter()
             .filter_map(|definition| {
                 if kind(definition) != "footnote" {
                     return Some(definition.clone());
                 }
-                if let Some(key) = definition.get("key").and_then(Value::as_str) {
+                if let Some(key) = definition.get("key").and_then(|value| value.as_str()) {
                     notes
                         .entry(key.to_string())
                         .or_insert_with(|| definition.clone());
@@ -26,13 +26,16 @@ impl FragmentContext {
                 None
             })
             .collect();
-        base["children"] = Value::Array(kept);
+        base["children"] = kept.into();
         Self { base, notes }
     }
 
     pub(super) fn for_node(&self, node: &Value) -> Value {
         let mut one = self.base.clone();
-        if let Some(Value::Array(kept)) = one.get_mut("children") {
+        if let Some(kept) = one
+            .get_mut("children")
+            .and_then(|value| value.as_array_mut())
+        {
             kept.insert(0, node.clone());
             if !self.notes.is_empty() {
                 let mut names = NoteNames::default();
@@ -56,24 +59,20 @@ struct NoteNames<'a> {
 
 impl<'a> NoteNames<'a> {
     fn collect(&mut self, node: &'a Value) {
-        match node {
-            Value::Array(items) => {
-                for item in items {
-                    self.collect(item);
-                }
+        if let Some(items) = node.as_array() {
+            for item in items {
+                self.collect(item);
             }
-            Value::Object(fields) => {
-                if kind(node) == "footnote_ref"
-                    && let Some(key) = node.get("key").and_then(Value::as_str)
-                    && self.seen.insert(key)
-                {
-                    self.names.push(key);
-                }
-                for value in fields.values() {
-                    self.collect(value);
-                }
+        } else if let Some(fields) = node.as_object() {
+            if kind(node) == "footnote_ref"
+                && let Some(key) = node.get("key").and_then(|value| value.as_str())
+                && self.seen.insert(key)
+            {
+                self.names.push(key);
             }
-            _ => {}
+            for value in fields.values() {
+                self.collect(value);
+            }
         }
     }
 }

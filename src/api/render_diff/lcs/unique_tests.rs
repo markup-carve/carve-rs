@@ -7,7 +7,8 @@ fn unique_items_preserve_the_existing_earliest_match_rule() {
         seed ^= seed << 13;
         seed ^= seed >> 7;
         seed ^= seed << 17;
-        usize::try_from(seed % u64::try_from(bound).expect("bound fits")).expect("draw fits")
+        let bound = u64::try_from(bound).unwrap_or(1);
+        usize::try_from(seed % bound).unwrap_or_default()
     };
     for _ in 0..1_000 {
         let mut old = (0..12u64).collect::<Vec<_>>();
@@ -19,7 +20,11 @@ fn unique_items_preserve_the_existing_earliest_match_rule() {
         old.truncate(draw(12) + 1);
         next.truncate(draw(12) + 1);
         let expected = align(&old, &next);
-        let actual = align_unique(&old, &next, &old, &next).expect("unique values");
-        assert_eq!(actual.anchors, expected.anchors, "{old:?} {next:?}");
+        let actual = align_unique(&old, &next, &old, &next);
+        assert_eq!(
+            actual.map(|item| item.anchors),
+            Some(expected.anchors),
+            "{old:?} {next:?}"
+        );
     }
 }

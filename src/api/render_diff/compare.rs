@@ -64,43 +64,46 @@ fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> 
 pub(super) struct Authored<'a>(pub(super) &'a Value);
 
 /// A prefilter for exact authored equality. Collisions fall back to the ordinary LCS.
-pub(super) fn authored_fingerprint(node: &Value) -> u64 {
+pub(super) fn authored_fingerprint<T: JsonTree>(node: &T) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     hash_authored(node, &mut hasher);
     hasher.finish()
 }
 
-fn hash_authored(node: &Value, hasher: &mut impl Hasher) {
-    match node {
-        Value::Null => 0u8.hash(hasher),
-        Value::Bool(value) => {
-            1u8.hash(hasher);
-            value.hash(hasher);
+fn hash_authored<T: JsonTree>(node: &T, hasher: &mut impl Hasher) {
+    if let Some(items) = node.items() {
+        4u8.hash(hasher);
+        items.len().hash(hasher);
+        for item in items {
+            hash_authored(item, hasher);
         }
-        Value::Number(value) => {
-            2u8.hash(hasher);
-            value.to_string().hash(hasher);
-        }
-        Value::String(value) => {
-            3u8.hash(hasher);
-            value.hash(hasher);
-        }
-        Value::Array(values) => {
-            4u8.hash(hasher);
-            values.len().hash(hasher);
-            for value in values {
+    } else if let Some(entries) = node.entries() {
+        5u8.hash(hasher);
+        for (key, value) in entries {
+            if included(node, key, Compared::Authored) {
+                key.hash(hasher);
                 hash_authored(value, hasher);
             }
         }
-        Value::Object(fields) => {
-            5u8.hash(hasher);
-            for (key, value) in fields {
-                if included(node, key, Compared::Authored) {
-                    key.hash(hasher);
-                    hash_authored(value, hasher);
-                }
-            }
-        }
+    } else if let Some(value) = node.string() {
+        3u8.hash(hasher);
+        value.hash(hasher);
+    } else if let Some(value) = node.boolean() {
+        1u8.hash(hasher);
+        value.hash(hasher);
+    } else if let Some(value) = node.view().as_i64() {
+        2u8.hash(hasher);
+        value.hash(hasher);
+    } else if let Some(value) = node.view().as_u64() {
+        6u8.hash(hasher);
+        value.hash(hasher);
+    } else if let Some(value) = node.view().as_f64() {
+        7u8.hash(hasher);
+        (if value == 0.0 { 0.0 } else { value })
+            .to_bits()
+            .hash(hasher);
+    } else {
+        0u8.hash(hasher);
     }
 }
 
@@ -212,7 +215,7 @@ fn note_numbers<T: JsonTree>(node: &T, numbers: &mut Vec<i64>) {
 
 /// A fragment numbers its note references from 1; each takes the number it has in the document
 /// of `node` instead.
-pub(super) fn number_notes(node: &Value, html: String) -> String {
+pub(super) fn number_notes<T: JsonTree>(node: &T, html: String) -> String {
     static NOTE_REF: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
             r##"<a ([^>]*?)href="#fn(\d+)"([^>]*\brole="doc-noteref"[^>]*)><sup>(\d+)</sup></a>"##,
@@ -297,7 +300,7 @@ impl Diff<'_> {
 
     /// An anchored inline: reuse the after render that tests an anchored pair.
     pub(super) fn same_inline(&self, step: Step<'_>) -> Result<String, Error> {
-        let inline = |source: Source, node: &Value| {
+        let inline = |source: Source, node| {
             let doc = if source == Source::Next {
                 self.next
             } else {

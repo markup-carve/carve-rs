@@ -152,7 +152,7 @@ fn fragment_base(doc: &Value) -> Value {
             }
         }
     }
-    let definitions = children(doc)
+    let definitions: Vec<_> = children(doc)
         .iter()
         .filter(|n| {
             matches!(
@@ -165,18 +165,20 @@ fn fragment_base(doc: &Value) -> Value {
         })
         .cloned()
         .collect();
-    base.insert("children".into(), Value::Array(definitions));
-    Value::Object(base)
+    base.insert("children".into(), definitions.into());
+    base.into()
 }
 
 fn children(node: &Value) -> &[Value] {
     node.get("children")
-        .and_then(Value::as_array)
+        .and_then(|value| value.as_array())
         .map_or(&[], Vec::as_slice)
 }
 
 fn kind(node: &Value) -> &str {
-    node.get("type").and_then(Value::as_str).unwrap_or("")
+    node.get("type")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
 }
 
 /// Pairs within one gap; `None` pairs nothing, so all deletions come before all insertions.
