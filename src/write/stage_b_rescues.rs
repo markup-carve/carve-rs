@@ -335,7 +335,7 @@ fn add_requested<'t>(w: &mut Writer<'t>, group: Arr<'t>, failed: &Check<'t>) -> 
         .copied()
         .chain(requested_escapes(failed))
     {
-        if !w.escapes_of(node).contains(&at) {
+        if w.escapes_of(node).binary_search(&at).is_err() {
             w.add_escape(node, at);
             added = true;
         }
@@ -347,9 +347,7 @@ fn add_requested<'t>(w: &mut Writer<'t>, group: Arr<'t>, failed: &Check<'t>) -> 
         }
     }
     for (node, at) in later_closers(failed) {
-        if !w.escapes_of(node).contains(&at) {
-            w.add_escape(node, at);
-        }
+        w.add_escape(node, at);
     }
     added
 }
