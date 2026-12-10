@@ -67,3 +67,5 @@ fn an_escape_in_an_email_address_is_text_of_its_text_node_5732() -> Result<(), E
     }
     Ok(())
 }
+
+/// A pointy autolink with U+007F is text, and GFM reads an extended autolink in it; `ftp://` and a host opening

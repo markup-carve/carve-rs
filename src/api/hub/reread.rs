@@ -53,7 +53,8 @@ impl Keys {
         // carve-js caps quotes in GFM only; CommonMark refuses the deeper tree.
         let deep = gfm && quote_cap::may_reach(input);
         let pipe = pipe.filter(|_| gfm);
-        if !email && !deep && pipe.is_none() {
+        let control = gfm && super::control_url::may_refuse_url(input);
+        if !email && !deep && !control && pipe.is_none() {
             return None;
         }
         let starts = line_starts(input);
@@ -68,6 +69,12 @@ impl Keys {
             let runs = text_runs(&starts, root, input);
             email_edits(input, &runs, &mut edits);
             escaped_email::edits(input, &runs, &mut edits);
+        }
+        if control {
+            let escapes = super::control_url::control_autolink_starts(root, input)
+                .into_iter()
+                .chain(super::control_url::refused_url_colons(root, input));
+            edits.extend(escapes.map(|at| (at, at, Edit::Insert("\\"))));
         }
         self.apply(input, edits)
     }

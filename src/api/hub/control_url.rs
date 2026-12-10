@@ -188,6 +188,66 @@ pub(super) fn drop_control_autolinks<'a>(
     }
 }
 
+/// The offsets of the `<` of each pointy autolink [`drop_control_autolinks`] would make text again. In GFM an
+/// extended autolink reads that text (carve-rs#5735), so the reread escapes the `<` and comrak reads it as text.
+pub(super) fn control_autolink_starts<'a>(root: &'a AstNode<'a>, input: &str) -> Vec<usize> {
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(input.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    root.descendants()
+        .filter(|node| matches!(&node.data.borrow().value, NodeValue::Link(_)))
+        .filter_map(|link| {
+            let (start, end, _) = source_range(input, &starts, link.data.borrow().sourcepos)?;
+            let raw = input.get(start..=end)?;
+            let url = raw.strip_prefix('<')?.strip_suffix('>')?;
+            (url.contains('\u{7f}') && extended_url(url)).then_some(start)
+        })
+        .collect()
+}
+
+/// The offsets of the scheme colon of each extended autolink comrak reads where micromark reads text: an `ftp://`
+/// scheme, or a host that opens with U+007F. The reread escapes that colon, so comrak reads the URL as text too.
+pub(super) fn refused_url_colons<'a>(root: &'a AstNode<'a>, input: &str) -> Vec<usize> {
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(input.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    root.descendants()
+        .filter(|node| matches!(&node.data.borrow().value, NodeValue::Link(_)))
+        .filter_map(|link| {
+            let (start, end, _) = source_range(input, &starts, link.data.borrow().sourcepos)?;
+            let raw = input.get(start..=end)?;
+            let scheme = raw.find("://")?;
+            let refused = match raw.get(..scheme)?.to_ascii_lowercase().as_str() {
+                "ftp" => true,
+                "http" | "https" => !extended_url(raw),
+                _ => false,
+            };
+            refused.then_some(start + scheme)
+        })
+        .collect()
+}
+
+pub(super) fn may_refuse_url(input: &str) -> bool {
+    input.contains('\u{7f}')
+        || input
+            .as_bytes()
+            .windows(6)
+            .any(|w| w.eq_ignore_ascii_case(b"ftp://"))
+}
+
+/// Whether the extended autolink scan reads `url` as a link: an HTTP scheme and a host that does not open with U+007F.
+fn extended_url(url: &str) -> bool {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    let host = if lower.starts_with("https://") {
+        8
+    } else if lower.starts_with("http://") {
+        7
+    } else {
+        return false;
+    };
+    url.as_bytes().get(host).is_some_and(|&b| b != 0x7f)
+}
+
 /// Keep `CommonMark` imports on their original path.
 pub(super) fn recover_gfm<'a>(
     arena: &'a comrak::Arena<'a>,
