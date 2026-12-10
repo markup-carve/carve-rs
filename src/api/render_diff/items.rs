@@ -72,6 +72,25 @@ struct LeadLine {
     kept: String,
 }
 
+/// `list` holding `item` alone; cloning the whole list per item would make a long list quadratic.
+fn only_child(list: &Value, item: &Value) -> Value {
+    let Some(fields) = list.as_object() else {
+        return json!({ "children": [item] });
+    };
+    let one = fields
+        .iter()
+        .map(|(key, value)| {
+            let value = if key == "children" {
+                json!([item])
+            } else {
+                value.clone()
+            };
+            (key.clone(), value)
+        })
+        .collect();
+    Value::Object(one)
+}
+
 fn item_text(node: &Value) -> Option<&[Value]> {
     let first = children(node).first()?;
     (kind(first) == "paragraph").then(|| children(first))
@@ -118,8 +137,7 @@ impl Diff<'_> {
     }
 
     fn list_item(&self, list: &Value, item: &Value, deleted: bool) -> Result<String, Error> {
-        let mut one = list.clone();
-        one["children"] = json!([item]);
+        let one = only_child(list, item);
         let mut html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
         if deleted {
             html = self.old_tasks.restore(item, html);
@@ -337,8 +355,7 @@ impl Diff<'_> {
         item: &Value,
         deleted: bool,
     ) -> Result<String, Error> {
-        let mut one = list.clone();
-        one["children"] = json!([item]);
+        let one = only_child(list, item);
         let mut html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
         if deleted {
             html = self.old_tasks.restore(item, html);
