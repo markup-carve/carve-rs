@@ -10,8 +10,8 @@ mod lcs;
 mod profile;
 mod resolution;
 
-use compare::Compared;
-use compare::{Source, compatible, equal, normalized, results_differ};
+use compare::Authored;
+use compare::{Source, compatible, equal, results_differ};
 use layout::indent_html;
 
 use super::{Carve, Error, Options, Tree};
@@ -218,11 +218,7 @@ fn gap<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'
 }
 
 fn align<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'a>> {
-    let keys = |list: &[Value]| {
-        list.iter()
-            .map(|n| normalized(n, Compared::Authored))
-            .collect::<Vec<_>>()
-    };
+    let keys = |list: &[Value]| list.iter().map(Authored).collect::<Vec<_>>();
     let found = lcs::align(&keys(old), &keys(next));
     let can_pair = can_pair.filter(|_| found.aligned);
     let mut out = Vec::new();

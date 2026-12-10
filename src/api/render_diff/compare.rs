@@ -1,75 +1,92 @@
 //! What two nodes compare as (C2-A-161, C2-H-220), and anchored steps whose renders still differ:
 //! a reference link whose definition changed stays the same only while its renders agree.
 
-use super::{Diff, Error, Kind, Step, Value, children, inert, kind, marker};
+use super::{Diff, Error, Kind, Step, Value, inert, marker};
+use crate::view::JsonTree;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-/// What [`normalized`] compares of a node.
+/// Fields considered when matching authored nodes and their rendered form.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Compared {
-    /// C2-A-161: the authored fields.
     Authored,
-    /// The authored fields without child lists and text values (C2-H-220 pairing).
     Shape,
-    /// The authored fields and the result fields.
     Resolved,
 }
 
-pub(super) fn normalized(value: &Value, compared: Compared) -> Value {
-    match value {
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|x| normalized(x, compared)).collect())
+fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
+    if matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId") {
+        return false;
+    }
+    let view = node.view();
+    let results = crate::write::node::result_fields(view);
+    if compared != Compared::Resolved && crate::write::node::skipped_in(view, results, key, false) {
+        return false;
+    }
+    if compared == Compared::Shape {
+        if matches!(
+            key,
+            "children" | "fallback" | "title" | "short" | "prefix" | "suffix"
+        ) {
+            return false;
         }
-        Value::Object(map) => {
-            let node = crate::view::V::from(value);
-            let results = crate::write::node::result_fields(node);
-            let mut out = serde_json::Map::new();
-            for (key, part) in map {
-                // C2-A-161: a result field, such as a reference link's destination, makes no change.
-                if matches!(
-                    key.as_str(),
-                    "pos" | "segments" | "srcByteLength" | "generatedId"
-                ) || compared != Compared::Resolved
-                    && crate::write::node::skipped_in(node, results, key, false)
-                {
-                    continue;
-                }
-                let compatible = compared == Compared::Shape;
-                if compatible
-                    && matches!(
-                        key.as_str(),
-                        "children" | "fallback" | "title" | "short" | "prefix" | "suffix"
-                    )
-                {
-                    continue;
-                }
-                if compatible && key == "value" && kind(value) == "text" {
-                    continue;
-                }
-                out.insert(key.clone(), normalized(part, compared));
+        if key == "value" && node.field("type").and_then(T::string) == Some("text") {
+            return false;
+        }
+    }
+    true
+}
+
+fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> bool {
+    if let (Some(left), Some(right)) = (a.items(), b.items()) {
+        return left.len() == right.len()
+            && left
+                .iter()
+                .zip(right)
+                .all(|(x, y)| compared_equal(x, y, compared));
+    }
+    if let (Some(left), Some(right)) = (a.entries(), b.entries()) {
+        let mut left = left.filter(|(key, _)| included(a, key, compared));
+        let mut right = right.filter(|(key, _)| included(b, key, compared));
+        loop {
+            match (left.next(), right.next()) {
+                (None, None) => return true,
+                (Some((lk, lv)), Some((rk, rv)))
+                    if lk == rk && compared_equal(lv, rv, compared) => {}
+                _ => return false,
             }
-            Value::Object(out)
         }
-        _ => value.clone(),
+    }
+    a == b
+}
+
+pub(super) struct Authored<'a>(pub(super) &'a Value);
+
+impl PartialEq for Authored<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        compared_equal(self.0, other.0, Compared::Authored)
     }
 }
 
-pub(super) fn equal(a: &Value, b: &Value) -> bool {
-    normalized(a, Compared::Authored) == normalized(b, Compared::Authored)
+pub(super) fn equal<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
+    compared_equal(a, b, Compared::Authored)
 }
 
-pub(super) fn compatible(a: &Value, b: &Value) -> bool {
-    kind(a) == kind(b) && normalized(a, Compared::Shape) == normalized(b, Compared::Shape)
+pub(super) fn compatible<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
+    a.field("type").and_then(T::string) == b.field("type").and_then(T::string)
+        && compared_equal(a, b, Compared::Shape)
 }
 
 /// The definitions of one side, by type and key.
-fn definitions(base: &Value) -> HashMap<(&str, &str), Value> {
-    children(base)
+fn definitions<T: JsonTree + PartialEq>(base: &T) -> HashMap<(&str, &str), &T> {
+    base.field("children")
+        .and_then(T::items)
+        .unwrap_or(&[])
         .iter()
         .map(|node| {
-            let key = node.get("key").and_then(Value::as_str).unwrap_or("");
-            ((kind(node), key), normalized(node, Compared::Resolved))
+            let key = node.field("key").and_then(T::string).unwrap_or("");
+            let ty = node.field("type").and_then(T::string).unwrap_or("");
+            ((ty, key), node)
         })
         .collect()
 }
@@ -79,11 +96,15 @@ fn definitions(base: &Value) -> HashMap<(&str, &str), Value> {
 pub(super) struct ChangedDefinitions(Option<HashSet<String>>);
 
 impl ChangedDefinitions {
-    pub(super) fn between(old_base: &Value, next_base: &Value) -> Self {
+    pub(super) fn between<T: JsonTree + PartialEq>(old_base: &T, next_base: &T) -> Self {
         let (old, next) = (definitions(old_base), definitions(next_base));
         let mut keys = HashSet::new();
         for &(ty, key) in old.keys().chain(next.keys()) {
-            if old.get(&(ty, key)) == next.get(&(ty, key)) {
+            if old
+                .get(&(ty, key))
+                .zip(next.get(&(ty, key)))
+                .is_some_and(|(a, b)| compared_equal(*a, *b, Compared::Resolved))
+            {
                 continue;
             }
             if !matches!(ty, "link_reference_definition" | "footnote") {
@@ -95,39 +116,44 @@ impl ChangedDefinitions {
     }
 
     /// Whether an anchored pair may render differently through a changed definition.
-    fn used_by(&self, old: &Value, next: &Value) -> bool {
+    fn used_by<T: JsonTree>(&self, old: &T, next: &T) -> bool {
         self.0
             .as_ref()
             .is_none_or(|keys| !keys.is_empty() && (names_key(old, keys) || names_key(next, keys)))
     }
 }
 
-fn names_key(node: &Value, keys: &HashSet<String>) -> bool {
-    match node {
-        Value::Array(items) => items.iter().any(|item| names_key(item, keys)),
-        Value::Object(map) => {
-            map.get("key")
-                .and_then(Value::as_str)
-                .is_some_and(|key| keys.contains(key))
-                || map.values().any(|value| names_key(value, keys))
-        }
-        _ => false,
+fn names_key<T: JsonTree>(node: &T, keys: &HashSet<String>) -> bool {
+    if node
+        .field("key")
+        .and_then(T::string)
+        .is_some_and(|key| keys.contains(key))
+    {
+        return true;
     }
+    if let Some(items) = node.items() {
+        return items.iter().any(|item| names_key(item, keys));
+    }
+    node.entries()
+        .is_some_and(|mut entries| entries.any(|(_, value)| names_key(value, keys)))
 }
 
 /// The `number` of each note reference below `node`, in document order; the content of an inline
 /// note renders in the note list, not in place.
-fn note_numbers(node: &Value, numbers: &mut Vec<i64>) {
-    match node {
-        Value::Array(items) => items.iter().for_each(|item| note_numbers(item, numbers)),
-        Value::Object(map) => {
-            if matches!(kind(node), "footnote_ref" | "inline_footnote") {
-                numbers.extend(map.get("number").and_then(Value::as_i64));
-                return;
-            }
-            map.values().for_each(|value| note_numbers(value, numbers));
-        }
-        _ => {}
+fn note_numbers<T: JsonTree>(node: &T, numbers: &mut Vec<i64>) {
+    if let Some(items) = node.items() {
+        items.iter().for_each(|item| note_numbers(item, numbers));
+        return;
+    }
+    if matches!(
+        node.field("type").and_then(T::string),
+        Some("footnote_ref" | "inline_footnote")
+    ) {
+        numbers.extend(node.field("number").and_then(|v| v.view().as_i64()));
+        return;
+    }
+    if let Some(entries) = node.entries() {
+        entries.for_each(|(_, value)| note_numbers(value, numbers));
     }
 }
 
@@ -171,32 +197,8 @@ pub(super) enum Source {
 }
 
 /// Whether two nodes differ in a result field, which C2-A-161 does not compare.
-pub(super) fn results_differ(a: &Value, b: &Value) -> bool {
-    !resolved_equal(a, b)
-}
-
-/// Compare resolved fields without rebuilding both subtrees for every anchored step.
-fn resolved_equal(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Array(left), Value::Array(right)) => {
-            left.len() == right.len() && left.iter().zip(right).all(|(x, y)| resolved_equal(x, y))
-        }
-        (Value::Object(left), Value::Object(right)) => {
-            let kept =
-                |key: &str| !matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId");
-            left.keys().filter(|key| kept(key)).count()
-                == right.keys().filter(|key| kept(key)).count()
-                && left
-                    .iter()
-                    .filter(|(key, _)| kept(key))
-                    .all(|(key, value)| {
-                        right
-                            .get(key)
-                            .is_some_and(|other| resolved_equal(value, other))
-                    })
-        }
-        _ => a == b,
-    }
+pub(super) fn results_differ<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
+    !compared_equal(a, b, Compared::Resolved)
 }
 
 fn same_rendered(before: &str, after: &str) -> bool {
