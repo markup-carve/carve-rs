@@ -2818,7 +2818,7 @@ fn leading_spaces(children: &mut Vec<Value>) {
     if let Some(first) = children.first_mut().filter(|c| ty(c) == "text")
         && let Some(Value::String(s)) = first.get_mut("value")
     {
-        leading_verse_spaces(s);
+        leading_verse_spaces(s.to_mut());
     }
     if spaces.is_empty() {
         return;
@@ -2858,7 +2858,7 @@ fn verse_spaces(nodes: &mut [Value]) {
                 if let Some(Value::String(s)) = n.get_mut("value")
                     && s.contains('\u{a0}')
                 {
-                    *s = verse_text(s);
+                    *s = verse_text(s).into();
                 }
             }
             "image" | "inline_footnote" => {}

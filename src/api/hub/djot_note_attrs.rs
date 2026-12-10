@@ -253,7 +253,9 @@ fn existing_pairs(attrs: Option<&Map>) -> Vec<(String, String)> {
     pairs
         .iter()
         .filter_map(|pair| match pair.as_array().map(Vec::as_slice) {
-            Some([Value::String(key), Value::String(value)]) => Some((key.clone(), value.clone())),
+            Some([Value::String(key), Value::String(value)]) => {
+                Some((key.to_string(), value.to_string()))
+            }
             _ => None,
         })
         .collect()

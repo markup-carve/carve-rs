@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 mod de;
+mod from;
 pub(crate) use de::{KeySeed, document as decode_document};
 
 /// An object key; the schema's field names are static, no allocation.
@@ -162,6 +163,15 @@ impl std::fmt::Display for Key {
     }
 }
 
+/// `stored == key`. A static key is usually the same literal as the lookup's, and other keys
+/// of a node mostly differ in their first byte, so few lookups reach the byte comparison.
+#[inline]
+fn same_key(stored: &str, key: &str) -> bool {
+    stored.len() == key.len()
+        && (std::ptr::eq(stored.as_ptr(), key.as_ptr())
+            || (stored.as_bytes().first() == key.as_bytes().first() && stored == key))
+}
+
 /// An object: entries sorted by key, each key once.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Map(Vec<(Key, Value)>);
@@ -235,7 +245,7 @@ impl Map {
         if self.0.len() > 16 {
             return self.find(key).ok();
         }
-        self.0.iter().position(|(k, _)| k.as_str() == key)
+        self.0.iter().position(|(k, _)| same_key(k.as_str(), key))
     }
 
     pub(crate) fn get(&self, key: &str) -> Option<&Value> {
@@ -246,8 +256,17 @@ impl Map {
                 .and_then(|at| self.0.get(at))
                 .map(|(_, value)| value);
         }
+        // `type` sorts near the end of a node's keys.
+        if key == "type" {
+            return self
+                .0
+                .iter()
+                .rev()
+                .find(|(stored, _)| same_key(stored.as_str(), key))
+                .map(|(_, value)| value);
+        }
         for (stored, value) in &self.0 {
-            if stored.as_str() == key {
+            if same_key(stored.as_str(), key) {
                 return Some(value);
             }
         }
@@ -260,7 +279,7 @@ impl Map {
             return self.0.get_mut(at).map(|(_, value)| value);
         }
         for (stored, value) in &mut self.0 {
-            if stored.as_str() == key {
+            if same_key(stored.as_str(), key) {
                 return Some(value);
             }
         }
@@ -348,7 +367,8 @@ pub(crate) enum Value {
     Null,
     Bool(bool),
     Number(serde_json::Number),
-    String(String),
+    /// A node type name is borrowed from the schema, so the importer allocates no type string.
+    String(Cow<'static, str>),
     Array(Vec<Value>),
     Object(Map),
 }
@@ -440,7 +460,7 @@ impl Value {
 
     pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
-            Self::String(s) => Some(s),
+            Self::String(s) => Some(s.as_ref()),
             _ => None,
         }
     }
@@ -532,7 +552,7 @@ impl Value {
             Self::Null => serde_json::Value::Null,
             Self::Bool(b) => serde_json::Value::Bool(*b),
             Self::Number(n) => serde_json::Value::Number(n.clone()),
-            Self::String(s) => serde_json::Value::String(s.clone()),
+            Self::String(s) => serde_json::Value::String(s.to_string()),
             Self::Array(items) => {
                 serde_json::Value::Array(items.iter().map(Self::to_json).collect())
             }
@@ -550,7 +570,7 @@ impl Value {
             Self::Null => serde_json::Value::Null,
             Self::Bool(b) => serde_json::Value::Bool(b),
             Self::Number(n) => serde_json::Value::Number(n),
-            Self::String(s) => serde_json::Value::String(s),
+            Self::String(s) => serde_json::Value::String(s.into_owned()),
             Self::Array(items) => {
                 serde_json::Value::Array(items.into_iter().map(Self::into_json).collect())
             }
@@ -586,106 +606,6 @@ impl std::ops::Index<usize> for Value {
 
     fn index(&self, at: usize) -> &Self {
         self.get(at).unwrap_or(&NULL)
-    }
-}
-
-impl From<serde_json::Value> for Value {
-    fn from(value: serde_json::Value) -> Self {
-        match value {
-            serde_json::Value::Null => Self::Null,
-            serde_json::Value::Bool(b) => Self::Bool(b),
-            serde_json::Value::Number(n) => Self::Number(n),
-            serde_json::Value::String(s) => Self::String(s),
-            serde_json::Value::Array(items) => {
-                Self::Array(items.into_iter().map(Self::from).collect())
-            }
-            serde_json::Value::Object(map) => {
-                let mut entries: Vec<(Key, Self)> = map
-                    .into_iter()
-                    .map(|(k, v)| (Key::from(k), Self::from(v)))
-                    .collect();
-                // Sorted already unless a dependency turns on `preserve_order`.
-                entries.sort_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
-                Self::Object(Map(entries))
-            }
-        }
-    }
-}
-
-impl From<&str> for Value {
-    fn from(s: &str) -> Self {
-        Self::String(s.to_string())
-    }
-}
-
-impl From<&String> for Value {
-    fn from(s: &String) -> Self {
-        Self::String(s.clone())
-    }
-}
-
-impl From<String> for Value {
-    fn from(s: String) -> Self {
-        Self::String(s)
-    }
-}
-
-impl From<Cow<'_, str>> for Value {
-    fn from(s: Cow<'_, str>) -> Self {
-        Self::String(s.into_owned())
-    }
-}
-
-impl From<bool> for Value {
-    fn from(b: bool) -> Self {
-        Self::Bool(b)
-    }
-}
-
-macro_rules! from_number {
-    ($($t:ty),*) => {$(
-        impl From<$t> for Value {
-            fn from(n: $t) -> Self {
-                Self::Number(serde_json::Number::from(n))
-            }
-        }
-    )*};
-}
-from_number!(u8, u16, u32, u64, usize, i8, i16, i32, i64, isize);
-
-impl From<f64> for Value {
-    fn from(n: f64) -> Self {
-        serde_json::Number::from_f64(n).map_or(Self::Null, Self::Number)
-    }
-}
-
-impl<T: Into<Self>> From<Vec<T>> for Value {
-    fn from(items: Vec<T>) -> Self {
-        Self::Array(items.into_iter().map(Into::into).collect())
-    }
-}
-
-impl From<&Self> for Value {
-    fn from(value: &Self) -> Self {
-        value.clone()
-    }
-}
-
-impl From<&[Self]> for Value {
-    fn from(items: &[Self]) -> Self {
-        Self::Array(items.to_vec())
-    }
-}
-
-impl From<Map> for Value {
-    fn from(map: Map) -> Self {
-        Self::Object(map)
-    }
-}
-
-impl<T: Into<Self>> From<Option<T>> for Value {
-    fn from(value: Option<T>) -> Self {
-        value.map_or(Self::Null, Into::into)
     }
 }
 

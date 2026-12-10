@@ -153,7 +153,7 @@ fn generated_ids(tree: &Value) -> Vec<Option<String>> {
 
 fn replace_nul(value: &mut Value) {
     match value {
-        Value::String(s) if s.contains('\0') => *s = s.replace('\0', "\u{FFFD}"),
+        Value::String(s) if s.contains('\0') => *s = s.replace('\0', "\u{FFFD}").into(),
         Value::Array(items) => items.iter_mut().for_each(replace_nul),
         Value::Object(map) => map.values_mut().for_each(replace_nul),
         _ => {}
@@ -176,7 +176,7 @@ fn rewrite_links(value: &mut Value, target: &dyn Fn(&str) -> Option<String>) {
                     .and_then(|href| href.strip_prefix('#'))
                     .and_then(target)
             {
-                map.insert(field.into(), Value::String(format!("#{id}")));
+                map.insert(field.into(), Value::String(format!("#{id}").into()));
             }
             map.values_mut().for_each(|v| rewrite_links(v, target));
         }

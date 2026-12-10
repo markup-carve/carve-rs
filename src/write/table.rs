@@ -369,10 +369,9 @@ fn cell_marks(w: &mut Writer<'_>, cell: V<'_>) -> String {
     if valign.is_some() && vertical.is_empty() {
         lose(w, cell, Some("valign"));
     }
-    if !vertical.is_empty() && horizontal.is_empty() {
-        format!("?{vertical}")
-    } else {
-        format!("{horizontal}{vertical}")
+    match (horizontal, vertical) {
+        ("", v) if !v.is_empty() => ["?", v].concat(),
+        (h, v) => [h, v].concat(),
     }
 }
 
@@ -566,7 +565,7 @@ fn splits_otherwise(cells: &[WrittenCell], count: usize) -> bool {
         .any(|c| c.first.contains('`') || c.extra.iter().any(|e| e.contains('`')));
     ticked
         && row_lines(cells, count).iter().any(|line| {
-            let joined = format!("|{}|", line.join("|"));
+            let joined = ["|", &line.join("|"), "|"].concat();
             joined.contains('`') && separators(&joined).len() != line.len() + 1
         })
 }

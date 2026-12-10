@@ -69,7 +69,7 @@ fn stamp_generated_ids(value: &mut Value, generated: Vec<String>) {
     let mut generated = generated.into_iter();
     super::heading_ids::visit_mut(value, &mut |heading| {
         if let Some(id) = generated.next() {
-            heading.insert("generatedId".into(), Value::String(id));
+            heading.insert("generatedId".into(), Value::String(id.into()));
         }
     });
 }
@@ -434,7 +434,7 @@ fn rewrite_link(
     }
     let encoded = encode_fragment(target);
     let node = value.pointer_mut(&link.path)?.as_object_mut()?;
-    node.insert("href".into(), Value::String(format!("#{encoded}")));
+    node.insert("href".into(), Value::String(format!("#{encoded}").into()));
     Some(Entry {
         code: "link-fragment-case-rewritten".into(),
         severity: "hint".into(),
