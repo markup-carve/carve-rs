@@ -190,7 +190,11 @@ fn authored_group_source(w: &Writer<'_>, group: Arr<'_>) -> Option<String> {
     if end <= start {
         return None;
     }
-    let authored = w.authored.as_deref()?.get(start..end)?.replace("\r\n", "\n");
+    let authored = w
+        .authored
+        .as_deref()?
+        .get(start..end)?
+        .replace("\r\n", "\n");
     (!ends_line_in_lone_cr(&authored)).then_some(authored)
 }
 
@@ -216,7 +220,12 @@ fn authored_group_line(line: &str, written: Option<&str>) -> String {
     if mismatch == 0 {
         return trimmed;
     }
-    let tail = |s: &str| s.get(mismatch..).unwrap_or("").trim_start_matches(blanks).to_string();
+    let tail = |s: &str| {
+        s.get(mismatch..)
+            .unwrap_or("")
+            .trim_start_matches(blanks)
+            .to_string()
+    };
     if tail(&trimmed) == tail(written) {
         written.to_string()
     } else {
