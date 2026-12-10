@@ -23,4 +23,3 @@ pub(super) fn render(
     inner.dir = None;
     host.call(&inner, default_html)
 }
-
