@@ -21,7 +21,7 @@ fn quoted_brace_candidates_match_reference() {
         ),
         (
             concat!(r"- {/{-\*/\{-{**{/`", "\n", r"  >`-}-}/\", "\n"),
-            concat!(r"- {/{-\*/\{-{**{/`", "\n", r"  >`-}\-}/\", "\n"),
+            concat!(r"- {/{-\*/\{-{**{/`", "\n", r"  >`-}-}/\", "\n"),
         ),
     ];
     let host = Carve::new();

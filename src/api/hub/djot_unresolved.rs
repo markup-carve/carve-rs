@@ -250,8 +250,22 @@ fn flatten_plain_reference(
     };
     let mut text = String::with_capacity(source.len());
     let mut chars = source.chars().peekable();
+    let mut code_ticks = 0;
     while let Some(ch) = chars.next() {
-        if ch == '\\'
+        if ch == '`' {
+            let mut run = 1;
+            while chars.peek() == Some(&'`') {
+                chars.next();
+                run += 1;
+            }
+            if code_ticks == 0 {
+                code_ticks = run;
+            } else if code_ticks == run {
+                code_ticks = 0;
+            }
+            text.extend(std::iter::repeat_n('`', run));
+        } else if ch == '\\'
+            && code_ticks == 0
             && chars
                 .peek()
                 .is_some_and(|next| next.is_ascii_punctuation() || *next == ' ')

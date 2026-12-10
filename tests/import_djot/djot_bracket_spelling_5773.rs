@@ -23,3 +23,11 @@ fn image_bracket_variant_keeps_its_readable_spelling() {
         "- \\[]\\[!\\[i](p)]]]]\\[[]\n"
     );
 }
+
+#[test]
+fn nested_destination_keeps_verbatim_backslash() {
+    assert_eq!(
+        imported("[a][`b\\*c`[l](u)]\n"),
+        "\\[a]\\[\\`b\\\\*c\\`\\[l](u)]\n"
+    );
+}

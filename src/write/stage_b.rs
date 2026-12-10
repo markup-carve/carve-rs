@@ -195,9 +195,14 @@ impl<'t> StageB<'_, 't, '_> {
         if !self.may_parse() {
             return;
         }
-        let verified = self.compare();
+        let mut verified = self.compare();
         if self.round.equal {
             return;
+        }
+        // A kind found in the complete candidate can repair a dependent closer
+        // that the same comparison also proposed to escape.
+        if !verified.constructs.is_empty() {
+            brackets::drop_behind_except_backticks(&mut verified);
         }
         self.fallback(&bare, &verified, &choices, original, original_losses);
     }
