@@ -46,11 +46,7 @@ impl<'a> PlainReferenceDecoder<'a> {
             if let Some(next) = self.chars.next() {
                 self.text.push(next);
             }
-        } else if self
-            .chars
-            .peek()
-            .is_some_and(|next| next.is_ascii_punctuation())
-        {
+        } else if self.chars.peek().is_some_and(char::is_ascii_punctuation) {
             if let Some(next) = self.chars.next() {
                 self.text.push(next);
             }
