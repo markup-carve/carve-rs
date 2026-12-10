@@ -277,11 +277,31 @@ pub(super) fn opens_block_alone<'t>(
     nodes: &[N<'t>],
     from: usize,
 ) -> bool {
+    opens_behind(w, c, nodes, from, "")
+}
+
+/// C2-W-092: whether the line that starts at `nodes[from]`, as a later line of a paragraph, interrupts it.
+pub(super) fn interrupts_paragraph<'t>(
+    w: &mut Writer<'t>,
+    c: &Check<'t>,
+    nodes: &[N<'t>],
+    from: usize,
+) -> bool {
+    opens_behind(w, c, nodes, from, "x\n")
+}
+
+fn opens_behind<'t>(
+    w: &mut Writer<'t>,
+    c: &Check<'t>,
+    nodes: &[N<'t>],
+    from: usize,
+    before: &str,
+) -> bool {
     let mut end = from;
     while nodes.get(end).is_some_and(|n| !is_break(Some(*n))) {
         end += 1;
     }
-    let line = write_inlines(w, nodes.get(from..end).unwrap_or(&[]), c.flags);
+    let line = before.to_owned() + &write_inlines(w, nodes.get(from..end).unwrap_or(&[]), c.flags);
     if let Some(&known) = w.line_opens.get(&line) {
         return known;
     }
