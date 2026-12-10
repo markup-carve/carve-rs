@@ -33,18 +33,18 @@ fn dr_014_matches_the_spec_case() {
 const SIBLINGS: &[(&str, &str, &str, &str)] = &[
     (
         "a_changed_heading_reads_a_target_after_it",
-        r#"# See </#e1> old
+        r"# See </#e1> old
 
 {#e1}
 $$`x`
 ^ Equation #: M
-"#,
-        r#"# See </#e1> new
+",
+        r"# See </#e1> new
 
 {#e1}
 $$`x`
 ^ Equation #: M
-"#,
+",
         r##"<section id="See-new">
   <h1>See <a href="#e1">Equation 1</a> <del class="carve-diff">old</del><ins class="carve-diff">new</ins></h1>
   <figure id="e1">
@@ -55,13 +55,13 @@ $$`x`
     ),
     (
         "an_inserted_equation_keeps_its_document_number",
-        r#"{#e1}
+        r"{#e1}
 $$`x`
 ^ Equation #: A
 
 P
-"#,
-        r#"{#e1}
+",
+        r"{#e1}
 $$`x`
 ^ Equation #: A
 
@@ -70,7 +70,7 @@ $$`y`
 ^ Equation #: B
 
 P
-"#,
+",
         r#"<figure id="e1">
   <p><span class="math display" role="math">\[x\]</span></p>
   <figcaption>Equation 1: A</figcaption>
@@ -85,14 +85,14 @@ P
     ),
     (
         "a_reference_link_names_a_heading_outside_the_block",
-        r#"# Intro
+        r"# Intro
 
 See [Intro][] old.
-"#,
-        r#"# Intro
+",
+        r"# Intro
 
 See [Intro][] new.
-"#,
+",
         r##"<section id="Intro">
   <h1>Intro</h1>
   <p>See <a href="#Intro">Intro</a> <del class="carve-diff">old</del><ins class="carve-diff">new</ins>.</p>
@@ -100,14 +100,14 @@ See [Intro][] new.
     ),
     (
         "a_cross_reference_names_a_heading_outside_the_block",
-        r#"# Intro
+        r"# Intro
 
 See </#Intro> old.
-"#,
-        r#"# Intro
+",
+        r"# Intro
 
 See </#Intro> new.
-"#,
+",
         r##"<section id="Intro">
   <h1>Intro</h1>
   <p>See <a href="#Intro">Intro</a> <del class="carve-diff">old</del><ins class="carve-diff">new</ins>.</p>
@@ -115,12 +115,12 @@ See </#Intro> new.
     ),
     (
         "a_deleted_block_reads_the_old_tree_targets",
-        r#"# Intro
+        r"# Intro
 
 See </#Intro>.
-"#,
-        r#"# Intro
-"#,
+",
+        r"# Intro
+",
         r##"<section id="Intro">
   <h1>Intro</h1>
   <del class="carve-diff">
@@ -130,20 +130,20 @@ See </#Intro>.
     ),
     (
         "a_changed_cell_reads_a_target_outside_the_table",
-        r#"{#e1}
+        r"{#e1}
 $$`x`
 ^ Equation #: M
 
 |= A |
 | </#e1> a |
-"#,
-        r#"{#e1}
+",
+        r"{#e1}
 $$`x`
 ^ Equation #: M
 
 |= A |
 | </#e1> b |
-"#,
+",
         r##"<figure id="e1">
   <p><span class="math display" role="math">\[x\]</span></p>
   <figcaption>Equation 1: M</figcaption>
@@ -176,16 +176,16 @@ fn a_degraded_profile_reads_the_authored_targets() {
     opts.profile = Profile::Comment;
     assert_eq!(
         diff(
-            r#"> q
+            r"> q
 
 - See </#t> old
-"#,
-            r#"{#t}
+",
+            r"{#t}
 $$`x`
 ^ Equation #: Mass
 
 - See </#t> new
-"#,
+",
             &opts,
         ),
         r#"<del class="carve-diff">
