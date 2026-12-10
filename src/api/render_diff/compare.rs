@@ -1,0 +1,286 @@
+//! What two nodes compare as (C2-A-161, C2-H-220), and anchored steps whose renders still differ:
+//! a reference link whose definition changed stays the same only while its renders agree.
+
+use super::{Diff, Error, Kind, Step, Value, inert, marker};
+use crate::view::JsonTree;
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
+/// Fields considered when matching authored nodes and their rendered form.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Compared {
+    Authored,
+    Shape,
+    Resolved,
+}
+
+fn included<T: JsonTree>(node: &T, key: &str, compared: Compared) -> bool {
+    if matches!(key, "pos" | "segments" | "srcByteLength" | "generatedId") {
+        return false;
+    }
+    let view = node.view();
+    let results = crate::write::node::result_fields(view);
+    if compared != Compared::Resolved && crate::write::node::skipped_in(view, results, key, false) {
+        return false;
+    }
+    if compared == Compared::Shape {
+        if matches!(
+            key,
+            "children" | "fallback" | "title" | "short" | "prefix" | "suffix"
+        ) {
+            return false;
+        }
+        if key == "value" && node.field("type").and_then(T::string) == Some("text") {
+            return false;
+        }
+    }
+    true
+}
+
+fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> bool {
+    if let (Some(left), Some(right)) = (a.items(), b.items()) {
+        return left.len() == right.len()
+            && left
+                .iter()
+                .zip(right)
+                .all(|(x, y)| compared_equal(x, y, compared));
+    }
+    if let (Some(left), Some(right)) = (a.entries(), b.entries()) {
+        let mut left = left.filter(|(key, _)| included(a, key, compared));
+        let mut right = right.filter(|(key, _)| included(b, key, compared));
+        loop {
+            match (left.next(), right.next()) {
+                (None, None) => return true,
+                (Some((lk, lv)), Some((rk, rv)))
+                    if lk == rk && compared_equal(lv, rv, compared) => {}
+                _ => return false,
+            }
+        }
+    }
+    a == b
+}
+
+pub(super) struct Authored<'a>(pub(super) &'a Value);
+
+impl PartialEq for Authored<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        compared_equal(self.0, other.0, Compared::Authored)
+    }
+}
+
+pub(super) fn equal<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
+    compared_equal(a, b, Compared::Authored)
+}
+
+pub(super) fn compatible<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
+    a.field("type").and_then(T::string) == b.field("type").and_then(T::string)
+        && compared_equal(a, b, Compared::Shape)
+}
+
+/// The definitions of one side, by type and key.
+fn definitions<T: JsonTree + PartialEq>(base: &T) -> HashMap<(&str, &str), &T> {
+    let mut found = HashMap::new();
+    for node in base.field("children").and_then(T::items).unwrap_or(&[]) {
+        let key = node.field("key").and_then(T::string).unwrap_or("");
+        let ty = node.field("type").and_then(T::string).unwrap_or("");
+        found.entry((ty, key)).or_insert(node);
+    }
+    found
+}
+
+/// The definitions that differ between the two sides, by key; `None` when a definition that
+/// applies without a key, such as an abbreviation, differs.
+pub(super) struct ChangedDefinitions(Option<HashSet<String>>);
+
+impl ChangedDefinitions {
+    pub(super) fn between<T: JsonTree + PartialEq>(old_base: &T, next_base: &T) -> Self {
+        let (old, next) = (definitions(old_base), definitions(next_base));
+        let mut keys = HashSet::new();
+        for &(ty, key) in old.keys().chain(next.keys()) {
+            if old
+                .get(&(ty, key))
+                .zip(next.get(&(ty, key)))
+                .is_some_and(|(a, b)| compared_equal(*a, *b, Compared::Resolved))
+            {
+                continue;
+            }
+            if !matches!(ty, "link_reference_definition" | "footnote") {
+                return Self(None);
+            }
+            keys.insert(key.to_string());
+        }
+        Self(Some(keys))
+    }
+
+    /// Whether an anchored pair may render differently through a changed definition.
+    pub(super) fn used_by<T: JsonTree>(&self, old: &T, next: &T) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|keys| !keys.is_empty() && (names_key(old, keys) || names_key(next, keys)))
+    }
+}
+
+fn names_key<T: JsonTree>(node: &T, keys: &HashSet<String>) -> bool {
+    if node
+        .field("key")
+        .and_then(T::string)
+        .is_some_and(|key| keys.contains(key))
+    {
+        return true;
+    }
+    if let Some(items) = node.items() {
+        return items.iter().any(|item| names_key(item, keys));
+    }
+    node.entries()
+        .is_some_and(|mut entries| entries.any(|(_, value)| names_key(value, keys)))
+}
+
+/// The `number` of each note reference below `node`, in document order; the content of an inline
+/// note renders in the note list, not in place.
+fn note_numbers<T: JsonTree>(node: &T, numbers: &mut Vec<i64>) {
+    if let Some(items) = node.items() {
+        for item in items {
+            note_numbers(item, numbers);
+        }
+        return;
+    }
+    if matches!(
+        node.field("type").and_then(T::string),
+        Some("footnote_ref" | "inline_footnote")
+    ) {
+        numbers.extend(node.field("number").and_then(|v| v.view().as_i64()));
+        return;
+    }
+    // A table writes its caption before rows; other captioned blocks write their body first.
+    let table = node.field("type").and_then(T::string) == Some("table");
+    if table && let Some(caption) = node.field("caption") {
+        note_numbers(caption, numbers);
+    }
+    if let Some(body) = node.field("children") {
+        note_numbers(body, numbers);
+    }
+    if let Some(entries) = node.entries() {
+        for (key, value) in entries {
+            if key != "children" && (!table || key != "caption") {
+                note_numbers(value, numbers);
+            }
+        }
+    }
+}
+
+/// A fragment numbers its note references from 1; each takes the number it has in the document
+/// of `node` instead.
+pub(super) fn number_notes(node: &Value, html: String) -> String {
+    static NOTE_REF: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r##"<a ([^>]*?)href="#fn(\d+)"([^>]*\brole="doc-noteref"[^>]*)><sup>(\d+)</sup></a>"##,
+        )
+        .expect("fixed note reference regex")
+    });
+    if !html.contains("role=\"doc-noteref\"") {
+        return html;
+    }
+    let mut numbers = Vec::new();
+    note_numbers(node, &mut numbers);
+    if numbers.is_empty() {
+        return html;
+    }
+    let mut at = 0;
+    NOTE_REF
+        .replace_all(&html, |caps: &regex::Captures<'_>| {
+            let number = numbers.get(at);
+            at += 1;
+            match number {
+                Some(n) if caps[2] == caps[4] => format!(
+                    r##"<a {}href="#fn{n}"{}><sup>{n}</sup></a>"##,
+                    &caps[1], &caps[3]
+                ),
+                _ => caps[0].to_string(),
+            }
+        })
+        .into_owned()
+}
+
+/// The tree a fragment renders from: the after tree, the old tree as render writes it, or the old
+/// tree as a deleted region.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Source {
+    Next,
+    LiveOld,
+    Deleted,
+}
+
+/// Whether two nodes differ in a result field, which C2-A-161 does not compare.
+pub(super) fn results_differ<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
+    !compared_equal(a, b, Compared::Resolved)
+}
+
+fn same_rendered(before: &str, after: &str) -> bool {
+    inert(before) == inert(after)
+}
+
+impl Diff<'_> {
+    pub(super) fn source_fragment(&self, source: Source, node: &Value) -> Result<String, Error> {
+        let doc = if source == Source::Next {
+            self.next
+        } else {
+            self.old
+        };
+        self.fragment(doc, node, source == Source::Deleted)
+    }
+
+    /// `step` as a pair when it is anchored but `render` writes its two sides differently.
+    pub(super) fn settled<'s>(
+        &self,
+        step: Step<'s>,
+        render: impl Fn(Source, &Value) -> Result<String, Error>,
+    ) -> Result<Step<'s>, Error> {
+        let (Kind::Same, Some(old), Some(next)) = (step.kind, step.old, step.next) else {
+            return Ok(step);
+        };
+        let unchanged = !(results_differ(old, next) || self.changed.used_by(old, next))
+            || same_rendered(
+                &number_notes(old, render(Source::LiveOld, old)?),
+                &number_notes(next, render(Source::Next, next)?),
+            );
+        Ok(if unchanged {
+            step
+        } else {
+            Step {
+                kind: Kind::Pair,
+                ..step
+            }
+        })
+    }
+
+    /// An anchored inline: reuse the after render that tests an anchored pair.
+    pub(super) fn same_inline(&self, step: Step<'_>) -> Result<String, Error> {
+        let inline = |source: Source, node: &Value| {
+            let doc = if source == Source::Next {
+                self.next
+            } else {
+                self.old
+            };
+            self.inline_fragment(doc, node, source == Source::Deleted)
+        };
+        let (Some(old), Some(next)) = (step.old, step.next) else {
+            return Ok(String::new());
+        };
+        let after = inline(Source::Next, next)?;
+        if !results_differ(old, next) && !self.changed.used_by(old, next) {
+            return Ok(after);
+        }
+        let before = inline(Source::LiveOld, old)?;
+        if same_rendered(
+            &number_notes(old, before),
+            &number_notes(next, after.clone()),
+        ) {
+            return Ok(after);
+        }
+        Ok(format!(
+            "{}{}",
+            marker(Kind::Old, &inline(Source::Deleted, old)?),
+            marker(Kind::New, &after)
+        ))
+    }
+}

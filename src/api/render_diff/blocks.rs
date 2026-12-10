@@ -1,0 +1,332 @@
+//! Diffed blocks, tables, and captions in render layout.
+
+use super::{
+    Diff, Error, Kind, Source, Step, Value, align, block_marker, captioned_quote, children,
+    compare, compatible, inert, kind, mark_cell, mark_row, quote_body, replace_text_element,
+    results_differ, with_inside,
+};
+use serde_json::json;
+
+impl Diff<'_> {
+    /// The blocks of a container, aligned and written without section wrappers.
+    fn nested_blocks_html(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
+        self.nested.set(self.nested.get() + 1);
+        let html = self.blocks(old, next);
+        self.nested.set(self.nested.get() - 1);
+        html
+    }
+
+    pub(super) fn blocks(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
+        let mut out = Vec::new();
+        for step in align(old, next, Some(compatible)) {
+            let html = self.block(step)?;
+            if !html.is_empty() {
+                out.push(html);
+            }
+        }
+        Ok(out.join("\n"))
+    }
+
+    pub(super) fn block(&self, step: Step<'_>) -> Result<String, Error> {
+        match (step.kind, step.old, step.next) {
+            (Kind::Old, Some(old), _) => Ok(block_marker(
+                Kind::Old,
+                &self.fragment(self.old, old, true)?,
+            )),
+            (Kind::New, _, Some(next)) => Ok(block_marker(
+                Kind::New,
+                &self.fragment(self.next, next, false)?,
+            )),
+            (Kind::Same, Some(old), Some(next)) => self.same_block(old, next),
+            (Kind::Pair, Some(old), Some(next)) => {
+                let after = self.fragment(self.next, next, false)?;
+                self.paired_block(old, next, &after)
+            }
+            _ => Ok(String::new()),
+        }
+    }
+
+    fn same_block(&self, old: &Value, next: &Value) -> Result<String, Error> {
+        if !results_differ(old, next) && !self.changed.used_by(old, next) {
+            return self.fragment(self.next, next, false);
+        }
+        let after = self.fragment(self.next, next, false)?;
+        let before = self.fragment(self.old, old, false)?;
+        if inert(&compare::number_notes(old, before))
+            == inert(&compare::number_notes(next, after.clone()))
+        {
+            Ok(after)
+        } else {
+            self.paired_block(old, next, &after)
+        }
+    }
+
+    fn paired_block(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
+        if matches!(kind(b), "paragraph" | "heading" | "cell_paragraph") {
+            return self.paired_text_block(a, b, after);
+        }
+        if kind(b) == "table" {
+            return self.table(a, b);
+        }
+        if kind(b) == "block_quote" {
+            return self.paired_quote(a, b, after);
+        }
+        if kind(b) == "list" {
+            return self.list(a, b);
+        }
+        if kind(b) == "definition_list" {
+            return self.definition_list(a, b);
+        }
+        Ok([
+            block_marker(Kind::Old, &self.fragment(self.old, a, true)?),
+            block_marker(Kind::New, after),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n"))
+    }
+
+    fn paired_text_block(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
+        if after.starts_with("<figure") || after.starts_with("<img") {
+            if results_differ(&a["children"], &b["children"]) {
+                return Ok(format!(
+                    "{}\n{}",
+                    block_marker(Kind::Old, &self.fragment(self.old, a, true)?),
+                    block_marker(Kind::New, after)
+                ));
+            }
+            return self.caption_diff(after, a, b);
+        }
+        Ok(replace_text_element(
+            after,
+            &self.inlines(children(a), children(b))?,
+        ))
+    }
+
+    fn paired_quote(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
+        let old_children = children(a);
+        let next_children = children(b);
+        if old_children.len() == 1
+            && next_children.len() == 1
+            && kind(&old_children[0]) == "paragraph"
+            && kind(&next_children[0]) == "paragraph"
+        {
+            let mut html = replace_text_element(
+                after,
+                &self.inlines(children(&old_children[0]), children(&next_children[0]))?,
+            );
+            if after.starts_with("<figure") {
+                html = captioned_quote(&html);
+            }
+            return self.caption_diff(&html, a, b);
+        }
+        let html = quote_body(
+            after,
+            &self.nested_blocks_html(old_children, next_children)?,
+        );
+        self.caption_diff(&html, a, b)
+    }
+
+    fn table(&self, a: &Value, b: &Value) -> Result<String, Error> {
+        let mut html = self.fragment(self.next, b, false)?;
+        // A profile that writes no table leaves no row slots to mark.
+        if !html.contains("<table") {
+            return self.caption_diff(&html, a, b);
+        }
+        for (name, tag) in [
+            ("table_head", "thead"),
+            ("table_body", "tbody"),
+            ("table_foot", "tfoot"),
+        ] {
+            let old_group = children(a).iter().find(|n| kind(n) == name);
+            let next_group = children(b).iter().find(|n| kind(n) == name);
+            if old_group.is_none() && next_group.is_none() {
+                continue;
+            }
+            let empty = json!({"type": name, "children": []});
+            let old_group = old_group.unwrap_or(&empty);
+            let next_group = next_group.unwrap_or(&empty);
+            let rows = self.group_rows(a, b, old_group, next_group)?;
+            let body = rows
+                .iter()
+                .map(|row| format!("    {}", row.replace('\n', "\n    ")))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let group = format!("  <{tag}>\n{body}\n  </{tag}>");
+            let re = regex::Regex::new(&format!(r"(?s)  <{tag}[^>]*>.*?  </{tag}>"))
+                .expect("fixed group regex");
+            if re.is_match(&html) {
+                html = re.replace(&html, regex::NoExpand(&group)).into_owned();
+            } else {
+                let anchor = if tag == "thead" {
+                    ["  <tbody", "  <tfoot"]
+                        .into_iter()
+                        .find_map(|s| html.find(s))
+                } else if tag == "tbody" {
+                    html.find("  <tfoot")
+                } else {
+                    None
+                };
+                let at = anchor.unwrap_or_else(|| html.rfind("</table>").unwrap_or(html.len()));
+                html.insert_str(at, &format!("{group}\n"));
+            }
+        }
+        self.caption_diff(&html, a, b)
+    }
+
+    fn row_html(
+        &self,
+        table: &Value,
+        group: &Value,
+        row: &Value,
+        source: Source,
+    ) -> Result<String, Error> {
+        let mut one_table = table.clone();
+        let mut one_group = group.clone();
+        one_group["children"] = json!([row]);
+        if let Some(parts) = one_table.get_mut("children").and_then(Value::as_array_mut) {
+            if let Some(part) = parts.iter_mut().find(|n| kind(n) == kind(group)) {
+                *part = one_group;
+            } else {
+                parts.push(one_group);
+            }
+        }
+        let html = self.source_fragment(source, &one_table)?;
+        let tag = match kind(group) {
+            "table_head" => "thead",
+            "table_body" => "tbody",
+            _ => "tfoot",
+        };
+        let section = html
+            .find(&format!("<{tag}"))
+            .map_or(html.as_str(), |at| &html[at..]);
+        let re = regex::Regex::new(r"(?s)<tr[^>]*>.*?</tr>").expect("fixed row regex");
+        Ok(re
+            .find(section)
+            .map_or(String::new(), |m| m.as_str().to_string()))
+    }
+
+    fn group_rows(
+        &self,
+        old_table: &Value,
+        next_table: &Value,
+        old_group: &Value,
+        next_group: &Value,
+    ) -> Result<Vec<String>, Error> {
+        let row_html = |source: Source, row: &Value| {
+            if source == Source::Next {
+                self.row_html(next_table, next_group, row, source)
+            } else {
+                self.row_html(old_table, old_group, row, source)
+            }
+        };
+        let mut rows = Vec::new();
+        for step in align(children(old_group), children(next_group), Some(compatible)) {
+            let step = self.settled(step, row_html)?;
+            let rendered = match (step.kind, step.old, step.next) {
+                (Kind::Old, Some(old), _) => mark_row(&row_html(Source::Deleted, old)?, Kind::Old),
+                (Kind::New, _, Some(next)) => mark_row(&row_html(Source::Next, next)?, Kind::New),
+                (Kind::Same, _, Some(next)) => row_html(Source::Next, next)?,
+                (_, Some(old), Some(next)) => {
+                    let before = row_html(Source::Deleted, old)?;
+                    let after = row_html(Source::Next, next)?;
+                    if children(old).len() == children(next).len() {
+                        self.row(old, next, &before, &after)?
+                    } else {
+                        format!(
+                            "{}\n{}",
+                            mark_row(&before, Kind::Old),
+                            mark_row(&after, Kind::New)
+                        )
+                    }
+                }
+                _ => String::new(),
+            };
+            rows.push(rendered);
+        }
+        Ok(rows)
+    }
+
+    fn row(&self, a: &Value, b: &Value, old_html: &str, html: &str) -> Result<String, Error> {
+        let old_cells = children(a);
+        let next_cells = children(b);
+        let re = regex::Regex::new(r"(?s)<t[dh][^>]*>.*?</t[dh]>").expect("fixed regex");
+        let old_parts = re
+            .find_iter(old_html)
+            .map(|m| m.as_str())
+            .collect::<Vec<_>>();
+        let next_parts = re.find_iter(html).map(|m| m.as_str()).collect::<Vec<_>>();
+        if old_cells.len() != old_parts.len() || next_cells.len() != next_parts.len() {
+            return Ok(html.to_string());
+        }
+        let mut cells = Vec::new();
+        let (mut oi, mut ni) = (0, 0);
+        for step in align(old_cells, next_cells, Some(compatible)) {
+            let before = step.old.map_or("", |_| old_parts[oi]);
+            let after = step.next.map_or("", |_| next_parts[ni]);
+            oi += usize::from(step.old.is_some());
+            ni += usize::from(step.next.is_some());
+            let step = self.settled(step, |source, _| {
+                Ok(if source == Source::Next {
+                    after
+                } else {
+                    before
+                }
+                .to_string())
+            })?;
+            match step.kind {
+                Kind::Old => cells.push(mark_cell(before, Kind::Old)),
+                Kind::New => cells.push(mark_cell(after, Kind::New)),
+                Kind::Same => cells.push(after.to_string()),
+                Kind::Pair => {
+                    let left = children(step.old.expect("pair"))
+                        .first()
+                        .map_or(&[] as &[Value], children);
+                    let right = children(step.next.expect("pair"))
+                        .first()
+                        .map_or(&[] as &[Value], children);
+                    cells.push(with_inside(after, &self.inlines(left, right)?));
+                }
+            }
+        }
+        let (Some(first), Some(last)) = (re.find(html), re.find_iter(html).last()) else {
+            return Ok(html.to_string());
+        };
+        Ok(format!(
+            "{}{}{}",
+            &html[..first.start()],
+            cells.join("").as_str(),
+            &html[last.end()..]
+        ))
+    }
+
+    fn caption_diff(&self, html: &str, a: &Value, b: &Value) -> Result<String, Error> {
+        let (Some(old), Some(next)) = (a.get("caption"), b.get("caption")) else {
+            return Ok(html.to_string());
+        };
+        if !results_differ(old, next) {
+            return Ok(html.to_string());
+        }
+        let (Some(old_para), Some(next_para)) = (children(old).first(), children(next).first())
+        else {
+            return Ok(html.to_string());
+        };
+        let re =
+            regex::Regex::new(r"(?s)<(?:caption|figcaption)[^>]*>.*?</(?:caption|figcaption)>")
+                .expect("fixed caption regex");
+        let Some(found) = re.find(html) else {
+            return Ok(html.to_string());
+        };
+        let marked = with_inside(
+            found.as_str(),
+            &self.inlines(children(old_para), children(next_para))?,
+        );
+        Ok(format!(
+            "{}{}{}",
+            &html[..found.start()],
+            marked,
+            &html[found.end()..]
+        ))
+    }
+}
