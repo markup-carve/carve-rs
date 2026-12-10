@@ -167,6 +167,9 @@ fn poll_options() -> ProseMirrorOptions {
         {
             text.value = "edited".into();
         }
+        if let Some(ast::Node::BlockQuote(quote)) = children.first_mut() {
+            quote.id = Some("edited".into());
+        }
         let mut attrs = ast::Attrs::default();
         attrs.classes = vec!["poll".into()];
         let mut div = ast::Div::default();
@@ -210,6 +213,16 @@ fn callback_entries_convert_both_ways() {
         .expect("write");
     assert_eq!(source, "::: poll\nLunch?\n:::\n");
     let report = from_prosemirror(&carve, &doc, &options).expect("report");
+    assert_eq!(
+        report.pointer_for("/children/0/children/0"),
+        Some("/content/0/content/0")
+    );
+    let nested = json!({"type":"doc","content":[{"type":"poll","content":[
+        {"type":"blockquote","content":[{"type":"blockquote","content":[
+            {"type":"paragraph","content":[{"type":"text","text":"deep"}]}
+        ]}]}
+    ]}]});
+    let report = from_prosemirror(&carve, &nested, &options).expect("nested quote child");
     assert_eq!(
         report.pointer_for("/children/0/children/0"),
         Some("/content/0/content/0")

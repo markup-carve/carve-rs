@@ -21,7 +21,7 @@ impl PointerOrigins {
         let remaining = self.remaining_types();
         let mut candidates = BTreeMap::new();
         for value in node.values() {
-            count_unmatched(value, &mut candidates);
+            count_unmatched(value, &remaining, &mut candidates);
         }
         for value in node.values_mut() {
             self.restore_ordered(value, &remaining, &candidates);
@@ -94,20 +94,27 @@ impl PointerOrigins {
     }
 }
 
-fn count_unmatched(value: &Value, counts: &mut BTreeMap<String, usize>) {
+fn count_unmatched(
+    value: &Value,
+    remaining: &BTreeMap<String, usize>,
+    counts: &mut BTreeMap<String, usize>,
+) {
     if let Some(node) = value.as_object() {
         if node.contains_key("$pointer") {
             return;
         }
-        if let Some(name) = node.get("type").and_then(|value| value.as_str()) {
+        if let Some(name) = node.get("type").and_then(|value| value.as_str())
+            && remaining.contains_key(name)
+        {
             *counts.entry(name.to_string()).or_default() += 1;
+            return;
         }
         for child in node.values() {
-            count_unmatched(child, counts);
+            count_unmatched(child, remaining, counts);
         }
     } else if let Some(children) = value.as_array() {
         for child in children {
-            count_unmatched(child, counts);
+            count_unmatched(child, remaining, counts);
         }
     }
 }
