@@ -369,6 +369,9 @@ pub(crate) struct Renderer<'r, 'a> {
     hook: Option<&'r dyn ExtensionHook>,
     /// The arena of `doc`, which names the file of a position for host callbacks.
     arena: Option<&'r crate::Arena>,
+    /// The include file of the extension whose fallback is being rendered;
+    /// the files map does not index a fallback it expected unused.
+    fallback_file: Option<&'r str>,
     shift_override: Option<crate::heading_shift::Found>,
     /// The block depth of a nested body: no sections, every line at it.
     body_depth: Option<usize>,
@@ -535,6 +538,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             profile,
             hook: None,
             arena: None,
+            fallback_file: None,
             shift_override: None,
             body_depth: None,
             node_lists: Vec::new(),
@@ -590,7 +594,22 @@ impl<'r, 'a> Renderer<'r, 'a> {
         NodeOrigin {
             arena: self.arena,
             files: self.files,
+            enclosing: self.fallback_file,
         }
+    }
+
+    /// Runs `render` with `n`'s include file as the file of the fallback
+    /// nodes it writes.
+    fn in_fallback_of(&mut self, n: &Node<'_>, render: impl FnOnce(&mut Self)) {
+        let saved = self.fallback_file;
+        if let Some(file) = self
+            .files
+            .and_then(|files| n.pos().and_then(|pos| files.file_of_pos(pos)))
+        {
+            self.fallback_file = Some(file);
+        }
+        render(self);
+        self.fallback_file = saved;
     }
 
     fn file_of(&self, pos: Option<&crate::ast::Pos>) -> Option<String> {

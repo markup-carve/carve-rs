@@ -97,7 +97,7 @@ pub(crate) trait ArenaRenderer: Send + Sync {
         let arena = crate::Arena::new();
         let origin = crate::html::NodeOrigin {
             arena: Some(&arena),
-            files: None,
+            ..Default::default()
         };
         self.render_arena(&node.in_arena(&arena), &origin, cx)
     }

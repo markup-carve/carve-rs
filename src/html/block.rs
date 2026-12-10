@@ -199,9 +199,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
             let el = self.el(e.attrs, e.lang, n);
             self.line(depth, &format!("<div{}>", el.write(self.filter())));
         }
-        for c in e.fallback.iter() {
-            self.block(c, depth + usize::from(wrapped));
-        }
+        self.in_fallback_of(n, |r| {
+            for c in e.fallback.iter() {
+                r.block(c, depth + usize::from(wrapped));
+            }
+        });
         if wrapped {
             self.line(depth, "</div>");
         }
@@ -1115,7 +1117,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 let Some(fallback) = ext.fallback.first() else {
                     return;
                 };
-                self.code_block_with(fallback, depth, Some(&kept), self.caption_inner_line(n));
+                let line = self.caption_inner_line(n);
+                self.in_fallback_of(n, |r| r.code_block_with(fallback, depth, Some(&kept), line));
             }
         }
     }

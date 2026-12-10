@@ -117,3 +117,33 @@ fn a_captioned_host_renderer_reads_the_file_of_its_node() {
     assert!(html.contains("<figcaption>cap</figcaption>"), "{html}");
     assert_eq!(*seen.lock().unwrap(), vec![Some("a.crv".to_string())]);
 }
+
+struct Refuses;
+
+impl Renderer for Refuses {
+    fn render(&self, _: &api::ast::Node, _: &RenderContext<'_>) -> Result<Output, Error> {
+        Err(Error::option("refuses", "always"))
+    }
+}
+
+/// The files map of an expanded include skips the fallback of an extension
+/// it expects a renderer to write; a fallback written after the renderer
+/// failed still names the include file.
+#[test]
+fn a_failed_extension_fallback_keeps_the_include_file() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.fail", "1"))
+            .with_renderer(Channel::Interactive, Refuses),
+    )
+    .unwrap();
+    let pos = r#""pos":{"startLine":1,"endLine":3,"startColumn":1,"endColumn":4,"startOffset":0,"endOffset":9}"#;
+    let json = format!(
+        r#"{{"type":"document","astVersion":"3.0","extensions":[{{"name":"ex.fail","version":"1","required":false,"slots":[]}}],"children":[{{"type":"include","file":"part.crv","path":"part.crv","children":[{{"type":"block_extension","name":"ex.fail","version":"1",{pos},"children":[],"fallback":[{{"type":"code_block","value":"x\n",{pos}}}]}}]}}]}}"#
+    );
+    let tree = api::decode_tree(&json, &api::TreeReadOptions::default()).unwrap();
+    let html = host.render_tree(&tree, &recording(&seen)).unwrap();
+    assert!(html.contains("<pre><code>x\n</code></pre>"), "{html}");
+    assert_eq!(*seen.lock().unwrap(), vec![Some("part.crv".to_string())]);
+}

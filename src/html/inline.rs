@@ -973,7 +973,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 let el = El::new(e.attrs, e.lang).with_dir(e.dir);
                 let _ = write!(out, "<span{}>", el.write(self.filter()));
             }
-            self.inlines(e.fallback.as_deref().unwrap_or(&[]), out);
+            self.in_fallback_of(n, |r| r.inlines(e.fallback.as_deref().unwrap_or(&[]), out));
             if wrapped {
                 out.push_str("</span>");
             }

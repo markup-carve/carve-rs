@@ -10,6 +10,8 @@ use crate::resolve::files::Files;
 pub(crate) struct NodeOrigin<'s, 'a> {
     pub(crate) arena: Option<&'s crate::Arena>,
     pub(crate) files: Option<&'s Files<'a>>,
+    /// The include file of an extension whose fallback holds the node.
+    pub(crate) enclosing: Option<&'s str>,
 }
 
 impl NodeOrigin<'_, '_> {
@@ -20,7 +22,8 @@ impl NodeOrigin<'_, '_> {
         if let Some(files) = self.files {
             let mut found = Vec::new();
             included_files(files, node, &mut found);
-            stamp(&mut out, &mut found.into_iter(), None);
+            let enclosing = self.enclosing.map(owned::Str::from);
+            stamp(&mut out, &mut found.into_iter(), enclosing.as_ref());
         }
         out
     }
@@ -32,7 +35,8 @@ impl NodeOrigin<'_, '_> {
         let file = self
             .files
             .zip(node.pos.as_ref())
-            .and_then(|(files, pos)| files.file_of_pos(pos));
+            .and_then(|(files, pos)| files.file_of_pos(pos))
+            .or(self.enclosing);
         if let (Some(file), Some(pos)) = (file, out.pos.as_mut()) {
             pos.file.get_or_insert_with(|| file.into());
         }
