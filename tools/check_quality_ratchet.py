@@ -8,7 +8,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tools/quality-ratchet.json"
 INITIAL_CEILINGS = {
-    "non_boundary_serde_value_uses": 3021,
+    "non_boundary_serde_value_uses": 3001,
     "expect_calls": 56,
     "whole_tree_clones": 12,
 }
@@ -22,19 +22,56 @@ SERDE_VALUE_BOUNDARY = (
 )
 FULL_PATH = re.compile(r"\bserde_json::(?:value::)?Value\b")
 USE = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]*);", re.MULTILINE)
-CFG_TEST_MOD = re.compile(r"^\s*#\[cfg\(test\)\]\s*\n\s*mod\s+\w+\s*\{", re.MULTILINE)
+CFG_TEST_MOD = re.compile(
+    r"^[ \t]*#\[cfg\(test\)\]\s*((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([{;])",
+    re.MULTILINE,
+)
+PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 
 
 def without_test_modules(source: str) -> str:
-    """Drops every `#[cfg(test)] mod name { ... }`: the ratchet counts library code."""
-    while (m := CFG_TEST_MOD.search(source)) is not None:
-        depth, at = 0, m.end() - 1
-        for at in range(m.end() - 1, len(source)):
-            depth += {"{": 1, "}": -1}.get(source[at], 0)
+    """Drops every inline `#[cfg(test)] mod name { ... }`: the ratchet counts library code."""
+    at = 0
+    while (m := CFG_TEST_MOD.search(source, at)) is not None:
+        if m.group(3) == ";":
+            at = m.end()
+            continue
+        depth, end = 0, m.end() - 1
+        for end in range(m.end() - 1, len(source)):
+            depth += {"{": 1, "}": -1}.get(source[end], 0)
             if depth == 0:
                 break
-        source = source[: m.start()] + source[at + 1 :]
+        source = source[: m.start()] + source[end + 1 :]
     return source
+
+
+def test_module_files(sources: dict[str, str]) -> set[str]:
+    """Files declared by `#[cfg(test)] mod name;`, and the files those declare."""
+    found: set[str] = set()
+    pending = list(sources)
+    while pending:
+        rel = pending.pop()
+        path = Path(rel)
+        own_dir = path.parent if path.name in ("mod.rs", "lib.rs") else path.with_suffix("")
+        for m in CFG_TEST_MOD.finditer(sources[rel]):
+            if m.group(3) != ";":
+                continue
+            attr = PATH_ATTR.search(m.group(1))
+            name = m.group(2)
+            candidates = (
+                [path.parent / attr.group(1)] if attr else [own_dir / f"{name}.rs", own_dir / name / "mod.rs"]
+            )
+            for candidate in candidates:
+                child = Path(*candidate.parts).as_posix()
+                if child in sources and child not in found:
+                    found.add(child)
+                    pending.append(child)
+    return found | {
+        rel
+        for rel in sources
+        for parent in found
+        if rel != parent and rel.startswith(Path(parent).with_suffix("").as_posix() + "/")
+    }
 
 
 def without_comments(source: str) -> str:
@@ -129,10 +166,11 @@ def count() -> dict[str, int]:
         for path in (ROOT / "src").rglob("*.rs")
         if not path.relative_to(ROOT).as_posix().startswith("src/jotdown/")  # vendored parser
     }
+    test_files = test_module_files(sources)
     for rel, source in sources.items():
         for name, pattern in PATTERNS.items():
             totals[name] += len(pattern.findall(source))
-        if rel not in SERDE_VALUE_BOUNDARY:
+        if rel not in SERDE_VALUE_BOUNDARY and rel not in test_files:
             totals["non_boundary_serde_value_uses"] += serde_value_uses(rel, sources)
     return totals
 
