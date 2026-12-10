@@ -614,7 +614,7 @@ fn a_host_renderer_replaces_a_bundled_one() {
     impl api::Renderer for X {
         fn render(
             &self,
-            _: &api::ast::ArenaNode<'_>,
+            _: &api::ast::Node,
             _: &api::RenderContext<'_>,
         ) -> Result<api::Output, api::Error> {
             Ok(api::Element::new("x").into())

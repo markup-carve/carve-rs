@@ -208,7 +208,7 @@ Four option fields that held a closed set as strings are typed in 0.2.1 (carve-r
 | `LintOptions::platforms: Vec<String>` | `Vec<Platform>`, `Platform::Github` |
 | `Options::allow_losses`, `ImportOptions::allow_losses: Vec<String>` | `Vec<DiagnosticCode>`; a code outside the render-loss channel is still refused |
 | `Options::allows(&str)` | `Options::allows(DiagnosticCode)` |
-| `CodeBlockRenderer::new(\|node, default_html\| ..)` | `CodeBlockRenderer::new(\|request\| ..)` with `request.node` and `request.default_html` |
+| `CodeBlockRenderer::new(\|node, default_html\| ..)` | `CodeBlockRenderer::new(\|request\| ..)` with `request.node`, the owned `&api::ast::CodeBlock`, and `request.default_html` |
 | `CodeBlockRenderer.0`, `SocialResolver.0` | private; build both with `new` |
 
 `RuleSetting`, `Platform` and `DiagnosticCode` have `from_name` or `from_catalog` for a string and `as_str` for the option value. `CodeBlockRequest`, like `SocialRequest`, is `#[non_exhaustive]`, so a later field is no break.
@@ -226,7 +226,7 @@ lint.rules.insert("bare-html-tag".into(), RuleSetting::Off);
 lint.platforms.push(Platform::Github);
 options.allow_losses = vec![DiagnosticCode::DestinationDenied];
 options.code_block_renderer = Some(CodeBlockRenderer::new(|request| {
-    (request.node.syntax == Some("ts")).then(|| format!("<div>{}</div>", request.default_html))
+    (request.node.syntax.as_deref() == Some("ts")).then(|| format!("<div>{}</div>", request.default_html))
 }));
 ```
 
@@ -239,11 +239,10 @@ The owned node types under `api::ast` are a plain Rust model of the tree. Their 
 | `serde_json::to_string(tree.document())`, `serde_json::to_value(&node)` | `api::encode_tree(&tree)` (or `encode_tree_with` to drop positions); the owned nodes, `Children`, `Attrs`, `Marker` and `Task` no longer implement `Serialize` |
 | `serde_json::from_str::<Document>(json)`, `serde_json::from_value::<Node>(v)` | `api::decode_tree(json, &TreeReadOptions::default())?.document()`; the owned types no longer implement `Deserialize`, which skipped the reader checks (C2-A-188) |
 | `api::ast::Pos` (`Copy`, no `file`) | `api::ast::Pos` with `file: Option<Str>`, the included file of the node (C2-A-142); it is `Clone`, not `Copy`, so read it by reference (`node.pos.as_ref()`) or clone it |
-| `Pos` in the borrowed nodes of an extension renderer | `api::ast::arena::Pos`, still `Copy`, without `file` |
 | `api::ast::dedupe_keys`, `dedupe_keys_semantic`, `merge_keys_ordered` | removed from the public API; `Attrs::merge` and `Attrs::get` stay |
 | `in_arena(&Arena)` on owned nodes, `Attrs`, `Marker`, `Task` | removed from the public API; its argument type was never public |
-| `BlockExtension` and `InlineExtension` `slots: Option<serde_json::Value>` | `slots: Option<ExtensionSlots>`: named node lists sorted by name, read with `ext.slot("body")` (`Option<&Children>`), `get`, `iter` and `names`, set with `insert` and `remove`; in a renderer's borrowed node `slots: Option<&mut [arena::ExtensionSlot]>` and `ext.slot("body")` gives `Option<&[ArenaNode]>`, so a slot renders without a decode |
-| `source: Option<serde_json::Value>` on extension nodes | `source: Option<ExtensionSource>` with `form: ExtensionForm`, `name`, `body`, `title`, `group_label`; `extensions::Form` is the same enum and `extensions::ClaimSource` the borrowed `arena::ExtensionSource` |
+| `BlockExtension` and `InlineExtension` `slots: Option<serde_json::Value>` | `slots: Option<ExtensionSlots>`: named node lists sorted by name, read with `ext.slot("body")` (`Option<&Children>`), `get`, `iter` and `names`, set with `insert` and `remove`; a renderer receives the same owned node, so `cx.blocks(body)` renders a slot without a decode |
+| `source: Option<serde_json::Value>` on extension nodes | `source: Option<ExtensionSource>` with `form: ExtensionForm`, `name`, `body`, `title`, `group_label`; `extensions::Form` is the same enum and `extensions::ClaimSource` its borrowed form |
 | `payload: Option<serde_json::Value>` on extension nodes | `payload: Option<Vec<ExtensionPayload>>`, each entry a `format` and its `value` (still JSON: a payload value is free data) |
 | `props: Option<serde_json::Value>` on extension nodes | `props: Option<serde_json::Map<String, Value>>`: the object itself, since prop values are free JSON |
 
@@ -443,7 +442,7 @@ The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `bl
 | `carve::lint::LintOptions` | `api::LintOptions`; lint runs through `api::lint` |
 | `carve::reader::TreeError` | `api::TreeError` |
 | `carve::ast::owned::*` | `api::ast::*` |
-| arena node structs such as `carve::ast::BlockExtension` (the variants of `ArenaNode`) and `carve::ast::CodeBlock` | `api::ast::arena::*` |
+| arena node structs such as `carve::ast::BlockExtension` and `carve::ast::CodeBlock` | the owned `api::ast::*` types; the arena family is not public (carve-rs#5800) |
 | root `IncrementalParse`, `ParserSnapshot`, `TextChange`, `parse_snapshot`, `parse_snapshot_with_prior_tree`, `reparse` | the same names under `api::incremental`, behind the `unstable-incremental` feature; `IncrementalParseError` is `api::Error` and `parse_snapshot_with_identity` is gone |
 | root `StreamingSession`, `StreamingSnapshot` | the same names under `api` |
 | `StreamOutcome`, `try_render_html_streaming` | gone: 0.2.0 defines no streaming renderer. Use `api::render`; for appended input use `api::StreamingSession` (C2-T-056) |
@@ -594,13 +593,13 @@ let plain = host.write_to("plain", &tree, &export)?;
 
 `Carve::write` takes `WriteOptions` for a supplied tree. `normalize` applies only to `format`; `write` always uses the supplied tree and optional layout sidecar. A named target refuses settings from a different stage.
 
-The same patch gives Rust extension renderers and code-block callbacks typed AST nodes. An extension `Renderer::render` now receives `&api::ast::ArenaNode` instead of `&serde_json::Value`; match `ArenaNode::BlockExtension` or `ArenaNode::InlineExtension` to read core fields. `CodeBlockRenderer::new` now receives a `CodeBlockRequest` whose `node` is a `&ast::CodeBlock`, so use `request.node.syntax` in place of `node["syntax"]`. The JSON boundary keeps its existing callback recipe.
+The same patch gives Rust extension renderers and code-block callbacks typed AST nodes. An extension `Renderer::render` now receives `&api::ast::Node`, the owned node of the public tree, instead of `&serde_json::Value`; match `Node::BlockExtension` or `Node::InlineExtension` to read core fields. `CodeBlockRenderer::new` now receives a `CodeBlockRequest` whose `node` is a `&api::ast::CodeBlock`, so use `request.node.syntax.as_deref()` in place of `node["syntax"]`. The engine's arena nodes are not public (carve-rs#5800). The JSON boundary keeps its existing callback recipe.
 
 ```rust
 // Before: fn render(&self, node: &serde_json::Value, cx: &RenderContext<'_>) -> Result<String, Error>;
-// After:  fn render(&self, node: &api::ast::ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<String, Error>;
+// After:  fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error>;
 // Before: CodeBlockRenderer::new(|node, _| node["syntax"].as_str().map(str::to_string));
-// After:  CodeBlockRenderer::new(|request| request.node.syntax.map(str::to_string));
+// After:  CodeBlockRenderer::new(|request| request.node.syntax.as_deref().map(str::to_string));
 ```
 
 `api::render_view` and `Carve::render_view_tree` now return `api::RenderView`. `view.document()` is an owned typed AST document and `view.origins()` holds typed snippet-copy origins keyed by `RenderNodeIndex`, the schema-declared depth-first node index (document is zero). `view.origin(index)` looks up one origin; `view.into_parts()` takes the document and sidecar. To send the same transient JSON tree over a protocol, use `serde_json::to_value(&view)?`; the JSON `renderView` call is unchanged.
@@ -611,11 +610,12 @@ The same patch gives Rust extension renderers and code-block callbacks typed AST
 //         let protocol_tree = serde_json::to_value(&view)?;
 ```
 
-The `RenderContext` helpers take typed nodes too, so a renderer no longer re-encodes children as JSON. `render_blocks`, `render_inlines` and `plain_text` take `&[api::ast::ArenaNode]` (the node's own children or fallback) or `&[api::ast::Node]` (owned nodes, such as a decoded slot), and return the HTML or text directly instead of a `Result`. `slot(node, name)` decodes a named slot of an extension node into owned nodes. `attributes` takes the `ArenaNode`; the separate `attributes_node` is gone. No render helper takes `serde_json::Value` any more.
+The `RenderContext` helpers take typed nodes too, so a renderer no longer re-encodes children as JSON. `blocks`, `inlines` and `plain_text` take `&[api::ast::Node]` or `&api::ast::Children` (the node's own children, fallback or a slot), and return the output or text directly instead of a `Result`. `attributes` takes the `api::ast::Node`; the separate `attributes_node` is gone. No render helper takes `serde_json::Value` any more.
 
 ```rust
 // Before: let body = cx.render_blocks(&serde_json::to_value(node)?["slots"]["body"])?;
-// After:  let body = cx.slot(node, "body")?.map(|body| cx.render_blocks(body.as_slice())).unwrap_or_default();
+// After:  let Node::BlockExtension(ext) = node else { return Err(..) };
+//         let body = ext.slot("body").map(|body| cx.blocks(body));
 // Before: cx.attributes_node(node)
 // After:  cx.attributes(node)
 ```
@@ -665,6 +665,7 @@ let writer = ExportWriter::new(Target::Plain);
 | 0.2.0 | 0.2.1 |
 |---|---|
 | `Renderer::render` returns `Result<String, Error>` | returns `Result<Output, Error>`: `Element`, `Output::text`, `Output::fragment`, `Content`, `Output::raw` |
+| `Renderer::render` takes `&serde_json::Value` | takes `&api::ast::Node`, the owned node; `api::ast::ArenaNode` and `api::ast::arena` are not public (carve-rs#5800) |
 | `RenderContext::escape`, `escape_attribute`, `attribute` | gone: the host escapes and maps `idPrefix` |
 | `RenderContext::render_blocks`, `render_inlines` | `blocks`, `blocks_at`, `inlines`, which return `Output::Content` |
 | `RenderContext::attributes` returns ` id="..."` text | returns `Vec<Attribute>` pairs |
@@ -682,11 +683,11 @@ let writer = ExportWriter::new(Target::Plain);
 
 ```rust
 // Before:
-// fn render(&self, node: &ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<String, Error> {
+// fn render(&self, node: &serde_json::Value, cx: &RenderContext<'_>) -> Result<String, Error> {
 //     Ok(format!("<span class=\"badge\"{}>{}</span>", cx.attributes(node), cx.escape("New")))
 // }
 // After:
-// fn render(&self, node: &ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<Output, Error> {
+// fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
 //     Ok(Element::new("span")
 //         .with_attribute("class", "badge")
 //         .with_attributes(cx.attributes(node))
@@ -833,3 +834,7 @@ After:
 A render with registered renderers now resolves the view each extension node writes (C2-X-032): `children` and slots where a renderer of the mode's channel is registered for the node or for an extension node that holds it, the fallback otherwise. A reference link inside a spoiler, or in the slot of a tab, writes the link from source and from a parsed or decoded tree, even when the tree stores it unresolved. A heading that holds a spoiler takes its generated id from the spoiler text (C2-H-143): `# :spoiler[secret]` gets the id `secret`, where 0.2.0 gave `s`.
 
 A stored 0.2.0 tree with empty `children` still decodes; its spoiler renders empty with the renderer registered. Parse the source again, or copy the fallback into `children`. Code that read the spoiler text from `fallback` keeps working.
+
+### `render_tree` and byte input render like `render`
+
+`api::render_tree` and `Carve::render_tree` now flatten the included files of a parsed tree, as `render_tree_with_diagnostics` and `render` already did (carve-rs#5801). In 0.2.0 they wrote each include directive as paragraph text. `api::render` on bytes that are not valid UTF-8 now decodes them as `render_with_diagnostics` does and runs the whole pipeline, so snippet uses and includes expand (carve-rs#5802). In 0.2.0 that path left snippet uses empty.

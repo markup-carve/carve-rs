@@ -6,6 +6,8 @@ pub(crate) use fragments::{IndependentFragments, render_block_fragments};
 pub mod attrs;
 mod block;
 mod code_block_callback;
+mod host_node;
+pub(crate) use host_node::NodeOrigin;
 mod derived;
 pub mod esc;
 pub(crate) mod ext_output;
@@ -42,12 +44,14 @@ pub fn render(doc: &Document<'_>, opts: &Options) -> String {
 }
 
 /// Renders and returns the render losses beside the HTML (C2-H-132).
+#[cfg(any(test, carve_internal))]
 #[must_use]
 pub fn render_with_losses(doc: &Document<'_>, opts: &Options) -> (String, Vec<&'static str>) {
     let (html, losses, _) = render_with_details(doc, opts);
     (html, losses)
 }
 
+#[cfg(any(test, carve_internal))]
 pub(crate) fn render_with_details(
     doc: &Document<'_>,
     opts: &Options,
@@ -75,19 +79,22 @@ pub(crate) struct TreeParts {
 
 pub(crate) fn render_tree_parts<'a>(
     doc: &Document<'a>,
+    arena: &crate::Arena,
     opts: &Options,
     files: Option<&crate::resolve::files::Files<'a>>,
     hook: Option<&dyn ExtensionHook>,
     shift_override: Option<crate::heading_shift::Found>,
     source: Option<&str>,
 ) -> TreeParts {
-    render_body_parts(doc, opts, files, hook, shift_override, None, source)
+    render_body_parts(doc, arena, opts, files, hook, shift_override, None, source)
 }
 
 /// [`render_tree_parts`] of a block body nested at `body_depth`, as the
 /// body of a container renders it (C2-H-042).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_body_parts<'a>(
     doc: &Document<'a>,
+    arena: &crate::Arena,
     opts: &Options,
     files: Option<&crate::resolve::files::Files<'a>>,
     hook: Option<&dyn ExtensionHook>,
@@ -98,6 +105,7 @@ pub(crate) fn render_body_parts<'a>(
     let mut r = Renderer::build(doc, opts, true, files, &crate::STANDARD_SPELLER);
     r.src = source.map(SourceView::direct);
     r.hook = hook;
+    r.arena = Some(arena);
     if opts.smart_typography && hook.is_some_and(|h| h.quotes().is_some()) {
         r.xref_text.clear();
         r.targets();
@@ -130,9 +138,9 @@ pub fn render_with_losses_source(
 ) -> (String, Vec<&'static str>) {
     if opts.profile != crate::options::Profile::Full && src.contains('\0') {
         let normalized = crate::source::Source::new(src);
-        render_mapped_source(doc, opts, normalized.render_view(), true, None)
+        render_mapped_source(doc, None, opts, normalized.render_view(), true, None)
     } else {
-        render_source(doc, opts, src, true, None, true)
+        render_source(doc, None, opts, src, true, None, true)
     }
 }
 
@@ -146,7 +154,7 @@ pub fn render_with_losses_source_bytes(
     src: &[u8],
 ) -> (String, Vec<&'static str>) {
     let normalized = crate::source::Source::from_bytes(src);
-    render_mapped_source(doc, opts, normalized.render_view(), true, None)
+    render_mapped_source(doc, None, opts, normalized.render_view(), true, None)
 }
 
 /// `render_with_losses_source`; `ordered` false when resolve found no note,
@@ -154,6 +162,7 @@ pub fn render_with_losses_source_bytes(
 /// `key_values` false promises that no node of `doc` has key-value attributes.
 pub(crate) fn render_source(
     doc: &Document<'_>,
+    arena: Option<&crate::Arena>,
     opts: &Options,
     src: &str,
     ordered: bool,
@@ -162,6 +171,7 @@ pub(crate) fn render_source(
 ) -> (String, Vec<&'static str>) {
     let mut r = Renderer::with_order(doc, opts, ordered, &crate::STANDARD_SPELLER);
     r.src = Some(SourceView::direct(src));
+    r.arena = arena;
     r.document_with(key_values);
     if let Some(details) = details {
         details.extend(&mut r);
@@ -172,13 +182,15 @@ pub(crate) fn render_source(
 /// `render_source` of a tree whose includes were expanded and flattened.
 pub(crate) fn render_files<'a>(
     doc: &Document<'a>,
+    arena: &crate::Arena,
     opts: &Options,
-    src: &str,
+    src: SourceView<'_>,
     files: &crate::resolve::files::Files<'a>,
     details: Option<&mut LossDetails>,
 ) -> (String, Vec<&'static str>) {
     let mut r = Renderer::build(doc, opts, true, Some(files), &crate::STANDARD_SPELLER);
-    r.src = Some(SourceView::direct(src));
+    r.src = Some(src);
+    r.arena = Some(arena);
     r.document();
     if let Some(details) = details {
         details.extend(&mut r);
@@ -188,6 +200,7 @@ pub(crate) fn render_files<'a>(
 
 pub(crate) fn render_mapped_source(
     doc: &Document<'_>,
+    arena: Option<&crate::Arena>,
     opts: &Options,
     src: SourceView<'_>,
     ordered: bool,
@@ -195,6 +208,7 @@ pub(crate) fn render_mapped_source(
 ) -> (String, Vec<&'static str>) {
     let mut r = Renderer::with_order(doc, opts, ordered, &crate::STANDARD_SPELLER);
     r.src = Some(src);
+    r.arena = arena;
     r.document();
     if let Some(details) = details {
         details.extend(&mut r);
@@ -353,6 +367,11 @@ pub(crate) struct Renderer<'r, 'a> {
     /// The row of `opts.profile` in the profile table.
     profile: Option<&'static crate::tables::ProfileRow>,
     hook: Option<&'r dyn ExtensionHook>,
+    /// The arena of `doc`, which names the file of a position for host callbacks.
+    arena: Option<&'r crate::Arena>,
+    /// The include file of the extension whose fallback is being rendered;
+    /// the files map does not index a fallback it expected unused.
+    fallback_file: Option<&'r str>,
     shift_override: Option<crate::heading_shift::Found>,
     /// The block depth of a nested body: no sections, every line at it.
     body_depth: Option<usize>,
@@ -518,6 +537,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             hidden: AddrSet::default(),
             profile,
             hook: None,
+            arena: None,
+            fallback_file: None,
             shift_override: None,
             body_depth: None,
             node_lists: Vec::new(),
@@ -547,9 +568,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
     ) -> Option<bool> {
         let hook = self.hook?;
         let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
-        let rendered = match hook.render_node(n, block, depth, captioned) {
+        let rendered = match hook.render_node(n, &self.origin(), block, depth, captioned) {
             Some(rendered) => rendered?,
-            None => hook.render(&serde_json::to_value(n).ok()?, block, depth, captioned)?,
+            None => hook.render(&serde_json::to_value(n).ok()?, None, block, depth, captioned)?,
         };
         let Ok(hooked) = rendered else {
             return Some(false);
@@ -566,6 +587,29 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn src_of(&self, n: &Node<'_>) -> Option<SourceView<'r>> {
         self.src
             .filter(|_| !self.files.is_some_and(|f| f.included(n)))
+    }
+
+    /// What names the files of the positions host callbacks receive.
+    const fn origin(&self) -> NodeOrigin<'r, 'a> {
+        NodeOrigin {
+            arena: self.arena,
+            files: self.files,
+            enclosing: self.fallback_file,
+        }
+    }
+
+    /// Runs `render` with `n`'s include file as the file of the fallback
+    /// nodes it writes.
+    fn in_fallback_of(&mut self, n: &Node<'_>, render: impl FnOnce(&mut Self)) {
+        let saved = self.fallback_file;
+        if let Some(file) = self
+            .files
+            .and_then(|files| n.pos().and_then(|pos| files.file_of_pos(pos)))
+        {
+            self.fallback_file = Some(file);
+        }
+        render(self);
+        self.fallback_file = saved;
     }
 
     fn file_of(&self, pos: Option<&crate::ast::Pos>) -> Option<String> {

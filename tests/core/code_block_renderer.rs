@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 fn highlight() -> CodeBlockRenderer {
     CodeBlockRenderer::new(|request| {
-        (request.node.syntax == Some("ts"))
+        (request.node.syntax.as_deref() == Some("ts"))
             .then(|| format!("<div class=\"hl\">{}</div>", request.default_html))
     })
 }
@@ -78,9 +78,12 @@ fn the_function_receives_the_node_and_runs_on_a_supplied_tree() {
         value.code_block_renderer = Some(CodeBlockRenderer::new(move |request| {
             let node = request.node;
             log.lock().unwrap().push((
-                node.syntax.map(str::to_string),
+                node.syntax.as_deref().map(str::to_string),
                 node.value.to_string(),
-                node.attrs.and_then(|attrs| attrs.id).map(str::to_string),
+                node.attrs
+                    .as_ref()
+                    .and_then(|attrs| attrs.id.as_deref())
+                    .map(str::to_string),
             ));
             None
         }));
@@ -104,10 +107,13 @@ fn a_captioned_callback_receives_the_inner_typed_block() {
         let node = request.node;
         log.lock().unwrap().push((
             node.caption.is_none(),
-            node.attrs.and_then(|attrs| attrs.id).map(str::to_string),
-            node.lang.map(str::to_string),
-            node.dir.map(str::to_string),
-            node.syntax.map(str::to_string),
+            node.attrs
+                .as_ref()
+                .and_then(|attrs| attrs.id.as_deref())
+                .map(str::to_string),
+            node.lang.as_deref().map(str::to_string),
+            node.dir.as_deref().map(ToString::to_string),
+            node.syntax.as_deref().map(str::to_string),
         ));
         None
     }));

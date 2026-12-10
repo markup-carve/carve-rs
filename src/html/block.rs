@@ -199,9 +199,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
             let el = self.el(e.attrs, e.lang, n);
             self.line(depth, &format!("<div{}>", el.write(self.filter())));
         }
-        for c in e.fallback.iter() {
-            self.block(c, depth + usize::from(wrapped));
-        }
+        self.in_fallback_of(n, |r| {
+            for c in e.fallback.iter() {
+                r.block(c, depth + usize::from(wrapped));
+            }
+        });
         if wrapped {
             self.line(depth, "</div>");
         }
@@ -1041,7 +1043,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         // C2-H-206, C2-H-207: the host's HTML, unfiltered, or the default.
         let s = match &self.opts.code_block_renderer {
             Some(host) => {
-                super::code_block_callback::render(host, c, captioned, kept, &s).unwrap_or(s)
+                super::code_block_callback::render(host, c, &self.origin(), captioned, kept, &s).unwrap_or(s)
             }
             None => s,
         };
@@ -1092,9 +1094,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 pos.insert("startLine".into(), line.into());
             }
         }
+        let origin = self.origin();
+        let inner_line = self.caption_inner_line(n);
+        let typed = || super::host_node::caption_free(origin.node(n), &kept, inner_line);
         match self
             .hook
-            .and_then(|hook| hook.render(&inner, true, depth, true))
+            .and_then(|hook| hook.render(&inner, Some(&typed), true, depth, true))
         {
             Some(Ok(hooked)) => {
                 let html = self.hooked_html(n, &hooked);
@@ -1112,7 +1117,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 let Some(fallback) = ext.fallback.first() else {
                     return;
                 };
-                self.code_block_with(fallback, depth, Some(&kept), self.caption_inner_line(n));
+                let line = self.caption_inner_line(n);
+                self.in_fallback_of(n, |r| r.code_block_with(fallback, depth, Some(&kept), line));
             }
         }
     }

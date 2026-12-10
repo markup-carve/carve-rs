@@ -168,10 +168,10 @@ pub fn render_tree(tree: &ast::owned::Document, opts: &Options) -> Result<String
     let mut doc = tree.in_arena(&arena);
     heading_shift::apply(doc.children, opts.heading_shift);
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut Vec::new());
-    resolve::clear_results(&mut doc);
-    resolve::resolve(&mut doc, opts, &arena);
-    let (html, losses) = html::render_with_losses(&doc, opts);
-    let losses = unallowed(losses, opts);
+    let files = resolve_tree(&mut doc, opts, &arena);
+    let parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
+    let html = parts.html;
+    let losses = unallowed(parts.losses, opts);
     if opts.strict_losses && !losses.is_empty() {
         return Err(RenderError::Losses(losses));
     }
@@ -191,7 +191,7 @@ pub fn render_tree_with_diagnostics(
     let mut expanded = Vec::new();
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut expanded);
     let files = resolve_tree(&mut doc, opts, &arena);
-    let mut parts = html::render_tree_parts(&doc, opts, files.as_ref(), None, None, None);
+    let mut parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
     let losses = unallowed(std::mem::take(&mut parts.losses), opts);
     let lost = !losses.is_empty();
     let mut diagnostics = expanded;
@@ -317,6 +317,7 @@ fn resolve_unflattened_kept<'a>(
 /// are not refused here; the caller applies `strictLosses`.
 pub(crate) fn render_arena_hooked<'a>(
     doc: &ast::Document<'a>,
+    arena: &Arena,
     opts: &Options,
     files: Option<&resolve::files::Files<'a>>,
     hook: &dyn html::ExtensionHook,
@@ -325,6 +326,7 @@ pub(crate) fn render_arena_hooked<'a>(
 ) -> Rendered {
     let mut parts = html::render_tree_parts(
         doc,
+        arena,
         opts,
         files,
         Some(hook),
@@ -528,6 +530,11 @@ pub fn try_render(input: &str, opts: &Options) -> Result<String, RenderError> {
     if input.len() > limit {
         return Err(RenderError::TooLong { profile, limit });
     }
+    render_text(input, opts)
+}
+
+/// [`try_render`] after the length check.
+fn render_text(input: &str, opts: &Options) -> Result<String, RenderError> {
     if let Some(html) = fast_plain::render(input, opts) {
         #[cfg(debug_assertions)]
         {
@@ -1076,11 +1083,27 @@ fn render_parts_once(
     details: &mut RenderDetails,
     paths: snippet::expand::PathMode,
 ) -> Result<(String, Vec<&'static str>), RenderError> {
+    let src = source::Source::new(input);
+    render_parts_source(&src, input.len(), opts, arena, diags, details, paths)
+}
+
+/// [`render_parts_once`] of a read source, whose positions are offsets of
+/// the `input_len` input bytes.
+fn render_parts_source(
+    src: &source::Source<'_>,
+    input_len: usize,
+    opts: &Options,
+    arena: &Arena,
+    diags: &mut Vec<diagnostic::Diagnostic>,
+    details: &mut RenderDetails,
+    paths: snippet::expand::PathMode,
+) -> Result<(String, Vec<&'static str>), RenderError> {
     // C2-H-208: after includes, before the first transform; resolution reads no level.
     let mut found = Vec::new();
     let mut guard = None;
-    let prepared = prepare_expanding(
-        input,
+    let prepared = prepare_expanding_source(
+        src,
+        input_len,
         opts,
         arena,
         diags,
@@ -1116,18 +1139,23 @@ fn render_parts_once(
         if flattened {
             files.flat = include::flatten(&mut doc, arena);
         }
-        let src = source::Source::new(input);
-        let (out, mut losses) =
-            html::render_files(&doc, opts, src.text(), &files, Some(&mut details.losses));
+        let (out, mut losses) = html::render_files(
+            &doc,
+            arena,
+            opts,
+            src.render_view(),
+            &files,
+            Some(&mut details.losses),
+        );
         details.locate_losses(doc.children, Some(&files));
         details.record_chains(&files);
         losses.extend(extra);
         return Ok((out, losses));
     }
-    let (out, losses) = if opts.profile != options::Profile::Full && input.contains('\0') {
-        let src = source::Source::new(input);
+    let (out, losses) = if src.has_replacements() {
         html::render_mapped_source(
             &doc,
+            Some(arena),
             opts,
             src.render_view(),
             ordered,
@@ -1135,11 +1163,12 @@ fn render_parts_once(
         )
     } else {
         // Key-value attributes come only from attribute blocks of the source.
-        let key_values = input.contains('{');
+        let key_values = src.text().contains('{');
         html::render_source(
             &doc,
+            Some(arena),
             opts,
-            input,
+            src.text(),
             ordered,
             Some(&mut details.losses),
             key_values,
@@ -1662,13 +1691,18 @@ pub fn try_render_bytes(input: &[u8], opts: &Options) -> Result<String, RenderEr
     if input.len() > limit {
         return Err(RenderError::TooLong { profile, limit });
     }
+    // Positions stay offsets of the input bytes (C2-B-218).
     let src = source::Source::from_bytes(input);
     let arena = Arena::for_input(src.text());
-    let out = block::scan(&src);
-    let mut doc = tree::build(&src, &arena, out.events, &out.own_starts);
-    heading_shift::apply(doc.children, opts.heading_shift);
-    let ordered = resolve::resolve_ordered(&mut doc, opts, &arena);
-    let (out, losses) = html::render_mapped_source(&doc, opts, src.render_view(), ordered, None);
+    let (out, losses) = render_parts_source(
+        &src,
+        input.len(),
+        opts,
+        &arena,
+        &mut Vec::new(),
+        &mut RenderDetails::unread(),
+        snippet::expand::PathMode::Skip,
+    )?;
     let losses = unallowed(losses, opts);
     if opts.strict_losses && !losses.is_empty() {
         return Err(RenderError::Losses(losses));

@@ -86,8 +86,6 @@ pub use crate::ast::owned::Document;
 /// The node types of the owned 2.0 tree (`ast.md`), generated from
 /// `data/ast-schema.json`.
 pub mod ast {
-    /// A borrowed arena node supplied to a typed extension renderer.
-    pub use crate::ast::Node as ArenaNode;
     pub use crate::ast::owned::*;
     pub use crate::ast::{
         AdmonitionKind, CitationMode, CommentForm, DirectiveKind, DirectiveTocTarget,
@@ -96,17 +94,6 @@ pub mod ast {
         TableCellSpan, TableCellValign, TableColumnAlign, TableColumnResolvedAlign,
         TableColumnResolvedValign, TableColumnValign, XrefDisplay, XrefNamespace,
     };
-
-    /// The borrowed node types of [`ArenaNode`], which a typed extension
-    /// renderer and a code-block renderer receive. Their strings and child
-    /// slices borrow the arena of the render call.
-    pub mod arena {
-        pub use crate::ast::generated::*;
-        pub use crate::ast::{
-            Attrs, ExtensionPayload, ExtensionSlot, ExtensionSource, FileRef, Marker, Pos, SlotMut,
-            Task,
-        };
-    }
 }
 mod calls;
 mod host;
@@ -212,9 +199,11 @@ pub enum Input<'a> {
     Bytes(&'a [u8]),
 }
 
-/// Source facts available to a render from text, absent for a supplied tree.
+/// The arena of the rendered tree, and source facts available to a render
+/// from text, absent for a supplied tree.
 #[derive(Clone, Copy)]
 struct RenderInput<'a> {
+    arena: &'a crate::Arena,
     shift_override: Option<&'a crate::heading_shift::Found>,
     source: Option<&'a str>,
 }

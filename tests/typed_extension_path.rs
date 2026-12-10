@@ -7,11 +7,7 @@ use serde_json::json;
 struct TypedRenderer;
 
 impl Renderer for TypedRenderer {
-    fn render(
-        &self,
-        node: &api::ast::ArenaNode<'_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
         Ok(Element::new("em")
             .with_attributes(cx.attributes(node))
             .with_child(Output::text("typed"))
@@ -79,15 +75,13 @@ fn captioned_extension_keeps_the_figure_with_a_typed_callback()
 struct Helpers;
 
 impl Renderer for Helpers {
-    fn render(
-        &self,
-        node: &api::ast::ArenaNode<'_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        let api::ast::ArenaNode::BlockExtension(extension) = node else {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let api::ast::Node::BlockExtension(extension) = node else {
             return Err(Error::option("helpers", "not a block extension"));
         };
-        let title = extension.slot("title").unwrap_or_default();
+        let title = extension
+            .slot("title")
+            .map_or(&[][..], |title| title.as_slice());
         Ok(Element::new("section")
             .with_attributes(cx.attributes(node))
             .with_attribute("aria-label", cx.plain_text(title))

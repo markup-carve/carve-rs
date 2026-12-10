@@ -164,6 +164,11 @@ impl<'a> Source<'a> {
         &self.text
     }
 
+    /// Whether reading replaced a character, so offsets differ from the text.
+    pub(crate) fn has_replacements(&self) -> bool {
+        !self.replacements.is_empty()
+    }
+
     pub(crate) fn render_view(&self) -> SourceView<'_> {
         SourceView {
             text: self.text(),

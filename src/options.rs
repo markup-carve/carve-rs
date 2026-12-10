@@ -203,7 +203,7 @@ pub struct Options {
 ///
 /// let mut opts = Options::default();
 /// opts.code_block_renderer = Some(CodeBlockRenderer::new(|request| {
-///     (request.node.syntax == Some("ts"))
+///     (request.node.syntax.as_deref() == Some("ts"))
 ///         .then(|| format!("<div class=\"hl\">{}</div>", request.default_html))
 /// }));
 /// let html = carve::api::render("```ts\nx\n```\n", &opts)?;
@@ -216,25 +216,25 @@ pub struct CodeBlockRenderer(std::sync::Arc<CodeBlockFn>);
 /// What a [`CodeBlockRenderer`] is called with (C2-H-206).
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
-pub struct CodeBlockRequest<'r, 'a> {
+pub struct CodeBlockRequest<'r> {
     /// The code block; inside a figure, without its caption and figure attributes.
-    pub node: &'r crate::ast::CodeBlock<'a>,
+    pub node: &'r crate::ast::owned::CodeBlock,
     /// The HTML the block renders to without the renderer.
     pub default_html: &'r str,
 }
 
 /// The host function of a [`CodeBlockRenderer`].
-pub type CodeBlockFn = dyn Fn(&CodeBlockRequest<'_, '_>) -> Option<String> + Send + Sync;
+pub type CodeBlockFn = dyn Fn(&CodeBlockRequest<'_>) -> Option<String> + Send + Sync;
 
 impl CodeBlockRenderer {
     /// The renderer of a host function.
     pub fn new(
-        render: impl Fn(&CodeBlockRequest<'_, '_>) -> Option<String> + Send + Sync + 'static,
+        render: impl Fn(&CodeBlockRequest<'_>) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         Self(std::sync::Arc::new(render))
     }
 
-    pub(crate) fn call(&self, node: &crate::ast::CodeBlock<'_>, default_html: &str) -> Option<String> {
+    pub(crate) fn call(&self, node: &crate::ast::owned::CodeBlock, default_html: &str) -> Option<String> {
         (self.0)(&CodeBlockRequest { node, default_html })
     }
 }

@@ -260,15 +260,13 @@ fn c2_x_050_a_failing_transform_keeps_its_input() {
 struct Boxed;
 
 impl Renderer for Boxed {
-    fn render(
-        &self,
-        node: &api::ast::ArenaNode<'_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        let api::ast::ArenaNode::BlockExtension(extension) = node else {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let api::ast::Node::BlockExtension(extension) = node else {
             return Err(Error::option("boxed", "the test renderer refuses it"));
         };
-        let body = extension.slot("body").unwrap_or_default();
+        let body = extension
+            .slot("body")
+            .map_or(&[][..], |body| body.as_slice());
         let tag = if cx.mode() == Mode::Static {
             "aside"
         } else {
@@ -284,11 +282,7 @@ impl Renderer for Boxed {
 struct Broken;
 
 impl Renderer for Broken {
-    fn render(
-        &self,
-        _node: &api::ast::ArenaNode<'_>,
-        _cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
+    fn render(&self, _node: &api::ast::Node, _cx: &RenderContext<'_>) -> Result<Output, Error> {
         Err(Error::option("test", "the test renderer refuses it"))
     }
 }

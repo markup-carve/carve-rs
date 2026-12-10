@@ -439,7 +439,7 @@ fn code_block_renderer(v: &Value) -> Result<Option<crate::options::CodeBlockRend
     Ok(Some(crate::options::CodeBlockRenderer::new(
         move |request| {
             let default_html = request.default_html;
-            let own_syntax = request.node.syntax;
+            let own_syntax = request.node.syntax.as_deref();
             if syntax.as_deref().is_some_and(|s| Some(s) != own_syntax) {
                 return None;
             }

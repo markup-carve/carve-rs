@@ -306,6 +306,7 @@ impl Carve {
                 Vec::new(),
                 refuse_loss,
                 RenderInput {
+                    arena: &arena,
                     shift_override: shift_override.as_ref(),
                     source: Some(text),
                 },
@@ -479,6 +480,7 @@ impl Carve {
             transform_entries,
             refuse_loss,
             RenderInput {
+                arena: &arena,
                 shift_override: shift_override.as_ref(),
                 source,
             },
@@ -506,8 +508,15 @@ impl Carve {
             doc.extensions,
             self.diff_inert_renderer,
         );
-        let rendered =
-            crate::render_arena_hooked(doc, opts, files, &host, input.shift_override, input.source);
+        let rendered = crate::render_arena_hooked(
+            doc,
+            input.arena,
+            opts,
+            files,
+            &host,
+            input.shift_override,
+            input.source,
+        );
         let (entries, suppressed) = record::cap_includes(&rendered.diagnostics);
         let mut diagnostics = transform_entries;
         diagnostics.extend(entries);
