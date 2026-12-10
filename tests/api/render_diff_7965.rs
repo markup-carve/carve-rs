@@ -123,3 +123,21 @@ fn a_renumbered_note_with_attributes_is_marked() {
         "{html}"
     );
 }
+
+#[test]
+fn deleted_captioned_quote_keeps_note_reference_order() {
+    let html = diff(
+        "> A[^a].\n^ C[^b].\n\n[^a]: aa\n[^b]: bb\n",
+        "",
+        &Options::default(),
+    );
+    let body = html.split("<section role=\"doc-endnotes\"").next().unwrap();
+    assert!(
+        body.contains("A<a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>"),
+        "{html}"
+    );
+    assert!(
+        body.contains("C<a href=\"#fn2\" role=\"doc-noteref\"><sup>2</sup></a>"),
+        "{html}"
+    );
+}

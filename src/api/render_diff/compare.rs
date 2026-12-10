@@ -154,9 +154,21 @@ fn note_numbers<T: JsonTree>(node: &T, numbers: &mut Vec<i64>) {
         numbers.extend(node.field("number").and_then(|v| v.view().as_i64()));
         return;
     }
+    // A table writes its caption before rows; other captioned blocks write their body first.
+    let table = node.field("type").and_then(T::string) == Some("table");
+    if table {
+        if let Some(caption) = node.field("caption") {
+            note_numbers(caption, numbers);
+        }
+    }
+    if let Some(body) = node.field("children") {
+        note_numbers(body, numbers);
+    }
     if let Some(entries) = node.entries() {
-        for (_, value) in entries {
-            note_numbers(value, numbers);
+        for (key, value) in entries {
+            if key != "children" && (!table || key != "caption") {
+                note_numbers(value, numbers);
+            }
         }
     }
 }
