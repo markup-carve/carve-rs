@@ -1,7 +1,9 @@
 //! What two nodes compare as (C2-A-161, C2-H-220), and anchored steps whose renders still differ:
 //! a reference link whose definition changed stays the same only while its renders agree.
 
-use super::{Diff, Error, Kind, Step, Value, inert, kind, marker};
+use super::{Diff, Error, Kind, Step, Value, children, inert, kind, marker};
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 /// What [`normalized`] compares of a node.
 #[derive(Clone, Copy, PartialEq)]
@@ -61,6 +63,104 @@ pub(super) fn compatible(a: &Value, b: &Value) -> bool {
     kind(a) == kind(b) && normalized(a, Compared::Shape) == normalized(b, Compared::Shape)
 }
 
+/// The definitions of one side, by type and key.
+fn definitions(base: &Value) -> HashMap<(&str, &str), Value> {
+    children(base)
+        .iter()
+        .map(|node| {
+            let key = node.get("key").and_then(Value::as_str).unwrap_or("");
+            ((kind(node), key), normalized(node, Compared::Resolved))
+        })
+        .collect()
+}
+
+/// The definitions that differ between the two sides, by key; `None` when a definition that
+/// applies without a key, such as an abbreviation, differs.
+pub(super) struct ChangedDefinitions(Option<HashSet<String>>);
+
+impl ChangedDefinitions {
+    pub(super) fn between(old_base: &Value, next_base: &Value) -> Self {
+        let (old, next) = (definitions(old_base), definitions(next_base));
+        let mut keys = HashSet::new();
+        for &(ty, key) in old.keys().chain(next.keys()) {
+            if old.get(&(ty, key)) == next.get(&(ty, key)) {
+                continue;
+            }
+            if !matches!(ty, "link_reference_definition" | "footnote") {
+                return Self(None);
+            }
+            keys.insert(key.to_string());
+        }
+        Self(Some(keys))
+    }
+
+    /// Whether an anchored pair may render differently through a changed definition.
+    fn used_by(&self, old: &Value, next: &Value) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|keys| !keys.is_empty() && (names_key(old, keys) || names_key(next, keys)))
+    }
+}
+
+fn names_key(node: &Value, keys: &HashSet<String>) -> bool {
+    match node {
+        Value::Array(items) => items.iter().any(|item| names_key(item, keys)),
+        Value::Object(map) => {
+            map.get("key")
+                .and_then(Value::as_str)
+                .is_some_and(|key| keys.contains(key))
+                || map.values().any(|value| names_key(value, keys))
+        }
+        _ => false,
+    }
+}
+
+/// The `number` of each note reference below `node`, in document order; the content of an inline
+/// note renders in the note list, not in place.
+fn note_numbers(node: &Value, numbers: &mut Vec<i64>) {
+    match node {
+        Value::Array(items) => items.iter().for_each(|item| note_numbers(item, numbers)),
+        Value::Object(map) => {
+            if matches!(kind(node), "footnote_ref" | "inline_footnote") {
+                numbers.extend(map.get("number").and_then(Value::as_i64));
+                return;
+            }
+            map.values().for_each(|value| note_numbers(value, numbers));
+        }
+        _ => {}
+    }
+}
+
+/// A fragment numbers its note references from 1; each takes the number it has in the document
+/// of `node` instead.
+pub(super) fn number_notes(node: &Value, html: String) -> String {
+    static NOTE_REF: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r##"<a ((?:id="[^"]*" )?)href="#fn(\d+)" role="doc-noteref"><sup>(\d+)</sup></a>"##,
+        )
+        .expect("fixed note reference regex")
+    });
+    let mut numbers = Vec::new();
+    note_numbers(node, &mut numbers);
+    if numbers.is_empty() {
+        return html;
+    }
+    let mut at = 0;
+    NOTE_REF
+        .replace_all(&html, |caps: &regex::Captures<'_>| {
+            let number = numbers.get(at);
+            at += 1;
+            match number {
+                Some(n) if caps[2] == caps[3] => format!(
+                    r##"<a {}href="#fn{n}" role="doc-noteref"><sup>{n}</sup></a>"##,
+                    &caps[1]
+                ),
+                _ => caps[0].to_string(),
+            }
+        })
+        .into_owned()
+}
+
 /// The tree a fragment renders from: the after tree, the old tree as render writes it, or the old
 /// tree as a deleted region.
 #[derive(Clone, Copy, PartialEq)]
@@ -98,8 +198,11 @@ impl Diff<'_> {
         let (Kind::Same, Some(old), Some(next)) = (step.kind, step.old, step.next) else {
             return Ok(step);
         };
-        let unchanged = !(self.definitions_changed || results_differ(old, next))
-            || same_rendered(&render(Source::LiveOld, old)?, &render(Source::Next, next)?);
+        let unchanged = !(results_differ(old, next) || self.changed.used_by(old, next))
+            || same_rendered(
+                &number_notes(old, render(Source::LiveOld, old)?),
+                &number_notes(next, render(Source::Next, next)?),
+            );
         Ok(if unchanged {
             step
         } else {

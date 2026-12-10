@@ -91,3 +91,22 @@ fn a_fragment_keeps_the_abbreviation_definitions() {
         "<p><ins class=\"carve-diff\"><abbr title=\"Hyper\">HTML</abbr></ins><del class=\"carve-diff\">Old</del><ins class=\"carve-diff\"> here</ins>.</p>",
     );
 }
+
+#[test]
+fn renumbered_notes_are_marked_with_their_old_numbers() {
+    let html = diff(
+        "A b[^a].\n\nC[^b] d.\n\n[^a]: x\n[^b]: y\n",
+        "New[^z].\n\nA b[^a].\n\nC[^b] e.\n\n[^z]: z\n[^a]: x\n[^b]: y\n",
+        &Options::default(),
+    );
+    let body = html
+        .split("\n<del class=\"carve-diff\">\n  <section")
+        .next()
+        .unwrap();
+    assert_eq!(
+        body,
+        "<ins class=\"carve-diff\">\n  <p>New<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a>.</p>\n</ins>\n\
+         <p>A b<del class=\"carve-diff\"><a href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></del><ins class=\"carve-diff\"><a id=\"fnref2\" href=\"#fn2\" role=\"doc-noteref\"><sup>2</sup></a></ins>.</p>\n\
+         <p>C<del class=\"carve-diff\"><a href=\"#fn2\" role=\"doc-noteref\"><sup>2</sup></a></del><ins class=\"carve-diff\"><a id=\"fnref3\" href=\"#fn3\" role=\"doc-noteref\"><sup>3</sup></a></ins> <del class=\"carve-diff\">d</del><ins class=\"carve-diff\">e</ins>.</p>",
+    );
+}

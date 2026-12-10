@@ -52,8 +52,8 @@ struct Diff<'a> {
     next_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
     /// Blocks inside a container: headings there render without a section wrapper.
     nested: std::cell::Cell<usize>,
-    /// The definitions differ, so an anchored use of one may render differently.
-    definitions_changed: bool,
+    /// The definitions that differ, whose anchored uses may render differently.
+    changed: compare::ChangedDefinitions,
 }
 
 /// Renders the change from `before` to `after` as a safe HTML fragment.
@@ -104,7 +104,7 @@ impl Carve {
             host: self,
             old: &old,
             next: &next,
-            definitions_changed: results_differ(&old_base, &next_base),
+            changed: compare::ChangedDefinitions::between(&old_base, &next_base),
             old_base,
             next_base,
             opts,
@@ -634,7 +634,7 @@ impl Diff<'_> {
             html.truncate(at);
         }
         Ok(if deleted {
-            self.old_tasks.restore(node, inert(&html))
+            compare::number_notes(node, self.old_tasks.restore(node, inert(&html)))
         } else {
             html
         })
