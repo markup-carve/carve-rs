@@ -218,8 +218,9 @@ fn gap<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'
 }
 
 fn align<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'a>> {
-    let keys = |list: &[Value]| list.iter().map(Authored).collect::<Vec<_>>();
-    let found = lcs::align(&keys(old), &keys(next));
+    let old_keys = old.iter().map(Authored).collect::<Vec<_>>();
+    let next_keys = next.iter().map(Authored).collect::<Vec<_>>();
+    let found = lcs::align(&old_keys, &next_keys);
     let can_pair = can_pair.filter(|_| found.aligned);
     let mut out = Vec::new();
     let (mut oi, mut ni) = (0, 0);
