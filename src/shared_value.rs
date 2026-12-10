@@ -162,6 +162,15 @@ impl std::fmt::Display for Key {
     }
 }
 
+/// `stored == key`. A static key is usually the same literal as the lookup's, and other keys
+/// of a node mostly differ in their first byte, so few lookups reach the byte comparison.
+#[inline]
+fn same_key(stored: &str, key: &str) -> bool {
+    stored.len() == key.len()
+        && (std::ptr::eq(stored.as_ptr(), key.as_ptr())
+            || (stored.as_bytes().first() == key.as_bytes().first() && stored == key))
+}
+
 /// An object: entries sorted by key, each key once.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Map(Vec<(Key, Value)>);
@@ -235,7 +244,7 @@ impl Map {
         if self.0.len() > 16 {
             return self.find(key).ok();
         }
-        self.0.iter().position(|(k, _)| k.as_str() == key)
+        self.0.iter().position(|(k, _)| same_key(k.as_str(), key))
     }
 
     pub(crate) fn get(&self, key: &str) -> Option<&Value> {
@@ -246,8 +255,17 @@ impl Map {
                 .and_then(|at| self.0.get(at))
                 .map(|(_, value)| value);
         }
+        // `type` sorts near the end of a node's keys.
+        if key == "type" {
+            return self
+                .0
+                .iter()
+                .rev()
+                .find(|(stored, _)| same_key(stored.as_str(), key))
+                .map(|(_, value)| value);
+        }
         for (stored, value) in &self.0 {
-            if stored.as_str() == key {
+            if same_key(stored.as_str(), key) {
                 return Some(value);
             }
         }
@@ -260,7 +278,7 @@ impl Map {
             return self.0.get_mut(at).map(|(_, value)| value);
         }
         for (stored, value) in &mut self.0 {
-            if stored.as_str() == key {
+            if same_key(stored.as_str(), key) {
                 return Some(value);
             }
         }
